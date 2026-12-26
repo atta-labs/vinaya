@@ -1,10 +1,11 @@
 // The pre-push hook's push mode: storage pushes (no tests) are allowed only
 // while no pull request is open, and a forge read that fails refuses them.
 import { describe, expect, it } from 'bun:test'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { PUSH_MODE_MARKER, resolvePushMode, storageMarkerText } from './pre-push-mode-logic'
 import { resolveRemoteBase } from '@harness/kernel/connectors/git/remote-base'
 
@@ -127,8 +128,8 @@ describe('a draft and stored work', () => {
   function runHook(answer: unknown) {
     const root = mkdtempSync(join(tmpdir(), 'vinaya-push-mode-'))
     try {
-      const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${root}:${process.env.PATH ?? ''}` }
-      for (const key of Object.keys(env)) if (key.startsWith('GIT_') || key === 'VINAYA_PUSH_MODE') delete env[key]
+      const env: NodeJS.ProcessEnv = { ...stripVinayaEnv(), PATH: `${root}:${process.env.PATH ?? ''}` }
+      for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
       const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env, stdio: 'pipe' })
       git('init', '--quiet', '-b', branch)
       git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--no-verify', '--allow-empty', '-m', 'x')
@@ -144,7 +145,7 @@ console.log(JSON.stringify(Array.isArray(answer) ? answer.map(only) : answer))
 `
       writeFileSync(join(root, 'gh'), gh)
       chmodSync(join(root, 'gh'), 0o755)
-      const run = spawnSync(process.execPath, [script], { cwd: root, env, encoding: 'utf8' })
+      const run = spawnSyncBudgeted(process.execPath, [script], { cwd: root, env, encoding: 'utf8' })
       return { status: run.status, mode: run.stdout.trim(), reason: run.stderr }
     } finally {
       rmSync(root, { recursive: true, force: true })

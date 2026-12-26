@@ -50,6 +50,7 @@ import {
   withDeveloperModelsLine
 } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
 import { resolveParentBranch } from '@harness/workflow/loops/dev-review/driver/gate-reading'
+import { defaultReadPrView } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import { ownChangesRangeBase } from '@harness/workflow/loops/dev-review/driver/git-defaults'
 import type { LaunchRecord, ParsedLaunch } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
 
@@ -1309,7 +1310,8 @@ const args = process.argv.slice(2)
 const fields = args[args.indexOf('--json') + 1].split(',')
 appendFileSync(${JSON.stringify(join(binDir, 'asked'))}, fields.join(',') + '\\n')
 const listing = JSON.parse(readFileSync(${JSON.stringify(join(binDir, 'listing.json'))}, 'utf8'))
-console.log(JSON.stringify(listing.map((pr) => Object.fromEntries(fields.filter((f) => f in pr).map((f) => [f, pr[f]])))))
+const asked = listing.map((pr) => Object.fromEntries(fields.filter((f) => f in pr).map((f) => [f, pr[f]])))
+console.log(JSON.stringify(args[1] === 'view' ? asked[0] : asked))
 `
     writeFileSync(join(binDir, 'gh'), script)
     chmodSync(join(binDir, 'gh'), 0o755)
@@ -1340,6 +1342,13 @@ console.log(JSON.stringify(listing.map((pr) => Object.fromEntries(fields.filter(
   it('the search a cancel uses asks for isDraft and returns nothing for a draft', () => {
     list({ ...draft, baseRefName: resolveParentBranch() })
     expect(findOpenDefaultBranchPrForBranch(branch)).toBeNull()
+    expect(askedFields()).toContain('isDraft')
+  })
+
+  it("the Developer's pull request view asks for isDraft and is empty for a draft", async () => {
+    list({ ...draft, state: 'OPEN', body: 'draft body' })
+    const view = await defaultReadPrView({ branch, repo: null })
+    expect(view).toMatchObject({ prNumber: null, state: null, head: null, body: null })
     expect(askedFields()).toContain('isDraft')
   })
 

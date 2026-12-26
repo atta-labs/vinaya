@@ -875,7 +875,7 @@ export function projectPrReviews(raw: unknown): DevPullRequestView['reviews'] {
   return reviews
 }
 
-/** O2/O3: the loop's view of the PR for the `read_pull_request` tool — `gh pr view --json`, a null-filled view when none is open, plus each failed check's log tail on its head. */
+/** O2/O3: the loop's view of the PR for the `read_pull_request` tool — `gh pr view --json`, a null-filled view when none is open or the open one is a draft, plus each failed check's log tail on its head. */
 export async function defaultReadPrView(input: {
   branch: string
   repo: { owner: string; repo: string } | null
@@ -893,7 +893,7 @@ export async function defaultReadPrView(input: {
   try {
     raw = execFileSync(
       'gh',
-      ['pr', 'view', input.branch, '--json', 'number,state,headRefOid,statusCheckRollup,reviews,body'],
+      ['pr', 'view', input.branch, '--json', 'number,state,headRefOid,statusCheckRollup,reviews,body,isDraft'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
     )
   } catch {
@@ -901,6 +901,7 @@ export async function defaultReadPrView(input: {
   }
   try {
     const j = JSON.parse(raw) as Record<string, unknown>
+    if (j.state === 'OPEN' && j.isDraft === true) return empty
     const head = typeof j.headRefOid === 'string' ? j.headRefOid : null
     return {
       prNumber: typeof j.number === 'number' ? j.number : null,
