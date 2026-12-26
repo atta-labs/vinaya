@@ -1463,13 +1463,13 @@ Each tool runs in the driver behind the gates publishing already has — `publis
 
 **What a Developer can write in its agent's own configuration paths.** Those paths are `.claude` and `.mcp.json` for Claude Code, `.codex` and `.agents` for Codex. A task's Surface opens no agent configuration folder.
 
-On the Engine the whole worktree is a writable root of the Developer, these paths included, but the sandbox of Codex still keeps `.codex` and `.agents` read-only. The generated write hook refuses a file write only outside the writable roots. Each agent's own sandbox refuses more: Claude Code refuses its shell some paths under `.claude`, such as `.claude/settings.json` and `.claude/skills`, by the vendor's own choice.
+On the Engine the whole worktree is a writable root of the Developer, these paths included, but the sandbox of Codex still keeps `.codex` and `.agents` read-only. The generated write hook refuses a file write outside the writable roots and, for a Claude Code Developer, to the places that make git start a program (`harness/kernel/isolation/isolation.md`, item 14); no configuration path of the agent is among them. Each agent's own sandbox refuses more: Claude Code refuses its shell some paths under `.claude`, such as `.claude/settings.json` and `.claude/skills`, by the vendor's own choice.
 
 Under `vinaya-dispatch` the write hook refuses the file tools of Claude Code every one of these paths, and the sandbox of Codex keeps `.codex` and `.agents` read-only. For a Claude Code launch the hook's paths are `.claude` and `.mcp.json`, its own.
 
 No launch of Claude Code loads the branch's settings. A push that changes an agent's settings is judged apart from the write: see "A refused protected path tells the Developer the way on" above, and `isolation.md` §4 item 12 for the launch detail.
 
-<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:? { allowWrite: writableRoots, denyRead } -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:? { allowWrite: writableRoots, denyRead, ...refusal } -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/agents/codex/config.ts contains:`writable_roots = [${writable}]` -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/agents/own-config-paths.ts contains:export function agentConfigProtectedSubpaths( -->
 

@@ -469,6 +469,7 @@ import {
   type BoundFunctions,
   defaultRefreshPrEvidence,
   createRoleLaunchers,
+  surfaceInOf,
   sandboxProbePlanFor,
   worktreeCommit,
   type HeldVerdictRole,
@@ -2544,7 +2545,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         allowUnixSockets: options.allowUnixSockets === true,
         ...(devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec }),
         stageCodexLogin: true,
-        timeouts: roleTimeouts(lifecycle.dispatchConfig)
+        timeouts: roleTimeouts(lifecycle.dispatchConfig),
+        // Read at each generation: a continued run may dispatch from the first one.
+        surfaceIn: options.taskInput ? surfaceInOf(options.taskInput) : []
       })
     const roles: Record<string, RoleLauncher[string]> = { ...generateRoleLaunchers() }
     // Each Developer launch carries the turn schema the standalone loop builds per turn: the task's current

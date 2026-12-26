@@ -41,7 +41,7 @@ import { processFolderFor, programForWords } from '../tools/programs'
 import { refreshPrEvidence } from './refresh-evidence'
 import { guardedSpawnSync } from '@harness/kernel/gates/checks/guarded-spawn'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
-import type { GeneratedAgentConfig, GeneratorPaths } from '@harness/kernel/isolation/policy'
+import { type GeneratedAgentConfig, type GeneratorPaths, TRACKED_HOOK_FOLDERS } from '@harness/kernel/isolation/policy'
 import type { TrialLaunch } from '@harness/kernel/isolation/trial'
 import {
   createRoleLauncher,
@@ -1050,7 +1050,7 @@ type Judged =
   | { ok: false; failures: string[] }
 
 /** The `in:` globs of the task's frozen brief Surface; none when the brief cannot be read, which covers no path. */
-function surfaceInOf(task: TaskInput): string[] {
+export function surfaceInOf(task: TaskInput): string[] {
   let brief = ''
   try {
     brief = task.frozenBrief?.() ?? ''
@@ -4152,9 +4152,19 @@ export function createRoleLaunchers(options: {
   timeouts?: Readonly<Record<string, number>>
   /** An evaluation trial: every role launches with the closed settings. Claude Code only. */
   trial?: TrialLaunch
+  /** The task's Surface `in:` globs: a tracked hook folder one of them covers is left writable. */
+  surfaceIn?: readonly string[]
 }): RoleLauncher {
   if (options.trial !== undefined && options.vendor !== 'claude-code')
     throw new Error('an evaluation trial runs Claude Code only; no agent is started')
+  // An entry for the folder itself or one above it opens a hook folder; an entry for one file inside it does not.
+  const openHookFolders = TRACKED_HOOK_FOLDERS.filter((folder) =>
+    (options.surfaceIn ?? []).some((glob) => {
+      const named = glob.replace(/\/\*\*?$/, '').replace(/\/+$/, '')
+      // A trailing single star names direct children only, so on a folder above it opens nothing below them.
+      return folder === named || (!glob.endsWith('/*') && folder.startsWith(`${named}/`))
+    })
+  )
   const launchers: Record<string, ReturnType<typeof createRoleLauncher>> = {}
   for (const role of VINAYA_LAUNCHED_ROLES) {
     const grants = withEffort(
@@ -4170,6 +4180,7 @@ export function createRoleLaunchers(options: {
       mcpCommand: options.mcpCommands?.[role] ?? options.mcpCommand,
       variables: options.variables,
       allowUnixSockets: options.allowUnixSockets,
+      openHookFolders,
       ...(options.trial === undefined ? {} : { trial: options.trial }),
       ...(options.devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec: options.devToolsTimeoutSec })
     }

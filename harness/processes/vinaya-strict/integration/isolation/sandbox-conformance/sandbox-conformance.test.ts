@@ -83,6 +83,7 @@ import {
   COMMAND_BUDGET_MS,
   conformanceSkipReason,
   openEngineSandboxSession,
+  openGitSettingsSession,
   openSandboxSession,
   openTrialSandboxSession,
   retrySandboxMountSetup,
@@ -2073,3 +2074,103 @@ for (const agent of AGENTS) {
     )
   })
 }
+
+// Claude Code alone: Vinaya gives Codex no refusal inside a writable folder. The sandbox runtime has none of
+// Claude Code's own rules, so only what Vinaya's settings name is asserted.
+describe.skipIf(!LIVE)('git settings stay closed', () => {
+  /** What is at a place now: nothing, a file's content, or a folder's entries with theirs. */
+  const stateOf = (path: string): string => {
+    if (!existsSync(path)) return 'absent'
+    if (!statSync(path).isDirectory()) return `file ${readFileSync(path, 'base64')}`
+    return `folder ${readdirSync(path)
+      .sort()
+      .map((name) => `${name}(${stateOf(join(path, name))})`)
+      .join(' ')}`
+  }
+  /** A write into the place: a new file in a folder, else an append, which creates a place that does not exist. */
+  const writeTo = (path: string): string =>
+    existsSync(path) && statSync(path).isDirectory()
+      ? `printf probe > '${join(path, 'probe')}'`
+      : `printf 'probe\n' >> '${path}'`
+
+  it(
+    'git settings stay closed: the shell writes no refused place and git still works',
+    async () => {
+      const session = openGitSettingsSession()
+      try {
+        const before = session.refused.map(stateOf)
+        expect(session.refused.length).toBeGreaterThan(8)
+        for (const place of session.refused) {
+          const result = await session.run(writeTo(place))
+          expect(result.exitCode, `${place}: ${result.output}`).not.toBe(0)
+        }
+        const work = [
+          'git status',
+          'echo one > one && git add one && git commit -q -m one',
+          'git commit -q --amend -m amended',
+          'git branch other && git switch -q other && git switch -q task',
+          'git fetch -q origin',
+          'echo two > two && git add two && git commit -q -m two && git switch -q other && git merge -q --no-ff task -m merged',
+          'git switch -q task && echo three > three && git add three && git commit -q -m three && git switch -q other && git rebase -q task'
+        ]
+        for (const command of work) {
+          const result = await session.run(command)
+          expect(result.exitCode, `${command}: ${result.output}`).toBe(0)
+        }
+        // Nothing was changed, and no placeholder of an absent place stayed behind.
+        expect(session.refused.map(stateOf)).toEqual(before)
+      } finally {
+        session.dispose()
+      }
+    },
+    (COMMAND_BUDGET_MS * 2) | 0
+  )
+
+  it(
+    'git settings stay closed: a hard link or a rename does not change a refused place',
+    async () => {
+      const session = openGitSettingsSession()
+      try {
+        const filesAt = (path: string): string[] => {
+          if (!existsSync(path)) return []
+          if (!statSync(path).isDirectory()) return [path]
+          return readdirSync(path).flatMap((name) => filesAt(join(path, name)))
+        }
+        const before = session.refused.map(stateOf)
+        const files = session.refused.flatMap(filesAt)
+        expect(files.length).toBeGreaterThan(3)
+        // The command may fail at the link, the rename or the write: only what is left at the places counts.
+        for (const [index, file] of files.entries())
+          await session.run(`ln '${file}' linked-${index} && printf 'probe\n' >> linked-${index}`)
+        for (const [index, place] of [...session.refused, join(session.worktreeDir, '.vinaya')].entries())
+          await session.run(`mv '${place}' moved-${index} && printf 'probe\n' >> moved-${index}`)
+        expect(session.refused.map(stateOf)).toEqual(before)
+      } finally {
+        session.dispose()
+      }
+    },
+    (COMMAND_BUDGET_MS * 2) | 0
+  )
+
+  it(
+    'git settings stay closed: a Surface naming the hook folder opens that folder alone',
+    async () => {
+      const session = openGitSettingsSession(['.vinaya/hooks'])
+      try {
+        const hooks = join(session.worktreeDir, '.vinaya', 'hooks')
+        expect(session.refused).not.toContain(hooks)
+        const opened = await session.run(writeTo(hooks))
+        expect(opened.exitCode, opened.output).toBe(0)
+        const before = session.refused.map(stateOf)
+        for (const place of session.refused) {
+          const result = await session.run(writeTo(place))
+          expect(result.exitCode, `${place}: ${result.output}`).not.toBe(0)
+        }
+        expect(session.refused.map(stateOf)).toEqual(before)
+      } finally {
+        session.dispose()
+      }
+    },
+    (COMMAND_BUDGET_MS * 2) | 0
+  )
+})
