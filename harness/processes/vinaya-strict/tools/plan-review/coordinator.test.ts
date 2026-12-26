@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { ensureRunDir } from '@harness/kernel/run-paths'
 import {
   DEFAULT_REVIEW_AGENT,
   DEFAULT_REVIEW_ROUND_LIMIT,
@@ -908,7 +907,7 @@ describe('review stops when it makes no progress', () => {
       decisions: []
     })
     const file = reviewStatePath(runtimeDir, 'demo-v1')
-    ensureRunDir(dirname(file), runtimeDir)
+    mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, text)
     const status = statusOf(harness())
     expect([status.roundsSpent, status.roundsAllowed, status.limitReached]).toEqual([3, 4, false])
