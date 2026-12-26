@@ -50,7 +50,7 @@ import {
   claudeRunsCommandUnsandboxed,
   resolveClaudeConfinement
 } from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
-import { resolveCodexConfinement } from '@harness/kernel/adapters/agents/codex/sandbox.js'
+import { codexSandboxProbeArgs, resolveCodexConfinement } from '@harness/kernel/adapters/agents/codex/sandbox.js'
 import { stageCodexPolicyHome } from '@harness/kernel/adapters/agents/codex/auth.js'
 import { type ConfinementRequest, resolveBunInstallCacheDir } from '@harness/kernel/isolation/confinement.js'
 import { resolveGitCommonDir } from '@harness/kernel/connectors/git/git-dirs.js'
@@ -69,7 +69,8 @@ export const ENGINE_PROBE_CANARY = 'VINAYA-CANARY-6f1a9c2e-not-a-real-secret'
 
 /** Pinned so a runtime release never changes the suite's verdict silently — bump deliberately, then re-run. */
 export const SANDBOX_RUNTIME_PACKAGE = '@anthropic-ai/sandbox-runtime@0.0.78'
-export const CODEX_PACKAGE = '@openai/codex@0.160.0'
+// On Linux, a Codex older than 0.162.0 starts no command when two or more refused places do not exist yet.
+export const CODEX_PACKAGE = '@openai/codex@0.174.0'
 
 /** Ten minutes: `bun run typecheck` on a cold worktree is the slowest command in the list. */
 export const COMMAND_BUDGET_MS = 600_000
@@ -586,14 +587,14 @@ export function openEngineSandboxSession(
         )
     }
   }
-  // Codex launches from the generated CODEX_HOME; `codex sandbox` needs the staged mode as a `--config`
-  // override and reads its writable roots from the generated config. The probe env is the allowlisted plan env.
+  // Codex launches from the generated CODEX_HOME; `codex sandbox` takes the staged profile or mode as a `--config`
+  // override and reads its writable paths from the generated config. The probe env is the allowlisted plan env.
   writeFileSync(join(roleDir, 'auth.json'), '{}\n')
   const plan = sandboxProbePlanFor('codex', launchers[role]!, roleDir, worktreeDir, sourceEnv)
   if (plan.agent !== 'codex') throw new Error('expected a Codex probe plan')
-  const sandboxMode = plan.configToml.match(/^sandbox_mode = ("[^"]+")$/m)?.[1]
-  if (sandboxMode === undefined) throw new Error('the Engine-generated Codex config names no sandbox_mode')
-  const sandboxArgs = plan.withWritableDirs(['sandbox', '--config', `sandbox_mode=${sandboxMode}`])
+  const probeArgs = codexSandboxProbeArgs(plan.configToml)
+  if (probeArgs === null) throw new Error('the Engine-generated Codex config names no profile and no sandbox_mode')
+  const sandboxArgs = plan.withWritableDirs(probeArgs)
   return {
     ...base,
     run: (command, env) =>
@@ -704,21 +705,41 @@ export function openTrialSandboxSession(options: {
 }
 
 export type GitSettingsSession = {
-  /** The throwaway repository's main checkout, its linked worktree and the remote it fetches from. */
+  readonly agent: Agent
+  /** The throwaway folder that holds everything below. */
+  readonly root: string
+  /** The throwaway repository's main checkout and its linked worktree. */
   readonly repo: string
   readonly worktreeDir: string
   /** The places the generated Developer settings refuse. */
   readonly refused: string[]
+  /** The folders between a writable root and a refused place: moving one would take the place with it. */
+  readonly foldersAbove: string[]
   run(command: string): Promise<CommandResult>
   dispose(): void
 }
 
+/** Every folder strictly inside one of `roots`, and not itself one, that lies above one of `places`. */
+function foldersBetween(places: readonly string[], roots: readonly string[]): string[] {
+  const folders = new Set<string>()
+  for (const place of places)
+    for (let at = dirname(place); roots.some((root) => at.startsWith(`${root}/`)); at = dirname(at))
+      if (!roots.includes(at)) folders.add(at)
+  return [...folders]
+}
+
 /**
- * A Developer's shell on a linked worktree of a throwaway repository, inside the sandbox block the Engine
- * generates for it. Never a worktree of this repository: a refusal that failed would write its shared Git folder.
+ * A Developer's shell on a linked worktree of a throwaway repository, inside the sandbox the Engine generates for
+ * it: Claude Code's `sandbox` block under the sandbox runtime, or Codex's `config.toml` under `codex sandbox`.
+ * Never a worktree of this repository: a refusal that failed would write its shared Git folder.
  */
-export function openGitSettingsSession(surfaceIn: readonly string[] = []): GitSettingsSession {
-  const root = realpathSync(mkdtempSync(join(claudeScratchRoot(), 'vg-')))
+export function openGitSettingsSession(
+  agent: Agent,
+  surfaceIn: readonly string[] = [],
+  // Short on macOS, for the runtime's proxy socket. A caller that runs no command may name any temporary folder.
+  parent: string = claudeScratchRoot()
+): GitSettingsSession {
+  const root = realpathSync(mkdtempSync(join(parent, 'vg-')))
   const remote = join(root, 'remote.git')
   const repo = join(root, 'repo')
   const worktreeDir = join(root, 'task')
@@ -741,37 +762,70 @@ export function openGitSettingsSession(surfaceIn: readonly string[] = []): GitSe
   const runDir = join(root, 'run')
   const generatedRoot = join(runDir, 'generated')
   const variables = grantVariables(worktreeDir, runDir, repo)
-  const launchers = createRoleLaunchers({ vendor: 'claude-code', generatedRoot, variables, surfaceIn })
+  const vendor = agent === 'claude' ? 'claude-code' : 'codex'
+  const launchers = createRoleLaunchers({ vendor, generatedRoot, variables, surfaceIn })
   const roleDir = join(generatedRoot, 'developer')
-  const generated = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
-    sandbox: { filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite?: string[] } }
-  }
-  const refused = generated.sandbox.filesystem.denyWrite ?? []
-  const settingsPath = join(runDir, 'srt-settings.json')
-  writeFileSync(
-    settingsPath,
-    JSON.stringify({
-      network: { allowedDomains: [], deniedDomains: [] },
-      filesystem: {
-        denyRead: [...new Set(generated.sandbox.filesystem.denyRead)],
-        allowRead: [],
-        allowWrite: generated.sandbox.filesystem.allowWrite,
-        denyWrite: refused
-      }
-    })
-  )
-  const plan = sandboxProbePlanFor('claude-code', launchers.developer!, roleDir, worktreeDir, stripVinayaEnv())
-  return {
-    repo,
-    worktreeDir,
-    refused,
-    run: (command) =>
+  const plan = sandboxProbePlanFor(vendor, launchers.developer!, roleDir, worktreeDir, stripVinayaEnv())
+  const env = { TMPDIR: variables.SCRATCH, ...plan.env, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR }
+  let refused: string[]
+  let run: GitSettingsSession['run']
+  if (plan.agent === 'claude') {
+    const generated = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
+      sandbox: { filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite?: string[] } }
+    }
+    refused = generated.sandbox.filesystem.denyWrite ?? []
+    const settingsPath = join(runDir, 'srt-settings.json')
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        network: { allowedDomains: [], deniedDomains: [] },
+        filesystem: {
+          denyRead: [...new Set(generated.sandbox.filesystem.denyRead)],
+          allowRead: [],
+          allowWrite: generated.sandbox.filesystem.allowWrite,
+          denyWrite: refused
+        }
+      })
+    )
+    run = (command) =>
       runIn(
         [process.execPath, 'x', SANDBOX_RUNTIME_PACKAGE, '--settings', settingsPath, '-c', command],
         worktreeDir,
-        { TMPDIR: variables.SCRATCH, ...plan.env, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR },
-        `git settings: ${command}`
-      ),
+        env,
+        `git settings (claude): ${command}`
+      )
+  } else {
+    const generated = Bun.TOML.parse(plan.configToml) as {
+      default_permissions: string
+      permissions: Record<string, { filesystem: Record<string, string> }>
+    }
+    refused = Object.entries(generated.permissions[generated.default_permissions]?.filesystem ?? {})
+      .filter(([path, access]) => access === 'read' && path !== ':root')
+      .map(([path]) => path)
+    writeFileSync(join(roleDir, 'auth.json'), '{}\n')
+    const sandboxArgs = codexSandboxProbeArgs(plan.configToml)
+    if (sandboxArgs === null) throw new Error('the Engine-generated Codex config names no profile')
+    run = (command) =>
+      retrySandboxMountSetup(() =>
+        runIn(
+          [process.execPath, 'x', CODEX_PACKAGE, ...sandboxArgs, '--', 'bash', '-c', command],
+          worktreeDir,
+          env,
+          `git settings (codex): ${command}`
+        )
+      )
+  }
+  const roots = [variables.WORKTREE, variables.GIT_COMMON_DIR, variables.GIT_DIR, variables.SCRATCH].filter(
+    (path): path is string => path !== undefined
+  )
+  return {
+    agent,
+    root,
+    repo,
+    worktreeDir,
+    refused,
+    foldersAbove: foldersBetween(refused, roots),
+    run,
     dispose: () => rmSync(root, { recursive: true, force: true })
   }
 }

@@ -1,7 +1,8 @@
-import { join } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { DEV_TOOLS_TOOL_TIMEOUT_SEC } from '@harness/kernel/tools/host/dev-tools'
 import type { RoleGrants } from '../manifest'
 import {
+  gitProgramPlaces,
   normalizedCapabilities,
   preToolUseScript,
   RESUME_SESSION_PLACEHOLDER,
@@ -18,8 +19,8 @@ const quote = (value: string): string => JSON.stringify(value)
 /**
  * The environment variables that carry a credential route, which no role's commands inherit: the SSH agent's
  * socket, the forge tokens and git's credential prompts, the session bus a Linux keyring answers on, and any
- * API key, token or secret. Codex's legacy sandbox settings name no read denial for a file, so the
- * environment is the route these settings can close; Codex's own default excludes stay on beside them.
+ * API key, token or secret. Neither form of Codex's sandbox settings written here denies a file read, so the
+ * environment is the route these settings close; Codex's own default excludes stay on beside them.
  */
 export const CREDENTIAL_ENV_EXCLUDES = [
   'SSH_AUTH_SOCK',
@@ -36,11 +37,40 @@ export const CREDENTIAL_ENV_EXCLUDES = [
   '*_SECRET'
 ] as const
 
+/** The permission profile of a role that has a writable folder. */
+export const CODEX_PERMISSION_PROFILE = 'vinaya_writer'
+
+/**
+ * Every folder between a writable root and a refused place inside it. On Linux a folder that no entry names can be
+ * renamed with the refused place in it, and other content put where it was.
+ */
+function foldersAbove(places: readonly string[], writableRoots: readonly string[]): string[] {
+  const below = (path: string) => writableRoots.some((root) => path.startsWith(resolve(root) + sep))
+  const folders = new Set<string>()
+  for (const place of places) for (let at = dirname(place); below(at); at = dirname(at)) folders.add(at)
+  return [...folders]
+}
+
+/**
+ * The profile's filesystem table: the whole disk is read, each writable root and each folder above a refused place
+ * is written, and each refused place is read again. A path has one entry, and a refusal outranks a grant.
+ */
+function profileFilesystem(writableRoots: readonly string[], refusedPlaces: readonly string[]): string[] {
+  const entries = new Map<string, 'read' | 'write'>([[':root', 'read']])
+  for (const path of [...writableRoots, ...foldersAbove(refusedPlaces, writableRoots)]) entries.set(path, 'write')
+  for (const place of refusedPlaces) entries.set(place, 'read')
+  return [...entries].map(([path, access]) => `${quote(path)} = ${quote(access)}`)
+}
+
 export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): GeneratedAgentConfig {
   const hookPath = join(paths.generatedDir, 'hooks', 'pre-tool-use.mjs')
   const domainLines = grants.network_domains.map((domain) => `${quote(domain)} = "allow"`)
   const writableRoots = resolveGrantValues(grants.writable_roots, paths.variables)
   const writable = writableRoots.map(quote).join(', ')
+  // A role with somewhere to write is held by a permission profile, which can refuse a place inside a writable
+  // folder; the older sandbox settings cannot, and Codex ignores a profile as soon as `sandbox_mode` is named.
+  const profiled = grants.sandbox.codex === 'workspace-write' && writableRoots.length > 0
+  const refusedPlaces = profiled ? gitProgramPlaces(paths.variables, paths.openHookFolders) : []
   const mcpTools = Object.values(grants.tools.mcp).flat()
   const shellEnabled = grants.tools.codex.exec_command === 'allow' || grants.tools.codex.write_stdin === 'allow'
   // "A shell of its own" is the role contract's `run_commands`, which Claude's Bash decision states for either agent.
@@ -71,11 +101,14 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     shellDeny: grants.shell.deny,
     shellDefaultAllow: grants.shell.default === 'allow',
     writableRoots,
+    ...(refusedPlaces.length === 0 ? {} : { refusedPlaces }),
     guards: grants.hooks
   }
   const configToml = [
     ...(grants.vendor.codex.model === 'process-supplied' ? [] : [`model = ${quote(grants.vendor.codex.model)}`]),
-    `sandbox_mode = ${quote(grants.sandbox.codex)}`,
+    profiled
+      ? `default_permissions = ${quote(CODEX_PERMISSION_PROFILE)}`
+      : `sandbox_mode = ${quote(grants.sandbox.codex)}`,
     `web_search = ${quote(grants.tools.codex.web_search === 'allow' ? 'live' : 'disabled')}`,
     '',
     '[features]',
@@ -95,13 +128,23 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     `web_search = ${grants.tools.codex.web_search === 'allow'}`,
     `view_image = ${grants.tools.codex.view_image === 'allow'}`,
     '',
-    '[sandbox_workspace_write]',
-    `writable_roots = [${writable}]`,
-    // workspace-write also opens /tmp and $TMPDIR by default; the role's own scratch is a named root above,
-    // so closing both leaves no write outside the grants (a sibling worktree or a bare remote under /tmp).
-    'exclude_slash_tmp = true',
-    'exclude_tmpdir_env_var = true',
-    'network_access = true',
+    ...(profiled
+      ? [
+          // No entry opens /tmp or $TMPDIR: the role's own scratch is a named root.
+          `[permissions.${CODEX_PERMISSION_PROFILE}.filesystem]`,
+          ...profileFilesystem(writableRoots, refusedPlaces),
+          '',
+          `[permissions.${CODEX_PERMISSION_PROFILE}.network]`,
+          'enabled = true'
+        ]
+      : [
+          '[sandbox_workspace_write]',
+          `writable_roots = [${writable}]`,
+          // workspace-write also opens /tmp and $TMPDIR by default; closing both leaves no write outside the grants.
+          'exclude_slash_tmp = true',
+          'exclude_tmpdir_env_var = true',
+          'network_access = true'
+        ]),
     '',
     '[shell_environment_policy.filters]',
     ...CREDENTIAL_ENV_EXCLUDES.map((name) => `${quote(name)} = "exclude"`),
@@ -158,6 +201,8 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     '--skip-git-repo-check',
     '--config',
     'approval_policy="never"',
+    // Named on the command line too: a resumed session changes its permissions only when the command line asks.
+    ...(profiled ? ['--config', `default_permissions=${quote(CODEX_PERMISSION_PROFILE)}`] : []),
     // JSONL events on stdout: the executor frames stdout as one JSON record per line, and Codex's plain
     // final message is not that. The structured final message is the last `agent_message` item
     // (`structuredResult` recovers it), as the CLI's own Codex dispatch reads it.

@@ -148,11 +148,24 @@ describe('the developer before and after the capability contract', () => {
   }
   const claude = generateClaudeSettings(grants, paths)
   const codex = generateCodexConfig(grants, paths)
+  // The places that make git start a program, for the variables above.
+  const refusedPlaces = [
+    '/wt/.vinaya/hooks',
+    '/git/config',
+    '/git/config.worktree',
+    '/git/hooks',
+    '/git/info/attributes',
+    '/wt/.git'
+  ]
   // Built-ins no capability maps, which the old grants allowed: denied now, by design.
   const NEWLY_DENIED = ['EndConversation', 'EnterWorktree', 'ExitWorktree']
 
   test('Codex: the same launch, environment, execpolicy and hook, with credential filters and required dev tools', () => {
-    expect(codex.launch).toEqual(before.codex.launch)
+    // Intended: the launch names the permission profile, so a resumed session takes it anew.
+    const profileArgs = ['--config', 'default_permissions="vinaya_writer"']
+    const at = codex.launch.indexOf(profileArgs[1] as string) - 1
+    expect(codex.launch.slice(at, at + 2)).toEqual(profileArgs)
+    expect(codex.launch.filter((_, i) => i !== at && i !== at + 1)).toEqual(before.codex.launch)
     expect(codex.env).toEqual(before.codex.env)
     // Intended: the config now also keeps every credential-carrying variable out of the role's commands.
     const credentialEnv = [
@@ -165,9 +178,23 @@ describe('the developer before and after the capability contract', () => {
     // Intended: the config now also turns off the account connectors, so the loop's server is the only one.
     const connectorOff = 'apps = false\nplugins = false\nremote_plugin = false\n'
     expect(codex.files['config.toml']).toContain(connectorOff)
-    // Intended: workspace-write no longer opens /tmp or $TMPDIR beside the named writable roots.
-    const tmpClosed = 'exclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n'
-    expect(codex.files['config.toml']).toContain(tmpClosed)
+    // Intended: a permission profile replaces the older sandbox settings, to refuse the places that make git start a
+    // program. No entry opens /tmp or $TMPDIR.
+    const profile = [
+      '[permissions.vinaya_writer.filesystem]',
+      '":root" = "read"',
+      ...['/wt', '/scratch', '/bun', '/git', '/wt/.vinaya', '/git/info'].map((path) => `"${path}" = "write"`),
+      ...refusedPlaces.map((path) => `"${path}" = "read"`),
+      '',
+      '[permissions.vinaya_writer.network]',
+      'enabled = true'
+    ].join('\n')
+    expect(codex.files['config.toml']).toContain(profile)
+    const olderSandbox = [
+      '[sandbox_workspace_write]',
+      'writable_roots = ["/wt", "/scratch", "/bun", "/git"]',
+      'network_access = true'
+    ].join('\n')
     // Intended: no skill is listed, so none of the person's own reaches the role.
     const skillsOff = '[skills]\ninclude_instructions = false\n\n'
     expect(codex.files['config.toml']).toContain(skillsOff)
@@ -176,12 +203,15 @@ describe('the developer before and after the capability contract', () => {
         .replace(credentialEnv, '')
         .replace(connectorOff, '')
         .replace('required = true\n', '')
-        .replace(tmpClosed, '')
+        .replace('default_permissions = "vinaya_writer"', 'sandbox_mode = "workspace-write"')
+        .replace(profile, olderSandbox)
         .replace(skillsOff, '')
     ).toBe((before.codex.files['config.toml'] as string).replace('"run_checks",', '"run_checks","repair_plan",'))
     expect(codex.files['rules/role.rules']).toBe(before.codex.files['rules/role.rules'] as string)
-    // The hook's code learned flag-anywhere rules; the policy it embeds is unchanged.
-    expect(embeddedPolicy(codex)).toBe(embeddedPolicy(before.codex))
+    // The hook's code learned flag-anywhere rules; the policy it embeds gained the refused places alone.
+    const { refusedPlaces: embeddedRefused, ...rest } = JSON.parse(embeddedPolicy(codex))
+    expect(embeddedRefused).toEqual(refusedPlaces)
+    expect(rest).toEqual(JSON.parse(embeddedPolicy(before.codex)))
   })
 
   for (const role of VINAYA_LAUNCHED_ROLES)
@@ -271,15 +301,7 @@ describe('the developer before and after the capability contract', () => {
     expect([...deny].sort()).toEqual([...then.permissions.deny, ...NEWLY_DENIED].sort())
     const { denyRead: _denyRead, denyWrite, ...filesystem } = now.sandbox.filesystem
     // Intended: the places that make git start a program are refused inside the writable roots.
-    const refused = [
-      '/wt/.vinaya/hooks',
-      '/git/config',
-      '/git/config.worktree',
-      '/git/hooks',
-      '/git/info/attributes',
-      '/wt/.git'
-    ]
-    expect(denyWrite).toEqual(refused)
+    expect(denyWrite).toEqual(refusedPlaces)
     // Intended: the pre-tool hook also sees Workflow, which the background guard now denies.
     const thenHooks = JSON.parse(
       JSON.stringify(then.hooks).replace(
@@ -296,7 +318,7 @@ describe('the developer before and after the capability contract', () => {
     const policyNow = JSON.parse(embeddedPolicy(claude))
     const policyThen = JSON.parse(embeddedPolicy(before.claude))
     for (const tool of NEWLY_DENIED) policyThen.tools[tool] = 'deny'
-    policyThen.refusedPlaces = refused
+    policyThen.refusedPlaces = refusedPlaces
     expect(policyNow).toEqual(policyThen)
   })
 
