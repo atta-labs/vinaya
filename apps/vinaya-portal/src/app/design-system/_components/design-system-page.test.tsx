@@ -8,6 +8,7 @@ import { SIGNATURE, STATE_PANEL_STATES, STATUS_TABLE, ThemeProvider, ThemeSwitch
 import { act, type ReactElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { VinayaIntro } from '../../(site)/_components/hero-canvas/VinayaIntro'
 import { FindingsGrid } from '../../(site)/brain/findings/_components/FindingsGrid'
 import { MissionControlGrid } from '../../(site)/brain/mission-control/_components/MissionControlGrid'
 import { Controls } from './controls/Controls'
@@ -593,10 +594,35 @@ describe('the Product page', () => {
     for (const title of ['From plan to merge.', 'Mission Control']) expect(head?.textContent).toContain(title)
   })
 
-  it('shows the bento’s linked tiles, each as one link', () => {
-    const links = [...page.querySelectorAll('#bento a')]
-    expect(links).toHaveLength(5)
-    for (const link of links) expect(link.getAttribute('href')).toStartWith('/#part-')
+  it('shows the landing’s six product cards in the bento, each one link with its name, its line and its picture', () => {
+    const cardsOf = (from: ParentNode) =>
+      [...from.querySelectorAll('[data-slot=showcase-grid] > a')].map((card) => ({
+        name: card.querySelector('h3')?.textContent,
+        line: card.querySelector('p')?.textContent,
+        drawn: (card.querySelector('div[aria-hidden]')?.textContent ?? '').length > 0
+      }))
+    const cards = cardsOf(page.querySelector('#bento figure:first-of-type') ?? page.createElement('div'))
+    expect(cards.map(({ name }) => name)).toEqual([
+      'Vinaya Harness',
+      'Vinaya Factory',
+      'Vinaya Brain',
+      'Vinaya Log',
+      'Vinaya Engine',
+      'Log SDK'
+    ])
+    expect(cards.map(({ drawn }) => drawn)).toEqual(cards.map(() => true))
+    // the landing's own cards, word for word
+    expect(cards).toEqual(cardsOf(new JSDOM(renderToStaticMarkup(<VinayaIntro />)).window.document))
+    // from here each leads to the landing's section, or to the Factory's own page
+    const links = [...page.querySelectorAll('#bento a')].map((link) => link.getAttribute('href'))
+    expect(links).toEqual([
+      '/#part-harness',
+      '/factory',
+      '/#part-brain',
+      '/#part-log',
+      '/#part-engine',
+      '/#part-log-sdk'
+    ])
   })
 
   it('draws the shapes on shared lines with the pages’ own components and words', () => {

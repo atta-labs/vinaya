@@ -26,7 +26,7 @@ export const PRODUCT_GROUPS = [
       {
         id: 'bento',
         name: 'Bento',
-        line: 'The cards of the landing and of the Brain’s part pages',
+        line: 'Six product cards on the landing, and the picture tiles of the Brain’s part pages',
         wide: true
       },
       {
@@ -95,10 +95,10 @@ export const PRODUCT_GROUPS = [
       {
         id: 'station-tile',
         name: 'Station tile',
-        line: 'One station on a line of stages, on the landing and the factory page'
+        line: 'One station on a line of stages, on the Harness page and the factory page'
       },
       { id: 'station-line', name: 'Station line', line: 'A round of review, with its one way back', wide: true },
-      { id: 'flow-link', name: 'Flow link', line: 'Joins two windows in the pictures of the landing and the Brain' },
+      { id: 'flow-link', name: 'Flow link', line: 'Joins two windows of one picture, sparks running along it' },
       { id: 'small-picture', name: 'Small picture', line: 'One moment of a loop, on the pages of the two loops' },
       { id: 'loop-mark', name: 'Loop mark', line: 'Over the name of each loop’s page' },
       { id: 'hexagon-tile', name: 'Hexagon tile', line: 'In the switch for theme and surface' },

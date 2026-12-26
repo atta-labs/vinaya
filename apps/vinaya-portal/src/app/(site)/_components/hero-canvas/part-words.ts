@@ -1,5 +1,5 @@
-/* The five parts' names and words, written once for the landing: the summary tiles under the statement, the parts'
-   own sections and the Harness's and the Brain's portals at the foot all read from here, so a reader learns one set of
+/* The five parts' names and words, written once for the landing: the cards under the statement (which add a
+   shorter line of their own, VinayaIntro.tsx), the parts' own sections and the Harness's and the Brain's portals at the foot all read from here, so a reader learns one set of
    names and verbs. The harness runs the work, the Log records it, the Brain reads the record (findings and proposals
    are commands today, their screens are planned); the Engine runs Vinaya's own workflow, and the Log SDK is how a team
    connects the workflow it already has. The harness's words stop at the merge, which a person makes unless the merge
