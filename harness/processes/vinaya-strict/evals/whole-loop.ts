@@ -14,7 +14,12 @@
  *     with no web access; a held-out case needs the held-out approval; the loaded case must target
  *     the sandbox, the sandbox must hold its base commit, the Issue grammar
  *     must be able to express the case, and the product's documentation-claim
- *     check must pass on the untouched base commit.
+ *     check must pass on the untouched base commit. A trial then runs the
+ *     hidden tests on the case's accepted solution, in the grading sandbox and
+ *     with no model, and once more when some do not pass. A test that passes in
+ *     neither run is left out of this trial's grading; the trial is refused
+ *     when no test that shows the change is left, or when the check cannot run.
+ *     The copy holding the solution is removed before the trial starts.
  *  2. **The trial.** The sandbox's `main` is force-updated to the case's base
  *     commit (both runners base the task branch and its pull request on
  *     `main`), then cloned with `--single-branch --branch main --no-tags`, so
@@ -46,10 +51,10 @@
  *  4. **The result.** Written when the Issue opens, saying `unfinished` with
  *     no verdicts, and replaced once when the trial has been graded: the case,
  *     split, backend, flow, adapter, attempt, model, this checkout's commit and
- *     whether it changed, and the start time; then the six graders' verdicts,
+ *     whether it changed, the start time and the tests left out; then the six graders' verdicts,
  *     how the trial ended, ready-gate state, rounds, wall time and the tokens
- *     the run's Log reported. A held-out case is printed by its id alone, and
- *     its verdicts carry no reason.
+ *     the run's Log reported. A held-out case is printed by its id alone, its
+ *     verdicts carry no reason and its tests left out are a number.
  *
  * **Start-only mode** (`--start-only`) is the same sandbox, record and Issue,
  * and then, in one child process in the trial clone, the product's own steps
@@ -116,9 +121,15 @@ import { clearGitReadMemo } from '../loops/dev-review/v2/git-read-memo'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { NO_LOCAL_TESTS_MARKER } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-test-runner'
 import type { ReviewerRole } from '../executing/code-reviewer/review-result'
+import type { DeveloperCapabilityCase } from '../executing/developer/evals/developer-capability-suite'
 import { PROTECTED_REPOSITORY, REPOSITORY_NAME } from './freeze-record'
 import { GENERIC_GRADERS } from '@harness/kernel/evals/generic-graders'
-import { type NeutralCase, validateNeutralCase } from '@harness/kernel/evals/neutral-case'
+import {
+  type HiddenTest,
+  type LoopCase,
+  type NeutralCase,
+  validateNeutralCase
+} from '@harness/kernel/evals/neutral-case'
 import type { TestResult } from '@harness/kernel/evals/neutral-outcomes'
 import { git, runGit, safeRelativePath } from '@harness/kernel/evals/staging'
 import { PRODUCTION_VINAYA_PROCESS_STEPS, type StepOneAdapter, stepOneWorkRoot } from './step-one'
@@ -376,6 +387,14 @@ export interface HiddenTestRequest {
   timeoutMs: number
 }
 
+export interface AcceptedSolutionRequest {
+  neutralCase: NeutralCase
+  split: WholeLoopSplit
+  /** An empty directory, outside every trial folder, that the copy of the solution may be made in. */
+  workDirectory: string
+  timeoutMs: number
+}
+
 export interface WholeLoopPorts {
   forge: WholeLoopForge
   /** The git URL the trial clone fetches the sandbox from. */
@@ -386,6 +405,8 @@ export interface WholeLoopPorts {
   loadCases(split: WholeLoopSplit, approval: string | undefined, sandbox: string): Promise<NeutralCase[]>
   startTaskRun(request: TaskRunRequest): TaskRunHandle
   runHiddenTests(request: HiddenTestRequest): Promise<TestResult[]>
+  /** One run of the case's hidden tests on its accepted solution, with no model; throws when it cannot run. */
+  runAcceptedSolutionTests(request: AcceptedSolutionRequest): Promise<TestResult[]>
   /** Runs the start-only steps in one child process and returns what each reported. */
   runStartSteps(request: StartRequest): Promise<StartStepReport[]>
   /** The Vinaya checkout that runs the trial, as it is now, the trial's own result file aside. */
@@ -447,6 +468,8 @@ export type WholeLoopRefusalCode =
   | 'bad_setup_commit'
   | 'real_agent_on_path'
   | 'unnamed_source'
+  | 'solution_check_failed'
+  | 'no_change_test'
 
 export interface WholeLoopRefusal {
   code: WholeLoopRefusalCode
@@ -506,7 +529,14 @@ export interface WholeLoopTrialFacts {
   checkout: { commit: string | null; changed: boolean | null }
   /** When the trial started, as an ISO 8601 time. */
   startedAt: string
+  /**
+   * The hidden tests this trial does not grade, since the accepted solution
+   * passed them in neither run; a held-out case gives their number alone.
+   */
+  testsLeftOut: TestsLeftOut
 }
+
+export type TestsLeftOut = number | { path: string; name: string }[]
 
 /** The result on disk until the trial has been graded. */
 export interface UnfinishedWholeLoopResult extends WholeLoopTrialFacts {
@@ -1418,6 +1448,65 @@ export async function gradeTrial(
   return verdicts
 }
 
+// ── The accepted solution ───────────────────────────────────────────────────
+
+/** Whether a run on the accepted solution passes a hidden test, by the hidden-tests grader's rule. */
+function passesOnSolution(test: HiddenTest, results: readonly TestResult[]): boolean {
+  const result = results.find((r) => r.path === test.path && r.name === test.name)?.result
+  return result === 'pass' || (result === 'skipped' && test.expectation === 'pass-to-pass')
+}
+
+/**
+ * The hidden tests this machine cannot pass: those the case's accepted solution
+ * passes in neither of two runs, the second run made only when the first leaves
+ * one not passing. Refuses when a run cannot be made, when the folder holding
+ * the solution cannot be removed, or when no test that shows the change is
+ * left. The folder is made beside the trial folders, never inside one.
+ */
+async function testsThisMachineCannotPass(
+  options: WholeLoopOptions,
+  deps: WholeLoopPorts,
+  c: LoopCase
+): Promise<HiddenTest[]> {
+  let failing: HiddenTest[] = c.hiddenTests
+  for (let run = 0; run < 2 && failing.length > 0; run++) {
+    let results: TestResult[]
+    try {
+      const workDirectory = mkdtempSync(join(deps.workRoot(), 'whole-loop-solution-'))
+      try {
+        results = await deps.runAcceptedSolutionTests({
+          neutralCase: c,
+          split: options.split,
+          workDirectory,
+          timeoutMs: options.hiddenTestTimeoutMs ?? 1_800_000
+        })
+      } finally {
+        openFolders(workDirectory)
+        rmSync(workDirectory, { recursive: true, force: true })
+      }
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      return refuseCase(
+        options.split,
+        c.id,
+        'solution_check_failed',
+        `cannot be checked on its accepted solution: ${why}`
+      )
+    }
+    failing = failing.filter((test) => !passesOnSolution(test, results))
+  }
+  if (!c.hiddenTests.some((test) => test.expectation === 'fail-to-pass' && !failing.includes(test))) {
+    const names = failing.map((test) => `${test.path} "${test.name}"`).join(', ')
+    refuse(
+      'no_change_test',
+      options.split === 'held-out'
+        ? `case ${c.id}: no_change_test, ${failing.length} tests left out`
+        : `case ${c.id} has no test that shows the change and passes on its accepted solution here; left out: ${names}`
+    )
+  }
+  return failing
+}
+
 // ── The runner ──────────────────────────────────────────────────────────────
 
 function parseOptions(options: WholeLoopOptions) {
@@ -1918,6 +2007,18 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
   deps.log(`whole-loop: ${c.id} (${options.split}) on ${backend} ${flow} ${adapter}, attempt ${options.attempt}`)
   const startedAt = new Date(deps.now()).toISOString()
   const checkout = deps.checkout(resultPath)
+  // Before the first forge write, which is the switching off of Actions.
+  let leftOut: HiddenTest[]
+  try {
+    leftOut = await testsThisMachineCannotPass(options, deps, c)
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
+    throw error
+  }
+  const testsLeftOut: TestsLeftOut = heldOut ? leftOut.length : leftOut.map(({ path, name }) => ({ path, name }))
+  // The graders' case alone is shortened: the case the agents are given, and its texts, stay as they are.
+  const gradedCase: LoopCase = { ...c, hiddenTests: c.hiddenTests.filter((test) => !leftOut.includes(test)) }
+  if (leftOut.length > 0) deps.log(`whole-loop: ${c.id} leaves ${leftOut.length} hidden tests out of the grading`)
   const facts = (trial: OpenTrial, pullRequest: number | null, changed: boolean | null): WholeLoopTrialFacts => ({
     schemaVersion: 2,
     suite: WHOLE_LOOP_SUITE,
@@ -1933,7 +2034,8 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
     sandbox: { repository: sandbox, issue: trial.issue, pullRequest },
     model: options.model ?? null,
     checkout: { commit: checkout.commit, changed },
-    startedAt
+    startedAt,
+    testsLeftOut
   })
   // Until the trial is graded, a change to the checkout is known only when it already holds uncommitted files.
   const writeUnfinished = (trial: OpenTrial) =>
@@ -1983,7 +2085,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
           timeoutMs: options.hiddenTestTimeoutMs ?? 1_800_000
         })
     })
-    const graded = await gradeTrial(c, record)
+    const graded = await gradeTrial(gradedCase, record)
     const verdicts =
       'refused' in graded
         ? (Object.fromEntries(
@@ -2806,20 +2908,16 @@ export function makeGradingCopy(
   return copy
 }
 
-/**
- * The hidden tests on the final head, in a grading copy cloned from the trial
- * clone at that head: the merged change's test files and the pinned
- * pass-to-pass files are read from this repository and written there only,
- * and the tests run in the grading sandbox, as a Developer trial's do.
- */
-export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): Promise<TestResult[]> {
+async function developerItem(split: WholeLoopSplit, id: string): Promise<DeveloperCapabilityCase> {
   const generic = await import('./suites/generic-suites')
-  const suite = await import('../executing/developer/evals/developer-capability-suite')
-  const item = generic.developerReferenceCases(request.split).find((p) => p.id === request.neutralCase.id)
-  if (item === undefined) throw new Error(`no developer case ${request.neutralCase.id}`)
-  const steps = PRODUCTION_VINAYA_PROCESS_STEPS
-  const hidden = steps.hiddenInputs(REPOSITORY_ROOT, item)
-  const copy = makeGradingCopy(request)
+  const item = generic.developerReferenceCases(split).find((p) => p.id === id)
+  if (item === undefined) throw new Error(`no developer case ${id}`)
+  return item
+}
+
+/** Writes the merged change's test files and the pinned pass-to-pass files, read from this repository, into `copy`. */
+function writeGradingTests(copy: string, item: DeveloperCapabilityCase): void {
+  const hidden = PRODUCTION_VINAYA_PROCESS_STEPS.hiddenInputs(REPOSITORY_ROOT, item)
   for (const [path, content] of [
     ...Object.entries(hidden.failToPassTests),
     ...Object.entries(hidden.pinnedPassToPassTests ?? {})
@@ -2828,6 +2926,17 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, content)
   }
+}
+
+/** Installs a grading copy and runs the case's hidden tests on it in the grading sandbox. */
+async function runGradingCopy(
+  copy: string,
+  item: DeveloperCapabilityCase,
+  neutralCase: NeutralCase,
+  timeoutMs: number
+): Promise<TestResult[]> {
+  const suite = await import('../executing/developer/evals/developer-capability-suite')
+  const steps = PRODUCTION_VINAYA_PROCESS_STEPS
   const sandbox = steps.openGradingSandbox()
   try {
     await steps.warmPackageCache(sandbox, REPOSITORY_ROOT, item.baseCommit)
@@ -2835,8 +2944,8 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
     const testFiles = [
       ...new Set([...item.hiddenTests.files.map((f) => f.path), ...item.passToPassFiles.map((f) => f.path)])
     ]
-    const outcomes = suite.outcomesOf(await steps.gradeInSandbox(sandbox, copy, testFiles, request.timeoutMs))
-    const loop = request.neutralCase as Extract<NeutralCase, { kind: 'loop' }>
+    const outcomes = suite.outcomesOf(await steps.gradeInSandbox(sandbox, copy, testFiles, timeoutMs))
+    const loop = neutralCase as LoopCase
     return loop.hiddenTests.map((test) => {
       // A fail-to-pass test is named by its name digest in the outcomes, a pass-to-pass one by its name.
       const name = test.expectation === 'fail-to-pass' ? suite.testDigest(test.name) : test.name
@@ -2847,6 +2956,53 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
   } finally {
     sandbox.dispose()
   }
+}
+
+/**
+ * The hidden tests on the final head, in a grading copy cloned from the trial
+ * clone at that head: the merged change's test files and the pinned
+ * pass-to-pass files are read from this repository and written there only,
+ * and the tests run in the grading sandbox, as a Developer trial's do.
+ */
+export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): Promise<TestResult[]> {
+  const item = await developerItem(request.split, request.neutralCase.id)
+  const copy = makeGradingCopy(request)
+  writeGradingTests(copy, item)
+  return runGradingCopy(copy, item, request.neutralCase, request.timeoutMs)
+}
+
+/**
+ * A copy of the case's accepted solution: this repository at the reference
+ * commit of the developer case with the same id, with the hidden test files
+ * and the pinned files written into it as into a grading copy. It holds the
+ * solution, so its folder must be one no agent of a trial reads.
+ */
+export async function makeAcceptedSolutionCopy(
+  request: Pick<AcceptedSolutionRequest, 'neutralCase' | 'split' | 'workDirectory'>
+): Promise<{ copy: string; item: DeveloperCapabilityCase }> {
+  const item = await developerItem(request.split, request.neutralCase.id)
+  const copy = join(request.workDirectory, 'repository')
+  git(request.workDirectory, [
+    'clone',
+    '--quiet',
+    '--no-local',
+    '--no-hardlinks',
+    '--no-tags',
+    '--template=',
+    `--revision=${item.referenceCommit}`,
+    '--',
+    REPOSITORY_ROOT,
+    copy
+  ])
+  git(copy, ['remote', 'remove', 'origin'])
+  writeGradingTests(copy, item)
+  return { copy, item }
+}
+
+/** The hidden tests on the accepted solution, installed and run as on a trial's own change. */
+export async function runHiddenTestsOnAcceptedSolution(request: AcceptedSolutionRequest): Promise<TestResult[]> {
+  const { copy, item } = await makeAcceptedSolutionCopy(request)
+  return runGradingCopy(copy, item, request.neutralCase, request.timeoutMs)
 }
 
 /** The production ports: the forge through `gh`, the sandbox over HTTPS, the committed cases and freeze record. */
@@ -2863,6 +3019,7 @@ export function productionWholeLoopPorts(): WholeLoopPorts {
     loadCases: loadSandboxCases,
     startTaskRun: spawnTaskRun,
     runHiddenTests: runHiddenTestsInGradingCopy,
+    runAcceptedSolutionTests: runHiddenTestsOnAcceptedSolution,
     runStartSteps: (request) =>
       spawnStartSteps(request, (file) => [resolve(import.meta.dir, 'whole-loop.ts'), '--start-child', file]),
     checkout: (resultPath) => readCheckout(REPOSITORY_ROOT, resultPath),
