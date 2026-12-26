@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
 import { createLiveReading, FRESH_MS, LOG_SERVER_VARIABLE, READ_TOKEN_VARIABLE, recordsBase } from './log-reading'
+import * as publicTerminal from './public-terminal'
 import { parseLivePicture, parseLiveTerminal } from './wire'
 
 /* The live page's reading of the Log, over a records route that answers from records the Log SDK's own writer wrote. */
@@ -14,7 +15,11 @@ const RECORDS = 'https://log.example/v1/repos/atta-labs/vinaya/otlp/records'
 const HOUR = 60 * 60_000
 
 const scratch = mkdtempSync(join(tmpdir(), 'portal-live-'))
-afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+const terminalSwitch = { ...publicTerminal }
+afterAll(() => {
+  rmSync(scratch, { recursive: true, force: true })
+  mock.module('@/lib/live/public-terminal', () => terminalSwitch)
+})
 
 /** One finished task and one running task, as a records route stores them. */
 async function storedRecords(): Promise<string[]> {
@@ -189,6 +194,8 @@ describe('the routes', () => {
   /** The routes over a stubbed platform fetch, as a deployment runs them. */
   async function routes(answer: () => Response) {
     mock.module('server-only', () => ({}))
+    // The terminal route is judged open: closed, it answers nothing whatever it is asked.
+    mock.module('@/lib/live/public-terminal', () => ({ TERMINAL_IS_PUBLIC: true }))
     const asked: string[] = []
     const real = globalThis.fetch
     globalThis.fetch = (async (url: string) => {
