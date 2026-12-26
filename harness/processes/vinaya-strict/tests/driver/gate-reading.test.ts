@@ -1054,6 +1054,13 @@ exit 1
     expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT], gated)).toBe('pending')
   })
 
+  it('check skipped for a draft: an indexed draft flag or a reusable workflow keeps it unpassed too', () => {
+    const indexed = `${NEVER_ON_READY}# if: github.event.pull_request['draft'] == false\n`
+    const reusable = NEVER_ON_READY.replace('jobs: {}', 'jobs: { c: { uses: ./.github/workflows/c.yml } }')
+    for (const text of [indexed, reusable])
+      expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT], text)).toBe('pending')
+  })
+
   it('check skipped for a draft: a workflow the change to ready does not start has no new run to wait for', () => {
     expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT], NEVER_ON_READY)).toBe('green')
   })

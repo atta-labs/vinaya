@@ -59,7 +59,7 @@ export type MergeCheckRun = {
   /** The check suite the run belongs to, matched to a workflow run's own suite. */
   checkSuiteId: number | null
   startedAt: string | null
-  /** Set on a skipped check whose workflow neither starts on the change to ready nor reads the draft flag. */
+  /** Set on a skipped check whose workflow could not have skipped it for the draft. */
   noNewRun?: true
   /** When a skipped check's workflow run was created, where the run list names it. */
   runCreatedAt?: string
@@ -557,8 +557,8 @@ export function readMergeReading(
 
 /**
  * Marks each skipped check, of a pull request once a draft, with its workflow run's creation time, and as owing no new
- * run when its workflow neither starts on the change to ready nor reads the draft flag. A workflow file that cannot be
- * read is not marked so, and its check is waited for.
+ * run when its workflow could not have skipped it for the draft. A workflow file that cannot be read is not marked so,
+ * and its check is waited for.
  */
 function markChecksWithNoNewRun(
   checks: MergeChecks,

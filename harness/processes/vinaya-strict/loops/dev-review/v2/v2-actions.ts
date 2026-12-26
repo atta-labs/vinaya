@@ -386,7 +386,7 @@ export interface V2Functions {
     staged: StagedPullRequest
   ) => Promise<{ ok: true; pr: number } | { ok: false; reason: string }>
   /** Puts the final body on the draft. */
-  writeDraftBody?: (pr: number, body: string) => Promise<void>
+  writeDraftBody?: (pr: number, body: string, title: string) => Promise<void>
   /** Marks the draft ready for review. */
   markPullRequestReady?: (pr: number) => void
   /** Whether a skipped check of `workflow` on `head` was skipped for a draft and still waits for its new run. */

@@ -21,6 +21,7 @@ import type { Readable, Writable } from 'node:stream'
 import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
 import type { DeveloperToolContext } from '../actions/developer-dev-tools-context.js'
 import { forgeOutageRefusal } from '../actions/developer-dev-tools-context'
+import { credentialRefusal } from '../actions/live-developer-context'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { repairPlan, repairPreservesScope } from '@harness/workflow/tools/task-contract/plan-repair'
@@ -454,6 +455,19 @@ export function endReadyDeferral(worktreePath: string): void {
   if (path) rmSync(path, { force: true })
 }
 
+/** The refusal of a title or body that may not be saved, so the Developer sees it in their own turn. */
+const stagedCredentialRefusal = (reason: string) => ({
+  ok: false as const,
+  error: devToolError(
+    'policy_refusal',
+    'same_attempt',
+    'not_started',
+    'credential-scan',
+    reason,
+    'Remove the value and call the tool again; nothing was saved.'
+  )
+})
+
 /**
  * The Developer's driver tools in version 2. While no pull request is open, `publish_changes` is a storage push
  * (the worktree is marked before it pushes, and each push that lands is reported), `open_pull_request` saves the
@@ -620,6 +634,8 @@ export function withV2DevTools(
     },
     openPullRequest: async (title, body) => {
       if (openPr() !== null) return base.openPullRequest(title, body)
+      const credentials = credentialRefusal(title, body)
+      if (credentials !== null) return stagedCredentialRefusal(credentials)
       const validated = options.validateBody ? await options.validateBody(title, body) : { ok: true as const }
       if (!validated.ok && validated.outage === true)
         return forgeOutageRefusal(
@@ -664,6 +680,8 @@ export function withV2DevTools(
     },
     updatePullRequestBody: async (body) => {
       if (openPr() !== null) return base.updatePullRequestBody(body)
+      const credentials = credentialRefusal(null, body)
+      if (credentials !== null) return stagedCredentialRefusal(credentials)
       const staged = options.store.read()
       options.store.write({ title: staged?.title ?? '', body })
       return {
@@ -2793,7 +2811,7 @@ function draftFunctions(
     },
     findDraftPullRequest: () => findOpenDraftPrForBranch(input.branch),
     openDraftPullRequest: (staged) => drafts.open(staged.title, staged.body),
-    writeDraftBody: (pr, body) => drafts.writeBody(pr, body),
+    writeDraftBody: (pr, body, title) => drafts.writeBody(pr, body, title),
     markPullRequestReady: (pr) => drafts.markReady(pr)
   }
 }
@@ -2818,7 +2836,7 @@ export function liveV2Functions(input: {
   /** The driver's writes on the task's draft pull request; absent: no draft is opened. */
   drafts?: {
     open: (title: string, body: string) => Promise<{ ok: true; pr: number } | { ok: false; reason: string }>
-    writeBody: (pr: number, body: string) => Promise<void>
+    writeBody: (pr: number, body: string, title: string) => Promise<void>
     markReady: (pr: number) => void
   }
   /** Writes the open pull request's Evidence block for the head the ready push passed. */

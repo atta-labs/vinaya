@@ -351,6 +351,29 @@ describe('one rerun before the Developer', () => {
     expect(asks).toBe(3)
   })
 
+  test('one rerun before the Developer: a request recorded but never sent is asked again after a restart', async () => {
+    let stop = true
+    const sent: number[] = []
+    const w = world({
+      reads: [red(1), red(1), green],
+      rerun: (runId) => {
+        if (stop) throw new Error('the driver stopped')
+        sent.push(runId)
+      }
+    })
+    // The file as a driver stopped between the record and the request leaves it.
+    mkdirSync(join(w.task().runtimeDir, 'engine-runs', '3'), { recursive: true })
+    writeFileSync(
+      join(w.task().runtimeDir, 'engine-runs', '3', 'draft-reruns.json'),
+      JSON.stringify([{ head: w.head, check: 'Vinaya CI', runId: 9, attemptBefore: 1, unsent: true }])
+    )
+    stop = false
+    expect((await w.run()).outcome).toBe('passed')
+    expect(sent).toEqual([9])
+    expect(draftRerunsOf(w.task())).toHaveLength(1)
+    expect(draftRerunsOf(w.task())[0]?.unsent).toBeUndefined()
+  })
+
   test('one rerun before the Developer: a restarted run asks no second rerun on that head', async () => {
     const w = world({ reads: [red(1), red(2)] })
     await w.run(1)

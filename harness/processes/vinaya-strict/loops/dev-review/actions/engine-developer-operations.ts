@@ -4,6 +4,7 @@
  * module that defines it. A test hands the live context its own set of fakes
  * of the same type instead.
  */
+import { findOpenDraftPrForBranch } from '../driver/developer-dispatch.js'
 import type { FetchDocumentationDeps } from '@harness/kernel/tools/fetch-documentation.js'
 import type { DevPullRequestView } from '@harness/kernel/tools/dev-tools-server.js'
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
@@ -37,7 +38,6 @@ import {
   defaultInstallWorktreeDependencies,
   defaultOpenTaskPullRequest,
   defaultMarkPullRequestReady,
-  defaultCloseOpenDraft,
   defaultPushTaskBranch,
   defaultPushTaskBranchWithLease,
   defaultReadPrView,
@@ -143,14 +143,15 @@ export type EngineDeveloperOperations = {
   }) => { number: number; url?: string } | null
   /** Marks a draft pull request ready for review. */
   markPullRequestReady: (input: { prNumber: number; repo: { owner: string; repo: string } | null }) => void
-  /** Closes the branch's open draft and gives its number; null when there is none. Throws when it cannot. */
-  closeOpenDraft?: (input: { branch: string; repo: { owner: string; repo: string } | null }) => number | null
+  /** The number of the branch's open draft; null when there is none. Throws when the forge cannot be read. */
+  findOpenDraft?: (branch: string) => number | null
   /** The pull request's body. */
   fetchPrBody: typeof fetchPrBody
   /** Replaces the open pull request's body. */
   updatePrBody: (input: {
     prNumber: number
     body: string
+    title?: string
     repo: { owner: string; repo: string } | null
   }) => Promise<void>
   /** Regenerates the pull request body's Evidence block for the worktree's current head and writes it back. */
@@ -199,7 +200,7 @@ export function engineDeveloperOperations(): EngineDeveloperOperations {
     validatePrBodyForCreate,
     openTaskPullRequest: defaultOpenTaskPullRequest,
     markPullRequestReady: defaultMarkPullRequestReady,
-    closeOpenDraft: defaultCloseOpenDraft,
+    findOpenDraft: (branch) => findOpenDraftPrForBranch(branch)?.number ?? null,
     fetchPrBody,
     updatePrBody: defaultUpdatePrBody,
     refreshPrEvidence: defaultRefreshPrEvidence,

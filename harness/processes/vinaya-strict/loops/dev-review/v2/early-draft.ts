@@ -33,6 +33,9 @@ import { MAX_OTHER_FAILURES, type StagedPullRequest, type V2Functions } from './
 
 type Result = RecordedRoundTests['result']
 
+/** A rerun request of the draft's wait; `unsent` until the code host has taken it. */
+type DraftRerun = RerunIntent & { unsent?: true }
+
 /** How many times a refused rerun is asked before the failure is recorded without one. */
 const RERUN_ASKS = 3
 
@@ -83,11 +86,11 @@ const rerunsPath = (task: TaskInput): string =>
   join(task.runtimeDir, ENGINE_RUNS_DIRNAME, String(task.issueNumber), 'draft-reruns.json')
 
 /** The reruns the draft's wait asked for, kept in the run folder so a restarted driver and the end step read them. */
-export function draftRerunsOf(task: TaskInput): RerunLedger {
+export function draftRerunsOf(task: TaskInput): DraftRerun[] {
   try {
     const parsed = JSON.parse(readFileSync(rerunsPath(task), 'utf8')) as unknown
     return Array.isArray(parsed)
-      ? (parsed as RerunIntent[]).filter(
+      ? (parsed as DraftRerun[]).filter(
           (intent) => typeof intent?.head === 'string' && typeof intent.runId === 'number'
         )
       : []
@@ -96,7 +99,7 @@ export function draftRerunsOf(task: TaskInput): RerunLedger {
   }
 }
 
-function writeDraftReruns(task: TaskInput, ledger: RerunLedger): void {
+function writeDraftReruns(task: TaskInput, ledger: DraftRerun[]): void {
   mkdirSync(dirname(rerunsPath(task)), { recursive: true })
   writeFileSync(rerunsPath(task), JSON.stringify(ledger), { mode: 0o600 })
 }
@@ -112,7 +115,7 @@ export async function promoteDraft(
   if (!fns.writeDraftBody || !fns.markPullRequestReady)
     return { ok: false, reason: `pull request #${pr} is a draft and this driver cannot make it ready` }
   try {
-    await fns.writeDraftBody(pr, staged.body)
+    await fns.writeDraftBody(pr, staged.body, staged.title)
     fns.markPullRequestReady(pr)
   } catch (error) {
     return { ok: false, reason: `the draft #${pr} could not be made ready: ${message(error)}` }
@@ -270,7 +273,11 @@ async function waitForDraftCheck(
       } else {
         const { runId } = read
         const attemptRead = read.runAttempt ?? 1
-        const ledger = mergeRerunLedgers(recordedRerunLedger(context.results), draftRerunsOf(task))
+        // A request recorded and never taken, with no later attempt to show for it, is asked again.
+        const taken = draftRerunsOf(task).filter(
+          (i) => !(i.unsent && i.runId === runId && i.attemptBefore >= attemptRead)
+        )
+        const ledger = mergeRerunLedgers(recordedRerunLedger(context.results), taken)
         if (ledger.some((i) => i.head === owed.head && i.runId === runId && i.attemptBefore >= attemptRead)) {
           last = `the rerun of run ${runId} asked from attempt ${attemptRead} is not visible yet`
         } else if (rerunsSpent(ledger, owed.head, { runId, runAttempt: attemptRead }) === 0) {
@@ -306,23 +313,23 @@ function askForRerun(
   attemptBefore: number
 ): string | null {
   const before = draftRerunsOf(task)
-  writeDraftReruns(task, [
-    ...before,
-    {
-      head: owed.head,
-      check: owed.check,
-      runId,
-      attemptBefore,
-      source: 'strict',
-      evidence: 'a failed job on the draft pull request is run again once'
-    }
-  ])
+  const intent: DraftRerun = {
+    head: owed.head,
+    check: owed.check,
+    runId,
+    attemptBefore,
+    source: 'strict',
+    evidence: 'a failed job on the draft pull request is run again once'
+  }
+  const others = before.filter((i) => !(i.head === owed.head && i.runId === runId && i.attemptBefore === attemptBefore))
+  writeDraftReruns(task, [...others, { ...intent, unsent: true }])
   try {
     ;(task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs)(runId)
   } catch (error) {
     writeDraftReruns(task, before)
     return message(error).split('\n')[0] ?? ''
   }
+  writeDraftReruns(task, [...others, intent])
   task.v2?.log?.(`draft: asked for one rerun of the failed jobs of run ${runId} on ${owed.head}`)
   return null
 }

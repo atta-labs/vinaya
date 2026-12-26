@@ -3812,7 +3812,7 @@ export function engineLiveDevToolsContext(input: {
   /** The driver's own writes on the task's draft pull request, made between Developer turns. */
   drafts: {
     open: (title: string, body: string) => ReturnType<typeof openDraftPullRequest>
-    writeBody: (pr: number, body: string) => Promise<void>
+    writeBody: (pr: number, body: string, title: string) => Promise<void>
     markReady: (pr: number) => void
   }
 } {
@@ -3972,8 +3972,10 @@ export function engineLiveDevToolsContext(input: {
             openDraftPullRequest(scope, { title, body, round: input.round(), agent: input.agent })
           )
         ),
-      writeBody: (pr, body) =>
-        servingDeveloperToolCall(() => attribution.driverToolCall(() => writeDraftPullRequestBody(scope, pr, body))),
+      writeBody: (pr, body, title) =>
+        servingDeveloperToolCall(() =>
+          attribution.driverToolCall(() => writeDraftPullRequestBody(scope, pr, body, title))
+        ),
       markReady: (pr) => deps.markPullRequestReady({ prNumber: pr, repo: input.repo })
     },
     beginTurn,

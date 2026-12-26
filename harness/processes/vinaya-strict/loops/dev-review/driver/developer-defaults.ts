@@ -711,24 +711,6 @@ export function defaultOpenTaskPullRequest(
   return url ? { number: pr.number, url } : { number: pr.number }
 }
 
-/**
- * Closes the branch's open draft, so that a push about to change the workflow files starts none of them on it. The
- * opening after approval opens a new pull request.
- */
-export function defaultCloseOpenDraft(input: {
-  branch: string
-  repo: { owner: string; repo: string } | null
-}): number | null {
-  const draft = findOpenDraftPrForBranch(input.branch)
-  if (draft === null) return null
-  execFileSync(
-    'gh',
-    ['pr', 'close', String(draft.number), ...(input.repo ? ['--repo', `${input.repo.owner}/${input.repo.repo}`] : [])],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-  )
-  return draft.number
-}
-
 /** Marks the draft ready for review. On a pull request that is already ready the code host changes nothing. */
 export function defaultMarkPullRequestReady(input: {
   prNumber: number
@@ -779,6 +761,8 @@ export async function defaultUpdatePrBody(
   input: {
     prNumber: number
     body: string
+    /** Replaces the title too; absent keeps the one the pull request has. */
+    title?: string
     repo: { owner: string; repo: string } | null
   },
   run: (command: string, args: string[]) => void = (command, args) => {
@@ -787,7 +771,8 @@ export async function defaultUpdatePrBody(
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'vinaya-dev-tools-body-'))
   const bodyFile = join(dir, 'body.json')
-  writeFileSync(bodyFile, JSON.stringify({ body: input.body }), 'utf8')
+  const patch = { body: input.body, ...(input.title === undefined ? {} : { title: input.title }) }
+  writeFileSync(bodyFile, JSON.stringify(patch), 'utf8')
   const repoPath = input.repo ? `${input.repo.owner}/${input.repo.repo}` : '{owner}/{repo}'
   try {
     run('gh', [

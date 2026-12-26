@@ -62,6 +62,8 @@ import {
   createGeneratedOutputControl,
   remoteDefaultRefs,
   createLiveDeveloperContext,
+  openDraftPullRequest,
+  writeDraftPullRequestBody,
   type GeneratedOutputControl,
   createLivePublicationState,
   defaultPushTaskBranch,
@@ -596,29 +598,25 @@ describe('the push trace proof', () => {
 })
 
 describe('a push that changes workflow files while a draft is open', () => {
-  function publish(changed: string[], close: () => number | null) {
+  function publish(changed: string[], find: () => number | null) {
     const world = makeWorld({ changed, dirty: changed, surface: { in: changed, out: [] } })
     const state = createLivePublicationState(BASE)
     state.turnPreHead = world.head
-    const deps = { ...fakeDeps(world), closeOpenDraft: close }
+    const deps = { ...fakeDeps(world), findOpenDraft: find }
     return { world, result: createLiveDeveloperContext(paramsFor(world, state, deps)).publishChanges(HEADER) }
   }
   const WORKFLOW = ['.github/workflows/ci.yml']
 
-  test('the draft is closed before the push', async () => {
-    const pushesAtClose: number[] = []
-    let pushes: readonly unknown[] = []
-    const run = publish(WORKFLOW, () => {
-      pushesAtClose.push(pushes.length)
-      return 70
-    })
-    pushes = run.world.pushes
-    expect(await run.result).toMatchObject({ ok: true })
-    expect(pushesAtClose).toEqual([0])
-    expect(run.world.pushes).toHaveLength(1)
+  // Nothing is pushed and the draft stays open, so the pre-push check on a branch with a closed pull request never applies.
+  test('the push is refused and the draft is left open', async () => {
+    const run = publish(WORKFLOW, () => 70)
+    const result = await run.result
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.output).toContain('draft pull request #70 is open')
+    expect(run.world.pushes).toEqual([])
   })
 
-  test('nothing is pushed when the draft cannot be closed', async () => {
+  test('nothing is pushed when the draft cannot be looked up', async () => {
     const run = publish(WORKFLOW, () => {
       throw new Error('HTTP 502')
     })
@@ -626,7 +624,13 @@ describe('a push that changes workflow files while a draft is open', () => {
     expect(run.world.pushes).toEqual([])
   })
 
-  test('a push that changes no workflow file leaves the draft alone', async () => {
+  test('with no draft open the push goes', async () => {
+    const run = publish(WORKFLOW, () => null)
+    expect(await run.result).toMatchObject({ ok: true })
+    expect(run.world.pushes).toHaveLength(1)
+  })
+
+  test('a push that changes no workflow file asks for no draft', async () => {
     let asked = 0
     const run = publish(['a.ts'], () => {
       asked += 1
@@ -634,6 +638,50 @@ describe('a push that changes workflow files while a draft is open', () => {
     })
     await run.result
     expect(asked).toBe(0)
+  })
+})
+
+describe('a credential-shaped title or body on the draft', () => {
+  const secret = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_')
+
+  function scopeFor(writes: unknown[]) {
+    const world = makeWorld()
+    const d = {
+      ...fakeDeps(world),
+      openTaskPullRequest: (input: unknown) => {
+        writes.push(input)
+        return { number: 70 }
+      },
+      fetchPrBody: () => 'old',
+      updatePrBody: async (input: unknown) => void writes.push(input)
+    }
+    const params = paramsFor(world, createLivePublicationState(BASE), d)
+    return {
+      d,
+      task: 7,
+      branch: 'task/x/7',
+      repo: null,
+      worktree: runtimeRoot,
+      runtimeRoot,
+      loopLogPath: join(runtimeRoot, 'loop.log'),
+      state: params.state
+    }
+  }
+
+  test('opens no draft and writes nothing', async () => {
+    const writes: unknown[] = []
+    const scope = scopeFor(writes)
+    const opened = await openDraftPullRequest(scope, { title: 't', body: secret, round: 1, agent: 'claude' })
+    expect(opened).toMatchObject({ ok: false, reason: expect.stringContaining('credential-scan') })
+    await expect(writeDraftPullRequestBody(scope, 70, secret, 't')).rejects.toThrow('credential-scan')
+    await expect(writeDraftPullRequestBody(scope, 70, 'body', secret)).rejects.toThrow('credential-scan')
+    expect(writes).toEqual([])
+  })
+
+  test('a clean one is written with its title', async () => {
+    const writes: unknown[] = []
+    await writeDraftPullRequestBody(scopeFor(writes), 70, 'body', 'the newer title')
+    expect(writes).toMatchObject([{ prNumber: 70, title: 'the newer title' }])
   })
 })
 

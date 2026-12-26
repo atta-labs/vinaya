@@ -255,11 +255,15 @@ export function isSkippedForDraft(
 }
 
 /**
- * Whether a skipped check of this workflow is waited for after a draft: the change to ready starts it, or it reads the
- * draft flag, so a job of it may have been skipped only for the draft and then stays unpassed.
+ * Whether a skipped check of this workflow is waited for after a draft: the change to ready starts it, or a job of it
+ * may have been skipped only for the draft and then stays unpassed, because the file reads the draft flag or calls a
+ * reusable workflow, whose own conditions are not read here.
  */
 export function mayBeSkippedForDraft(workflowText: string): boolean {
-  return startsOnChangeToReady(workflowText) || /pull_request\.draft\b/.test(workflowText)
+  if (startsOnChangeToReady(workflowText)) return true
+  if (/pull_request\s*(\.\s*draft\b|\[\s*['"]draft['"]\s*\])/.test(workflowText)) return true
+  const { jobs } = parseYaml(workflowText) as { jobs?: Record<string, { uses?: unknown } | null> }
+  return Object.values(jobs ?? {}).some((job) => job?.uses !== undefined)
 }
 
 /**
@@ -351,7 +355,7 @@ function fetchWorkflowText(headSha: string, path: string): string | null {
 /**
  * Whether a skipped check of `workflowPath` on `headSha` still waits for its new run: it was skipped for the draft,
  * or the moment of the change to ready cannot be read (the next read asks again). Never true for a check of a workflow
- * that neither starts on the change to ready nor reads the draft flag.
+ * that could not have skipped it for the draft.
  */
 export function awaitsRunAfterDraft(
   headSha: string,
