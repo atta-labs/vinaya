@@ -63,6 +63,7 @@ function usePointed<T extends Element>() {
  * How far a card's motion is, from 0, the picture at rest. A `pass` runs once to 1 and is at rest there too, always
  * finishes, and then calls `onEnd`. A `loop` goes round slowly, 1 being 0 again, and goes to the nearer of the two when the
  * card is left. A `hold` stays at 1 while the card is pointed at, and goes back. A pass and a hold get there in `long`.
+ * Left before its first frame, a loop or a hold is still at 0 and is only halted there.
  */
 function useRun(how: 'pass' | 'loop' | 'hold', pointed: boolean, long = PASS, onEnd?: () => void) {
   const at = useMotionValue(0)
@@ -70,8 +71,13 @@ function useRun(how: 'pass' | 'loop' | 'hold', pointed: boolean, long = PASS, on
   end.current = onEnd
   useEffect(() => {
     const rest = () => at.set(0)
+    const halt = () => {
+      at.stop()
+      rest()
+    }
     if (how === 'hold') {
       if (pointed || at.get() > 0) animate(at, pointed ? 1 : 0, { duration: pointed ? long : PASS, ease: move })
+      else halt()
     } else if (how === 'pass') {
       if (pointed && !at.isAnimating()) {
         const onComplete = () => {
@@ -95,6 +101,8 @@ function useRun(how: 'pass' | 'loop' | 'hold', pointed: boolean, long = PASS, on
       round()
     } else if (at.get() > 0) {
       animate(at, at.get() < 0.5 ? 0 : 1, { duration: PASS, ease: move, onComplete: rest })
+    } else {
+      halt()
     }
   }, [at, how, long, pointed])
   useEffect(() => () => at.stop(), [at])
@@ -488,9 +496,10 @@ function Recorded({
 export function LogPicture() {
   const { ref, pointed } = usePointed<HTMLDivElement>()
   const [written, setWritten] = useState(false)
+  // told as the card is left, or once a pass that outlasts the visit ends, so the next visit starts without it
   useEffect(() => {
-    if (pointed) setWritten(false)
-  }, [pointed])
+    if (!pointed && written) setWritten(false)
+  }, [pointed, written])
   const writing = useRun('pass', pointed, 2 * PASS, () => setWritten(true))
   const breath = useTransform(useRun('loop', pointed && written), (at) => swell(at))
   return (

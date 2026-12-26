@@ -252,6 +252,48 @@ describe('the factory in the site’s menus', () => {
     expect(lit).toHaveLength(0)
   })
 
+  it('lists the evals first in the phone’s menu', () => {
+    // a page of its own: a dialog needs a whole browser round it, which no other test here should find
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        '--eval',
+        `
+      import { JSDOM } from 'jsdom'
+      import { act, createElement } from 'react'
+      const { window } = new JSDOM('<body></body>', { pretendToBeVisual: true, url: 'http://localhost/' })
+      window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+      // the color scheme switch draws on a canvas, which this browser has none of
+      const pen = new Proxy({}, { get: () => () => ({ data: [] }), set: () => true })
+      window.HTMLCanvasElement.prototype.getContext = () => pen
+      class NeverSeen { observe() {} unobserve() {} disconnect() {} }
+      for (const name of Object.getOwnPropertyNames(window)) if (!(name in globalThis)) globalThis[name] = window[name]
+      Object.assign(globalThis, {
+        window, document: window.document, Event: window.Event, MouseEvent: window.MouseEvent,
+        IntersectionObserver: NeverSeen, ResizeObserver: NeverSeen, IS_REACT_ACT_ENVIRONMENT: true
+      })
+      const { createRoot } = await import('react-dom/client')
+      const { TopBar } = await import(${JSON.stringify(new URL('../../../ui/topbar/index.tsx', import.meta.url).href)})
+      const { SITE_ACTIONS, SITE_LINKS } = await import(${JSON.stringify(new URL('./site-nav.tsx', import.meta.url).href)})
+      const { PathnameContext } = await import('next/dist/shared/lib/hooks-client-context.shared-runtime')
+      const host = document.body.appendChild(document.createElement('div'))
+      const bar = createElement(TopBar, { links: SITE_LINKS, actions: SITE_ACTIONS })
+      await act(async () => createRoot(host).render(createElement(PathnameContext.Provider, { value: '/' }, bar)))
+      await act(async () => host.querySelector('button[aria-label="Open menu"]').click())
+      const rows = [...document.querySelectorAll('nav[aria-label="Main menu"] a')]
+      console.log(JSON.stringify(rows.slice(0, 2).map((row) => [row.textContent, row.getAttribute('href')])))
+      process.exit(0)
+    `
+      ],
+      { cwd: import.meta.dir }
+    )
+    if (child.exitCode !== 0) throw new Error(child.stderr.toString())
+    expect(JSON.parse(child.stdout.toString())).toEqual([
+      ['Evals', '/evals'],
+      ['Overview', '/harness']
+    ])
+  }, 15_000)
+
   it('opens the line from its own footer column, and from no other', () => {
     const lines = SITE_MENUS.flatMap((menu) =>
       (menu.footer ?? menu.sections).flatMap(({ items }) =>
