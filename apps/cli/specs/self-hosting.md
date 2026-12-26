@@ -12,6 +12,14 @@ The lint step is the newest of the three and closed a gap of the same shape as t
 
 This repo's own generated CI consumes `vinaya-check` through a pipe (`vinaya-checks.yml` runs `check --all --diff-only | tee` to build its step summary), the same shape as every other consumer that pipes the CLI's output rather than redirecting it to a file. Self-hosting cannot surface every defect on that path, because this repo's own check output sits far below any pipe buffer a reading process might use — a truncation defect on the piped path is invisible to this repo's own dogfood regardless of how thoroughly it runs. An adopter is not bounded the same way: a `scope: full` custom check scans the whole tree regardless of `--diff-only`, so an adopter's payload can grow arbitrarily large while this repo's stays small by construction. Self-hosting proves the generated CI shape works; it does not prove the CLI's own output survives a pipe at adopter scale, and that gap has to be closed by the CLI's own tests, not by this repo running more of itself.
 
+## What a draft on a task's branch starts
+
+A draft pull request on a `task/` branch holds code no reviewer has read, and the code host runs the pull request's own copy of its `pull_request` workflows. No job such a draft starts may have a write right, or be given a secret other than the code host's own read token. In this repository the draft starts `ci.yml`, `sandbox-conformance-macos.yml`, `vinaya-review.yml` and `vinaya-body-checks.yml`, whose rights are all read. `vinaya-checks.yml` is given the log server's key, so its job skips such a draft and runs once the draft is marked ready (`ready_for_review`); a draft on any other branch runs it as before.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/artifacts.ts contains:types: [opened, reopened, edited, ready_for_review] -->
+
+`draftRunRisks` (`harness/processes/vinaya-strict/integration/draft-workflow-rights.ts`) judges a set of workflow file texts against those two conditions, and a test runs it over every workflow file here. It also names a job with no written rights, one that passes its secrets on, one that calls another workflow file, and a file it cannot read. It skips a job only when its condition is exactly the generated one. It does not judge `workflow_run`: the code host takes that file from the default branch, never from the draft.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/draft-workflow-rights.ts contains:const DRAFT_EVENTS = ['pull_request', 'pull_request_target'] -->
+
 ## One run per pull request
 
 Both `pull_request`-triggered workflows (`vinaya-checks`, `vinaya-review`) carry a `concurrency` group keyed on the pull request number **and its head commit**, with `cancel-in-progress: true`.
