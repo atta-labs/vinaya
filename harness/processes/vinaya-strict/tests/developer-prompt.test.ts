@@ -914,7 +914,9 @@ describe('a ruling not yet given', () => {
   const times = (text: string, part: string) => text.split(part).length - 1
   const resumed = { resumeSessionId: SESSION }
   const keys = (issue: readonly string[], pr: readonly string[] = []) =>
-    [...rulingEntries(issue, 'issue'), ...rulingEntries(pr, 'pr')].map((entry) => entry.key)
+    [...rulingEntries(issue, `issue:${briefHash(FACTS.brief)}`), ...rulingEntries(pr, 'pr:open')].map(
+      (entry) => entry.key
+    )
 
   test('rides in its own words in a continued session, from the Issue and from the pull request', () => {
     const built = developerPromptWithRulings('x', ruled, reviewResults, resumed)
@@ -933,7 +935,7 @@ describe('a ruling not yet given', () => {
   })
 
   test('stands once before a pull request, where both lists are the Issue’s', () => {
-    const before = { ...ruled, rulings: [ISSUE], rulingsOfPullRequest: false }
+    const before = { ...ruled, rulings: [ISSUE], pullRequest: null }
     const built = developerPromptWithRulings('x', before, reviewResults, resumed)
     expect(times(built.prompt, ISSUE)).toBe(1)
     expect(built.prompt).not.toContain('Principal rulings on this pull request:')
@@ -942,7 +944,7 @@ describe('a ruling not yet given', () => {
 
   test('rides once in a turn that only opens the pull request, and a given one not at all', () => {
     const answer = { develop: mech(0), 'check-mergeability': sentBack({ kind: 'open-pull-request' }) }
-    const before = { ...ruled, rulings: [ISSUE], rulingsOfPullRequest: false }
+    const before = { ...ruled, rulings: [ISSUE], pullRequest: null }
     const owed = developerPromptWithRulings('x', before, answer, resumed)
     expect(times(owed.prompt, ISSUE)).toBe(1)
     expect(owed.heldRulings).toEqual(keys([ISSUE]))
@@ -964,5 +966,25 @@ describe('a ruling not yet given', () => {
     const prompt = developerPrompt('x', { ...ruled, givenRulings: null }, reviewResults, resumed)
     expect(prompt).not.toContain(ISSUE)
     expect(prompt).not.toContain(PR)
+  })
+})
+
+describe('a ruling not yet given, after its list restarted', () => {
+  const WORDS = 'Proceed.'
+  const resumed = { resumeSessionId: SESSION }
+  const before = { ...ROUND2, issueRulings: [WORDS], rulings: [WORDS], pullRequest: 70, givenRulings: [] as string[] }
+  const given = () => developerPromptWithRulings('x', before, reviewResults, resumed).heldRulings
+
+  test('rides again when posted with the same words under a superseding brief', () => {
+    const brief = '# Frozen brief\nDo the widened thing.'
+    const after = { ...before, brief, rulings: [], givenRulings: given() }
+    const built = developerPromptWithRulings('x', after, reviewResults, resumed)
+    expect(built.prompt).toContain('Principal ruling on this pause:\n\n1. Proceed.')
+  })
+
+  test('rides again when posted with the same words on a later pull request', () => {
+    const after = { ...before, issueRulings: [], pullRequest: 71, givenRulings: given() }
+    const built = developerPromptWithRulings('x', after, reviewResults, resumed)
+    expect(built.prompt).toContain('Principal rulings on this pull request:\n\n1. Proceed.')
   })
 })

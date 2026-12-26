@@ -71,8 +71,11 @@ export interface DeveloperPromptFacts {
    * session's prompt holds none.
    */
   givenRulings?: readonly string[] | null
-  /** False while no pull request is open, when `rulings` is the Issue's own list; absent means the pull request's. */
-  rulingsOfPullRequest?: boolean
+  /**
+   * The open pull request whose rulings `rulings` holds; null while none is open, when `rulings` is the Issue's own
+   * list; absent when the caller does not name it.
+   */
+  pullRequest?: number | null
   /** What a resumed session is told about where it is. */
   resume: { task: number; branch: string; worktree: string; remoteHead: string | null }
   /** The previous round's held review verdicts, rendered (reviewer, then security). */
@@ -185,9 +188,11 @@ export function issueRulingsBlock(rulings: readonly string[]): string | null {
 
 /**
  * Each ruling of one list with the key it is recorded under: its list, which of the identical texts it is there, and
- * the hash of its words. Never its number: an Issue and a pull request number their rulings separately.
+ * the hash of its words. Never its number: an Issue and a pull request number their rulings separately. `list` names
+ * what restarts the list too (the brief for the Issue's, the pull request for its own), so the same words posted after
+ * a restart are another ruling.
  */
-export function rulingEntries(rulings: readonly string[], list: 'issue' | 'pr'): { key: string; ruling: string }[] {
+export function rulingEntries(rulings: readonly string[], list: string): { key: string; ruling: string }[] {
   const seen = new Map<string, number>()
   return rulings.map((ruling) => {
     const occurrence = (seen.get(ruling) ?? 0) + 1
@@ -608,8 +613,12 @@ export function developerPromptWithRulings(
   results: Readonly<Record<string, StepNodeResult>>,
   context: { resumeSessionId?: string } = {}
 ): { prompt: string; heldRulings: string[] } {
-  const issueEntries = rulingEntries(facts.issueRulings, 'issue')
-  const listEntries = rulingEntries(facts.rulings, facts.rulingsOfPullRequest === false ? 'issue' : 'pr')
+  const issueList = `issue:${briefHash(facts.brief)}`
+  const issueEntries = rulingEntries(facts.issueRulings, issueList)
+  const listEntries = rulingEntries(
+    facts.rulings,
+    facts.pullRequest === null ? issueList : `pr:${facts.pullRequest ?? 'open'}`
+  )
   const retained = buildDeveloperFullPacket({
     brief: facts.brief,
     briefDigest: briefHash(facts.brief),

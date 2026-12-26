@@ -4961,7 +4961,7 @@ export function liveDeveloperFacts(input: {
       })(),
       keptWork: readUnpublishedWork(worktreePath, input.resolvePublicationHead ? remoteHead : undefined),
       lastPushRefusal: input.lastPushRefusal?.() ?? null,
-      rulingsOfPullRequest: Boolean(pr),
+      pullRequest: pr?.number ?? null,
       resume: {
         task,
         branch,
