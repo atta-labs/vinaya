@@ -4,7 +4,7 @@
 // committed set files and a throwaway checkout.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
@@ -522,7 +522,7 @@ describe('a stop starts nothing more', () => {
     expect(w.paid()).toHaveLength(1)
     expect(await w.confirm('whole-loop', id)).toBe(0)
     expect(option(w.paid()[1]?.argv as string[], '--attempt')).toBe('2')
-    expect(readdirSync(join(w.folder, 'whole-loop'))).toContain(`${first}-2.json`)
+    expect(existsSync(join(w.folder, 'whole-loop', `${first}-2.json`))).toBe(true)
   })
 
   it('reaches a real program and what it started with a signal', async () => {
