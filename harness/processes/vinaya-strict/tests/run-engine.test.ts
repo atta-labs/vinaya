@@ -543,6 +543,7 @@ function stubRun(scenario: { failAt?: string; haltAt?: string; hostFails?: boole
     } as unknown as TaskInput,
     handoffDeps: handoff.deps,
     actions,
+    heldPullRequestConflicts: async () => false,
     sink: {
       log: (event: unknown) => {
         calls.push('log')
@@ -577,6 +578,23 @@ function stubRun(scenario: { failAt?: string; haltAt?: string; hostFails?: boole
 }
 
 const readTrace = (path: string): RunTrace => JSON.parse(readFileSync(path, 'utf8')) as RunTrace
+
+/** The calls `run` made to a `gh` first on the search path, which records each one and fails. */
+async function ghCallsDuring(run: () => Promise<void>): Promise<string> {
+  const bin = fixtureDir('engine-run-gh-')
+  const record = join(bin, 'calls.log')
+  writeFileSync(record, '')
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> '${record}'\nexit 1\n`, { mode: 0o755 })
+  const savedPath = process.env.PATH
+  process.env.PATH = `${bin}:${savedPath ?? ''}`
+  try {
+    await run()
+    return readFileSync(record, 'utf8')
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH
+    else process.env.PATH = savedPath
+  }
+}
 
 describe('a stub run on the Engine path', () => {
   test('writes the trace: steps in order with exit codes, streaming records as delivered, both verdicts parsed', async () => {
@@ -630,6 +648,22 @@ describe('a stub run on the Engine path', () => {
     )
     expect(trace.verdicts['code-review']).toMatchObject({ ok: true })
     expect(trace.verdicts['security-review']).toMatchObject({ ok: true })
+  })
+
+  test('a run continued from its checkpoint sends no request to GitHub', async () => {
+    const first = stubRun({ haltAt: 'run-mechanical-gates' })
+    expect((await runEngine(first.options)).exitCode).toBe(2)
+    const second = stubRun({ runtimeDir: first.runtimeDir })
+    // The conflict question is asked about a branch, so the continued run names one.
+    second.options.taskInput = { ...second.options.taskInput, branch: 'task/issue-7' } as TaskInput
+    let exitCode: number | undefined
+    const calls = await ghCallsDuring(async () => {
+      exitCode = (await runEngine(second.options)).exitCode
+    })
+    expect(calls).toBe('')
+    expect(exitCode).toBe(0)
+    // Continued, not started over: the Developer's turn is not run again.
+    expect(second.calls).not.toContain('spawn:develop')
   })
 
   test('prints the loopId first, hands every event to the sink in order, and drains last', async () => {
