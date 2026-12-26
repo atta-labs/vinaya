@@ -2087,6 +2087,19 @@ describe('a protected change is refused before anything of the branch runs', () 
       })
     }
 
+    test(`${agent}: a graft cannot make a committed protected change read as the default branch's`, async () => {
+      const repo = taskRepo()
+      try {
+        repo.write(HOOK, 'edited\n')
+        repo.commit('Feat(engine): edit the hook')
+        const head = repo.git('rev-parse', 'HEAD').trim()
+        repo.write('.git/info/grafts', `${repo.git('rev-parse', 'main').trim()} ${head}\n`)
+        await expectRefused(session(repo, agent), [HOOK])
+      } finally {
+        repo.cleanup()
+      }
+    })
+
     test(`${agent}: a moved local origin/main declares no output and supplies no put-back base`, async () => {
       const repo = taskRepo({})
       try {
@@ -2110,6 +2123,22 @@ describe('a protected change is refused before anything of the branch runs', () 
       }
     })
   }
+
+  test('under a shallow file no changed path is sorted as the default branch drift', () => {
+    const repo = taskRepo()
+    try {
+      repo.write(HOOK, 'edited\n')
+      repo.commit('Feat(engine): edit the hook')
+      const head = repo.git('rev-parse', 'HEAD').trim()
+      const tip = repo.git('rev-parse', 'main').trim()
+      const sort = () => defaultClassifyAgainstDefaultTip(repo.root, head, tip, [HOOK], null)
+      expect(sort()?.taskChanged).toEqual([HOOK])
+      repo.write('.git/shallow', `${tip}\n`)
+      expect(sort()).toBeNull()
+    } finally {
+      repo.cleanup()
+    }
+  })
 
   /** A commit on top of `main` that changes the hook again, made without touching the worktree of the open merge. */
   function moveMain(repo: ReturnType<typeof makeGeneratedOutputRepo>): string {

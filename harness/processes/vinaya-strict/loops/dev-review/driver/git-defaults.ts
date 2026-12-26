@@ -396,6 +396,23 @@ export function treeEntriesAt(
 }
 
 /**
+ * Makes every git read of this process follow the history the commits themselves record. A graft file, a replacement
+ * ref or a commit graph in the shared git folder, each the Developer's to write, can otherwise give a commit another
+ * parent, so a task's own commit reads as the default branch's. Set once, for the whole process, because the reads
+ * that trust ancestry are many and some answers are memoized.
+ */
+function readHistoryAsWritten(): void {
+  // A path that cannot exist: git reads no grafts there, and prints no deprecation hint as it would for an empty file.
+  process.env.GIT_GRAFT_FILE = '/dev/null/grafts'
+  process.env.GIT_NO_REPLACE_OBJECTS = '1'
+  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0)
+  process.env[`GIT_CONFIG_KEY_${count}`] = 'core.commitGraph'
+  process.env[`GIT_CONFIG_VALUE_${count}`] = 'false'
+  process.env.GIT_CONFIG_COUNT = String(count + 1)
+}
+readHistoryAsWritten()
+
+/**
  * Runs `run` with git hooks and `core.fsmonitor` off for every git command it starts: a read that refreshes the index
  * would otherwise run the worktree's `post-index-change` hook with this process's whole environment. `run` must be
  * synchronous, since the settings stand in `process.env` only until it returns.
@@ -408,9 +425,6 @@ export function withBranchProgramsOff<T>(run: () => T): T {
     ['core.fsmonitor', 'false']
   ] as const
   const added: string[] = []
-  // A replacement ref of the branch's making would answer for a commit read under the default branch's own hash.
-  const replace = process.env.GIT_NO_REPLACE_OBJECTS
-  process.env.GIT_NO_REPLACE_OBJECTS = '1'
   for (const [offset, [key, value]] of settings.entries()) {
     process.env[`GIT_CONFIG_KEY_${first + offset}`] = key
     process.env[`GIT_CONFIG_VALUE_${first + offset}`] = value
@@ -421,8 +435,6 @@ export function withBranchProgramsOff<T>(run: () => T): T {
     return run()
   } finally {
     for (const name of added) delete process.env[name]
-    if (replace === undefined) delete process.env.GIT_NO_REPLACE_OBJECTS
-    else process.env.GIT_NO_REPLACE_OBJECTS = replace
     if (count === undefined) delete process.env.GIT_CONFIG_COUNT
     else process.env.GIT_CONFIG_COUNT = count
   }
@@ -548,6 +560,8 @@ export function defaultClassifyAgainstDefaultTip(
   const classified: DefaultTipClassification = { sameAsTip: [], mainDrift: [], taskChanged: [] }
   if (paths.length === 0) return classified
   if (!ensureDefaultTipObject(worktreePath, tip, remoteUrl)) return null
+  // A shallow file cuts parents off commits and can move the merge base, so nothing is sorted as drift under one.
+  if (gitOk(worktreePath, ['rev-parse', '--is-shallow-repository']) !== 'false') return null
   const base = gitOk(worktreePath, ['merge-base', head, tip])
   if (!base) return null
   const atHead = treeEntriesAt(worktreePath, head, paths)

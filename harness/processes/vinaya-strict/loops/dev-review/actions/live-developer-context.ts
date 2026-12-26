@@ -1397,9 +1397,10 @@ export async function withBeyondSurfaceRecord(scope: LivePublicationScope, body:
     const marks = readRulingMarks(scope.runtimeRoot, task)
     return withBeyondSurfaceBlock(
       body,
-      beyondSurfacePaths(d.gitWorktreeChangedPaths(worktree, base), surface).map((entry) =>
-        marks[entry.path] === undefined ? entry : { ...entry, afterRuling: marks[entry.path] }
-      )
+      beyondSurfacePaths(
+        withBranchProgramsOff(() => d.gitWorktreeChangedPaths(worktree, base)),
+        surface
+      ).map((entry) => (marks[entry.path] === undefined ? entry : { ...entry, afterRuling: marks[entry.path] }))
     )
   } catch {
     return withBeyondSurfaceBlock(body, [])
