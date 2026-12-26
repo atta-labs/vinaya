@@ -968,6 +968,16 @@ Whichever path is taken, a poll that still gives up names everything it waited f
 
 Round numbering: `round` advances only when a genuine review round concludes `changes_requested` and hands back another developer dispatch. A mechanical-gate-red retry and the confidence rule's one-extra-turn both resubmit the same round number — advancing on every developer dispatch would make a CI hiccup on round 1 silently trigger the round-1-never-asks confidence question.
 
+### A draft pull request is a task in review
+
+An open pull request that is a draft does not count as the task's pull request. The one search for it (`ownRepoPrForBranch`) never returns a draft, so a start, a restart after a stop, the Developer's tools and a cancel act as they do for a task with no pull request yet: a fresh start runs the dispatch readiness check, a restart does not attach, and a cancel binds no pause to the draft. A pull request beside a draft that is not one is returned as before. Every listing behind that search asks the code host for `isDraft`, and only an explicit `true` is a draft, so an answer without the field is read as open. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/developer-dispatch.ts contains:p.isDraft !== true && -->
+
+The wait at a usage limit or a code host rate limit reads the same way, both from its normal listing and from the REST one. An open draft gives no pull request, so a closed one beside it does not end the wait; a merged one on the branch still does. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:if (own.some(isOpenDraft)) return own.find((pr) => pr.state === 'MERGED') ?? null -->
+
+The pre-push hook's push mode (`harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts`) counts only the open pull requests of the branch that are not drafts. The driver's storage push of unreviewed work is therefore allowed while the branch holds only a draft, and refused once a pull request is open and not a draft, when an entry does not say whether it is a draft, and when the answer cannot be read as a list. <!-- VINAYA:CLAIM: harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts contains:return listed.filter((pr: { isDraft?: unknown } | null) => pr?.isDraft !== true).length -->
+
+The readers of pull requests in every state, which ask only whether a branch was ever used or a pull request was merged, do not look at the draft flag.
+
 ## The task start's worktree setup waits out, then clears, a stale config lock
 
 The task start's worktree setup writes the shared repository config (`push.autoSetupRemote` and each worktree's upstream, including the upstream of a worktree created from a branch already on the remote), and each write waits out a held config lock with a few retries. When every retry still finds the lock and the lock file was last changed more than ten minutes ago, by its own modification time against this machine's clock, it is a killed run's leftover: the start removes that lock file once, logs one line naming the file and its age, and makes the write once more. A younger lock is never removed.

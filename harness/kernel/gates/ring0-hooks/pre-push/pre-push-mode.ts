@@ -3,9 +3,10 @@
  * The pre-push hook's push mode. Three modes:
  *
  * - `storage` — a Developer's push to its task branch while no pull request
- *   is open (review locally, push once). Cheap checks only: no typecheck, no
- *   tests. Allowed only while no pull request is open for the branch, which
- *   this script confirms with the forge and refuses when it cannot.
+ *   is open, a draft aside (review locally, push once). Cheap checks only:
+ *   no typecheck, no tests. Allowed only while no such pull request exists for
+ *   the branch, which this script confirms with the forge and refuses when it
+ *   cannot.
  * - `ready` — the push made once both reviewers approved: the selected tests
  *   run, measured against the default branch rather than the branch's own
  *   upstream (which storage pushes already moved to the head).
@@ -24,20 +25,17 @@ import { existsSync, readFileSync } from 'node:fs'
 import { currentBranch, gitPath } from './pre-push-failed-tests.js'
 import { PUSH_MODE_MARKER, resolvePushMode } from './pre-push-mode-logic.js'
 
+/** How many open pull requests of `branch` are not drafts. An entry that does not say it is a draft counts. */
 function liveOpenPullRequests(repoRoot: string, branch: string): number {
-  const out = execFileSync(
-    'gh',
-    ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'number', '--jq', 'length'],
-    {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 30_000
-    }
-  )
-  const count = Number(out.trim())
-  if (!Number.isInteger(count)) throw new Error(`gh answered ${JSON.stringify(out.trim())}`)
-  return count
+  const out = execFileSync('gh', ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'number,isDraft'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 30_000
+  })
+  const listed: unknown = JSON.parse(out)
+  if (!Array.isArray(listed)) throw new Error(`gh answered ${JSON.stringify(out.trim())}`)
+  return listed.filter((pr: { isDraft?: unknown } | null) => pr?.isDraft !== true).length
 }
 
 function main(): void {

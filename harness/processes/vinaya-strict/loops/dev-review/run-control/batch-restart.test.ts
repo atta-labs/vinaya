@@ -8,6 +8,7 @@ import {
   type BatchControllerDeps,
   createBatchController,
   createBatchStartHandler,
+  createForgeReaders,
   type ForgeTaskReading
 } from './batch-controller'
 import { NO_RUN, type BatchRunReading } from './batch-eligibility'
@@ -322,6 +323,35 @@ for (const agent of ['claude', 'codex'] as const) {
     })
   }
 }
+
+describe('a batch restart with a draft', () => {
+  test('a restart with a draft and no live process continues the task and merges nothing', async () => {
+    const batch = makeBatch()
+    const w = world(batch)
+    w.startClock.step = 60 * 60 * 1000
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    unfinishedRun(101, 'dead')
+    const host = codeHost(w)
+    const readers = createForgeReaders(repo, {
+      gh: async (args) => {
+        const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+        const draft = { state: 'OPEN', number: 11, ...(query.includes('isDraft') ? { isDraft: true } : {}) }
+        const repository: Record<string, unknown> = {}
+        for (const match of query.matchAll(/p(\d+): pullRequests/g)) {
+          repository[`p${match[1]}`] = { nodes: args.includes(`b${match[1]}=${BRANCH}`) ? [draft] : [] }
+        }
+        for (const match of query.matchAll(/i(\d+): issue\(/g)) {
+          repository[`i${match[1]}`] = { state: 'OPEN', stateReason: null }
+        }
+        return JSON.stringify({ data: { repository } })
+      },
+      listBranches: () => `abc\trefs/heads/${BRANCH}\n`
+    })
+    await runFor(w, MINUTE_WAITS + 2, { readForge: readers.readForge, merge: host.merge })
+    expect(w.launches).toEqual(['101'])
+    expect(host.state.merged).toEqual([])
+  })
+})
 
 describe('a run that ended with no process left, the guards', () => {
   test('a clock that jumps eight hours between two waits gives no early start', async () => {

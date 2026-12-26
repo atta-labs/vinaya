@@ -2456,6 +2456,72 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     expect(found?.number).toBe(82)
   })
 
+  // Both list reads of the same pull requests; the normal one answers only the fields it was asked for.
+  const readBothWays = async (pulls: { number: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; isDraft?: boolean }[]) => {
+    const repository = 'bound-owner/bound-repo'
+    const full = pulls.map((pr) => ({
+      ...pr,
+      headRefName: 'task/issue-7',
+      baseRefName: 'trunk',
+      isCrossRepository: false
+    }))
+    const read = (spent: boolean) =>
+      readRateLimitBranchPr('task/issue-7', repository, new AbortController().signal, async (_f, args) => {
+        if (args[0] === 'api' && args[3] === `repos/${repository}`)
+          return { stdout: JSON.stringify({ default_branch: 'trunk' }) }
+        if (args[0] === 'pr') {
+          if (spent) throw Object.assign(new Error('gh failed'), { stderr: 'GraphQL: API rate limit already exceeded' })
+          const fields = args[args.indexOf('--json') + 1]?.split(',') ?? []
+          return {
+            stdout: JSON.stringify(
+              full.map((pr) => Object.fromEntries(Object.entries(pr).filter(([key]) => fields.includes(key))))
+            )
+          }
+        }
+        return {
+          stdout: JSON.stringify(
+            full.map((pr) => ({
+              number: pr.number,
+              state: pr.state === 'OPEN' ? 'open' : 'closed',
+              merged_at: pr.state === 'MERGED' ? '2026-12-18T00:00:00Z' : null,
+              draft: pr.isDraft,
+              head: { ref: pr.headRefName, repo: { full_name: repository } },
+              base: { ref: pr.baseRefName }
+            }))
+          )
+        }
+      })
+    const answers = [await read(false), await read(true)]
+    return answers.map((pr) => (pr ? { number: pr.number, state: pr.state } : null))
+  }
+
+  test('a draft at the usage limit gives no pull request, also beside a closed one', async () => {
+    const draft = { number: 2, state: 'OPEN' as const, isDraft: true }
+    expect(await readBothWays([draft])).toEqual([null, null])
+    expect(await readBothWays([draft, { number: 1, state: 'CLOSED', isDraft: false }])).toEqual([null, null])
+  })
+
+  test('a draft at the usage limit leaves an open pull request read as today', async () => {
+    const open = { number: 3, state: 'OPEN' as const }
+    expect(
+      await readBothWays([
+        { number: 2, state: 'OPEN', isDraft: true },
+        { ...open, isDraft: false }
+      ])
+    ).toEqual([open, open])
+    expect(await readBothWays([open])).toEqual([open, open])
+  })
+
+  test('a draft at the usage limit leaves a merged pull request ending the wait', async () => {
+    const merged = { number: 1, state: 'MERGED' as const }
+    expect(
+      await readBothWays([
+        { number: 2, state: 'OPEN', isDraft: true },
+        { ...merged, isDraft: false }
+      ])
+    ).toEqual([merged, merged])
+  })
+
   const graphqlRefusal = Object.assign(new Error('gh failed'), {
     stderr: 'GraphQL: API rate limit already exceeded for user ID 1.'
   })

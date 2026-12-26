@@ -1,7 +1,11 @@
 // The pre-push hook's push mode: storage pushes (no tests) are allowed only
 // while no pull request is open, and a forge read that fails refuses them.
 import { describe, expect, it } from 'bun:test'
-import { resolvePushMode, storageMarkerText } from './pre-push-mode-logic'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PUSH_MODE_MARKER, resolvePushMode, storageMarkerText } from './pre-push-mode-logic'
 import { resolveRemoteBase } from '@harness/kernel/connectors/git/remote-base'
 
 const never = () => {
@@ -110,6 +114,67 @@ describe('resolvePushMode', () => {
     expect(
       resolvePushMode({ envMode: 'turbo', marker: 'nope', branch: 'b', isPidAlive: alive, openPullRequests: never })
     ).toEqual({ ok: true, mode: 'default' })
+  })
+})
+
+describe('a draft and stored work', () => {
+  const script = join(import.meta.dir, 'pre-push-mode.ts')
+  const branch = 'task/x'
+  const draft = { number: 1, isDraft: true }
+  const open = { number: 2, isDraft: false }
+
+  /** Runs the hook's own program on a live run's marker, with a `gh` that answers only the fields it is asked for. */
+  function runHook(answer: unknown) {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-push-mode-'))
+    try {
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${root}:${process.env.PATH ?? ''}` }
+      for (const key of Object.keys(env)) if (key.startsWith('GIT_') || key === 'VINAYA_PUSH_MODE') delete env[key]
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env, stdio: 'pipe' })
+      git('init', '--quiet', '-b', branch)
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--no-verify', '--allow-empty', '-m', 'x')
+      mkdirSync(join(root, '.git', 'vinaya'), { recursive: true })
+      writeFileSync(join(root, '.git', PUSH_MODE_MARKER), storageMarkerText({ runId: 'r', branch, pid: process.pid }))
+      const gh = `#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (args.includes('--jq')) process.exit(2)
+const fields = args[args.indexOf('--json') + 1].split(',')
+const answer = ${JSON.stringify(answer)}
+const only = (pr) => Object.fromEntries(fields.filter((f) => f in pr).map((f) => [f, pr[f]]))
+console.log(JSON.stringify(Array.isArray(answer) ? answer.map(only) : answer))
+`
+      writeFileSync(join(root, 'gh'), gh)
+      chmodSync(join(root, 'gh'), 0o755)
+      const run = spawnSync(process.execPath, [script], { cwd: root, env, encoding: 'utf8' })
+      return { status: run.status, mode: run.stdout.trim(), reason: run.stderr }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  const refused = (answer: unknown) => {
+    const run = runHook(answer)
+    expect(run.status).toBe(1)
+    return run.reason
+  }
+
+  it("allows the driver's stored push with a draft", () => {
+    expect(runHook([draft])).toMatchObject({ status: 0, mode: 'storage' })
+  })
+
+  it('refuses it with an open pull request', () => {
+    expect(refused([open])).toContain(`a pull request is open for ${branch}`)
+  })
+
+  it('refuses it with both', () => {
+    expect(refused([draft, open])).toContain(`a pull request is open for ${branch}`)
+  })
+
+  it('refuses it with an entry that does not say whether it is a draft', () => {
+    expect(refused([{ number: 3 }])).toContain(`a pull request is open for ${branch}`)
+  })
+
+  it('refuses it when the answer is no list', () => {
+    expect(refused({ number: 0 })).toContain('gh answered')
   })
 })
 

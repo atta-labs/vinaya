@@ -776,6 +776,7 @@ export async function readRateLimitBranchPr(
     headRefName: string
     baseRefName: string
     isCrossRepository: boolean
+    isDraft?: boolean
   }
   let pulls: ListedPullRequest[]
   try {
@@ -793,7 +794,7 @@ export async function readRateLimitBranchPr(
         '--state',
         'all',
         '--json',
-        'number,state,headRefName,baseRefName,isCrossRepository'
+        'number,state,headRefName,baseRefName,isCrossRepository,isDraft'
       ],
       options
     )
@@ -816,6 +817,7 @@ export async function readRateLimitBranchPr(
       number: number
       state: string
       merged_at?: string | null
+      draft?: boolean
       head: { ref: string; repo?: { full_name?: string } | null }
       base: { ref: string }
     }[]
@@ -824,13 +826,19 @@ export async function readRateLimitBranchPr(
       state: pr.merged_at ? 'MERGED' : pr.state === 'open' ? 'OPEN' : 'CLOSED',
       headRefName: pr.head.ref,
       baseRefName: pr.base.ref,
-      isCrossRepository: pr.head.repo?.full_name?.toLowerCase() !== repository.toLowerCase()
+      isCrossRepository: pr.head.repo?.full_name?.toLowerCase() !== repository.toLowerCase(),
+      isDraft: pr.draft
     }))
   }
   const own = pulls.filter(
     (pr) => pr.headRefName === branch && pr.baseRefName === base && pr.isCrossRepository === false
   )
-  return own.find((pr) => pr.state === 'OPEN') ?? own[0] ?? null
+  const isOpenDraft = (pr: ListedPullRequest) => pr.state === 'OPEN' && pr.isDraft === true
+  const open = own.find((pr) => pr.state === 'OPEN' && !isOpenDraft(pr))
+  if (open) return open
+  // An open draft is a task still in review: no closed pull request beside it ends the wait, only a merged one.
+  if (own.some(isOpenDraft)) return own.find((pr) => pr.state === 'MERGED') ?? null
+  return own[0] ?? null
 }
 
 export type WatchResult =
