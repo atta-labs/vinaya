@@ -1288,7 +1288,7 @@ A child whose required startup Issue read is refused on a GitHub rate limit exit
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:process.exit(engineRejectionExitCode(error, process.env)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:[ENGINE_STARTUP_RATE_LIMIT_ENV]: String(ENGINE_STARTUP_RATE_LIMIT_EXIT), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:throw new StartupIssueRateLimit(error.message, { cause: error }) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:return readRateLimitReset('GraphQL', read) ?? readRateLimitReset('REST', read) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:export async function readStartupRateLimitReset(signal: AbortSignal, gh = 'gh') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:const deadline = started + engineRateLimitWaitMs(reset, started) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:if (!(await waitForStartupRateLimit(deps))) return stop('cancelled', 130) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:replacing ||= sourceReplacement -->
