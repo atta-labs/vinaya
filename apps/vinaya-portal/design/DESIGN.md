@@ -33,6 +33,10 @@ If you cannot open the live site, say so in your report. A description is not a 
 9. **One accent.** The accent is the theme's `ring`: page eyebrows, the current step, a spark on a wire, a decision that is a person's. The main button is `primary`. Green, amber and red mean passed, waiting and failed, never decoration.
 10. **A process is drawn as icon tiles on one thin wire**: square tiles with a thin border and one outlined icon, the name under each, dashed lines for the ways back, one tile lit at a time, one short caption.
 
+### Shared lines
+
+In a row of cards, the same things sit on the same lines: icon beside icon, title beside title, text beside text. No card is stretched past its content unless something is pinned to its foot. Four shapes in `ui/shared-lines.tsx` do this and bring their own spacing: `RuleStrip` for short equal items, `PairedLists` for lists side by side, `RowPanel` for texts of very different length, `FootedCards` for separate cards. Never hand-build a card grid.
+
 ### Where 3D runs
 
 The landing's hero is the only one drawn by a 3D engine. The heroes of `/harness`, `/brain` and `/factory` are flat metal plates on a 2D canvas; they are listed here because they look like metal, too.
@@ -64,13 +68,14 @@ Two names mislead. `Text`'s `tone='accent'` is the `ring` variable, the site's a
 
 ### Materials
 
-`packages/ui/src/lib/texture.ts` names what containers and cards are made of. `packages/ui/src/lib/material.ts` keeps the visitor's pick. The switch is `ui/theme-switch.tsx`, with its samples in `ui/surface-items.tsx`. Its `compact` variant is the one in the design system's bar: one icon button that opens a small panel with three equal rows of hexagons, theme, surface and light or dark scheme. The components apply the material themselves; a page does not set one. Outside the library only a few drawn pieces do, such as the cards of the small-picture kit.
+`packages/ui/src/lib/texture.ts` names what containers and cards are made of. `packages/ui/src/lib/material.ts` keeps the visitor's pick. The switch is `ui/theme-switch.tsx`, with its samples in `ui/surface-items.tsx`. Its `compact` variant is the one in the design system's bar: one icon button that opens a small panel with three equal rows of hexagons, theme, surface and light or dark scheme. That panel wears the picked surface over a solid fill. The components apply the material themselves; a page does not set one. Outside the library only a few drawn pieces do, such as the cards of the small-picture kit.
 
 | Material | Components |
 | --- | --- |
-| Worn, on the page's colour | `ShowcaseSection` and every `ShowcaseTile`, `ShowcasePanel`, `FrameSurface`, the footer's site map |
+| Worn, on the page's colour | `ShowcaseSection` and every `ShowcaseTile`, `FootedCards`, `ShowcasePanel`, `FrameSurface`, the footer's site map |
 | Worn, on `muted` | The footer's bar |
 | Worn, on the card colour | `Card` as `default` or `link` |
+| Worn, on the popover colour | The panel of the `compact` switch, so a pick shows on the panel itself |
 | Never | The band of a `Frame` (plain `secondary`), `Card` in every other variant, `ChromeFrame`, `CodeWindow`, `TerminalCommand`, `CodeBlock`, `Table`, dropdown menus, dialogs, sheets, fields, buttons, badges |
 
 A title and a few lines may sit on a material. Logs, code, tables and other dense or mono text may not: put them in a `ChromeFrame` window, or a `flat`, `inset` or `terminal` card. No component takes a material from its call site; `Card texture={false}` only leaves it off. Do not tile a metal picture of your own. A surface must still read when the visitor picks flat, so its border or hairline stays.
@@ -158,20 +163,21 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | Several features at a glance | Bento grid: picture tiles or icon-and-words tiles | `ShowcaseGrid`, `ShowcaseTile`, `ShowcaseTilePicture`, `ui/showcase.tsx` | Landing, `/harness`, Brain part pages | live |
 | The whole product in one grid | One statement over five product tiles | `VinayaIntro`, `site/_components/hero-canvas/VinayaIntro.tsx` | Landing, first section | live |
 | A tile with a before and an after | A strip that slides under the pointer | `EngineCompileTile`, `SdkAgentTile`, `site/_components/hero-canvas/product-showcase/TileStories.tsx` | Landing tiles | live |
-| Three or four choices, each a link | Icon, title and line in a row of tiles | `WaysOfWork`, `site/harness/_components/HarnessSections.tsx` | `/harness` | live |
-| A few points at a glance | The same tiles, with no link | `IconTiles`, `site/_components/IconTiles.tsx` | `/harness` gates, `/factory` rules | live |
+| Three or four choices, each a link | Separate cards on shared lines, a mono fact and an arrow at the foot of each | `FootedCards`, `ui/shared-lines.tsx`; used by `WaysOfWork`, `site/harness/_components/HarnessSections.tsx` | `/harness` | live |
+| A few short, equal points | Numbered columns of one framed panel | `RuleStrip`, `ui/shared-lines.tsx`; used by `Rules`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
+| Points with texts of very different length | Rows of one framed panel, titles left, texts right | `RowPanel`, `ui/shared-lines.tsx`; used by `Gates`, `site/harness/_components/HarnessSections.tsx` | `/harness` | live |
+| What is there beside what is coming | Two lists, row beside row, one note under both | `PairedLists`, `ui/shared-lines.tsx`; used by `Today`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
 | Several points about one picture | Numbered side bar beside a window | `ShowcaseTabs`, `ui/showcase-tabs.tsx`; used by `VinayaSections`, `site/_components/hero-canvas/VinayaPresentation.tsx` | `/harness`, wide screens | live |
 | The same on a phone | Tabs as the panel's top edge | `ShowcasePanelTabs`, `ui/showcase-panel-tabs.tsx` | `/harness`, phones | live |
 | Who does what | Columns of role icons, then a row of decisions | `Team`, `site/harness/_components/HarnessSections.tsx` | `/harness` | live |
 | Rules or promises | Numbered lines between hairlines | `NeverSection`, `site/brain/_components/sections.tsx` | `/brain` | live |
-| Settings with their values and keys | Quiet rows between hairlines on a band | `Limits`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
+| Settings with their values and keys | Quiet rows between hairlines on a band, level with the file beside them, what stays with a person in a strip under both | `Limits`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
 | Big figures | Numbers that count up once | `Figures`, `site/_components/loop-page/Figures.tsx` | Loop and Engine pages | live |
-| Commands to copy, beside the mark | Titanium plate with the engraved mark | `ZeroLockInSection`, `site/_components/landing/ZeroLockInSection.tsx` | Landing, last section | live |
-| A command to run | Small label, `TerminalCommand`, one muted sentence under it | `LabeledCommandCopy`, `site/_components/landing/LandingInteractions.tsx` (the label over `TerminalCommand`); used by `ZeroLockInSection`, `site/_components/landing/ZeroLockInSection.tsx`, and `Command`, `site/factory/_components/FactorySections.tsx`. Where a title right over it already names the command, the `TerminalCommand` stands alone | `/`, `/factory`; alone on `/harness` and in the docs' command reference | live |
+| Commands to copy | Metal plate: a small label over each command, one muted sentence under it, the engraved mark beside them on the landing | `CommandBand`, `ui/command-band.tsx`; used by `ZeroLockInSection`, `site/_components/landing/ZeroLockInSection.tsx`, and `Command`, `site/factory/_components/FactorySections.tsx` | Landing, last section; `/factory` | live |
+| One command under a title that names it | `TerminalCommand` alone | `TerminalCommand`, `ui/terminal-command.tsx` | `/harness`, the docs' command reference | live |
 | A copy control | Copy sign, or words beside it, that says whether it worked | `CopyButton`, `ui/copy-button.tsx` | Docs, inside every `CodeWindow` that offers a copy | live |
 | A choice between two sides | Two short words, the picked one filled | `Switch`, `ui/switch.tsx` | `/factory` | live |
 | A quiet link to another page | Words and an arrow | `ArrowLink`, `site/_components/ArrowLink.tsx` | Landing, `/harness`, `/brain`, `/factory` | live |
-| The link that closes a section of commands | Large, underlined, on its own line | `ClosingLink`, `site/_components/landing/ClosingLink.tsx` | Landing, `/factory` | live |
 | A milestone report, a list of proposals | Report and list | `MilestoneReport`, `ImproverProposals`, `site/_components/landing/FeatureSections.tsx` | The presentation behind the landing's older openings | by address |
 
 ### Heroes, backdrops, marks

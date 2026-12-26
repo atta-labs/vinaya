@@ -9,7 +9,7 @@ import HarnessPage from '../harness/page'
 import PlanReviewLoopPage from '../harness/plan-review-loop/page'
 import { menuIcon } from '@/ui/topbar/preview-menu'
 import { VinayaEngineIcon } from './icons/harness'
-import { ENGINE_HREF } from './site-pages'
+import { ENGINE_HREF, WAY_DOCS } from './site-pages'
 import { SITE_MENUS } from './site-nav'
 
 function dom(element: ReactElement) {
@@ -49,6 +49,36 @@ describe('the Harness part pages', () => {
       [...dom(<Page />).querySelectorAll('main section')].map((s) => s.className)
     expect(shape(PlanReviewLoopPage)).toEqual(shape(EnginePage))
     expect(shape(DevReviewLoopPage)).toEqual(shape(EnginePage))
+  })
+})
+
+describe('the Harness page’s own sections', () => {
+  const page = new JSDOM(renderToStaticMarkup(<HarnessPage />)).window.document
+
+  it('tells the three gates as the rows of one panel', () => {
+    const rows = [...page.querySelectorAll('[data-slot=row-panel] li')]
+    expect(rows.map((row) => row.querySelector('h3')?.textContent)).toEqual([
+      'On every commit',
+      'On every pull request',
+      'Audits after merge'
+    ])
+    for (const row of rows) expect(row.querySelector('h3 + p')?.textContent).toBeTruthy()
+  })
+
+  it('links each way of work to its guide, with its size at the foot', () => {
+    const cards = [...page.querySelectorAll('a[data-slot=footed-card]')]
+    expect(
+      cards.map((card) => [
+        card.getAttribute('href'),
+        card.querySelector('h3')?.textContent,
+        card.lastElementChild?.textContent
+      ])
+    ).toEqual([
+      [WAY_DOCS.complexWork, 'Complex work', '1 milestone · several batches'],
+      [WAY_DOCS.mediumWork, 'Medium work', '1 batch · a few tasks'],
+      [WAY_DOCS.simpleTask, 'Simple task', '1 issue · no plan'],
+      [WAY_DOCS.hotIssue, 'Vibe issue', 'live pair · issue written last']
+    ])
   })
 })
 

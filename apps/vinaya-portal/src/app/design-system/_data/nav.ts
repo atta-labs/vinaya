@@ -1,5 +1,7 @@
 import { anchorOf, CONTROLS } from './controls'
 import { PRODUCT_GROUPS } from './product'
+import { RULES } from './rules'
+import { inWords } from '../_lib/words'
 
 /* The pages of the design system and the sections of each: the one list the side navigation, the "On this page" rail,
    the pages' anchors and the tests all read. */
@@ -18,7 +20,8 @@ export interface PageSection {
 
 const OVERVIEW_SECTIONS = [
   { id: 'what-it-is', name: 'What it is' },
-  { id: 'four-rules', name: 'Four rules' },
+  // its address stays, however many there are
+  { id: 'four-rules', name: `${inWords(RULES.length)} rules` },
   { id: 'three-doors', name: 'Where to look' }
 ] as const satisfies readonly PageSection[]
 

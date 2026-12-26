@@ -55,10 +55,11 @@ export type CodeWindowProps = Omit<
     copy?: boolean
     /** Cut at the window's foot instead of scrolled: a file in a picture, in a window whose height is set. */
     cut?: boolean
-    size?: 'xs' | 'sm'
+    /** `md` is `sm` with more room between the lines, for a file read beside something as tall. */
+    size?: 'xs' | 'sm' | 'md'
   }
 
-const CODE_SIZE = { xs: 'text-xs leading-5', sm: 'text-sm leading-6' } as const
+const CODE_SIZE = { xs: 'text-xs leading-5', sm: 'text-sm leading-6', md: 'text-sm leading-6.5' } as const
 
 type Look = Pick<CodeWindowProps, 'lineNumbers' | 'renderLine' | 'cut'> & { size: keyof typeof CODE_SIZE }
 
@@ -90,7 +91,7 @@ function Lines({ file, lineNumbers, renderLine }: { file: CodeFile } & Omit<Look
 }
 
 /** One file: where it lives, then its code, which scrolls sideways inside itself. */
-function FilePage({ file, size, cut, ...look }: { file: CodeFile } & Look) {
+function FilePage({ file, size, cut, grow, ...look }: { file: CodeFile; grow?: boolean } & Look) {
   return (
     <>
       {file.path && (
@@ -104,6 +105,7 @@ function FilePage({ file, size, cut, ...look }: { file: CodeFile } & Look) {
         className={cn(
           'm-0 min-h-0 py-3 font-mono text-foreground -outline-offset-2',
           CODE_SIZE[size],
+          grow && 'grow',
           cut ? 'overflow-hidden' : 'overflow-auto'
         )}
       >
@@ -221,7 +223,8 @@ export function CodeWindow(props: CodeWindowProps) {
               )
             : // with no bar the button lies on the code's corner, on the window's own fill so no line runs through it
               copyButton && <div className='absolute top-1.5 right-1.5 z-1 rounded-md bg-card'>{copyButton}</div>}
-          <FilePage file={file} {...look} />
+          {/* in a window drawn taller than its code, the foot stays at the bottom */}
+          <FilePage file={file} grow={Boolean(foot)} {...look} />
         </>
       )}
       {foot && (

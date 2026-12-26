@@ -43,9 +43,33 @@ export const PRODUCT_GROUPS = [
         wide: true
       },
       {
-        id: 'choice-tiles',
-        name: 'Choice tiles',
-        line: 'An icon, a title and a line, on the Harness page',
+        id: 'rule-strip',
+        name: 'Rule strip',
+        line: 'Several short, equal items: columns of one panel',
+        wide: true
+      },
+      {
+        id: 'paired-lists',
+        name: 'Paired lists',
+        line: 'Two lists side by side, row beside row, with one note under both',
+        wide: true
+      },
+      {
+        id: 'row-panel',
+        name: 'Row panel',
+        line: 'Texts of very different length: a row each, as tall as its own text',
+        wide: true
+      },
+      {
+        id: 'footed-cards',
+        name: 'Footed cards',
+        line: 'Separate cards in a row, one fact pinned to the foot of each',
+        wide: true
+      },
+      {
+        id: 'command-band',
+        name: 'Command band',
+        line: 'Commands to copy on one plate, on the landing and the factory page',
         wide: true
       },
       {
@@ -119,7 +143,11 @@ export const PRODUCT_GROUPS = [
 ] as const satisfies readonly PieceGroup[]
 
 /** Addresses a place had before, by its id now: links to them still arrive. */
-export const OLD_ANCHORS: Readonly<Record<string, string>> = { layout: 'page', bento: 'bento-grid' }
+export const OLD_ANCHORS: Readonly<Record<string, string>> = {
+  layout: 'page',
+  bento: 'bento-grid',
+  'row-panel': 'choice-tiles'
+}
 
 export type PieceId = (typeof PRODUCT_GROUPS)[number]['pieces'][number]['id']
 

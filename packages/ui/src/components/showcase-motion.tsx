@@ -126,9 +126,10 @@ const LIGHT_TRAIL = { stiffness: 320, damping: 38, mass: 0.5 }
  * colour (the site's orange in the light scheme, the theme's `--primary` in the dark) that is strongest where the
  * pointer is and fades to nothing around it, never strong enough to hide the words. It follows the pointer inside the
  * tile and fades when the pointer leaves the grid. One element laid over the tile and moved by transform; still for a
- * visitor who asked for less motion.
+ * visitor who asked for less motion. The tiles are the children of the element it stands in; `tile` picks them by
+ * selector instead, for tiles set deeper, such as the links of a list.
  */
-export function ShowcaseGridWash() {
+export function ShowcaseGridWash({ tile: selector }: { tile?: string } = {}) {
   const light = useRef<HTMLSpanElement>(null)
   const reduced = useReducedMotion()
   const x = useMotionValue(0)
@@ -157,7 +158,8 @@ export function ShowcaseGridWash() {
     const move = (event: PointerEvent) => {
       // the tile under the pointer: the grid's own child the event came from
       let found = event.target instanceof Element ? event.target : null
-      while (found && found.parentElement !== grid) found = found.parentElement
+      if (selector) found = found?.closest(selector) ?? null
+      else while (found && found.parentElement !== grid) found = found.parentElement
       const tile = found instanceof HTMLElement ? found : null
       if (tile && tile !== own && tile !== current) {
         current = tile
@@ -198,7 +200,7 @@ export function ShowcaseGridWash() {
       grid.removeEventListener('pointerleave', leave)
       window.removeEventListener('scroll', scrolled)
     }
-  }, [reduced, x, y, width, height, px, py, opacity])
+  }, [reduced, selector, x, y, width, height, px, py, opacity])
   return (
     <motion.span
       ref={light}

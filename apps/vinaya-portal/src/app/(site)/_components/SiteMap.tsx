@@ -6,59 +6,56 @@ import { SITE_MENUS, type SiteMenu } from './site-nav'
 
 /**
  * Where each menu sits at desktop width, on a grid of four even columns. The Vinaya Harness fills the first rows, its
- * blocks four to a row. Vinaya Brain and Docs share the row under it: the Brain over two columns, its blocks side by
- * side, then Docs, then the factory's own page.
+ * blocks four to a row. Vinaya Brain, the factory and Docs share the row under it: the Brain over two columns, its
+ * blocks side by side, then the factory's own page, then Docs.
  */
 const PLACE: Record<string, string> = {
   'Vinaya Harness': 'xl:col-span-4 xl:col-start-1',
   'Vinaya Brain': 'xl:col-span-2 xl:col-start-1',
-  Docs: 'xl:col-span-1 xl:col-start-3',
-  'Vinaya Factory': 'xl:col-span-1 xl:col-start-4'
+  'Vinaya Factory': 'xl:col-span-1 xl:col-start-3',
+  Docs: 'xl:col-span-1 xl:col-start-4'
 }
 
+/** The docs pages several rows open, each at its own section. */
+const LOOP = '/docs/process/executing/the-loop'
+const PULL_REQUEST_CHECKS = '/docs/process/gates/ring1-pull-request-checks'
+
 /**
- * The docs page that explains each row, by the row's name. The map is the way into the docs: a row leads to the page
- * that explains it, not to the site page that shows it. A row with no entry leads where the menu says: the
- * Docs menu's own rows to the docs, the factory's to its page.
+ * The docs page about each row, or the section of a page, by the row's name: a row is here only when what it opens is
+ * about what it says. A row with no entry leads where the menu says: the Docs menu's own rows to the docs, the
+ * factory's to its page, the two loops and the Engine to theirs. No two rows of the map open the same address.
  */
 const DOCS_OF: Record<string, string> = {
   'Complex work': '/docs/process/guides/from-a-goal',
   'Medium work': '/docs/process/guides/from-a-tranche',
   'Simple task': '/docs/process/guides/from-one-issue',
   'Vibe issue': '/docs/process/guides/vibe-issue',
-  Think: '/docs/process/thinking',
-  Build: '/docs/process/executing',
-  Merge: '/docs/process/executing',
-  Learn: '/docs/process/retrospecting',
-  'Architect and Planner': '/docs/process/roles',
-  'Developer and reviewers': '/docs/process/executing/the-loop',
+  Thinking: '/docs/process/thinking',
+  Executing: '/docs/process/executing',
+  Retrospecting: '/docs/process/retrospecting',
+  Roles: '/docs/process/roles',
+  'Plan reviewer': '/docs/process/thinking/tranches-and-tasks#plan-review',
+  Developer: `${LOOP}#3-the-developer-works`,
+  Reviewers: `${LOOP}#8-fresh-code-and-security-reviewers-on-one-manifest`,
   Operator: '/docs/process/executing/the-operator',
-  Archivist: '/docs/process/retrospecting/task-close',
-  'The tool catalogue': '/docs/process/roles',
-  'From your CLI': '/docs/process/working-with-it',
-  'From your desktop app': '/docs/process/working-with-it',
+  Archivist: '/docs/process/retrospecting/task-close#the-archivist-turn',
+  'Your tracker': '/docs/process/tracker',
+  'Your forge': '/docs/process/forge',
   'Sandboxed agents': '/docs/process/sandboxed-agents',
-  'From your tracker': '/docs/process/tracker',
-  'To your forge': '/docs/process/forge',
-  'Local or remote': '/docs/start/get-started',
-  'Required checks before merge': '/docs/process/gates/ring1-pull-request-checks',
-  'Task scope checks': '/docs/process/gates/ring1-pull-request-checks',
-  'Review evidence checks': '/docs/process/gates/ring1-pull-request-checks',
-  'All the checks': '/docs/process/checks',
-  'The loop': '/docs/process/vinaya-keys',
-  'Your log server': '/docs/features/log/delivery',
-  'Your own checks': '/docs/features/configuration/the-file-and-its-keys',
-  'All settings': '/docs/features/configuration',
-  'How planning works': '/docs/process/thinking',
-  'How the loop works': '/docs/process/executing/the-loop',
+  'Pull request checks': PULL_REQUEST_CHECKS,
+  'Task scope': `${PULL_REQUEST_CHECKS}#surface-scope`,
+  'Evidence freshness': `${PULL_REQUEST_CHECKS}#evidence-fresh`,
+  'All checks': '/docs/process/checks',
+  'Vinaya keys': '/docs/process/vinaya-keys',
+  'Your own checks': '/docs/process/gates#customize-the-checks',
+  'All settings': '/docs/features/configuration/the-file-and-its-keys',
   'Mission Control': '/docs/features/brain/mission-control',
   Statistics: '/docs/features/brain/statistics',
   Findings: '/docs/features/brain/findings',
   Proposals: '/docs/features/proposals',
-  'The Log': '/docs/features/log',
   'Log SDK': '/docs/features/log/sdk',
   Narration: '/docs/features/log/narration',
-  Events: '/docs/features/log/event-contract',
+  'Event contract': '/docs/features/log/event-contract',
   Delivery: '/docs/features/log/delivery'
 }
 
@@ -92,7 +89,8 @@ function Block({ section, titled }: { section: TopBarGroupSection; titled: boole
               className='group flex items-center gap-2'
             >
               <QuietIcon icon={item.icon} />
-              <Text as='span' size='sm' leading='snug'>
+              {/* on one line, except on a phone, where a column can be narrower than the longest name */}
+              <Text as='span' size='sm' leading='snug' className='sm:whitespace-nowrap'>
                 {item.label}
               </Text>
             </NextLink>

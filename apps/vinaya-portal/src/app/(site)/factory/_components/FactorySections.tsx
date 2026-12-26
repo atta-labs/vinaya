@@ -1,24 +1,22 @@
 import {
   Card,
-  CardContent,
-  CardHeader,
   CardTitle,
   cn,
-  Code,
+  CommandBand,
   Frame,
   FrameSurface,
   Heading,
+  type HeadingLevel,
+  PairedLists,
+  RuleStrip,
   ShowcaseGrid,
   ShowcaseTile,
   Text
 } from '@vinaya/ui'
-import { Check, CircleDashed, GitBranch, ListChecks, ScrollText, ToggleLeft, User } from 'lucide-react'
-import type { ComponentProps, ReactNode } from 'react'
+import { GitBranch, ListChecks, ScrollText, ToggleLeft, User } from 'lucide-react'
+import type { ComponentProps } from 'react'
 import { AuraGlow } from '@/app/(site)/_components/AuraGlow'
-import { IconTiles } from '@/app/(site)/_components/IconTiles'
 import { NamedIcon } from '@/app/(site)/_components/icons'
-import { ClosingLink } from '@/app/(site)/_components/landing/ClosingLink'
-import { LabeledCommandCopy } from '@/app/(site)/_components/landing/LandingInteractions'
 import { NumberedSection, SECTION } from '@/app/(site)/_components/loop-page/NumberedSection'
 import { BRAIN_HREF, HARNESS_HREF } from '@/app/(site)/_components/site-pages'
 import { TileLinkTitle } from '@/app/(site)/_components/TileLinkTitle'
@@ -49,36 +47,35 @@ const STEPS = [
   {
     label: '1 Plan',
     command: 'vinaya build <document> --agent claude',
+    href: GUIDE,
     does: 'Plans it, has the plan reviewed against the document, and stops with a fingerprint.'
   },
   {
     label: '2 Approve',
     command: 'vinaya build --approve <fingerprint>',
+    href: GUIDE,
     does: 'Only a named Principal can approve that exact plan. Then the tasks are published and building starts.'
   }
 ] as const
 
-/** The one command, twice: with the document, then with the approval. Shown as the landing shows its own two
- * (landing/ZeroLockInSection.tsx), with a line under each. */
+/** The one command, twice: with the document, then with the approval. The band alone, without its place on the page. */
+export function CommandSteps({ level }: { level?: HeadingLevel }) {
+  return (
+    <CommandBand
+      heading='One command, twice'
+      level={level}
+      commands={STEPS}
+      lead='With the merge switch on, Vinaya merges each green, approved pull request. A person still merges a release and a vibe issue.'
+      link={{ href: GUIDE, label: 'Read the guide' }}
+    />
+  )
+}
+
 export function Command() {
   return (
     <section aria-label='The command' className={cn(WRAP, SECTION, 'relative isolate')}>
       <AuraGlow at='left' tone='text-chart-5' />
-      <ol className='m-0 flex w-full list-none flex-col gap-5 p-0 sm:flex-row sm:flex-wrap'>
-        {STEPS.map(({ label, command, does }) => (
-          <li key={command} className='flex min-w-0 flex-col gap-2.5 sm:max-w-md'>
-            <LabeledCommandCopy href={GUIDE} label={label} command={command} />
-            <Text tone='muted' leading='normal' className='m-0 text-balance'>
-              {does}
-            </Text>
-          </li>
-        ))}
-      </ol>
-      <Text variant='lead' tone='muted' className='mt-8 max-w-xl text-balance'>
-        With the merge switch on, Vinaya merges each green, approved pull request. A person still merges a release and a
-        vibe issue.
-      </Text>
-      <ClosingLink href={GUIDE}>Read the guide</ClosingLink>
+      <CommandSteps />
     </section>
   )
 }
@@ -107,30 +104,31 @@ const STAGES = [
 
 function LimitRow({ limit }: { limit: Limit }) {
   return (
-    <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-t border-border py-3'>
-      <dt>
-        <Text as='span' size='sm' weight='medium' tone='foreground' leading='snug'>
+    <div className='grid grid-cols-[minmax(0,1fr)_auto] content-center gap-x-4 gap-y-1 border-t border-border py-3 lg:gap-y-0 lg:py-1.5'>
+      {/* beside the file each row is two lines: a long name runs on over the value's empty side */}
+      <dt className='lg:whitespace-nowrap'>
+        <Text as='span' size='sm' weight='medium' tone='foreground' className='block'>
           {limit.name}
         </Text>
       </dt>
       <dd className='m-0 text-right'>
-        <Text as='span' size='sm' family='mono' weight='medium' tone='foreground' leading='snug'>
+        <Text as='span' size='sm' family='mono' weight='medium' tone='foreground' className='block'>
           {limit.value}
+          {limit.unit && (
+            <Text as='span' size='sm' family='mono' weight='normal' tone='muted'>
+              {' '}
+              {limit.unit}
+            </Text>
+          )}
         </Text>
-        {limit.unit && (
-          <Text as='span' size='sm' family='mono' tone='muted' leading='snug'>
-            {' '}
-            {limit.unit}
-          </Text>
-        )}
       </dd>
       <dd className='m-0 min-w-0'>
-        <Text as='span' size='xs' family='mono' tone='muted' leading='snug' className='wrap-anywhere'>
+        <Text as='span' size='xs' family='mono' tone='muted' className='block wrap-anywhere'>
           {limit.key}
         </Text>
       </dd>
       <dd className='m-0 max-sm:col-span-2 max-sm:row-start-3 sm:text-right'>
-        <Text as='span' size='xs' tone='muted' leading='snug'>
+        <Text as='span' size='xs' tone='muted' className='block'>
           {limit.note}
         </Text>
       </dd>
@@ -141,48 +139,26 @@ function LimitRow({ limit }: { limit: Limit }) {
 /** What a person does whatever the merge switch says. */
 const PERSON = ['Approving the plan', 'A ruling when a run stops', 'Merging a release or a vibe issue'] as const
 
-/** A card of short lines, each behind its sign. */
-function ListCard({
-  title,
-  line,
-  coming,
-  sign,
-  items,
-  className
-}: {
-  title: string
-  line?: string
-  /** not there yet: the card's dashed outline */
-  coming?: boolean
-  sign: ReactNode
-  items: readonly ReactNode[]
-  className?: string
-}) {
+/** Across the section, under the limits: what stays with a person, its three acts in one row. */
+function AlwaysAPerson() {
   return (
-    <Card
-      variant={coming ? 'placeholder' : 'default'}
-      className={cn(coming && 'border-muted-foreground/60', className)}
-    >
-      <CardHeader>
-        <CardTitle size='xl'>{title}</CardTitle>
-        {line && (
-          <Text size='sm' tone='muted' className='m-0'>
-            {line}
-          </Text>
-        )}
-      </CardHeader>
-      <CardContent className='pt-0'>
-        <ul className='m-0 flex list-none flex-col gap-3 p-0'>
-          {items.map((item, i) => (
-            <li key={i} className='flex items-center gap-3'>
-              {sign}
-              <Text as='span' leading='snug'>
-                {item}
-              </Text>
-            </li>
-          ))}
-        </ul>
-      </CardContent>
+    <Card className='flex flex-col gap-6 p-6 lg:flex-row lg:items-center lg:justify-between'>
+      <div className='flex flex-col gap-1'>
+        <CardTitle size='xl'>Always a person</CardTitle>
+        <Text size='sm' tone='muted' className='m-0 max-w-60 text-balance'>
+          With the merge switch off, also merging every pull request.
+        </Text>
+      </div>
+      <ul className='m-0 flex list-none flex-col gap-x-10 gap-y-3 p-0 sm:flex-row sm:flex-wrap'>
+        {PERSON.map((act) => (
+          <li key={act} className='flex items-center gap-2'>
+            <User aria-hidden className='size-4 shrink-0 text-ring' />
+            <Text as='span' size='sm' weight='medium'>
+              {act}
+            </Text>
+          </li>
+        ))}
+      </ul>
     </Card>
   )
 }
@@ -197,60 +173,72 @@ export function Limits() {
       line='These hold whatever the stations are set to. When rounds or time run out, the factory stops and asks you.'
       aura={{ at: 'right', tone: 'text-success' }}
     >
-      <div className='grid gap-4 lg:grid-cols-[minmax(0,8fr)_minmax(0,5fr)]'>
-        <Frame>
-          <FrameSurface className='flex flex-col gap-6 p-5 lg:p-7'>
-            {STAGES.map(({ stage, icon }) => (
-              <div key={stage}>
-                <Heading
-                  level={3}
-                  size='lg'
-                  weight='semibold'
-                  tone='foreground'
-                  leading='none'
-                  className='m-0 mb-3 flex items-center gap-3'
-                >
-                  <NamedIcon name={icon} size='heading' still />
-                  {stage}
-                </Heading>
-                <dl className='m-0'>
-                  {LIMITS.filter((limit) => limit.stage === stage).map((limit) => (
-                    <LimitRow key={limit.key} limit={limit} />
-                  ))}
-                </dl>
-              </div>
-            ))}
-          </FrameSurface>
-        </Frame>
-        <div className='flex min-w-0 flex-col gap-4'>
+      <div className='flex flex-col gap-4'>
+        {/* the two end level: whichever is shorter gives the difference to its rows, or to the file's last lines */}
+        <div className='grid gap-4 lg:grid-cols-[minmax(0,8fr)_minmax(0,5fr)]'>
+          <Frame>
+            <FrameSurface className='flex h-full flex-col gap-6 p-6'>
+              {STAGES.map(({ stage, icon }) => {
+                const limits = LIMITS.filter((limit) => limit.stage === stage)
+                return (
+                  // a stage takes its share by its rows, so every row of the table is as tall as the next
+                  <div key={stage} className='flex flex-col' style={{ flexGrow: limits.length }}>
+                    <Heading
+                      level={3}
+                      size='lg'
+                      weight='semibold'
+                      tone='foreground'
+                      leading='none'
+                      className='m-0 mb-3 flex items-center gap-3'
+                    >
+                      <NamedIcon name={icon} size='row' still />
+                      {stage}
+                    </Heading>
+                    <dl className='m-0 grid grow lg:auto-rows-fr'>
+                      {limits.map((limit) => (
+                        <LimitRow key={limit.key} limit={limit} />
+                      ))}
+                    </dl>
+                  </div>
+                )
+              })}
+            </FrameSurface>
+          </Frame>
           <ConfigWindow />
-          <ListCard
-            className='grow'
-            title='Always a person'
-            line='With the merge switch off, also merging every pull request.'
-            sign={<User aria-hidden className='size-4 shrink-0 text-ring' />}
-            items={PERSON}
-          />
         </div>
+        <AlwaysAPerson />
       </div>
     </FactorySection>
   )
 }
 
 const RULES = [
-  { icon: ToggleLeft, title: 'Off by default', line: 'A person acts at every station until you turn a switch on.' },
-  { icon: GitBranch, title: 'Read from the default branch only', line: 'A change cannot turn on its own switch.' },
   {
-    icon: ListChecks,
-    title: 'Every check and review still runs',
-    line: 'A switch only decides who acts once they are green.'
+    icon: <ToggleLeft strokeWidth={1.5} />,
+    title: ['Off by', 'default'],
+    text: 'A person acts at every station until you turn a switch on.'
   },
   {
-    icon: ScrollText,
-    title: 'Every act is in the Log',
-    line: 'What the factory does alone is recorded like everything else.'
+    icon: <GitBranch strokeWidth={1.5} />,
+    title: ['Read from the', 'default branch only'],
+    text: 'A change cannot turn on its own switch.'
+  },
+  {
+    icon: <ListChecks strokeWidth={1.5} />,
+    title: ['Every check and', 'review still runs'],
+    text: 'A switch only decides who acts once they are green.'
+  },
+  {
+    icon: <ScrollText strokeWidth={1.5} />,
+    title: ['Every act', 'is in the Log'],
+    text: 'What the factory does alone is recorded like everything else.'
   }
 ] as const
+
+/** The four rules alone, with no words over them. */
+export function SwitchRules({ level }: { level?: HeadingLevel }) {
+  return <RuleStrip numbered items={RULES} level={level} />
+}
 
 export function Rules() {
   return (
@@ -262,9 +250,43 @@ export function Rules() {
       line='They hold for the one that is built and the two that are coming.'
       aura={{ at: 'left', tone: 'text-ring' }}
     >
-      {/* four of them: two by two */}
-      <IconTiles tiles={RULES} size='md' />
+      <SwitchRules />
     </FactorySection>
+  )
+}
+
+const NOW = [
+  {
+    title: 'Built today',
+    items: [
+      { label: 'The command', chip: 'vinaya build' },
+      { label: 'The limits on this page' },
+      { label: 'The merge switch', chip: 'factoryMode' },
+      { label: 'Findings from the runs', chip: 'vinaya findings' },
+      { label: 'A first Council, one proposal for one finding', chip: 'vinaya council' }
+    ]
+  },
+  {
+    title: 'Coming',
+    variant: 'coming',
+    items: [
+      { label: 'A switch for plan approval' },
+      { label: 'A switch for proposal approval' },
+      { label: 'One setting that turns every switch on' },
+      { label: 'Findings and proposals on the website, with approval there' },
+      { label: 'Checking whether a change helped' }
+    ]
+  }
+] as const
+
+/** What is built beside what is coming, alone, with no words over them. */
+export function BuiltAndComing({ level }: { level?: HeadingLevel }) {
+  return (
+    <PairedLists
+      lists={NOW}
+      note='Planning, review and the stop have run on a real document. A full run from a document to merged code has not happened yet.'
+      level={level}
+    />
   )
 }
 
@@ -278,40 +300,7 @@ export function Today() {
       line='The command, the limits on this page, the merge switch and the first Brain commands.'
       aura={{ at: 'right', tone: 'text-chart-5' }}
     >
-      <div className='grid gap-4 md:grid-cols-2'>
-        <ListCard
-          title='Built today'
-          line='Planning, review and the stop have run on a real document. A full run from a document to merged code has not happened yet.'
-          sign={<Check aria-hidden className='size-4 shrink-0 text-success' />}
-          items={[
-            <>
-              The command, <Code>vinaya build</Code>
-            </>,
-            'The limits on this page',
-            <>
-              The merge switch, <Code>factoryMode</Code>
-            </>,
-            <>
-              Findings from the runs, <Code>vinaya findings</Code>
-            </>,
-            <>
-              A first Council, one proposal for one finding, <Code>vinaya council</Code>
-            </>
-          ]}
-        />
-        <ListCard
-          coming
-          title='Coming'
-          sign={<CircleDashed aria-hidden className='size-4 shrink-0 text-muted-foreground' />}
-          items={[
-            'A switch for plan approval',
-            'A switch for proposal approval',
-            'One setting that turns every switch on',
-            'Findings and proposals on the website, with approval there',
-            'Checking whether a change helped'
-          ]}
-        />
-      </div>
+      <BuiltAndComing />
     </FactorySection>
   )
 }

@@ -2,7 +2,7 @@
 
 import { cn } from '@vinaya/ui'
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
-import { useEffect } from 'react'
+import { type ReactNode, useEffect } from 'react'
 
 /* A glass door over a portal: a sliding door the shape of the portal's own pointy-top hexagon, at 0.9 of its radius
    (the inner sheet the scene draws), split on the line from the top corner to the bottom one. Shut, the frosted glass
@@ -10,7 +10,8 @@ import { useEffect } from 'react'
    nothing is left over the portal. With reduced motion nothing slides: the glass fades.
 
    Its handle is the small hexagon at the heart of the Vinaya mark (the top bar's logo): an ink hexagon round a core
-   in the accent, drawn across the seam, so half of it leaves with each half of the door.
+   in the accent, drawn across the seam, so half of it leaves with each half of the door. A door given a `handle` wears
+   that drawing instead, larger, split the same way: each half draws it whole and shows its own side of the seam.
 
    It fills the portal's link box, a square of the portal's diameter, so every size is a fraction of that box: the
    hexagon's width is 2 × 0.9 × cos 30° of the radius, 77.94% of the box, from 11.03%; its height 90%, from 5%.
@@ -47,7 +48,17 @@ const SHAPE = {
 }
 const SEAM = { left: (p: number) => `${(1 - p) * 100}%`, right: (p: number) => `${p * 100}%` }
 
-function Half({ side, open, reduced }: { side: 'left' | 'right'; open: boolean; reduced: boolean }) {
+function Half({
+  side,
+  open,
+  reduced,
+  handle
+}: {
+  side: 'left' | 'right'
+  open: boolean
+  reduced: boolean
+  handle?: ReactNode
+}) {
   const p = useMotionValue(open && !reduced ? 1 : 0)
   useEffect(() => {
     if (reduced) return
@@ -67,24 +78,26 @@ function Half({ side, open, reduced }: { side: 'left' | 'right'; open: boolean; 
       {/* the seam: a fine edge of the glass, and the handle across it */}
       <motion.span className='absolute inset-y-0 w-px -translate-x-1/2 bg-foreground/15' style={{ left: seam }} />
       <motion.span
-        className='absolute top-1/2 aspect-square w-[34%] -translate-x-1/2 -translate-y-1/2'
+        className={cn('absolute top-1/2 aspect-square -translate-x-1/2 -translate-y-1/2', handle ? 'w-2/3' : 'w-[34%]')}
         style={{ left: seam }}
       >
-        <svg viewBox='-50 -50 100 100' className='size-full overflow-visible' fill='none' aria-hidden='true'>
-          <polygon points={hexagon(42)} className='stroke-foreground' strokeWidth={13} strokeLinejoin='round' />
-          <polygon points={hexagon(24)} className='stroke-ring' strokeWidth={18} strokeLinejoin='round' />
-        </svg>
+        {handle ?? (
+          <svg viewBox='-50 -50 100 100' className='size-full overflow-visible' fill='none' aria-hidden='true'>
+            <polygon points={hexagon(42)} className='stroke-foreground' strokeWidth={13} strokeLinejoin='round' />
+            <polygon points={hexagon(24)} className='stroke-ring' strokeWidth={18} strokeLinejoin='round' />
+          </svg>
+        )}
       </motion.span>
     </motion.span>
   )
 }
 
-export function PortalDoor({ open }: { open: boolean }) {
+export function PortalDoor({ open, handle }: { open: boolean; handle?: ReactNode }) {
   const reduced = useReducedMotion() ?? false
   return (
     <span aria-hidden='true' className='pointer-events-none absolute top-[5%] left-[11.03%] h-[90%] w-[77.94%]'>
-      <Half side='left' open={open} reduced={reduced} />
-      <Half side='right' open={open} reduced={reduced} />
+      <Half side='left' open={open} reduced={reduced} handle={handle} />
+      <Half side='right' open={open} reduced={reduced} handle={handle} />
     </span>
   )
 }

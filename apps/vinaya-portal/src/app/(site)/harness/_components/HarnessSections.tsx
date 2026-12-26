@@ -1,18 +1,18 @@
 import { ArrowUpRight, Check, GitCommitHorizontal, GitPullRequest, ScanSearch } from 'lucide-react'
 import {
   Button,
+  FootedCards,
   Frame,
   FrameSurface,
+  type HeadingLevel,
   NextLink,
+  RowPanel,
   ShowcaseClose,
-  ShowcaseGrid,
   ShowcaseHeading,
   ShowcaseSection,
-  ShowcaseTile,
   TerminalCommand,
   Text
 } from '@vinaya/ui'
-import { IconTiles } from '@/app/(site)/_components/IconTiles'
 import { NamedIcon } from '@/app/(site)/_components/icons'
 import { INSTALL_COMMAND } from '@/app/(site)/_components/install-command'
 import { WAY_DOCS } from '@/app/(site)/_components/site-pages'
@@ -21,21 +21,50 @@ import { WAY_DOCS } from '@/app/(site)/_components/site-pages'
    without, who does what with the decisions a person keeps, and the way in. Each is told the way every showcase page
    tells a section (ShowcaseHeading: a big centred title and a line over what it shows). */
 
-/** The four ways work comes in: one row inside one frame, each way its own column, each a link to its docs. */
+/** The four ways work comes in, each a link to its docs, with its size at its foot. */
 const WAYS = [
   {
     name: 'Complex work',
     docs: 'complexWork',
-    line: 'A feature with product specs: one milestone, planned as several batches of tasks.'
+    line: 'A feature with product specs: one milestone, planned as several batches of tasks.',
+    fact: '1 milestone · several batches'
   },
-  { name: 'Medium work', docs: 'mediumWork', line: 'An engineering change of a few tasks, planned as one batch.' },
-  { name: 'Simple task', docs: 'simpleTask', line: 'A single fix found along the way: one issue, no plan needed.' },
+  {
+    name: 'Medium work',
+    docs: 'mediumWork',
+    line: 'An engineering change of a few tasks, planned as one batch.',
+    fact: '1 batch · a few tasks'
+  },
+  {
+    name: 'Simple task',
+    docs: 'simpleTask',
+    line: 'A single fix found along the way: one issue, no plan needed.',
+    fact: '1 issue · no plan'
+  },
   {
     name: 'Vibe issue',
     docs: 'hotIssue',
-    line: 'Pair with an agent and watch the change work live. The issue is written from the finished diff, then reviewed through the same gates.'
+    line: 'Pair with an agent and watch the change work live. The issue is written from the finished diff, then reviewed through the same gates.',
+    fact: 'live pair · issue written last'
   }
 ] as const
+
+/** The four cards alone, with no words over them. */
+export function WayCards({ level }: { level?: HeadingLevel }) {
+  return (
+    <FootedCards
+      level={level}
+      cards={WAYS.map(({ name, docs, line, fact }) => ({
+        // against its start edge, so a narrow drawing begins where its title does
+        icon: <NamedIcon name={name} size='heading' align='start' />,
+        title: name,
+        text: line,
+        fact,
+        href: WAY_DOCS[docs]
+      }))}
+    />
+  )
+}
 
 export function WaysOfWork() {
   return (
@@ -44,22 +73,7 @@ export function WaysOfWork() {
       title='Start with the work you have'
       line='Start with a feature, a batch of tasks, a single issue, or a change you pair on live. Each path has its own planning and review steps, and each leaves a record.'
     >
-      {/* the four ways: the bento's own tiles on one frame's band, so they behave as its tiles do (no border at rest;
-          under the pointer the tile lights, the arrow shows) */}
-      {/* clickable tiles, so the band glows on the one under the pointer, as the landing's bento does */}
-      <ShowcaseGrid alive className='md:grid-cols-2 lg:grid-cols-4'>
-        {WAYS.map((way) => (
-          <ShowcaseTile
-            key={way.name}
-            href={WAY_DOCS[way.docs]}
-            icon={<NamedIcon name={way.name} size='heading' />}
-            title={way.name}
-            className='md:col-span-1 xl:col-span-1'
-          >
-            {way.line}
-          </ShowcaseTile>
-        ))}
-      </ShowcaseGrid>
+      <WayCards />
     </ShowcaseHeading>
   )
 }
@@ -67,21 +81,26 @@ export function WaysOfWork() {
 /** Where the checks run: the three places, in the order a change meets them. */
 const GATES = [
   {
-    icon: GitCommitHorizontal,
+    icon: <GitCommitHorizontal strokeWidth={1.5} />,
     title: 'On every commit',
-    line: 'Every commit and push runs your checks on your machine, before anything reaches GitHub.'
+    text: 'Every commit and push runs your checks on your machine, before anything reaches GitHub.'
   },
   {
-    icon: GitPullRequest,
+    icon: <GitPullRequest strokeWidth={1.5} />,
     title: 'On every pull request',
-    line: 'GitHub runs the same checks again in CI. When the repository requires them in its branch protection, which Vinaya recommends and does not apply itself, GitHub blocks the merge while any is red, whoever made the change.'
+    text: 'GitHub runs the same checks again in CI. When the repository requires them in its branch protection, which Vinaya recommends and does not apply itself, GitHub blocks the merge while any is red, whoever made the change.'
   },
   {
-    icon: ScanSearch,
+    icon: <ScanSearch strokeWidth={1.5} />,
     title: 'Audits after merge',
-    line: 'Scheduled audits check the default branch and report anything that got in around the rules, whoever wrote it.'
+    text: 'Scheduled audits check the default branch and report anything that got in around the rules, whoever wrote it.'
   }
 ] as const
+
+/** The three gates alone, with no words over them. */
+export function GateRows({ level }: { level?: HeadingLevel }) {
+  return <RowPanel items={GATES} level={level} />
+}
 
 export function Gates() {
   return (
@@ -90,8 +109,7 @@ export function Gates() {
       title='Nothing merges unchecked'
       line='Local checks run on commit and push. GitHub runs the same checks again, and with required checks in branch protection it blocks a red merge. Scheduled audits report drift on the default branch.'
     >
-      {/* one under the other until the screen is wide enough for all three across: never two and one left over */}
-      <IconTiles tiles={GATES} tileClassName='md:col-span-6 lg:col-span-2' />
+      <GateRows />
     </ShowcaseHeading>
   )
 }
