@@ -358,7 +358,7 @@ Codex with this key was not tried on Linux.
 
 **Launches it does not reach.** The older role dispatch builds its own sandbox block, does not read the option and keeps the refusal. So do single-role evaluations, plan reviews and the Council.
 
-The sandbox conformance suite (§9) asks, on macOS with no model, for Claude Code, for Codex and for a trial, that local ports be refused with the option off and reached with it on, and that another machine stay refused in both, on the web port and on port 53. Because of the Codex rule above, the port 53 question is expected to fail for Codex with the option on. It does not test a local network address, which differs from one machine to the next.
+The sandbox conformance suite (§9) asks, on macOS with no model, for Claude Code, for Codex and for a trial, that local ports be refused with the option off and reached with it on, and that another machine stay refused in both, on the web port and on port 53, with one accepted exception: for Codex with the option on, port 53 outside must be reached, as the Codex rule above says. It does not test a local network address, which differs from one machine to the next.
 
 ## 5. The run-directory guard — owner-only, symlink-refusing, with one exemption above the runtime root
 

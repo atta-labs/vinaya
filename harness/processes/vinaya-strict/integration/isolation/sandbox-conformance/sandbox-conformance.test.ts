@@ -2554,15 +2554,19 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')('local ports in the live
           // With no sandbox first: a listener that never answered would make every refusal pass for nothing.
           const unconfined = await session.runOutside(command, {})
           expect(read(unconfined.output)?.local, unconfined.output).toBe('OK')
+          // Port 53 must answer out there too, so a silent network never stands for a sandbox's answer.
+          expect(read(unconfined.output)?.outsideDns, unconfined.output).toBe('OK')
           const inside = await session.run(command, {})
           const reached = allowLocalPorts ? 'OK' : 'EPERM'
+          // The one accepted exception: Codex's own local-ports rule also lets port 53 of any host out.
+          const nameService = agent === 'codex' && allowLocalPorts ? 'OK' : 'EPERM'
           expect(read(inside.output), inside.output).toEqual({
             listen: reached,
             own: allowLocalPorts ? 'OK' : 'none',
             local: reached,
             outside: 'EPERM',
-            outsideDns: 'EPERM',
-            outsideDnsDatagram: 'EPERM',
+            outsideDns: nameService,
+            outsideDnsDatagram: nameService,
             unlisted: '403'
           })
         } finally {
