@@ -316,6 +316,18 @@ describe('editIssue and the review record', () => {
     expect(staleWarnings(out).some((w) => w.message.includes('related Issue #8 stale'))).toBe(true)
   })
 
+  it('names the way without a review for a related record, and leaves the edited task’s own warning as it was', async () => {
+    const out = await run(taskBody({ premise: '`a.ts` contains `z`' }), true, recordForge())
+    const tools = '`plan_draft_from_issues`, `plan_review_start`, `plan_approve` and `plan_publish`'
+    const recoveryOf = (needle: string) =>
+      staleWarnings(out).find((w) => w.message.includes(needle))?.agent_recovery_prompt ?? ''
+    expect(recoveryOf('Issue #7 stale')).toBe(`Bring it current again with ${tools}.`)
+    const related = recoveryOf('related Issue #8 stale')
+    expect(related.startsWith('Bring it current again with `plan_publish`')).toBe(true)
+    expect(related).toContain('without a new review')
+    expect(related).toContain(`not stored here or is no longer approved, bring it through a new review with ${tools}.`)
+  })
+
   it('gives no such warning for a Documentation-only edit, a Surface-only edit, or an Issue with no record', async () => {
     expect(staleWarnings(await run(taskBody({ docs: 'docs/other.md' }), true, recordForge()))).toEqual([])
     expect(staleWarnings(await run(taskBody({ surface: 'src/a, src/b' }), true, recordForge()))).toEqual([])
@@ -1669,6 +1681,67 @@ describe('publishApprovedTasks', () => {
     expect(out.ok).toBe(true)
     if (out.ok) expect(out.warnings.map((w) => w.message).join(' ')).toContain('Issue #103 of task 3 differs')
     expect(forge.posted.map((p) => p.issue)).toEqual([101, 102])
+    cleanup()
+  })
+
+  /** Publishes the plan, then changes a judged part (the labels) of each named Issue. */
+  const publishedThenChanged = async (...changed: number[]) => {
+    const deps = setup()
+    const { forge, live } = recordingForge()
+    const first = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(first.ok && 'renewedRecords' in first).toBe(false)
+    const before = forge.posted.length
+    /** The records posted since the publication. */
+    const posted = () => forge.posted.slice(before)
+    for (const n of changed) {
+      const issue = live.get(n) as { title: string; body: string; labels: string[] }
+      live.set(n, { ...issue, labels: [...issue.labels, 'changed'] })
+    }
+    const publish = (d = deps) => publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, d)
+    return { posted, live, publish }
+  }
+
+  it('renews a record that only a related task’s text made stale, with no round and no approval added', async () => {
+    const { posted, live, publish } = await publishedThenChanged(101)
+    const before = readReviewState(dir, TRANCHE)
+    const out = await publish()
+    expect(out.ok && out.renewedRecords).toEqual([{ task: 2, issue: 102, changedRelated: [101] }])
+    expect(posted().map((p) => p.issue)).toEqual([102])
+    expect(readReviewState(dir, TRANCHE)).toEqual(before)
+    const record = posted()[0] as ReturnType<typeof posted>[number]
+    expect(
+      judgePlanReviewRecord({
+        comments: [{ body: `${record.marker}\n${record.body}\n`, author: 'maintainer' }],
+        principals: ['maintainer'],
+        live: live.get(102) as IssueText,
+        related: new Map([101, 103].map((n) => [n, live.get(n) as IssueText])),
+        questionVersion: 'q1'
+      })
+    ).toEqual({ state: 'current' })
+    const again = await publish()
+    expect(again.ok && 'renewedRecords' in again).toBe(false)
+    expect(posted()).toHaveLength(1)
+    cleanup()
+  })
+
+  it('renews a record for no Issue that differs from the approved text', async () => {
+    const { posted, publish } = await publishedThenChanged(101, 102)
+    const out = await publish()
+    // task 2's own Issue changed beside its neighbour's: only task 3, which names Issue 102, is renewed
+    expect(out.ok && out.renewedRecords).toEqual([{ task: 3, issue: 103, changedRelated: [102] }])
+    expect(out.ok && out.withoutReviewRecord.map((w) => w.issue)).toEqual([101, 102])
+    expect(posted().map((p) => p.issue)).toEqual([103])
+    cleanup()
+  })
+
+  it('renews a record for no plan that is no longer approved', async () => {
+    const { posted, publish } = await publishedThenChanged(101)
+    const state = readReviewState(dir, TRANCHE)
+    writeReviewState(dir, { ...state, approvals: [] })
+    const out = await publish()
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.findings[0]?.message).toContain('the Principal has not approved')
+    expect(posted()).toEqual([])
     cleanup()
   })
 
