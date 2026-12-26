@@ -262,9 +262,7 @@ export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeI
       `the code host reports ${reading.mergeable} and ${reading.mergeState}, not MERGEABLE and CLEAN or UNSTABLE`
     )
   }
-  blockers.push(
-    ...namingOpenItems(mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead), reading, publishedHead)
-  )
+  blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead))
   if (reading.facts.gate !== 'green') blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
   if (reading.facts.codeReview !== 'APPROVE') {
     blockers.push(`no code review approval on the head (${reading.facts.codeReview ?? 'none'})`)
@@ -273,7 +271,7 @@ export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeI
     blockers.push(`no security review pass on the head (${reading.facts.security ?? 'none'})`)
   if (reading.unconsumedSendBack) blockers.push('a send-back ruling is not consumed yet')
   if (reading.rulingAfterPublication) blockers.push('a Principal ruling is newer than the publication')
-  return blockers
+  return namingOpenItems(blockers, reading, publishedHead)
 }
 
 /**
