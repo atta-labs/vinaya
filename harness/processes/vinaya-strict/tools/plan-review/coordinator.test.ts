@@ -1148,3 +1148,92 @@ describe('which agent reviews', () => {
     expect(resolveReviewAgent({ planning: { reviewAgent: 'different' } } as never)).toBe('different')
   })
 })
+
+describe('the approval the configuration gives', () => {
+  const approve = (h: ReturnType<typeof harness>, fingerprint: string, by?: 'configuration') =>
+    approvePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, ...(by === undefined ? {} : { by }) })
+  const reviewed = async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    await h.start()
+    return { h, fingerprint: draftFingerprint(makeDraft()) }
+  }
+  const stored = () => readReviewState(runtimeDir, 'demo-v1').approvals
+
+  test('is stored with the round it rests on, and counts as the configuration’s, never the Principal’s', async () => {
+    const { h, fingerprint } = await reviewed()
+    expect(approve(h, fingerprint, 'configuration').ok).toBe(true)
+    approve(h, fingerprint, 'configuration')
+    expect(stored()).toEqual([{ fingerprint, afterRounds: 1, by: 'configuration', round: 1 }])
+    expect(statusOf(h)).toMatchObject({
+      configurationApproved: true,
+      configurationRound: 1,
+      principalApproved: false,
+      principalApprovalStale: false
+    })
+  })
+
+  test('is refused when the newest round judged another fingerprint, although its approval still holds', async () => {
+    const { h } = await reviewed()
+    const edited = makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') })
+    writePlanDraft(runtimeDir, edited)
+    expect(statusOf(h).approved).toBe(true)
+    const outcome = approve(h, draftFingerprint(edited), 'configuration')
+    expect(outcome.ok).toBe(false)
+    if (!outcome.ok) expect(outcome.findings[0]?.message).toContain('did not itself judge')
+    expect(stored()).toEqual([])
+  })
+
+  test('is refused after a round that did not approve', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    h.answer({ findings: [blocking(3)] })
+    await h.start()
+    expect(approve(h, draftFingerprint(makeDraft()), 'configuration').ok).toBe(false)
+    expect(stored()).toEqual([])
+  })
+
+  test('is refused for a vibe draft, which no round judges', () => {
+    const base = makeDraft()
+    const vibe: PlanDraft = {
+      ...base,
+      tasks: [{ ...(base.tasks[0] as PlanDraft['tasks'][number]), labels: ['vinaya/vibe'] }],
+      scope: [{ item: 'A reader sees the first part', disposition: { kind: 'delivered', task: 1 } }],
+      singleIssue: true,
+      head: revision
+    }
+    writePlanDraft(runtimeDir, vibe)
+    recordDraftCheck(runtimeDir, 'demo-v1', draftFingerprint(vibe))
+    const outcome = approve(harness(), draftFingerprint(vibe), 'configuration')
+    expect(outcome.ok).toBe(false)
+    if (!outcome.ok) expect(outcome.findings[0]?.message).toContain('vibe draft')
+    expect(stored()).toEqual([])
+  })
+
+  test('is followed by the Principal’s own approval when the Principal approves the same fingerprint', async () => {
+    const { h, fingerprint } = await reviewed()
+    approve(h, fingerprint, 'configuration')
+    const outcome = approve(h, fingerprint)
+    expect(outcome.ok && outcome.approval.by).toBeUndefined()
+    expect(stored()).toHaveLength(2)
+    expect(statusOf(h)).toMatchObject({ principalApproved: true, configurationApproved: true })
+  })
+
+  test('is not added when the Principal’s approval is already there, which is returned as it is', async () => {
+    const { h, fingerprint } = await reviewed()
+    approve(h, fingerprint)
+    const outcome = approve(h, fingerprint, 'configuration')
+    expect(outcome.ok && outcome.approval).toEqual({ fingerprint, afterRounds: 1 })
+    expect(stored()).toEqual([{ fingerprint, afterRounds: 1 }])
+    expect(statusOf(h).configurationApproved).toBe(false)
+  })
+
+  test('is absent from a state file with an old approval, which reads as the Principal’s', async () => {
+    const { h, fingerprint } = await reviewed()
+    const file = reviewStatePath(runtimeDir, 'demo-v1')
+    const old = JSON.parse(readFileSync(file, 'utf8'))
+    old.approvals = [{ fingerprint, afterRounds: 1 }]
+    writeFileSync(file, JSON.stringify(old))
+    expect(statusOf(h)).toMatchObject({ principalApproved: true, configurationApproved: false })
+  })
+})

@@ -210,6 +210,8 @@ export type PlanReviewRecord = {
   fingerprint: string
   /** The review question version the plan was reviewed under. */
   questionVersion: string
+  /** The review round the configuration's approval rests on; absent when the Principal approved the plan. */
+  configurationRound?: number
   /** The hash of this task's own published text. */
   taskHash: string
   /** The hash of the parts of this task the plan review judges; absent in a record posted before records carried it. */
@@ -247,6 +249,7 @@ export function refreshPlanReviewRecord(
   return {
     fingerprint: record.fingerprint,
     questionVersion: record.questionVersion,
+    ...(record.configurationRound === undefined ? {} : { configurationRound: record.configurationRound }),
     taskHash: issueTextHash(own),
     taskJudged: issueJudgedPartsHash(own),
     taskReviewed: { parts: issueReviewedPartsHash(own), scope: issueScopeHashes(own) },
@@ -261,6 +264,9 @@ export function renderPlanReviewRecord(record: PlanReviewRecord): string {
     'Plan review record: this task was reviewed and approved as part of the plan below. It is stale once the task changes, or a task it names changes outside its Documentation section.',
     `Fingerprint: ${record.fingerprint}`,
     `Question version: ${record.questionVersion}`,
+    ...(record.configurationRound === undefined
+      ? []
+      : [`Approved by: configuration (planning.autoApprove), plan review round ${record.configurationRound}`]),
     `Task: ${record.taskHash}`,
     ...(record.taskJudged === undefined ? [] : [`Task judged parts: ${record.taskJudged}`]),
     ...related.map((r) => `Related: #${r.issue} ${r.hash}`),
@@ -304,6 +310,7 @@ export function parsePlanReviewRecord(body: string): PlanReviewRecord | null {
   if (!RECORD_MARKER_LINES.includes((lines[0] ?? '').trim())) return null
   let fingerprint: string | null = null
   let questionVersion: string | null = null
+  let configurationRound: number | undefined
   let taskHash: string | null = null
   let taskJudged: string | null = null
   let taskReviewedParts: string | undefined
@@ -314,6 +321,13 @@ export function parsePlanReviewRecord(body: string): PlanReviewRecord | null {
   const reviewedParts = new Map<number, string>()
   const scopeParts = new Map<number, string>()
   for (const line of lines.slice(1)) {
+    const approvedBy = /^Approved by: configuration \(planning\.autoApprove\), plan review round (\d+)$/.exec(
+      line.trim()
+    )
+    if (approvedBy !== null) {
+      configurationRound = Number(approvedBy[1])
+      continue
+    }
     const own = /^Task (reviewed|scope) parts: (.+)$/.exec(line.trim())
     if (own !== null) {
       if (own[1] === 'reviewed') taskReviewedParts = (own[2] as string).trim()
@@ -352,6 +366,7 @@ export function parsePlanReviewRecord(body: string): PlanReviewRecord | null {
   return {
     fingerprint,
     questionVersion,
+    ...(configurationRound === undefined ? {} : { configurationRound }),
     taskHash,
     ...(taskJudged === null ? {} : { taskJudged }),
     ...(taskReviewed === undefined ? {} : { taskReviewed }),

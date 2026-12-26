@@ -17,6 +17,9 @@ import { runChecks } from '@harness/kernel/gates/checks/runner'
 import { classifyDriverError } from '../../loops/dev-review/driver/stop-decision'
 import { DEFAULT_REVIEW_POLICY } from '../../tools/task-contract/review-policy'
 import {
+  loadTrustAnchorConfigStrict,
+  readPlanAutoApprove,
+  resolvePlanAutoApprove,
   isCanonicalHookBlockPath,
   lintEnvDeclarations,
   loadConfigChecked as loadConfigCheckedStatic,
@@ -2060,5 +2063,34 @@ describe('prePush.roundTests', () => {
       expect(parsed.success).toBe(true)
       if (parsed.success) expect(resolveRoundTests(parsed.data)).toBe('selection')
     }
+  })
+})
+
+describe('planning.autoApprove', () => {
+  it('parses true and false and refuses another value', () => {
+    for (const autoApprove of [true, false])
+      expect(VinayaConfigSchema.safeParse({ planning: { autoApprove } }).success).toBe(true)
+    for (const autoApprove of ['true', 1, null, {}])
+      expect(VinayaConfigSchema.safeParse({ planning: { autoApprove } }).success).toBe(false)
+  })
+
+  it('is on only for true: an absent key, an absent planning object and no configuration are off', () => {
+    expect(resolvePlanAutoApprove({ planning: { autoApprove: true } })).toBe(true)
+    for (const config of [null, {}, { planning: {} }, { planning: { autoApprove: false } }])
+      expect(resolvePlanAutoApprove(config)).toBe(false)
+  })
+
+  it("is read from the default branch's content, and a read that fails leaves it off and names why", () => {
+    const read = (content: string) =>
+      readPlanAutoApprove(() => loadTrustAnchorConfigStrict(() => Buffer.from(content).toString('base64')))
+    expect(read('{"planning":{"autoApprove":true}}')).toEqual({ on: true, unread: null })
+    expect(read('{}')).toEqual({ on: false, unread: null })
+    expect(read('{not json').on).toBe(false)
+    expect(read('{not json').unread).toContain('cannot be used')
+    expect(
+      readPlanAutoApprove(() => {
+        throw new Error('no network')
+      })
+    ).toEqual({ on: false, unread: 'no network' })
   })
 })

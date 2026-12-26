@@ -580,7 +580,8 @@ export const VINAYA_CONFIG_FRAGMENT = {
     .object({
       collisionThreshold: z.number().int().nonnegative().optional(),
       reviewRoundLimit: z.number().int().positive().optional(),
-      reviewAgent: z.enum(['same', 'different']).optional()
+      reviewAgent: z.enum(['same', 'different']).optional(),
+      autoApprove: z.boolean().optional()
     })
     .optional(),
   // The pre-push hook's test-file selector (`lib/test-selector.ts`) chooses
@@ -1045,6 +1046,11 @@ export function resolveReviewRoundLimit(config: VinayaSectionConfig | null): num
 /** The resolved `planning.reviewAgent`: the declared value when set, else `DEFAULT_REVIEW_AGENT`. */
 export function resolveReviewAgent(config: VinayaSectionConfig | null): ReviewAgentSetting {
   return config?.planning?.reviewAgent ?? DEFAULT_REVIEW_AGENT
+}
+
+/** Whether `planning.autoApprove` is on: only a declared `true`. Every caller passes the default branch's configuration. */
+export function resolvePlanAutoApprove(config: VinayaSectionConfig | null): boolean {
+  return config?.planning?.autoApprove === true
 }
 
 /**

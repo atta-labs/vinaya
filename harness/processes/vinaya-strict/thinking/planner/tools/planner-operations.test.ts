@@ -17,6 +17,7 @@ import {
   parsePlanReviewRecord,
   renderPlanReviewRecord
 } from '@harness/workflow/tools/plan-review/record'
+import { loadTrustAnchorConfigStrict } from '@harness/workflow/integration/config/compose'
 import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   applyRound,
@@ -42,6 +43,8 @@ import {
   refuse
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
+  approveStoredPlanReview,
+  type ConfigurationGate,
   type ObjectivesDeps,
   type PlannerForge,
   createIssue,
@@ -1844,6 +1847,105 @@ describe('publishApprovedTasks', () => {
     expect(out.ok).toBe(false)
     expect(written).toEqual([])
     cleanup()
+  })
+
+  describe('when the configuration approves a plan', () => {
+    const gate = (
+      config: unknown = { planning: { autoApprove: true } },
+      over: Partial<ConfigurationGate> = {}
+    ): ConfigurationGate => ({
+      loadTrustAnchor: () => loadTrustAnchorConfigStrict(() => Buffer.from(JSON.stringify(config)).toString('base64')),
+      readActor: () => 'maintainer',
+      principals: () => ['maintainer'],
+      env: {},
+      ...over
+    })
+    const fingerprint = draftFingerprint(plan())
+    const approve = (deps: ReturnType<typeof setup>, g: ConfigurationGate) =>
+      approveStoredPlanReview({ tranche: TRANCHE, fingerprint, by: 'configuration' }, deps, g)
+    const publish = (deps: ReturnType<typeof setup>, forge: PlannerForge, g: ConfigurationGate) =>
+      publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps, g)
+    const unreadable = {
+      loadTrustAnchor: () => {
+        throw new Error('no network')
+      }
+    }
+
+    it('stores the approval and publishes, and the record on each Issue carries the line', async () => {
+      const deps = setup(undefined, plan(), null)
+      const { forge, written } = recordingForge()
+      expect(approve(deps, gate()).ok).toBe(true)
+      expect((await publish(deps, forge, gate())).ok).toBe(true)
+      expect(written).toHaveLength(3)
+      expect(forge.posted).toHaveLength(3)
+      for (const p of forge.posted)
+        expect(p.body).toContain('Approved by: configuration (planning.autoApprove), plan review round 1')
+      cleanup()
+    })
+
+    it('is refused with the key off, absent or unreadable, storing nothing', () => {
+      const deps = setup(undefined, plan(), null)
+      for (const g of [gate({ planning: { autoApprove: false } }), gate({}), gate({}, unreadable)])
+        expect(approve(deps, g).ok).toBe(false)
+      expect(readReviewState(dir, TRANCHE).approvals).toEqual([])
+      cleanup()
+    })
+
+    it("is refused when only the checkout's own configuration sets the key", () => {
+      const deps = setup(undefined, plan(), null)
+      const checkout = mkdtempSync(join(tmpdir(), 'plan-checkout-'))
+      writeFileSync(join(checkout, 'vinaya.config.json'), '{"planning":{"autoApprove":true}}')
+      const before = process.cwd()
+      try {
+        process.chdir(checkout)
+        expect(approve(deps, gate({})).ok).toBe(false)
+      } finally {
+        process.chdir(before)
+        rmSync(checkout, { recursive: true, force: true })
+      }
+      expect(readReviewState(dir, TRANCHE).approvals).toEqual([])
+      cleanup()
+    })
+
+    const barred: Array<[string, Partial<ConfigurationGate>]> = [
+      ['a login that is not on the Principal list', { readActor: () => 'someone' }],
+      ['a dispatched session', { env: { VINAYA_ROLE: 'planner' } }]
+    ]
+    for (const [who, over] of barred) {
+      it(`is refused to ${who}, storing nothing`, () => {
+        const deps = setup(undefined, plan(), null)
+        expect(approve(deps, gate(undefined, over)).ok).toBe(false)
+        expect(readReviewState(dir, TRANCHE).approvals).toEqual([])
+        cleanup()
+      })
+
+      it(`refuses ${who} a publication that has only the configuration's approval, writing no Issue`, async () => {
+        const deps = setup(undefined, plan(), null)
+        const { forge, written } = recordingForge()
+        approve(deps, gate())
+        const out = await publish(deps, forge, gate(undefined, over))
+        expect(out.ok).toBe(false)
+        expect(written).toEqual([])
+        cleanup()
+      })
+    }
+
+    it('writes no Issue once the key is off, and goes on once the Principal approved too', async () => {
+      const deps = setup(undefined, plan(), null)
+      const { forge, written } = recordingForge()
+      approve(deps, gate())
+      for (const g of [gate({}), gate({}, unreadable)]) {
+        const out = await publish(deps, forge, g)
+        expect(out.ok).toBe(false)
+        if (!out.ok) expect(out.findings[0]?.message).toContain("only the configuration's approval")
+      }
+      expect(written).toEqual([])
+      expect(approvePlanReview(deps, { tranche: TRANCHE, fingerprint }).ok).toBe(true)
+      expect((await publish(deps, forge, gate({}))).ok).toBe(true)
+      expect(written).toHaveLength(3)
+      for (const p of forge.posted) expect(p.body).not.toContain('Approved by')
+      cleanup()
+    })
   })
 
   describe('a vibe draft', () => {

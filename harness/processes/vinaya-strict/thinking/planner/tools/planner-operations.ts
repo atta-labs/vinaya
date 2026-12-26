@@ -60,10 +60,18 @@ import {
 import type { PlanReviewAgent } from '@harness/workflow/tools/plan-review/launch'
 import {
   loadConfig,
+  loadTrustAnchorConfigStrict,
+  readPlanAutoApprove,
   resolveReviewAgent,
   resolveReviewRoundLimit,
-  resolveTrustedPrincipals
+  resolveTrustedPrincipals,
+  type VinayaConfig
 } from '@harness/workflow/integration/config/compose'
+import {
+  readForgeLogin,
+  refuseDispatchedSession,
+  refuseUnlessPrincipal as refuseUnlessPrincipalLogin
+} from '@harness/workflow/loops/dev-review/run-control/planner-seat'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1938,7 +1946,8 @@ function postPlanReviewRecords(
   forge: PlannerForge,
   warnings: CheckError[],
   withoutRecord: TaskWithoutReviewRecord[],
-  renewed: RenewedRecord[]
+  renewed: RenewedRecord[],
+  configurationRound: number | null
 ): CheckError[] | null {
   const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
   const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
@@ -2018,6 +2027,7 @@ function postPlanReviewRecords(
         renderPlanReviewRecord({
           fingerprint,
           questionVersion: draft.reviewQuestionVersion,
+          ...(configurationRound === null ? {} : { configurationRound }),
           taskHash: issueTextHash(own),
           taskJudged: issueJudgedPartsHash(own),
           taskReviewed: { parts: issueReviewedPartsHash(own), scope: issueScopeHashes(own) },
@@ -2133,7 +2143,9 @@ async function judgeTasks(
  * write gate `task_issue_create` runs, with the draft's tasks given to the brief
  * render so a bare task number in an edge resolves. Nothing is written unless
  * the stored draft's current fingerprint is approved by the review and by the
- * Principal, and every named task is an approved task. A vibe draft has no
+ * Principal or the configuration, and every named task is an approved task. A
+ * publication that has only the configuration's approval also needs what that
+ * approval needed, judged now (`configurationHeldBack`). A vibe draft has no
  * review: its one task is publishable once the whole-draft check passed at the
  * current fingerprint and the Principal approved it, and the review record
  * posted on its Issue names that fingerprint. A task that already has
@@ -2161,7 +2173,8 @@ export async function publishApprovedTasks(
   io: PlannerIo = {},
   forge: PlannerForge = realPlannerForge,
   runtimeDir: string = runtimeDirForThisRepo(),
-  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(runtimeDir)
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(runtimeDir),
+  gate: ConfigurationGate = realConfigurationGate
 ): Promise<PublishOutcome> {
   const stop = (message: string, recovery: string): PublishOutcome => ({
     ok: false,
@@ -2188,7 +2201,17 @@ export async function publishApprovedTasks(
       'Review the draft with `plan_review_start` until `plan_review_status` reports its current fingerprint approved.'
     )
   }
-  if (!status.principalApproved) {
+  // The Principal's approval, when there is one, is what the publication rests on.
+  const configurationRound = status.principalApproved ? null : status.configurationRound
+  if (!status.principalApproved && status.configurationApproved) {
+    const held = configurationHeldBack(gate)
+    if (held !== null) {
+      return stop(
+        `the draft of "${input.tranche}" at ${status.fingerprint} has only the configuration's approval, which does not count here (${held}), so nothing was written`,
+        'Show the Principal the approved plan; once they approve this fingerprint, record it with `plan_approve`.'
+      )
+    }
+  } else if (!status.principalApproved) {
     return stop(
       `the Principal has not approved the draft of "${input.tranche}" at ${status.fingerprint}${status.principalApprovalStale ? ' (an approval for an earlier fingerprint does not apply)' : ''}, so nothing was written`,
       'Show the Principal the approved plan; once they approve this fingerprint, record it with `plan_approve`.'
@@ -2388,7 +2411,8 @@ export async function publishApprovedTasks(
     forge,
     warnings,
     withoutReviewRecord,
-    renewed
+    renewed,
+    configurationRound
   )
   const renewedRecords = renewed.length === 0 ? {} : { renewedRecords: renewed }
   if (recordFindings !== null) return { ok: false, findings: recordFindings, warnings, published, ...renewedRecords }
@@ -2638,11 +2662,60 @@ export function decideStoredPlanReview(
   return decidePlanReview(deps, input)
 }
 
-/** Records the Principal's approval of the reviewed draft's current fingerprint. */
+/** What a step that rests on the configuration's approval is judged by, whoever calls it. */
+export type ConfigurationGate = {
+  /** The default branch's configuration; throws when it cannot be read. */
+  loadTrustAnchor: () => VinayaConfig | null
+  readActor: () => string | null
+  principals: () => string[]
+  env: NodeJS.ProcessEnv
+}
+
+const realConfigurationGate: ConfigurationGate = {
+  loadTrustAnchor: () => loadTrustAnchorConfigStrict(),
+  readActor: () => readForgeLogin(),
+  principals: () => resolveTrustedPrincipals(),
+  env: process.env
+}
+
+/** Why the configuration's approval does not count here, or `null` when the key, the login and the session allow it. */
+function configurationHeldBack(gate: ConfigurationGate): string | null {
+  const key = readPlanAutoApprove(gate.loadTrustAnchor)
+  if (key.unread !== null) {
+    return `the default branch's configuration could not be read, so \`planning.autoApprove\` counts as off: ${key.unread}`
+  }
+  if (!key.on) return "`planning.autoApprove` is not on in the default branch's configuration"
+  try {
+    refuseDispatchedSession(gate.env)
+    refuseUnlessPrincipalLogin(gate, 'a plan')
+  } catch (error) {
+    return errorText(error)
+  }
+  return null
+}
+
+/**
+ * Records the approval of the reviewed draft's current fingerprint: the Principal's, or with `by` the
+ * configuration's, which the key, the login and the session must allow here.
+ */
 export function approveStoredPlanReview(
-  input: { tranche: string; fingerprint: string },
-  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps()
+  input: { tranche: string; fingerprint: string; by?: 'configuration' },
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(),
+  gate: ConfigurationGate = realConfigurationGate
 ): ApproveOutcome {
   if (!isSlug(input.tranche)) return notSlug(input.tranche)
+  const held = input.by === 'configuration' ? configurationHeldBack(gate) : null
+  if (held !== null) {
+    return {
+      ok: false,
+      findings: [
+        {
+          check: 'plan-review',
+          message: `the configuration cannot approve this plan here: ${held}`,
+          recovery: 'Show the Principal the reviewed plan and record their approval with `plan_approve`.'
+        }
+      ]
+    }
+  }
   return approvePlanReview(deps, input)
 }

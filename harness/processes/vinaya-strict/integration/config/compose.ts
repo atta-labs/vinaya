@@ -58,6 +58,7 @@ import {
   type RoleEntry,
   resolveCollisionThreshold as sectionResolveCollisionThreshold,
   resolveFactoryMode as sectionResolveFactoryMode,
+  resolvePlanAutoApprove as sectionResolvePlanAutoApprove,
   resolveGateCutovers as sectionResolveGateCutovers,
   resolveLocalPacingOverride,
   resolveReleaseActor as sectionResolveReleaseActor,
@@ -356,6 +357,21 @@ export function loadTrustAnchorConfigStrict(
   return config
 }
 
+/**
+ * `planning.autoApprove` as the default branch's configuration declares it, never the checkout's. A configuration
+ * that cannot be read leaves it off, with `unread` naming why.
+ */
+export function readPlanAutoApprove(load: () => VinayaConfig | null = () => loadTrustAnchorConfigStrict()): {
+  on: boolean
+  unread: string | null
+} {
+  try {
+    return { on: sectionResolvePlanAutoApprove(load()), unread: null }
+  } catch (error) {
+    return { on: false, unread: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 /** `loadTrustAnchorConfig` for a caller that must never block the event loop. */
 export const loadTrustAnchorConfigAsync: (
   fetcher?: () => Promise<string>,
@@ -378,6 +394,7 @@ export function loadTaskRunner(override?: string): TaskRunner {
 // ── Resolvers, under the types they always had ─────────────────────────────
 
 export const resolveFactoryMode: (config: VinayaConfig | null) => boolean = sectionResolveFactoryMode
+export const resolvePlanAutoApprove: (config: VinayaConfig | null) => boolean = sectionResolvePlanAutoApprove
 export const resolveAgentLocalPorts: (config: VinayaConfig | null) => boolean = sectionResolveAgentLocalPorts
 export const resolveScopeBoundary: (config: VinayaConfig | null) => 'refuse' | 'record' = sectionResolveScopeBoundary
 export const resolveReleaseActor: (config: VinayaConfig | null) => string = sectionResolveReleaseActor

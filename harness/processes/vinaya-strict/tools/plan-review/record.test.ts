@@ -571,3 +571,32 @@ describe('judgePlanReviewRecord', () => {
     expect(newestPlanReviewRecord([retired], PRINCIPALS)?.questionVersion).toBe(QUESTIONS)
   })
 })
+
+describe('a record of a plan approved by the configuration', () => {
+  const line = 'Approved by: configuration (planning.autoApprove), plan review round 3'
+  const record = { ...recordOf(11, [12]), configurationRound: 3 }
+  const body = (r: PlanReviewRecord) => `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord(r)}\n`
+
+  it('names the key and the round, and is read back', () => {
+    expect(renderPlanReviewRecord(record).split('\n')).toContain(line)
+    expect(parsePlanReviewRecord(body(record))?.configurationRound).toBe(3)
+  })
+
+  it('keeps the line through a refresh', () => {
+    const refreshed = refreshPlanReviewRecord(record, text(11), live())
+    expect(refreshed?.configurationRound).toBe(3)
+    expect(renderPlanReviewRecord(refreshed as PlanReviewRecord)).toContain(line)
+  })
+
+  it('without it is rendered as before', () => {
+    const plain = recordOf(11, [12])
+    expect(renderPlanReviewRecord(plain)).toBe(
+      renderPlanReviewRecord(record)
+        .split('\n')
+        .filter((l) => l !== line)
+        .join('\n')
+    )
+    expect(renderPlanReviewRecord(plain)).not.toContain('Approved by')
+    expect(parsePlanReviewRecord(body(plain))).not.toHaveProperty('configurationRound')
+  })
+})
