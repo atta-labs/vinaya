@@ -21,7 +21,7 @@ describe('the landing’s six cards', () => {
       ])
     ).toEqual([
       ['Vinaya Harness', 'Runs your agents from plan to merge.', '#part-harness'],
-      ['Vinaya Factory', 'Document in. Merged code out.', '/factory'],
+      ['Vinaya Factory', 'Document in. Shipped code out.', '/factory'],
       ['Vinaya Brain', 'Proposes a fix for what keeps failing.', '#part-brain'],
       ['Vinaya Log', 'Records every step as it happens.', '#part-log'],
       ['Vinaya Engine', 'Runs the work on Claude Code or Codex.', '#part-engine'],
@@ -82,14 +82,38 @@ describe('the landing’s six cards', () => {
       await act(async () => createRoot(host).render(createElement(ProductCards)))
       const cards = [...host.querySelectorAll('a')]
       const drawn = () => cards.map((card) => card.querySelector('div[aria-hidden]').innerHTML)
-      const wait = () => new Promise((done) => setTimeout(done, 400))
+      const wait = (ms = 400) => new Promise((done) => setTimeout(done, ms))
       const before = drawn()
       await wait()
       const rest = drawn()
       await act(async () => { for (const card of cards) card.dispatchEvent(new window.Event('pointerenter')) })
       await wait()
       const after = drawn()
-      console.log(JSON.stringify({ atRest: before.map((was, i) => was !== rest[i]), pointed: rest.map((was, i) => was !== after[i]) }))
+      const [harness, factory, brain, log] = cards.map((card) => card.querySelector('div[aria-hidden]'))
+      const shown = (picture, of, prop = 'opacity') =>
+        [...picture.querySelectorAll(of)].map((part) => Number(part.style[prop] || 1))
+      const least = (of) => Math.min(...of)
+      const bars = () => [...log.querySelectorAll('.origin-left')].map((bar) =>
+        Number(bar.style.transform.match(/scaleX\\((.*?)\\)/)?.[1] ?? 1))
+      // the furthest each picture gets, looked at until every one is through
+      const seen = { shipped: 0, shortest: 1 }
+      for (let n = 0; n < 60; n++) {
+        await act(() => wait(50))
+        seen.shipped = Math.max(seen.shipped, ...shown(factory, '.border-success'))
+        seen.shortest = Math.min(seen.shortest, ...bars())
+      }
+      // a word is read where every part round it shows
+      const reads = (picture, word) => [...picture.querySelectorAll('.grid > span')].some((part) =>
+        part.textContent === word && Number(part.style.opacity || 1) === 1)
+      const ends = {
+        fixed: reads(brain, 'Fixed') && !reads(brain, 'Same failure') &&
+          reads(brain, 'Fix merged') && !reads(brain, 'Proposed fix'),
+        merged: least(shown(harness, '.border-chart-5')) === 1,
+        shipped: seen.shipped > 0.8,
+        passing: least(shown(brain, '[class*="border-success"]')) === 1 && Math.max(...shown(brain, '[class*="border-destructive"]')) === 0,
+        written: seen.shortest < 0.2 && least(bars()) === 1
+      }
+      console.log(JSON.stringify({ atRest: before.map((was, i) => was !== rest[i]), pointed: rest.map((was, i) => was !== after[i]), ends }))
       process.exit(0)
     `
       ],
@@ -100,11 +124,19 @@ describe('the landing’s six cards', () => {
   }
   const none = Array(6).fill(false)
 
-  it('moves a picture only once its card is pointed at', () => {
-    expect(pointedAt(false)).toEqual({ atRest: none, pointed: Array(6).fill(true) })
-  })
+  it('moves a picture only once its card is pointed at, to the end its product gives', () => {
+    expect(pointedAt(false)).toEqual({
+      atRest: none,
+      pointed: Array(6).fill(true),
+      ends: { fixed: true, merged: true, shipped: true, passing: true, written: true }
+    })
+  }, 15_000)
 
   it('moves no picture for a visitor who asked for less motion', () => {
-    expect(pointedAt(true)).toEqual({ atRest: none, pointed: none })
-  })
+    expect(pointedAt(true)).toEqual({
+      atRest: none,
+      pointed: none,
+      ends: { fixed: false, merged: false, shipped: false, passing: false, written: false }
+    })
+  }, 15_000)
 })

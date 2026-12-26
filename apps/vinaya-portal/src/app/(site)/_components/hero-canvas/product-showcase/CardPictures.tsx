@@ -16,7 +16,7 @@ import { WireLight } from './line-parts'
    laid out as page content, not scaled as one drawing, so the words keep their size on a phone. Every picture is as tall as
    every other and ends on the same line: its words, or the last row of the Log's. */
 
-/** How long one pass takes, in seconds; a round of a slow loop is three. Every one runs on the heroes' curve, `move`. */
+/** How long one pass takes, in seconds: a motion of several beats takes up to two, a round of a slow loop three. Every one runs on the heroes' curve, `move`. */
 const PASS = 1.2
 const ROUND = 3 * PASS
 
@@ -60,18 +60,26 @@ function usePointed<T extends Element>() {
 }
 
 /**
- * How far a card's motion is, from 0, the picture at rest. A `pass` runs once to 1 and is at rest there too, and always
- * finishes. A `loop` goes round slowly, 1 being 0 again, and goes to the nearer of the two when the card is left. A `hold`
- * stays at 1 while the card is pointed at, and goes back.
+ * How far a card's motion is, from 0, the picture at rest. A `pass` runs once to 1 and is at rest there too, always
+ * finishes, and then calls `onEnd`. A `loop` goes round slowly, 1 being 0 again, and goes to the nearer of the two when the
+ * card is left. A `hold` stays at 1 while the card is pointed at, and goes back. A pass and a hold get there in `long`.
  */
-function useRun(how: 'pass' | 'loop' | 'hold', pointed: boolean) {
+function useRun(how: 'pass' | 'loop' | 'hold', pointed: boolean, long = PASS, onEnd?: () => void) {
   const at = useMotionValue(0)
+  const end = useRef(onEnd)
+  end.current = onEnd
   useEffect(() => {
     const rest = () => at.set(0)
     if (how === 'hold') {
-      if (pointed || at.get() > 0) animate(at, pointed ? 1 : 0, { duration: PASS, ease: move })
+      if (pointed || at.get() > 0) animate(at, pointed ? 1 : 0, { duration: pointed ? long : PASS, ease: move })
     } else if (how === 'pass') {
-      if (pointed && !at.isAnimating()) animate(at, 1, { duration: PASS, ease: move, onComplete: rest })
+      if (pointed && !at.isAnimating()) {
+        const onComplete = () => {
+          rest()
+          end.current?.()
+        }
+        animate(at, 1, { duration: long, ease: move, onComplete })
+      }
     } else if (pointed) {
       const round = () => {
         const left = ROUND * (1 - at.get())
@@ -88,7 +96,7 @@ function useRun(how: 'pass' | 'loop' | 'hold', pointed: boolean) {
     } else if (at.get() > 0) {
       animate(at, at.get() < 0.5 ? 0 : 1, { duration: PASS, ease: move, onComplete: rest })
     }
-  }, [at, how, pointed])
+  }, [at, how, long, pointed])
   useEffect(() => () => at.stop(), [at])
   return at
 }
@@ -136,6 +144,35 @@ function Word({ quiet, className, children }: { quiet?: boolean; className?: str
   )
 }
 
+/** A word that becomes another in the same place. One goes before the other comes, as they do not lie on each other letter for
+ * letter. The first may be `quiet`; what it becomes is in full ink. */
+function Reworded({
+  at,
+  className,
+  quiet,
+  from,
+  to
+}: {
+  at: MotionValue<number>
+  className: string
+  quiet?: boolean
+  from: string
+  to: string
+}) {
+  const before = useTransform(at, [0, 0.5], [1, 0])
+  const after = useTransform(at, [0.5, 1], [0, 1])
+  return (
+    <span className={cn('grid', className)}>
+      <motion.span className='col-start-1 row-start-1' style={{ opacity: before }}>
+        <Word quiet={quiet}>{from}</Word>
+      </motion.span>
+      <motion.span className='col-start-1 row-start-1' style={{ opacity: after }}>
+        <Word>{to}</Word>
+      </motion.span>
+    </span>
+  )
+}
+
 /** A large tile with one drawing in it, in a station's inks, or in the accent for what is proposed. */
 function Tile({ at, children }: { at: At | 'proposed'; children: ReactNode }) {
   return (
@@ -152,6 +189,26 @@ function Tile({ at, children }: { at: At | 'proposed'; children: ReactNode }) {
   )
 }
 
+/** What a tile turns into: another border and a faint fill laid over its own, and a drawing in the same ink if it has one. */
+function Turned({
+  opacity,
+  className,
+  children
+}: {
+  opacity: MotionValue<number>
+  className: string
+  children?: ReactNode
+}) {
+  return (
+    <motion.span
+      className={cn('absolute -inset-px flex items-center justify-center rounded-2xl border', className)}
+      style={{ opacity }}
+    >
+      {children}
+    </motion.span>
+  )
+}
+
 /** An agent's own drawing, at a tile's size. */
 function Agent({ name }: { name: string }) {
   return (
@@ -163,10 +220,16 @@ function Agent({ name }: { name: string }) {
 
 const MARK = { className: 'size-9', strokeWidth: 1.25 } as const
 
-/** The Harness: planned, being built, not merged yet. Pointed at, a light runs along the wire, behind the tiles. */
+/** The Harness: planned, being built, not merged yet. Pointed at, a light runs along the wire, behind the tiles, turns the
+ * way to the merge green as it goes, and the pull request is merged: purple, as it is wherever the product shows one. */
 export function HarnessPicture() {
   const { ref, pointed } = usePointed<HTMLDivElement>()
-  const x = useTransform(useRun('pass', pointed), (at) => `${100 * (at - 1)}%`)
+  const run = useRun('hold', pointed, 1.5 * PASS)
+  const way = useTransform(run, [0, 0.7], [0, 1])
+  const x = useTransform(way, (at) => `${100 * (at - 1)}%`)
+  // the stretch between the last two tiles, which the light passes in this part of its way
+  const passed = useTransform(way, [0.66, 0.84], [0, 1])
+  const merged = useTransform(run, [0.6, 0.85], [0, 1])
   return (
     <Picture
       ref={ref}
@@ -175,14 +238,19 @@ export function HarnessPicture() {
         <>
           <Word className='w-20'>Plan</Word>
           <Word className='w-20'>Build</Word>
-          <Word className='w-20' quiet>
-            Merge
-          </Word>
+          <Reworded at={merged} className='w-20' quiet from='Merge' to='Merged' />
         </>
       }
     >
-      {/* as wide as the wire from the first tile's middle to the last one's, the light at its end */}
-      <motion.span className='absolute inset-x-10 top-1/2' style={{ x }}>
+      {/* as wide as the wire from the first tile's middle to the last one's, the light at its end; it is gone before the
+          picture goes back, so nothing runs backwards */}
+      <motion.span
+        className='absolute inset-x-10 top-1/2'
+        style={{ x }}
+        initial={false}
+        animate={{ opacity: pointed ? 1 : 0 }}
+        transition={{ duration: PASS / 6, ease: move }}
+      >
         <WireLight className='left-full' />
       </motion.span>
       <Tile at='done'>
@@ -192,15 +260,20 @@ export function HarnessPicture() {
       <Tile at='working'>
         <Agent name='Developer' />
       </Tile>
-      <span className='h-px flex-1 bg-foreground/20' />
+      <span className='h-px flex-1 bg-foreground/20'>
+        <motion.span className='block h-px origin-left bg-success/60' style={{ scaleX: passed }} />
+      </span>
       <Tile at='idle'>
         <GitMerge {...MARK} />
+        <Turned opacity={merged} className='border-chart-5 bg-chart-5/10 text-chart-5'>
+          <GitMerge {...MARK} />
+        </Turned>
       </Tile>
     </Picture>
   )
 }
 
-/** The pipe's way from the document to the merged code: up, over, down and on, the same from either end. */
+/** The pipe's way from the document to the shipped code: up, over, down and on, the same from either end. */
 const WAY =
   'M0 56H26A20 20 0 0 0 46 36V32A20 20 0 0 1 66 12H69A20 20 0 0 1 89 32V80A20 20 0 0 0 109 100H112A20 20 0 0 0 132 80V76A20 20 0 0 1 152 56H178'
 
@@ -211,13 +284,16 @@ const LIGHT_AT = 46
 /** What the light goes in one round: all of the way, and its own length out of sight. */
 const LIGHT_ROUND = 100 + 46
 
-/** The Factory: a document, one flat pipe, merged code. The pipe has the measures of the Factory page's (deploy-pipe.js).
- * Pointed at, the light runs on into the merged code, and another comes from the document. */
+/** The Factory: a document, one flat pipe, shipped code. The pipe has the measures of the Factory page's (deploy-pipe.js).
+ * Pointed at, the light runs on into the shipped code, which lights as it takes it in, and another comes from the
+ * document. */
 export function FactoryPicture() {
   const { ref, pointed } = usePointed<HTMLDivElement>()
-  const strokeDashoffset = useTransform(useRun('loop', pointed), (at) => {
+  const run = useRun('loop', pointed)
+  const taken = useTransform(run, (at) => swell(at, 0.25, 0.75))
+  const strokeDashoffset = useTransform(run, (at) => {
     const gone = at * LIGHT_ROUND
-    // once it is wholly in the merged code it is behind the document
+    // once it is wholly in the shipped code it is behind the document
     return LIGHT_AT + gone > LIGHT_ROUND - LIGHT_AT / 2 ? LIGHT_ROUND - gone : -gone
   })
   return (
@@ -227,7 +303,7 @@ export function FactoryPicture() {
       words={
         <>
           <Word className='w-17'>Document</Word>
-          <Word className='w-20'>Merged code</Word>
+          <Word className='w-20'>Shipped code</Word>
         </>
       }
     >
@@ -266,6 +342,7 @@ export function FactoryPicture() {
         </motion.g>
       </svg>
       <Tile at='done'>
+        <Turned opacity={taken} className='border-success bg-success/20' />
         <GitMerge {...MARK} />
       </Tile>
     </Picture>
@@ -275,23 +352,47 @@ export function FactoryPicture() {
 /** The runs the Brain reads, a row to a task: one row keeps failing. */
 const RUNS = [0, 1, 2, 3]
 const FAILING = 2
-const FAILED = [true, false, true, true]
+const FAILED = [0, 2, 3]
+
+/** A run that failed: `nth` of the failures, it passes in its turn, once the fix is in. */
+function FailedRun({ nth, run, pulse }: { nth: number; run: MotionValue<number>; pulse: MotionValue<number> }) {
+  const passes = useTransform(run, [0.5 + nth * 0.11, 0.68 + nth * 0.11], [0, 1])
+  const fails = useTransform(passes, [0, 1], [1, 0])
+  return (
+    <span className='relative h-3 flex-1'>
+      <motion.span
+        className='absolute inset-0 rounded-xs border border-destructive/50 bg-destructive/15'
+        style={{ opacity: fails }}
+      >
+        <motion.span className='absolute inset-0 bg-destructive/25' style={{ opacity: pulse }} />
+      </motion.span>
+      <motion.span
+        className='absolute inset-0 rounded-xs border border-success/50 bg-success/25 dark:border-success dark:bg-success/50'
+        style={{ opacity: passes }}
+      />
+    </span>
+  )
+}
 
 /** The Brain: the failure that comes back, framed, and the fix it proposes for it. Pointed at, the failures
- * pulse once, and then the fix lights. */
+ * pulse once, the fix lights, and then the same task passes, one run after another, and is
+ * fixed, the fix merged. */
 export function BrainPicture() {
   const { ref, pointed } = usePointed<HTMLDivElement>()
   const pulse = useTransform(useRun('pass', pointed), (at) => swell(at, 0, 0.6))
-  const lit = useTransform(useRun('hold', pointed), [0.5, 1], [0, 1])
+  const run = useRun('hold', pointed, 2 * PASS)
+  const lit = useTransform(run, [0.3, 0.5], [0, 1])
+  // once the last run has passed
+  const fixed = useTransform(run, [0.88, 1], [0, 1])
   return (
     <Picture
       ref={ref}
       low
       words={
         <>
-          <Word className='flex-1'>Same failure</Word>
+          <Reworded at={fixed} className='flex-1' from='Same failure' to='Fixed' />
           <span className='w-10' />
-          <Word className='w-20'>Proposed fix</Word>
+          <Reworded at={fixed} className='w-20' from='Proposed fix' to='Fix merged' />
         </>
       }
     >
@@ -301,30 +402,19 @@ export function BrainPicture() {
             key={row}
             className={cn('flex gap-2.5 px-2.5', row === FAILING && 'rounded-xl border border-ring/70 py-1.5')}
           >
-            {RUNS.map((run) => (
-              <span
-                key={run}
-                className={cn(
-                  'h-3 flex-1 rounded-xs',
-                  row === FAILING && FAILED[run]
-                    ? 'relative border border-destructive/50 bg-destructive/15'
-                    : 'bg-muted-foreground/25'
-                )}
-              >
-                {row === FAILING && FAILED[run] && (
-                  <motion.span className='absolute inset-0 bg-destructive/25' style={{ opacity: pulse }} />
-                )}
-              </span>
-            ))}
+            {RUNS.map((n) =>
+              row === FAILING && FAILED.includes(n) ? (
+                <FailedRun key={n} nth={FAILED.indexOf(n)} run={run} pulse={pulse} />
+              ) : (
+                <span key={n} className='h-3 flex-1 rounded-xs bg-muted-foreground/25' />
+              )
+            )}
           </span>
         ))}
       </span>
       <span className='h-px w-10 shrink-0 bg-ring/70' />
       <Tile at='proposed'>
-        <motion.span
-          className='absolute -inset-px rounded-2xl border border-ring bg-ring/15'
-          style={{ opacity: lit }}
-        />
+        <Turned opacity={lit} className='border-ring bg-ring/15' />
         <Wrench {...MARK} />
       </Tile>
     </Picture>
@@ -339,37 +429,75 @@ const RECORDS = [
   { step: 'Merge', long: 'w-1/2', now: true }
 ]
 
+/** A row of the Log. While the Log is written over, its mark and its record go, and in its turn the record grows from the
+ * left to its length and the mark comes with it. Its step stays. */
+function Recorded({
+  record: { step, long, now },
+  nth,
+  writing,
+  breath
+}: {
+  record: (typeof RECORDS)[number]
+  nth: number
+  writing: MotionValue<number>
+  breath: MotionValue<number>
+}) {
+  const from = 0.16 + nth * 0.2
+  const written = useTransform(writing, [from, from + 0.22], [0, 1])
+  // at rest, and until the old record is gone, the row is whole
+  const grown = useTransform(() => (writing.get() < 0.12 ? 1 : written.get()))
+  const bar = useTransform(() => (writing.get() < 0.12 ? 1 - writing.get() / 0.12 : 1))
+  const mark = useTransform(() => (writing.get() < 0.12 ? bar.get() : written.get()))
+  const waits = useTransform(mark, [0, 1], [1, 0])
+  const scale = useTransform(breath, [0, 1], [1, 1.5])
+  const halo = useTransform(breath, [0, 1], [1, 1.35])
+  return (
+    <span className='flex items-center gap-3.5'>
+      <span className='relative flex size-8 shrink-0 rounded-full bg-card'>
+        {now && (
+          <motion.span className='absolute inset-0 rounded-full bg-ring/25' style={{ opacity: breath, scale: halo }} />
+        )}
+        <motion.span className='absolute inset-0 rounded-full border border-border' style={{ opacity: waits }} />
+        <motion.span
+          className={cn(
+            'relative flex size-8 items-center justify-center rounded-full border',
+            now ? 'border-ring text-ring' : TILE.done
+          )}
+          style={{ opacity: mark }}
+        >
+          {now ? (
+            <motion.span className='size-2.5 rounded-full bg-ring' style={{ scale }} />
+          ) : (
+            <Check className='size-4' strokeWidth={1.75} />
+          )}
+        </motion.span>
+      </span>
+      <Word className='w-14 justify-start'>{step}</Word>
+      <span className='flex-1'>
+        <motion.span
+          className={cn('block h-2.5 origin-left rounded-full bg-muted-foreground/25', long)}
+          style={{ scaleX: grown, opacity: bar }}
+        />
+      </span>
+    </span>
+  )
+}
+
 /** The Log: four steps on one line, the last one live. Its rows are the picture's words, so it takes the whole box. Pointed
- * at, the live one breathes. */
+ * at, it is written again from the top, and then the live one breathes. */
 export function LogPicture() {
   const { ref, pointed } = usePointed<HTMLDivElement>()
-  const breath = useTransform(useRun('loop', pointed), (at) => swell(at))
-  const scale = useTransform(breath, [0, 1], [1, 1.4])
+  const [written, setWritten] = useState(false)
+  useEffect(() => {
+    if (pointed) setWritten(false)
+  }, [pointed])
+  const writing = useRun('pass', pointed, 2 * PASS, () => setWritten(true))
+  const breath = useTransform(useRun('loop', pointed && written), (at) => swell(at))
   return (
     <div ref={ref} className='relative mx-auto mt-2 flex h-45 w-full max-w-84 flex-col justify-between'>
       <span className='absolute inset-y-4 left-4 w-px bg-foreground/20' />
-      {RECORDS.map(({ step, long, now }) => (
-        <span key={step} className='flex items-center gap-3.5'>
-          <span
-            className={cn(
-              'relative flex size-8 shrink-0 items-center justify-center rounded-full border bg-card',
-              now ? 'border-ring text-ring' : TILE.done
-            )}
-          >
-            {now ? (
-              <>
-                <motion.span className='absolute inset-0 rounded-full bg-ring/20' style={{ opacity: breath }} />
-                <motion.span className='size-2.5 rounded-full bg-ring' style={{ scale }} />
-              </>
-            ) : (
-              <Check className='size-4' strokeWidth={1.75} />
-            )}
-          </span>
-          <Word className='w-14 justify-start'>{step}</Word>
-          <span className='flex-1'>
-            <span className={cn('block h-2.5 rounded-full bg-muted-foreground/25', long)} />
-          </span>
-        </span>
+      {RECORDS.map((record, nth) => (
+        <Recorded key={record.step} record={record} nth={nth} writing={writing} breath={breath} />
       ))}
     </div>
   )

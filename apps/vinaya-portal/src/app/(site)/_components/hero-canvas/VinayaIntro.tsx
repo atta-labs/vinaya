@@ -45,7 +45,7 @@ const CARDS: readonly Card[] = [
     icon: 'Vinaya Factory',
     name: 'Vinaya Factory',
     href: FACTORY_HREF,
-    line: 'Document in. Merged code out.',
+    line: 'Document in. Shipped code out.',
     picture: <FactoryPicture />
   },
   part('brain', 'Proposes a fix for what keeps failing.', <BrainPicture />),
