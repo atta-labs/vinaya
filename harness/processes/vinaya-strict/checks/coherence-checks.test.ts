@@ -538,6 +538,42 @@ describe('A2: archived-without-provenance', () => {
   })
 })
 
+describe('A2: fresh merge', () => {
+  const NOW = Date.parse('2026-08-01T12:00:00Z')
+  const MINUTE = 60_000
+  const at = (msAgo: number) => new Date(NOW - msAgo).toISOString()
+  const unclosed = (issue: number, mergedAt: string | null) =>
+    makeEntry('iter-1', String(issue), issue, makeFacts({ issueState: 'closed', prState: 'merged', mergedAt }))
+  const run = (...entries: TaskEntry[]) =>
+    checkA2(entries, new Map(entries.map((e) => [String(e.task.issue), false])), NOW)
+
+  it('does not fail for a fresh merge, also one whose time reads slightly in the future', () => {
+    for (const msAgo of [15_000, 29 * MINUTE, -10 * MINUTE]) {
+      const r = run(unclosed(101, at(msAgo)))
+      expect(r.status).toBe('pass')
+      expect(r.failures).toEqual([])
+      expect(r.pendingCloseOuts).toEqual([
+        { issue: 101, tranche: 'iter-1', task: '101', requiredFrom: at(msAgo - 30 * MINUTE) }
+      ])
+    }
+  })
+
+  it('fails a merge that is not a fresh merge: 30 minutes old, no time, or too far ahead', () => {
+    for (const mergedAt of [at(30 * MINUTE), null, at(-31 * MINUTE)]) {
+      const r = run(unclosed(101, mergedAt))
+      expect(r.status).toBe('fail')
+      expect(r.pendingCloseOuts).toBeUndefined()
+    }
+  })
+
+  it('a fresh merge hides nothing: an older one without a comment fails and is named', () => {
+    const r = run(unclosed(101, at(MINUTE)), unclosed(102, at(120 * MINUTE)))
+    expect(r.status).toBe('fail')
+    expect(r.failures.map((f) => f.issue)).toEqual([102])
+    expect(r.pendingCloseOuts?.map((p) => p.issue)).toEqual([101])
+  })
+})
+
 // ---------- A3: auto-close-misfire -------------------------------------------
 
 describe('A3: auto-close-misfire (headline check)', () => {

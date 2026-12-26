@@ -945,19 +945,19 @@ describe("this repository's doctrine readers come from the doctrine map, with no
   })
 })
 
-// ── The build job's step ───────────────────────────────────────────────────
+// ── The repository-suite job's step ────────────────────────────────────────────────
 
-describe('the build job runs the inventory check and the repository suite, and either failure fails it', () => {
+describe('the repository-suite job runs the inventory check and the suite, and either failure fails it', () => {
   type Step = { name?: string; if?: string; run?: string }
   const workflow = parse(readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
     jobs: Record<string, { if?: string; steps: Step[] }>
   }
-  const step = workflow.jobs.build?.steps.find(
+  const step = workflow.jobs['test-repository']?.steps.find(
     (s) => s.name === 'Check the test inventory and run the repository suite'
   )
 
   test('the step is unconditional, in an unconditional job, and lists exactly the inventory repository suite', () => {
-    expect(workflow.jobs.build?.if).toBeUndefined()
+    expect(workflow.jobs['test-repository']?.if).toBeUndefined()
     expect(step).toBeDefined()
     expect(step?.if).toBeUndefined()
     const listed = (step?.run ?? '')
@@ -1011,7 +1011,7 @@ describe('the build job runs the inventory check and the repository suite, and e
   })
 })
 
-describe('the package-compatibility suite is a dedicated root suite the build job runs on every pull request', () => {
+describe('the package-compatibility suite is a dedicated root suite CI runs on every pull request', () => {
   const inventory = readTestInventory(REPO_ROOT).head
   const suite = inventory.suites.find((s) => s.id === 'package-compat')
 

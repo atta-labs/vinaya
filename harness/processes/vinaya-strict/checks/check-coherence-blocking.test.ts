@@ -3,7 +3,13 @@ import type { GhIssue } from '@harness/kernel/adapters/code-host/github/gh'
 import type { SlugMilestoneIndex } from '../tools/task-contract/forge/fetch-milestone'
 import type { ForgeFacts, Task } from '../tools/task-contract/types'
 import { buildIssueEntries, buildTaskEntries, checkT2, type TaskEntry } from './coherence-checks'
-import { evaluateA2, evaluateBranchL5, sweepOtherTranchesL5, topologyIssueNumbers } from './bin/check-coherence'
+import {
+  evaluateA2,
+  evaluateBranchL5,
+  pendingCloseOutWarnings,
+  sweepOtherTranchesL5,
+  topologyIssueNumbers
+} from './bin/check-coherence'
 
 const SLUG = 'branch-tranche-v1'
 const AFTER_CUTOFF = '2026-08-01T00:00:00Z'
@@ -132,6 +138,33 @@ describe('evaluateA2 (branch tranche, blocking)', () => {
       throw new Error('must not read')
     })
     expect(result.status).toBe('pass')
+  })
+})
+
+describe('evaluateA2 on a fresh merge', () => {
+  const NOW = Date.parse('2026-08-01T12:00:00Z')
+  const fresh = merged('1', 11, '2026-08-01T11:59:00Z')
+  const noCloseOut = async () => new Map([[11, false]])
+
+  it('does not fail for a fresh merge and gives one warning naming the Issue and the time', async () => {
+    const result = await evaluateA2(SLUG, [fresh], 'tok', noCloseOut, NOW)
+    expect(result.status).toBe('pass')
+    const warnings = pendingCloseOutWarnings(result)
+    expect(warnings.map((w) => w.severity)).toEqual(['warning'])
+    expect(warnings[0]?.message).toContain('#11')
+    expect(warnings[0]?.message).toContain('2026-08-01T12:29:00.000Z')
+  })
+
+  it('gives no fresh merge warning for a grandfathered merge', async () => {
+    const result = await evaluateA2(SLUG, [merged('1', 11, BEFORE_CUTOFF)], 'tok', noCloseOut, NOW)
+    expect(result.status).toBe('info')
+    expect(pendingCloseOutWarnings(result)).toEqual([])
+  })
+
+  it('still fails on an unread answer for a fresh merge', async () => {
+    const result = await evaluateA2(SLUG, [fresh], 'tok', async () => new Map(), NOW)
+    expect(result.status).toBe('fail')
+    expect(result.failures[0]?.code).toBe('forge-read-unavailable')
   })
 })
 

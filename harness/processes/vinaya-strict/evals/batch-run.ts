@@ -23,7 +23,9 @@
  *     `batch run` with capacity 3, started as a child, closed off as a trial is.
  *     The batch is meant to go on waiting for the paused task's answer, which
  *     never comes: the run stops it once it has waited long enough, and earlier
- *     when it can no longer pass (`watchForStuckRun`).
+ *     when it can no longer pass (`watchForStuckRun`). After each merge it
+ *     sees, it writes the close-out comment on that pull request, since the
+ *     workflow that writes it stays off in the sandbox.
  *  4. **The claims.** Five, judged from the run records, the batch's own
  *     status, the merge times the forge gives and the commits in the clone.
  *  5. **The end.** However the run ends, every process this run recorded is
@@ -39,6 +41,7 @@ import {
 } from '../tools/task-contract/generated-output'
 import { bodyUrls, parseIssueSurface } from '../tools/task-contract/issue-validation'
 import { trancheLabel } from '../tools/task-contract/forge/labels'
+import { PROVENANCE_HEADING } from '../tools/legacy-markers'
 import { readIssueAgentAndModel } from '../tools/task-contract/forge/forge-write'
 import { type PauseState, readPauseState } from '../loops/dev-review/driver/pause-resume'
 import { heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
@@ -885,12 +888,33 @@ function holdsUnrecognisedChange(runtimeDirectory: string, issue: number): boole
 }
 
 /**
+ * The close-out comment of a merged task. The product reads the heading and the
+ * `Issue:` line, and refuses a later push of the plan while a merged task lacks
+ * them.
+ */
+function closeOutComment(issue: number): string {
+  return [
+    PROVENANCE_HEADING.current,
+    '',
+    'Written by the batch eval runner, because the workflow that writes this comment stays off in this sandbox.',
+    'It records only that the pull request of this task merged.',
+    '',
+    `- Issue: #${issue}`
+  ].join('\n')
+}
+
+/**
  * Asked at each poll: the end of a batch that the run stops, or `null`. A
  * change the stand-in did not recognise has no second answer, so the loop would
- * retry it for ever. A batch with only its paused task left waits for an answer
- * that never comes: once the pause is recorded the code host is read, once a
- * minute at most, and ten minutes after every other task is merged the batch is
- * stopped.
+ * retry it for ever.
+ *
+ * From the start of the batch the code host is read, once a minute at most,
+ * for each task with a solution until its merged pull request has its close-out
+ * comment. A read or a post that fails is tried again at the next read.
+ *
+ * A batch with only its paused task left waits for an answer that never comes:
+ * once the pause is recorded and every other task has merged, the batch is
+ * stopped ten minutes later.
  */
 function watchForStuckRun(
   deps: BatchPorts,
@@ -902,27 +926,46 @@ function watchForStuckRun(
   const issueOf = (number: number) => issues.get(number) as number
   const paused = batch.tasks.filter((task) => task.solution === null)
   const unmerged = new Set(batch.tasks.filter((task) => task.solution !== null).map((task) => task.number))
+  const uncommented = new Set(unmerged)
+  /** Tasks whose comment was sent once: a post can fail after the code host took it. */
+  const sent = new Set<number>()
   let readAt = Number.NEGATIVE_INFINITY
   let allMergedAt: number | null = null
+
+  const readTask = (number: number) => {
+    const found = deps.forge.pullRequestOfBranch(sandbox, `task/${batch.tranche}/${number}`)
+    if (found?.mergedAt == null) return
+    unmerged.delete(number)
+    const body = closeOutComment(issueOf(number))
+    const isThere =
+      sent.has(number) &&
+      deps.forge.issueComments(sandbox, found.number).some((comment) => comment.body.trim() === body)
+    if (!isThere) {
+      requireSandbox(deps, sandbox)
+      sent.add(number)
+      deps.forge.createIssueComment(sandbox, found.number, body)
+    }
+    uncommented.delete(number)
+  }
+
   return () => {
     const unknown = batch.tasks.find((task) => holdsUnrecognisedChange(runtimeDirectory, issueOf(task.number)))
     if (unknown !== undefined) return { kind: 'unrecognised-change', task: unknown.number }
-    const isRecorded = paused.every((task) => readPauseState(runtimeDirectory, issueOf(task.number)) !== null)
-    if (paused.length === 0 || !isRecorded) return null
     const now = deps.now()
-    if (allMergedAt === null && now - readAt >= FORGE_READ_MS) {
+    if (uncommented.size > 0 && now - readAt >= FORGE_READ_MS) {
       readAt = now
-      try {
-        for (const number of unmerged) {
-          const found = deps.forge.pullRequestOfBranch(sandbox, `task/${batch.tranche}/${number}`)
-          if (found?.mergedAt != null) unmerged.delete(number)
+      for (const number of uncommented) {
+        try {
+          readTask(number)
+        } catch (error) {
+          // The run goes on: the next read tries again, and the time limit still holds.
+          deps.log(`batch-run: reading or writing on the code host failed: ${String(error)}`)
         }
-        if (unmerged.size === 0) allMergedAt = now
-      } catch (error) {
-        // Only a watch: the next read tries again, and the time limit still holds.
-        deps.log(`batch-run: reading the code host failed: ${String(error)}`)
       }
     }
+    const isRecorded = paused.every((task) => readPauseState(runtimeDirectory, issueOf(task.number)) !== null)
+    if (paused.length === 0 || !isRecorded) return null
+    if (allMergedAt === null && unmerged.size === 0) allMergedAt = now
     return allMergedAt !== null && now - allMergedAt >= PAUSED_ONLY_GRACE_MS ? { kind: 'paused-task-only' } : null
   }
 }

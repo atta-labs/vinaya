@@ -16,8 +16,8 @@ uses synchronous spawns to exercise the runtime defect; do not convert those
 calls to async spawns, which would stop testing it.
 
 Run the regression with `bun test scripts/test-suites/bun-runtime.test.ts`.
-The test is explicitly registered in `inventory.json` and the CI build job's
-repository-suite command. The remaining tests keep their native suite commands,
+The test is explicitly registered in `inventory.json` and the repository-suite
+command of CI's `test-repository` job. The remaining tests keep their native suite commands,
 including `--isolate` where their package declares it. The scheduler's watchdog in
 `schedule.ts` remains an infrastructure backstop, not a substitute for this fix.
 
@@ -91,8 +91,8 @@ the result lists the files in plan order whatever order they ended in, and the
 failed-tests record is rewritten after each file ends. A push that stops after
 a failing file starts no further file, while files already running finish and
 are judged: it has started only the first files of the ordered plan, and every
-file that never started stays unconfirmed for the next push. The CI build job's literal repository-suite command in
-`.github/workflows/ci.yml` is not scheduled and still runs its files in one
+file that never started stays unconfirmed for the next push. The literal repository-suite command of CI's
+`test-repository` job in `.github/workflows/ci.yml` is not scheduled and still runs its files in one
 `bun test`.
 
 `file-level-tests.json` is the one committed list of tests that selection must
