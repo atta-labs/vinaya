@@ -273,14 +273,17 @@ describe('the recovery classification of a failing job', () => {
     expect(classifyFailedJob(job('j', { conclusion: 'failure', steps: [testStep('failure', step)] })).kind).toBe('code')
   })
 
-  test.each(['Set up job', 'Install dependencies', 'Restore Bun install cache', 'Install the Linux sandbox tools'])(
-    'a failed setup step "%s" is an infrastructure pause candidate naming the step',
-    (step) => {
-      const failure = classifyFailedJob(job('j', { conclusion: 'failure', steps: [testStep('failure', step)] }))
-      expect(failure.kind).toBe('infrastructure')
-      expect(failure.diagnostic).toContain(step)
-    }
-  )
+  test.each([
+    'Set up job',
+    'Install dependencies',
+    'Restore Bun install cache',
+    'Install the Linux sandbox tools',
+    'Point the runner at its usual resolver'
+  ])('a failed setup step "%s" is an infrastructure pause candidate naming the step', (step) => {
+    const failure = classifyFailedJob(job('j', { conclusion: 'failure', steps: [testStep('failure', step)] }))
+    expect(failure.kind).toBe('infrastructure')
+    expect(failure.diagnostic).toContain(step)
+  })
 
   test('a frozen-lockfile install refusing a stale lockfile is the change’s code failure; other install failures stay setup', () => {
     const install = job('Test (shared packages)', {

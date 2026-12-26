@@ -116,6 +116,7 @@
         "scripts/ci/config-probe.test.ts",
         "scripts/ci/impact-plan.test.ts",
         "scripts/ci/job-oracle.test.ts",
+        "scripts/ci/runner-resolver.test.ts",
         "scripts/test-suites/local-run.test.ts",
         "scripts/test-suites/turbo-test-task-uncached.test.ts",
         "scripts/release/release.test.ts",
