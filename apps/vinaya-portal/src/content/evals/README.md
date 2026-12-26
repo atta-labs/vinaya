@@ -6,9 +6,9 @@ The [Evals page](https://vinaya.attalabs.dev/evals) shows two things together: t
 
 1. An eval run ends. Its last step decides by fixed rules whether it counts, and writes one file.
 2. `bun scripts/publish-evals.ts add <folder>` (from `apps/vinaya-portal`, on an up-to-date `main`) checks it with the page's own rules and adds it to `evals.json` on the `evals-data` branch, as one commit. A run that could not be sent stays in the folder and goes with the next one.
-3. The site reads that file again after five minutes at the earliest, on the next visit. When the file is wrong or cannot be read, the page keeps the last good results and says from when they are.
+3. The site reads that file again after five minutes at the earliest, on the next visit. When the file is wrong or cannot be read, the page keeps the last good results and says from when they are. A run of a set or a case that the live site does not know yet is left out by itself, with a line in the site's log; it shows once the site is built with that set.
 
-The branch holds data only. Writing to it takes push access to this repository; the site has no key.
+The branch holds data only. It was made once by hand, on 26 December 2026, with an `evals.json` without runs and two `vercel.json` files that turn Vercel off for it; the script never makes it. Writing to it takes push access to this repository; the site has no key.
 
 To take a wrong run off the page, wherever it came from:
 
@@ -18,7 +18,7 @@ bun scripts/publish-evals.ts remove <run id> --reason "<why>"
 
 The reason is public, and stays in the file and in the branch's history. The same id cannot come back: a corrected run gets a new one.
 
-`--file <path>` uses a file on this computer in place of the branch, and `EVALS_DATA_URL` makes a local site read from another address.
+`--file <path>` uses a file on this computer in place of the branch, and `EVALS_DATA_URL` makes a local site read from another address. That is an http address, not a path of a file.
 
 ## Files in this folder
 
@@ -85,7 +85,7 @@ Copy the set closest to yours and change it. What is easy to miss:
 - `pending` lists models still to run. Each one leaves the page when its run arrives.
 - A set without a run is shown as planned. `waiting` can say what it waits for, without counting tries. It leaves the page with the first run that counts.
 
-To change a case, make a new set: old results do not count for a changed case, and removing a case that a public run has makes the site refuse the public file.
+To change a case, make a new set: old results do not count for a changed case, and removing a case that a public run has makes the site leave that run out, and the script refuse the public file.
 
 ## Check it
 
