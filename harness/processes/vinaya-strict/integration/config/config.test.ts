@@ -172,6 +172,15 @@ describe('config', () => {
     expect(parsed.success && resolveReviewRoundLimit(parsed.data)).toBe(4)
   })
 
+  it("this repo's own vinaya.config.json turns planning.autoApprove on", () => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
+    )
+    const parsed = VinayaConfigSchema.safeParse(raw)
+    expect(parsed.success).toBe(true)
+    expect(parsed.success && resolvePlanAutoApprove(parsed.data)).toBe(true)
+  })
+
   it('accepts a boolean factoryMode and defaults it off', () => {
     expect(VinayaConfigSchema.safeParse({ factoryMode: true }).success).toBe(true)
     expect(VinayaConfigSchema.safeParse({ factoryMode: 'yes' }).success).toBe(false)
