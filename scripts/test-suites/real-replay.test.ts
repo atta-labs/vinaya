@@ -10,6 +10,9 @@
  * commits moved those lines — the file as it was before the change; a file the record's commit no longer holds
  * cannot be changed there and is left out.
  *
+ * Each pin also keeps `before`: the list from when only an entry that could decide its test counted. A list only grows
+ * from it, and only by tests whose entry cannot decide them and lists a changed file.
+ *
  * The recorded set is not asserted to be smaller than the static one: the record also finds the tests that read a
  * changed file through other files, which static selection misses, so it may select more, and that set is the
  * correct one. The static count is pinned only to show the difference.
@@ -20,7 +23,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { plannedTests, type ReadRecord, selectTests } from '@attalabs/test-selection'
+import { indexRecordedTest, plannedTests, type ReadRecord, recordReach, selectTests } from '@attalabs/test-selection'
 import { loadSelectionInputs } from './repository-selection.js'
 
 const REPO_ROOT = join(import.meta.dir, '../..')
@@ -29,7 +32,7 @@ const RECORD = JSON.parse(
 ) as ReadRecord
 const PINS = JSON.parse(
   gunzipSync(readFileSync(join(import.meta.dir, 'fixtures/real-replay-pins.json.gz'))).toString('utf8')
-) as Record<string, { selected: string[]; staticCount: number }>
+) as Record<string, { selected: string[]; staticCount: number; before: string[] }>
 const CHANGES = ['ccaf6e717', 'c943bc67f', '30fb6efbc', '4044a489f', '3aca29afb'] as const
 const reach = () => ({ record: RECORD, reason: 'the committed default-branch record of 350fe961d' })
 
@@ -140,6 +143,40 @@ describe('five real changes replayed onto the record’s commit', () => {
     }
     expect(strange).toEqual([])
   })
+
+  it('each pinned list holds every test it held before, and each added test has an incomplete entry that lists a changed file', () => {
+    let additions = 0
+    for (const change of CHANGES) {
+      const pin = PINS[change] as { selected: string[]; before: string[] }
+      expect(pin.before.filter((test) => !pin.selected.includes(test))).toEqual([])
+      const changed = execFileSync(
+        'git',
+        ['diff', '--name-status', '--no-renames', RECORD.commit, replayCommit(change)],
+        { cwd: REPO_ROOT, encoding: 'utf8', env: cleanEnv() }
+      )
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const [status, path] = line.split('\t') as [string, string]
+          return {
+            path,
+            status: status === 'A' ? ('added' as const) : status === 'D' ? ('deleted' as const) : ('modified' as const)
+          }
+        })
+      // The record's commit is the comparison base, so no entry is outdated here: an added one is incomplete.
+      const unexplained = pin.selected
+        .filter((test) => !pin.before.includes(test))
+        .filter((test) => {
+          additions += 1
+          const entry = RECORD.tests[test]
+          if (!entry?.fallback) return true
+          const index = indexRecordedTest(entry)
+          return !changed.some((path) => recordReach(index, path) !== null)
+        })
+      expect(unexplained).toEqual([])
+    }
+    expect(additions).toBeGreaterThan(0)
+  }, 120_000)
 
   for (const change of CHANGES)
     it(`${change}: the pinned set, from the CI caller and the push caller alike`, () => {
