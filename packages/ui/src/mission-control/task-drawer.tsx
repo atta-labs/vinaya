@@ -7,6 +7,7 @@ import {
   AlertTitle,
   Button,
   Card,
+  DialogBody,
   Flex,
   Sheet,
   SheetClose,
@@ -273,10 +274,10 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
     >
       <SheetContent
         showCloseButton={false}
-        className='gap-0 overflow-y-auto bg-popover p-0 text-popover-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-150'
+        className='gap-0 bg-popover p-0 text-popover-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-150'
         finalFocus={finalFocus}
       >
-        <SheetHeader className='gap-2 border-b border-border px-6 pt-4 pb-4'>
+        <SheetHeader className='shrink-0 gap-2 border-b border-border px-6 pt-4 pb-4'>
           {/* Left, what the task is; right, the way to its page and the way out, side by side. */}
           <div className='flex items-start gap-3'>
             <div className='flex min-w-0 flex-1 flex-col gap-2 pt-1.5'>
@@ -322,67 +323,70 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
             </div>
           </div>
         </SheetHeader>
-        {PERSON_NEEDED_STATES.includes(task.state) ? (
-          // its clock runs, so it is a named place, not something spoken again every second
-          <Alert
-            role='region'
-            aria-label='Needs you'
-            variant={task.state === 'needs_you' ? 'warning' : 'failed'}
-            emphasis='strong'
-            className='mx-6 mt-4.5'
-          >
-            <AlertTitle>NEEDS YOU · WAITING {waitText(now, task.attentionSince)}</AlertTitle>
-            <Text size='md' leading='normal' className='wrap-anywhere'>
-              {task.reason ?? 'unknown'}
-            </Text>
-            <AlertAction>
-              {task.command ? (
-                <TerminalCommand size='sm' command={task.command} />
-              ) : (
-                <Text size='sm' family='mono' tone='muted'>
-                  unknown
-                </Text>
-              )}
-            </AlertAction>
-            <AlertDescription>
-              Vinaya Brain only reads. Run it from a checkout of {repository}; the row moves on when the loop picks it
-              up.
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        <Tabs defaultValue='story' className='flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4.5 pb-4'>
-          <TabsList aria-label='Task details' className='overflow-x-auto'>
-            <TabsTrigger value='story'>Story</TabsTrigger>
-            <TabsTrigger value='rounds'>Rounds</TabsTrigger>
-            <TabsTrigger value='usage'>Usage</TabsTrigger>
-            {readTerminal ? <TabsTrigger value='terminal'>Terminal</TabsTrigger> : null}
-          </TabsList>
-          <TabsContent value='story' className='mt-4 flex flex-col gap-4'>
-            <Story entries={task.story} timeZone={task.timeZone} />
-            <Text as='span' variant='eyebrow' size='xs' tone='muted' className='pt-1.5'>
-              Rounds
-            </Text>
-            <Rounds task={task} />
-            <Usage task={task} now={now} />
-          </TabsContent>
-          <TabsContent value='rounds' className='mt-4'>
-            <Rounds task={task} />
-          </TabsContent>
-          <TabsContent value='usage' className='mt-4'>
-            <Usage task={task} now={now} />
-          </TabsContent>
-          {readTerminal ? (
-            <TabsContent value='terminal' className='mt-4 flex min-h-96 flex-col'>
-              <TaskTerminal
-                repository={repository}
-                task={task.task}
-                placement='drawer'
-                read={readTerminal}
-                timeZone={task.timeZone}
-              />
-            </TabsContent>
+        {/* the header stays; all under it scrolls, edge to edge */}
+        <DialogBody className='m-0 flex flex-1 flex-col p-0'>
+          {PERSON_NEEDED_STATES.includes(task.state) ? (
+            // its clock runs, so it is a named place, not something spoken again every second
+            <Alert
+              role='region'
+              aria-label='Needs you'
+              variant={task.state === 'needs_you' ? 'warning' : 'destructive'}
+              emphasis='strong'
+              className='mx-6 mt-4.5'
+            >
+              <AlertTitle>NEEDS YOU · WAITING {waitText(now, task.attentionSince)}</AlertTitle>
+              <Text size='md' leading='normal' className='wrap-anywhere'>
+                {task.reason ?? 'unknown'}
+              </Text>
+              <AlertAction>
+                {task.command ? (
+                  <TerminalCommand size='sm' command={task.command} />
+                ) : (
+                  <Text size='sm' family='mono' tone='muted'>
+                    unknown
+                  </Text>
+                )}
+              </AlertAction>
+              <AlertDescription>
+                Vinaya Brain only reads. Run it from a checkout of {repository}; the row moves on when the loop picks it
+                up.
+              </AlertDescription>
+            </Alert>
           ) : null}
-        </Tabs>
+          <Tabs defaultValue='story' className='flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4.5 pb-4'>
+            <TabsList aria-label='Task details' className='overflow-x-auto'>
+              <TabsTrigger value='story'>Story</TabsTrigger>
+              <TabsTrigger value='rounds'>Rounds</TabsTrigger>
+              <TabsTrigger value='usage'>Usage</TabsTrigger>
+              {readTerminal ? <TabsTrigger value='terminal'>Terminal</TabsTrigger> : null}
+            </TabsList>
+            <TabsContent value='story' className='mt-4 flex flex-col gap-4'>
+              <Story entries={task.story} timeZone={task.timeZone} />
+              <Text as='span' variant='eyebrow' size='xs' tone='muted' className='pt-1.5'>
+                Rounds
+              </Text>
+              <Rounds task={task} />
+              <Usage task={task} now={now} />
+            </TabsContent>
+            <TabsContent value='rounds' className='mt-4'>
+              <Rounds task={task} />
+            </TabsContent>
+            <TabsContent value='usage' className='mt-4'>
+              <Usage task={task} now={now} />
+            </TabsContent>
+            {readTerminal ? (
+              <TabsContent value='terminal' className='mt-4 flex min-h-96 flex-col'>
+                <TaskTerminal
+                  repository={repository}
+                  task={task.task}
+                  placement='drawer'
+                  read={readTerminal}
+                  timeZone={task.timeZone}
+                />
+              </TabsContent>
+            ) : null}
+          </Tabs>
+        </DialogBody>
       </SheetContent>
     </Sheet>
   )

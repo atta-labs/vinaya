@@ -123,6 +123,9 @@ describe('custom icon rendering', () => {
     expect(iconForName('Proposals')).toBe(ELEMENT_ICONS.proposals)
     expect(iconForName('Learn')).toBe(ELEMENT_ICONS.findings)
     expect(iconForName('Improve')).toBe(ELEMENT_ICONS.proposals)
+    for (const check of ['Required checks before merge', 'Task scope checks', 'Review evidence checks']) {
+      expect(iconForName(check)).toBe(ELEMENT_ICONS.gates)
+    }
     for (const name of ['Principal', 'Overview', 'Architect → Planner', 'Event contract', 'constructor', '']) {
       expect(iconForName(name)).toBeUndefined()
     }

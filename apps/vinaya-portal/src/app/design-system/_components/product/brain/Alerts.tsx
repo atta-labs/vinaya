@@ -28,8 +28,8 @@ export function Alerts() {
           </AlertAction>
         </Alert>
       </Row>
-      <Row name='failed'>
-        <Alert variant='failed' role='group' aria-label='A notice of a failure'>
+      <Row name='destructive'>
+        <Alert variant='destructive' role='group' aria-label='A notice of a failure'>
           <AlertTitle>The Log refused the read credential</AlertTitle>
           <AlertDescription>The tasks shown are the last ones read.</AlertDescription>
           <AlertAction>

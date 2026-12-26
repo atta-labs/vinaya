@@ -20,6 +20,7 @@ import {
   toneClasses
 } from '../components'
 import { type AgeDetail, ageText, clockText, timeZoneOf, updateTimeText, waitText } from '../lib/format'
+import { KeepPlace } from '../lib/keep-place'
 import { cn } from '../lib/utils'
 import { ChevronLeft, ChevronRight, SquareTerminal, X } from 'lucide-react'
 import {
@@ -46,7 +47,7 @@ import {
 } from '@vinaya/mission-control'
 import { useMotion } from './motion'
 import { type FeedMarkName, feedMarkOf, StoryMark, TaskDrawer } from './task-drawer'
-import { useReconnect } from './use-reconnect'
+import { type Reconnect, useReconnect } from './use-reconnect'
 
 /**
  * Mission Control's minimal live task list. It shows what the server projected and never works a task's state out
@@ -378,16 +379,15 @@ function emptyFeedText(status: BoardStatus): string {
 export function ConnectionNotice({
   status,
   detail,
-  onRetry,
+  reconnect,
   className
 }: {
   status: BoardStatus
   detail?: ReactNode
-  /** Connects again; given only once the page has stopped trying by itself. */
-  onRetry?: () => void
+  /** The way to connect again (`useReconnect`), held by the page around the notice, which outlives it. */
+  reconnect: Reconnect
   className?: string
 }) {
-  const reconnect = useReconnect(status, onRetry)
   if (QUIET_STATUSES.includes(status.kind)) return null
   return (
     <section aria-label='Connection' className={className} data-board-part='status'>
@@ -1016,6 +1016,7 @@ export function LiveList({
   const [feedOpen, setFeedOpen] = useState(false)
   const roundScroll = useRoundScroll()
   const status = boardStatus(full)
+  const reconnect = useReconnect(status, full.phase === 'failed' ? onRetry : undefined)
   const repos = Object.values(full.repositories)
   const state = filterByRepository(full, chosen)
   const allRows = orderedRows(state, now)
@@ -1055,7 +1056,13 @@ export function LiveList({
       data-motion={motionPaused ? 'paused' : 'running'}
     >
       {/* The board scrolls on its own under the header on a wide screen; a phone scrolls the page. */}
-      <div className='@container/board flex min-w-0 flex-1 flex-col' data-board-part='board'>
+      <KeepPlace
+        pending={reconnect.retrying}
+        role='group'
+        aria-label='Board'
+        className='@container/board min-w-0'
+        data-board-part='board'
+      >
         <div className='flex items-stretch border-b border-border font-mono' data-board-part='counts'>
           <div
             role='group'
@@ -1113,7 +1120,7 @@ export function LiveList({
         <ConnectionNotice
           status={status}
           className='border-b border-border px-4 py-3.5 lg:px-6'
-          onRetry={state.phase === 'failed' ? onRetry : undefined}
+          reconnect={reconnect}
           detail={
             repos.length === 0 ? undefined : (
               <span className='flex flex-wrap gap-x-7 gap-y-1.5'>
@@ -1234,7 +1241,7 @@ export function LiveList({
             </div>
           </ClockContext.Provider>
         )}
-      </div>
+      </KeepPlace>
       <Sheet open={feedOpen} onOpenChange={setFeedOpen}>
         <SheetContent
           showCloseButton={false}

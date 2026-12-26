@@ -241,6 +241,33 @@ test('says why it has no task to show, and says the connection dropped while it 
   expect(container.querySelector('[aria-label="Connection"]')).toBeNull()
 })
 
+test('keeps the focus on the page when the task arrives after a Reconnect', async () => {
+  const container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+  const show = (kind: BoardStatus['kind'], onRetry?: () => void, task?: TaskView) =>
+    act(async () =>
+      root.render(
+        <TaskPageView
+          repository={REPOSITORY}
+          taskNumber={17}
+          task={task}
+          now={NOW}
+          read={read}
+          status={{ kind, label: 'Disconnected', detail: 'Not connected.' }}
+          onRetry={onRetry}
+        />
+      )
+    )
+  await show('disconnected', () => {})
+  const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Reconnect')
+  button?.focus()
+  await act(async () => button?.click())
+  await show('connecting')
+  await show('live', undefined, waitingTask)
+  expect(container.contains(button ?? null)).toBe(false)
+  expect(document.activeElement).toBe(container.querySelector('[aria-label="Task 17"]'))
+})
+
 test('preserves the header repository choice in the Mission Control breadcrumb', async () => {
   const root = await render(waitingTask, new URLSearchParams({ repository: 'acme/other-repo', ignored: 'value' }))
   expect(root.querySelector('nav a')?.getAttribute('href')).toBe('/mission-control?repository=acme%2Fother-repo')
