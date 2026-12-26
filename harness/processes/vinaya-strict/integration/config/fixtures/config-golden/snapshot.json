@@ -878,7 +878,6 @@
             "workflow": ".github/workflows/ci.yml",
             "check": "Vinaya CI"
           },
-          "roundTests": "change",
           "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
         },
         "runner": "vinaya-engine",
@@ -1863,7 +1862,6 @@
                   "workflow": ".github/workflows/ci.yml",
                   "check": "Vinaya CI"
                 },
-                "roundTests": "change",
                 "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
               },
               "runner": "vinaya-engine",
