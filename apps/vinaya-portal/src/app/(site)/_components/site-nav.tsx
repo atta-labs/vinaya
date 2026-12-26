@@ -98,10 +98,10 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('Simple task', '/harness#ways-of-work'),
     mapRow('Vibe issue', '/harness#ways-of-work')
   ]),
-  mapBlock('Life cycle', [
-    mapRow('Thinking', '/harness#three-stages'),
-    mapRow('Executing', '/harness#three-stages'),
-    mapRow('Retrospecting', '/harness#three-stages')
+  mapBlock('Stages', [
+    mapRow('Define', '/harness#three-stages'),
+    mapRow('Build', '/harness#three-stages'),
+    mapRow('Merge', '/harness#three-stages')
   ]),
   mapBlock('How it runs', [
     mapRow('Plan review loop', PLAN_REVIEW_LOOP_HREF, 'planner-and-reviewer'),
@@ -266,6 +266,7 @@ const BRAIN: SiteMenu = {
 
 const DOCS_CAPTIONS: Record<(typeof DOCS_NAV)[number]['id'], string> = {
   start: 'Install and run a task',
+  factory: 'Document to merged code',
   process: 'Workflow, roles and gates',
   brain: 'Runs, metrics and findings',
   log: 'The record of each run',

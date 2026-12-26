@@ -65,6 +65,20 @@ describe('the Harness page’s own sections', () => {
     for (const row of rows) expect(row.querySelector('h3 + p')?.textContent).toBeTruthy()
   })
 
+  it('names its three stages as the docs name them', () => {
+    const stages = page.getElementById('three-stages')
+    expect(stages?.querySelector('h2')?.textContent).toBe('Define, Build, Merge')
+    expect(page.body.textContent).not.toContain('Life cycle')
+  })
+
+  it('groups its agents by stage, and leaves Learn and Propose to the Brain', () => {
+    const agents = page.getElementById('agents')?.closest('section')
+    const groups = [...(agents?.querySelectorAll('h3') ?? [])].map((h3) => h3.textContent)
+    expect(groups).toEqual(['Define', 'Build', 'Retrospecting', 'You decide'])
+    expect(agents?.textContent).toContain('Learn and Propose belong to Vinaya Brain.')
+    expect(agents?.querySelector('a[href="/brain"]')?.textContent).toContain('See the Brain')
+  })
+
   it('links each way of work to its guide, with its size at the foot', () => {
     const cards = [...page.querySelectorAll('a[data-slot=footed-card]')]
     expect(

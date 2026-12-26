@@ -242,7 +242,7 @@ const isDark = () => document.documentElement.dataset.theme === 'dark'
 const marks = () => {
   const root = document.documentElement
   const css = getComputedStyle(root)
-  const names = [...Object.values(COLORS), '--primary', '--success', '--chart-5', '--font-sans']
+  const names = [...Object.values(COLORS), '--success', '--chart-5', '--font-sans']
   return {
     look: [root.dataset.theme, ...names.map((name) => css.getPropertyValue(name))].join(' '),
     material: pageMaterial()
@@ -275,7 +275,6 @@ export function readPalette(host) {
   const shade = dark ? page.map((v) => Math.round(v * METAL.shadeDepth)) : ink
   const light = dark ? ink : card
   const pale = mix(fire, light, FIRE.pale)
-  const primary = read('var(--primary)')
   const gold = read(ENGRAVING_FIRE.bright)
   /* the fire that cuts the metal, from white-hot to the last red before it is black: engraved-mark.tsx's own colours */
   const cutting = {
@@ -298,11 +297,13 @@ export function readPalette(host) {
     light: tone(light),
     /* light on the lip of a cut, and the dark in it, each as strong as the scheme takes it */
     lip: tone(light, scheme(METAL.groove.lipStrength)),
-    /* the light on a tile pointed at */
-    pointed: tone(dark ? primary : fire, HOVER.strength),
+    /* the light on a tile pointed at, which only a light plate takes */
+    pointed: tone(fire, HOVER.strength),
     shade: tone(shade, scheme(METAL.shadeStrength)),
     cut: tone(shade),
     metal: tone(metal),
+    /* the floor of a lit cut in a dark plate */
+    bare: tone(mix(metal, ink, ENGRAVING_LIT.dark.floor)),
     wall: tone(mix(metal, shade, dark ? 0.5 : 0.3)),
     wallLow: tone(mix(metal, shade, dark ? 0.8 : 0.5)),
     /* the fire, from what is left of it to the white-hot of its head */
@@ -1153,7 +1154,7 @@ export function mountTiles({
       const [from, to] = TIMING.cuts[kind]
       const on = smooth(lights[i].on)
       c.save()
-      /* a glowing cut has no black one under it, which would show round it as an outline */
+      /* a lit cut has no black one under it, which would show round it as an outline */
       c.globalAlpha *= 1 - on ** 3
       burn(c, forged, t - times.land[i] - from * run, (to - from) * run, CUTTING.cools[kind])
       c.restore()
@@ -1464,10 +1465,10 @@ export function mountTiles({
     /** for each tile: how lit it is and is to be, where on it the light falls and is to fall, and the fires round it: the one
      * that burns, and those still cooling */
     const lights = config.tiles.map(() => ({ on: 0, goal: 0, x: 0, y: 0, toX: 0, toY: 0, fires: [] }))
-    /** under all that is cut into the tile, so a cut stands off from it the more */
+    /** under all that is cut into the tile, so a cut stands off from it the more; a dark plate stays as it is at rest */
     const lightTile = (c, i) => {
       const { on, x, y } = lights[i]
-      if (on <= 0) return
+      if (ink.dark || on <= 0) return
       const g = c.createRadialGradient(x, y, 0, x, y, place.w * HOVER.reach * HOVER.ends)
       g.addColorStop(0, ink.pointed(smooth(on)))
       g.addColorStop(1, ink.pointed(0))

@@ -49,7 +49,7 @@ The landing's hero is the only one drawn by a 3D engine. The heroes of `/harness
 | `/factory`, hero | Three flat metal plates, the Factory between Harness and Brain. One flat pipe on each side leaves the Factory, runs once round its product and goes back in, with a light running in it. Drawn on a flat canvas; no 3D engine. It keeps drawing while it is seen | `site/_components/hero-factory/deploy-scene.js` |
 | Landing, `/factory`, the two review loop pages and the Engine page, behind everything | A slow sky of points | `site/_components/hero-canvas/sky-scene.js` |
 | Landing, near the end | Three hexagon portals to the Harness, the Log and the Brain | `site/_components/hero-canvas/product-portals.js` |
-| `/harness`, Life cycle | The fabric walls the line crosses, between the panels | `site/vinaya-process/_components/fabric-wall.js` |
+| `/harness`, its three stages | The fabric walls the line crosses, between the panels | `site/vinaya-process/_components/fabric-wall.js` |
 | `/brain`, where the Brain runs | The sky, the fabric and the particle Brain behind the drawing | `site/brain/_components/brain-sky.js` |
 
 The review loop pages, the Engine page and the Brain's part pages open on words, with at most a drawn mark and no metal.
@@ -80,7 +80,7 @@ Two names mislead. `Text`'s `tone='accent'` is the `ring` variable, the site's a
 
 A title and a few lines may sit on a material. Logs, code, tables and other dense or mono text may not: put them in a `ChromeFrame` window, or a `flat`, `inset` or `terminal` card. No component takes a material from its call site; `Card texture={false}` only leaves it off. Do not tile a metal picture of your own. A surface must still read when the visitor picks flat, so its border or hairline stays.
 
-A mark carved into a material is `EngravedMark`: fire cuts it when it first comes into view, and again under the pointer where a page allows it. The tile heroes' carved words light on hover from one set of values in `packages/ui/src/lib/engraving.ts`.
+A mark carved into a material is `EngravedMark`: fire cuts it when it first comes into view, and again under the pointer where a page allows it. The tile heroes' carved words light on hover from one set of values in `packages/ui/src/lib/engraving.ts`: on a dark page a lit tile's carving turns to light grey with a thin black edge, the fire stays on the tile's rim, and the plate stays as dark as at rest.
 
 ## Page patterns
 
@@ -108,14 +108,14 @@ Some names mislead. `hero-canvas/product-showcase/` holds pictures for page bodi
 
 | You need | Pattern | Component and file | On the site | Status |
 | --- | --- | --- | --- | --- |
-| A whole process with its ways back | Stations on a wire, dashed loop-backs, one caption, driven by the scroll | `ShippingDetail`, `site/_components/hero-canvas/product-showcase/ShippingDetail.tsx` | `/harness`, Life cycle | live |
+| A whole process with its ways back | Stations on a wire, dashed loop-backs, one caption, driven by the scroll | `ShippingDetail`, `site/_components/hero-canvas/product-showcase/ShippingDetail.tsx` | `/harness`, its three stages | live |
 | One step of a process | Station tile and its states: idle, working, done, back | `StationTile`, `site/_components/hero-canvas/product-showcase/HarnessShot.tsx` | Inside the lines above and below | live |
 | A line with stations where a person or Vinaya acts | Stages on a wire with switches between them, dashed loop-back, one caption; across on a wide screen, down on a narrow one | `FactoryLine`, `site/factory/_components/FactoryLine.tsx` | `/factory` | live |
-| The wire, a way back and the caption of any such line | Shared line parts | `Wire`, `WireLight`, `LoopArc`, `LoopWords`, `LineWords`, `site/_components/hero-canvas/product-showcase/line-parts.tsx` | `/harness` Life cycle, `/factory` | live |
+| The wire, a way back and the caption of any such line | Shared line parts | `Wire`, `WireLight`, `LoopArc`, `LoopWords`, `LineWords`, `site/_components/hero-canvas/product-showcase/line-parts.tsx` | `/harness` stages, `/factory` | live |
 | The same process in a small window | Stations in a tile, playing by itself | `HarnessWorkflowTile`, `site/_components/hero-canvas/product-showcase/HarnessWorkflowTile.tsx` | Landing, Harness tile | live |
 | A process in a few numbered steps | Step bar over a window of stations | `HarnessSteps`, `site/vinaya-process/_components/HarnessSteps.tsx` | Landing, Vinaya Harness | live |
-| Two worlds and the hand-over between them | Pinned sideways track, the line drawn by the scroll | `TwoWorlds`, `site/vinaya-process/_components/ProcessLanding.tsx` | `/harness`, Life cycle | live |
-| The line that crosses between two panels | Loose strands that become one beam | `EnergyCrossing`, `site/vinaya-process/_components/EnergyCrossing.tsx` | `/harness`, Life cycle | live |
+| Two worlds and the hand-over between them | Pinned sideways track, the line drawn by the scroll | `TwoWorlds`, `site/vinaya-process/_components/ProcessLanding.tsx` | `/harness`, its three stages | live |
+| The line that crosses between two panels | Loose strands that become one beam | `EnergyCrossing`, `site/vinaya-process/_components/EnergyCrossing.tsx` | `/harness`, its three stages | live |
 | Several workflows feeding one place | Lanes with step icons, into the Log, into the Brain | `HowItLearns`, `site/brain/_components/HowItLearns.tsx` | `/brain`, under the hero | live |
 | Where something runs | Laptop, server rack and browser running the real board | `Laptop`, `Rack`, `Browser`, `site/brain/_components/places.tsx` | `/brain`, Local Brain and Team Brain | live |
 | One window feeding another | Short wire with sparks and a mono label | `FlowLink`, `site/_components/hero-canvas/product-showcase/FlowLink.tsx` | Landing tiles | live |

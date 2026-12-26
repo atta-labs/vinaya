@@ -13,9 +13,10 @@ import {
   TerminalCommand,
   Text
 } from '@vinaya/ui'
+import { ArrowLink } from '@/app/(site)/_components/ArrowLink'
 import { NamedIcon } from '@/app/(site)/_components/icons'
 import { INSTALL_COMMAND } from '@/app/(site)/_components/install-command'
-import { WAY_DOCS } from '@/app/(site)/_components/site-pages'
+import { BRAIN_HREF, WAY_DOCS } from '@/app/(site)/_components/site-pages'
 
 /* The Harness page's own sections after its workflow: every size of work on the same path, the gates nothing merges
    without, who does what with the decisions a person keeps, and the way in. Each is told the way every showcase page
@@ -114,10 +115,11 @@ export function Gates() {
   )
 }
 
-/** Who does what, by the stage they work in, in the order work meets them. */
+/** Who does what, by the stage they work in, in the order work meets them. No agent has Merge for its stage: a person
+ * merges, or Vinaya with the merge switch on. Retrospecting is the process's own word for closing what merged. */
 const TEAM = [
   {
-    stage: 'Think',
+    stage: 'Define',
     roles: [
       ['Architect', 'Turns a product goal into a milestone and its batches of tasks.'],
       ['Planner', 'Reads the code first, then writes each task as a GitHub issue with its brief.'],
@@ -125,7 +127,7 @@ const TEAM = [
     ]
   },
   {
-    stage: 'Build and merge',
+    stage: 'Build',
     roles: [
       ['Operator', 'The batch runs tasks end to end. The Operator answers only what no rule can decide.'],
       ['Developer', 'Builds one task in its own sandbox, with only the tools it is given.'],
@@ -134,7 +136,7 @@ const TEAM = [
     ]
   },
   {
-    stage: 'Learn',
+    stage: 'Retrospecting',
     roles: [
       ['Archivist', 'Closes each task once it merges and keeps it in the Log.'],
       ['Tranche archivist', 'Writes up a batch of tasks once its last one merges.']
@@ -160,57 +162,65 @@ export function Team() {
       title='Agents do the work. You decide'
       line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: these decisions stay with you.'
     >
-      <ShowcaseSection colors={['green', 'orange']}>
-        {/* the three stages and the decisions, each a titanium surface on one band, as far apart as its edge is thick */}
-        <Frame className='grid rounded-none lg:grid-cols-3'>
-          {TEAM.map((group) => (
-            <FrameSurface key={group.stage} className='flex flex-col gap-6 p-6 lg:p-8'>
-              <h3 className='m-0'>
+      <div className='flex flex-col gap-4'>
+        <ShowcaseSection colors={['green', 'orange']}>
+          {/* the three groups of agents and the decisions, each a titanium surface on one band, as far apart as its edge is thick */}
+          <Frame className='grid rounded-none lg:grid-cols-3'>
+            {TEAM.map((group) => (
+              <FrameSurface key={group.stage} className='flex flex-col gap-6 p-6 lg:p-8'>
+                <h3 className='m-0'>
+                  <Text as='span' size='sm' tone='muted'>
+                    {group.stage}
+                  </Text>
+                </h3>
+                <ul className='m-0 flex list-none flex-col gap-6 p-0'>
+                  {group.roles.map(([role, does]) => (
+                    <li key={role} className='grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-4'>
+                      <NamedIcon name={ICON_OF[role] ?? role} size='heading' />
+                      <span className='flex flex-col gap-1'>
+                        <Text as='span' size='md' weight='semibold' leading='tight' className='m-0'>
+                          {role}
+                        </Text>
+                        <Text as='span' size='sm' tone='muted' leading='normal' className='m-0'>
+                          {does}
+                        </Text>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </FrameSurface>
+            ))}
+            <FrameSurface className='p-6 lg:col-span-3 lg:p-8'>
+              <h3 className='m-0 mb-5'>
                 <Text as='span' size='sm' tone='muted'>
-                  {group.stage}
+                  You decide
                 </Text>
               </h3>
-              <ul className='m-0 flex list-none flex-col gap-6 p-0'>
-                {group.roles.map(([role, does]) => (
-                  <li key={role} className='grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-4'>
-                    <NamedIcon name={ICON_OF[role] ?? role} size='heading' />
+              <ul className='m-0 grid list-none gap-x-8 gap-y-5 p-0 sm:grid-cols-2 lg:grid-cols-4'>
+                {DECISIONS.map(([what, when]) => (
+                  <li key={what} className='flex gap-3'>
+                    <Check aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' strokeWidth={2} />
                     <span className='flex flex-col gap-1'>
                       <Text as='span' size='md' weight='semibold' leading='tight' className='m-0'>
-                        {role}
+                        {what}
                       </Text>
                       <Text as='span' size='sm' tone='muted' leading='normal' className='m-0'>
-                        {does}
+                        {when}
                       </Text>
                     </span>
                   </li>
                 ))}
               </ul>
             </FrameSurface>
-          ))}
-          <FrameSurface className='p-6 lg:col-span-3 lg:p-8'>
-            <h3 className='m-0 mb-5'>
-              <Text as='span' size='sm' tone='muted'>
-                You decide
-              </Text>
-            </h3>
-            <ul className='m-0 grid list-none gap-x-8 gap-y-5 p-0 sm:grid-cols-2 lg:grid-cols-4'>
-              {DECISIONS.map(([what, when]) => (
-                <li key={what} className='flex gap-3'>
-                  <Check aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' strokeWidth={2} />
-                  <span className='flex flex-col gap-1'>
-                    <Text as='span' size='md' weight='semibold' leading='tight' className='m-0'>
-                      {what}
-                    </Text>
-                    <Text as='span' size='sm' tone='muted' leading='normal' className='m-0'>
-                      {when}
-                    </Text>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </FrameSurface>
-        </Frame>
-      </ShowcaseSection>
+          </Frame>
+        </ShowcaseSection>
+        <Text size='sm' tone='muted' className='m-0 text-center'>
+          Learn and Propose belong to Vinaya Brain.{' '}
+          <ArrowLink href={BRAIN_HREF} small>
+            See the Brain
+          </ArrowLink>
+        </Text>
+      </div>
     </ShowcaseHeading>
   )
 }

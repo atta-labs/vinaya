@@ -54,7 +54,7 @@ describe('the footer', () => {
     expect(map.map(({ menu }) => menu)).toEqual(['Vinaya Harness', 'Vinaya Brain', 'Vinaya Factory', 'Docs'])
     expect(map[0]?.blocks.map(({ title, rows }) => [title, rows.map(([label]) => label)])).toEqual([
       ['Ways of work', ['Complex work', 'Medium work', 'Simple task', 'Vibe issue']],
-      ['Life cycle', ['Thinking', 'Executing', 'Retrospecting']],
+      ['Stages', ['Define', 'Build', 'Merge']],
       ['How it runs', ['Plan review loop', 'Dev review loop', 'Vinaya Engine']],
       ['Agents', ['Roles', 'Plan reviewer', 'Developer', 'Reviewers', 'Operator', 'Archivist']],
       ['Works with', ['Your tracker', 'Your forge', 'Sandboxed agents']],
@@ -67,6 +67,15 @@ describe('the footer', () => {
     ])
     expect(map[2]?.blocks.map(({ rows }) => rows.map(([label]) => label))).toEqual([
       ['The line', 'Limits', 'Switch rules', 'Built and coming']
+    ])
+  })
+
+  it('opens each stage of the Harness at the docs page of that stage', () => {
+    const stages = drawnMap()[0]?.blocks.find(({ title }) => title === 'Stages')
+    expect(stages?.rows).toEqual([
+      ['Define', '/docs/process/thinking'],
+      ['Build', '/docs/process/executing/the-loop'],
+      ['Merge', '/docs/process/executing/batches#merge']
     ])
   })
 
@@ -119,6 +128,28 @@ describe('the footer', () => {
     expect(links[4]?.[1]).toBe(DESIGN_SYSTEM_HREF)
     const rows = SITE_MENUS.flatMap((menu) => (menu.footer ?? menu.sections).flatMap((section) => section.items))
     expect(rows.map(({ href }) => href)).not.toContain(DESIGN_SYSTEM_HREF)
+  })
+})
+
+describe('the Docs menu', () => {
+  const rows = SITE_MENUS.find((menu) => menu.name === 'Docs')?.sections.flatMap((section) => section.items) ?? []
+
+  it('lists the factory after setup and before its two products', () => {
+    expect(rows.map(({ label }) => label)).toEqual([
+      'Get started',
+      'Vinaya Factory',
+      'Vinaya Harness',
+      'Vinaya Brain',
+      'Log',
+      'Configuration',
+      'Reference'
+    ])
+    expect([rows[1]?.href, rows[1]?.description]).toEqual(['/docs/start/factory', 'Document to merged code'])
+  })
+
+  it('marks one row, and no other, as the page being read on the factory’s docs page', () => {
+    const marked = rows.filter(({ pages }) => pages?.includes('/docs/start/factory'))
+    expect(marked.map(({ label }) => label)).toEqual(['Vinaya Factory'])
   })
 })
 

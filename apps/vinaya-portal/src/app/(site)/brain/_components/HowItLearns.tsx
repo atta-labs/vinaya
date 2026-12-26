@@ -33,7 +33,7 @@ import { BrainSky } from './BrainSky'
 import { Browser, Laptop, PlaceThemes, Rack } from './places'
 
 /* "How it learns", under the Brain page's hero. Its first three screens are one pinned track, built the way the
-   harness page's Life cycle is (on usePinnedFrames): Any workflow (the Vinaya loop, Superpowers, or a loop of your own
+   harness page's stages are (on usePinnedFrames): Any workflow (the Vinaya loop, Superpowers, or a loop of your own
    tools), the Log it writes, and the Brain that reads it. One line runs through the three, and the scroll draws it:
    each wire has its own stretch of the scroll, over which its light fills it and one packet runs its length, so
    scrolling back runs it back; the camera slides across with the line's tip. Across a wide screen each screen is a

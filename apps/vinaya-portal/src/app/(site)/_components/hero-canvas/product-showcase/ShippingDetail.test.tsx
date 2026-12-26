@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AGENTS, ShippingDetail } from './ShippingDetail'
 
-describe('the Life cycle', () => {
+describe('the Harness stages diagram', () => {
   const at = (progress: number) =>
     new JSDOM(renderToStaticMarkup(<ShippingDetail progress={progress} />)).window.document
 

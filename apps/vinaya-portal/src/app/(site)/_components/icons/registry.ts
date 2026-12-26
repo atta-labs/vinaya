@@ -121,6 +121,7 @@ export type Element = keyof typeof ELEMENT_ICONS
 const DOCS_PAGE: Record<string, Element> = {
   '/docs/start': 'vinaya-harness',
   '/docs/start/get-started': 'get-started',
+  '/docs/start/factory': 'factory-mode',
   '/docs/start/cli': 'cli',
   '/docs/features': 'features',
   '/docs/features/log': 'log',
@@ -150,6 +151,13 @@ const NAME_ALIASES: Record<string, Element> = {
   'vibe-issue': 'hot-issue',
   'what-you-get': 'gates',
   'three-stages': 'life-cycle',
+  stages: 'life-cycle',
+  // the Harness's stages: Define is the process's Thinking, Build its Executing, Merge lands what was reviewed
+  define: 'thinking',
+  build: 'executing',
+  merge: 'reviewed',
+  'vinaya-factory': 'factory-mode',
+  'software-factory': 'factory-mode',
   capabilities: 'gates',
   'under-the-hood': 'dev-process',
   start: 'get-started',

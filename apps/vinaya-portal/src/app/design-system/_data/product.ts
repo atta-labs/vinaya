@@ -95,7 +95,7 @@ export const PRODUCT_GROUPS = [
       {
         id: 'station-tile',
         name: 'Station tile',
-        line: 'One step of the life cycle, on the landing and the factory page'
+        line: 'One station on a line of stages, on the landing and the factory page'
       },
       { id: 'station-line', name: 'Station line', line: 'A round of review, with its one way back', wide: true },
       { id: 'flow-link', name: 'Flow link', line: 'Joins two windows in the pictures of the landing and the Brain' },

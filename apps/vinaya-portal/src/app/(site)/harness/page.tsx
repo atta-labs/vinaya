@@ -10,7 +10,7 @@ export const metadata = {
     'A workflow of coding agents that takes a product need to a merged pull request: planned, reviewed, built, checked and archived.'
 }
 
-/* The Harness page: the hero, the life cycle (product hands work to Vinaya's three stages, TwoWorlds), every size of
+/* The Harness page: the hero, the stages (product hands work over, and Vinaya defines, builds and merges it, TwoWorlds), every size of
    work on the same path, the planning and the build and review loop on real screens (VinayaSections), the gates
    nothing merges without, who does what with the decisions a person keeps, and the install. The anchors the site's
    menu opens (three-stages, ways-of-work, agents, what-you-get) stay on the sections that tell them. */
