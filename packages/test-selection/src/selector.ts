@@ -2611,6 +2611,9 @@ function selectChange(input: SelectTestsInput): ChangePlan {
   // ── Recorded reads: for a test with a valid record, the record decides.
   const allTests = headView.tests.map((t) => t.id).sort()
   const decided = new Map<string, RecordIndex>()
+  // The tests left to static selection whose entry (outdated, incomplete or from an earlier commit) can still say what
+  // they read: what it says only ever adds them to the selection.
+  const additive = new Map<string, RecordIndex>()
   const recordFallbacks = new Map<string, RecordFallbackScope>()
   const leaveToStatic = (test: string, id: string, reason: string) => {
     const scope = recordFallbacks.get(id) ?? { id, reason, tests: [] }
@@ -2747,8 +2750,11 @@ function selectChange(input: SelectTestsInput): ChangePlan {
           `record-${entry.fallback}`,
           entry.fallback === 'git-read'
             ? 'the test read under .git/, which a record cannot say what changes'
-            : 'the tracer cut a path short, so a read of the test went unrecorded'
+            : entry.fallback === 'earlier'
+              ? 'the test could not be recorded at the record’s commit, so its entry is from an earlier one'
+              : 'the tracer cut a path short, so a read of the test went unrecorded'
         )
+        additive.set(test, indexRecordedTest(entry))
       } else {
         // A push from another platform uses the same Linux record CI uses: tests are platform-independent except the
         // real-sandbox ones, so the push and CI select the same tests.
@@ -2757,13 +2763,14 @@ function selectChange(input: SelectTestsInput): ChangePlan {
           drift.some(
             (change) => recordReach(index, change) !== null && !manifestRule(test, index, change, driftManifests)
           )
-        )
+        ) {
           leaveToStatic(
             test,
             'record-input-changed',
             'a path in the test record changed between the record commit and the base'
           )
-        else decided.set(test, index)
+          additive.set(test, index)
+        } else decided.set(test, index)
       }
     }
   }
@@ -2877,6 +2884,25 @@ function selectChange(input: SelectTestsInput): ChangePlan {
     [headInputs, baseInputs].some((view) =>
       view?.edges.some((edge) => edgeCovers(edge, path) && edge.readers.includes(test))
     )
+  /**
+   * The rule by which an exact read of a modified file does not select the test, from the change and the test's imports
+   * alone: a declared settled change, or changed names its imports never reach.
+   */
+  const sourceRule = (
+    test: string,
+    index: RecordIndex,
+    path: string
+  ): { rule: RecordLeftOutRule; detail: string } | null => {
+    const settled = settledOf(path)
+    if (settled && !settled.readers.has(test) && !readsBytes(test, path) && !keptAtFileLevel(test, index))
+      return { rule: settled.rule, detail: settled.detail }
+    if (narrowable(test, path))
+      return {
+        rule: 'unreached-names',
+        detail: `only exported names the test's imports never reach changed in ${path}`
+      }
+    return null
+  }
   const recordRead = new Set<string>()
   if (decided.size > 0) {
     const independentReasons = new Map<string, PlanReason[]>()
@@ -2903,23 +2929,9 @@ function selectChange(input: SelectTestsInput): ChangePlan {
             )
             continue
           }
-          const settled = settledOf(change.path)
-          if (
-            settled &&
-            !settled.readers.has(test) &&
-            !readsBytes(test, change.path) &&
-            !keptAtFileLevel(test, index)
-          ) {
-            leaveOut(test, change.path, settled.rule, settled.detail)
-            continue
-          }
-          if (narrowable(test, change.path)) {
-            leaveOut(
-              test,
-              change.path,
-              'unreached-names',
-              `only exported names the test's imports never reach changed in ${change.path}`
-            )
+          const source = sourceRule(test, index, change.path)
+          if (source) {
+            leaveOut(test, change.path, source.rule, source.detail)
             continue
           }
           const safe = safeRule(test, index, change.path)
@@ -2953,6 +2965,19 @@ function selectChange(input: SelectTestsInput): ChangePlan {
         )
           addReason(test, reason)
       }
+    }
+  }
+  // An entry that cannot decide its test still adds it, on top of its static reasons and never instead of them. Only
+  // the exceptions that rest on the changed file and the test's imports apply: those that rest on what happened during
+  // the recorded run do not, since that run's inputs are not the base's.
+  for (const change of pathChanges) {
+    for (const [test, index] of additive) {
+      const reach = recordReach(index, change)
+      if (!reach) continue
+      recordRead.add(change.path.split(DEPENDENCY_PACKAGE_SEPARATOR)[0] as string)
+      if (test !== change.path && reach.exact && change.status === 'modified' && sourceRule(test, index, change.path))
+        continue
+      addReason(test, { kind: 'recorded-read', detail: reach.detail, via: reach.via, revision: 'head' })
     }
   }
   const undecided = allTests.filter((test) => !decided.has(test))

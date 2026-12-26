@@ -479,6 +479,38 @@ describe('the workflow the plan drives', () => {
     expect(workflow.jobs.aggregate?.name).toBe('Vinaya CI')
   })
 
+  it('the merge job restores the last record by its prefix, hands it to the merge and saves the new one under its commit', () => {
+    type Step = { uses?: string; run?: string; with?: Record<string, string> }
+    const merge = workflow.jobs['record-reads-merge'] as unknown as {
+      permissions: Record<string, string>
+      steps: Step[]
+    }
+    const at = (match: (step: Step) => boolean) => {
+      const index = merge.steps.findIndex(match)
+      expect(index).toBeGreaterThanOrEqual(0)
+      return index
+    }
+    const restore = at((s) => s.uses === 'actions/cache/restore@v4')
+    const merged = at((s) => s.run?.includes('record-reads.ts --merge') === true)
+    const save = at((s) => s.uses === 'actions/cache/save@v4')
+    expect([restore, merged, save]).toEqual([restore, merged, save].sort((a, b) => a - b))
+    const restored = merge.steps[restore]?.with as Record<string, string>
+    const saved = merge.steps[save]?.with as Record<string, string>
+    expect(restored.key).toBe('read-record-${{ github.sha }}')
+    expect(restored['restore-keys']?.trim()).toBe('read-record-')
+    expect(saved.key).toBe(restored.key as string)
+    // A cache entry is found again only under the same path: the new record is copied there before it is saved.
+    expect(saved.path).toBe(restored.path as string)
+    const onRunner = restored.path?.replace('${{ runner.temp }}', '$RUNNER_TEMP') as string
+    expect(merge.steps[merged]?.run).toContain(`--earlier "${onRunner}"`)
+    expect(merge.steps[merged]?.run).toContain(`cp "$RUNNER_TEMP/read-record/read-record.json" "${onRunner}"`)
+  })
+
+  it('the merge job’s permissions are only contents: read', () => {
+    const merge = workflow.jobs['record-reads-merge'] as unknown as { permissions: Record<string, string> }
+    expect(merge.permissions).toEqual({ contents: 'read' })
+  })
+
   it('the moved steps run beside the shards, and the first job keeps only what the others wait for', () => {
     const names = (job: string) => (workflow.jobs[job]?.steps ?? []).map((s) => s.name)
     const moved = {
