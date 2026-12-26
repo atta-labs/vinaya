@@ -1207,7 +1207,13 @@ function removeStaleConfigLock(env: ConfigLockEnv): boolean {
 export function createTaskWorktreeFromRemote(branch: string): void {
   const worktreeDir = join('.worktrees', branch)
   if (existsSync(worktreeDir)) return
-  sh('git', ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
+  sh('git', [
+    'fetch',
+    '--quiet',
+    '--no-recurse-submodules',
+    'origin',
+    `+refs/heads/${branch}:refs/remotes/origin/${branch}`
+  ])
   const remoteHead = sh('git', ['rev-parse', `refs/remotes/origin/${branch}`]).trim()
   let localHead: string | null = null
   try {
@@ -1253,7 +1259,7 @@ export class TaskWorktreeDivergedError extends Error {
  * the caller then reconciles the worktree as it is.
  */
 function resetEmptyTaskWorktree(branch: string, worktreeDir: string): boolean {
-  sh('git', ['-C', worktreeDir, 'fetch', '--quiet', 'origin', 'main'])
+  sh('git', ['-C', worktreeDir, 'fetch', '--quiet', '--no-recurse-submodules', 'origin', 'main'])
   const tip = sh('git', ['-C', worktreeDir, 'rev-parse', 'origin/main']).trim()
   const head = sh('git', ['-C', worktreeDir, 'rev-parse', 'HEAD']).trim()
   if (head !== tip) {
@@ -1281,7 +1287,7 @@ function reconcileExistingTaskWorktree(branch: string, worktreeDir: string): voi
     sh('git', ['-C', worktreeDir, 'push', '--no-verify', 'origin', `HEAD:refs/heads/${branch}`])
     return
   }
-  sh('git', ['-C', worktreeDir, 'fetch', '--quiet', 'origin', branch])
+  sh('git', ['-C', worktreeDir, 'fetch', '--quiet', '--no-recurse-submodules', 'origin', branch])
   const worktreeHead = sh('git', ['-C', worktreeDir, 'rev-parse', 'HEAD']).trim()
   const remoteHead = sh('git', ['-C', worktreeDir, 'rev-parse', `origin/${branch}`]).trim()
   try {

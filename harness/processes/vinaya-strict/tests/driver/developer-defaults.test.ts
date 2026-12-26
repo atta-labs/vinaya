@@ -17,6 +17,7 @@ import {
 import {
   defaultGitWorktreeChangedPaths,
   defaultGitWorktreeDiffText,
+  ensureDefaultTipObject,
   defaultMergeDefaultTip,
   defaultRebaseOntoDefaultTip,
   uncommittedPaths
@@ -242,6 +243,42 @@ describe.each(INNER_FORMS)('a read of a hostile worktree (inner .git %s)', (form
     fixtureGit(root, 'commit', '-q', '-m', 'conflicting')
     inner.forget()
     expect(defaultMergeDefaultTip(root, tip, null)).toMatchObject({ ok: false, conflictFiles: ['main.txt'] })
+    expect(defaultRebaseOntoDefaultTip(root, tip, null)).toMatchObject({ ok: false, conflictFiles: ['main.txt'] })
+  })
+
+  quiet('the fetch of a default branch tip that is not there yet', ({ root, inner }) => {
+    const remote = join(root, '..', 'remote')
+    fixtureGit(root, 'clone', '-q', '--branch', 'main', root, remote)
+    writeFileSync(join(remote, 'later.txt'), 'later\n')
+    fixtureGit(remote, 'add', 'later.txt')
+    fixtureGit(remote, 'commit', '-q', '-m', 'later')
+    const later = fixtureGit(remote, 'rev-parse', 'HEAD')
+    writeFileSync(
+      join(root, '.gitmodules'),
+      '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tfetchRecurseSubmodules = true\n'
+    )
+    inner.armFetch()
+    inner.forget()
+    expect(ensureDefaultTipObject(root, later, remote)).toBe(true)
+    expect(inner.starts()).toEqual([])
+    // A plain fetch in the same worktree does go inside and start it.
+    try {
+      fixtureGit(root, 'fetch', '-q', remote, 'refs/heads/main')
+    } catch {}
+    expect(inner.starts().length).toBeGreaterThan(0)
+    inner.forget()
+  })
+
+  quiet('a rebase that stops at a commit naming the repository otherwise, undone', ({ root, inner, tip }) => {
+    const usual = readFileSync(join(root, '.gitmodules'), 'utf8')
+    writeFileSync(join(root, '.gitmodules'), usual.replace('[submodule "sub"]', '[submodule "other"]'))
+    writeFileSync(join(root, 'main.txt'), 'other\n')
+    fixtureGit(root, 'add', '.gitmodules', 'main.txt')
+    fixtureGit(root, 'commit', '-q', '-m', 'renamed')
+    writeFileSync(join(root, '.gitmodules'), usual)
+    fixtureGit(root, 'add', '.gitmodules')
+    fixtureGit(root, 'commit', '-q', '-m', 'named back')
+    inner.forget()
     expect(defaultRebaseOntoDefaultTip(root, tip, null)).toMatchObject({ ok: false, conflictFiles: ['main.txt'] })
   })
 

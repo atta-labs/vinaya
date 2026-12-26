@@ -374,7 +374,8 @@ export function defaultReadDefaultBranchTip(remoteUrl: string | null): string | 
 export function ensureDefaultTipObject(worktreePath: string, tip: string, remoteUrl: string | null): boolean {
   if (gitOk(worktreePath, ['cat-file', '-e', `${tip}^{commit}`]) !== null) return true
   if (!remoteUrl) return false
-  gitOk(worktreePath, ['fetch', '-q', remoteUrl, 'refs/heads/main'])
+  // `--no-recurse-submodules`: a `.gitmodules` of the worktree can otherwise send this fetch into a repository inside it.
+  gitOk(worktreePath, ['fetch', '-q', '--no-recurse-submodules', remoteUrl, 'refs/heads/main'])
   return gitOk(worktreePath, ['cat-file', '-e', `${tip}^{commit}`]) !== null
 }
 
@@ -694,7 +695,8 @@ function openMergeResult(
  * The environment of a merge or a rebase that keeps git out of every repository inside the worktree. Both take a
  * `git stash create` on the way, which looks into one a `.gitmodules` asks it to, and no flag reaches that. A setting
  * that names the submodule outranks the file, so each name git can read there (the worktree's file, the index's, the
- * head's, the incoming commit's) is told `dirty`; `diff.ignoreSubmodules` covers a repository no file names.
+ * head's, the incoming commit's, and that of each commit a rebase replays) is told `dirty`; `diff.ignoreSubmodules`
+ * covers a repository no file names.
  */
 function innerRepositoriesShutEnv(worktreePath: string, incoming: string): NodeJS.ProcessEnv {
   const names = new Set<string>()
@@ -704,6 +706,16 @@ function innerRepositoriesShutEnv(worktreePath: string, incoming: string): NodeJ
     ['--blob', 'HEAD:.gitmodules'],
     ['--blob', `${incoming}:.gitmodules`]
   ]
+  // A rebase that stops leaves the file as a commit of the branch wrote it, under a name no other source may hold.
+  const replayed = gitOk(worktreePath, [
+    'log',
+    '--full-history',
+    '--format=%H',
+    `${incoming}..HEAD`,
+    '--',
+    '.gitmodules'
+  ])
+  for (const commit of (replayed ?? '').split('\n').filter(Boolean)) sources.push(['--blob', `${commit}:.gitmodules`])
   for (const source of sources) {
     const listed = spawnSync('git', ['-C', worktreePath, 'config', ...source, '--name-only', '-z', '--list'], {
       encoding: 'utf8',

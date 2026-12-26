@@ -2879,7 +2879,7 @@ export function readFetchedMainTip(worktreePath: string, remoteUrl: string | nul
   const present = () =>
     spawnSync('git', ['cat-file', '-e', `${tip}^{commit}`], { cwd: worktreePath, stdio: 'ignore' }).status === 0
   if (present()) return tip
-  spawnSync('git', ['fetch', '-q', remoteUrl, 'refs/heads/main'], {
+  spawnSync('git', ['fetch', '-q', '--no-recurse-submodules', remoteUrl, 'refs/heads/main'], {
     cwd: worktreePath,
     stdio: 'ignore',
     timeout: 120_000

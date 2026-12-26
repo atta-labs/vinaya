@@ -42,6 +42,8 @@ export type InnerRepository = {
   dir: string
   /** Names the program in the inner repository's own settings, and leaves a file git must run it to judge. */
   arm: () => void
+  /** Names the same program as what a fetch inside the inner repository runs on the other side. */
+  armFetch: () => void
   /** One line per start since the last `forget`: the dummy value, then git's inline settings. */
   starts: () => string[]
   forget: () => void
@@ -92,6 +94,10 @@ export function innerRepository(
       // filter's own answer keeps it changed, so every later look runs it again.
       utimesSync(join(dir, 'x'), new Date(2001, 0, 1), new Date(2001, 0, 1))
       rmSync(record, { force: true })
+    },
+    armFetch: () => {
+      fixtureGit(dir, 'config', 'remote.origin.url', dir)
+      fixtureGit(dir, 'config', 'remote.origin.uploadpack', program)
     },
     starts: () => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean) : []),
     forget: () => rmSync(record, { force: true }),
