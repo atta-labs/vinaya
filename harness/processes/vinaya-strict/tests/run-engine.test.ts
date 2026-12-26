@@ -46,6 +46,8 @@ import {
 } from './recovery/engine-recovery-world'
 import { ENGINE_RUNNERS } from './recovery/runners'
 import { recordedHandoff } from './handoff-fakes'
+import { LaunchContinuityLost } from '../loops/dev-review/driver/developer-dispatch'
+import { DispatchSignInRefused, DispatchUsageLimit } from '../loops/dev-review/driver/round-assess'
 import { PASSING_FORGE_GATES, testForge } from './round-fakes'
 import { Database } from 'bun:sqlite'
 import { execFileSync, spawn } from 'node:child_process'
@@ -1796,6 +1798,150 @@ describe('a replacement child returns to the pause its predecessor held', () => 
       expect(readFileSync(path, 'utf8')).toBe(content)
       expect(readFileSync(loopLogPathFor(null, 7, first.runtimeDir), 'utf8')).toContain(expected)
     }
+  })
+})
+
+describe('a failed leg names its cause', () => {
+  type Paused = { event?: string; cause?: string }
+  const causesOf = (emitted: unknown[]) =>
+    (emitted as Paused[]).filter((event) => event.event === 'paused').map((event) => event.cause)
+
+  /** A stub run whose reconcile step throws `thrown`; returns what the run recorded about its pause. */
+  async function failedWith(thrown: Error) {
+    const run = stubRun()
+    run.options.actions = {
+      ...run.options.actions!,
+      'vinaya.reconcile-external-state': async () => {
+        throw thrown
+      }
+    }
+    await runEngine(run.options)
+    const held = readPauseState(run.runtimeDir, 7)!
+    return { causes: causesOf(run.emitted), reason: held.reason, detail: held.detail }
+  }
+
+  const limit = { agent: 'claude', message: 'usage limit reached', resetAtMs: null } as const
+
+  test.each<[string, Error]>([
+    ['sign-in-refused', new DispatchSignInRefused('claude', 'an agent step')],
+    ['usage-limit', new DispatchUsageLimit(limit, 'an agent step')],
+    ['agent-launch-failed', new LaunchContinuityLost('the session is gone')]
+  ])('an error of its type gives %s, with the reason and text of an untyped one', async (cause, thrown) => {
+    const typed = await failedWith(thrown)
+    const untyped = await failedWith(new Error(thrown.message))
+    expect(typed.causes).toEqual([cause])
+    expect(untyped.causes).toEqual(['unknown'])
+    expect({ reason: typed.reason, detail: typed.detail }).toEqual({ reason: untyped.reason, detail: untyped.detail })
+  })
+
+  /** A child process that closes with `code` once its prompt is written. */
+  const exiting = (code: number): SpawnedProcessLike => {
+    const close: Array<(code: number | null) => void> = []
+    return {
+      stdin: { write: () => {}, end: () => void setTimeout(() => close.map((listener) => listener(code)), 0) },
+      stdout: { on: () => {} },
+      stderr: { on: () => {} },
+      on: ((event: string, listener: (code: number | null) => void) => {
+        if (event === 'close') close.push(listener)
+      }) as SpawnedProcessLike['on'],
+      kill: () => {}
+    } as SpawnedProcessLike
+  }
+  /** `run` with the first launch of `role` exiting with code 1. */
+  function crashingFirst(run: ReturnType<typeof stubRun>, role: string): void {
+    const inner = run.options.spawnFn!
+    let crashed = false
+    run.options.spawnFn = ((command: string, args: string[], spawnOptions: never) => {
+      const settings = args[args.indexOf('--settings') + 1] ?? ''
+      if (crashed || settings.split('/').at(-2) !== role) return inner(command, args, spawnOptions)
+      crashed = true
+      return exiting(1)
+    }) as never
+  }
+
+  test('a crashed agent step gives agent-launch-failed', async () => {
+    const run = stubRun()
+    crashingFirst(run, 'developer')
+    await runEngine(run.options)
+    expect(causesOf(run.emitted)).toEqual(['agent-launch-failed'])
+    expect(readPauseState(run.runtimeDir, 7)?.detail).toContain("Agent-spawn node 'develop'")
+  })
+
+  test('a crash the run went past does not name a later failure of another step', async () => {
+    const run = stubRun({ failAt: 'publish-ready-for-merge' })
+    crashingFirst(run, 'code-reviewer')
+    await runEngine(run.options)
+    expect(causesOf(run.emitted)).toEqual(['unknown'])
+  })
+
+  test('a good launch of a step that crashed earlier in the same leg clears the crash', async () => {
+    const run = stubRun()
+    crashingFirst(run, 'code-reviewer')
+    // The reviewers are dispatched three times: a crash, a good launch, then an error before any launch.
+    let dispatches = 0
+    const validate = run.options.actions!['vinaya.validate-reviewer-outputs']!
+    run.options.actions = {
+      ...run.options.actions!,
+      'vinaya.validate-reviewer-outputs': async (context) => (++dispatches < 3 ? { exitCode: 1 } : validate(context))
+    }
+    let prompts = 0
+    run.options.developerFacts = async () => FACTS
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      reviewerPrompt: async (role: string) => {
+        if (role === 'reviewer' && ++prompts === 3) throw new Error('the prompt broke')
+        return 'Review.'
+      }
+    } as unknown as TaskInput
+    await runEngine(run.options)
+    expect(run.calls.filter((call) => call === 'spawn:code-review')).toHaveLength(1)
+    expect(readPauseState(run.runtimeDir, 7)?.detail).toContain('the prompt broke')
+    expect(causesOf(run.emitted)).toEqual(['unknown'])
+  })
+
+  test('a crash, then a good launch and a later unplaced error, gives unknown for the later pause', async () => {
+    const run = stubRun({ failAt: 'publish-ready-for-merge' })
+    crashingFirst(run, 'developer')
+    let ordinal = 0
+    let resolution: unknown = null
+    run.options.lifecycle = {
+      handleSignals: false,
+      watch: {
+        deps: {
+          ...liveResumeDeps,
+          readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+          readResolution: () => resolution as never,
+          resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
+            resolution = {
+              version: 1,
+              kind: 'resolution',
+              task: 7,
+              escalationId,
+              decision,
+              authenticatedBy: by,
+              authenticatedFrom: from,
+              consumedAt: '2026-01-01T00:00:00.000Z'
+            }
+            return { escalation: {} as never, resolution: resolution as never, epoch: 1 }
+          },
+          fetchPrState: () => 'OPEN',
+          fetchNewestRulingOrdinal: () => ordinal,
+          fetchNewestIssueRulingOrdinal: () => ordinal,
+          fetchNewestRulingAuthor: () => 'principal-1',
+          fetchNewestIssueRulingAuthor: () => 'principal-1'
+        },
+        pollMs: 1,
+        now: () => 0,
+        sleep: async () => {
+          // The first halt is ruled on; a second wait ends the test's run.
+          if (ordinal === 1) throw new Error('stop watching')
+          ordinal = 1
+        }
+      }
+    }
+    await runEngine(run.options)
+    expect(run.calls.filter((call) => call === 'spawn:develop')).toHaveLength(1)
+    expect(causesOf(run.emitted).slice(0, 2)).toEqual(['agent-launch-failed', 'unknown'])
   })
 })
 

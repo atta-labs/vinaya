@@ -2655,8 +2655,9 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
         { type: 'dispatch_developer' },
         { counters: { ...counters, gateStalledStreak: streak, stallCheck: null }, sendBack }
       )
-    events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure', pauseCauseOf({})))
-    return paused({ reason: 'infrastructure', detail }, sendBack, new Error(detail))
+    const cause = pauseCauseOf({ siteCause: 'developer-stalled' })
+    events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure', cause))
+    return paused({ reason: 'infrastructure', detail }, sendBack, new Error(detail), cause)
   }
 
   // A head the remote does not hold has no CI to judge: the Developer publishes it, and no gate is observed.
@@ -3131,10 +3132,11 @@ async function checkMergeability(
   const assessed = assessRound(state, { kind: 'mechanical_failure', round, failure: detail, stats }, task.clock)
   state = assessed.state
   events.push(...assessed.events)
-  const paused = (decision: { reason: PauseReason; detail?: string }, error?: unknown) => {
+  const paused = (decision: { reason: PauseReason; detail?: string }, error?: unknown, cause?: PauseCause) => {
     pauseThrough(task, 'check-mergeability', {
       reason: decision.reason,
       detail: decision.detail ?? decision.reason,
+      ...(cause === undefined ? {} : { cause }),
       ...(error === undefined ? {} : { error })
     })
     return out(BACK, { type: 'pause', ...decision }, { counters: NO_COUNTERS, sendBack, mergeable, files })
@@ -3146,8 +3148,9 @@ async function checkMergeability(
       { type: 'dispatch_developer' },
       { counters: { ...counters, gateStalledStreak: streak, stallCheck: null }, sendBack, mergeable, files }
     )
-  events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure', pauseCauseOf({})))
-  return paused({ reason: 'infrastructure', detail }, new Error(detail))
+  const cause = pauseCauseOf({ siteCause: 'conflict-unresolved' })
+  events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure', cause))
+  return paused({ reason: 'infrastructure', detail }, new Error(detail), cause)
 }
 
 /**
