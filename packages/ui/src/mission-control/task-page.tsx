@@ -46,13 +46,14 @@ import {
   updateTimeText
 } from '../lib/format'
 import { NextLink } from '../lib/next-link'
+import { KeepPlace } from '../lib/keep-place'
 import { cn } from '../lib/utils'
 import { type BoardStatus, ConnectionNotice, seatMark } from './live-list'
 import { useMotion } from './motion'
 import { PERSON_NEEDED_STATES } from './task-drawer'
 import { roundTokens, runningMs, taskTokens, type TokenCount, trackerHref, waitedMs } from './task-facts'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
-import { useReconnect } from './use-reconnect'
+import { type Reconnect, useReconnect } from './use-reconnect'
 
 export type TaskPageViewProps = {
   repository: string
@@ -149,7 +150,7 @@ function WaitingNotice({ repository, task, now }: { repository: string; task: Ta
     <Alert
       role='region'
       aria-label='What to do'
-      variant={task.state === 'needs_you' ? 'warning' : 'failed'}
+      variant={task.state === 'needs_you' ? 'warning' : 'destructive'}
       emphasis='strong'
       className='mx-4 mt-5 sm:mx-7'
     >
@@ -439,8 +440,7 @@ export function TaskPageView(props: TaskPageViewProps) {
 }
 
 /** Why the page has no task to show: still being read, the connection down, or no such task on the board. */
-function MissingTask({ status, onRetry }: { status: BoardStatus; onRetry?: () => void }) {
-  const reconnect = useReconnect(status, onRetry)
+function MissingTask({ status, reconnect }: { status: BoardStatus; reconnect: Reconnect }) {
   const level = useContext(PictureContext) ? undefined : 2
   switch (status.kind) {
     case 'connecting':
@@ -498,8 +498,9 @@ function TaskPageBody({
 }: TaskPageViewProps) {
   const [scrollToTurn, setScrollToTurn] = useState<TerminalTurn>()
   const { paused } = useMotion()
+  const reconnect = useReconnect(status, onRetry)
   return (
-    <div className='flex flex-col'>
+    <KeepPlace pending={reconnect.retrying} role='group' aria-label={`Task ${taskNumber}`} className='flex-initial'>
       <div className='flex flex-col gap-2.5 border-b border-border px-4 pt-5.5 pb-5 sm:px-7'>
         <Text as='div' size='sm' family='mono'>
           <Breadcrumb>
@@ -531,9 +532,13 @@ function TaskPageBody({
       </div>
       {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
       {status && task ? (
-        <ConnectionNotice status={status} onRetry={onRetry} className='border-b border-border px-4 py-3.5 sm:px-7' />
+        <ConnectionNotice
+          status={status}
+          reconnect={reconnect}
+          className='border-b border-border px-4 py-3.5 sm:px-7'
+        />
       ) : null}
-      {status && !task ? <MissingTask status={status} onRetry={onRetry} /> : null}
+      {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
       {task && PERSON_NEEDED_STATES.includes(task.state) && (
         <WaitingNotice repository={repository} task={task} now={now} />
       )}
@@ -557,6 +562,6 @@ function TaskPageBody({
         </div>
         {task && <SidePanels repository={repository} task={task} now={now} />}
       </div>
-    </div>
+    </KeepPlace>
   )
 }

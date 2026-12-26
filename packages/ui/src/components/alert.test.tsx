@@ -12,13 +12,13 @@ const draw = (variant: AlertVariant) =>
 
 describe('Alert', () => {
   test('a failure is spoken at once, the rest when the reader is free', () => {
-    expect(draw('failed')).toContain('role="alert"')
+    expect(draw('destructive')).toContain('role="alert"')
     expect(draw('warning')).toContain('role="status"')
     expect(draw('info')).toContain('role="status"')
   })
 
   test('is loud only where it is asked to call a person: a tinted box, its title in the same colour', () => {
-    const strong = (variant: 'warning' | 'failed') =>
+    const strong = (variant: 'warning' | 'destructive') =>
       renderToStaticMarkup(
         <Alert variant={variant} emphasis='strong'>
           <AlertTitle>Waiting on you</AlertTitle>
@@ -26,7 +26,7 @@ describe('Alert', () => {
       )
     for (const [variant, box, ink] of [
       ['warning', 'border-warning/40 bg-warning/10', 'alert-title]]:text-warning-ink'],
-      ['failed', 'border-destructive/40 bg-destructive/8', 'alert-title]]:text-destructive']
+      ['destructive', 'border-destructive/40 bg-destructive/8', 'alert-title]]:text-destructive']
     ] as const) {
       expect(strong(variant)).toContain('data-emphasis="strong"')
       expect(strong(variant)).toContain(box)
@@ -36,11 +36,11 @@ describe('Alert', () => {
   })
 
   test('is quiet unless told otherwise: no box, no bold word, a colour only on the sign of a warning or a failure', () => {
-    for (const variant of ['info', 'warning', 'failed'] as const) {
+    for (const variant of ['info', 'warning', 'destructive'] as const) {
       const markup = draw(variant)
       expect(markup).not.toMatch(/\b(border|bg-|shadow|font-(medium|semibold|bold))/)
       expect(markup.match(/<svg[^>]*>/)?.[0]).toContain(
-        { info: 'text-muted-foreground', warning: 'text-warning-ink', failed: 'text-destructive' }[variant]
+        { info: 'text-muted-foreground', warning: 'text-warning-ink', destructive: 'text-destructive' }[variant]
       )
       expect(markup.replace(/<svg.*?<\/svg>/, '')).not.toMatch(/text-(warning|destructive)/)
     }

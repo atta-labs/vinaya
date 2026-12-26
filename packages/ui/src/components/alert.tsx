@@ -6,19 +6,19 @@ import { STATUS_INK, type StatusRole } from './status-table'
 import { Heading } from './typography/heading'
 import { Text } from './typography/text'
 
-export type AlertVariant = 'info' | 'warning' | 'failed'
+export type AlertVariant = 'info' | 'warning' | 'destructive'
 
 const VARIANTS: Record<AlertVariant, { icon: LucideIcon; tone: StatusRole; role: 'status' | 'alert' }> = {
   info: { icon: Info, tone: 'muted-foreground', role: 'status' },
   warning: { icon: TriangleAlert, tone: 'warning', role: 'status' },
-  failed: { icon: CircleAlert, tone: 'destructive', role: 'alert' }
+  destructive: { icon: CircleAlert, tone: 'destructive', role: 'alert' }
 }
 
 /** The box of a strong notice: a soft fill and edge in its colour, its title in that colour too, the rest in plain ink. */
 const STRONG: Record<Exclude<AlertVariant, 'info'>, string> = {
   warning: 'border-warning/40 bg-warning/10 [&_[data-slot=alert-title]]:text-warning-ink',
   // a step paler than the warning's, so the title still reads on it in the dark scheme
-  failed: 'border-destructive/40 bg-destructive/8 [&_[data-slot=alert-title]]:text-destructive'
+  destructive: 'border-destructive/40 bg-destructive/8 [&_[data-slot=alert-title]]:text-destructive'
 }
 
 export type AlertProps = React.HTMLAttributes<HTMLDivElement> &

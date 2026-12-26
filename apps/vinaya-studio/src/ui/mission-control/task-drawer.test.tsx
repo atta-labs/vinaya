@@ -345,3 +345,16 @@ test('shows story lengths, per-seat review results and known or partial usage', 
   const usage = await chooseTab('Usage')
   expect(figuresOf(usage)).toEqual(['Running for', '10m 00s', 'Waited on you', '5m 00s', 'Tokens', '1,600+'])
 })
+
+test('keeps its header in place while all under it scrolls', async () => {
+  const dialog = await show({ state: 'needs_you', attentionSince: NOW - MIN })
+  const header = dialog.querySelector('[data-slot="sheet-header"]')
+  const body = dialog.querySelector('[data-slot="dialog-body"]')
+  expect(dialog.className).not.toContain('overflow-y-auto')
+  expect(header?.className).toContain('shrink-0')
+  expect(header?.parentElement === dialog).toBe(true)
+  expect(body?.className).toContain('overflow-y-auto')
+  expect(body?.contains(header)).toBe(false)
+  expect(body?.querySelector('[aria-label="Needs you"]')).not.toBeNull()
+  expect(body?.querySelector('[role="tablist"]')).not.toBeNull()
+})
