@@ -219,6 +219,37 @@ describe('the base guard', () => {
   })
 })
 
+describe('small review rounds', () => {
+  const CONFIG = 'vinaya.config.json'
+  /** The base commit as it is, so every planner import resolves, with its configuration replaced. */
+  const baseWith = (config: string) => {
+    const read = at(BASE)
+    return (path: string) => (path === CONFIG ? config : read(path))
+  }
+  const committed = () => JSON.parse(at(BASE)(CONFIG) as string) as { prePush?: Record<string, unknown> }
+  const withRoundTests = () => {
+    const config = committed()
+    return JSON.stringify({ ...config, prePush: { ...config.prePush, roundTests: 'change' } })
+  }
+
+  it('runs every test while the base has the setting, and the reason names it', () => {
+    const verdict = guardVerdict(['README.md'], baseWith(withRoundTests()))
+    expect(verdict).toMatchObject({ verdict: 'full', guarded: [] })
+    expect(verdict.reason).toContain('prePush.roundTests')
+  })
+
+  it('plans the same change when the base does not have the setting', () => {
+    expect(guardedClosure(at(BASE)).unresolved).toEqual([])
+    expect(guardVerdict(['README.md'], baseWith(JSON.stringify(committed()))).verdict).toBe('plan')
+  })
+
+  it('runs everything when the base holds a configuration that does not parse', () => {
+    const verdict = guardVerdict(['README.md'], baseWith('{ nope'))
+    expect(verdict.verdict).toBe('full')
+    expect(verdict.reason).toContain(CONFIG)
+  })
+})
+
 describe('the CI plan', () => {
   let writer: string
   let tested: string
