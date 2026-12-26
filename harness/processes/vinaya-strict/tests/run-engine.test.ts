@@ -1874,6 +1874,31 @@ describe('a failed leg names its cause', () => {
     expect(causesOf(run.emitted)).toEqual(['unknown'])
   })
 
+  test('a good launch of a step that crashed earlier in the same leg clears the crash', async () => {
+    const run = stubRun()
+    crashingFirst(run, 'code-reviewer')
+    // The reviewers are dispatched three times: a crash, a good launch, then an error before any launch.
+    let dispatches = 0
+    const validate = run.options.actions!['vinaya.validate-reviewer-outputs']!
+    run.options.actions = {
+      ...run.options.actions!,
+      'vinaya.validate-reviewer-outputs': async (context) => (++dispatches < 3 ? { exitCode: 1 } : validate(context))
+    }
+    let prompts = 0
+    run.options.developerFacts = async () => FACTS
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      reviewerPrompt: async (role: string) => {
+        if (role === 'reviewer' && ++prompts === 3) throw new Error('the prompt broke')
+        return 'Review.'
+      }
+    } as unknown as TaskInput
+    await runEngine(run.options)
+    expect(run.calls.filter((call) => call === 'spawn:code-review')).toHaveLength(1)
+    expect(readPauseState(run.runtimeDir, 7)?.detail).toContain('the prompt broke')
+    expect(causesOf(run.emitted)).toEqual(['unknown'])
+  })
+
   test('a crash, then a good launch and a later unplaced error, gives unknown for the later pause', async () => {
     const run = stubRun({ failAt: 'publish-ready-for-merge' })
     crashingFirst(run, 'developer')
