@@ -852,6 +852,9 @@
           "briefRulesSincePr": 394,
           "agentBoxesRefusedSincePr": 396
         },
+        "planning": {
+          "reviewRoundLimit": 4
+        },
         "prePush": {
           "alwaysRun": [
             "apps/cli/tests/ci-shards.test.ts",
@@ -1831,6 +1834,9 @@
                 "documentationSinceIssue": 626,
                 "briefRulesSincePr": 394,
                 "agentBoxesRefusedSincePr": 396
+              },
+              "planning": {
+                "reviewRoundLimit": 4
               },
               "prePush": {
                 "alwaysRun": [
