@@ -35,6 +35,7 @@ import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/driver/round-ass
 import { briefMarkerFor, checkForgeTitle, resolveNewestFrozenBrief } from '../tools/task-contract/brief-validation'
 import { briefHash } from '../tools/task-contract/review-input-manifest'
 import { linkDependencies } from './base-checkout'
+import { developerReferenceCases } from './suites/generic-suites'
 import { renderCase } from './vinaya-renderer'
 import {
   addSetupCommit,
@@ -45,6 +46,8 @@ import {
   CURRENT_TREE_CLI,
   evalTrialRecord,
   makeGradingCopy,
+  makeAcceptedSolutionCopy,
+  type AcceptedSolutionRequest,
   postEvalTrialRecord,
   setupCommitRefusal,
   disableSandboxWorkflow,
@@ -454,6 +457,10 @@ function harness(input: { shape?: RunShape; flow?: string; loadCases?: WholeLoop
     startTaskRun: fakeTaskRun(forge, input.shape ?? 'passing', input.flow ?? 'v1', started),
     runHiddenTests: async (request) => {
       hiddenRuns.push(request.head)
+      const loop = request.neutralCase as Extract<NeutralCase, { kind: 'loop' }>
+      return loop.hiddenTests.map((t) => ({ path: t.path, name: t.name, result: 'pass' as const }))
+    },
+    runAcceptedSolutionTests: async (request) => {
       const loop = request.neutralCase as Extract<NeutralCase, { kind: 'loop' }>
       return loop.hiddenTests.map((t) => ({ path: t.path, name: t.name, result: 'pass' as const }))
     },
@@ -3007,4 +3014,303 @@ describe('a trial names its ending', () => {
     })
     expect(result.ending).toBe('finished')
   })
+})
+
+// ── The accepted solution ───────────────────────────────────────────────────
+
+type Loop = Extract<NeutralCase, { kind: 'loop' }>
+type Outcome = 'pass' | 'fail' | 'skipped' | 'not-run'
+
+const SHOWS = 'shows the change'
+const ALSO_SHOWS = 'also shows the change'
+const KEPT = 'keeps the old behaviour'
+
+/** The development case with three hidden tests of known names: two show the change, one passed before it. */
+function threeTestCase(): Loop {
+  const loop = developmentCase as Loop
+  return {
+    ...loop,
+    hiddenTests: [
+      { path: 'apps/cli/tests/a.test.ts', name: SHOWS, expectation: 'fail-to-pass' },
+      { path: 'apps/cli/tests/a.test.ts', name: ALSO_SHOWS, expectation: 'fail-to-pass' },
+      { path: 'apps/cli/tests/b.test.ts', name: KEPT, expectation: 'pass-to-pass' }
+    ]
+  }
+}
+
+/** One run's results over a case's hidden tests: `pass`, apart from the names given another outcome. */
+function resultsOf(c: NeutralCase, other: Record<string, Outcome> = {}) {
+  return (c as Loop).hiddenTests.map((t) => ({ path: t.path, name: t.name, result: other[t.name] ?? 'pass' }))
+}
+
+/**
+ * A trial over the three-test case: `solution` is what each run on the accepted
+ * solution gives in turn, the last one repeating, and `change` what the run on
+ * the trial's own change gives.
+ */
+function solutionHarness(solution: Record<string, Outcome>[] = [{}], change: Record<string, Outcome> = {}) {
+  const harnessed = harness({ loadCases: async () => [threeTestCase()] })
+  const { deps, forge } = harnessed
+  const checks: { request: AcceptedSolutionRequest; writesBefore: number }[] = []
+  deps.runAcceptedSolutionTests = async (request) => {
+    checks.push({ request, writesBefore: forge.writes.length })
+    writeFileSync(join(request.workDirectory, 'solution.ts'), 'the accepted solution\n')
+    return resultsOf(request.neutralCase, solution[Math.min(checks.length, solution.length) - 1])
+  }
+  deps.runHiddenTests = async (request) => resultsOf(request.neutralCase, change)
+  return { ...harnessed, checks }
+}
+
+async function graded(deps: WholeLoopPorts, overrides: Partial<WholeLoopOptions> = {}) {
+  const outcome = await runWholeLoopTrial(options(overrides), deps)
+  if (!outcome.ok) throw new Error(outcome.refusal.detail)
+  return outcome.result
+}
+
+describe('the accepted solution is run first', () => {
+  it('the accepted solution is run first: before the first write to the code host', async () => {
+    const { deps, forge, checks } = solutionHarness()
+    await graded(deps)
+    expect(checks.map((check) => check.writesBefore)).toEqual([0])
+    expect(forge.writes.length).toBeGreaterThan(0)
+  })
+
+  it('the accepted solution is run first: with every test passing it runs once and nothing is left out', async () => {
+    const { deps, checks } = solutionHarness()
+    const result = await graded(deps)
+    expect(checks).toHaveLength(1)
+    expect(result.testsLeftOut).toEqual([])
+    expect(result.passed).toBe(true)
+  })
+
+  it('the accepted solution is run first: with one test failing it runs twice', async () => {
+    const { deps, checks } = solutionHarness([{ [KEPT]: 'fail' }])
+    await graded(deps)
+    expect(checks).toHaveLength(2)
+    expect(checks[0]?.request.workDirectory).not.toBe(checks[1]?.request.workDirectory)
+  })
+
+  it('the accepted solution is run first: the folder it used is gone when the task run starts', async () => {
+    const { deps, checks } = solutionHarness([{ [KEPT]: 'fail' }])
+    const start = deps.startTaskRun
+    const seen: { left: boolean[]; inside: boolean[] }[] = []
+    deps.startTaskRun = (request) => {
+      const folders = checks.map((check) => check.request.workDirectory)
+      seen.push({
+        left: folders.map((folder) => existsSync(folder)),
+        inside: folders.map((folder) => folder.startsWith(`${dirname(request.cwd)}/`))
+      })
+      return start(request)
+    }
+    await graded(deps)
+    expect(seen).toEqual([{ left: [false, false], inside: [false, false] }])
+  })
+
+  it('the accepted solution is run first: a sandbox another trial opened in meanwhile is refused', async () => {
+    const { deps, forge, started } = solutionHarness()
+    deps.runAcceptedSolutionTests = async (request) => {
+      forge.open = { issues: [7], pullRequests: [] }
+      return resultsOf(request.neutralCase)
+    }
+    expect(await runWholeLoopTrial(options(), deps)).toMatchObject({ ok: false, refusal: { code: 'open_trial' } })
+    expect(forge.writes).toEqual([])
+    expect(started).toEqual([])
+  })
+
+  it('the accepted solution is run first: a copy a dead runner left is removed, a running one is kept', async () => {
+    const { deps } = solutionHarness()
+    const workRoot = fixtureDir('whole-loop-trial')
+    deps.workRoot = () => workRoot
+    const dead = spawnSync('true').pid
+    const left = join(workRoot, `whole-loop-solution-${dead}-left`)
+    const kept = join(workRoot, `whole-loop-solution-${process.pid}-kept`)
+    for (const folder of [left, kept]) mkdirSync(join(folder, 'repository'), { recursive: true })
+    await graded(deps)
+    expect(readdirSync(workRoot)).toEqual([`whole-loop-solution-${process.pid}-kept`])
+  })
+
+  it('the accepted solution is run first: not by a start-only run', async () => {
+    const { deps } = fakeStartRun(null)
+    let checked = 0
+    deps.runAcceptedSolutionTests = async () => {
+      checked++
+      return []
+    }
+    expect(await runWholeLoopStartOnly(startOptions(), deps)).toMatchObject({ ok: true, passed: true })
+    expect(checked).toBe(0)
+  })
+})
+
+describe('a test this machine cannot pass', () => {
+  it('a test this machine cannot pass is named in the result, and a change that fails only that one passes', async () => {
+    const { deps } = solutionHarness([{ [ALSO_SHOWS]: 'fail' }], { [ALSO_SHOWS]: 'fail' })
+    const opts = options()
+    const outcome = await runWholeLoopTrial(opts, deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(outcome.result.testsLeftOut).toEqual([{ path: 'apps/cli/tests/a.test.ts', name: ALSO_SHOWS }])
+    expect(outcome.result.verdicts['generic-hidden-tests']).toEqual({ verdict: 'pass' })
+    expect(outcome.result.passed).toBe(true)
+    expect(JSON.parse(readFileSync(opts.resultPath as string, 'utf8')).testsLeftOut).toEqual(
+      outcome.result.testsLeftOut
+    )
+  })
+
+  it('a test this machine cannot pass in one run only is graded, and a change that fails it fails', async () => {
+    const firstRuns: Outcome[] = ['fail', 'not-run']
+    for (const first of firstRuns) {
+      const runs: Record<string, Outcome>[] = [{ [KEPT]: first }, {}]
+      const { deps, checks } = solutionHarness(runs, { [KEPT]: 'fail' })
+      const result = await graded(deps)
+      expect(checks).toHaveLength(2)
+      expect(result.testsLeftOut).toEqual([])
+      expect(result.passed).toBe(false)
+      expect(result.verdicts['generic-hidden-tests'].reason).toContain(KEPT)
+    }
+  })
+
+  it('a test this machine cannot pass does not excuse a change that fails another test', async () => {
+    const { deps } = solutionHarness([{ [ALSO_SHOWS]: 'fail' }], { [ALSO_SHOWS]: 'fail', [KEPT]: 'fail' })
+    const result = await graded(deps)
+    expect(result.passed).toBe(false)
+    expect(result.verdicts['generic-hidden-tests'].reason).toContain(KEPT)
+    expect(result.verdicts['generic-hidden-tests'].reason).not.toContain(ALSO_SHOWS)
+  })
+
+  it('a test this machine cannot pass is one skipped on the solution, unless it passed before the change', async () => {
+    const { deps } = solutionHarness([{ [ALSO_SHOWS]: 'skipped', [KEPT]: 'skipped' }])
+    const result = await graded(deps)
+    expect(result.testsLeftOut).toEqual([{ path: 'apps/cli/tests/a.test.ts', name: ALSO_SHOWS }])
+  })
+
+  it('a test this machine cannot pass changes nothing in the task text the agents get', async () => {
+    const texts: string[] = []
+    const solutions: Record<string, Outcome>[] = [{}, { [ALSO_SHOWS]: 'fail' }]
+    for (const solution of solutions) {
+      const { deps, forge } = solutionHarness([solution])
+      const result = await graded(deps)
+      texts.push(forge.issues.get(result.sandbox.issue)?.body ?? '')
+    }
+    expect(texts[0]).not.toBe('')
+    expect(texts[1]).toBe(texts[0] as string)
+  })
+
+  it('a test this machine cannot pass is a number, never a name, in a held-out result', async () => {
+    const { deps, logged } = solutionHarness([{ [ALSO_SHOWS]: 'fail' }])
+    const result = await graded(deps, { split: 'held-out', heldOutApproval: 'approved' })
+    expect(result.testsLeftOut).toBe(1)
+    const text = `${logged.join('\n')}\n${JSON.stringify(result)}`
+    for (const name of [SHOWS, ALSO_SHOWS, KEPT]) expect(text).not.toContain(name)
+  })
+})
+
+describe('a case this machine cannot prove', () => {
+  const unprovable = { [SHOWS]: 'fail' as const, [ALSO_SHOWS]: 'fail' as const }
+
+  async function refused(deps: WholeLoopPorts, overrides: Partial<WholeLoopOptions> = {}) {
+    const opts = options(overrides)
+    const outcome = await runWholeLoopTrial(opts, deps)
+    if (outcome.ok) throw new Error('the trial was not refused')
+    expect(existsSync(opts.resultPath as string)).toBe(false)
+    return outcome.refusal
+  }
+
+  it('a case this machine cannot prove: no test that shows the change is left', async () => {
+    const { deps, forge, started, checks } = solutionHarness([unprovable])
+    const refusal = await refused(deps)
+    expect(refusal.code).toBe('no_change_test')
+    expect(refusal.detail).toContain(ALSO_SHOWS)
+    expect(checks).toHaveLength(2)
+    expect(forge.writes).toEqual([])
+    expect(started).toEqual([])
+  })
+
+  it('a case this machine cannot prove: the check cannot run, in either run', async () => {
+    for (const failingRun of [1, 2]) {
+      const { deps, forge, started } = solutionHarness()
+      let runs = 0
+      let folder = ''
+      deps.runAcceptedSolutionTests = async (request) => {
+        folder = request.workDirectory
+        if (++runs === failingRun) throw new Error('no grading sandbox')
+        return resultsOf(request.neutralCase, { [KEPT]: 'fail' })
+      }
+      const refusal = await refused(deps)
+      expect(refusal.code).toBe('solution_check_failed')
+      expect(refusal.detail).toContain('no grading sandbox')
+      expect(existsSync(folder)).toBe(false)
+      expect(forge.writes).toEqual([])
+      expect(started).toEqual([])
+    }
+  })
+
+  it('a case this machine cannot prove: a held-out refusal names no test', async () => {
+    const heldOut = { split: 'held-out' as const, heldOutApproval: 'approved' }
+    const none = solutionHarness([unprovable])
+    const left = await refused(none.deps, heldOut)
+    expect(left.code).toBe('no_change_test')
+    expect(left.detail).toContain('2 tests left out')
+    const broken = solutionHarness()
+    broken.deps.runAcceptedSolutionTests = async () => {
+      throw new Error(`${SHOWS} broke the runner`)
+    }
+    const unrun = await refused(broken.deps, heldOut)
+    expect(unrun.code).toBe('solution_check_failed')
+    for (const name of [SHOWS, ALSO_SHOWS, KEPT]) {
+      expect(`${left.detail} ${unrun.detail}`).not.toContain(name)
+    }
+    expect([...none.forge.writes, ...broken.forge.writes]).toEqual([])
+  })
+})
+
+describe('the copy of the accepted solution', () => {
+  // One clone of this repository serves both reads of the copy: each clone is slow and loads the machine.
+  let made: ReturnType<typeof makeCopy> | undefined
+  const copied = () => (made ??= makeCopy())
+  async function makeCopy() {
+    const [c] = await loadSandboxCases('development', undefined, SANDBOX)
+    if (c === undefined) throw new Error('no development case')
+    const item = developerReferenceCases('development').find((p) => p.id === c.id)
+    if (item === undefined) throw new Error('no developer case')
+    const workDirectory = fixtureDir('whole-loop-solution')
+    const { copy } = await makeAcceptedSolutionCopy({ neutralCase: c, split: 'development', workDirectory })
+    return { item, copy }
+  }
+  const committed = (commit: string, path: string) =>
+    spawnSync('git', ['show', `${commit}:${path}`], { cwd: import.meta.dir, encoding: 'utf8' }).stdout
+
+  it('the copy of the accepted solution has the reference commit of the developer case at its head', async () => {
+    const { item, copy } = await copied()
+    expect(sh(copy, ['rev-parse', 'HEAD'])).toBe(item.referenceCommit)
+    expect(sh(copy, ['rev-parse', 'HEAD^@'])).toBe(item.baseCommit)
+    expect(sh(copy, ['remote'])).toBe('')
+  }, 120_000)
+
+  it('the copy of the accepted solution holds every hidden test file and pinned file as the grading uses them', async () => {
+    const { item, copy } = await copied()
+    expect(item.hiddenTests.files.length).toBeGreaterThan(0)
+    for (const [files, commit] of [
+      [item.hiddenTests.files, item.referenceCommit],
+      [item.passToPassFiles, item.baseCommit]
+    ] as const) {
+      for (const { path } of files) expect(readFileSync(join(copy, path), 'utf8')).toBe(committed(commit, path))
+    }
+  }, 120_000)
+
+  it('the copy of the accepted solution lies outside the trial folder and is gone when the task run starts', async () => {
+    const { deps } = harness()
+    let copy = ''
+    deps.runAcceptedSolutionTests = async (request) => {
+      copy = (await makeAcceptedSolutionCopy(request)).copy
+      return resultsOf(request.neutralCase)
+    }
+    const start = deps.startTaskRun
+    let seen: { held: boolean; inside: boolean } | undefined
+    deps.startTaskRun = (request) => {
+      seen = { held: existsSync(copy), inside: copy.startsWith(`${dirname(request.cwd)}/`) }
+      return start(request)
+    }
+    await graded(deps)
+    expect(copy).not.toBe('')
+    expect(seen).toEqual({ held: false, inside: false })
+  }, 120_000)
 })

@@ -54,8 +54,8 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ghApiGet, ghApiGetAllPagesAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
@@ -858,6 +858,56 @@ function pullRequestTitle(brief: string, issueTitle: string): string {
 }
 
 /**
+ * Every model the running Claude Code session's record names on its main conversation, in the order first seen:
+ * the record is `<CLAUDE_CODE_SESSION_ID>.jsonl` in a project folder of the Claude Code configuration, and no
+ * other session's file is read. Empty when there is no plain session id or no such record can be read.
+ */
+function sessionModels(env: NodeJS.ProcessEnv): string[] {
+  const session = env.CLAUDE_CODE_SESSION_ID
+  if (!session || !/^[A-Za-z0-9_-]+$/.test(session)) return []
+  const projects = join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude'), 'projects')
+  const models = new Set<string>()
+  try {
+    for (const project of readdirSync(projects)) {
+      const record = join(projects, project, `${session}.jsonl`)
+      if (!existsSync(record)) continue
+      for (const line of readFileSync(record, 'utf8').split('\n')) {
+        const model = mainConversationModel(line)
+        if (model !== null) models.add(model)
+      }
+    }
+  } catch {
+    // An unreadable record leaves the model not known; it never fails the ship.
+    return []
+  }
+  return [...models]
+}
+
+/** The model of one record line holding a main-conversation assistant message, or `null`. */
+function mainConversationModel(line: string): string | null {
+  let entry: { type?: unknown; isSidechain?: unknown; message?: { model?: unknown } } | null
+  try {
+    entry = JSON.parse(line)
+  } catch {
+    return null
+  }
+  if (entry?.type !== 'assistant' || entry.isSidechain === true) return null
+  const model = entry.message?.model
+  // `<synthetic>` marks a message no model wrote; a name that would break its backticks is no model name either.
+  return typeof model === 'string' && /^[^`<>\r\n]+$/.test(model) ? model : null
+}
+
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' } as const
+
+/** The `For` line's value: the agent, its models or that they are not known, and that a person worked with it. */
+function vibeForLine(agent: 'claude' | 'codex' | undefined, models: readonly string[]): string {
+  const name = agent === undefined ? 'a coding agent' : AGENT_NAMES[agent]
+  return agent !== undefined && models.length > 0
+    ? `${name} running ${models.map((model) => `\`${model}\``).join(', ')}, together with a person`
+    : `${name}, model not known, together with a person`
+}
+
+/**
  * The pull request report body for a shipped branch, in the report template's
  * anchored form, with an empty Evidence block the report program fills.
  *
@@ -872,6 +922,10 @@ export function vibePullRequestBody(input: {
   project?: string
   issueBody: string
   deferred?: DeferredTestsRecord | null
+  /** The agent the draft was made with; the `For` line names it. */
+  agent?: 'claude' | 'codex'
+  /** The models the running session records; none when the model is not known. */
+  models?: readonly string[]
 }): string {
   const plan = parseIssueTestPlan(input.issueBody)
   const lines = [
@@ -885,7 +939,7 @@ export function vibePullRequestBody(input: {
     `Closes #${input.issue}`,
     '<!-- VINAYA:CLOSES:END -->',
     '',
-    `**For:** ${briefField(input.brief, 'For') ?? 'an interactive coding agent, pair-programmed with the Principal'}`,
+    `**For:** ${vibeForLine(input.agent, input.models ?? [])}`,
     '<!-- VINAYA:PROJECT:START -->',
     `**Project:** ${input.project ?? briefField(input.brief, 'Project') ?? 'vinaya'}`,
     '<!-- VINAYA:PROJECT:END -->',
@@ -1020,7 +1074,8 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       writeRecord(path, record)
     }
     const brief = record.brief as string
-    const opened = openPullRequest(deps, { n, fit: shipFit, brief, project, task, after, pushed })
+    const { agent } = record
+    const opened = openPullRequest(deps, { n, fit: shipFit, brief, agent, project, task, after, pushed })
     record.pullRequest = /https?:\/\/\S+/.exec(opened)?.[0] ?? opened.trim()
     writeRecord(path, record)
   }
@@ -1269,6 +1324,7 @@ function openPullRequest(
     n,
     fit,
     brief,
+    agent,
     project,
     task,
     after,
@@ -1277,6 +1333,7 @@ function openPullRequest(
     n: number
     fit: Fit
     brief: string
+    agent: 'claude' | 'codex' | undefined
     project: string | undefined
     task: DraftTask
     after: (step: string) => string
@@ -1310,7 +1367,10 @@ function openPullRequest(
       const recorded = readDeferredTestsRecord(checkout, { head: fit.head, runId })
       const deferred = recorded?.kind === 'ship' && recorded.branch === branch ? recorded : null
       const bodyFile = join(dirname(checkout), 'pull-request-body.md')
-      writeFileSync(bodyFile, vibePullRequestBody({ issue: n, brief, project, issueBody: task.body, deferred }))
+      // Only Claude Code leaves a session record this command reads.
+      const models = agent === 'claude' ? sessionModels(deps.env) : []
+      const text = vibePullRequestBody({ issue: n, brief, project, issueBody: task.body, deferred, agent, models })
+      writeFileSync(bodyFile, text)
       const report = deps.runProgram('pr-report', ['--write', bodyFile], checkout)
       if (report.status !== 0) refuse(after(`filling the evidence failed: ${programFailure('pr-report', report)}.`))
       const create = deps.runProgram(
