@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import {
   existsSync,
   lstatSync,
@@ -14,7 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '../src/index.js'
-import { resetCleanedFolders } from '../src/local-copy/file-exporters.js'
+import { cleanLocalCopy, resetCleanedFolders } from '../src/local-copy/file-exporters.js'
 import { deliveryStateOf, FINISHED_FILES, sendLocalCopy } from '../src/sender/send.js'
 
 type Attribute = { key: string; value: { stringValue?: string; intValue?: number | string } }
@@ -228,6 +229,98 @@ test('cleaning removes the delivery state a real send wrote for an old file', as
     // Only the sender's summary of finished files stays; the next send drops the removed file from it.
     expect(readdirSync(state)).toEqual([FINISHED_FILES])
   } finally {
+    rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+/** A repository folder holding three old local-copy files, each with its delivery state. */
+function oldFiles() {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'log-sdk-race-'))
+  const folder = join(fs.realpathSync(runtimeDir), 'logs', 'acme-widgets')
+  const state = join(folder, '.otlp-delivery')
+  mkdirSync(state, { recursive: true })
+  const line = '{"resourceLogs":[]}\n'
+  const longAgo = new Date(Date.now() - 100 * 86_400_000)
+  const paths = ['a', 'b', 'c'].map((run) => {
+    const name = `${run}~w1~000000000000.logs.jsonl`
+    writeFileSync(join(folder, name), line)
+    utimesSync(join(folder, name), longAgo, longAgo)
+    const { markers, lineKeys } = deliveryStateOf(name, Buffer.from(line))
+    for (const receipt of [...markers, `${lineKeys[0]}.abc.sent`]) writeFileSync(join(state, receipt), 'x')
+    return join(folder, name)
+  })
+  const errors: unknown[] = []
+  const open = () => {
+    resetCleanedFolders()
+    connect({
+      runId: 'run-r',
+      repository: 'acme/widgets',
+      repoRoot: join(runtimeDir, 'repo'),
+      runtimeDir,
+      onError: (error) => errors.push(error)
+    })
+  }
+  return { runtimeDir, folder, state, paths, errors, open }
+}
+
+const FILE_OPERATIONS = ['lstatSync', 'readFileSync', 'unlinkSync'] as const
+
+/** Runs `before` ahead of every call of one `node:fs` function, which then runs as usual. */
+function intercept(operation: (typeof FILE_OPERATIONS)[number], before: (path: string) => void) {
+  const real = fs[operation] as (...args: unknown[]) => unknown
+  return spyOn(fs, operation).mockImplementation(((...args: unknown[]) => {
+    before(String(args[0]))
+    return real(...args)
+  }) as never)
+}
+
+for (const operation of FILE_OPERATIONS) {
+  test(`an old file another process removed before ${operation} is not an error`, () => {
+    const { runtimeDir, folder, state, paths, errors, open } = oldFiles()
+    const remove = fs.unlinkSync
+    // Each old file is gone by the time the cleanup reaches it, so no listing order hides a stop at the first.
+    const spy = intercept(operation, (path) => {
+      if (paths.includes(path) && existsSync(path)) remove(path)
+    })
+    try {
+      open()
+      expect(errors).toEqual([])
+      expect(readdirSync(folder)).toEqual(['.otlp-delivery'])
+      // A file gone before it was read leaves its delivery state to whoever removed it.
+      if (operation === 'unlinkSync') expect(readdirSync(state)).toEqual([])
+    } finally {
+      spy.mockRestore()
+      rmSync(runtimeDir, { recursive: true, force: true })
+    }
+  })
+
+  test(`a permission failure in ${operation} of an old file is still reported`, () => {
+    const { runtimeDir, paths, errors, open } = oldFiles()
+    const denied = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    const spy = intercept(operation, (path) => {
+      if (paths.includes(path)) throw denied
+    })
+    try {
+      open()
+      expect(errors).toEqual([denied])
+    } finally {
+      spy.mockRestore()
+      rmSync(runtimeDir, { recursive: true, force: true })
+    }
+  })
+}
+
+test('the cleanup count holds only the files this call deleted', () => {
+  const { runtimeDir, folder, paths } = oldFiles()
+  const remove = fs.unlinkSync
+  const spy = intercept('unlinkSync', (path) => {
+    if (path === paths[0]) remove(path)
+  })
+  try {
+    resetCleanedFolders()
+    expect(cleanLocalCopy({ folder, keepDays: 90, now: Date.now() })).toBe(2)
+  } finally {
+    spy.mockRestore()
     rmSync(runtimeDir, { recursive: true, force: true })
   }
 })

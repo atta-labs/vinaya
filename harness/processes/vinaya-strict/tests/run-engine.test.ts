@@ -4583,7 +4583,7 @@ describe('the Developer refusal ledger stores each refusal reason', () => {
         expect.objectContaining({
           event: 'tool_judged',
           tool: 'publish_changes',
-          judged_by: ['commit-header', 'publication-preconditions']
+          judged_by: ['commit-header', 'inner-repository', 'publication-preconditions']
         })
       ])
       expect('refused_by' in (events[0] as object)).toBe(false)
