@@ -9,7 +9,7 @@
 
 import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, unlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import {
   blockingSeverities,
@@ -631,6 +631,41 @@ export function writeRoundTestsSection(root: string, task: number, round: number
   writeFileSync(roundTestsPath(root, task, round), section, 'utf8')
 }
 
+/** The small selection a head's local checks ran before any reviewer, with the section the reviewers read of it. */
+export interface PreReviewTests {
+  head: string
+  result: unknown
+  section: string
+}
+
+const preReviewTestsPath = (root: string, task: number): string =>
+  runPath(root, task, { area: 'task', file: 'pre-review-round-tests.json' })
+
+/** Keeps `record` for the run, or removes the earlier one when null: only the newest local checks' run stands. */
+export function writePreReviewTests(root: string, task: number, record: PreReviewTests | null): void {
+  const path = preReviewTestsPath(root, task)
+  if (record === null) {
+    rmSync(path, { force: true })
+    return
+  }
+  ensureRunDir(runPath(root, task, { area: 'task' }), root)
+  writeFileSync(path, JSON.stringify(record), 'utf8')
+}
+
+/** The kept small run, or null when none is kept or it cannot be read. */
+export function readPreReviewTests(root: string, task: number): PreReviewTests | null {
+  const text = readIfExists(preReviewTestsPath(root, task))
+  if (!text) return null
+  try {
+    const parsed = JSON.parse(text) as Partial<PreReviewTests>
+    return typeof parsed.head === 'string' && typeof parsed.section === 'string' && parsed.result
+      ? (parsed as PreReviewTests)
+      : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * O1: "the prior round's findings" the driver stages for both reviewer
  * roles — the rendered REVIEWER and SECURITY verdict text `round - 1` held
@@ -643,6 +678,13 @@ export function writeRoundTestsSection(root: string, task: number, round: number
  * avoid: never guess).
  */
 export function buildPriorRoundFindingsText(root: string, task: number, round: number): string {
+  // This round's own small run, when it went before the reviewers: they are told its result.
+  const own = readPreReviewTests(root, task)
+  const prior = priorRoundText(root, task, round)
+  return own === null ? prior : `${prior}\n\n---\n\n${own.section.trimEnd()}`
+}
+
+function priorRoundText(root: string, task: number, round: number): string {
   if (round <= 1) return 'This is round 1 — there is no prior round.'
   const reviewerBody = readIfExists(heldVerdictPath(root, task, round - 1, 'reviewer'))
   const securityBody = readIfExists(heldVerdictPath(root, task, round - 1, 'security'))

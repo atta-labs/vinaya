@@ -112,6 +112,10 @@ export interface Scenario {
   affectedSince?: string[]
   /** What each round-test run (1-based) reports for the head it was asked to judge; absent: the run is not wired. */
   roundTests?: (call: number, head: string) => RoundTestsResult
+  /** The default branch's `prePush.roundTests`; absent: none is wired. */
+  roundTestsSetting?: V2Functions['roundTestsSetting']
+  /** Takes the environment each agent launch is given. */
+  onLaunchEnv?: (env: Record<string, string | undefined>) => void
   /**
    * The check program the local checks step runs instead of the scripted stand-in, so the step judges the worktree
    * with a real program; `gates` is then unused. Default none: the stand-in runs.
@@ -842,6 +846,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
             }
           }
         : {}),
+      ...(scenario.roundTestsSetting ? { roundTestsSetting: scenario.roundTestsSetting } : {}),
       readContinuation: () => scenario.continuation ?? null,
       takeRulingResume: () => {
         const owed = rulingResumeOwed
@@ -1058,6 +1063,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     developerFacts: async () => facts(),
     spawnFn: (_command, args, options) => {
       const role = roleOf(agent, args, options?.env)
+      scenario.onLaunchEnv?.({ ...options?.env })
       if (role === 'developer') {
         const inline = args.indexOf('--json-schema')
         developerSchemas.push(

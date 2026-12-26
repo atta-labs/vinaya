@@ -411,6 +411,7 @@ import {
 import { fetchLoopHistory } from '../loops/dev-review/driver/journal-history'
 import { readSecretScan, type SecretScanResult } from '../loops/dev-review/bin/review-post'
 import {
+  readPreReviewTests,
   buildVerdictFromReview,
   controlStoreRootFor,
   discardHeldVerdicts,
@@ -501,6 +502,7 @@ import {
   storagePushLogEvent,
   withV2DevTools
 } from '../loops/dev-review/v2/flow-v2-live'
+import { isRoundTestsTrial } from '../loops/dev-review/v2/review-order'
 import {
   repairDeveloperPlan,
   toolPlanRepairCovers,
@@ -4581,12 +4583,15 @@ export async function liveTaskInput(
       // The scan outcome reaches the security prompt only.
       ...(role === 'security' ? { configScan: recordedScanOutcome(results) } : {})
     }
-    return renderVinayaReviewerPrompt(
+    const judgedRepair = repair !== null && repair.head === judgedHead() ? repair : null
+    // A repair review's baseline stands in for the prior findings, so a small run made before it is added here.
+    const beforeRepairReview = judgedRepair === null ? null : readPreReviewTests(runtimeDir, args.task)
+    const prompt = renderVinayaReviewerPrompt(
       role,
       facts,
       staged,
       doctrine,
-      repair !== null && repair.head === judgedHead() ? repair : null,
+      judgedRepair,
       // The accepted turn's assumptions for exactly this round and judged head, for both reviewers.
       args.flow === 'v2' ? acceptedAssumptionsFor(results, round, reviewedManifest.headSha) : [],
       // The contests the accepted turn reported for this exact judged head, only to the seat that raised the finding.
@@ -4594,6 +4599,9 @@ export async function liveTaskInput(
         ? acceptedContestsFor(results, round, reviewedManifest.headSha).filter((contest) => contest.role === role)
         : []
     )
+    return beforeRepairReview !== null && beforeRepairReview.head === reviewedManifest.headSha
+      ? `${prompt}\n\n${beforeRepairReview.section}`
+      : prompt
   }
   return {
     reviewerPrompt,
@@ -5238,13 +5246,17 @@ export function publicationReadyPolicies(
     execFileSync('gh', ['api', `repos/${slug}/contents/vinaya.config.json`, '--jq', '.content'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
-    })
+    }),
+  run?: { task: number; env?: Readonly<Record<string, string | undefined>> }
 ) {
   const load = () => loadTrustAnchorConfigOrThrow(() => fetch(repository))
+  // An Operator's trial of one task: its run behaves as if the default branch asked for small test rounds.
+  const roundTestsTrial = run !== undefined && isRoundTestsTrial(run.task, run.env ?? process.env)
   return {
     readyTestsPolicy: () => readTrustedReadyTestsPolicy(load),
     requiredCiPolicy: () => readTrustedRequiredCiPolicy(load),
-    roundTestsSetting: () => resolveRoundTests(load())
+    roundTestsSetting: () => (roundTestsTrial ? ('change' as const) : resolveRoundTests(load())),
+    roundTestsTrial
   }
 }
 
@@ -5412,7 +5424,11 @@ async function runLive(
     // The required check a ready or repair publication owes, from the same trusted read and independent of where its
     // tests run: a locally tested head owes it exactly as a deferred one does.
     if (!repository) throw new Error('ready publication needs the controller repository identity')
-    const { readyTestsPolicy, requiredCiPolicy, roundTestsSetting } = publicationReadyPolicies(repository)
+    const { readyTestsPolicy, requiredCiPolicy, roundTestsSetting, roundTestsTrial } = publicationReadyPolicies(
+      repository,
+      undefined,
+      { task: args.task }
+    )
     const readyRemoteUrl = publicationUrl
     taskInput.v2 = {
       ...liveV2Functions({
@@ -5420,6 +5436,7 @@ async function runLive(
         readyTestsPolicy,
         requiredCiPolicy,
         roundTestsSetting,
+        roundTestsTrial,
         worktreePath: taskInput.worktreePath,
         branch: taskInput.branch,
         store,
