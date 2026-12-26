@@ -16,7 +16,8 @@
  *   fingerprint and for any edit that leaves the judged parts unchanged, or
  *   changes among them only `Conflicts-with` edges
  *   (`draftJudgedHashOutsideConflicts`); any other change to a judged part
- *   makes it stale. Neither resets the count.
+ *   makes it stale. A round that did not approve holds only for its exact
+ *   fingerprint. Neither resets the count.
  * - every finding the reviewer made, `open` until a later round's valid
  *   confirmation with evidence resolves it, or a `note`, which never blocks.
  * - the Principal's decisions after review stopped for lack of progress, each
@@ -53,7 +54,7 @@ import {
   runPlanReviewRound
 } from './launch'
 import { bodyOutsideDocumentation, issueJudgedPartsHash, issueJudgedPartsHashOutsideConflicts } from './record'
-import { type PlanReview, PlanReviewSchema, type PlanReviewScope, type PlanVerdict } from './result'
+import { type PlanReview, type PlanReviewScope, type PlanVerdict, StoredPlanReviewSchema } from './result'
 import { z } from 'zod/v4'
 
 export const REVIEW_STATE_SCHEMA_VERSION = 1
@@ -75,6 +76,8 @@ const StoredFindingSchema = z
     /** `open` and `resolved` are blocking findings; a `note` never blocks. */
     state: z.enum(['open', 'resolved', 'note']),
     resolution: z.string().min(1),
+    /** Only a person can resolve it; absent on a finding that needs none and on one stored before the marker. */
+    needsPerson: z.boolean().optional(),
     evidence: z.array(z.unknown()),
     /** The round whose valid confirmation resolved it. */
     resolvedInRound: z.number().int().min(1).nullable()
@@ -91,7 +94,7 @@ const RoundSchema = z
       .object({ tasks: z.array(z.number().int()), openFindings: z.array(z.string()) })
       .strict()
       .nullable(),
-    review: PlanReviewSchema,
+    review: StoredPlanReviewSchema,
     verdict: z.enum(['approved', 'not_approved']),
     /** Tasks with no blocking finding open and a judgment (this round's or a carried one) of their current text. */
     approvedTasks: z.array(z.number().int()),
@@ -322,13 +325,16 @@ const judgedHashesOutsideConflictsOf = (draft: PlanDraft): Record<string, string
 
 /**
  * Whether a round's verdict applies to `draft`: the round judged its exact
- * fingerprint, or it stored a hash of the judged parts, with or without the
- * `Conflicts-with` edges, and that still matches. A round stored before rounds
- * carried either hash applies only to its exact fingerprint.
+ * fingerprint, or it approved and stored a hash of the judged parts, with or
+ * without the `Conflicts-with` edges, and that still matches. A round that did
+ * not approve applies only to its exact fingerprint, so any change to the plan
+ * lets the next round start; so does a round stored before rounds carried
+ * either hash.
  */
 function roundApplies(round: RoundRecord, draft: PlanDraft, fingerprint: string): boolean {
+  if (round.fingerprint === fingerprint) return true
+  if (round.verdict !== 'approved') return false
   return (
-    round.fingerprint === fingerprint ||
     (round.judgedHash !== undefined && round.judgedHash === draftJudgedHash(draft)) ||
     (round.judgedHashOutsideConflicts !== undefined &&
       round.judgedHashOutsideConflicts === draftJudgedHashOutsideConflicts(draft))
@@ -428,7 +434,10 @@ export type ReviewStatus = {
   configurationRound: number | null
   /** The Principal approved an earlier fingerprint only: that approval does not apply to this draft. */
   principalApprovalStale: boolean
-  /** Rounds exist, but the latest one judged a different fingerprint and judged parts that differ beyond `Conflicts-with` edges: its verdict does not apply to this draft. */
+  /**
+   * Rounds exist, but the latest one's verdict does not apply to this draft: it judged a different fingerprint and
+   * either did not approve it, or the judged parts differ beyond `Conflicts-with` edges.
+   */
   stale: boolean
   lastVerdict: PlanVerdict | null
   /** Tasks approved in the latest round whose text, or whose judged parts `Conflicts-with` edges aside, are unchanged since. */
@@ -556,6 +565,7 @@ export function applyRound(
       task: f.task,
       state: f.kind === 'blocking' ? 'open' : 'note',
       resolution: f.resolution,
+      ...(f.needsPerson ? { needsPerson: true } : {}),
       evidence: f.evidence,
       resolvedInRound: null
     })

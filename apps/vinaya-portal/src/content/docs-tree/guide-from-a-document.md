@@ -62,9 +62,13 @@ The tranche is named after the file, in lower case with hyphens. `-v1` is added 
 | `Export lists.md` | `export-lists-v1` |
 | `checkout-v3.txt` | `checkout-v3` |
 
+The code host limits how long the tranche's label may be. A long name is cut before its version, and the command prints the shortened name. If another plan already holds that name, the command refuses and no Planner starts.
+
 ## When the plan has a blocking finding
 
-The command stops and prints every finding, with no fingerprint. It does not revise the plan by itself.
+With automatic plan approval on (`planning.autoApprove`), the command corrects the plan by itself. A Planner revises it from the findings, and the revised plan is checked and reviewed again. For each round it prints how many findings there are, that the Planner revises, and the result. It stops and prints the findings that are left when the [limit on review rounds](/docs/process/thinking/tranches-and-tasks#plan-review) is used up, when a finding needs a decision from a person, or when the Planner leaves the plan unchanged. If a revision is interrupted, run the same command again.
+
+With it off, the command stops and prints every finding, with no fingerprint. It does not revise the plan by itself.
 
 Have the stored plan revised in your agent with `/vinaya planner`, naming the tranche, then run the first command again. The revised plan is checked and reviewed again. A plan that did not change is not reviewed a second time. The [limit on review rounds](/docs/process/thinking/tranches-and-tasks#plan-review) applies here too.
 
@@ -89,7 +93,7 @@ The agent of the first plan is kept. Naming the other agent later does not chang
 
 How a task is merged follows the [merge switch](/docs/process/executing/batches#merge), the `factoryMode` key. With it on, the batch merges each approved, green pull request. With it off, each task ends ready to merge, and you merge it.
 
-Plan approval always needs a person today. A switch for it is planned.
+Plan approval needs a person unless `planning.autoApprove` is on in the default branch's configuration.
 
 ## When it refuses
 
@@ -100,6 +104,7 @@ When the first command refuses the document or the checkout, no Planner starts.
 | First | The file is missing, empty or not a text file |
 | First | The file name has no letter or digit to name a tranche by |
 | First | A Planner is already working on this document |
+| First | The file name is too long and its shortened name is taken |
 | First | The tranche name is already taken by another document, a stored plan or Issues on GitHub. Give the file another name |
 | First | The document changed after it was planned. Restore the text, or save the new text under another file name |
 | First | The Planner failed or stored no plan. Run the command again |

@@ -913,10 +913,10 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'planning.autoApprove',
     type: 'boolean (optional)',
     semantics: [
-      'Lets `vinaya build <document>` go on after the plan review without a person: it records the approval, publishes the plan’s Issues and starts the batch. It does so only when the newest review round judged the draft’s current fingerprint and approved it, no blocking finding is open and the whole-plan check reports none; otherwise the command stops where it stops with the key off and says why. The approval is stored, reported and posted on each Issue as the configuration’s, naming the review round, never as the Principal’s.',
+      'Lets `vinaya build <document>` go on after the plan review without a person: it records the approval, publishes the plan’s Issues and starts the batch. It does so only when the newest review round judged the draft’s current fingerprint and approved it, no blocking finding is open and the whole-plan check reports none. A blocking finding of the check or of the review is first corrected by a revising Planner, within the limit of plan review rounds without progress and unless a finding needs a person; otherwise the command stops where it stops with the key off and says why. The approval is stored, reported and posted on each Issue as the configuration’s, naming the review round, never as the Principal’s.',
       'Every step taken without a person needs a forge login on the Principal list and is refused inside an agent session Vinaya dispatched. `plan_approve` with `by: configuration`, and a publication that has only that approval, judge the key, the login and the session themselves.',
       'Absent means off. Read from the default branch’s configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read counts as off.',
-      'It changes nothing about the plan review, its round limit, the Issue write gate, the reviews and required checks of a pull request, `factoryMode` or `vinaya vibe ship`.'
+      'It changes nothing about the plan review’s questions and verdict, its round limit, the Issue write gate, the reviews and required checks of a pull request, `factoryMode` or `vinaya vibe ship`.'
     ],
     example: `{ "planning": { "autoApprove": true } }`
   },
