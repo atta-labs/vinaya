@@ -103,9 +103,9 @@ export interface EvalRun {
   repeats?: boolean
   /** What the run had on top of that commit. */
   commitNote?: string
-  /** Every token the agents wrote in the whole session, the summaries of a full context included. `null` when that is not known for every try. */
   /** Whether the results of each single try still exist. Left out when they do. */
   raw?: 'kept' | 'partly' | 'gone'
+  /** Every token the agents wrote in the whole session, the summaries of a full context included. `null` when that is not known for every try. */
   outputTokens: number | null
   /** A case that is absent did not run. */
   cases: Readonly<Record<string, EvalTally | undefined>>
