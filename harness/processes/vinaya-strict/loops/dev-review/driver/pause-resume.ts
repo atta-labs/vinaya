@@ -988,7 +988,7 @@ export function recoverLoopState(
  * back as `undefined`, which the entry gate treats as "not proven mine,"
  * never as a match.
  */
-type DriverLock = { pid: number; startedAt: string; token?: string }
+type DriverLock = { pid: number; startedAt: string; token?: string; childPid?: number }
 
 function driverLockPath(root: string, task: number): string {
   return runPath(root, task, { area: 'task', file: DRIVER_LOCK_FILENAME })

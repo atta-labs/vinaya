@@ -64,7 +64,14 @@ budgets each round 8 GiB: rounds testing at once = max(1, min(floor(logical
 processors / N), floor(total memory / 8 GiB))), so the test processes of every
 round together stay within the host's logical processors (a 12-processor,
 36 GB machine runs three rounds of four files; a host with fewer processors
-than N runs one round, at as many files as it has processors). The 8 GiB per
+than N runs one round, at as many files as it has processors). Those figures
+follow from the memory the computer has; a round also looks at what is
+available. It takes a slot only while at least a tenth of the total plus 2 GiB
+(or a quarter of the total where that is less) is available, after counting
+2 GiB for each file of a slot taken less than two minutes ago, and it runs one
+file for each 2 GiB above that tenth, at least one and never more than the
+figure above. Until then it waits, holding no slot; when the available memory
+is not known it takes its slot without this check. The 8 GiB per
 round comes from one round at four files measured whole — the summed resident
 memory of its process tree, test runners and the children they start — at
 7378 MiB, since a few tests and their child processes use 2 to 5 GiB each. The

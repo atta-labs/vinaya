@@ -54,6 +54,7 @@ import {
   readTaskRunner,
   removedRunnerRefusalText
 } from './task-run-engine.js'
+import { describeRunWait } from './run-wait.js'
 import { noPushResumeCommandFor } from '../driver/pause-resume.js'
 import { findOpenPrForBranch } from '../driver/developer-dispatch.js'
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
@@ -1199,6 +1200,12 @@ export function phaseIsCurrentFor(state: TaskLoopState, recordedPhase: string): 
   return state.kind === 'paused' && recordedPhase === 'pause'
 }
 
+/** What a running row's run is waiting for, as both the table and the status tool say it; otherwise empty. */
+export function runWaitNote(row: Pick<TaskStatusRow, 'state' | 'engine'>): string {
+  const wait = row.engine?.wait
+  return row.state.kind === 'running' && wait ? `, ${describeRunWait(wait)}` : ''
+}
+
 function renderStateText(state: TaskLoopState, disposition: PauseDisposition | null = null): string {
   switch (state.kind) {
     case 'running':
@@ -1480,7 +1487,7 @@ function cellsFor(row: TaskStatusRow): string[] {
     `[${row.tranche}] ${row.id}`,
     `#${row.issue}`,
     row.pr ? `#${row.pr.number}` : NO_VALUE,
-    `${renderStateText(row.state, row.pauseDisposition)}${engineRunNote(row.engine)}${removedRunnerNote(row)}`,
+    `${renderStateText(row.state, row.pauseDisposition)}${runWaitNote(row)}${engineRunNote(row.engine)}${removedRunnerNote(row)}`,
     row.round === null ? NO_VALUE : String(row.round),
     phaseCell(row),
     inPhaseCell(row),
