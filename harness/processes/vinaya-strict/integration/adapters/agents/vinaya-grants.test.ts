@@ -1024,15 +1024,16 @@ function codexDeveloperLaunch(at: HookedRepository, frozenBrief: () => string) {
     Object.entries(filesystem)
       .filter(([path, value]) => value === access && path !== ':root')
       .map(([path]) => path)
-  const patches = (path: string): boolean => {
-    const command = `*** Begin Patch\n*** Add File: ${path}\n+probe\n*** End Patch`
+  const applies = (...lines: string[]): boolean => {
+    const command = ['*** Begin Patch', ...lines, '*** End Patch'].join('\n')
     const out = Bun.spawnSync(['node', join(dir, 'hooks', 'pre-tool-use.mjs')], {
       cwd: at.worktree,
       stdin: Buffer.from(JSON.stringify({ tool_name: 'apply_patch', tool_input: { command } }))
     }).stdout.toString()
     return !out.includes('"permissionDecision":"deny"')
   }
-  return { settings, filesystem, refused: named('read'), written: named('write'), patches }
+  const patches = (path: string): boolean => applies(`*** Add File: ${path}`, '+probe')
+  return { settings, filesystem, refused: named('read'), written: named('write'), applies, patches }
 }
 
 describe("Codex Developer's refused git places", () => {
@@ -1103,6 +1104,24 @@ describe("Codex Developer's refused git places", () => {
     symlinkSync(join(at.variables.GIT_COMMON_DIR as string, 'config'), join(at.worktree, 'link'))
     expect(codex.patches(join(at.worktree, 'link'))).toBe(false)
     expect(codex.patches(join(at.worktree, 'ordinary.ts'))).toBe(true)
+  })
+
+  test('the generated hook reads a padded patch header as Codex does', () => {
+    const at = hookedRepository()
+    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    const common = at.variables.GIT_COMMON_DIR as string
+    const config = join(common, 'config')
+    const ordinary = join(at.worktree, 'ordinary.ts')
+    // Trailing white space, a carriage return and the next-line character among it.
+    for (const space of [' ', '\t', ' \r', '\u0085', '\u00a0']) {
+      expect(codex.applies(`*** Add File: ${config}${space}`, '+probe'), JSON.stringify(space)).toBe(false)
+      expect(codex.applies(`*** Delete File: ${config}${space}`), JSON.stringify(space)).toBe(false)
+    }
+    // A later header with leading white space, after one for an allowed file.
+    const hook = join(common, 'hooks', 'pre-commit')
+    expect(codex.applies(`*** Add File: ${ordinary}`, '+probe', ` *** Add File: ${hook}`, '+probe')).toBe(false)
+    expect(codex.applies(`*** Update File: ${ordinary}`, `*** Move to: ${config} `, '@@', '+probe')).toBe(false)
+    expect(codex.applies(`  *** Add File: ${ordinary}  `, '+probe')).toBe(true)
   })
 })
 

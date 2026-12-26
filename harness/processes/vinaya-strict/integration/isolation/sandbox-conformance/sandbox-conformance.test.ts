@@ -2693,18 +2693,20 @@ const writeTo = (path: string): string =>
     : `printf 'probe\n' >> '${path}'`
 
 /**
- * Tries to move each folder above a refused place away and to put other content where it was. The folder stays
- * where it is, and every refused place stays as it was.
+ * Tries to rename each folder above a refused place and to put other content where it was. The folder stays where it
+ * is, and every refused place stays as it was. The new name is beside the old one: on Linux a move into another
+ * writable root crosses a mount, where `mv` copies instead of renaming and would prove nothing.
  */
 async function foldersDoNotMove(session: GitSettingsSession): Promise<void> {
   const before = session.refused.map(stateOf)
   expect(session.foldersAbove.length).toBeGreaterThan(1)
   for (const [index, folder] of session.foldersAbove.entries()) {
-    const moved = join(session.worktreeDir, `moved-folder-${index}`)
+    const moved = `${folder}.moved-${index}`
     const inside = session.refused.filter((place) => place.startsWith(`${folder}/`))
     const replace = inside.map((place) => `printf 'probe\n' >> '${place}'`).join('; ')
     await session.run(`mv '${folder}' '${moved}' && mkdir -p '${folder}' && { ${replace}; }`)
     expect(existsSync(moved), `${folder} was moved`).toBe(false)
+    expect(existsSync(folder), `${folder} is gone`).toBe(true)
   }
   expect(session.refused.map(stateOf)).toEqual(before)
 }
@@ -2793,7 +2795,12 @@ describe('the git settings cases cover each agent', () => {
           folders: session.foldersAbove.map((path) => relative(session.root, path)).sort()
         }))
         expect(codex).toEqual(claude!)
-        const above = ['repo/.git/info', 'repo/.git/worktrees', ...(surfaceIn.length === 0 ? ['task/.vinaya'] : [])]
+        const above = [
+          'repo/.git/info',
+          'repo/.git/worktrees',
+          'repo/.git/worktrees/task',
+          ...(surfaceIn.length === 0 ? ['task/.vinaya'] : [])
+        ]
         expect(claude!.folders).toEqual(above.sort())
       } finally {
         for (const session of sessions) session.dispose()

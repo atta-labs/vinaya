@@ -719,12 +719,11 @@ export type GitSettingsSession = {
   dispose(): void
 }
 
-/** Every folder strictly inside one of `roots`, and not itself one, that lies above one of `places`. */
+/** Every folder above one of `places` that lies strictly inside one of `roots`, a root inside another root included. */
 function foldersBetween(places: readonly string[], roots: readonly string[]): string[] {
   const folders = new Set<string>()
   for (const place of places)
-    for (let at = dirname(place); roots.some((root) => at.startsWith(`${root}/`)); at = dirname(at))
-      if (!roots.includes(at)) folders.add(at)
+    for (let at = dirname(place); roots.some((root) => at.startsWith(`${root}/`)); at = dirname(at)) folders.add(at)
   return [...folders]
 }
 

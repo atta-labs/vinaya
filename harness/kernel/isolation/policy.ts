@@ -461,10 +461,20 @@ const inside = (path, root) => {
   const boundary = canonical(root)
   return candidate === boundary || candidate.startsWith(boundary.endsWith(sep) ? boundary : boundary + sep)
 }
+// Codex reads a patch header with the white space around the line removed, so it is removed here too: the same
+// characters, and in one pass, since a hook that runs out of time refuses nothing.
+const SPACE = /\p{White_Space}/u
+const trimmedLine = (line) => {
+  let start = 0
+  let end = line.length
+  while (start < end && SPACE.test(line[start])) start += 1
+  while (end > start && SPACE.test(line[end - 1])) end -= 1
+  return line.slice(start, end)
+}
 const patchPaths = (patch) => {
   const found = []
-  for (const line of String(patch).split(/\r?\n/)) {
-    const match = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line) || /^\*\*\* Move to: (.+)$/.exec(line)
+  for (const line of String(patch).split('\n')) {
+    const match = /^\*\*\* (?:Add File|Update File|Delete File|Move to): ([\s\S]+)$/.exec(trimmedLine(line))
     if (match) found.push(match[1])
   }
   return found
