@@ -453,7 +453,7 @@ import {
 } from '../executing/review-input'
 import { resolveRoleDoctrineText } from '../integration/roles/plan'
 import {
-  developerPrompt,
+  developerPromptWithRulings,
   type DeveloperPromptFacts,
   developerTurnKind,
   withDefaultMergeConflict
@@ -1883,7 +1883,7 @@ export interface EngineRunOptions {
   developerFacts?: () => Promise<DeveloperPromptFacts>
   /** Told when the Developer step starts, so the live context records the head and base that turn publishes against. */
   beginDeveloperTurn?: () => Promise<void | DeveloperTurnStart>
-  /** Called when a newer ruling resumes the halted run, so the next Developer turn carries the rulings' text. */
+  /** Called when a newer ruling resumes the halted run, so the next round-test step runs the tests again. */
   onRulingResume?: () => void
   /** Reads the kind of the ruling that resumed the run, for the Log; the real pause, resolution and forge reads unless a test supplies its own. */
   readResumeRulingKind?: typeof readResumeRulingKind
@@ -2619,6 +2619,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           if (context.nodeId === 'validate-developer-output') {
             const develop = context.results.develop as { sessionId?: string; events?: unknown[] } | undefined
             options.completeDeveloperTurn?.(develop?.sessionId ?? sessionIdOf(develop?.events ?? []) ?? null)
+            // The agent's step ended with a result, in this process or an earlier one.
+            giveHeldDeveloperRulings(options.runtimeDir, args.task)
           }
           if (context.nodeId === 'validate-reviewer-outputs' || context.nodeId === 'validate-developer-output')
             restoreCheckpointUsage(options.taskInput, args.agent, context.results)
@@ -3177,13 +3179,19 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                       }
                     }
                     // A conflict turn already leads with its recorded conflict: the pre-turn merge adds no second one.
+                    const built = developerPromptWithRulings(
+                      rendered,
+                      {
+                        ...facts,
+                        openMergeFiles: begun?.openMergeFiles ?? null,
+                        givenRulings: readDeveloperRulings(options.runtimeDir, args.task).given
+                      },
+                      results,
+                      context
+                    )
+                    holdDeveloperRulings(options.runtimeDir, args.task, built.heldRulings)
                     return withDefaultMergeConflict(
-                      developerPrompt(
-                        rendered,
-                        { ...facts, openMergeFiles: begun?.openMergeFiles ?? null },
-                        results,
-                        context
-                      ),
+                      built.prompt,
                       developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
                     )
                   },
@@ -4808,6 +4816,56 @@ export async function liveTaskInput(
 /** Where the Developer's required sources are stored for `task`: under the runtime directory, never the repository. */
 export const developerSourceStoreDir = (runtimeDir: string, task: number): string => sourceStoreDir(runtimeDir, task)
 
+/** The rulings record of the task's Developer turns, kept beside its sources so a new process reads it too. */
+type DeveloperRulings = {
+  /** The rulings a Developer turn that ended with a result held. */
+  given: string[]
+  /** The rulings the newest finished prompt holds; they are given once that turn's result arrives. */
+  held: string[]
+}
+
+const developerRulingsPath = (runtimeDir: string, task: number): string =>
+  join(developerSourceStoreDir(runtimeDir, task), 'developer-rulings.json')
+
+/** A record that is absent or cannot be read counts as nothing given. */
+function readDeveloperRulings(runtimeDir: string, task: number): DeveloperRulings {
+  const keys = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : []
+  try {
+    const record = JSON.parse(readFileSync(developerRulingsPath(runtimeDir, task), 'utf8')) as Record<string, unknown>
+    return { given: keys(record.given), held: keys(record.held) }
+  } catch {
+    return { given: [], held: [] }
+  }
+}
+
+function writeDeveloperRulings(runtimeDir: string, task: number, record: DeveloperRulings): void {
+  const path = developerRulingsPath(runtimeDir, task)
+  try {
+    mkdirSync(developerSourceStoreDir(runtimeDir, task), { recursive: true })
+    // Replaced whole, so a process that dies while writing leaves the earlier record.
+    writeFileSync(`${path}.next`, `${JSON.stringify(record)}\n`)
+    renameSync(`${path}.next`, path)
+  } catch {
+    // An earlier prompt's held list must not outlive this one: without a record the rulings are shown again.
+    try {
+      rmSync(path, { force: true })
+    } catch {}
+  }
+}
+
+/** Replaces the held list with the rulings the finished prompt holds; a prompt that never runs gives nothing. */
+function holdDeveloperRulings(runtimeDir: string, task: number, held: string[]): void {
+  writeDeveloperRulings(runtimeDir, task, { given: readDeveloperRulings(runtimeDir, task).given, held })
+}
+
+/** The Developer turn ended with a result: what its own prompt held is now given. */
+function giveHeldDeveloperRulings(runtimeDir: string, task: number): void {
+  const { given, held } = readDeveloperRulings(runtimeDir, task)
+  if (held.length === 0) return
+  writeDeveloperRulings(runtimeDir, task, { given: [...new Set([...given, ...held])], held: [] })
+}
+
 /** The Developer's prompt facts as the review loop reads them for the same Issue, read when its step starts. */
 export function liveDeveloperFacts(input: {
   /** A complete forge replacing the live one; absent means the live forge. */
@@ -4825,8 +4883,6 @@ export function liveDeveloperFacts(input: {
   round: () => number
   /** The refusal the Developer's last publication met, read each time the step starts. */
   lastPushRefusal?: () => string | null
-  /** Whether this turn is the first after a resume from a ruling; reading it clears it. */
-  takeRulingsOwed?: () => boolean
 }): () => Promise<DeveloperPromptFacts> {
   const { task, repoRoot, runtimeDir, branch, worktreePath } = input
   const forge: EngineForge = retryingForge(
@@ -4905,7 +4961,7 @@ export function liveDeveloperFacts(input: {
       })(),
       keptWork: readUnpublishedWork(worktreePath, input.resolvePublicationHead ? remoteHead : undefined),
       lastPushRefusal: input.lastPushRefusal?.() ?? null,
-      rulingsOwed: input.takeRulingsOwed?.() ?? false,
+      pullRequest: pr?.number ?? null,
       resume: {
         task,
         branch,
@@ -5346,10 +5402,8 @@ async function runLive(
     process.env[RUNTIME_DIR_ENV_KEY] = runtimeDir
     resetRuntimeDirCache()
   }
-  // The first Developer turn after a resume from a ruling carries the rulings' text, once.
-  const rulings = { owed: opts.rulingsOwed === true }
-  // The next round-test step after a ruling resume runs the tests again. It reads its own signal, because the
-  // Developer turn consumes `rulings.owed`; a driver started to continue after a ruling owes the same re-run.
+  // The next round-test step after a ruling resume runs the tests again; a driver started to continue after a
+  // ruling owes the same re-run. The rulings' words reach the Developer from the durable record, not from this mark.
   const roundTestsRerun = { owed: opts.rulingsOwed === true }
   refuseRemovedRunnersTask(runtimeDir, args.task)
   bindTrialRun(runtimeDir, args.task, opts.trial !== undefined, true)
@@ -5574,11 +5628,6 @@ async function runLive(
   }
   const baseFacts = liveDeveloperFacts({
     ...(resolvePublicationHead ? { resolvePublicationHead } : {}),
-    takeRulingsOwed: () => {
-      const owed = rulings.owed
-      rulings.owed = false
-      return owed
-    },
     task: args.task,
     repoRoot,
     runtimeDir,
@@ -5660,7 +5709,6 @@ async function runLive(
           })()
         }),
     onRulingResume: () => {
-      rulings.owed = true
       roundTestsRerun.owed = true
     },
     onInputRecovery: () => {
@@ -5823,7 +5871,6 @@ async function runShadowLive(
     sink: createEngineLogSink({ resolveLogDestination: () => folder, unresolvedLogDestination: () => folder }),
     startHost: startDevToolsHost,
     developerFacts: liveDeveloperFacts({
-      takeRulingsOwed: () => false,
       task: args.task,
       repoRoot: checkout,
       runtimeDir,
@@ -5903,7 +5950,7 @@ export async function publishedRunFinished(
 /** Set on the environment of an Engine child the supervisor started: the child runs the task itself, supervising nothing. */
 export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
 export const ENGINE_STARTUP_RATE_LIMIT_ENV = 'VINAYA_ENGINE_STARTUP_RATE_LIMIT_EXIT'
-/** Set on a child that continues a run from a ruling: its first Developer turn carries the rulings, as a resumed run's does. */
+/** Set on a child that continues a run from a ruling: its next round-test step runs the tests again. */
 export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
 const ENGINE_SOURCE_REVISION_ENV = 'VINAYA_ENGINE_SOURCE_REVISION'
 const ENGINE_SOURCE_LOCK_ENV = 'VINAYA_ENGINE_SOURCE_LOCK'

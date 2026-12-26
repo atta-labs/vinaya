@@ -212,6 +212,7 @@ import {
   ENGINE_STARTUP_RATE_LIMIT_ENV,
   engineRejectionExitCode,
   superviseLive,
+  runShadowEngine,
   selfHostedSourceOrigin,
   withReservedEngineChild
 } from '../bin/run-engine'
@@ -4814,6 +4815,165 @@ describe('merge left open: a conflict the Developer may not write', () => {
   })
 })
 
+/** A stand-in Developer agent's lines: each agent names its session its own way. */
+const sessionLines = [
+  '{"type":"system","session_id":"s1"}',
+  '{"type":"thread.started","thread_id":"s1"}',
+  '{"type":"result","session_id":"s1"}'
+]
+const ISSUE_RULING = 'Ruling on the Issue: keep the probe line golf.'
+const PR_RULING = 'Ruling on the pull request: accept the narrower scope.'
+const LATER_RULING = 'A later ruling: drop the second flag.'
+
+/**
+ * One task run by several `runEngine` calls sharing a runtime directory: the Developer is spawned, its prompt read,
+ * and the rulings the forge holds are the test's to change between calls.
+ */
+function ruledRun(runtimeDir = fixtureDir('ruled-run-')) {
+  const forge = { issueRulings: [] as string[], rulings: [] as string[] }
+  const prompts: string[] = []
+  /** One `runEngine` call: how often the gates send the Developer back, whether they break, and how a turn ends. */
+  const run = async (how: { red?: number; fail?: boolean; halt?: boolean; extra?: Partial<EngineRunOptions> } = {}) => {
+    const { options } = stubRun({ runtimeDir })
+    let red = how.red ?? 0
+    const stubbed = options.actions!
+    const inner = options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    // A paused run keeps its driver lock, held here by this very process: the next call stands for a new one.
+    clearDriverLock(runtimeDir, 7)
+    return runEngine({
+      ...options,
+      actions: {
+        ...stubbed,
+        'harness.run-gates': async (context) => {
+          if (how.halt) throw new Error('the host went away')
+          return stubbed['harness.run-gates']!(context)
+        },
+        'vinaya.assess-gate': async (context) => {
+          if (red === 0) return stubbed['vinaya.assess-gate']!(context)
+          red -= 1
+          return gateSendBack()
+        }
+      },
+      developerFacts: async () => ({ ...FACTS, issueRulings: forge.issueRulings, rulings: forge.rulings }),
+      spawnFn: ((command: string, args: string[], spawnOptions: never) => {
+        const role = (args[args.indexOf('--settings') + 1] ?? '').split('/').at(-2) ?? ''
+        if (role !== 'developer') return inner(command, args, spawnOptions)
+        const child = stubAgent(role, how.fail ? [] : sessionLines)
+        if (how.fail) {
+          const on = child.on.bind(child) as (event: string, listener: (code: number | null) => void) => void
+          child.on = ((event: string, listener: (code: number | null) => void) =>
+            on(event, event === 'close' ? () => listener(1) : listener)) as typeof child.on
+        }
+        const index = prompts.push('') - 1
+        const stdin = child.stdin!
+        const write = stdin.write.bind(stdin)
+        stdin.write = ((chunk: string) => {
+          prompts[index] += String(chunk)
+          return write(chunk)
+        }) as typeof stdin.write
+        return child
+      }) as never,
+      ...how.extra
+    })
+  }
+  const recordPath = join(developerSourceStoreDir(runtimeDir, 7), 'developer-rulings.json')
+  return { runtimeDir, forge, prompts, run, recordPath }
+}
+
+/** The gate assessment's record that sends the Developer back, newer than any before it. */
+let sendBacks = 0
+function gateSendBack() {
+  sendBacks += 1
+  const record = { seq: sendBacks, state: { rounds: [] }, sendBack: { kind: 'gate-red' }, decision: { type: 'revise' } }
+  return { exitCode: 1, stdout: JSON.stringify(record) }
+}
+
+const isContinued = (prompt: string) => !prompt.includes('# Frozen brief')
+
+describe('a ruling not yet given', () => {
+  /** A run stopped after its first Developer turn, with rulings posted while it was stopped. */
+  async function stopped() {
+    const task = ruledRun()
+    expect((await task.run({ halt: true })).exitCode).toBe(2)
+    task.forge.issueRulings = [ISSUE_RULING]
+    task.forge.rulings = [PR_RULING]
+    return task
+  }
+
+  test('reaches a continued session on a plain start of the stopped run, and is not repeated after a result', async () => {
+    const task = await stopped()
+    await task.run({ red: 2 })
+    expect(task.prompts).toHaveLength(3)
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).toContain(ISSUE_RULING)
+    expect(task.prompts[1]).toContain(PR_RULING)
+    expect(isContinued(task.prompts[2]!)).toBe(true)
+    expect(task.prompts[2]).not.toContain(ISSUE_RULING)
+    expect(task.prompts[2]).not.toContain(PR_RULING)
+  }, 60_000)
+
+  test('stays owed to the next turn when a turn ends with no result', async () => {
+    const task = await stopped()
+    await task.run({ red: 1, fail: true })
+    expect(task.prompts[1]).toContain(ISSUE_RULING)
+    // The stopped turn runs again from its checkpoint.
+    await task.run()
+    expect(task.prompts).toHaveLength(3)
+    const next = task.prompts[2]!
+    expect(isContinued(next)).toBe(true)
+    expect(next).toContain(ISSUE_RULING)
+    expect(next).toContain(PR_RULING)
+  }, 60_000)
+
+  test('held by a fresh session’s first prompt is not repeated once that turn ended with a result', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ red: 1 })
+    expect(task.prompts).toHaveLength(2)
+    expect(task.prompts[0]).toContain(ISSUE_RULING)
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).not.toContain(ISSUE_RULING)
+  }, 60_000)
+
+  test('changes no record on a turn that starts no agent', async () => {
+    const task = await stopped()
+    await task.run({ red: 1, fail: true })
+    const before = readFileSync(task.recordPath, 'utf8')
+    const launched = task.prompts.length
+    await task.run({
+      red: 1,
+      extra: { beginDeveloperTurn: async () => ({ conflictFiles: null, unwritableFiles: ['.claude/x.md'] }) }
+    })
+    expect(task.prompts).toHaveLength(launched)
+    expect(readFileSync(task.recordPath, 'utf8')).toBe(before)
+  }, 60_000)
+
+  test('changes no given record when the read of the rulings fails', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    const given = () => (JSON.parse(readFileSync(task.recordPath, 'utf8')) as { given: string[] }).given
+    const before = given()
+    expect(before).toHaveLength(1)
+    // A failed read of the Issue's rulings returns an empty list.
+    task.forge.issueRulings = []
+    await task.run({ red: 1 })
+    expect(task.prompts).toHaveLength(2)
+    expect(given()).toEqual(before)
+  }, 60_000)
+
+  test('is given once by a run that has no record', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    rmSync(task.recordPath)
+    await task.run({ red: 2 })
+    expect(task.prompts).toHaveLength(3)
+    expect(task.prompts[1]).toContain(ISSUE_RULING)
+    expect(task.prompts[2]).not.toContain(ISSUE_RULING)
+  }, 60_000)
+})
+
 describe('a supervised child killed while it waits', () => {
   const FIXTURE = resolve(import.meta.dir, 'fixtures/supervised-run-child.ts')
   const TASK_ID = 7
@@ -4887,9 +5047,16 @@ describe('a supervised child killed while it waits', () => {
       })
     }
     /** A run that paused for a Principal, leaving its checkpoint and pause record. */
-    const holdPause = async (): Promise<void> => {
+    const holdPause = async (developerLines?: string[]): Promise<void> => {
       const first = stubRun({ failAt: 'run-mechanical-gates', runtimeDir })
       first.options.args = { task: TASK_ID, agent, dryRun: false }
+      if (developerLines) {
+        const inner = first.options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+        first.options.spawnFn = ((command: string, args: string[], spawnOptions: never) =>
+          args.join(' ').includes('/developer/')
+            ? stubAgent('developer', developerLines)
+            : inner(command, args, spawnOptions)) as never
+      }
       expect((await runEngine(first.options)).exitCode).toBe(2)
       writePauseState(runtimeDir, {
         ...readPauseState(runtimeDir, TASK_ID)!,
@@ -5014,5 +5181,99 @@ describe('a supervised child killed while it waits', () => {
         expect(await supervised).toBe(143)
         expect(world.of('start')).toHaveLength(1)
       }, 240_000)
+
+      for (const death of ['before the prompt', 'behind the prompt', 'a second time'] as const)
+        test(`a ruling survives the process: a child killed ${death} leaves its words to the next one ${where}`, async () => {
+          const world = killWorld(agent, checkout)
+          const held = death === 'before the prompt' ? 'facts' : 'agent'
+          world.set('pr-state', 'MERGED')
+          // The first Developer turn holds no ruling; one is posted while the gates that send it back run.
+          world.set('rulings', '[]')
+          world.set('red-gates', JSON.stringify([`hold-${held}`]))
+          const supervised = world.supervise()
+          const first = await world.child(`held-${held}`, 1)
+          let children = 2
+          if (death === 'a second time') {
+            process.kill(first, 'SIGKILL')
+            const second = await world.child(`held-${held}`, 2)
+            world.unset(`hold-${held}`)
+            process.kill(second, 'SIGKILL')
+            children = 3
+          } else {
+            world.unset(`hold-${held}`)
+            process.kill(first, 'SIGKILL')
+          }
+          expect(await supervised).toBe(0)
+          expect(world.of('start')).toHaveLength(children)
+          const last = world.of('prompt').at(-1)!
+          expect(last.pid).toBe(world.of('start').at(-1)!.pid)
+          expect(last.continued).toBe(true)
+          expect(last.text).toContain(ISSUE_RULING)
+        }, 240_000)
+
+      test(`a ruling survives the process: one a waiting child received outlives that child ${where}`, async () => {
+        const world = killWorld(agent, checkout)
+        await world.holdPause(sessionLines)
+        world.set('pr-state', 'MERGED')
+        world.set('rulings', '[]')
+        const supervised = world.supervise()
+        const first = await world.child('paused', 1)
+        world.set('red-gates', JSON.stringify(['hold-agent']))
+        world.set('ruling')
+        expect(await world.child('held-agent', 1)).toBe(first)
+        world.unset('hold-agent')
+        process.kill(first, 'SIGKILL')
+        expect(await supervised).toBe(0)
+        const last = world.of('prompt').at(-1)!
+        expect(last.pid).not.toBe(first)
+        expect(last.continued).toBe(true)
+        expect(last.text).toContain(ISSUE_RULING)
+      }, 240_000)
     }
+
+  test('a ruling survives the process: a turn saved before it and judged after it by a new one leaves it owed', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    const control = createRunControl()
+    await task.run({
+      extra: {
+        control,
+        observe: (event) => {
+          if (event.type === 'node:complete' && event.nodeId === 'develop') control.halt('stopped before validation')
+        }
+      }
+    })
+    task.forge.issueRulings = [ISSUE_RULING, LATER_RULING]
+    await task.run({ red: 1 })
+    expect(task.prompts).toHaveLength(2)
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).toContain(LATER_RULING)
+    expect(task.prompts[1]).not.toContain(ISSUE_RULING)
+  }, 60_000)
+
+  test('a ruling survives the process: a record that cannot be read gives the words', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    writeFileSync(task.recordPath, '{ cut short')
+    await task.run({ red: 1 })
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).toContain(ISSUE_RULING)
+  }, 60_000)
+
+  test('a ruling survives the process: a shadow run leaves no record in the live run’s directory', async () => {
+    const live = fixtureDir('ruled-live-')
+    const shadow = fixtureDir('ruled-shadow-')
+    const { options } = stubRun({ runtimeDir: shadow })
+    await runShadowEngine({
+      ...options,
+      taskInput: { ...options.taskInput, bound: {} } as TaskInput,
+      liveRuntimeDir: live,
+      // A shadow run derives its sockets from its own key, which the stub host does not expect.
+      startHost: async () => ({ close: async () => {} }),
+      developerFacts: async () => ({ ...FACTS, issueRulings: [ISSUE_RULING] })
+    })
+    expect(existsSync(join(developerSourceStoreDir(shadow, 7), 'developer-rulings.json'))).toBe(true)
+    expect(existsSync(developerSourceStoreDir(live, 7))).toBe(false)
+  }, 60_000)
 })
