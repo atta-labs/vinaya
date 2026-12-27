@@ -28,6 +28,8 @@ import {
   DescriptionItem,
   DescriptionList,
   Flex,
+  Frame,
+  FrameSurface,
   Heading,
   StatePanel,
   StatusMark,
@@ -84,10 +86,10 @@ function PageHeading(props: HeadingProps) {
   return <Heading plain={useContext(PictureContext)} {...props} />
 }
 
-/** A section's small mono heading, as on the board. */
+/** A panel's title on its frame, as on Statistics. */
 function SectionHeading({ children }: { children: ReactNode }) {
   return (
-    <PageHeading level={2} size='xs' weight='medium' family='mono' caps tracking='widest' tone='muted'>
+    <PageHeading level={2} size='lg' weight='semibold' tone='foreground' className='m-0'>
       {children}
     </PageHeading>
   )
@@ -153,7 +155,6 @@ function WaitingNotice({ repository, task, now }: { repository: string; task: Ta
       aria-label='What to do'
       variant={task.state === 'needs_you' ? 'warning' : 'destructive'}
       emphasis='strong'
-      className='mx-4 mt-5 sm:mx-7'
     >
       <AlertTitle level={picture ? undefined : 2}>
         WAITING ON YOU · {durationText(elapsedSince(now, task.attentionSince))} · SINCE{' '}
@@ -207,22 +208,23 @@ function RoundCard({
 }) {
   const { paused } = useMotion()
   return (
-    <Card variant='flat' className='flex w-75 shrink-0 flex-col overflow-hidden sm:w-90'>
-      <div className='flex items-baseline gap-2.5 whitespace-nowrap border-b border-border px-3.5 py-3'>
-        <PageHeading level={3} size='lg' family='mono'>
-          Round {round.n}
-        </PageHeading>
-        <Text as='span' size='xs' tone='muted' className='truncate'>
+    <FrameSurface className='flex w-75 shrink-0 flex-col overflow-hidden sm:w-90'>
+      <div className='flex flex-col gap-0.5 border-b border-border px-3.5 py-3'>
+        <div className='flex items-center justify-between gap-2.5'>
+          <PageHeading level={3} size='lg' weight='semibold' tone='foreground' className='m-0'>
+            Round {round.n}
+          </PageHeading>
+          {round.outcome ? (
+            <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0' />
+          ) : (
+            <Text as='span' size='xs' tone='muted'>
+              {UNKNOWN}
+            </Text>
+          )}
+        </div>
+        <Text as='span' size='xs' tone='muted'>
           started {updateTimeText(round.startedAt, timeZone)} · {durationText(round.wallMs)}
         </Text>
-        <span className='flex-1' />
-        {round.outcome ? (
-          <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0 self-center' />
-        ) : (
-          <Text as='span' size='xs' tone='muted'>
-            {UNKNOWN}
-          </Text>
-        )}
       </div>
       {round.seats.map(({ seat, state, startedAt, endedAt }) => {
         const title = seatTitle(seat)
@@ -292,7 +294,7 @@ function RoundCard({
           </div>
         )
       })}
-    </Card>
+    </FrameSurface>
   )
 }
 
@@ -301,43 +303,45 @@ const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoo
   const latest = task.rounds.at(-1)?.n ?? 0
   const unreached = Math.max(0, (task.roundLimit ?? latest) - latest)
   return (
-    <section aria-label='Rounds' className='flex flex-col gap-3'>
-      <div className='flex flex-wrap items-baseline gap-3.5'>
-        <SectionHeading>Rounds</SectionHeading>
-        {task.rounds.length > 0 && onChoose ? (
-          <Text as='span' size='xs' tone='muted'>
-            Click an agent: the terminal jumps to its turn.
-          </Text>
-        ) : null}
-      </div>
-      {task.rounds.length === 0 ? <StatePanel size='line' state='empty' title='No rounds recorded.' /> : null}
-      {/* One row of rounds that scrolls sideways, as the board's round columns do, however many rounds the run reaches. */}
-      <div className='flex gap-3 overflow-x-auto pb-2'>
-        {task.rounds.map((round) => (
-          <RoundCard
-            key={round.n}
-            round={round}
-            runStartedAt={task.startedAt}
-            timeZone={task.timeZone}
-            onChoose={onChoose}
-          />
-        ))}
-        {Array.from({ length: unreached }, (_, index) => latest + index + 1).map((n) => (
-          <Card
-            key={n}
-            variant='placeholder'
-            className='flex w-75 shrink-0 flex-col items-center justify-center gap-1 px-3.5 py-3 opacity-60 sm:w-90'
-            data-round-unreached={n}
-          >
-            <Text as='span' size='lg' family='mono' weight='bold' tone='muted'>
-              Round {n}
+    <section aria-label='Rounds'>
+      <Frame className='flex flex-col'>
+        <div className='flex flex-wrap items-baseline gap-3 px-4 pt-2.5 pb-1'>
+          <SectionHeading>Rounds</SectionHeading>
+          {task.rounds.length > 0 && onChoose ? (
+            <Text as='span' size='xs' tone='muted'>
+              Click an agent: the terminal jumps to its turn.
             </Text>
-            <Text as='span' size='xs' family='mono' tone='muted'>
-              Not started yet
-            </Text>
-          </Card>
-        ))}
-      </div>
+          ) : null}
+        </div>
+        {task.rounds.length === 0 ? <StatePanel size='line' state='empty' title='No rounds recorded.' /> : null}
+        {/* One row of rounds that scrolls sideways, as the board's round columns do, however many rounds the run reaches. */}
+        <div className='flex gap-2 overflow-x-auto'>
+          {task.rounds.map((round) => (
+            <RoundCard
+              key={round.n}
+              round={round}
+              runStartedAt={task.startedAt}
+              timeZone={task.timeZone}
+              onChoose={onChoose}
+            />
+          ))}
+          {Array.from({ length: unreached }, (_, index) => latest + index + 1).map((n) => (
+            <Card
+              key={n}
+              variant='placeholder'
+              className='flex w-75 shrink-0 flex-col items-center justify-center gap-1 px-3.5 py-3 opacity-60 sm:w-90'
+              data-round-unreached={n}
+            >
+              <Text as='span' size='lg' family='mono' weight='bold' tone='muted'>
+                Round {n}
+              </Text>
+              <Text as='span' size='xs' family='mono' tone='muted'>
+                Not started yet
+              </Text>
+            </Card>
+          ))}
+        </div>
+      </Frame>
     </section>
   )
 })
@@ -358,10 +362,14 @@ function Details({ rows, className }: { rows: Detail[]; className?: string }) {
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Card variant='flat' role='region' aria-label={title} className='flex flex-col gap-2.5 p-4'>
-      <SectionHeading>{title}</SectionHeading>
-      {children}
-    </Card>
+    <section aria-label={title}>
+      <FrameSurface className='flex flex-col gap-3 px-5 py-4'>
+        <PageHeading level={2} size='sm' weight='semibold' tone='foreground' className='m-0'>
+          {title}
+        </PageHeading>
+        {children}
+      </FrameSurface>
+    </section>
   )
 }
 
@@ -421,36 +429,38 @@ function whatRan({ ran }: TaskView): Detail[] {
 
 function SidePanels({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
   return (
-    <Flex role='complementary' aria-label='Task details' direction='column' gap={5} className='min-w-0'>
-      <Panel title='What ran'>
-        <Details rows={whatRan(task)} />
-      </Panel>
-      <Panel title='Where the time went'>
-        <Details rows={timeByRole(task, now)} />
-      </Panel>
-      <Tokens task={task} />
-      <Panel title='Stated confidence'>
-        {task.rounds.length ? (
-          <Details rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
-        ) : (
-          <Fact>{UNKNOWN}</Fact>
-        )}
-      </Panel>
-      <Panel title='Facts'>
-        <Details
-          rows={[
-            ['Repository', repository],
-            ['Machine', task.machine ?? UNKNOWN],
-            ['Model', task.model ?? UNKNOWN],
-            ['Round limit', String(task.roundLimit ?? UNKNOWN)],
-            [
-              'Merged',
-              task.prState === 'merged' ? updateTimeText(task.prStateSince, task.timeZone) : 'not yet, per the Log'
-            ]
-          ]}
-        />
-      </Panel>
-    </Flex>
+    <Frame className='min-w-0'>
+      <Flex role='complementary' aria-label='Task details' direction='column' gap={2}>
+        <Panel title='What ran'>
+          <Details rows={whatRan(task)} />
+        </Panel>
+        <Panel title='Where the time went'>
+          <Details rows={timeByRole(task, now)} />
+        </Panel>
+        <Tokens task={task} />
+        <Panel title='Stated confidence'>
+          {task.rounds.length ? (
+            <Details rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
+          ) : (
+            <Fact>{UNKNOWN}</Fact>
+          )}
+        </Panel>
+        <Panel title='Facts'>
+          <Details
+            rows={[
+              ['Repository', repository],
+              ['Machine', task.machine ?? UNKNOWN],
+              ['Model', task.model ?? UNKNOWN],
+              ['Round limit', String(task.roundLimit ?? UNKNOWN)],
+              [
+                'Merged',
+                task.prState === 'merged' ? updateTimeText(task.prStateSince, task.timeZone) : 'not yet, per the Log'
+              ]
+            ]}
+          />
+        </Panel>
+      </Flex>
+    </Frame>
   )
 }
 
@@ -528,68 +538,70 @@ function TaskPageBody({
   const reconnect = useReconnect(status, onRetry)
   return (
     <KeepPlace pending={reconnect.retrying} role='group' aria-label={`Task ${taskNumber}`} className='flex-initial'>
-      <div className='flex flex-col gap-2.5 border-b border-border px-4 pt-5.5 pb-5 sm:px-7'>
-        <Text as='div' size='sm' family='mono'>
-          <Breadcrumb>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink asChild>
-                  <NextLink href={backHref} variant='nav' className='inline-flex items-center gap-1.5'>
-                    <ArrowLeft aria-hidden className='size-3.5' />
-                    Mission Control
-                  </NextLink>
-                </BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
-              <BreadcrumbItem>{repository}</BreadcrumbItem>
-              <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
-              <BreadcrumbItem>
-                <BreadcrumbPage>{taskNumber}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
-        </Text>
-        <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
-          <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
-            {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
-          </PageHeading>
-          {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
+      <div className='flex flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:pt-5 sm:pb-7'>
+        <Frame>
+          <FrameSurface className='flex flex-col gap-2.5 px-5 py-4'>
+            <Text as='div' size='sm' family='mono'>
+              <Breadcrumb>
+                <BreadcrumbList>
+                  <BreadcrumbItem>
+                    <BreadcrumbLink asChild>
+                      <NextLink href={backHref} variant='nav' className='inline-flex items-center gap-1.5'>
+                        <ArrowLeft aria-hidden className='size-3.5' />
+                        Mission Control
+                      </NextLink>
+                    </BreadcrumbLink>
+                  </BreadcrumbItem>
+                  <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
+                  <BreadcrumbItem>{repository}</BreadcrumbItem>
+                  <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
+                  <BreadcrumbItem>
+                    <BreadcrumbPage>{taskNumber}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </BreadcrumbList>
+              </Breadcrumb>
+            </Text>
+            <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
+              <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
+                {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
+              </PageHeading>
+              {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
+            </div>
+            {task && <TaskFactsLine repository={repository} task={task} now={now} />}
+          </FrameSurface>
+        </Frame>
+        {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
+        {status && task ? <ConnectionNotice status={status} reconnect={reconnect} /> : null}
+        {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
+        {task && PERSON_NEEDED_STATES.includes(task.state) && (
+          <WaitingNotice repository={repository} task={task} now={now} />
+        )}
+        <div className={cn('grid items-start gap-2 sm:gap-4', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}>
+          <div className='flex min-w-0 flex-col gap-2 sm:gap-4'>
+            {task && <Rounds task={task} onChoose={read ? setScrollToTurn : undefined} />}
+            {read ? (
+              <section aria-label='Terminal'>
+                <Frame className='flex flex-col'>
+                  <div className='px-4 pt-2.5 pb-1'>
+                    <SectionHeading>Terminal</SectionHeading>
+                  </div>
+                  <FrameSurface className='min-w-0 p-3'>
+                    <TaskTerminal
+                      repository={repository}
+                      task={taskNumber}
+                      read={read}
+                      embedded
+                      picture={picture}
+                      scrollToTurn={scrollToTurn}
+                      timeZone={task?.timeZone}
+                    />
+                  </FrameSurface>
+                </Frame>
+              </section>
+            ) : null}
+          </div>
+          {task && <SidePanels repository={repository} task={task} now={now} />}
         </div>
-        {task && <TaskFactsLine repository={repository} task={task} now={now} />}
-      </div>
-      {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
-      {status && task ? (
-        <ConnectionNotice
-          status={status}
-          reconnect={reconnect}
-          className='border-b border-border px-4 py-3.5 sm:px-7'
-        />
-      ) : null}
-      {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
-      {task && PERSON_NEEDED_STATES.includes(task.state) && (
-        <WaitingNotice repository={repository} task={task} now={now} />
-      )}
-      <div
-        className={cn('grid items-start gap-7 px-4 pt-6 pb-7 sm:px-7', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}
-      >
-        <div className='flex min-w-0 flex-col gap-7'>
-          {task && <Rounds task={task} onChoose={read ? setScrollToTurn : undefined} />}
-          {read ? (
-            <section aria-label='Terminal' className='flex flex-col gap-3'>
-              <SectionHeading>Terminal</SectionHeading>
-              <TaskTerminal
-                repository={repository}
-                task={taskNumber}
-                read={read}
-                embedded
-                picture={picture}
-                scrollToTurn={scrollToTurn}
-                timeZone={task?.timeZone}
-              />
-            </section>
-          ) : null}
-        </div>
-        {task && <SidePanels repository={repository} task={task} now={now} />}
       </div>
     </KeepPlace>
   )
