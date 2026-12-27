@@ -173,6 +173,10 @@ function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
           ? Math.min(1, Math.max(0, (left - pinned * 0.7) / (pinned * 0.3)))
           : Math.min(1, Math.max(0, left / 0.8))
       canvas.style.opacity = String(1 - gone * gone * (3 - 2 * gone))
+      /* its lower edge goes up the page with it: soften that edge, more the further it has gone, so the scene is never
+         cut off in a straight line */
+      const soft = pinned > 0 ? 0 : Math.min(screen * 0.45, Math.max(0, left * screen * 1.5))
+      canvas.style.maskImage = soft > 0 ? `linear-gradient(to top, transparent, black ${soft}px)` : ''
     }
     fade()
     const watch = new IntersectionObserver((entries) => {
@@ -189,6 +193,7 @@ function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
       document.removeEventListener('scroll', fade, { capture: true })
       window.removeEventListener('resize', fade)
       canvas.style.opacity = ''
+      canvas.style.maskImage = ''
     }
   }, [skyUnder])
 
