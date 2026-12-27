@@ -115,7 +115,7 @@ describe('the landing’s six cards', () => {
       const seen = { shipped: 0, shortest: 1 }
       for (let n = 0; n < 60; n++) {
         await act(() => wait(50))
-        seen.shipped = Math.max(seen.shipped, ...shown(factory, '.border-success'))
+        seen.shipped = Math.max(seen.shipped, ...shown(factory, '.border-chart-2'))
         seen.shortest = Math.min(seen.shortest, ...bars())
       }
       // a word is read where every part round it shows
