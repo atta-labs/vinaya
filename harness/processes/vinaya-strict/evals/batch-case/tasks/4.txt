@@ -16,7 +16,7 @@ None
 
 ## Planner's rationale
 
-**Boundary** — Add the one new file in the folder of `packages/statistics/src/filters.ts` and export the function from it under exactly that name. It imports `statisticsPeriodDays` from the filters module, which the first task adds; change no existing file. Pinned files: `packages/statistics/src/filters.ts`. Out: `apps/vinaya-portal`, `apps/vinaya-studio` and `packages/ui/src/statistics`, whose uses of this module need no change.
+**Boundary** — Add the one new file in the folder of `packages/statistics/src/filters.ts` and export the function from it under exactly that name. It imports `statisticsPeriodDays` from the filters module, which the first task adds; change no existing file. Pinned files: `packages/statistics/src/filters.ts`. Out: `apps/vinaya-portal`, `apps/vinaya-studio`, `packages/statistics-reading/src`, `packages/ui/src/brain`, `packages/ui/src/mission-control` and `packages/ui/src/statistics`, whose uses of this module need no change.
 
 **Sizing** — One objective, one pull request.
 
