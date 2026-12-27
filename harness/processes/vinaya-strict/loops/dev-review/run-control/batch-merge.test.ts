@@ -1674,7 +1674,124 @@ test('a cancelled newest run is started again by the default merge dependencies'
   expect(typeof deps.readWorkflowRuns).toBe('function')
 })
 
+test('a cancelled newest run is started again when its cancellation prevented another job from being created', async () => {
+  const current = twoCancelledWorkflows()
+  current.checks.runs.push({ ...oldCheck, name: 'missing job' })
+  const world = rerunWorld(current)
+  const reason = describeMergeOutcome(await world.step())
+  expect(world.reruns).toEqual([10])
+  expect(reason).toContain('required check unit is cancelled in newest workflow run 10')
+  expect(reason).not.toContain('missing job')
+})
+
+test('a cancelled newest run is started again when its cancellation kept the configured check from being created', async () => {
+  for (const current of [judgedCancellation(), cancelledReading()]) {
+    current.workflowRuns = current.workflowRuns?.map((run) => ({ ...run, path: NAMED.workflow })) ?? null
+    const world = rerunWorld(current, { readRequiredCheck: () => NAMED })
+    const reason = describeMergeOutcome(await world.step())
+    expect(world.reruns).toEqual([10])
+    expect(reason).toContain('required check unit is cancelled in newest workflow run 10')
+  }
+})
+
+test('a cancelled newest run is started again when its cancelled check has no start time', async () => {
+  const current = cancelledReading()
+  current.checks.runs = [oldCheck, { ...cancelledCheck, startedAt: null }]
+  const world = rerunWorld(current)
+  const reason = describeMergeOutcome(await world.step())
+  expect(world.reruns).toEqual([10])
+  expect(reason).toContain('required check unit is cancelled in newest workflow run 10')
+})
+
+test('a cancelled newest run is started again when runs without a start time give the same answer', async () => {
+  const current = cancelledReading()
+  current.checks.runs.push({ ...cancelledCheck, startedAt: null })
+  const world = rerunWorld(current)
+  await world.step()
+  expect(world.reruns).toEqual([10])
+})
+
+test('a cancelled newest run is started again when only a replaced run has an unknown result', async () => {
+  const current = cancelledReading()
+  current.checks.runs.push({ ...oldCheck, conclusion: 'CANCELLED', startedAt: null })
+  const reason = describeMergeOutcome(await rerunWorld(current).step())
+  expect(reason).toContain('required check unit is cancelled in newest workflow run 10')
+  expect(reason).not.toContain('workflow run 9')
+})
+
 describe('the merge step starts no run', () => {
+  const later = '2026-01-04T00:00:00Z'
+  const passedLater = { ...cancelledCheck, conclusion: 'SUCCESS', startedAt: later }
+  const unknown: [string, MergeCheckRun[]][] = [
+    ['the later pass has no start time', [cancelledCheck, { ...passedLater, startedAt: null }]],
+    ['the cancellation has no start time', [{ ...cancelledCheck, startedAt: null }, passedLater]],
+    [
+      'the queued attempt has no start time',
+      [cancelledCheck, { ...cancelledCheck, status: 'QUEUED', conclusion: null, startedAt: null }]
+    ]
+  ]
+  for (const [name, runs] of unknown) {
+    test(`and names no check as the cause when ${name}`, async () => {
+      const current = cancelledReading()
+      current.checks.runs = [oldCheck, ...runs]
+      const world = rerunWorld(current)
+      const reason = describeMergeOutcome(await world.step())
+      expect(world.reruns).toEqual([])
+      expect(world.merges).toEqual([])
+      expect(reason).toContain('the current result of a check could not be determined')
+      expect(reason).not.toContain('required check unit')
+      expect(reason).not.toContain('check unit is')
+    })
+  }
+
+  test('and names no cancellation that a later pass superseded beside a pass without a start time', async () => {
+    const current = cancelledReading()
+    current.checks.runs = [oldCheck, { ...passedLater, startedAt: null }, passedLater, cancelledCheck]
+    const world = rerunWorld(current)
+    const reason = describeMergeOutcome(await world.step())
+    expect(world.reruns).toEqual([])
+    expect(reason).not.toContain('check unit')
+    expect(reason).not.toContain('could not be determined')
+  })
+
+  test('when one of two required workflows has an unknown result, naming only the other', async () => {
+    const current = twoCancelledWorkflows()
+    current.checks.runs.push({ ...cancelledCheck, conclusion: 'SUCCESS', startedAt: null })
+    const world = rerunWorld(current)
+    const reason = describeMergeOutcome(await world.step())
+    expect(world.reruns).toEqual([])
+    expect(reason).toContain('required check second is cancelled in newest workflow run 11')
+    expect(reason).not.toContain('check unit')
+  })
+
+  test('when each of two cancelled workflows lacks a job the other holds against it', async () => {
+    const current = twoCancelledWorkflows()
+    current.checks.runs.push(
+      { ...oldCheck, name: 'missing job' },
+      { ...oldCheck, name: 'other missing job', checkSuiteId: 700 }
+    )
+    const world = rerunWorld(current)
+    const reason = describeMergeOutcome(await world.step())
+    expect(world.reruns).toEqual([])
+    expect(reason).toContain('required check unit is cancelled in newest workflow run 10')
+    expect(reason).toContain('required check second is cancelled in newest workflow run 11')
+    expect(reason).not.toContain('missing job')
+  })
+
+  test('when the configured check was never created by another workflow that failed', async () => {
+    const current = twoCancelledWorkflows()
+    current.workflowRuns =
+      current.workflowRuns?.map((run) => (run.id === 11 ? { ...run, conclusion: 'startup_failure' } : run)) ?? null
+    current.checks.runs = current.checks.runs.filter((check) => check.name !== 'second')
+    const world = rerunWorld(current, {
+      readRequiredCheck: () => ({ workflow: '.github/workflows/second.yml', check: 'second' })
+    })
+    const reason = describeMergeOutcome(await world.step())
+    expect(world.reruns).toEqual([])
+    expect(reason).toContain('the required check second of .github/workflows/second.yml is missing')
+    expect(reason).toContain('required check unit is cancelled in newest workflow run 10')
+  })
+
   test('when a newest workflow fails before creating its required job', async () => {
     const current = twoCancelledWorkflows()
     current.workflowRuns =

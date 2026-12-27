@@ -585,7 +585,7 @@ it cannot tell yet.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.head !== publishedHead) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:(reading.mergeState !== 'CLEAN' && reading.mergeState !== 'UNSTABLE') -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead, ambiguousChecks)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:isRequired(pullRequestNumber: $pr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...requiredCheckBlockers(input)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.codeReview !== 'APPROVE') { -->
@@ -652,10 +652,16 @@ for nothing, and so does one whose own patch cannot be read for either head. No 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:knownAttempt && attempt < 3 && settled -->
 The code host can report an approved pull request as mergeable and blocked
 even after an older run of a required check has passed on the published head.
-The merge judgement uses the most recent start of each check name. To explain
+The merge judgement uses the most recent start of each check name. Within one
+check suite, a result that another run of the same check provably started after
+never counts. To explain
 the host's block, the step looks first for non-passing required checks in the
 highest-id run of each workflow on that head. It uses the current result for
 each check in a suite and can match a run by workflow ID when its path is missing.
+When a start time is missing or equal and the results that may be current
+differ, the step names none of them as the cause and says that the current result
+could not be determined; it also starts no run. The suite of a workflow run that
+a higher-id run replaced does not hide the newer run's result this way.
 When none of those checks explains
 the block, it looks for non-passing required checks in other check suites.
 The reason names each check, its state and its workflow run when known, even
@@ -671,6 +677,8 @@ on the head must have finished, and the step must be able to identify the
 workflow of any run that could belong to it. A failed required check in another
 workflow's highest-id run also blocks recovery, even if a later-starting older
 run passed or the newest workflow failed before creating its required job.
+A required job that the cancellation kept the cancelled run itself from
+creating does not block recovery.
 The step checks whether passing the cancelled
 run, its cancelled checks and its review gate if it owns that cancelled check
 would leave only the code host's merge state holding the pull request. It

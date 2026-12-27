@@ -168,10 +168,25 @@ export type MergeDecision =
 
 const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 
-/** The newest run per check name by start time, ties and unreadable times keeping the first seen, as the shared fact reader does. */
+/** Whether the run's own check suite holds a run of its name that provably started later. */
+function isSuperseded(run: MergeCheckRun, runs: readonly MergeCheckRun[]): boolean {
+  if (run.checkSuiteId === null) return false
+  return runs.some(
+    (other) =>
+      other.checkSuiteId === run.checkSuiteId &&
+      other.name === run.name &&
+      Date.parse(other.startedAt ?? '') > Date.parse(run.startedAt ?? '')
+  )
+}
+
+/**
+ * The newest run per check name by start time, ties and unreadable times keeping the first seen, as the shared fact
+ * reader does. A run superseded within its own suite is left out first, so it never wins through a third run whose
+ * start cannot be read.
+ */
 function newestRunPerName(runs: readonly MergeCheckRun[]): MergeCheckRun[] {
   const latest = new Map<string, MergeCheckRun>()
-  for (const run of runs) {
+  for (const run of runs.filter((candidate) => !isSuperseded(candidate, runs))) {
     const seen = latest.get(run.name)
     if (seen === undefined) {
       latest.set(run.name, run)
@@ -216,7 +231,8 @@ function awaitsNewRun(checks: MergeChecks, run: MergeCheckRun): boolean {
 export function mergeChecksBlockers(
   checks: MergeChecks,
   workflowRuns: readonly RestWorkflowRun[] | null,
-  publishedHead: string
+  publishedHead: string,
+  ambiguousChecks?: ReadonlySet<string>
 ): string[] {
   const blockers: string[] = []
   if (checks.head !== publishedHead) {
@@ -226,6 +242,7 @@ export function mergeChecksBlockers(
   if (runs.length === 0) blockers.push('no check run is reported on the head')
   const skippedForDraft = new Set(checks.runs.filter((run) => awaitsNewRun(checks, run)).map((run) => run.name))
   for (const run of runs) {
+    if (ambiguousChecks?.has(run.name)) continue
     if (awaitsNewRun(checks, run)) {
       blockers.push(
         checks.readyForReview === 'unreadable'
@@ -368,8 +385,7 @@ function newestWorkflowRunsById(runs: readonly RestWorkflowRun[]): RestWorkflowR
   return runs.filter((run) => !runs.some((other) => Number(other.id) > Number(run.id) && sameWorkflow(run, other)))
 }
 
-/** Reruns retain their check suite. Within each suite, use only the current result for a check name. */
-function currentChecksBySuite(runs: readonly MergeCheckRun[]): Map<number, MergeCheckRun[]> {
+function checksBySuite(runs: readonly MergeCheckRun[]): Map<number, MergeCheckRun[]> {
   const suites = new Map<number, MergeCheckRun[]>()
   for (const run of runs) {
     if (run.checkSuiteId === null) continue
@@ -377,20 +393,57 @@ function currentChecksBySuite(runs: readonly MergeCheckRun[]): Map<number, Merge
     if (suite) suite.push(run)
     else suites.set(run.checkSuiteId, [run])
   }
-  for (const [id, suite] of suites) suites.set(id, newestRunPerName(suite))
   return suites
 }
 
+type AmbiguousChecks = {
+  /** Names with no known current result in a suite the code host may still count. */
+  names: ReadonlySet<string>
+  /** The runs of each name and suite with no known current result, in any suite. */
+  runs: ReadonlySet<MergeCheckRun>
+}
+
+/**
+ * Reruns retain their suite. When the runs of one name that nothing there provably follows disagree, the data cannot
+ * tell which is current. In the suite of a workflow run that a higher run ID replaced, that says nothing of the name.
+ */
+function ambiguousChecksOf(
+  checks: readonly MergeCheckRun[],
+  workflowRuns: readonly RestWorkflowRun[] | null
+): AmbiguousChecks {
+  const newest = new Set(newestWorkflowRunsById(workflowRuns ?? []))
+  const replaced = new Set((workflowRuns ?? []).filter((run) => !newest.has(run)).map((run) => run.check_suite_id))
+  const result = (run: MergeCheckRun): string => (passed(run) ? 'passed' : `${run.status} ${run.conclusion}`)
+  const names = new Set<string>()
+  const runs = new Set<MergeCheckRun>()
+  for (const [id, suite] of checksBySuite(checks)) {
+    const possible = suite.filter((run) => !isSuperseded(run, suite))
+    for (const name of new Set(possible.map((run) => run.name))) {
+      if (new Set(possible.filter((run) => run.name === name).map(result)).size < 2) continue
+      for (const run of suite) if (run.name === name) runs.add(run)
+      if (!replaced.has(id)) names.add(name)
+    }
+  }
+  return { names, runs }
+}
+
 /** Name checks in the workflow runs that can explain the block, falling back to other suites when needed. */
-function blockedReasons(checks: MergeChecks, workflowRuns: readonly RestWorkflowRun[] | null): string[] {
+function blockedReasons(
+  checks: MergeChecks,
+  workflowRuns: readonly RestWorkflowRun[] | null,
+  ambiguous: AmbiguousChecks
+): string[] {
   const judged = new Map(newestRunPerName(checks.runs).map((run) => [run.name, run.checkSuiteId]))
   const newest = new Set(newestWorkflowRunsById(workflowRuns ?? []))
-  const bySuite = currentChecksBySuite(checks.runs)
+  const bySuite = checksBySuite(checks.runs)
   const current: string[] = []
   const other: string[] = []
-  const currentChecks = [...[...bySuite.values()].flat(), ...checks.runs.filter((check) => check.checkSuiteId === null)]
+  const currentChecks = [
+    ...[...bySuite.values()].flatMap(newestRunPerName),
+    ...checks.runs.filter((check) => check.checkSuiteId === null)
+  ]
   for (const run of currentChecks) {
-    if (!run.required || passed(run)) continue
+    if (!run.required || passed(run) || ambiguous.names.has(run.name) || ambiguous.runs.has(run)) continue
     const state = run.status === 'COMPLETED' ? (run.conclusion ?? 'completed without a conclusion') : run.status
     const owner =
       run.checkSuiteId === null ? undefined : workflowRuns?.find((w) => w.check_suite_id === run.checkSuiteId)
@@ -411,7 +464,7 @@ function blockedReasons(checks: MergeChecks, workflowRuns: readonly RestWorkflow
 }
 
 /** The conditions themselves, without diagnostics about the host's merge state. */
-function mergeConditions(input: MergeInput): string[] {
+function mergeConditions(input: MergeInput, ambiguousChecks?: ReadonlySet<string>): string[] {
   const { reading, publishedHead, expectedBranch } = input
   const blockers: string[] = []
   if (reading.branch !== expectedBranch)
@@ -430,9 +483,14 @@ function mergeConditions(input: MergeInput): string[] {
       `the code host reports ${reading.mergeable} and ${reading.mergeState}, not MERGEABLE and CLEAN or UNSTABLE`
     )
   }
-  blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead))
-  blockers.push(...requiredCheckBlockers(input))
-  if (reading.facts.gate !== 'green') blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
+  blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead, ambiguousChecks))
+  const required = input.requiredCheck
+  if (required === null || 'unreadable' in required || !ambiguousChecks?.has(required.check)) {
+    blockers.push(...requiredCheckBlockers(input))
+  }
+  if (reading.facts.gate !== 'green' && !ambiguousChecks?.has(REVIEW_GATE_CHECK_RUN_NAME)) {
+    blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
+  }
   if (reading.facts.codeReview !== 'APPROVE') {
     blockers.push(`no code review approval on the head (${reading.facts.codeReview ?? 'none'})`)
   }
@@ -446,19 +504,23 @@ function mergeConditions(input: MergeInput): string[] {
 /** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
 export function mergeBlockers(input: MergeInput): string[] {
   const { reading, publishedHead } = input
-  const blockers = mergeConditions(input)
   if (
-    reading.mergeable === 'MERGEABLE' &&
-    reading.mergeState === 'BLOCKED' &&
-    reading.head === publishedHead &&
-    reading.checks.head === publishedHead
-  ) {
-    const reasons = blockedReasons(reading.checks, reading.workflowRuns)
-    if (reasons.length === 0 && blockers.length === 1) {
-      blockers.push("no check explains the block; a person has to look at the repository's rules")
-    }
-    blockers.push(...reasons)
+    !(
+      reading.mergeable === 'MERGEABLE' &&
+      reading.mergeState === 'BLOCKED' &&
+      reading.head === publishedHead &&
+      reading.checks.head === publishedHead
+    )
+  )
+    return namingOpenItems(mergeConditions(input), reading, publishedHead)
+  const ambiguous = ambiguousChecksOf(reading.checks.runs, reading.workflowRuns)
+  const blockers = mergeConditions(input, ambiguous.names)
+  const reasons = blockedReasons(reading.checks, reading.workflowRuns, ambiguous)
+  if (ambiguous.names.size > 0) blockers.push('the current result of a check could not be determined')
+  if (reasons.length === 0 && blockers.length === 1) {
+    blockers.push("no check explains the block; a person has to look at the repository's rules")
   }
+  blockers.push(...reasons)
   return namingOpenItems(blockers, reading, publishedHead)
 }
 
@@ -492,6 +554,8 @@ type CancelledRunRecovery = { id: number; canRerun: boolean; notice?: MergeWaitF
 
 /** A later-started retry of an older run can hide a required check in the run the host counts. */
 function newestRunsHaveOtherHolds(
+  candidate: RestWorkflowRun,
+  input: MergeInput,
   requiredBySuite: ReadonlyMap<number, MergeCheckRun[]>,
   newest: readonly RestWorkflowRun[],
   runs: readonly RestWorkflowRun[]
@@ -506,7 +570,13 @@ function newestRunsHaveOtherHolds(
         sameWorkflow(run, older) &&
         (requiredBySuite.get(older.check_suite_id ?? -1) ?? []).some((check) => !reported.has(check.name))
     )
-    if (missingRequired) return true
+    const configured = input.requiredCheck
+    const missingConfigured =
+      configured !== null &&
+      !('unreadable' in configured) &&
+      run.path === configured.workflow &&
+      namedCheckState(input.reading.checks, [run], input.publishedHead, configured) === 'missing'
+    if (run !== candidate && (missingRequired || missingConfigured)) return true
     return required.some(
       (check) =>
         !passed(check) &&
@@ -544,9 +614,10 @@ function cancelledRunRecovery(input: MergeInput): CancelledRunRecovery | undefin
   )
     return undefined
 
-  const requiredBySuite = currentChecksBySuite(reading.checks.runs.filter((check) => check.required))
+  if (ambiguousChecksOf(reading.checks.runs, runs).names.size > 0) return undefined
+  const requiredBySuite = checksBySuite(reading.checks.runs.filter((check) => check.required))
+  for (const [id, suite] of requiredBySuite) requiredBySuite.set(id, newestRunPerName(suite))
   const newest = newestWorkflowRunsById(runs).sort((a, b) => Number(b.id) - Number(a.id))
-  if (newestRunsHaveOtherHolds(requiredBySuite, newest, runs)) return undefined
   let blocked: CancelledRunRecovery | undefined
   for (const run of newest) {
     if (
@@ -559,7 +630,22 @@ function cancelledRunRecovery(input: MergeInput): CancelledRunRecovery | undefin
         ?.some((check) => check.status === 'COMPLETED' && check.conclusion === 'CANCELLED')
     )
       continue
-    const passing = { ...input, reading: withPassingRun(reading, run, runs) }
+    if (newestRunsHaveOtherHolds(run, input, requiredBySuite, newest, runs)) continue
+    const configured = input.requiredCheck
+    // Missing only: a configured check that another run of the workflow reports as anything else still holds.
+    const ownConfiguredJobMissing =
+      configured !== null &&
+      !('unreadable' in configured) &&
+      run.path === configured.workflow &&
+      !reading.checks.runs.some(
+        (check) => check.checkSuiteId === run.check_suite_id && check.name === configured.check
+      ) &&
+      namedCheckState(reading.checks, runs, publishedHead, configured) === 'missing'
+    const passing = {
+      ...input,
+      reading: withPassingRun(reading, run, runs),
+      requiredCheck: ownConfiguredJobMissing ? null : configured
+    }
     if (mergeConditions(passing).length !== 1) continue
     const attempt = run.run_attempt
     const knownAttempt = typeof attempt === 'number' && Number.isInteger(attempt) && attempt >= 1
