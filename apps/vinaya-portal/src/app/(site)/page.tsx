@@ -18,8 +18,8 @@ export default function HomePage() {
     <main>
       <SkyPage>
         <VinayaHeroEmblem timeline={SELF_PLAYING_TIMELINE} />
-        {/* the hero is not pinned (the page does not scroll until its intro is up at the mark): it scrolls
-            away natively, scene and words together, and the statement follows it */}
+        {/* the hero stays where it is as the page is scrolled and fades out whole, scene and words together; the
+            statement comes up after it */}
         <VinayaIntro />
         {/* one task's story: the harness runs it, in three steps on one frame after its opening crossing (the harness
             page owns the detail), the Log records it and the Brain reads the record */}
