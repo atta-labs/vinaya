@@ -432,6 +432,17 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'council next',
+    needs: ['forge'],
+    description:
+      'Investigate the finding that lost the most time, when one is due, within the daily limit; turned on by the `council.automatic` setting of the default branch',
+    details: [
+      'Picks the finding of lost time that cost the most in the last seven days since it was last looked into, and investigates it as `council investigate` does, with the agent and model of `council.automatic`.',
+      'It is due when the set number of tasks merged since its last start, or when one finding lost the set minutes since then. When it is not due, or the setting is absent, the computer is paused, the daily limit is reached or another `council next` runs, it says why, starts no session and exits 0. It exits 1 when the setting or the records cannot be read, or an investigation stores no proposal.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'council list',
     needs: [],
     description:

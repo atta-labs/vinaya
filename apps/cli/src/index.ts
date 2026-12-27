@@ -148,6 +148,8 @@ try {
       const [subcommand, ...rest] = args
       if (subcommand === 'investigate') {
         await (await import('./commands/council.js')).councilInvestigateCommand(rest, runCouncil)
+      } else if (subcommand === 'next') {
+        await (await import('./commands/council.js')).councilNextCommand(rest, runCouncil)
       } else if (subcommand === 'list') {
         await (await import('./commands/council.js')).councilListCommand(rest, runCouncil)
       } else if (subcommand === 'show') {
@@ -158,7 +160,7 @@ try {
         printGroupHelp('council')
       } else {
         console.error(
-          `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'list', 'show', or 'decide')`
+          `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'next', 'list', 'show', or 'decide')`
         )
         process.exit(2)
       }

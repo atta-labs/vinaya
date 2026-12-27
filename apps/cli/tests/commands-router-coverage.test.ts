@@ -67,6 +67,7 @@ describe('router -> COMMANDS coverage', () => {
         'stats',
         'findings',
         'council investigate',
+        'council next',
         'council list',
         'council show',
         'council decide',
