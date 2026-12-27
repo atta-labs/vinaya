@@ -3410,6 +3410,15 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                         context
                       )
                       holdDeveloperRulings(options.runtimeDir, args.task, built.heldRulings)
+                      // Before the agent starts, so a ruling restarts the count ahead of this turn's own refusals.
+                      recordRulingsHeld(
+                        refusalLedgerPath(
+                          options.taskInput?.runtimeDir ?? options.runtimeDir,
+                          options.taskInput?.issueNumber ?? args.task
+                        ),
+                        built.heldRulings,
+                        narrate
+                      )
                       return withDefaultMergeConflict(
                         built.prompt,
                         developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
@@ -3880,6 +3889,21 @@ export function recordDeveloperOutcome(
     )
   } catch (err) {
     deps.narrate(`could not write a ${observation.tool} tool_judged event: ${failure(err)}`)
+  }
+}
+
+/**
+ * Marks in the refusal ledger each ruling whose words a finished Developer prompt holds. The line's id is the ruling's
+ * own key, so a repeated turn or a restarted run adds nothing and one ruling restarts the refusals in a row once. A
+ * ledger that cannot be written is narrated and never stops the turn.
+ */
+function recordRulingsHeld(ledgerPath: string, rulingKeys: readonly string[], narrate: (line: string) => void): void {
+  try {
+    for (const key of rulingKeys) appendRefusalReceipt(ledgerPath, { id: `ruling:${key}`, kind: 'ruling' })
+  } catch (err) {
+    narrate(
+      `could not store a ruling's line in the refusal ledger: ${err instanceof Error ? err.message : String(err)}`
+    )
   }
 }
 

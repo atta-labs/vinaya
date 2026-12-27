@@ -371,7 +371,10 @@ export function readRefusalReceipts(path: string): RefusalReceipt[] {
       const parsed = JSON.parse(line) as Partial<RefusalReceipt>
       if (
         typeof parsed.id === 'string' &&
-        (parsed.kind === 'tool_success' || parsed.kind === 'tool_refusal' || parsed.kind === 'question_refusal')
+        (parsed.kind === 'tool_success' ||
+          parsed.kind === 'tool_refusal' ||
+          parsed.kind === 'question_refusal' ||
+          parsed.kind === 'ruling')
       )
         receipts.push(parsed as RefusalReceipt)
     } catch {
