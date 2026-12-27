@@ -856,7 +856,12 @@ describe('the script decides through the validation the Planner tools call', () 
     expect(tools.ok).toBe(false)
     const script = runScript(['edit', '2218', '--body-file', bodyFile])
     expect(script.status).toBe(1)
-    expect(script.findings).toEqual(printed(findingsOf(tools)))
+    // Neither side can read the task list, so both refuse for it. The reason differs: the program
+    // meets the stub `gh`, while this process keeps the search path it had at import.
+    const withoutReason = (line: string): string => line.replace(/(from the code host) \(.*\)(, so)/, '$1$2')
+    const expected = printed(findingsOf(tools)).map(withoutReason)
+    expect(expected.some((l) => l.includes('could not be read from the code host, so'))).toBe(true)
+    expect(script.findings.map(withoutReason)).toEqual(expected)
   }, 300_000)
 
   it('runs the validation once the Log sink factory is installed: the program stops on no missing-factory error', () => {

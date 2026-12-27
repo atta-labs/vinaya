@@ -3171,7 +3171,9 @@ export async function validateRenderedBriefForIssue(input: {
       try {
         taskId = await resolveTrancheTaskId(trancheSlug, input.issueNumber, input.forgeReads)
       } catch (err) {
-        const unread = `the task list of tranche \`${trancheSlug}\` could not be read from the code host (${err instanceof Error ? err.message : String(err)})`
+        // A failed command's message spans lines; a finding is printed as one.
+        const reason = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
+        const unread = `the task list of tranche \`${trancheSlug}\` could not be read from the code host (${reason})`
         if (input.onUnreadTaskList === 'skip') {
           return {
             errors: [],
