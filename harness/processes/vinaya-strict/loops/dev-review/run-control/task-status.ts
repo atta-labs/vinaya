@@ -1489,12 +1489,22 @@ function prCells(row: TaskStatusRow): string[] {
   ]
 }
 
+/**
+ * The state cell, already safe to render. A start that waits for room keeps its note whole under its own, larger cap:
+ * the note ends with the process a person ends to stop the wait.
+ */
+function stateCell(row: TaskStatusRow): string {
+  const state = renderStateText(row.state, row.pauseDisposition)
+  const rest = `${engineRunNote(row.engine)}${removedRunnerNote(row)}`
+  if (row.engine?.wait?.reason !== 'room') return cellSafe(`${state}${runWaitNote(row)}${rest}`)
+  const wait = cellSafe(describeRunWait(row.engine.wait), ROOM_WAIT_DISPLAY_MAX)
+  return `${cellSafe(state)}, ${wait} ${cellSafe(rest)}`
+}
+
+/** Every cell of one row, each already safe to render. */
 function cellsFor(row: TaskStatusRow): string[] {
-  return [
-    `[${row.tranche}] ${row.id}`,
-    `#${row.issue}`,
-    row.pr ? `#${row.pr.number}` : NO_VALUE,
-    `${renderStateText(row.state, row.pauseDisposition)}${runWaitNote(row)}${engineRunNote(row.engine)}${removedRunnerNote(row)}`,
+  const before = [`[${row.tranche}] ${row.id}`, `#${row.issue}`, row.pr ? `#${row.pr.number}` : NO_VALUE]
+  const after = [
     row.round === null ? NO_VALUE : String(row.round),
     phaseCell(row),
     inPhaseCell(row),
@@ -1503,6 +1513,7 @@ function cellsFor(row: TaskStatusRow): string[] {
     ...prCells(row),
     nextActionFor(row)
   ]
+  return [...before.map((cell) => cellSafe(cell)), stateCell(row), ...after.map((cell) => cellSafe(cell))]
 }
 
 /** The sentence that keeps the typical-time column honest in words as well as in its header — printed only when at least one row actually carries a figure. */
@@ -1544,6 +1555,9 @@ export const defaultTaskStatusTableDeps: TaskStatusTableDeps = {
  */
 const CELL_DISPLAY_MAX = 200
 
+/** The most the note of a start that waits for room may say: two amounts, a folder path and the process. */
+const ROOM_WAIT_DISPLAY_MAX = 1000
+
 /**
  * Every cell's one exit before it is rendered, because a cell's value is not
  * this renderer's to trust and the table is relayed VERBATIM into the
@@ -1582,8 +1596,8 @@ const CELL_DISPLAY_MAX = 200
  * own `&lt;!--` into visible `&amp;lt;!--`, and a bare ampersand renders as
  * itself in every reader this table reaches.
  */
-function cellSafe(value: string): string {
-  return sanitizeForgeText(value, CELL_DISPLAY_MAX)
+function cellSafe(value: string, max: number = CELL_DISPLAY_MAX): string {
+  return sanitizeForgeText(value, max)
     .replaceAll('<', '&lt;')
     .replaceAll('|', '\\|')
     .replaceAll(/[\r\n]+/g, ' ')
@@ -1619,7 +1633,7 @@ export function renderTaskStatusTable(
 ): string[] {
   // Escaped BEFORE the widths are measured, so a cell that grew by an escape
   // still pads to the column it is in.
-  const body = rows.map((row) => cellsFor(row).map(cellSafe))
+  const body = rows.map((row) => cellsFor(row))
   const widths = TABLE_HEADERS.map((header, column) =>
     Math.max(header.length, ...body.map((cells) => (cells[column] as string).length))
   )

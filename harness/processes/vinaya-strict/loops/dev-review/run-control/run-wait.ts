@@ -342,6 +342,9 @@ export async function waitForRoomToStart(input: {
           resolve()
         }
       }))
+  const halt = (): void => {
+    if (stopped) throw new Error(`run-engine: the wait of task ${task} for room was stopped; nothing was started`)
+  }
   try {
     tell(
       `task ${task} waits for room before it starts: ${describeShortages(short)}; process ${process.pid} (end it to stop the wait)`
@@ -349,8 +352,10 @@ export async function waitForRoomToStart(input: {
     while (short.length > 0) {
       claim.note(short)
       await sleep(ROOM_LOOK_MS)
-      if (stopped) throw new Error(`run-engine: the wait of task ${task} for room was stopped; nothing was started`)
+      halt()
       short = await look()
+      // A stop that arrived during the reading ends the wait too, also when there is room now.
+      halt()
     }
     tell(`task ${task} goes on: there is room to start it`)
     return true

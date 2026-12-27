@@ -12,7 +12,7 @@ import {
   waitForRoomToStart
 } from './run-wait'
 import { readEngineRun } from './task-run-engine'
-import { runWaitNote } from './task-status'
+import { renderTaskStatusTable, runWaitNote, type TaskStatusRow } from './task-status'
 
 const GIB = 1024 ** 3
 const TASK = 7
@@ -124,6 +124,79 @@ describe('a start that waits for room', () => {
       expect(existsSync(runWaitPath(root, TASK))).toBe(false)
     })
   }
+
+  test('keeps the waiting process in the rendered status row, however long the folder', () => {
+    const folder = `/srv/${'deep/'.repeat(40)}repo`
+    const row = {
+      tranche: 'plan',
+      id: '1',
+      issue: TASK,
+      pr: null,
+      state: { kind: 'paused', reason: 'escalation', round: 1 },
+      pauseDisposition: 'ruled',
+      round: null,
+      phase: null,
+      recordedPhase: null,
+      minutesInPhase: null,
+      phaseIsCurrent: null,
+      lastConfidence: null,
+      lastConfidenceUnread: false,
+      phaseHistory: null,
+      prFacts: null,
+      runner: 'vinaya-engine',
+      engine: {
+        runDirectory: '/r',
+        checkpoint: true,
+        lock: null,
+        wait: {
+          schemaVersion: 1,
+          reason: 'room',
+          since: '2026-09-01T10:00:00.000Z',
+          short: [
+            { amount: 'disk', availableBytes: GB, neededBytes: 5 * GB, folder },
+            { amount: 'memory', availableBytes: GB, neededBytes: 6 * GB }
+          ],
+          pid: 4242,
+          childStartedAt: null,
+          childCommand: null
+        }
+      }
+    } satisfies TaskStatusRow
+    const table = renderTaskStatusTable([row], { now: () => new Date(START), host: () => 'host' }).join('\n')
+    expect(table).toContain(folder)
+    expect(table).toContain('process 4242 (end it to stop the wait) · Engine run')
+  })
+
+  test('a stop that arrives while the room is read ends the wait, though there is room now', async () => {
+    const root = fixtureDir('room-wait-')
+    let stop = (): void => {}
+    let looks = 0
+    const said: string[] = []
+    const waiting = waitForRoomToStart({
+      root,
+      task: TASK,
+      repoRoot: '/repo',
+      gate: {
+        say: (line) => said.push(line),
+        onStop: (handler) => {
+          stop = handler
+          return () => {}
+        },
+        sleep: async () => {},
+        readers: () => ({
+          disk: () => ({ free: { bytes: 100 * GB, folder: '/repo' }, unread: [] }),
+          memory: async () => {
+            looks += 1
+            if (looks === 2) stop()
+            return { availableBytes: looks === 1 ? GB : 30 * GIB, totalBytes: 36 * GIB }
+          }
+        })
+      }
+    })
+    await expect(waiting).rejects.toThrow('the wait of task 7 for room was stopped')
+    expect(said.join('\n')).not.toContain('goes on')
+    expect(existsSync(runWaitPath(root, TASK))).toBe(false)
+  })
 
   test('a record whose process is gone, or is another one now, shows nothing', () => {
     const root = fixtureDir('room-wait-')
