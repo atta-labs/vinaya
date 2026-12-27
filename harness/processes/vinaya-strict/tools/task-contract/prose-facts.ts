@@ -63,8 +63,15 @@ export function checkConditionWordsNeedPremise(body: string): IssueSectionResult
 const ROOT_FILE_EXTENSION_RE =
   /^(md|mdx|txt|json|jsonc|ts|tsx|js|jsx|mjs|cjs|mts|cts|yml|yaml|toml|lock|html|css|scss|sh|py|rb|go|rs|xml|ini|cfg|conf)$/i
 
-/** A backticked token that reads as a repository file path: no whitespace or placeholder characters, and a real extension. */
-function filePathOf(token: string): string | null {
+/** A backticked span on one line, paired left to right; its one group is the text between the backticks. */
+export const BACKTICKED_SPAN_RE = /`([^`\n]+)`/g
+
+/**
+ * The repository file path the text of a backticked span reads as, or `null`: no whitespace or placeholder
+ * characters, and a real extension. The one rule for what is a file name, shared with whoever writes an Issue's prose.
+ */
+export function filePathOf(span: string): string | null {
+  const token = span.trim()
   if (/[\s*<>{}$|;,()=]/.test(token) || /^[a-z][a-z0-9+.-]*:/i.test(token)) return null
   const path = token.replace(/^\.\//, '')
   if (path === '' || path.endsWith('/') || path.startsWith('/') || path.split('/').includes('..')) return null
@@ -80,7 +87,7 @@ function filePathOf(token: string): string | null {
 }
 
 function backtickedPaths(text: string): string[] {
-  const found = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => filePathOf((m[1] as string).trim()))
+  const found = [...text.matchAll(BACKTICKED_SPAN_RE)].map((m) => filePathOf(m[1] as string))
   return [...new Set(found.filter((p): p is string => p !== null))]
 }
 
