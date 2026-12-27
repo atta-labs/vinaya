@@ -13,6 +13,7 @@ import {
   type Interval,
   known,
   type PauseEntry,
+  type ReviewSummary,
   type RunSummary,
   type SecurityVerdict,
   unknown
@@ -807,20 +808,25 @@ function inTimeOrder<T extends { readonly at: Figure<string> }>(entries: readonl
   return entries.map((entry) => (time(entry) === null ? entry : (timed[i++] as T)))
 }
 
+/** An unnumbered run supplies evidence only for its own change. */
+function runsOfChange(run: RunSummary, task: readonly RunSummary[]): readonly RunSummary[] {
+  const number = figureValue(run.pullRequestNumber)
+  return number === null ? [run] : task.filter((other) => figureValue(other.pullRequestNumber) === number)
+}
+
 function severeRuns(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Finding[] {
   const out: Finding[] = []
   for (const runs of grouped.values()) {
-    const verdicts = verdictsOf(runs)
     const merges = new Set<string | number>()
     for (const run of runs) {
       const merge = timestamp(figureValue(run.mergedAt))
-      const lastSecurity = verdicts
+      const lastSecurity = verdictsOf(runsOfChange(run, runs))
         .filter((v) => {
           const at = timestamp(figureValue(v.at))
           return merge === null || (at !== null && at <= merge)
         })
         .at(-1)
-      const change = figureValue(run.pullRequestNumber) ?? merge ?? run.traceId
+      const change = figureValue(run.pullRequestNumber) ?? run.traceId
       const blockingSecurity =
         figureValue(run.pullRequestState) === 'merged' && !merges.has(change) ? (lastSecurity?.blocking ?? 0) : 0
       if (blockingSecurity > 0) merges.add(change)
@@ -874,8 +880,9 @@ type Stop = {
 }
 
 function stopsOf(runs: readonly RunSummary[]): Stop[] {
-  return runs.flatMap((run) =>
-    chainsOf(figureValue(run.pauseEntries) ?? [], (entry) => JSON.stringify([entry.round, entry.why, entry.cause])).map(
+  return runs.flatMap((run) => {
+    const entries = figureValue(run.pauseEntries) ?? []
+    const recorded = chainsOf(entries, (entry) => JSON.stringify([entry.round, entry.why, entry.cause])).map(
       (entry) => ({
         run,
         cause: entry.verifiedCause ?? entry.cause,
@@ -883,7 +890,9 @@ function stopsOf(runs: readonly RunSummary[]): Stop[] {
         end: timestamp(figureValue(entry.end)?.at)
       })
     )
-  )
+    const missing = Math.max(0, run.pauses - entries.length)
+    return [...recorded, ...Array.from({ length: missing }, () => ({ run, cause: UNRECORDED, start: null, end: null }))]
+  })
 }
 
 function elapsed(start: number | null, end: number | null): number | null {
@@ -902,8 +911,29 @@ function excludingStops(start: number | null, end: number | null, stops: readonl
   return end - start - clockOf(overlaps)
 }
 
+function reviewsOf(run: RunSummary): readonly ReviewSummary[] {
+  return (
+    run.reviews ??
+    [...run.roundSummaries]
+      .sort((a, b) => a.number - b.number)
+      .flatMap((round) => {
+        const verdicts = Object.values(figureValue(round.verdicts) ?? {}).filter(Boolean)
+        if (verdicts.length !== 2) return []
+        const blocking = figureValue(round.findings)?.blocking
+        return [
+          {
+            at: unknown<string>('older summary has no verdict time'),
+            allApproved: blocking === 0 && verdicts.every((verdict) => verdict === 'approve'),
+            blocking: blocking ?? 0,
+            blockingKinds: Array.from({ length: blocking ?? 0 }, () => UNKNOWN)
+          }
+        ]
+      })
+  )
+}
+
 function reviewLosses(runs: readonly RunSummary[], stops: readonly Stop[]): LossOccurrence[] {
-  const reviews = inTimeOrder(runs.flatMap((run) => (run.reviews ?? []).map((review) => ({ ...review, run }))))
+  const reviews = inTimeOrder(runs.flatMap((run) => reviewsOf(run).map((review) => ({ ...review, run }))))
   return reviews.slice(0, -1).flatMap((review, i): LossOccurrence[] => {
     const next = reviews[i + 1]
     if (next === undefined || (review.blocking === 0 && !review.allApproved)) return []
@@ -952,7 +982,7 @@ function mergeLosses(runs: readonly RunSummary[]): LossOccurrence[] {
   const merged = new Map<string | number, RunSummary>()
   for (const run of runs) {
     if (figureValue(run.pullRequestState) !== 'merged') continue
-    const key = figureValue(run.pullRequestNumber) ?? figureValue(run.mergedAt) ?? run.traceId
+    const key = figureValue(run.pullRequestNumber) ?? run.traceId
     const previous = merged.get(key)
     if (previous === undefined || run.mergedAt?.known) merged.set(key, run)
   }
@@ -961,11 +991,7 @@ function mergeLosses(runs: readonly RunSummary[]): LossOccurrence[] {
     const end = timestamp(at)
     const ownPublication = timestamp(figureValue(run.publishedAt))
     if (end !== null && ownPublication !== null && ownPublication > end) return []
-    const number = figureValue(run.pullRequestNumber)
-    const matching = runs.filter((other) => {
-      const change = figureValue(other.pullRequestNumber)
-      return change === null || number === null || change === number
-    })
+    const matching = runsOfChange(run, runs)
     const publications = matching.flatMap((other) => {
       const time = timestamp(figureValue(other.publishedAt))
       return time === null || (end !== null && time > end) ? [] : [{ time, run: other }]
@@ -984,7 +1010,9 @@ function mergeLosses(runs: readonly RunSummary[]): LossOccurrence[] {
       (latestReview?.allApproved === true && latestReview.blocking === 0) ||
       matching.some((other) => {
         const time = timestamp(figureValue(other.approvedAt))
-        return time !== null ? end === null || time <= end : figureValue(other.stopRule) === 'approved'
+        if (time !== null) return end === null || time <= end
+        // A summary stored before the approval's time was kept still says that the run ended approved.
+        return other.approvedAt === undefined && figureValue(other.stopRule) === 'approved'
       })
     if (!approved) return []
     const ms = elapsed(published?.time ?? null, end)
@@ -1006,11 +1034,7 @@ function lossFindings(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Fi
   const byKey = new Map<string, LossOccurrence[]>()
   for (const runs of grouped.values()) {
     const stops = stopsOf(runs)
-    // Old summaries can say that a pause happened without holding its endpoints.
-    const unrecorded = runs
-      .filter((run) => run.pauses > 0 && !run.pauseEntries?.known)
-      .map((run) => ({ run, cause: UNRECORDED, start: null, end: null }))
-    const occurrences = [...reviewLosses(runs, [...stops, ...unrecorded]), ...stopLosses(stops), ...mergeLosses(runs)]
+    const occurrences = [...reviewLosses(runs, stops), ...stopLosses(stops), ...mergeLosses(runs)]
     for (const occurrence of occurrences) {
       const group = byKey.get(occurrence.key) ?? []
       group.push(occurrence)

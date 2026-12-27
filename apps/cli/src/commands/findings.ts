@@ -136,11 +136,20 @@ function minutesText(finding: Finding): string {
   return `minutes lost unknown for ${missingTimes} of ${counted(finding.count, 'occurrence')}${measured}`
 }
 
+/** Keep each telemetry value on its report line and make terminal controls visible. */
+function terminalText(text: string): string {
+  return text.replace(/[\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
+    character === '\\' ? '\\\\' : `\\u{${character.codePointAt(0)?.toString(16)}}`
+  )
+}
+
 /** A single finding line, including the stable key used by council. */
 function renderShort(finding: Finding, proposal: NewestProposal | undefined): string {
   const tasks = finding.tasks.length + finding.runsWithoutTask
   const council = proposal === undefined ? '' : ` · council: ${proposal.id} ${proposal.decision}`
-  return `${finding.detail} [${finding.key}] · ${minutesText(finding)} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'}${council}`
+  return terminalText(
+    `${finding.detail} [${finding.key}] · ${minutesText(finding)} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'}${council}`
+  )
 }
 
 function renderFinding(finding: Finding, proposal: NewestProposal | undefined): string {
@@ -167,7 +176,7 @@ function renderFinding(finding: Finding, proposal: NewestProposal | undefined): 
   }
   if (proposal !== undefined) lines.push(`  council: ${proposal.id} ${proposal.decision}`)
   lines.push(`  runs: ${finding.runIds.join(', ')}`)
-  return lines.join('\n')
+  return lines.map(terminalText).join('\n')
 }
 
 function renderPeriod(period: FindingsPeriod): string {

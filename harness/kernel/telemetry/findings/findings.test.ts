@@ -253,6 +253,49 @@ describe('lost time', () => {
     const result = resultOf(merged('a', 20, 24, { securityVerdicts: [blocked(1), approved(30)] }))
     expect(result.findings[0]).toMatchObject({ kind: 'severe-run', count: 2 })
   })
+
+  test('a security verdict on another change of the task is no damage for this merge', () => {
+    const task = { workRef: known('same') }
+    const other = run('a', { ...task, pullRequestNumber: known(1), securityVerdicts: [blocked(5)] })
+    const unnumbered = run('b', { ...task, securityVerdicts: [blocked(6)] })
+    const change = merged('c', 20, 24, { ...task, pullRequestNumber: known(2) })
+    expect(resultOf(other, unnumbered, change).findings.some(({ kind }) => kind === 'severe-run')).toBe(false)
+  })
+
+  test('a pause with no entry is a stop with its time unknown', () => {
+    const [finding] = losses(run('a', { pauses: 2, pauseEntries: known([pause(1, 30)]) }))
+    expect(finding?.key).toBe('stop-time:evidence missing')
+    expect(losses(run('b', { pauses: 1 }))[0]).toMatchObject({ key: 'stop-time:unrecorded', loss: { missingTimes: 1 } })
+  })
+
+  test('an older summary counts its send-back from its rounds, with the time unknown', () => {
+    const round = (number: number, blocking: number): RunSummary['roundSummaries'][number] => ({
+      confidence: U(),
+      extraTurnSpent: U(),
+      comparison: U(),
+      number,
+      outcome: U<string>(),
+      filesChanged: U<number>(),
+      linesAdded: U<number>(),
+      linesRemoved: U<number>(),
+      timeMs: U<number>(),
+      verdicts: known({ code: blocking > 0 ? 'request_changes' : 'approve', security: 'approve' }),
+      findings: known({ total: blocking, bySeverity: {}, blocking, notBlocking: 0, bySeat: {} })
+    })
+    const [finding] = losses(run('a', { roundSummaries: [round(2, 0), round(1, 1)] }))
+    expect(finding).toMatchObject({ key: 'review-send-back:blocking-remarks', loss: { missingTimes: 1 } })
+  })
+
+  test('an approved end stands for the approval only in a summary with no approval time field', () => {
+    const times: Partial<RunSummary> = {
+      publishedAt: undefined,
+      mergedAt: undefined,
+      pullRequestState: known('merged')
+    }
+    const [older] = losses(run('a', times))
+    expect(older).toMatchObject({ key: 'merge-wait:after-publication', loss: { missingTimes: 1 } })
+    expect(losses(run('b', { ...times, approvedAt: U() }))).toEqual([])
+  })
 })
 
 describe('computeFindings', () => {

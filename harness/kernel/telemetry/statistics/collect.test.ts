@@ -350,6 +350,27 @@ describe('the local copy', () => {
     expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(0)
   })
 
+  test('an older summary is built again from its folder only when the folder still holds all it says', async () => {
+    const { folder, storeDir } = dirs()
+    for (const runId of ['run-whole', 'run-less']) {
+      writeFolderFile(folder, runId, 'logs', startedDocument(runId, 'w1'))
+      writeFolderFile(folder, runId, 'traces', runSpanDocument(runId, 'w1'))
+    }
+    await collectSummaries({ folder, storeDir })
+    const store = createStatisticsStore(storeDir)
+    const age = async (runId: string, extra: Partial<RunSummary>) => {
+      const stored = (await store.get(traceIdFor(runId))) as RunSummary
+      await store.put({ ...stored, ...extra, summaryVersion: SUMMARY_VERSION - 1 }, { replaceFinished: true })
+    }
+    await age('run-whole', {})
+    // A fact the files no longer give: a read of them would lose it.
+    await age('run-less', { reverts: 1 })
+
+    await collectSummaries({ folder, storeDir })
+    expect((await store.get(traceIdFor('run-whole')))?.summaryVersion).toBe(SUMMARY_VERSION)
+    expect(await store.get(traceIdFor('run-less'))).toMatchObject({ reverts: 1, summaryVersion: SUMMARY_VERSION - 1 })
+  })
+
   test('a finished run whose files were only cleaned away keeps its summary and is not read', async () => {
     const { folder, storeDir } = dirs()
     writeFolderFile(folder, 'run-k', 'logs', startedDocument('run-k', 'w1'))

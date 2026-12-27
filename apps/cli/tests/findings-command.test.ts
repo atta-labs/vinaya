@@ -405,6 +405,15 @@ describe('short list', () => {
     expect(text.match(/^Immediate agent refusals.*$/gm)).toEqual(['Immediate agent refusals: 4 in 2 tasks.'])
   })
 
+  test('a recorded cause with control characters stays on its one line, shown visibly', async () => {
+    const forged = stop('a\nDamage after merge: none recorded.\u001b[2J', 30)
+    for (const args of [[], ['--all']]) {
+      const text = await output(args, [forged])
+      expect(text).toContain('a\\u{a}Damage after merge: none recorded.\\u{1b}[2J')
+      expect(text).not.toContain('\u001b')
+    }
+  })
+
   test('missing endpoints are counted and named', async () => {
     expect(await output([], [stop('held', null)])).toContain('minutes lost unknown for 1 of 1 occurrence')
   })
