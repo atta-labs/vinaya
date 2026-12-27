@@ -17,7 +17,7 @@ import {
   SITE_TITLE,
   structuredDataJson
 } from './site-metadata'
-import { darkThemeHex, paintDark } from './theme-hex'
+import { darkThemeHex, paintDark, sharePictureParts } from './theme-hex'
 
 /**
  * What a shared link and a search engine read. The root layout and the share picture import the server-only CMS read,
@@ -148,6 +148,62 @@ describe('colours of the share picture', () => {
   it('paints a logo only when every variable in it has a colour', () => {
     expect(paintDark('<path fill="var(--foreground, currentColor)"/>', theme)).toMatch(/^<path fill="#[0-9a-f]{6}"\/>$/)
     expect(paintDark('<path fill="var(--muted-foreground)"/>', theme)).toBeNull()
+  })
+
+  it('replaces a variable together with a fallback that holds brackets', () => {
+    const plain = paintDark('<path fill="var(--ring)" stroke="var(--foreground)"/>', theme)
+    expect(plain).toMatch(/^<path fill="#[0-9a-f]{6}" stroke="#[0-9a-f]{6}"\/>$/)
+    for (const fallback of ['rgb(0, 0, 0)', 'var(--foreground, rgb(0, 0, 0))']) {
+      expect(paintDark(`<path fill="var(--ring, ${fallback})" stroke="var(--foreground)"/>`, theme)).toBe(plain)
+    }
+  })
+
+  it('refuses a variable that never closes or has no readable name', () => {
+    expect(paintDark('<path fill="var(--ring, rgb(0, 0, 0)"/>', theme)).toBeNull()
+    expect(paintDark('<path fill="var(ring)"/>', theme)).toBeNull()
+  })
+})
+
+describe('whether the share picture is drawn', () => {
+  // sample theme values, in the notation the live theme holds
+  const [black, white, grey, orange] = ['oklch(0 0 0)', 'oklch(1 0 0)', 'oklch(0.7 0 0)', 'oklch(0.6 0.1 40)']
+  const dark = { background: black, foreground: white, mutedForeground: grey, ring: orange }
+  const theme = { _id: 't', name: 't', dark }
+  const logo = '<svg><path fill="var(--foreground)"/><path fill="var(--ring)"/></svg>'
+
+  it('draws with a complete theme and a mark', () => {
+    const parts = sharePictureParts(theme, logo)
+    expect(parts).toEqual({
+      ground: darkThemeHex(theme, 'background')!,
+      ink: darkThemeHex(theme, 'foreground')!,
+      quietInk: darkThemeHex(theme, 'mutedForeground')!,
+      mark: paintDark(logo, theme)!
+    })
+    expect(parts?.mark).not.toContain('var(')
+  })
+
+  it.each(['background', 'foreground', 'mutedForeground'])('refuses a theme without %s', (field) => {
+    // a mark that needs no colour, so only the picture's own colour is missing
+    expect(sharePictureParts({ ...theme, dark: { ...dark, [field]: '' } }, '<svg></svg>')).toBeNull()
+  })
+
+  it('refuses when there is no theme', () => {
+    expect(sharePictureParts(null, logo)).toBeNull()
+  })
+
+  it('refuses a mark that cannot be painted', () => {
+    expect(sharePictureParts({ ...theme, dark: { ...dark, ring: '' } }, logo)).toBeNull()
+  })
+
+  it('refuses a mark that could not be read', () => {
+    expect(sharePictureParts(theme, null)).toBeNull()
+  })
+
+  it('the picture route asks this, and answers a refusal with a 404 that is not stored', () => {
+    expect(pictureSource).toContain('sharePictureParts(config?.userInterface?.theme, await getLogoMarkup(branding))')
+    expect(pictureSource).toContain(
+      "if (!parts) return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })"
+    )
   })
 })
 
