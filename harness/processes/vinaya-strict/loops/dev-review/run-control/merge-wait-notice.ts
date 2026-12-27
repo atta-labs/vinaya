@@ -14,6 +14,7 @@ import {
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import type { MergeStepOutcome } from './batch-merge'
 import type { BatchTask } from './batch-record'
+import { sanitizeForgeText } from './pr-facts'
 
 /**
  * Tells a person that an approved change does not merge: one comment on the pull request and one question in the Log,
@@ -54,13 +55,17 @@ export type MergeWaitNoticeDeps = {
   log: (line: string) => void
 }
 
-export function defaultMergeWaitNoticeDeps(): MergeWaitNoticeDeps {
+/** The longest one `gh` call of the notice may hold the merge step. */
+const GH_TIMEOUT_MS = 20_000
+
+export function defaultMergeWaitNoticeDeps(timeoutMs: number = GH_TIMEOUT_MS): MergeWaitNoticeDeps {
   return {
     now: Date.now,
     findComment: (pr, marker, body) => {
       const found = reconcileGhComment(
         'pr',
-        String(pr)
+        String(pr),
+        timeoutMs
       )({
         operation: 'pr-comment',
         target: `pr:${pr}`,
@@ -71,7 +76,7 @@ export function defaultMergeWaitNoticeDeps(): MergeWaitNoticeDeps {
       return found.outcome === 'absent' ? 'absent' : 'unknown'
     },
     postComment: (pr, marker, body) => {
-      postMarkedCommentOrThrow('pr', String(pr), marker, body)
+      postMarkedCommentOrThrow('pr', String(pr), marker, body, timeoutMs)
     },
     askPerson: writePersonAsked,
     answerPerson: writePersonAnswered,
@@ -81,10 +86,13 @@ export function defaultMergeWaitNoticeDeps(): MergeWaitNoticeDeps {
   }
 }
 
-/** A reason as one plain line that mentions nobody. */
+/**
+ * A reason as one plain line that mentions nobody, redacted and unable to read as a control marker or a verdict: it
+ * holds text from the pull request and the code host, and is posted under the loop's own login.
+ */
 function plainLine(reason: string): string {
-  return reason
-    .replace(/\p{Cc}/gu, ' ')
+  return sanitizeForgeText(reason)
+    .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
     .replace(/@(?=[\w-])/g, '@\u200b')
     .trim()
 }
@@ -105,6 +113,11 @@ type Question = { spanId: string; startTime: Date; scope: RecordScope }
 type Wait = {
   /** The head and the reasons together. */
   name: string
+  head: string
+  /** The reasons come from a reading the code host had not settled. */
+  unsettled: boolean
+  /** Unsettled readings in a row since the last settled one of this wait. */
+  passing?: { waitedMs: number; readAt: number | null }
   waitedMs: number
   /** The last reading that counted; `null` after one that did not. */
   readAt: number | null
@@ -114,7 +127,12 @@ type Wait = {
   question?: Question
 }
 
-type Reading = { head: string; reasons: string[]; unfinished: boolean }
+type Reading = { head: string; reasons: string[]; unfinished: boolean; unsettled?: true }
+
+/** The time one reading adds to the one before it. */
+function gap(readAt: number | null, now: number): number {
+  return readAt === null ? 0 : Math.min(Math.max(now - readAt, 0), MERGE_WAIT_MAX_GAP_MS)
+}
 
 /**
  * What an outcome says of the wait: the reasons that stand now, `gone` when the earlier ones no longer do, or
@@ -215,6 +233,7 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWa
     const reading = seen.held ? 'unknown' : readingOf(seen)
     if (reading === 'unknown') {
       if (wait) wait.readAt = null
+      if (wait?.passing) wait.passing.readAt = null
       return
     }
     if (reading === 'gone') {
@@ -223,18 +242,27 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWa
       return
     }
     const now = deps.now()
+    const unsettled = reading.unsettled === true
+    // A passing unsettled reading says nothing new of a settled wait at the same head; one that lasts does.
+    if (wait && unsettled && !wait.unsettled && wait.head === reading.head) {
+      const passing = wait.passing ?? { waitedMs: 0, readAt: now }
+      passing.waitedMs += gap(passing.readAt, now)
+      passing.readAt = now
+      wait.passing = passing
+      if (passing.waitedMs < MERGE_WAIT_LIMIT_MS) return
+    } else if (wait) {
+      delete wait.passing
+    }
     // Sorted, so the order the code host lists things in starts no new wait.
     const reasons = [...new Set(reading.reasons.map(plainLine))].sort()
     const name = JSON.stringify([reading.head, reasons])
     let current = wait
     if (current?.name !== name) {
       if (current) answer(pr, current, 'changed')
-      current = { name, waitedMs: 0, readAt: now, told: false }
+      current = { name, head: reading.head, unsettled, waitedMs: 0, readAt: now, told: false }
       waits.set(pr, current)
     } else {
-      if (current.readAt !== null) {
-        current.waitedMs += Math.min(Math.max(now - current.readAt, 0), MERGE_WAIT_MAX_GAP_MS)
-      }
+      current.waitedMs += gap(current.readAt, now)
       current.readAt = now
     }
     const limit = reading.unfinished ? MERGE_WAIT_UNFINISHED_LIMIT_MS : MERGE_WAIT_LIMIT_MS

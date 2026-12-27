@@ -144,6 +144,8 @@ export type MergeWaitFacts = {
   head: string
   /** A check or a workflow run on the head has not finished, or a required check has not reported. */
   unfinished: boolean
+  /** Something of the reading could not be told yet, so its reasons may pass by the next one. */
+  unsettled?: true
 }
 
 type MergeWaiting = {
@@ -482,7 +484,12 @@ function waitFactsOf(input: MergeInput, work: RunWork): MergeWaitFacts | undefin
   if (!input.factoryMode || work.kind === 'left' || reading.workflowRuns === null) return undefined
   if (reading.head !== publishedHead || facts.head !== publishedHead) return undefined
   if (facts.gate !== 'green' || facts.codeReview !== 'APPROVE' || facts.security !== 'PASS') return undefined
-  return { head: publishedHead, unfinished: headUnfinished(input) }
+  const unsettled =
+    reading.mergeable === 'UNKNOWN' ||
+    reading.mergeState === 'UNKNOWN' ||
+    reading.checks.readyForReview === 'unreadable' ||
+    (input.requiredCheck !== null && 'unreadable' in input.requiredCheck)
+  return { head: publishedHead, unfinished: headUnfinished(input), ...(unsettled ? { unsettled } : {}) }
 }
 
 /** The merge decision. The release pull request is never merged; factory mode off shows a clean task as ready to merge. */

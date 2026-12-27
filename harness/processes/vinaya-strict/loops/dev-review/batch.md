@@ -695,7 +695,11 @@ on, when both reviews and the review gate approve the published head, the run ha
 no work of its own left, and the same reasons have stood at that head for five
 minutes, the merge step posts one comment on the pull request. It names the
 reasons and says that the loop keeps trying and merges by itself once they are
-gone. A merge call the code host refuses is such a reason. While a check or a
+gone. A merge call the code host refuses is such a reason. The reasons are
+posted redacted, each as one line that reads as no control marker, verdict or
+mention, and each call to the code host for the comment has a time bound. A
+reading that is not settled, such as an unknown mergeability, neither answers the
+question nor starts the time again, unless such readings last five minutes. While a check or a
 workflow run on the head has not finished, or a required check has not reported,
 the time is sixty minutes. The time is counted over the readings, each gap
 between two counting as at most two minutes; another reason or another head

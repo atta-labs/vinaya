@@ -1564,6 +1564,17 @@ describe('a blocked approved change reaches a person', () => {
     })
   }
 
+  test('a mergeability unsettled for one reading leaves the question open', async () => {
+    const { deps, said, run } = noticeWorld({ readReading: () => openItem() })
+    await run(5)
+    await run(0, { ...deps, readReading: () => ({ ...openItem(), mergeable: 'UNKNOWN', mergeState: 'UNKNOWN' }) })
+    said.now += MINUTE
+    await run(10)
+    expect(said.asked).toHaveLength(1)
+    expect(said.answered).toEqual([])
+    expect(said.comments).toHaveLength(1)
+  })
+
   test('the answer is recorded once the change merges', async () => {
     const { deps, said, run } = noticeWorld({ readReading: () => openItem() })
     await run(5)
