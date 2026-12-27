@@ -32,6 +32,7 @@ import {
 } from '../executing/handoff'
 import { createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
 import { heldReviews } from './round-fakes'
+import { liveResumeDeps, watchForRuling } from '../bin/run-lifecycle'
 import { recordedHandoff } from './handoff-fakes'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
 import { cleanupWorlds, type LoopWorld, makeWorld, withWorldEnv } from './driver/dev-review-loop-harness'
@@ -685,6 +686,36 @@ describe('a retried pause asks nobody', () => {
       expect(fifth.retryBudgetSpent).toBe(true)
       expect(askedIn(world)).toHaveLength(1)
       ruled(world, fifth)
+      expect(personRecordsOf(world).spans()).toHaveLength(1)
+    })
+  })
+
+  test('a retried pause asks nobody: a wait that finds the retries spent by a restart records the question', async () => {
+    const world = makeWorld()
+    await withWorldEnv(world, async () => {
+      runRecorder().bind({})
+      for (let spent = 1; spent < 3; spent++) resumedByTheRun(world, pauseOf(world, failed))
+      const fourth = pauseOf(world, failed, 3)
+      expect(askedIn(world)).toHaveLength(0)
+      const stop = new AbortController()
+      const waited = await watchForRuling(
+        world.runtimeDir,
+        world.task,
+        {
+          deps: {
+            ...liveResumeDeps,
+            infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
+            fetchPrState: () => 'OPEN',
+            fetchNewestRulingOrdinal: () => 0
+          },
+          pollMs: 1,
+          sleep: async () => stop.abort()
+        },
+        stop.signal
+      )
+      expect(waited.kind).toBe('stopped')
+      expect(askedIn(world)).toHaveLength(1)
+      ruled(world, fourth)
       expect(personRecordsOf(world).spans()).toHaveLength(1)
     })
   })

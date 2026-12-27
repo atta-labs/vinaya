@@ -1385,19 +1385,50 @@ export function writeEscalationRecord(
     pauseAsksPerson(facts.reason) &&
     (!existedBefore || record.escalationId !== escalationId || askedNobodyBefore)
   ) {
-    writePersonAsked(
-      {
-        kind: personKindFor(facts.reason),
-        key: personQuestionKey(record.escalationId),
-        why: facts.reason,
-        decision: PERSON_DECISION,
-        howToAnswer: howToAnswerFor(facts.reason, facts.pr),
-        startTime: new Date(now)
-      },
-      { task: facts.task, runId: facts.runId }
-    )
+    askPerson(record, facts.reason, new Date(now))
   }
   return record
+}
+
+/** Writes the one question an escalation asks a person, under the escalation's own run id. */
+function askPerson(record: EscalationRecord, reason: PauseReason, at: Date): void {
+  writePersonAsked(
+    {
+      kind: personKindFor(reason),
+      key: personQuestionKey(record.escalationId),
+      why: reason,
+      decision: PERSON_DECISION,
+      howToAnswer: howToAnswerFor(reason, record.pr),
+      startTime: at
+    },
+    { task: record.task, runId: record.runId }
+  )
+}
+
+/**
+ * Asks about a held pause that asked nobody when it was raised and now has no retry left to go on by: a restart of
+ * the run's process can spend the last one while the pause waits. Does nothing for any other pause.
+ */
+export function askAboutSpentPause(
+  task: number,
+  escalationId: string,
+  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+): void {
+  const held = readEscalation(deps, task, escalationId)
+  if (held.status !== 'ok' || held.value.requestedDecision !== RETRIES_BY_ITSELF_DECISION) return
+  const acquired = acquireOwnership(deps, task, `dev-review-loop:${task}:escalation:${escalationId}`)
+  if (!acquired.acquired) {
+    throw new Error(
+      `askAboutSpentPause: could not acquire a control-store epoch for task ${task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
+    )
+  }
+  const reason = held.value.reason as PauseReason
+  const { version: _version, kind: _kind, task: _task, ...facts } = held.value
+  const record = writeEscalation(deps, task, acquired.epoch, {
+    ...facts,
+    requestedDecision: PAUSE_REASON_PROFILE[reason].nextActions[0] ?? 'resume or cancel'
+  })
+  askPerson(record, reason, new Date())
 }
 
 /**
