@@ -92,6 +92,7 @@
         "@vinaya/mission-control": "workspace:*",
         "@vinaya/statistics": "workspace:*",
         "@vinaya/ui": "workspace:*",
+        "culori": "^4.0.2",
         "lucide-react": "^1.7.0",
         "motion": "^12.38.0",
         "next": "^16.2.1",
@@ -106,6 +107,7 @@
         "three": "^0.185.1",
       },
       "devDependencies": {
+        "@types/culori": "^4.0.0",
         "@types/jsdom": "^30.0.0",
         "@types/node": "^26.0.0",
         "@types/react": "^19.0.0",
