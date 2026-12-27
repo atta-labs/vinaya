@@ -312,7 +312,7 @@ taken waits on it. The rest wait for capacity.
 
 <!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:if (all && !dryRun) throw new Error('--all works only together with --dry-run: it starts nothing yet.') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:const { snapshot } = await gatherBatchSnapshot(batch, { ...deps.reads, readRun }, true) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:return decideBatch(decided) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:const rows = decideBatch(decided).flatMap((decision): QueueRow[] => { -->
 `bun apps/cli/src/index.ts batch run --all --dry-run` lists every open task of
 every published plan of the repository: its plan, task number and Issue, whether
 it would start now, and when not, why. A plan is published when an open Issue
@@ -913,7 +913,7 @@ installing, which no command line names yet. A copy that cannot be removed is
 one log line and never ends the start.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function reconcileRun( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(task, batch, deps, dispatchedHere) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(own.task, own.batch, deps, dispatchedHere) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (launched(task, batch)) return { run: live, found: 'its launched process is alive' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (inFlight(task)) return { run: { ...live, driverLive: false, stopped: true }, found: STOPPED_FOUND } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const STOPPED_WAIT_MS = 10 * 60 * 1000 -->
