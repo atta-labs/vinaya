@@ -73,7 +73,10 @@ import {
 } from '../loops/dev-review/driver/round-assess'
 import type { PauseCause } from '@harness/kernel/log/schema'
 import { type PauseCauseFacts, pauseCauseOf } from './pause-cause'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
+import {
+  cleanupAllReviewerIsolationArtifacts,
+  cleanupReviewerIsolationForRound
+} from '../loops/dev-review/driver/reviewer-isolation'
 import {
   DeveloperTurnResultPause,
   normalizeSourceIdentity,
@@ -3806,8 +3809,14 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
     }
   },
   'vinaya.validate-reviewer-outputs': {
-    adapts: [classifyReviewOutcome, writeHeldVerdict, buildManifestRecord],
-    build: (task) => (context) => validateReviewerOutputs(task, context)
+    adapts: [classifyReviewOutcome, writeHeldVerdict, buildManifestRecord, cleanupReviewerIsolationForRound],
+    build: (task) => (context) => {
+      const answer = validateReviewerOutputs(task, context)
+      const { round, next } = JSON.parse(answer.stdout) as { round: number; next: ReviewNext }
+      // Both reviewers and the round's tests have ended; only a retry still works from the round's copies of the code.
+      if (next !== 'retry') cleanupReviewerIsolationForRound(task.runtimeDir, task.issueNumber, round)
+      return answer
+    }
   },
   'vinaya.classify-reviewer-outputs': { adapts: [classifyReviewerOutputs], build: () => classifyReviewerOutputs },
   'vinaya.assess-round': {

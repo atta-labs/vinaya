@@ -404,7 +404,7 @@ describe('the dry run', () => {
         'bound publish-ready-for-merge harness.publish: publishRound, upsertDeferredFindingsIssue'
       )
       expect(bound).toContain(
-        'bound validate-reviewer-outputs vinaya.validate-reviewer-outputs: classifyReviewOutcome, writeHeldVerdict, buildManifestRecord'
+        'bound validate-reviewer-outputs vinaya.validate-reviewer-outputs: classifyReviewOutcome, writeHeldVerdict, buildManifestRecord, cleanupReviewerIsolationForRound'
       )
       const launches = lines.filter((line) => line.startsWith('launch '))
       expect(launches.map((line) => line.split(':')[0])).toEqual([

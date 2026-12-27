@@ -3,7 +3,7 @@ import { initialLoopState, type LoopState, type Observations } from '../tools/de
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { describe, expect, test } from 'bun:test'
 import { MemorySaver } from '@langchain/langgraph'
-import { existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
 
@@ -40,6 +40,8 @@ import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason, toolJudg
 import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
+import { manifestDigest } from '../executing/code-reviewer/review-result'
+import { reviewerCandidateDir, reviewerScratchDir } from '../loops/dev-review/driver/reviewer-isolation'
 import { noteHandoffCause, pauseCauseOf } from '../executing/pause-cause'
 import { driverDecidedPauseEvents, isHandleEvent } from '../loops/dev-review/driver/round-assess'
 import { recordedHandoff } from './handoff-fakes'
@@ -1477,5 +1479,113 @@ describe('loop_started names the task title', () => {
     const none = loopStarted(restart(initialLoopState(config)))
     for (const key of ['tracker', 'url', 'group', 'milestone', 'sources']) expect(none && key in none).toBe(false)
     expectParses(none)
+  })
+})
+
+describe("the reviewer-output step removes a round's copies once no attempt follows", () => {
+  const manifest = buildReviewInputManifest({
+    headSha: 'h',
+    baseSha: 'b',
+    briefContent: 'brief',
+    objectivesVersion: null,
+    rulingOrdinal: 0,
+    policy: DEFAULT_REVIEW_POLICY
+  })
+  const review = (role: 'code-reviewer' | 'security-reviewer') => ({
+    kind: 'agent-spawn',
+    exitCode: 0,
+    events: [
+      {
+        reviewResult: {
+          schemaVersion: 1,
+          role,
+          status: 'completed',
+          headSha: manifest.headSha,
+          manifestDigest: manifestDigest(manifest),
+          summary: 'ok',
+          findings: [],
+          objectiveResults: []
+        }
+      }
+    ]
+  })
+  const missing = { kind: 'agent-spawn', exitCode: 0, events: [] }
+
+  /** A round folder holding every copy of the round and a record beside them. */
+  function round() {
+    const runtimeDir = fixtureDir('log-copies-')
+    const copies = [
+      reviewerCandidateDir(runtimeDir, 1570, 1),
+      reviewerScratchDir(runtimeDir, 1570, 1, 'reviewer'),
+      reviewerScratchDir(runtimeDir, 1570, 1, 'security'),
+      reviewerScratchDir(runtimeDir, 1570, 1, 'reviewer', 2)
+    ]
+    for (const dir of copies) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'a.txt'), 'a')
+    }
+    const folder = resolve(copies[0]!, '..')
+    const record = join(folder, 'report.txt')
+    writeFileSync(record, 'kept')
+    return { runtimeDir, copies, folder, record }
+  }
+
+  async function answer(runtimeDir: string, attempt: number, code: unknown, current = manifest) {
+    const task = {
+      runtimeDir,
+      issueNumber: 1570,
+      worktreePath: '/missing',
+      loopState: initialLoopState(config),
+      reviewRound: () => 1,
+      currentManifest: () => current,
+      handoff: { pause: () => ({}), bindToPullRequest: () => null },
+      buildVerdict: (role: string) => ({
+        observation: { role, verdict: 'APPROVE', findings: [] },
+        rendered: `held ${role}`
+      }),
+      bound: { writeHeldVerdict: () => {}, discardHeldVerdicts: () => {} }
+    } as unknown as TaskInput
+    const result = await (
+      createActions(task)['vinaya.validate-reviewer-outputs'] as NonNullable<ActionRegistry[string]>
+    )({
+      nodeId: 'validate-reviewer-outputs',
+      action: 'vinaya.validate-reviewer-outputs',
+      results: {
+        'dispatch-reviewers': {
+          kind: 'mechanical',
+          exitCode: 0,
+          stdout: JSON.stringify({ round: 1, attempt, inputs: { manifest, objectives: [] } })
+        },
+        'code-review': code,
+        'security-review': review('security-reviewer')
+      } as never
+    })
+    return (JSON.parse(result.stdout ?? '{}') as { next: string }).next
+  }
+
+  const answers = [
+    ['an accepted round', 'hold', 1, review('code-reviewer'), manifest],
+    ['a round whose inputs moved', 'redispatch', 1, review('code-reviewer'), { ...manifest, baseSha: 'moved' }],
+    ['a second missing review', 'pause', 2, missing, manifest],
+    ['a first missing review', 'retry', 1, missing, manifest]
+  ] as const
+  for (const [what, next, attempt, code, current] of answers)
+    test(`removes the round's copies on every answer but retry: ${what}`, async () => {
+      const { runtimeDir, copies, record } = round()
+      expect(await answer(runtimeDir, attempt, code, current)).toBe(next)
+      expect(copies.map((dir) => existsSync(dir))).toEqual(copies.map(() => next === 'retry'))
+      expect(readFileSync(record, 'utf8')).toBe('kept')
+    })
+
+  test("removes the round's copies on every answer but retry: a copy that cannot be removed leaves the answer", async () => {
+    const { runtimeDir, copies, folder } = round()
+    // A round folder that takes no write keeps its entries, whatever is asked of them.
+    chmodSync(folder, 0o500)
+    try {
+      expect(await answer(runtimeDir, 1, review('code-reviewer'))).toBe('hold')
+      expect(existsSync(copies[0]!)).toBe(true)
+    } finally {
+      chmodSync(folder, 0o700)
+    }
   })
 })
