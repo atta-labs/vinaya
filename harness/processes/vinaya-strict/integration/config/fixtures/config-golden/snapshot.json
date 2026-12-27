@@ -80,27 +80,7 @@
           },
           "atta-labs/architecture": {
             "run": "./harness/kernel/tests/architecture-check.ts",
-            "scope": "diff",
-            "include": [
-              "**.ts",
-              "**.tsx",
-              "**.js",
-              "**.jsx",
-              "**.mjs",
-              "**.cjs",
-              "harness/kernel/tests/*.json",
-              "harness/tests/architecture-baseline.json",
-              "packages/typescript-config/base.json",
-              "package.json",
-              "**/package.json",
-              "tsconfig.json",
-              "**/tsconfig.json",
-              "bunfig.toml",
-              "harness/kernel/bunfig.toml",
-              "bun.lock",
-              ".github/workflows/**",
-              "vinaya.config.json"
-            ],
+            "scope": "full",
             "timeoutMs": 120000,
             "env": {
               "BASE_SHA": {
@@ -1094,27 +1074,7 @@
                 },
                 "atta-labs/architecture": {
                   "run": "./harness/kernel/tests/architecture-check.ts",
-                  "scope": "diff",
-                  "include": [
-                    "**.ts",
-                    "**.tsx",
-                    "**.js",
-                    "**.jsx",
-                    "**.mjs",
-                    "**.cjs",
-                    "harness/kernel/tests/*.json",
-                    "harness/tests/architecture-baseline.json",
-                    "packages/typescript-config/base.json",
-                    "package.json",
-                    "**/package.json",
-                    "tsconfig.json",
-                    "**/tsconfig.json",
-                    "bunfig.toml",
-                    "harness/kernel/bunfig.toml",
-                    "bun.lock",
-                    ".github/workflows/**",
-                    "vinaya.config.json"
-                  ],
+                  "scope": "full",
                   "timeoutMs": 120000,
                   "env": {
                     "BASE_SHA": {
