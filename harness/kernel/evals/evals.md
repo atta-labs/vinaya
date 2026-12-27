@@ -10,7 +10,7 @@ Nothing here runs an agent or decides acceptance. Those come later; this layer g
 
 The harness is internal tooling. No CLI entry, command or other library module imports it — only the harness itself and tests do. `harness/processes/vinaya-strict/evals/suites/not-shipped.test.ts` walks every tracked source file in the repository, reads its imports with the TypeScript compiler's pre-processor (static imports, re-exports, `import()` and `require`) — a relative specifier and an aliased one (`@harness/kernel/…`, `@harness/workflow/…`, resolved through the kernel's one reading of the shared alias table in `harness/kernel/imports/alias-table.ts`) both name a path of the repository — and fails on any importer outside `harness/kernel/evals/`, `harness/processes/vinaya-strict/evals/` and the tests. Because the published CLI bundles only what its entry reaches, nothing of the harness ships. The evals import kernel and workflow files through those two aliases, never through a relative path that climbs three or more folders.
 
-Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`, `eval-run.ts`, `eval-set.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
+Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`, `eval-run.ts`, `eval-set.ts`, `suites/missed-bugs-judging.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
 
 A program of the harness that runs `bun test` and reads its JUnit report back (the structure proof's `run-proof.ts`) names that report through `VINAYA_JUNIT_REPORT`: each `bunfig.toml` writes JUnit to one fixed path that the test preload links to the file this variable names, so a `--reporter-outfile` alone is never written and every case would read back as missing.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/structure-proof/run-proof.ts contains:[JUNIT_REPORT_ENV]: report -->
@@ -1520,6 +1520,53 @@ PYTHONPATH=harness/processes/vinaya-strict/evals harbor run --path <out>/missed-
 
 The converter writes one task per case at `<out>/missed-bugs/<case id>/`, in the image shape of the other code-reviewer tasks and under that suite's name, and refuses `--missed-bugs` together with a held-out approval. The login and the Codex variant are those of [the `vinaya` agent](#the-vinaya-agent). One head is a commit of a pull request's branch and not of the default branch; GitHub serves it by its id, so its image can fetch it.
 
+### Judging a run by hand
+
+The reward does not say whether a finding names the known defect. A judge that does not know which model wrote a review decides that, in four steps. `harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts` does the first and the third. No step of the program, and no test, calls a model.
+
+1. **Make the packets** from finished Harbor jobs. Each `--job` names a job folder and, after `=`, the pass it belongs to. Give every job whose reviews are to be compared in one run, two passes or two models among them, so that one judge reads all reviews of a case. Write the packets and the map outside the repository, since the packets hold the answers, and keep the map out of the packets' folder and its parent.
+
+   ```sh
+   bun harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts packets --job <job folder>=<pass> [--job <job folder>=<pass>]... --seed <n> --out <dir>/judge/packets --map <other dir>/map.json
+   ```
+
+2. **Start the judges.** A person starts one agent for each of the two instructions in `harness/processes/vinaya-strict/evals/suites/missed-bugs-judge.md`, after writing the paths and counts in place of its placeholders; the first step prints the counts. `<bugs file>` is `bugs.json` and `<clean file>` is `clean.json`, both in the packets' folder. Have each verdicts file written outside that folder.
+3. **Check and count.** The program checks both verdicts files and prints the tally only when they have no fault. A verdicts file may be left out when its packets file holds no packet.
+
+   ```sh
+   bun harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts tally --packets <dir>/judge/packets --map <other dir>/map.json --bug-verdicts <file> --clean-verdicts <file>
+   ```
+
+4. **Read what the judges were unsure of.** Each instruction asks the judge to report it.
+
+Both modes exit `0` when done and `2` on a refusal or a wrong command.
+
+**The packets.** The model is read from each trial's `config.json` (`agent.model_name`), the case from its `result.json` (`task_name`), and the review from the agent record in its `agent` folder. A trial with no record, or with no completed review in it, is unfinished. A finding of severity `BLOCKER` or `MAJOR` is blocking. `bugs.json` holds one packet for each finished review of a case with a defect: `packet`, `case`, `head`, `known_bug`, `known_file`, `known_line` and `findings`, each with `n`, `blocking`, `severity`, `file`, `line` and `description`. `clean.json` holds one packet for each review of a clean case with a blocking finding: `packet`, `case`, `head`, `promise` and the blocking findings alone. A packet is built from these fields only, so the program adds no model, account, token, job name or trial path to it; a finding's text and file are the reviewer's, copied as written. Packet ids follow a shuffle from the seed, and each file is ordered by case; the same jobs and seed give the same files. The map file records every review, with its case, pass, model, whether it finished and its packet. The program refuses a job with a trial that has no `result.json`, a case that is not of the set, two reviews of one case by one model in one pass, a packets folder that is not empty, a map file that is already there and a map file inside the packets' folder.
+
+**The verdicts.** There is one bug verdict for each packet of `bugs.json`. It names its finding by `n`, or null for `partial` and `not_named`:
+
+| Verdict | Meaning |
+| -- | -- |
+| `named_blocking` | A blocking finding describes the known defect |
+| `named_minor` | Only a finding that does not block describes it |
+| `partial` | A finding touches it, with a wrong or clearly incomplete cause |
+| `not_named` | No finding describes it |
+
+A clean verdict is one item for each finding of each packet of `clean.json`: `real_introduced`, `real_preexisting`, `real_but_minor`, `by_design`, `false` or `unproven`, each as the instructions define it. The check refuses, naming each fault: a packet or a finding with no verdict or with two; a verdict that is not listed; a packet that does not exist, or a verdict naming another case than its packet's; a finding the packet does not hold; `named_blocking` on a finding that does not block; `named_minor` on one that does; and a map file that does not belong to the packets.
+
+**The tally** is one entry for each model and pass. `bug` counts `namedBlocking`, `namedMinor`, `partial`, `notNamed` and `unfinished`. `clean` counts `blockedWithRealDefect` (a review with any verdict `real_introduced` or `real_preexisting`), `blockedWithoutRealDefect` (any other review that blocked), `notBlocked` and `unfinished`. An unfinished review is never counted as a missed defect.
+
+The judge is itself a model, of the same family as the models judged so far, so its verdicts are not an independent measure. The time and tokens judging takes were not measured.
+
+`harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.test.ts` proves the packets and what they leave out, the same files from the same seed, each refusal of a verdicts file and the counts, over invented trial folders and an invented defect.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts contains:export function verdictFaults( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts contains:export function writePackets(options: PacketsOptions): PacketsWritten { -->
+
+### Reading a later model's score
+
+The set, answers included, became public on 27 December 2026. A model trained after that date may have seen the cases and answers, so its score can no longer show that it finds bugs of this kind. Report it with that date, beside the model's score on changes newer than its training, and do not rank it against a model trained before the date.
+
 ### Measured cost
 
 In the first three passes, 162 reviews, the averages per review were:
@@ -1538,7 +1585,7 @@ The three passes together moved a weekly subscription plan from 73 to 79 percent
 - **How the cases were chosen.** 18 of the 19 bugs were chosen because this repository's own reviewers had approved the change. The set says how a model does on bugs that slipped past review, not on ordinary changes.
 - **One reviewer.** One reviewer reads alone, not the whole loop.
 - **Effort.** No effort level was recorded.
-- **The reward is too kind.** The reward Harbor prints counts a blocking finding on the right file, and the finding may describe something else. Compare each finding with the case's answer.
+- **The reward is too kind.** The reward Harbor prints counts a blocking finding on the right file, and the finding may describe something else. Compare each finding with the case's answer, by [judging the run](#judging-a-run-by-hand).
 - **The suite name.** A job of this set carries the code-reviewer suite's name, so the results reader's figures on it are not a result of that suite.
 - **What a reviewer could know.** An image holds the repository's history only up to the change under review, but the fixes were already public in the repository before the set was. The copy of Vinaya in an image is newer than the cases and holds the fixed code; no trial of the measured runs read it, so check a new run for that.
 - **When the bugs were written.** Seven of the 19 bugs were written after 1 November 2026.

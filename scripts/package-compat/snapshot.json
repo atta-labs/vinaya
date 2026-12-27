@@ -965,7 +965,7 @@
               "const ProvenanceSchema: z.ZodEnum<[\"parent_attributed\", \"env_correlated\", \"self_reported\", \"unavailable\"]>"
             ],
             "REFUSAL_REASONS": [
-              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; }"
+              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'command-guard': readonly [\"here-document\", \"command-substitution\", \"process-substitution\", \"open-quote\", \"background-work\", \"force-push\", \"hook-bypass\", \"default-branch\", \"inline-program\", \"indirect-command\", \"variable-command\", \"hidden-git-options\", \"output-into-file\", \"denied-command\", \"command-not-allowed\", \"tool-not-allowed\", \"subagent\", \"outside-writable-folders\", \"protected-git-place\", \"other\", \"unknown\"]; }"
             ],
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH": ["const REVIEW_FINDING_DESCRIPTION_MAX_LENGTH = 1000"],
             "ROLE_NAME_PATTERN": ["const ROLE_NAME_PATTERN: RegExp"],
@@ -1072,7 +1072,7 @@
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
             ],
             "ToolJudged": [
-              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; };"
+              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; calls?: number; agent?: SpanParent; };"
             ],
             "UNRECORDABLE_FIELD_NAME": ["const UNRECORDABLE_FIELD_NAME = \"<unrecordable>\""],
             "UsageEvent": ["type UsageEvent = z.infer<typeof UsageEventSchema>;"],
@@ -1523,7 +1523,7 @@
               "const ProvenanceSchema: z.ZodEnum<[\"parent_attributed\", \"env_correlated\", \"self_reported\", \"unavailable\"]>"
             ],
             "REFUSAL_REASONS": [
-              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; }"
+              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'command-guard': readonly [\"here-document\", \"command-substitution\", \"process-substitution\", \"open-quote\", \"background-work\", \"force-push\", \"hook-bypass\", \"default-branch\", \"inline-program\", \"indirect-command\", \"variable-command\", \"hidden-git-options\", \"output-into-file\", \"denied-command\", \"command-not-allowed\", \"tool-not-allowed\", \"subagent\", \"outside-writable-folders\", \"protected-git-place\", \"other\", \"unknown\"]; }"
             ],
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH": ["const REVIEW_FINDING_DESCRIPTION_MAX_LENGTH = 1000"],
             "ROLE_NAME_PATTERN": ["const ROLE_NAME_PATTERN: RegExp"],
@@ -2086,7 +2086,7 @@
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
             ],
             "ToolJudged": [
-              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; };"
+              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; calls?: number; agent?: SpanParent; };"
             ],
             "UsageRecorded": [
               "type UsageRecorded = { /** The started record's nanosecond timestamp when the span lives in another writer. */ spanStart?: string; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cost?: { amount: number; kind: 'exact' | 'estimated'; }; /** Why usage is unknown, as a short code; with it no figure is recorded. */ unknownReason?: string; /** Why the cost is unknown, as a short code; the token figures are still recorded, and a cost wins over it. */ costUnknownReason?: string; agent?: SpanParent; };"

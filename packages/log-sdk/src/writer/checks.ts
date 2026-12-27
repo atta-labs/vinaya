@@ -1,4 +1,5 @@
 import type { TimeInput } from '@opentelemetry/api'
+import type { SpanParent } from '../contract/ids.js'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, spanName } from '../contract/catalogue.js'
 import { emitEvent, runSpanRef, type WriterCore, wholeSpan } from './attributes.js'
 
@@ -30,13 +31,19 @@ export type CheckNotPassed = {
   where?: 'hook' | 'local' | 'push' | 'ci' | 'write'
 }
 export type ChecksRead = { round?: number; green: boolean }
-/** One tool call the checks judged: which tool, which checks judged it, and, when refused, the check and its reason. */
+/**
+ * One tool call the checks judged: which tool, which checks judged it, and, when refused, the check and its reason.
+ * A record that stands for a count of calls with one tool and outcome names the count; absent is one call.
+ * A call one agent launch made names that launch's agent span, which the record then sits under.
+ */
 export type ToolJudged = {
   round?: number
   tool: string
   judgedBy: readonly string[]
   refusedBy?: string
   refusalReason?: string
+  calls?: number
+  agent?: SpanParent
 }
 
 const underRound = (core: WriterCore) => core.current.round ?? runSpanRef(core)
@@ -120,9 +127,10 @@ export function judged(core: WriterCore, d: ToolJudged): void {
       [A.toolName]: d.tool,
       [A.toolJudgedBy]: [...d.judgedBy],
       [A.toolRefusedBy]: d.refusedBy,
-      [A.toolRefusalReason]: d.refusedBy === undefined ? undefined : d.refusalReason
+      [A.toolRefusalReason]: d.refusedBy === undefined ? undefined : d.refusalReason,
+      [A.checksRan]: d.calls
     },
-    underRound(core)
+    d.agent ?? underRound(core)
   )
 }
 

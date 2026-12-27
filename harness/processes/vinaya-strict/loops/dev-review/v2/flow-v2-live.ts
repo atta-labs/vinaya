@@ -237,6 +237,7 @@ import { defaultReadDefaultBranchTip, withMonitorProgramOff } from '../driver/gi
 import { dependencyInputsDigestOf, readInstalledInputs, recordInstalledInputs } from '../driver/developer-defaults'
 import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
+import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
 import {
   type ExplicitCommandsResult,
   explicitTestPlanCommands,
@@ -471,8 +472,9 @@ const stagedCredentialRefusal = (reason: string) => ({
 /**
  * The Developer's driver tools in version 2. While no pull request is open, `publish_changes` is a storage push
  * (the worktree is marked before it pushes, and each push that lands is reported), `open_pull_request` saves the
- * title and body instead of opening, and `update_pull_request_body` replaces the saved body. Once a pull request is
- * open, every tool is the version 1 one.
+ * title and body instead of opening, and `update_pull_request_body` replaces the saved body; both save a body with
+ * an Evidence section, adding the placeholder one to a body sent without it. Once a pull request is open, every tool
+ * is the version 1 one.
  */
 export function withV2DevTools(
   base: DeveloperToolContext,
@@ -636,7 +638,9 @@ export function withV2DevTools(
       if (openPr() !== null) return base.openPullRequest(title, body)
       const credentials = credentialRefusal(title, body)
       if (credentials !== null) return stagedCredentialRefusal(credentials)
-      const validated = options.validateBody ? await options.validateBody(title, body) : { ok: true as const }
+      // The saved text is the one the draft and the final pull request get, so it is completed before it is checked.
+      const text = addEvidenceSection(body)
+      const validated = options.validateBody ? await options.validateBody(title, text) : { ok: true as const }
       if (!validated.ok && validated.outage === true)
         return forgeOutageRefusal(
           'pr-body',
@@ -657,7 +661,7 @@ export function withV2DevTools(
           )
         }
       }
-      options.store.write({ title, body })
+      options.store.write({ title, body: text })
       return {
         ok: true,
         result: {
@@ -683,7 +687,7 @@ export function withV2DevTools(
       const credentials = credentialRefusal(null, body)
       if (credentials !== null) return stagedCredentialRefusal(credentials)
       const staged = options.store.read()
-      options.store.write({ title: staged?.title ?? '', body })
+      options.store.write({ title: staged?.title ?? '', body: addEvidenceSection(body) })
       return {
         ok: true,
         result: {
@@ -3017,6 +3021,9 @@ export async function readyGateEvidence(input: {
   const groupA = await computeGroupA(input.worktreePath, input.base ? { base: input.base } : {})
   if (groupA.head !== input.head) throw new Error('worktree changed after the ready gate')
   const gate = record.gate
+  // An open pull request's text may have no Evidence section: it gets one here, before either way below composes
+  // from the text and writes into its block.
+  const text = addEvidenceSection(input.body)
   if (gate.localTests === 'deferred') {
     // Deferred: the required-CI line reports pending and every other command reuses the receipt the driver recorded
     // at the publication boundary; the report engine refuses rather than execute anything. The deferred-tests record
@@ -3030,8 +3037,8 @@ export async function readyGateEvidence(input: {
     // lost, doubled, renamed or replaced by a bare test run gets the one line this head owes. A result naming no
     // check leaves the body as it is, so the engine's refusal answers.
     const body = gate.requiredCi
-      ? withReadyTestCommand(input.body, readyCiPlanCommand(gate.requiredCi), READY_CI_OBSERVABLE)
-      : input.body
+      ? withReadyTestCommand(text, readyCiPlanCommand(gate.requiredCi), READY_CI_OBSERVABLE)
+      : text
     const report = await buildReport({
       cwd: input.worktreePath,
       body,
@@ -3075,9 +3082,9 @@ export async function readyGateEvidence(input: {
   // Group C heading name the same run even when the pull request was already open and its body still carries an
   // earlier push's selection.
   const body = none
-    ? input.body
+    ? text
     : withReadyTestCommand(
-        input.body,
+        text,
         hookEntry.command,
         adopter
           ? 'every test passes'
