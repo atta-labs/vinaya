@@ -1519,16 +1519,23 @@ function cancelledReading(over: Partial<MergeReading> = {}): MergeReading {
 function rerunWorld(current = cancelledReading(), overrides: Partial<MergeStepDeps> = {}) {
   const reruns: number[] = []
   const merges: string[] = []
+  const readReading = overrides.readReading ?? (() => current)
+  let listed: RestWorkflowRun[] | null = null
   const deps: MergeStepDeps = {
     ...noticeWorld().deps,
-    readReading: () => current,
+    readWorkflowRuns: () => listed,
     rerun: async (id: number) => {
       reruns.push(id)
     },
     merge: async (_pr: number, head: string) => {
       merges.push(head)
     },
-    ...overrides
+    ...overrides,
+    readReading: (pr, principals) => {
+      const result = readReading(pr, principals)
+      listed = result?.workflowRuns ?? null
+      return result
+    }
   }
   return { deps, reruns, merges, step: () => stepMerge(deps, 'plan', { id: '5' }, 77) }
 }
@@ -1662,10 +1669,22 @@ test('a cancelled newest run is started again using the attempt number from the 
 })
 
 test('a cancelled newest run is started again by the default merge dependencies', () => {
-  expect(typeof defaultMergeStepDeps(repo).rerun).toBe('function')
+  const deps = defaultMergeStepDeps(repo)
+  expect(typeof deps.rerun).toBe('function')
+  expect(typeof deps.readWorkflowRuns).toBe('function')
 })
 
 describe('the merge step starts no run', () => {
+  test('when a newest workflow fails before creating its required job', async () => {
+    const current = twoCancelledWorkflows()
+    current.workflowRuns =
+      current.workflowRuns?.map((run) => (run.id === 11 ? { ...run, conclusion: 'startup_failure' } : run)) ?? null
+    current.checks.runs = current.checks.runs.filter((check) => check.checkSuiteId !== 1100)
+    const world = rerunWorld(current)
+    await world.step()
+    expect(world.reruns).toEqual([])
+  })
+
   test('when a later-started old pass hides a failure in another newest workflow run', async () => {
     const current = twoCancelledWorkflows()
     current.workflowRuns =
@@ -1829,6 +1848,43 @@ describe('the merge step starts no run', () => {
     expect(world.reruns).toEqual([])
   })
 
+  test('when a newer workflow run appears after the refreshed pull request and head were read', async () => {
+    const current = cancelledReading()
+    const calls: string[] = []
+    const world = rerunWorld(current, {
+      readPublishedHead: () => {
+        calls.push('head')
+        return HEAD
+      },
+      readRequiredCheck: () => {
+        calls.push('config')
+        return null
+      },
+      readWorkflowRuns: (head) => {
+        calls.push(head)
+        return [oldRun, cancelledRun, { ...cancelledRun, id: 11, status: 'queued', conclusion: null }]
+      }
+    })
+    expect(await world.step()).toMatchObject({ kind: 'waiting' })
+    expect(calls).toEqual(['head', 'config', 'head', 'config', HEAD])
+    expect(world.reruns).toEqual([])
+  })
+
+  test('when the final workflow list cannot be read', async () => {
+    const world = rerunWorld(cancelledReading(), { readWorkflowRuns: () => null })
+    const outcome = await world.step()
+    expect(describeMergeOutcome(outcome)).toContain('the workflow runs on the head could not be read')
+    expect(world.reruns).toEqual([])
+  })
+
+  test('when a cancellation in the suite was superseded by a passing check', async () => {
+    const current = cancelledReading()
+    current.checks.runs.push({ ...cancelledCheck, conclusion: 'SUCCESS', startedAt: '2026-01-04T00:00:00Z' })
+    const world = rerunWorld(current)
+    await world.step()
+    expect(world.reruns).toEqual([])
+  })
+
   test('when the pull request cannot be read again', async () => {
     let reads = 0
     const world = rerunWorld(cancelledReading(), {
@@ -1870,6 +1926,44 @@ describe('the merge step starts no run', () => {
 })
 
 describe('a blocked reason names the newest run', () => {
+  test('using its current check result before falling back to an older run', async () => {
+    const passedAgain = { ...cancelledCheck, conclusion: 'SUCCESS', startedAt: '2026-01-04T00:00:00Z' }
+    const current = cancelledReading({
+      workflowRuns: [
+        { ...oldRun, conclusion: 'failure' },
+        { ...cancelledRun, conclusion: 'success' }
+      ],
+      checks: {
+        head: HEAD,
+        statuses: [],
+        runs: [cancelledCheck, passedAgain, { ...oldCheck, conclusion: 'FAILURE' }]
+      }
+    })
+    const reason = describeMergeOutcome(await rerunWorld(current).step())
+    expect(reason).toContain('failure, workflow run 9')
+    expect(reason).not.toContain('cancelled in newest workflow run 10')
+  })
+
+  test('by workflow ID if the newest run has no path', async () => {
+    const current = cancelledReading({
+      workflowRuns: [
+        oldRun,
+        cancelledRun,
+        { ...cancelledRun, id: 11, path: null, check_suite_id: 1100, status: 'queued', conclusion: null }
+      ],
+      checks: {
+        head: HEAD,
+        statuses: [],
+        runs: [oldCheck, cancelledCheck, { ...cancelledCheck, checkSuiteId: 1100, status: 'QUEUED', conclusion: null }]
+      }
+    })
+    const world = rerunWorld(current)
+    const reason = describeMergeOutcome(await world.step())
+    expect(reason).toContain('queued in newest workflow run 11')
+    expect(reason).not.toContain('workflow run 10')
+    expect(world.reruns).toEqual([])
+  })
+
   test('alongside a pending required commit status', async () => {
     const current = judgedCancellation()
     current.checks.statuses.push({ context: 'external', required: true, state: 'PENDING' })
