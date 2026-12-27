@@ -51,10 +51,10 @@ export function StatisticsQuestionsPanel() {
     if (window.matchMedia('(max-width: 767.98px)').matches) answer.current?.scrollIntoView({ behavior: 'smooth' })
   }
   return (
-    // laid out as Mission Control's board is: the question list behind, inset on the left; the open answer in front,
+    // laid out as Mission Control's board is: the question list behind, whole to the right edge; the open answer on top,
     // a tall piece down the right side, each scrolling inside its own window
     <ShowcasePanel height='h-160 md:h-150' light='top-left' mark={STATISTICS_ENGRAVING}>
-      <ShowcasePiece foot='flat' at='md:left-[10%] md:top-12 md:w-[56%]' height='md:h-auto' className='max-md:h-144'>
+      <ShowcasePiece foot='flat' at='md:left-[10%] md:top-12 md:w-[90%]' height='md:h-auto' className='max-md:h-144'>
         <Window className='h-full overflow-y-auto'>
           <StatisticsQuestionList answers={answers} picked={picked} onPick={pick} />
         </Window>

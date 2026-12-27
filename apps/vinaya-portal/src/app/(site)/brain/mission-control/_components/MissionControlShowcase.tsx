@@ -145,10 +145,10 @@ function useMockTerminal(task: number, now: number): TerminalFetch {
 function Board() {
   const { state, now, links } = useMockMissionControl()
   return (
-    // tall enough for seven or eight of the mock's rows; the rest fade out at the panel's foot. The board stops where
-    // the feed begins, so its last column, each task's last sign, counts in sight
+    // tall enough for seven or eight of the mock's rows; the rest fade out at the panel's foot. The board behind runs
+    // to the panel's right edge, whole; the feed is laid over it
     <ShowcasePanel height='h-114 md:h-180' light='top-left' mark={MISSION_CONTROL_ENGRAVING}>
-      <Part live place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-24 md:w-[66%]' }}>
+      <Part live place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-24 md:w-[98%]' }}>
         <LiveList state={state} now={now} links={links} ages='seconds' compact />
       </Part>
       <Part
@@ -215,8 +215,8 @@ function Task() {
   const read = useMockTerminal(PAGE_TASK, now)
   return (
     <ShowcasePanel height='h-114 md:h-175'>
-      {/* A piece of the task page, big: its head and its rounds, clear of the terminal so its running time counts in sight. */}
-      <Part place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-[12%] md:w-[63%]' }}>
+      {/* A piece of the task page, big, running to the panel's right edge; the terminal is laid over it. */}
+      <Part place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-[12%] md:w-[98%]' }}>
         {/* the side column is left out, and its track with it: its frame holds nothing else */}
         <div className='[&_div:has(>[role=complementary])]:hidden [&_div:has(>div>[role=complementary])]:grid-cols-1'>
           <TaskPageView
