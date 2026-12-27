@@ -883,6 +883,10 @@ function hostFailureReason(error: unknown): string {
   )
 }
 
+/** A forge read stopped at its time limit (the gate reads' own words for it): no answer came from the host. */
+const isStoppedRead = (error: unknown): boolean =>
+  error instanceof Error && /gave no answer within \d+ ms and was stopped/.test(error.message)
+
 /**
  * What one wait for the code host says: a line when it begins, one after each full hour and one when the host
  * answers. Hours that passed unseen, while the computer slept, make one line between them.
@@ -891,6 +895,8 @@ function codeHostWait(now: () => number, narrate: (line: string) => void) {
   let since: number | null = null
   let hoursSaid = 0
   return {
+    /** True from the first unreached read until the host answers. */
+    running: (): boolean => since !== null,
     /** A read did not reach the host. */
     unreached(error: unknown): void {
       const at = now()
@@ -1207,7 +1213,9 @@ export async function watchForRuling(
           try {
             state = deps.fetchPrState(pr)
           } catch (error) {
-            if (isGitHubConnectionFailure(error)) hostWait.unreached(error)
+            // A read stopped at its time limit is no answer, so it never ends a running wait.
+            if (isGitHubConnectionFailure(error) || (hostWait.running() && isStoppedRead(error)))
+              hostWait.unreached(error)
             else {
               hostWait.answered()
               narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
@@ -1223,7 +1231,9 @@ export async function watchForRuling(
           try {
             deps.fetchNewestIssueRulingOrdinal(task)
           } catch (error) {
-            if (isGitHubConnectionFailure(error)) {
+            // Only a connection failure begins this wait: any other failure of this read, a first read stopped at
+            // its time limit included, leaves the resume to go on. A stopped read never ends a wait already running.
+            if (isGitHubConnectionFailure(error) || (hostWait.running() && isStoppedRead(error))) {
               hostWait.unreached(error)
               await watch.sleep(watch.pollMs, stop)
               continue

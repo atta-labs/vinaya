@@ -3349,6 +3349,19 @@ describe('the ruling watch and a code host that cannot be reached', () => {
         expect(run.narrated.filter((line) => line.startsWith('a forge read failed'))).toEqual([])
       })
 
+    for (const prNumber of [null, PR])
+      test(`a read stopped at its time limit neither ends nor restarts the wait (pull request ${prNumber})`, async () => {
+        const stopped = new Error('could not read: gh pr view gave no answer within 60000 ms and was stopped')
+        const read = (n: number) => (n > 30 ? null : n % 2 === 0 ? stopped : offline('read'))
+        const run = await watchOffline({ prNumber, issueRead: read, prRead: read })
+        expect(run.claims).toHaveLength(1)
+        expect(prNumber === null ? run.claims[0]!.issueReads : run.claims[0]!.prReads).toBe(31)
+        expect(run.lines()).toHaveLength(6)
+        for (const line of run.lines()) expect(line).toContain('waiting since 2026-12-27T08:10:00.000Z')
+        expect(run.lines().filter((line) => line.startsWith('the code host answers again'))).toHaveLength(1)
+        expect(run.narrated.filter((line) => line.startsWith('a forge read failed'))).toEqual([])
+      })
+
     test('a read that fails for another reason does not hold a pause with no pull request back', async () => {
       const run = await watchOffline({ prNumber: null, issueRead: () => new Error('gh: Bad credentials (HTTP 401)') })
       expect(run.claims).toEqual([expect.objectContaining({ issueReads: 1 })])
