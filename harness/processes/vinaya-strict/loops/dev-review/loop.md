@@ -465,6 +465,7 @@ The `council` key of `vinaya.config.json` sets how many runs `vinaya council inv
 
 The `planning.reviewRoundLimit` key of `vinaya.config.json` sets how many plan review rounds in a row may bring no progress before plan review stops; the loop itself never reads it.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:export function resolveReviewRoundLimit -->
+The `planning.reviewModel` key names the model of a plan review round, one per agent (`claude`, `codex`); with none named for the reviewing agent, the round runs on that agent's own default. The loop itself never reads it. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:export function resolveReviewModel -->
 The `planning.autoApprove` key, off when absent and read from the default branch's configuration only, lets `vinaya build <document>` correct a plan its check or review blocked, approve a reviewed plan, publish it and start its batch without a person; the loop itself never reads it either. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:export function resolvePlanAutoApprove -->
 
 `runtimeDir` is a **repo-local** `vinaya.config.json` setting; absent, it

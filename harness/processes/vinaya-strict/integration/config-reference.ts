@@ -877,6 +877,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     "collisionThreshold": 3,
     "reviewRoundLimit": 2,
     "reviewAgent": "same",
+    "reviewModel": { "claude": "opus" },
     "autoApprove": false
   }
 }`
@@ -904,10 +905,19 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'planning.reviewAgent',
     type: '"same" | "different" (optional)',
     semantics: [
-      'Which agent runs a plan review round. `same` reviews on the agent the Planner runs on; `different` reviews on the other agent (Claude Code when the Planner runs on Codex, Codex when it runs on Claude Code), so a plan is read by a second vendor. No model is chosen here: each agent runs its own default.',
+      'Which agent runs a plan review round. `same` reviews on the agent the Planner runs on; `different` reviews on the other agent (Claude Code when the Planner runs on Codex, Codex when it runs on Claude Code), so a plan is read by a second vendor. `planning.reviewModel` names the model the round runs on.',
       'Absent → `same`.'
     ],
     example: `{ "planning": { "reviewAgent": "different" } }`
+  },
+  {
+    key: 'planning.reviewModel',
+    type: '{ claude?: string, codex?: string } (optional)',
+    semantics: [
+      'The model a plan review round runs on, named per agent. A round takes the name given for the agent that reviews, which `planning.reviewAgent` decides; a name given for the other agent is not used. An empty name, a name that is not text and any other agent are refused when the configuration is read.',
+      "Absent, or no name for the reviewing agent → the agent's own default."
+    ],
+    example: `{ "planning": { "reviewModel": { "claude": "opus" } } }`
   },
   {
     key: 'planning.autoApprove',

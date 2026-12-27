@@ -58,7 +58,9 @@ import {
   publishedRecords,
   readStoredPlanReviewStatusWithDrift,
   renderBrief,
-  updateVibeIssue
+  updateVibeIssue,
+  planReviewAgentAndModel,
+  realCoordinatorDeps
 } from './planner-operations'
 
 const reviewedOf = (text: IssueText) => ({ parts: issueReviewedPartsHash(text), scope: issueScopeHashes(text) })
@@ -2766,5 +2768,43 @@ describe('draftPlanFromIssues', () => {
     const read = (n: number) => tranche.find((i) => i.number === n) as (typeof tranche)[number]
     expect(publishedIssueDrift(built, read).matching).toEqual([1, 2])
     cleanup()
+  })
+})
+
+describe('the model of a plan review', () => {
+  const both = { claude: 'claude-model', codex: 'codex-model' }
+
+  it('is the one named for the reviewing agent, for each agent', () => {
+    const config = { planning: { reviewModel: both } }
+    expect(planReviewAgentAndModel(config, 'claude-code')).toEqual({ agent: 'claude-code', model: 'claude-model' })
+    expect(planReviewAgentAndModel(config, 'codex')).toEqual({ agent: 'codex', model: 'codex-model' })
+  })
+
+  it("is the other agent's when the review is set to the other agent", () => {
+    const config = { planning: { reviewAgent: 'different' as const, reviewModel: both } }
+    expect(planReviewAgentAndModel(config, 'claude-code')).toEqual({ agent: 'codex', model: 'codex-model' })
+    expect(planReviewAgentAndModel(config, 'codex')).toEqual({ agent: 'claude-code', model: 'claude-model' })
+  })
+
+  it('is absent when only the agent that does not review has a name', () => {
+    const config = { planning: { reviewAgent: 'different' as const, reviewModel: { claude: 'claude-model' } } }
+    expect(planReviewAgentAndModel(config, 'claude-code')).toEqual({ agent: 'codex' })
+  })
+
+  it('reaches the live dependencies from the configuration file', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'plan-review-model-'))
+    // Both agents get the same name, so the result does not rest on which agent runs this test.
+    writeFileSync(
+      join(checkout, 'vinaya.config.json'),
+      JSON.stringify({ planning: { reviewModel: { claude: 'named-model', codex: 'named-model' } } })
+    )
+    const before = process.cwd()
+    try {
+      process.chdir(checkout)
+      expect(realCoordinatorDeps(checkout).model).toBe('named-model')
+    } finally {
+      process.chdir(before)
+      rmSync(checkout, { recursive: true, force: true })
+    }
   })
 })

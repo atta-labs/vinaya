@@ -63,6 +63,7 @@ import {
   loadTrustAnchorConfigStrict,
   readPlanAutoApprove,
   resolveReviewAgent,
+  resolveReviewModel,
   resolveReviewRoundLimit,
   resolveTrustedPrincipals,
   type VinayaConfig
@@ -2427,11 +2428,21 @@ const REVIEW_ROUND_TIMEOUT_MS = 20 * 60 * 1000
 /**
  * The agent the Planner runs on, read from the environment its own CLI gives a
  * tool server: Codex marks its sessions with a `CODEX_` variable of its own, and
- * anything else is Claude Code. No model is chosen here.
+ * anything else is Claude Code.
  */
 export function plannerAgentFromEnv(env: Record<string, string | undefined> = process.env): PlanReviewAgent {
   const codex = ['CODEX_THREAD_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CODEX_SANDBOX_NETWORK_DISABLED']
   return codex.some((k) => (env[k] ?? '') !== '') && (env.CLAUDECODE ?? '') === '' ? 'codex' : 'claude-code'
+}
+
+/** The agent a plan review runs on, and the model the configuration names for that agent, if it names one. */
+export function planReviewAgentAndModel(
+  config: VinayaConfig | null,
+  planner: PlanReviewAgent
+): Pick<CoordinatorDeps, 'agent' | 'model'> {
+  const agent = resolveReviewerAgent(resolveReviewAgent(config), planner)
+  const model = resolveReviewModel(config, agent)
+  return { agent, ...(model === undefined ? {} : { model }) }
 }
 
 /** The coordinator's dependencies as this repository and this machine give them. */
@@ -2443,7 +2454,7 @@ export function realCoordinatorDeps(runtimeDir: string = runtimeDirForThisRepo()
     check: (draft) => checkDraft(draft),
     repoRoot: process.cwd(),
     roundLimit: resolveReviewRoundLimit(config),
-    agent: resolveReviewerAgent(resolveReviewAgent(config), plannerAgentFromEnv()),
+    ...planReviewAgentAndModel(config, plannerAgentFromEnv()),
     timeoutMs: REVIEW_ROUND_TIMEOUT_MS
   }
 }
