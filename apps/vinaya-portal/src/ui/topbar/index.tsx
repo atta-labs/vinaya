@@ -27,7 +27,8 @@ import {
   NextLink,
   cn,
   SHOWCASE_TILE_LIT,
-  Text
+  Text,
+  BACKDROP_BLUR
 } from '@vinaya/ui'
 import {
   MENU_INSET,
@@ -184,7 +185,8 @@ function MenuBackdrop({ bar }: { bar: RefObject<HTMLElement | null> }) {
       onClick={closeNavigationMenus}
       style={{ top }}
       className={cn(
-        'fixed inset-x-0 bottom-0 z-40 backdrop-blur-[3px] transition-opacity duration-[90ms] ease-out motion-reduce:transition-none',
+        BACKDROP_BLUR,
+        'fixed inset-x-0 bottom-0 z-40 transition-opacity duration-[90ms] ease-out motion-reduce:transition-none',
         open ? 'opacity-100' : 'pointer-events-none opacity-0'
       )}
     />

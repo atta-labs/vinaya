@@ -4,7 +4,7 @@ import { buildFaviconIcons } from '@vinaya/cms'
 import { getLogoMarkup } from '@vinaya/cms/logo'
 import { BrainShell, VINAYA_SITE_URL } from '@vinaya/ui'
 import { NextWebShell } from '@vinaya/ui/server'
-import { getStudioCms } from '@/lib/studio-cms'
+import { getStudioCms, getStudioThemes } from '@/lib/studio-cms'
 import { StudioHeader } from '@/ui/header'
 import { MissionControlProvider } from '@/ui/mission-control/connection-provider'
 import { MotionProvider } from '@/ui/mission-control/motion'
@@ -23,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const { config, branding } = await getStudioCms()
+  const [{ config, branding }, themes] = await Promise.all([getStudioCms(), getStudioThemes()])
   const logoUrl = branding?.logoSolidDark?.url ?? branding?.logoSolidLight?.url ?? null
   const logoMarkup = await getLogoMarkup(branding)
   return (
@@ -37,7 +37,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <MotionProvider>
           {/* The footer's pages are linked on the Vinaya site, and "Vinaya Brain" is this app. */}
           <BrainShell logoUrl={logoUrl} logoMarkup={logoMarkup} siteUrl={VINAYA_SITE_URL} brainHref='/'>
-            <StudioHeader />
+            <StudioHeader themes={themes} />
             <main className='flex flex-1 flex-col'>{children}</main>
           </BrainShell>
         </MotionProvider>

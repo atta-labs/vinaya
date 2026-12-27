@@ -1,5 +1,6 @@
 'use client'
 
+import type { CMSTheme } from '@vinaya/cms'
 import { STATISTICS_PROCESS_PARAM, STATISTICS_PROCESSES, type StatisticsProcess } from '@vinaya/statistics'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { BrainHeader, latestRan, updateTimeText, VINAYA_SITE_URL } from '@vinaya/ui'
@@ -20,9 +21,11 @@ export type StudioHeaderViewProps = {
   /** The workflow every screen shows. */
   workflow: StatisticsProcess
   onChooseWorkflow: (workflow: StatisticsProcess) => void
-  /** Whether the board's motion is paused; absent, About shows no motion switch. */
+  /** Whether the board's motion is paused; absent, Settings shows no motion switch. */
   paused?: boolean
   onPause?: (paused: boolean) => void
+  /** The themes Settings offers; absent, it has no theme row. */
+  themes?: CMSTheme[]
 }
 
 /** The shared Brain header, given Studio's four screens at their addresses and the repositories of its live picture. */
@@ -54,7 +57,7 @@ export function StudioHeaderView({ state, pathname, chosen, workflow, ...header 
 }
 
 /** Vinaya Brain's header on the shared live connection; the repository choice lives in the page address. */
-export function StudioHeader() {
+export function StudioHeader({ themes }: { themes?: CMSTheme[] }) {
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -72,6 +75,7 @@ export function StudioHeader() {
 
   return (
     <StudioHeaderView
+      themes={themes}
       state={state}
       pathname={pathname}
       chosen={chosen}

@@ -36,16 +36,16 @@ function Specimen() {
           <BrainHeader {...about} homeHref='#brain-bar' screens={SCREENS} pulse={{ tone: 'live', text: 'live' }} />
         </div>
       </Row>
-      <Row name='About, open'>
-        <FrameSurface className='w-84 max-w-full px-5 pt-6 pb-1'>
-          <BrainAbout {...about} />
+      <Row name='Settings, open'>
+        <FrameSurface className='w-212 max-w-full overflow-x-auto'>
+          <BrainAbout {...about} columns />
         </FrameSurface>
       </Row>
     </>
   )
 }
 
-/** Vinaya Brain's top bar, and what its About holds. */
+/** Vinaya Brain's top bar, and what its Settings holds. */
 export function BrainBar() {
   return (
     <OnScreen>

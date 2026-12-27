@@ -1,14 +1,14 @@
 'use client'
 
-import { Hexagon, Menu } from 'lucide-react'
+import { Menu, SlidersHorizontal } from 'lucide-react'
 import {
   Badge,
   Button,
   ChromeFrame,
+  Dialog,
+  DialogContent,
+  DialogTrigger,
   LiveMark,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Sheet,
   SheetContent,
   SheetHeader,
@@ -17,7 +17,6 @@ import {
   Text,
   VinayaBrainIcon
 } from '../components'
-import { ColorSchemeToggle } from '../lib/color-scheme-toggle'
 import { NextLink } from '../lib/next-link'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
@@ -32,7 +31,7 @@ export type BrainHeaderProps = Omit<BrainAboutProps, 'workflows'> & {
   homeHref: string
   /** The screens, in the order the bar shows them. */
   screens: readonly BrainScreen[]
-  /** The workflows About lists; by default the one every screen shows. */
+  /** The workflows Settings lists; by default the one every screen shows. */
   workflows?: BrainAboutProps['workflows']
   /** How the reading stands: the hexagon's signal, and the words it is hovered and read out with. */
   pulse: Pulse
@@ -47,9 +46,9 @@ function pulseWord(pulse: Pulse): string {
 }
 
 /**
- * Vinaya Brain's top bar, from its props alone: its mark, its screens, the live hexagon, About and the colour-scheme
- * switch. About holds the repository, the workflow, what ran, the surface, the motion switch and the way to the site.
- * Narrow, one menu button holds the screens and all of About.
+ * Vinaya Brain's top bar, from its props alone: its mark, its screens, the live hexagon and Settings. Settings holds the
+ * theme, the surface, the colour scheme and the motion switch, the repository, the workflow and what ran, and the way
+ * to the site. Narrow, one menu button holds the screens and all of Settings.
  */
 export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text, ...about }: BrainHeaderProps) {
   const facts: BrainAboutProps = { ...about, workflows: about.workflows ?? [about.workflow] }
@@ -119,23 +118,17 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
               {pulse.text}
             </span>
           </div>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant='ghost'
-                size='sm'
-                className='group hidden rounded-full text-muted-foreground aria-expanded:bg-muted aria-expanded:text-primary lg:inline-flex'
-                data-header-control='about'
-              >
-                About
-                <Hexagon aria-hidden className='size-2.5 group-aria-expanded:fill-ring group-aria-expanded:text-ring' />
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button variant='outline' size='sm' className='hidden lg:inline-flex' data-header-control='settings'>
+                <SlidersHorizontal aria-hidden />
+                Settings
               </Button>
-            </PopoverTrigger>
-            <PopoverContent align='end' sideOffset={12} aria-label='About Vinaya Brain' className='w-84 px-5 pt-6 pb-1'>
-              <BrainAbout {...facts} />
-            </PopoverContent>
-          </Popover>
-          <ColorSchemeToggle />
+            </DialogTrigger>
+            <DialogContent aria-label='Vinaya Brain settings' className='max-w-212 p-0'>
+              <BrainAbout {...facts} columns />
+            </DialogContent>
+          </Dialog>
           <Sheet>
             <SheetTrigger asChild>
               <Button variant='outline' size='icon' className='lg:hidden' data-header-control='menu'>

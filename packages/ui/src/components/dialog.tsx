@@ -3,7 +3,7 @@
 import * as Ariakit from '@ariakit/react'
 import { XIcon } from 'lucide-react'
 import type * as React from 'react'
-import { LAYER } from '../lib/layers'
+import { BACKDROP_BLUR, LAYER } from '../lib/layers'
 import { ScrollBox, type ScrollBoxProps } from '../lib/scroll-box'
 import { resolveRender } from '../lib/slot'
 import { cn } from '../lib/utils'
@@ -17,7 +17,8 @@ import { Button } from './button'
 // `data-leave`, so a `data-leave:` timing would come too late.
 const overlayClasses = cn(
   LAYER.popup,
-  'fixed inset-0 bg-background/40 opacity-0 transition-opacity duration-150 ease-in data-enter:opacity-100 data-enter:duration-200 data-enter:ease-out motion-reduce:transition-none supports-backdrop-filter:backdrop-blur-xs'
+  BACKDROP_BLUR,
+  'fixed inset-0 opacity-0 transition-opacity duration-150 ease-in data-enter:opacity-100 data-enter:duration-200 data-enter:ease-out motion-reduce:transition-none'
 )
 
 type RootProps = {

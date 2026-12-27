@@ -123,7 +123,12 @@ export const PRODUCT_GROUPS = [
       { id: 'description-list', name: 'Description list', line: 'Facts about one task or one record' },
       { id: 'alert', name: 'Alert', line: 'A notice beside what it is about', wide: true },
       { id: 'figure-strip', name: 'Figure strip', line: 'Over the answers in Statistics', wide: true },
-      { id: 'brain-bar', name: 'Brain top bar', line: 'Screens, live hexagon and About, open and closed', wide: true },
+      {
+        id: 'brain-bar',
+        name: 'Brain top bar',
+        line: 'Screens, live hexagon and Settings, open and closed',
+        wide: true
+      },
       { id: 'task-row', name: 'Task row', line: 'One task on the board’s Line view, in each state', wide: true },
       { id: 'board', name: 'Board', line: 'Mission Control. Press a count to filter, a task to open it', wide: true },
       { id: 'live-feed', name: 'Live feed', line: 'Every task’s lines in one stream, beside the board', wide: true },

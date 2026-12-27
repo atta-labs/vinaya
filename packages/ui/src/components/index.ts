@@ -261,4 +261,10 @@ export {
 export { Text } from './typography/text'
 export { toneClasses } from './typography/type-classes'
 export { CraftedHexagon, type CraftedHexagonProps } from './crafted-hexagon'
-export { ThemeSwitch, ThemeSwitchRow, type ThemeSwitchProps, type ThemeSwitchRowProps } from './theme-switch'
+export {
+  AppearanceRows,
+  ThemeSwitch,
+  ThemeSwitchRow,
+  type ThemeSwitchProps,
+  type ThemeSwitchRowProps
+} from './theme-switch'

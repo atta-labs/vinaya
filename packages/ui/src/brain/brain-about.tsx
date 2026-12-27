@@ -2,8 +2,10 @@
 
 import type { RanView } from '@vinaya/mission-control'
 import { STATISTICS_PROCESS_LABELS, type StatisticsProcess } from '@vinaya/statistics'
+import type { CMSTheme } from '@vinaya/cms'
 import { ArrowUpRight } from 'lucide-react'
 import {
+  AppearanceRows,
   DescriptionItem,
   DescriptionList,
   Heading,
@@ -12,15 +14,12 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  SURFACES,
   Switch,
   Text,
-  ToggleGroup,
-  ToggleGroupItem,
-  useSurface,
   VinayaBrainIcon
 } from '../components'
 import { NextLink } from '../lib/next-link'
+import { cn } from '../lib/utils'
 
 /** What the closed filter reads before any repository is known. */
 const NO_REPOSITORY_YET = 'No repository yet'
@@ -42,6 +41,8 @@ export type BrainAboutProps = {
   onPause?: (paused: boolean) => void
   /** The Vinaya website. */
   website: string
+  /** The themes to offer; absent, there is no theme row. */
+  themes?: CMSTheme[]
 }
 
 /** A version the Log recorded. One no run recorded is said in words, never guessed. */
@@ -76,7 +77,19 @@ function Choice({
   )
 }
 
-/** The facts about this Brain and its two settings, as About shows them on a wide screen and the menu on a phone. */
+/** A group's name over its facts, as the rows of the look name theirs. */
+function Eyebrow({ children }: { children: string }) {
+  return (
+    <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+      {children}
+    </Text>
+  )
+}
+
+/**
+ * What Settings holds: how the Brain looks and whether it moves, the facts about this Brain, and the way to the site.
+ * In `columns` the look stands left of the facts, as the dialog on a wide screen shows them; otherwise they stack.
+ */
 export function BrainAbout({
   repositories,
   chosen,
@@ -88,94 +101,89 @@ export function BrainAbout({
   lastUpdate,
   paused,
   onPause,
-  website
-}: BrainAboutProps) {
-  const surface = useSurface()
+  website,
+  themes,
+  columns = false
+}: BrainAboutProps & { columns?: boolean }) {
+  const side = columns ? 'px-6' : ''
   return (
     <div className='flex flex-col' data-slot='brain-about'>
-      <div className='flex flex-col items-center gap-1.5 pb-4 text-center'>
-        <VinayaBrainIcon size='display' still={paused} />
-        <Heading level={2} variant='subtitle' className='mt-2'>
-          Vinaya Brain
-        </Heading>
-        <Text size='sm' tone='muted'>
-          Reads the Log of one repository
-        </Text>
-      </div>
-      <DescriptionList className='border-y border-border py-3'>
-        <DescriptionItem term='Repository' termTone='muted' data-about='repository'>
-          {repositories.length > 1 ? (
-            <Choice
-              label='Repository'
-              value={chosen ?? ''}
-              onValueChange={onChoose}
-              options={repositories.map(({ name, tasks }) => ({ value: name, words: `${name} (${tasks})` }))}
-            />
-          ) : (
-            (chosen ?? NO_REPOSITORY_YET)
-          )}
-        </DescriptionItem>
-        <DescriptionItem term='Workflow' termTone='muted' data-about='workflow'>
-          {workflows.length > 1 ? (
-            <Choice
-              label='Workflow'
-              value={workflow}
-              onValueChange={(value) => onChooseWorkflow(value as StatisticsProcess)}
-              options={workflows.map((each) => ({ value: each, words: STATISTICS_PROCESS_LABELS[each] }))}
-            />
-          ) : (
-            STATISTICS_PROCESS_LABELS[workflow]
-          )}
-        </DescriptionItem>
-        <DescriptionItem term='Vinaya' termTone='muted' data-about='release'>
-          {recorded(ran, 'release')}
-        </DescriptionItem>
-        <DescriptionItem term='Engine' termTone='muted' data-about='engine'>
-          {recorded(ran, 'engine')}
-        </DescriptionItem>
-        <DescriptionItem term='Loop' termTone='muted' data-about='loop'>
-          {recorded(ran, 'loop')}
-        </DescriptionItem>
-        <DescriptionItem term='Loop rules' termTone='muted' data-about='rules'>
-          {recorded(ran, 'rules')}
-        </DescriptionItem>
-        <DescriptionItem term='Last update' termTone='muted' data-about='last-update'>
-          {lastUpdate}
-        </DescriptionItem>
-      </DescriptionList>
-      <div className='flex flex-wrap items-center justify-between gap-2 border-b border-border py-2'>
-        <Text as='span' size='sm'>
-          Surface
-        </Text>
-        <ToggleGroup
-          type='single'
-          size='sm'
-          variant='outline'
-          aria-label='Surface'
-          value={surface.picked}
-          onValueChange={surface.pick}
-        >
-          {SURFACES.map(({ id, name, short }) => (
-            <ToggleGroupItem key={id} value={id} aria-label={name}>
-              {short}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      </div>
-      {onPause ? (
-        <div className='flex min-h-11 items-center justify-between border-b border-border'>
-          <Text as='span' size='sm'>
-            Motion
+      <div className={cn('flex items-center gap-4 border-b border-border py-5', side)}>
+        <VinayaBrainIcon size='heading' still={paused} />
+        <div className='flex flex-col gap-0.5'>
+          <Heading level={2} variant='subtitle'>
+            Vinaya Brain
+          </Heading>
+          <Text size='sm' tone='muted'>
+            Reads the Log of one repository
           </Text>
-          <Switch
-            checked={!paused}
-            onCheckedChange={(on) => onPause(!on)}
-            aria-label='Motion'
-            data-board-control='motion'
-          />
         </div>
-      ) : null}
-      <NextLink href={website} variant='unstyled' className='flex min-h-11 items-center justify-between'>
+      </div>
+      <div className={cn('grid', columns && 'grid-cols-2')}>
+        <div className={cn('flex min-w-0 flex-col gap-5 py-5', side, columns && 'border-r border-border')}>
+          <AppearanceRows themes={themes} />
+          {onPause ? (
+            <div className='flex min-h-8 items-center justify-between'>
+              <Eyebrow>Motion</Eyebrow>
+              <Switch
+                checked={!paused}
+                onCheckedChange={(on) => onPause(!on)}
+                aria-label='Motion'
+                data-board-control='motion'
+              />
+            </div>
+          ) : null}
+        </div>
+        <div className={cn('flex min-w-0 flex-col gap-3 py-5', side, !columns && 'border-t border-border')}>
+          <Eyebrow>This Brain</Eyebrow>
+          <DescriptionList>
+            <DescriptionItem term='Repository' termTone='muted' data-about='repository'>
+              {repositories.length > 1 ? (
+                <Choice
+                  label='Repository'
+                  value={chosen ?? ''}
+                  onValueChange={onChoose}
+                  options={repositories.map(({ name, tasks }) => ({ value: name, words: `${name} (${tasks})` }))}
+                />
+              ) : (
+                (chosen ?? NO_REPOSITORY_YET)
+              )}
+            </DescriptionItem>
+            <DescriptionItem term='Workflow' termTone='muted' data-about='workflow'>
+              {workflows.length > 1 ? (
+                <Choice
+                  label='Workflow'
+                  value={workflow}
+                  onValueChange={(value) => onChooseWorkflow(value as StatisticsProcess)}
+                  options={workflows.map((each) => ({ value: each, words: STATISTICS_PROCESS_LABELS[each] }))}
+                />
+              ) : (
+                STATISTICS_PROCESS_LABELS[workflow]
+              )}
+            </DescriptionItem>
+            <DescriptionItem term='Vinaya' termTone='muted' data-about='release'>
+              {recorded(ran, 'release')}
+            </DescriptionItem>
+            <DescriptionItem term='Engine' termTone='muted' data-about='engine'>
+              {recorded(ran, 'engine')}
+            </DescriptionItem>
+            <DescriptionItem term='Loop' termTone='muted' data-about='loop'>
+              {recorded(ran, 'loop')}
+            </DescriptionItem>
+            <DescriptionItem term='Loop rules' termTone='muted' data-about='rules'>
+              {recorded(ran, 'rules')}
+            </DescriptionItem>
+            <DescriptionItem term='Last update' termTone='muted' data-about='last-update'>
+              {lastUpdate}
+            </DescriptionItem>
+          </DescriptionList>
+        </div>
+      </div>
+      <NextLink
+        href={website}
+        variant='unstyled'
+        className={cn('flex min-h-12 items-center justify-between border-t border-border', side)}
+      >
         <Text as='span' size='sm'>
           Vinaya website
         </Text>

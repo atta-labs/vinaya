@@ -43,3 +43,4 @@ export {
 } from './lib/material'
 export { CONTAINER_MATERIAL, CONTAINER_TONE, type Texture, type TextureTone, textureClass } from './lib/texture'
 export * from './types'
+export { BACKDROP_BLUR } from './lib/layers'
