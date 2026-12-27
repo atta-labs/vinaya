@@ -34,13 +34,17 @@ const HARNESS_SCALE = 0.17
 const HARNESS_UP = 0.05
 const HARNESS_TILT = Math.PI / 2
 const HARNESS_ORBIT = 0.05
-/* the factory behind its door: how small (ring units per pixel of the unit), how far down its land, its turn, which
-   sets one of its sides square to the camera, and the hair it leans back, radians, as the camera is a little over its
-   face: it is seen in profile, dead level, and stands still */
+/* the factory behind its door: how small (ring units per pixel of the unit), how far down its land, the turn it
+   starts from, one of its sides square to the camera, and the hair it leans back, radians, as the camera is a little over its
+   face: it is seen in profile, dead level. It floats: how far up and down, in ring units, and how fast, and how fast it
+   turns, as if in orbit, radians a second (a lap in about two minutes) */
 const FACTORY_SCALE = 0.0014
 const FACTORY_UP = -0.2
 const FACTORY_TURN = -Math.PI / 6
 const FACTORY_LEVEL = -0.02
+const FACTORY_FLOAT = 0.022
+const FACTORY_BOB = 0.55
+const FACTORY_ORBIT = 0.05
 /* how far the camera stands from the portals, in radii: the hero's own (RING_FAR in hero-scene.js), so each portal and
    its tunnel look exactly as the hero's did; the view widens instead to fit all three */
 const CAMERA_FAR = 8
@@ -289,6 +293,8 @@ export function startProductPortals(canvas, { slots, onFlight, reduced, sky = fa
     camera.lookAt(look)
 
     const { position: mouth } = factoryRing
+    factory.group.position.y = FACTORY_UP + FACTORY_FLOAT * Math.sin(t * FACTORY_BOB)
+    factory.group.rotation.y = FACTORY_TURN + t * FACTORY_ORBIT
     factory.update(t, fly >= 0 ? at : look.set(mouth.x, mouth.y, CAMERA_FAR))
 
     stars.update(t, dpr)
