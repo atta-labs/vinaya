@@ -52,9 +52,12 @@ export type FindingsDeps = {
 }
 
 const USAGE =
-  'usage: vinaya findings [--json] [--project <name>] [--process-version <version>] [--model <model>] [--host <host>] [--tranche <name>] [--since <date>] [--until <date>]'
+  'usage: vinaya findings [--json] [--all] [--project <name>] [--process-version <version>] [--model <model>] [--host <host>] [--tranche <name>] [--since <date>] [--until <date>]'
 
-type Flags = { json: boolean; filter: FindingsFilter }
+type Flags = { json: boolean; all: boolean; filter: FindingsFilter }
+
+/** How many findings the short list prints. */
+const SHORT_LIST = 10
 
 const VALUE_FLAGS: Record<string, keyof FindingsFilter> = {
   '--project': 'project',
@@ -75,11 +78,16 @@ function instantOf(flag: string, text: string): string | { error: string } {
 
 function parseFlags(args: readonly string[]): Flags | string {
   let json = false
+  let all = false
   const filter: { -readonly [K in keyof FindingsFilter]: FindingsFilter[K] } = {}
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string
     if (arg === '--json') {
       json = true
+      continue
+    }
+    if (arg === '--all') {
+      all = true
       continue
     }
     const key = VALUE_FLAGS[arg]
@@ -93,7 +101,7 @@ function parseFlags(args: readonly string[]): Flags | string {
       filter[key] = instant
     } else filter[key] = value
   }
-  return { json, filter }
+  return { json, all, filter }
 }
 
 const figureText = (figure: Finding['denominator']): string =>
@@ -108,18 +116,61 @@ const costText = (finding: Finding): string => {
   ].join(', ')
 }
 
+const rateText = (finding: Finding): string =>
+  finding.rate === null ? 'unknown' : `${(finding.rate * 100).toFixed(1)}%`
+
+const tasksText = (finding: Finding): string =>
+  `${finding.tasks.length} of ${finding.keptTasks} tasks${finding.runsWithoutTask > 0 ? ` (+${finding.runsWithoutTask} runs with no task)` : ''}`
+
+function quietText({ quiet }: Finding): string {
+  const since =
+    quiet.since === null
+      ? 'quiet since: unknown, no run behind it recorded its start'
+      : `quiet since ${quiet.since}: ${quiet.laterRuns} kept runs that could have shown it started after that`
+  return `${since}; quiet is not fixed`
+}
+
+/** A finding in a few lines, for the short list. */
+function renderShort(finding: Finding, proposal: NewestProposal | undefined): string {
+  // A task's own rounds are its count, not a share of anything, so only a share of a population is a rate.
+  const rate = finding.rate === null ? '' : `; rate ${rateText(finding)} of ${figureText(finding.denominator)}`
+  const lines = [
+    `${finding.kind}  ${finding.key}`,
+    `  ${finding.detail}${rate}`,
+    `  ${tasksText(finding)}`,
+    `  ${quietText(finding)}`
+  ]
+  if (proposal !== undefined) lines.push(`  council: ${proposal.id} ${proposal.decision}`)
+  return lines.join('\n')
+}
+
+/** The short list: the first findings, how many more there are, and the slow tasks as one line. */
+function renderShortList(
+  findings: readonly Finding[],
+  proposalOf: (finding: Finding) => NewestProposal | undefined
+): string[] {
+  const listed = findings.filter((finding) => finding.kind !== 'task-over-threshold')
+  const parts = listed.slice(0, SHORT_LIST).map((finding) => renderShort(finding, proposalOf(finding)))
+  const more = listed.length - SHORT_LIST
+  if (more > 0) parts.push(`${more} more findings; --all prints every one.`)
+  const slow = findings.length - listed.length
+  if (slow > 0) parts.push(`Tasks over the round or time threshold: ${slow}; --all lists them.`)
+  return parts
+}
+
 function renderFinding(finding: Finding, proposal: NewestProposal | undefined): string {
-  const rate = finding.rate === null ? 'unknown' : `${(finding.rate * 100).toFixed(1)}%`
   const lines = [
     `${finding.kind}  ${finding.key}`,
     `  count: ${finding.count}`,
-    `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rate}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
-    `  affected: ${finding.runs} runs, ${finding.tasks.length} tasks${finding.runsWithoutTask > 0 ? ` (+${finding.runsWithoutTask} runs with no task)` : ''}${finding.tasks.length > 0 ? `: ${finding.tasks.join(', ')}` : ''}`,
+    `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rateText(finding)}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
+    `  affected: ${finding.runs} runs, ${tasksText(finding)}${finding.tasks.length > 0 ? `: ${finding.tasks.join(', ')}` : ''}`,
     `  cost: ${costText(finding)}`,
     `  seen: ${finding.firstSeen ?? 'unknown'} to ${finding.lastSeen ?? 'unknown'}`,
+    `  ${quietText(finding)}`,
     `  threshold: ${finding.threshold === null ? 'none' : `${finding.threshold.name} ${finding.threshold.value}`}`,
     `  observed: ${finding.detail}`
   ]
+  if (finding.names !== undefined) lines.push(`  joins: ${finding.names.join(', ')}`)
   if (finding.causes !== undefined) {
     const verified = Object.entries(finding.causes.verified)
       .map(([cause, n]) => `${cause} ${n}`)
@@ -218,7 +269,8 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   else if (result.findings.length === 0) parts.push('No finding crossed its threshold.')
   else {
     parts.push(`${result.findings.length} findings.`)
-    for (const finding of result.findings) parts.push(renderFinding(finding, proposalOf(finding)))
+    if (flags.all) for (const finding of result.findings) parts.push(renderFinding(finding, proposalOf(finding)))
+    else parts.push(...renderShortList(result.findings, proposalOf))
   }
   parts.push(renderCoverage(coverage))
   deps.stdout(`${parts.join('\n\n')}\n`)
