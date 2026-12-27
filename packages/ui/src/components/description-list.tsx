@@ -19,7 +19,7 @@ export type DescriptionItemProps = Omit<React.HTMLAttributes<HTMLDivElement>, 'c
   tone?: TypeTone
   /** The name's colour: `muted` where the values are what is read. */
   termTone?: TypeTone
-  size?: 'xs' | 'sm'
+  size?: 'xs' | 'sm' | 'md'
 }
 
 /** One fact: its name at the left, its value at the right, on a line of its own where the two do not fit. */

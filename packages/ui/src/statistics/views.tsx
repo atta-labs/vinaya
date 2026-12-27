@@ -140,7 +140,7 @@ export function StatisticsLine({
                   <Heading level={2} plain={open.picture} size='lg' weight='semibold' tone='foreground' className='m-0'>
                     {station.title}
                   </Heading>
-                  <Text size='sm' tone='muted' className='m-0'>
+                  <Text size='md' tone='muted' className='m-0'>
                     {station.line}
                   </Text>
                 </header>
@@ -174,7 +174,7 @@ function PickedAnswer({
   const { links, onOpenAnswer, picture } = open
   const label = (
     <>
-      <Text as='span' size='sm' weight='medium'>
+      <Text as='span' size='md' weight='medium'>
         Open answer
       </Text>
       <ArrowUpRight aria-hidden className='size-3.5' />
@@ -212,14 +212,14 @@ function PickedAnswer({
           >
             {answer.figure ?? UNKNOWN_FIGURE}
           </Text>
-          <Text as='span' size='sm' tone='muted'>
+          <Text as='span' size='md' tone='muted'>
             {answer.figureLabel}
           </Text>
-          <Text as='span' size='sm' tone='muted'>
+          <Text as='span' size='md' tone='muted'>
             {answer.coverage}
           </Text>
           {answer.note ? (
-            <Text size='sm' tone='muted' className='m-0'>
+            <Text size='md' tone='muted' className='m-0'>
               {answer.note.lead} {answer.note.text}
             </Text>
           ) : null}
@@ -287,7 +287,7 @@ export function StatisticsVibeOverview({ vibe, picture }: { vibe: StatisticsVibe
           ))}
         </div>
         <StatisticsNotRecorded vibe={vibe} picture={picture} />
-        <Text size='xs' tone='muted' className='m-0 px-4 pt-1 pb-2'>
+        <Text size='sm' tone='muted' className='m-0 px-4 pt-1 pb-2'>
           {vibe.coverage}
         </Text>
       </Frame>

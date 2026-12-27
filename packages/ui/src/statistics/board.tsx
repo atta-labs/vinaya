@@ -174,7 +174,7 @@ export function StatisticsBoard({
         ) : null}
       </div>
       <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>
-        <Text size='sm' tone='muted' className='m-0'>
+        <Text size='md' tone='muted' className='m-0'>
           {STATISTICS_DESCRIBE_ONLY}
         </Text>
       </footer>

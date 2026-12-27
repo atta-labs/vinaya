@@ -18,7 +18,7 @@ import { STATISTICS_TONE_INK, StatisticsCountStrip } from './parts'
 import { StatisticsGapNotice } from './states'
 
 /** Each column kind's width on a wide screen; the key column comes first. */
-const KEY_WIDTH = '10rem'
+const KEY_WIDTH = '13rem'
 const COLUMN_WIDTH: Record<StatisticsColumn['kind'], string> = {
   value: '5.75rem',
   wide: 'minmax(0,1fr)',
@@ -36,7 +36,7 @@ function ColumnLabel({ label, drawn }: { label: string; drawn: boolean }) {
     <>
       <Text
         as='span'
-        size='xs'
+        size='sm'
         tone='muted'
         className={cn('sr-only', drawn && '@max-[700px]:not-sr-only @max-[700px]:mb-0.5 @max-[700px]:block')}
       >
@@ -81,7 +81,7 @@ function RoundsCell({ counts, most }: { counts: readonly [number, number, number
           )}
         </span>
       ) : null}
-      <Text as='span' aria-hidden size='xs' tone='muted' className='flex-none tabular-nums'>
+      <Text as='span' aria-hidden size='sm' tone='muted' className='flex-none tabular-nums'>
         {first}, {second}, {later}
       </Text>
     </span>
@@ -157,7 +157,7 @@ function KeyTable({
             <Text
               key={column.label}
               as='span'
-              size='xs'
+              size='sm'
               tone='muted'
               className={column.kind === 'end' ? 'text-right' : undefined}
             >
@@ -180,7 +180,12 @@ function KeyTable({
             )}
             style={{ gridTemplateColumns: template }}
           >
-            <Text as='span' size='sm' weight='semibold' className={single ? undefined : '@max-[700px]:col-span-full'}>
+            <Text
+              as='span'
+              size='md'
+              weight='semibold'
+              className={cn('wrap-anywhere', !single && '@max-[700px]:col-span-full')}
+            >
               {row.key}
             </Text>
             {row.cells.map((cell, index) => {
@@ -221,26 +226,26 @@ function StatisticsRunRow({ run, href }: { run: StatisticsRun; href: string | nu
         <Text as='span' size='md' weight='medium' tone='foreground' className='truncate'>
           {run.title}
         </Text>
-        <Text as='span' size='xs' family='mono' tone='muted'>
+        <Text as='span' size='sm' family='mono' tone='muted'>
           <span className='text-foreground'>{run.repository}</span> · {run.reference}
           {run.sweptBecause === undefined ? null : (
             <span data-slot='statistics-run-swept'> · ended by the sweep: {run.sweptBecause}</span>
           )}
         </Text>
       </span>
-      <Text as='span' size='xs' family='mono' tone='muted'>
+      <Text as='span' size='sm' family='mono' tone='muted'>
         {run.process}
       </Text>
-      <Text as='span' size='sm' family='mono'>
+      <Text as='span' size='md' family='mono'>
         {run.rounds}
       </Text>
-      <Text as='span' size='sm' family='mono' tone='muted'>
+      <Text as='span' size='md' family='mono' tone='muted'>
         {run.time}
       </Text>
       {href ? (
         <Button asChild variant='inline' className='min-h-6 justify-end gap-1.5 text-foreground'>
           <NextLink href={href} variant='unstyled'>
-            <Text as='span' size='xs' family='mono'>
+            <Text as='span' size='sm' family='mono'>
               Mission Control
             </Text>
             <ArrowUpRight aria-hidden className='size-3.5' />
@@ -261,7 +266,7 @@ function RunsBehind({ row, links }: { row: StatisticsRow; links: StatisticsLinks
         <Text as='span' size='md' weight='semibold' tone='foreground'>
           Runs behind {row.key}
         </Text>
-        <Text as='span' size='sm' tone='muted'>
+        <Text as='span' size='md' tone='muted'>
           {countText(row.runCount)} runs, showing {countText(row.runs.length)}
         </Text>
       </div>
@@ -283,7 +288,7 @@ const BACK = 'min-h-6 w-fit gap-1.5 text-muted-foreground'
 const BACK_LABEL = (
   <>
     <ArrowLeft aria-hidden className='size-3.5' />
-    <Text as='span' size='sm'>
+    <Text as='span' size='md'>
       All answers
     </Text>
   </>
@@ -336,7 +341,7 @@ export function StatisticsAnswerPage({
             </Button>
           )}
           <div className='flex flex-wrap items-baseline gap-3.5'>
-            <Text as='span' size='xs' family='mono' tone='muted' tracking='widest'>
+            <Text as='span' size='sm' family='mono' tone='muted' tracking='widest'>
               {detail.answer.number}
             </Text>
             <Heading
@@ -351,11 +356,11 @@ export function StatisticsAnswerPage({
               {detail.answer.question}
             </Heading>
           </div>
-          <Text size='sm' tone='muted' leading='normal' className='m-0 max-w-3xl'>
+          <Text size='md' tone='muted' leading='normal' className='m-0 max-w-3xl'>
             {detail.summary}
           </Text>
           {period ? (
-            <Text size='xs' family='mono' tone='muted' className='m-0'>
+            <Text size='sm' family='mono' tone='muted' className='m-0'>
               {period}
             </Text>
           ) : null}
@@ -374,7 +379,7 @@ export function StatisticsAnswerPage({
         </Frame>
       </div>
       <footer className='mt-auto px-4 pt-2 pb-5.5 @min-[701px]:px-11'>
-        <Text size='sm' tone='muted' className='m-0'>
+        <Text size='md' tone='muted' className='m-0'>
           {detail.footnote}
         </Text>
       </footer>

@@ -126,17 +126,17 @@ export function StatisticsHead({
       <Frame>
         <FrameSurface className='flex flex-col gap-3.5 py-3 pr-3 pl-5'>
           <div className='flex flex-wrap items-center gap-3'>
-            <div className='min-w-0 flex-1'>
+            <div className='min-w-0 flex-1 basis-64'>
               <Heading level={1} plain={picture} size='xl' weight='semibold' tone='foreground' className='m-0'>
                 Statistics
               </Heading>
               {summary ? (
-                <Text size='sm' tone='muted' className='m-0'>
+                <Text size='md' tone='muted' className='m-0'>
                   {summary}
                 </Text>
               ) : null}
               {fixedPeriod && !summary ? (
-                <Text size='sm' tone='muted' className='m-0' data-statistics-period='fixed'>
+                <Text size='md' tone='muted' className='m-0' data-statistics-period='fixed'>
                   {fixedPeriod}
                 </Text>
               ) : null}

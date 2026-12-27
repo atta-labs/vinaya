@@ -27,7 +27,7 @@ export function StatisticsQuestionList({
         const held = group.answers.flatMap((id) => answers.find((each) => each.id === id) ?? [])
         return held.length === 0 ? null : (
           <div key={group.id} role='group' aria-label={group.title} className='flex flex-col'>
-            <Text as='span' size='xs' tone='muted' className='px-4 pt-3 pb-1'>
+            <Text as='span' size='sm' tone='muted' className='px-4 pt-3 pb-1'>
               {group.title}
             </Text>
             {held.map((answer) => {
@@ -45,13 +45,13 @@ export function StatisticsQuestionList({
                     on && 'border-primary bg-primary/5'
                   )}
                 >
-                  <Text as='span' size='sm' weight='semibold' tone='foreground' leading='snug'>
+                  <Text as='span' size='md' weight='semibold' tone='foreground' leading='snug'>
                     {answer.question}
                   </Text>
-                  <Text as='span' size='2xs' family='mono' tone='muted'>
+                  <Text as='span' size='sm' family='mono' tone='muted'>
                     {answer.number}
                   </Text>
-                  <Text as='span' size='xs' tone='muted' leading='snug' className='col-span-full'>
+                  <Text as='span' size='sm' tone='muted' leading='snug' className='col-span-full'>
                     <span className='font-semibold text-foreground'>{answer.figure ?? UNKNOWN_FIGURE}</span>{' '}
                     {answer.figureLabel}
                   </Text>

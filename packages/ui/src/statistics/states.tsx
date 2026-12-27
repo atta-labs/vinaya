@@ -137,7 +137,7 @@ function Sources({ gap }: { gap: StatisticsGap }) {
   return (
     <DescriptionList className='gap-1.5'>
       {gap.sources.map((source) => (
-        <DescriptionItem key={source.name} size='xs' term={source.name} tone={source.reached ? 'success' : 'warning'}>
+        <DescriptionItem key={source.name} size='sm' term={source.name} tone={source.reached ? 'success' : 'warning'}>
           {source.detail}
         </DescriptionItem>
       ))}

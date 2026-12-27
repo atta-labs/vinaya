@@ -18,7 +18,7 @@ export function StatisticsPanelTitle({
         {title}
       </Heading>
       {line ? (
-        <Text size='sm' tone='muted' className='m-0'>
+        <Text size='md' tone='muted' className='m-0'>
           {line}
         </Text>
       ) : null}
@@ -70,31 +70,31 @@ export function StatisticsAbout({
         <StatisticsPanelTitle title='About these numbers' picture={picture} />
         <div className='grid grid-cols-1 gap-2 @min-[701px]:grid-cols-2'>
           <FrameSurface className='flex flex-col gap-3 px-5 py-4'>
-            <Text size='sm' weight='semibold' tone='foreground' className='m-0'>
+            <Text size='md' weight='semibold' tone='foreground' className='m-0'>
               What was read
             </Text>
             <DescriptionList className='grid grid-cols-1 gap-x-8 gap-y-2.5 @min-[1101px]:grid-cols-2'>
               {read(coverage).map(({ term, value, why }) => (
-                <DescriptionItem key={term} term={term} termTone='muted' title={why}>
+                <DescriptionItem key={term} size='md' term={term} termTone='muted' title={why}>
                   {countText(value)}
                 </DescriptionItem>
               ))}
             </DescriptionList>
-            <Text size='xs' tone='muted' className='m-0'>
+            <Text size='sm' tone='muted' className='m-0'>
               Merged work that recorded no run cannot be counted.
             </Text>
           </FrameSurface>
           {ran ? (
             <FrameSurface className='flex flex-col gap-3 px-5 py-4'>
-              <Text size='sm' weight='semibold' tone='foreground' className='m-0'>
+              <Text size='md' weight='semibold' tone='foreground' className='m-0'>
                 What ran
               </Text>
               <DescriptionList>
                 {ran.map(({ what, value, notRecorded }) => (
-                  <DescriptionItem key={what} term={what} termTone='muted'>
+                  <DescriptionItem key={what} size='md' term={what} termTone='muted'>
                     {value ?? 'not recorded'}
                     {value !== null && notRecorded > 0 ? (
-                      <Text as='span' size='xs' tone='muted' className='block'>
+                      <Text as='span' size='sm' tone='muted' className='block'>
                         not recorded in {countText(notRecorded)} {notRecorded === 1 ? 'run' : 'runs'}
                       </Text>
                     ) : null}
@@ -105,7 +105,7 @@ export function StatisticsAbout({
           ) : null}
         </div>
         {footLine ? (
-          <Text size='xs' tone='muted' className='m-0 px-4 pt-1 pb-2'>
+          <Text size='sm' tone='muted' className='m-0 px-4 pt-1 pb-2'>
             {footLine}
           </Text>
         ) : null}

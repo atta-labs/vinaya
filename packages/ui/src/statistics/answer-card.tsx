@@ -10,7 +10,7 @@ import { STATISTICS_TONE_INK, StatisticsSegmentBar } from './parts'
 const OPEN = 'min-h-6 flex-none gap-1 text-foreground'
 const OPEN_LABEL = (
   <>
-    <Text as='span' size='sm' weight='medium'>
+    <Text as='span' size='md' weight='medium'>
       Open
     </Text>
     <ChevronRight aria-hidden className='size-3.5' />
@@ -53,11 +53,11 @@ export function StatisticsAnswerCard({
         <Heading
           level={3}
           plain={picture}
-          size='sm'
+          size='lg'
           weight='semibold'
           leading='snug'
           tracking='normal'
-          tone='muted'
+          tone='foreground'
           className='m-0 pb-2.5'
         >
           {answer.question}
@@ -65,29 +65,29 @@ export function StatisticsAnswerCard({
         <div className='flex flex-col gap-1 pb-4'>
           <Text
             as='span'
-            size='xl'
+            size='2xl'
             weight='bold'
             leading='tight'
             className={cn(
               'tabular-nums wrap-anywhere',
-              figure.length <= NAMED_FIGURE && 'text-4xl leading-none',
+              figure.length <= NAMED_FIGURE && 'text-5xl leading-none',
               STATISTICS_TONE_INK[answer.figure === null ? 'muted' : answer.figureTone]
             )}
           >
             {figure}
           </Text>
-          <Text as='span' size='md' tone='foreground' leading='snug'>
+          <Text as='span' size='lg' tone='foreground' leading='snug'>
             {answer.cardLabel ?? answer.figureLabel}
           </Text>
         </div>
         <StatisticsSegmentBar segments={answer.segments} className='self-end' />
         <div className='flex flex-col justify-between gap-3 pt-3'>
-          <Text size='sm' tone='muted' leading='snug' className='m-0'>
+          <Text size='md' tone='muted' leading='snug' className='m-0'>
             {answer.line}
           </Text>
           <div className='flex min-h-6 items-center justify-between gap-3'>
             {notKnown > 0 ? (
-              <Text as='span' size='xs' tone='muted' className='flex items-center gap-1.5'>
+              <Text as='span' size='sm' tone='muted' className='flex items-center gap-1.5'>
                 <CircleDashed aria-hidden className='size-3' />
                 {countText(notKnown)} not known
               </Text>

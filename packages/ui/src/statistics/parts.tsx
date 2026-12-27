@@ -61,14 +61,14 @@ function StatisticsBarRow({ bar }: { bar: StatisticsBar }) {
     >
       <Text
         as='span'
-        size='xs'
+        size='sm'
         family='mono'
         tone={bar.state === 'known' ? 'foreground' : 'muted'}
         className='truncate'
       >
         {bar.label}
       </Text>
-      <Text as='span' size='xs' family='mono' tone='muted' className='whitespace-nowrap text-right tabular-nums'>
+      <Text as='span' size='sm' family='mono' tone='muted' className='whitespace-nowrap text-right tabular-nums'>
         {bar.value}
       </Text>
       {bar.state === 'known' && bar.share !== null ? (
@@ -132,7 +132,7 @@ export function StatisticsUnknownRow({ unknown }: { unknown: StatisticsUnknown }
   return (
     <div data-slot='statistics-unknown' className='grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2'>
       <CircleDashed aria-hidden className='mt-1 size-3 text-muted-foreground' />
-      <Text as='span' size='sm' tone='muted' leading='snug'>
+      <Text as='span' size='md' tone='muted' leading='snug'>
         <span className='text-foreground'>{unknown.what}</span>: {unknown.why}
       </Text>
     </div>
@@ -154,7 +154,7 @@ export function StatisticsCountStrip({ counts, label }: { counts: readonly Stati
               label={count.label}
               tone={STATISTICS_STAT_TONE[count.tone]}
               title={count.hint}
-              className='[&_[data-slot=stat-label]]:text-sm [&_[data-slot=stat-label]]:font-normal [&_[data-slot=stat-label]]:text-muted-foreground'
+              className='[&_[data-slot=stat-label]]:text-base [&_[data-slot=stat-label]]:font-normal [&_[data-slot=stat-label]]:text-muted-foreground'
             />
           </FrameSurface>
         ))}
