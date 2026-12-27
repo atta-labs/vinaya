@@ -203,7 +203,7 @@ test('shows the breadcrumb, recorded links, task state, facts and waiting instru
   expect(root.textContent).toContain('A ruling is due')
   expect(root.textContent).toContain('vinaya task resume')
   expect(root.textContent).toContain(
-    `Vinaya Brain only reads. Run it from a checkout of ${REPOSITORY}; this page moves on when the loop picks it up.`
+    `Vinaya Brain only reads. Run it from a checkout of ${REPOSITORY}; the task moves on when the loop picks it up.`
   )
 })
 

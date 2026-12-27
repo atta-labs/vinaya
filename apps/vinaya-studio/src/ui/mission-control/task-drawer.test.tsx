@@ -140,13 +140,13 @@ test('shows the recorded tracker and task identity, needs-you command and note, 
   expect(page?.textContent?.trim()).toBe('Open task page')
   expect(dialog.querySelector('button[data-slot="sheet-close"]')?.textContent).toBe('Close')
 
-  const needsYou = dialog.querySelector('[role="region"][aria-label="Needs you"]')
-  expect(needsYou?.textContent).toContain('NEEDS YOU · WAITING 2m')
+  const needsYou = dialog.querySelector('[role="region"][aria-label="What to do"]')
+  expect(needsYou?.textContent).toContain('WAITING ON YOU · 2m')
   expect(needsYou?.getAttribute('data-emphasis')).toBe('strong')
   expect(needsYou?.textContent).toContain('A ruling is due')
   expect(needsYou?.textContent).toContain('vinaya task status')
   expect(needsYou?.textContent).toContain(
-    'Vinaya Brain only reads. Run it from a checkout of example/own-repo; the row moves on when the loop picks it up.'
+    'Vinaya Brain only reads. Run it from a checkout of example/own-repo; the task moves on when the loop picks it up.'
   )
   expect(dialog.querySelector('[data-slot="sheet-footer"]')).toBeNull()
 })
@@ -181,7 +181,9 @@ test('uses plain task numbers for missing or unsafe tracker links and names unkn
     expect(head?.textContent).toContain('#17')
     expect(head?.textContent).toContain('· model unknown')
     expect(head?.querySelectorAll('a')).toHaveLength(1)
-    expect(dialog.querySelector('[role="region"][aria-label="Needs you"]')?.textContent).toContain('WAITING unknown')
+    expect(dialog.querySelector('[role="region"][aria-label="What to do"]')?.textContent).toContain(
+      'WAITING ON YOU · unknown'
+    )
   }
   const usage = await chooseTab('Usage')
   expect(figuresOf(usage)).toEqual(['Running for', 'unknown', 'Waited on you', 'unknown', 'Tokens', 'unknown'])
@@ -377,6 +379,6 @@ test('keeps its header in place while all under it scrolls', async () => {
   expect(header?.parentElement === dialog).toBe(true)
   expect(body?.className).toContain('overflow-y-auto')
   expect(body?.contains(header)).toBe(false)
-  expect(body?.querySelector('[aria-label="Needs you"]')).not.toBeNull()
+  expect(body?.querySelector('[aria-label="What to do"]')).not.toBeNull()
   expect(body?.querySelector('[role="tablist"]')).not.toBeNull()
 })

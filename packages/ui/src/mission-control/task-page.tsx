@@ -361,7 +361,7 @@ function TaskPageBody({
         {status && task ? <ConnectionNotice status={status} reconnect={reconnect} /> : null}
         {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
         {task && PERSON_NEEDED_STATES.includes(task.state) && (
-          <WaitingNotice picture={picture} repository={repository} task={task} now={now} />
+          <WaitingNotice level={picture ? undefined : 2} repository={repository} task={task} now={now} />
         )}
         <div className={cn('grid items-start gap-2 sm:gap-4', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}>
           <div className='flex min-w-0 flex-col gap-2 sm:gap-4'>

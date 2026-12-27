@@ -1,10 +1,6 @@
 'use client'
 
 import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
   Button,
   Card,
   DialogBody,
@@ -28,11 +24,10 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  TerminalCommand,
   Text,
   toneClasses
 } from '../components'
-import { clockText, countText, durationText, percentText, tokenText, updateTimeText, waitText } from '../lib/format'
+import { clockText, countText, durationText, percentText, tokenText, updateTimeText } from '../lib/format'
 import { cn } from '../lib/utils'
 import { NextLink } from '../lib/next-link'
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
@@ -41,9 +36,9 @@ import type { ReviewerView, StoryEntryView, TaskStateName, TaskView } from '@vin
 import { isPullRequestUrl, type MissionControlLinks } from '@vinaya/mission-control'
 import { taskSentence } from './live-list'
 import { useMotion } from './motion'
+import { WaitingNotice } from './waiting-notice'
 import { roundLasted, runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
-import { waitingHead } from './task-words'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
 
@@ -355,36 +350,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
         {/* the header stays; all under it scrolls, edge to edge */}
         <DialogBody className='m-0 flex flex-1 flex-col p-0'>
           {PERSON_NEEDED_STATES.includes(task.state) ? (
-            // its clock runs, so it is a named place, not something spoken again every second
-            <Alert
-              role='region'
-              aria-label='Needs you'
-              variant={task.state === 'needs_you' ? 'warning' : 'destructive'}
-              emphasis='strong'
-              className='mx-6 mt-4.5'
-            >
-              <AlertTitle>
-                {task.state === 'needs_you'
-                  ? `NEEDS YOU · WAITING ${waitText(now, task.attentionSince)}`
-                  : waitingHead(task, now)}
-              </AlertTitle>
-              {task.reason ? (
-                <Text size='md' leading='normal' className='wrap-anywhere'>
-                  {task.reason}
-                </Text>
-              ) : null}
-              {task.command ? (
-                <>
-                  <AlertAction>
-                    <TerminalCommand size='sm' command={task.command} />
-                  </AlertAction>
-                  <AlertDescription>
-                    Vinaya Brain only reads. Run it from a checkout of {repository}; the row moves on when the loop
-                    picks it up.
-                  </AlertDescription>
-                </>
-              ) : null}
-            </Alert>
+            <WaitingNotice repository={repository} task={task} now={now} className='mx-6 mt-4.5' />
           ) : null}
           <Tabs defaultValue='story' change='swap' className='flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4.5 pb-4'>
             <TabsList aria-label='Task details' className='overflow-x-auto'>

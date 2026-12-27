@@ -36,7 +36,7 @@ export function TaskHead() {
 export function Waiting() {
   return (
     <div className='w-full max-w-xl'>
-      <WaitingNotice repository={MOCK_REPOSITORY} task={demoTask(WAITING)} now={AT} picture />
+      <WaitingNotice repository={MOCK_REPOSITORY} task={demoTask(WAITING)} now={AT} />
     </div>
   )
 }

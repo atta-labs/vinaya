@@ -60,7 +60,7 @@ export function NeedsYouShot() {
       <Text as='span' size='md' weight='semibold' tone='foreground'>
         {task.title}
       </Text>
-      <WaitingNotice picture repository={MOCK_REPOSITORY} task={task} now={AT} />
+      <WaitingNotice repository={MOCK_REPOSITORY} task={task} now={AT} />
     </div>
   )
 }
