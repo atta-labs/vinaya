@@ -38,7 +38,7 @@ const ENTRY = join(
  * the same operation-log target any other unlisted subcommand already gets,
  * rather than widening a file this task does not own.
  */
-const UNLISTED_SUBCOMMAND_TARGETS: ReadonlySet<string> = new Set(['log emit'])
+const UNLISTED_SUBCOMMAND_TARGETS: ReadonlySet<string> = new Set(['log emit', 'task continue'])
 
 /** The target a catalog entry's name maps to: its first word, plus the subcommand for `log` and `task` — except the entries named above. */
 function expectedTarget(name: string): string {
