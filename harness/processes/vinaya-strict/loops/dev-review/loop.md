@@ -628,8 +628,9 @@ to a call of `sweepModernTasksAsync` with the run's task as `excludeScope`
 and the run's own runtime directory, so the live-driver check reads the
 directory the Engine wrote its driver lock into. The sweep is started before
 the legs and never waited on before the first dispatch; the runner awaits it
-before it returns. Its summary line, and a failure line (`Sweep failed: …`),
-go to the run's driver log, and a failure never pauses or fails the run.
+before it returns, unless a signal stopped the run. Its summary line, and a
+failure line (`Sweep failed: …`), go to the run's driver log, and a failure
+never pauses or fails the run.
 
 A task folder that holds a read-only reviewer candidate snapshot is
 removed too: before the removal, owner write permission is added to the
@@ -652,10 +653,16 @@ remains the only way to read or remove anything in the earlier layout.
 A sweep failure — a `gh` read timing out, a folder that resists removal
 — is reported to the per-task driver log (`Log sweep failed: …`) and otherwise ignored: it is never a reason THIS run pauses
 or exits, the same "the mechanics stalled, not a review verdict"
-tolerance a flush failure already gets (below). The sweep is awaited
-exactly once, in `runEngine`'s own `finally` — so a run that finishes
-before the sweep does still lets it finish cleanly rather than exiting
-mid-removal.
+tolerance a flush failure already gets (below). The sweep is awaited in one
+place, `runEngine`'s own `finally` — so a run that finishes before the sweep
+does still lets it finish cleanly rather than exiting mid-removal.
+
+A run that its own signal handler stopped, on `SIGINT` or `SIGTERM`, does not
+wait there. It first ends its agents, closes its tool hosts and drains its Log
+records, then returns the signal's exit code, and the process's exit cuts the
+unfinished sweep. A later run does what was left, in its own start-of-run
+sweep: it judges a folder left half removed again, and settles the old runs'
+records that are still open.
 
 ## One driver per task
 
@@ -1884,7 +1891,7 @@ The loop has a sixth control-store record kind, `loop_state` (`records.ts`'s `Lo
 
 A `SIGKILL`ed driver (or one that dies before reaching its own shutdown path) used to leave its dispatched child running, reparented to init, with its launch record still reading `'launched'`: the next start's `reconcileLaunch` found that pid still alive on this host and read it as `live`, refusing to start a second worker — correctly, in intent, but permanently, since nothing ever ended the orphan or corrected the record.
 
-- **The driver ends every in-flight role's own child on `SIGTERM`/`SIGINT`.** The Engine runner's signal handler halts the run and ends its agents through its child reaper (`createChildReaper`); a second signal ends the agents at once and exits. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:narrate(`received ${signal}; stopping the run and ending its agents`) -->
+- **The driver ends every in-flight role's own child on `SIGTERM`/`SIGINT`.** The Engine runner's signal handler halts the run and ends its agents through its child reaper (`createChildReaper`); a second signal ends the agents at once and exits. After the first signal, the process ends once its agents are ended, its tool hosts closed and its Log records drained: it does not wait for the start-of-run sweep ("The sweep, at the start of every run", above). <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:narrate(`received ${signal}; stopping the run and ending its agents`) -->
 - **A stopped driver also ends the processes its own tools started.** The driver-run tools — the push that runs the pre-push hook and its tests, a check run, an evidence refresh — each run their child synchronously, which blocks the driver's event loop, so a signal handler cannot run until that child finishes and a driver killed outright runs none. Each such child therefore starts through `guardedSpawnSync` (`harness/kernel/gates/checks/guarded-spawn.ts`): a small watcher process runs the real command in a process group it created itself and, once the driver that started it is no longer its parent, sends that group `SIGTERM` (so a check runner inside it forwards the signal to the groups it started), then `SIGKILL` after a grace period. Only the group the watcher created is signalled — no process is found by name and no scan of the system is made — so a parallel loop on the same host is untouched.
 
 - **Recovery tells a live child of a live driver apart from an abandoned one.** `classifyChildLiveness` (`driver/developer-dispatch.ts`) reads a pid still alive at `record.childPid` as `'live'` ONLY when it is also still parented to `record.dispatcherPid` and that dispatcher pid itself still answers a liveness probe; otherwise it is `'orphaned'` — abandoned by a driver that died without reaching the shutdown path (a `SIGKILL`, or any crash outside the signal handlers). `reconcileLaunch`'s own `live` check is now `classifyChildLiveness(...) === 'live'`; an `'orphaned'` child falls through to the SAME finished/resume/pause path a `null` childPid always took. `recoverRun` reaps an `'orphaned'` child BEFORE computing the disposition, so it never survives to race whatever worker this reconciliation is about to hand continuity to — the duplicate-worker guard's contract is unchanged; only a genuinely abandoned child stops being misread as a reason to block forever. Code review, MAJOR: the reap call goes through `deps.terminateChild` — a field on `ReconcileLaunchDeps`, defaulting to `terminateChildWithGrace` (`dispatch.ts`) in `defaultReconcileLaunchDeps` — never a direct import call, so the reap step itself has a test seam: a test can inject a spy there and assert the reap actually happened, with no real OS signal sent.
