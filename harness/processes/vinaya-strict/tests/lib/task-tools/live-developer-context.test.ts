@@ -52,9 +52,9 @@ import {
   defaultReadMergedDefaultCommit,
   defaultRebaseOntoDefaultTip,
   defaultReadDefaultBranchTip,
-  ownChangesRangeBase,
-  ownHistoryPath
+  ownChangesRangeBase
 } from '@harness/workflow/loops/dev-review/driver/git-defaults'
+import { ownHistoryPath } from '@harness/workflow/loops/dev-review/driver/own-history'
 import { controllerStoreReachableBy, taskControlDir } from '@harness/kernel/isolation/worker-boundary'
 import {
   newestRoundRefusalIsOutage,

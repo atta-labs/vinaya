@@ -44,11 +44,6 @@ import {
   defaultReadMergedDefaultCommit,
   ensureDefaultTipObject,
   gitOk,
-  judgeOwnHistory,
-  ownHistoryPath,
-  OwnHistory,
-  type OwnJudgement,
-  refreshOwnHistory,
   worktreePathsMatching,
   innerRepositories,
   treeEntriesAt,
@@ -57,6 +52,13 @@ import {
   rebuildWorktreeIndex,
   worktreePathsAsAt
 } from '../driver/git-defaults.js'
+import {
+  judgeOwnHistory,
+  OwnHistory,
+  ownHistoryPath,
+  type OwnJudgement,
+  refreshOwnHistory
+} from '../driver/own-history.js'
 import { isHookFolderPath } from '@harness/workflow/tools/task-contract/protected-paths'
 import type { EngineDeveloperOperations, PushTaskBranchInput } from './engine-developer-operations.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
