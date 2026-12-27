@@ -93,6 +93,10 @@
         "sha256": "546f16f6d7c32722326cbb8fcf682050174baa92a3cc833c9f6e2cc6ccb47bd5"
       },
       {
+        "path": "harness/processes/vinaya-strict/loops/dev-review/driver/sign-in-refusal.ts",
+        "sha256": "d4527366b4405f1505003978a2707f57cc427b2286c6ce814ee174b7d07389ea"
+      },
+      {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/assess-round.ts",
         "sha256": "cc84721a26232da73496da161fcbefaee92b228a95e898ceae1e52badc795341"
       },
