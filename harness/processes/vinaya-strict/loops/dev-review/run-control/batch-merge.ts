@@ -87,6 +87,8 @@ export type MergeChecks = {
   statuses: MergeCommitStatus[]
   /** The newest change to ready of the pull request; absent when it never was a draft made ready. */
   readyForReview?: { at: string } | 'unreadable'
+  /** Runs set aside: of a replaced workflow run, with a current result that cannot be told. */
+  untold?: MergeCheckRun[]
 }
 
 /** What one read of a task's pull request says. */
@@ -292,8 +294,9 @@ export function namedCheckState(
 ): string {
   if (checks.head !== head) return 'missing'
   const startedAt = (run: RestWorkflowRun): number => Date.parse(run.run_started_at ?? run.created_at ?? '') || 0
+  const untold = new Set(checks.untold?.filter((run) => run.name === required.check).map((run) => run.checkSuiteId))
   const newest = workflowRuns
-    .filter((run) => run.path === required.workflow)
+    .filter((run) => run.path === required.workflow && !untold.has(run.check_suite_id ?? null))
     .sort((a, b) => startedAt(b) - startedAt(a) || Number(b.id) - Number(a.id))[0]
   if (newest === undefined || typeof newest.check_suite_id !== 'number') return 'missing'
   const [check] = newestRunPerName(
@@ -399,13 +402,13 @@ function checksBySuite(runs: readonly MergeCheckRun[]): Map<number, MergeCheckRu
 type AmbiguousChecks = {
   /** Names with no known current result in a suite the code host may still count. */
   names: ReadonlySet<string>
-  /** The runs of each name and suite with no known current result, in any suite. */
-  runs: ReadonlySet<MergeCheckRun>
+  /** The runs with no known current result in the suite of a replaced workflow run. */
+  untold: ReadonlySet<MergeCheckRun>
 }
 
 /**
  * Reruns retain their suite. When the runs of one name that nothing there provably follows disagree, the data cannot
- * tell which is current. In the suite of a workflow run that a higher run ID replaced, that says nothing of the name.
+ * tell which is current. In the suite of a workflow run that a higher run ID replaced, that says nothing of the check.
  */
 function ambiguousChecksOf(
   checks: readonly MergeCheckRun[],
@@ -415,23 +418,44 @@ function ambiguousChecksOf(
   const replaced = new Set((workflowRuns ?? []).filter((run) => !newest.has(run)).map((run) => run.check_suite_id))
   const result = (run: MergeCheckRun): string => (passed(run) ? 'passed' : `${run.status} ${run.conclusion}`)
   const names = new Set<string>()
-  const runs = new Set<MergeCheckRun>()
+  const untold = new Set<MergeCheckRun>()
   for (const [id, suite] of checksBySuite(checks)) {
     const possible = suite.filter((run) => !isSuperseded(run, suite))
     for (const name of new Set(possible.map((run) => run.name))) {
       if (new Set(possible.filter((run) => run.name === name).map(result)).size < 2) continue
-      for (const run of suite) if (run.name === name) runs.add(run)
       if (!replaced.has(id)) names.add(name)
+      else for (const run of suite) if (run.name === name) untold.add(run)
     }
   }
-  return { names, runs }
+  return { names, untold }
+}
+
+/** The reading both judgements use: without the results of replaced workflow runs that cannot be told. */
+function withoutUntold(reading: MergeReading): MergeReading {
+  const { untold } = ambiguousChecksOf(reading.checks.runs, reading.workflowRuns)
+  if (untold.size === 0) return reading
+  const checks = {
+    ...reading.checks,
+    runs: reading.checks.runs.filter((run) => !untold.has(run)),
+    untold: [...untold]
+  }
+  const gateSuites = new Set(
+    reading.workflowRuns?.filter((run) => run.path === REVIEW_WORKFLOW_PATH).map((run) => run.check_suite_id)
+  )
+  const isGate = (run: MergeCheckRun): boolean =>
+    run.name === REVIEW_GATE_CHECK_RUN_NAME && gateSuites.has(run.checkSuiteId)
+  if (reading.facts.gate === 'green' || !checks.untold.some(isGate)) return { ...reading, checks }
+  // The gate's word was read with the runs set aside: read it again from the others.
+  const [gate] = newestRunPerName(checks.runs.filter(isGate))
+  const word = gate === undefined ? null : passed(gate) ? 'green' : gate.status === 'COMPLETED' ? 'red' : 'running'
+  return { ...reading, checks, facts: { ...reading.facts, gate: word } }
 }
 
 /** Name checks in the workflow runs that can explain the block, falling back to other suites when needed. */
 function blockedReasons(
   checks: MergeChecks,
   workflowRuns: readonly RestWorkflowRun[] | null,
-  ambiguous: AmbiguousChecks
+  ambiguousNames: ReadonlySet<string>
 ): string[] {
   const judged = new Map(newestRunPerName(checks.runs).map((run) => [run.name, run.checkSuiteId]))
   const newest = new Set(newestWorkflowRunsById(workflowRuns ?? []))
@@ -443,7 +467,7 @@ function blockedReasons(
     ...checks.runs.filter((check) => check.checkSuiteId === null)
   ]
   for (const run of currentChecks) {
-    if (!run.required || passed(run) || ambiguous.names.has(run.name) || ambiguous.runs.has(run)) continue
+    if (!run.required || passed(run) || ambiguousNames.has(run.name)) continue
     const state = run.status === 'COMPLETED' ? (run.conclusion ?? 'completed without a conclusion') : run.status
     const owner =
       run.checkSuiteId === null ? undefined : workflowRuns?.find((w) => w.check_suite_id === run.checkSuiteId)
@@ -513,10 +537,10 @@ export function mergeBlockers(input: MergeInput): string[] {
     )
   )
     return namingOpenItems(mergeConditions(input), reading, publishedHead)
-  const ambiguous = ambiguousChecksOf(reading.checks.runs, reading.workflowRuns)
-  const blockers = mergeConditions(input, ambiguous.names)
-  const reasons = blockedReasons(reading.checks, reading.workflowRuns, ambiguous)
-  if (ambiguous.names.size > 0) blockers.push('the current result of a check could not be determined')
+  const { names } = ambiguousChecksOf(reading.checks.runs, reading.workflowRuns)
+  const blockers = mergeConditions(input, names)
+  const reasons = blockedReasons(reading.checks, reading.workflowRuns, names)
+  if (names.size > 0) blockers.push('the current result of a check could not be determined')
   if (reasons.length === 0 && blockers.length === 1) {
     blockers.push("no check explains the block; a person has to look at the repository's rules")
   }
@@ -568,7 +592,13 @@ function newestRunsHaveOtherHolds(
       (older) =>
         older !== run &&
         sameWorkflow(run, older) &&
-        (requiredBySuite.get(older.check_suite_id ?? -1) ?? []).some((check) => !reported.has(check.name))
+        // A run set aside still shows that the workflow has the job.
+        [
+          ...(requiredBySuite.get(older.check_suite_id ?? -1) ?? []),
+          ...(input.reading.checks.untold ?? []).filter(
+            (check) => check.required && check.checkSuiteId === older.check_suite_id
+          )
+        ].some((check) => !reported.has(check.name))
     )
     const configured = input.requiredCheck
     const missingConfigured =
@@ -742,7 +772,8 @@ function waitFactsOf(input: MergeInput, work: RunWork): MergeWaitFacts | undefin
 }
 
 /** The merge decision. The release pull request is never merged; factory mode off shows a clean task as ready to merge. */
-export function decideMerge(input: MergeInput): MergeDecision {
+export function decideMerge(read: MergeInput): MergeDecision {
+  const input = { ...read, reading: withoutUntold(read.reading) }
   if (input.isReleasePr)
     return { kind: 'never', reason: 'the changesets release pull request is never merged by a batch' }
   const blockers = mergeBlockers(input)
@@ -1252,7 +1283,7 @@ export function inspectMerge(
   return decision.kind === 'waiting' &&
     reading.head === publishedHead &&
     reading.facts.head === publishedHead &&
-    mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead ?? '').length === 0 &&
+    mergeChecksBlockers(withoutUntold(reading).checks, reading.workflowRuns, publishedHead ?? '').length === 0 &&
     requiredCheckBlockers(input).length === 0
     ? { ...decision, checksGreen: true }
     : decision

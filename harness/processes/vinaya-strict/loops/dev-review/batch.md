@@ -555,7 +555,7 @@ batch only reads: it never starts or resumes the exited run.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pullRequest = publishedPullRequest(gathered, id) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(input: MergeInput): MergeDecision { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(read: MergeInput): MergeDecision { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (run?.publishedRound == null && run?.ended !== true) return undefined -->
 Each tick, before it dispatches, takes every task that reads published and has an
 open pull request, and asks the merge step about it. Such a task has a published
@@ -660,8 +660,10 @@ highest-id run of each workflow on that head. It uses the current result for
 each check in a suite and can match a run by workflow ID when its path is missing.
 When a start time is missing or equal and the results that may be current
 differ, the step names none of them as the cause and says that the current result
-could not be determined; it also starts no run. The suite of a workflow run that
-a higher-id run replaced does not hide the newer run's result this way.
+could not be determined; it also starts no run. That is about the highest-id run
+of a workflow. In the suite of a run that a higher-id run replaced, such a result
+says nothing about the check: it holds back neither the merge nor the restart,
+and it is not named.
 When none of those checks explains
 the block, it looks for non-passing required checks in other check suites.
 The reason names each check, its state and its workflow run when known, even

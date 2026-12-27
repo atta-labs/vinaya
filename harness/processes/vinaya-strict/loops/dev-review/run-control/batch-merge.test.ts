@@ -1712,11 +1712,26 @@ test('a cancelled newest run is started again when runs without a start time giv
 })
 
 test('a cancelled newest run is started again when only a replaced run has an unknown result', async () => {
-  const current = cancelledReading()
-  current.checks.runs.push({ ...oldCheck, conclusion: 'CANCELLED', startedAt: null })
-  const reason = describeMergeOutcome(await rerunWorld(current).step())
-  expect(reason).toContain('required check unit is cancelled in newest workflow run 10')
-  expect(reason).not.toContain('workflow run 9')
+  // The same replaced suite, with the check in each place a judgement reads it.
+  const places: [string, string, Partial<MergeStepDeps>][] = [
+    ['unit', cancelledRun.path ?? '', {}],
+    [NAMED.check, NAMED.workflow, { readRequiredCheck: () => NAMED }],
+    [REVIEW_GATE_CHECK_RUN_NAME, REVIEW_WORKFLOW_PATH, {}]
+  ]
+  for (const [name, path, overrides] of places) {
+    const current = cancelledReading(
+      name === REVIEW_GATE_CHECK_RUN_NAME ? { facts: { ...reading().facts, gate: 'red' } } : {}
+    )
+    current.workflowRuns = [oldRun, cancelledRun].map((run) => ({ ...run, path }))
+    current.checks.runs = [oldCheck, cancelledCheck, { ...oldCheck, conclusion: 'CANCELLED', startedAt: null }].map(
+      (check) => ({ ...check, name })
+    )
+    const world = rerunWorld(current, overrides)
+    const reason = describeMergeOutcome(await world.step())
+    expect(world.reruns).toEqual([10])
+    expect(reason).toContain(`required check ${name} is cancelled in newest workflow run 10`)
+    expect(reason).not.toContain('workflow run 9')
+  }
 })
 
 describe('the merge step starts no run', () => {
