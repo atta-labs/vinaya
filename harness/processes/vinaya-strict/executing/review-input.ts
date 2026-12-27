@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import type { OpenFindingRow } from '../tools/dev-review-policy/types'
 import {
@@ -169,6 +169,10 @@ export function createVinayaReviewInputStager(deps: VinayaReviewInputDeps): Vina
   // A cached copy is reused only while it is still on disk: a fresh run in the same process (a conflict re-entry)
   // clears stale reviewer copies at its start, and the head it judges may have moved since.
   const present = (input: VinayaStagedReviewInput | null): boolean => input === null || existsSync(input.dir)
+  // The shared copy is staged read-only, and its removal unlocks it first: one found writable is what a removal that
+  // failed part-way left behind, so it is staged again.
+  const locked = (input: VinayaStagedReviewInput | null): boolean =>
+    input === null || (statSync(input.dir).mode & 0o200) === 0
   return {
     stage(round, repairFor, openFindings = []) {
       const head = deps.judgedHead()
@@ -182,7 +186,8 @@ export function createVinayaReviewInputStager(deps: VinayaReviewInputDeps): Vina
         staged.round === round &&
         staged.head === head &&
         staged.repair === repairKey &&
-        present(staged.input)
+        present(staged.input) &&
+        locked(staged.input)
       )
         return staged.input
       // The head is read before and after the copy; a worktree that moved mid-copy yields no candidate.
@@ -263,7 +268,7 @@ export function reviewerRulings(deps: {
 function assumptionLine(assumption: string): string {
   // JSON.stringify leaves the Unicode line and paragraph separators raw; escape them so the claim stays one line.
   const quoted = JSON.stringify(assumption).split('\u2028').join('\\u2028').split('\u2029').join('\\u2029')
-  return '- ' + quoted
+  return `- ${quoted}`
 }
 
 export function developerAssumptionsBlock(assumptions: readonly string[]): string {

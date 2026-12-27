@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { initialLoopState } from '@harness/workflow/tools/dev-review-policy/types'
 import {
@@ -16,7 +16,6 @@ import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { writeRunLifecycleEvent } from '../driver/driver-lifecycle'
 import { heldVerdictPath } from '../driver/reviewer-dispatch'
 import { reviewerCandidateDir } from '../driver/reviewer-isolation'
-import { runPath } from '@harness/kernel/run-paths'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from '@harness/workflow/tests/run-lifecycle-world'
 import { observeGitReads, setGitReadMemoEnabled, type GitReadEvent } from './git-read-memo'
 import {
@@ -656,7 +655,7 @@ for (const agent of AGENTS) {
 
 /** Every round copy of the code on the disk now, as `<round>/<name>`. */
 function roundCopies(world: World): string[] {
-  const rounds = runPath(world.runtimeDir, TASK, { area: 'rounds' })
+  const rounds = dirname(dirname(reviewerCandidateDir(world.runtimeDir, TASK, 1)))
   if (!existsSync(rounds)) return []
   return readdirSync(rounds)
     .flatMap((round) =>
