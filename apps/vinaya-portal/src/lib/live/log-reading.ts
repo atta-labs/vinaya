@@ -10,7 +10,7 @@ import {
   taskView,
   terminalPage
 } from '@vinaya/mission-control-reading'
-import config from '../../../../../vinaya.config.json'
+import config from '@repository-config'
 import {
   LIVE_REPOSITORY,
   LIVE_REPOSITORY_ID,

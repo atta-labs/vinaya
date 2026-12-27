@@ -24,6 +24,7 @@
       }
     ],
     "paths": {
+      "@repository-config": ["../../vinaya.config.json"],
       "@/*": [
         "./src/*"
       ],
