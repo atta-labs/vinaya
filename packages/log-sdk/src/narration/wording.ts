@@ -195,11 +195,17 @@ export function verdictsLine(detail: {
     const who = parts.length === 0 ? startOfSentence(entry.subject) : entry.subject
     if (entry.outcome === 'approve') parts.push(`${who} approved`)
     else if (entry.outcome === 'changes_requested')
-      parts.push(`${who} asked for changes (${entry.blockers ?? 0} blocking)`)
+      parts.push(`${who} asked for changes${entry.blockers === null ? '' : ` (${entry.blockers} blocking)`}`)
     else if (entry.outcome === 'not_reviewed') parts.push(`${who} did not review`)
   }
   const approved = detail.allApprove
-  const text = parts.length > 0 ? parts.join('; ') : approved ? 'approved' : `${detail.blockers ?? 0} blocking`
+  const total = detail.blockers === null ? 'blocking count unknown' : `${detail.blockers} blocking`
+  // A count the record gives for the whole round only is said once, for the round: it is no seat's own.
+  const unshared = detail.reviewers.some(
+    ({ outcome, blockers }) => outcome === 'changes_requested' && blockers === null
+  )
+  if (unshared && detail.blockers) parts.push(`${total} in all`)
+  const text = parts.length > 0 ? parts.join('; ') : approved ? 'approved' : total
   return { kind: approved ? 'done' : 'information', text: `${label} verdicts: ${text}.` }
 }
 

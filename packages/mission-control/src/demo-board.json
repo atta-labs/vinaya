@@ -245,7 +245,7 @@
       [
         179,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved.",
           "lastSign": 178334,
           "rounds": {
             "@": {
@@ -700,7 +700,7 @@
         {
           "at": 178334,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -1799,7 +1799,7 @@
       [
         188,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 187284,
           "rounds": {
             "@": {
@@ -2216,7 +2216,7 @@
         {
           "at": 187284,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -2738,7 +2738,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [189, 188284, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -3371,7 +3371,7 @@
       [
         290,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 289703,
           "rounds": {
             "@": {
@@ -3628,7 +3628,7 @@
       [
         516,
         {
-          "nowLine": "Round 2 verdicts: The code-reviewer asked for changes (0 blocking); the security asked for changes (0 blocking).",
+          "nowLine": "Round 2 verdicts: The code-reviewer asked for changes; the security asked for changes; 2 blocking in all.",
           "lastSign": 515430,
           "rounds": {
             "@": {
@@ -3895,7 +3895,7 @@
       [
         806,
         {
-          "nowLine": "Round 3 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "nowLine": "Round 3 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "lastSign": 805450,
           "rounds": {
             "@": {
@@ -4140,7 +4140,7 @@
       [
         1082,
         {
-          "nowLine": "Round 4 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 4 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 1081701,
           "rounds": {
             "@": {
@@ -4584,7 +4584,7 @@
         {
           "at": 289703,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -4694,7 +4694,7 @@
         {
           "at": 515430,
           "kind": "information",
-          "text": "Round 2 verdicts: The code-reviewer asked for changes (0 blocking); the security asked for changes (0 blocking).",
+          "text": "Round 2 verdicts: The code-reviewer asked for changes; the security asked for changes; 2 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -4815,7 +4815,7 @@
         {
           "at": 805450,
           "kind": "information",
-          "text": "Round 3 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "text": "Round 3 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -4925,7 +4925,7 @@
         {
           "at": 1081701,
           "kind": "information",
-          "text": "Round 4 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 4 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -5498,7 +5498,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [291, 290703, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -5833,7 +5833,7 @@
         "working",
         "Loop",
         2,
-        "Round 2 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer asked for changes (0 blocking).",
+        "Round 2 verdicts: The code reviewer asked for changes; the security reviewer asked for changes; 2 blocking in all.",
         null
       ],
       [
@@ -6265,7 +6265,7 @@
         "working",
         "Loop",
         3,
-        "Round 3 verdicts: The code reviewer approved; the security reviewer asked for changes (0 blocking).",
+        "Round 3 verdicts: The code reviewer approved; the security reviewer asked for changes; 1 blocking in all.",
         null
       ],
       [
@@ -6610,7 +6610,7 @@
         "working",
         "Loop",
         4,
-        "Round 4 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 4 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [
@@ -7296,7 +7296,7 @@
       [
         188,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 187938,
           "rounds": {
             "@": {
@@ -7551,7 +7551,7 @@
       [
         375,
         {
-          "nowLine": "Round 2 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 2 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 374678,
           "rounds": {
             "@": {
@@ -7967,7 +7967,7 @@
         {
           "at": 187938,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -8088,7 +8088,7 @@
         {
           "at": 374678,
           "kind": "information",
-          "text": "Round 2 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 2 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -8490,7 +8490,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [189, 188938, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -8753,7 +8753,7 @@
         "working",
         "Loop",
         2,
-        "Round 2 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 2 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [
@@ -9306,7 +9306,7 @@
       [
         160,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 159218,
           "rounds": {
             "@": {
@@ -9540,7 +9540,7 @@
         {
           "at": 159218,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -9916,7 +9916,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [161, 160218, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -10256,7 +10256,7 @@
       [
         242,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 241921,
           "rounds": {
             "@": {
@@ -10686,7 +10686,7 @@
         {
           "at": 241921,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -11240,7 +11240,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [243, 242921, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -11898,7 +11898,7 @@
       [
         240,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "nowLine": "Round 1 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "lastSign": 239464,
           "rounds": {
             "@": {
@@ -12146,7 +12146,7 @@
       [
         415,
         {
-          "nowLine": "Round 2 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "nowLine": "Round 2 verdicts: The code-reviewer approved; the security asked for changes.",
           "lastSign": 414630,
           "rounds": {
             "@": {
@@ -12594,7 +12594,7 @@
         {
           "at": 239464,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "text": "Round 1 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -12704,7 +12704,7 @@
         {
           "at": 414630,
           "kind": "information",
-          "text": "Round 2 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "text": "Round 2 verdicts: The code-reviewer approved; the security asked for changes.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -13281,7 +13281,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer approved; the security reviewer asked for changes (0 blocking).",
+        "Round 1 verdicts: The code reviewer approved; the security reviewer asked for changes; 1 blocking in all.",
         null
       ],
       [241, 240464, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -14243,7 +14243,7 @@
       [
         181,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 180603,
           "rounds": {
             "@": {
@@ -14499,7 +14499,7 @@
       [
         384,
         {
-          "nowLine": "Round 2 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 2 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 383096,
           "rounds": {
             "@": {
@@ -14746,7 +14746,7 @@
       [
         565,
         {
-          "nowLine": "Round 3 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 3 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 564993,
           "rounds": {
             "@": {
@@ -14918,7 +14918,7 @@
         {
           "at": 180603,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -15039,7 +15039,7 @@
         {
           "at": 383096,
           "kind": "information",
-          "text": "Round 2 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 2 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -15149,7 +15149,7 @@
         {
           "at": 564993,
           "kind": "information",
-          "text": "Round 3 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 3 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -15568,7 +15568,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [182, 181603, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -15982,7 +15982,7 @@
         "working",
         "Loop",
         2,
-        "Round 2 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 2 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [
@@ -16363,7 +16363,7 @@
         "working",
         "Loop",
         3,
-        "Round 3 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 3 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [
@@ -16657,7 +16657,7 @@
       [
         225,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 224345,
           "rounds": {
             "@": {
@@ -16916,7 +16916,7 @@
       [
         449,
         {
-          "nowLine": "Round 2 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "nowLine": "Round 2 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "lastSign": 448063,
           "rounds": {
             "@": {
@@ -17170,7 +17170,7 @@
       [
         664,
         {
-          "nowLine": "Round 3 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 3 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 663416,
           "rounds": {
             "@": {
@@ -17437,7 +17437,7 @@
       [
         952,
         {
-          "nowLine": "Round 4 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "nowLine": "Round 4 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "lastSign": 951288,
           "rounds": {
             "@": {
@@ -17868,7 +17868,7 @@
         {
           "at": 224345,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -17989,7 +17989,7 @@
         {
           "at": 448063,
           "kind": "information",
-          "text": "Round 2 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "text": "Round 2 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -18099,7 +18099,7 @@
         {
           "at": 663416,
           "kind": "information",
-          "text": "Round 3 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 3 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -18220,7 +18220,7 @@
         {
           "at": 951288,
           "kind": "information",
-          "text": "Round 4 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "text": "Round 4 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -18732,7 +18732,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [226, 225345, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -19074,7 +19074,7 @@
         "working",
         "Loop",
         2,
-        "Round 2 verdicts: The code reviewer approved; the security reviewer asked for changes (0 blocking).",
+        "Round 2 verdicts: The code reviewer approved; the security reviewer asked for changes; 1 blocking in all.",
         null
       ],
       [
@@ -19445,7 +19445,7 @@
         "working",
         "Loop",
         3,
-        "Round 3 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 3 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [
@@ -19841,7 +19841,7 @@
         "working",
         "Loop",
         4,
-        "Round 4 verdicts: The code reviewer approved; the security reviewer asked for changes (0 blocking).",
+        "Round 4 verdicts: The code reviewer approved; the security reviewer asked for changes; 1 blocking in all.",
         null
       ],
       [
@@ -20474,7 +20474,7 @@
       [
         186,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 185566,
           "rounds": {
             "@": {
@@ -20907,7 +20907,7 @@
         {
           "at": 185566,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -21428,7 +21428,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [187, 186566, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -22049,7 +22049,7 @@
       [
         200,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "nowLine": "Round 1 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "lastSign": 199009,
           "rounds": {
             "@": {
@@ -22313,7 +22313,7 @@
       [
         405,
         {
-          "nowLine": "Round 2 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 2 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 404077,
           "rounds": {
             "@": {
@@ -22732,7 +22732,7 @@
         {
           "at": 199009,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "text": "Round 1 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -22853,7 +22853,7 @@
         {
           "at": 404077,
           "kind": "information",
-          "text": "Round 2 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 2 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -23401,7 +23401,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer approved; the security reviewer asked for changes (0 blocking).",
+        "Round 1 verdicts: The code reviewer approved; the security reviewer asked for changes; 1 blocking in all.",
         null
       ],
       [201, 200009, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -23788,7 +23788,7 @@
         "working",
         "Loop",
         2,
-        "Round 2 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 2 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [
@@ -25265,7 +25265,7 @@
       [
         172,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "nowLine": "Round 1 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "lastSign": 171332,
           "rounds": {
             "@": {
@@ -25687,7 +25687,7 @@
         {
           "at": 171332,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "text": "Round 1 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -26224,7 +26224,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer approved; the security reviewer asked for changes (0 blocking).",
+        "Round 1 verdicts: The code reviewer approved; the security reviewer asked for changes; 1 blocking in all.",
         null
       ],
       [173, 172332, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -26839,7 +26839,7 @@
       [
         216,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 215902,
           "rounds": {
             "@": {
@@ -27255,7 +27255,7 @@
         {
           "at": 215902,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -27801,7 +27801,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [217, 216902, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -28459,7 +28459,7 @@
       [
         203,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 202500,
           "rounds": {
             "@": {
@@ -28890,7 +28890,7 @@
         {
           "at": 202500,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -29472,7 +29472,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [204, 203500, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -30090,7 +30090,7 @@
       [
         168,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "lastSign": 167307,
           "rounds": {
             "@": {
@@ -30509,7 +30509,7 @@
         {
           "at": 167307,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -31022,7 +31022,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer asked for changes (0 blocking); the security reviewer approved.",
+        "Round 1 verdicts: The code reviewer asked for changes; the security reviewer approved; 1 blocking in all.",
         null
       ],
       [169, 168307, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -31645,7 +31645,7 @@
       [
         201,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "nowLine": "Round 1 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "lastSign": 200786,
           "rounds": {
             "@": {
@@ -32064,7 +32064,7 @@
         {
           "at": 200786,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer approved; the security asked for changes (0 blocking).",
+          "text": "Round 1 verdicts: The code-reviewer approved; the security asked for changes; 1 blocking in all.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
@@ -32603,7 +32603,7 @@
         "working",
         "Loop",
         1,
-        "Round 1 verdicts: The code reviewer approved; the security reviewer asked for changes (0 blocking).",
+        "Round 1 verdicts: The code reviewer approved; the security reviewer asked for changes; 1 blocking in all.",
         null
       ],
       [202, 201786, "vinaya.phase review", "done", "Loop", 1, "The review phase ended.", null],
@@ -33218,7 +33218,7 @@
       [
         213,
         {
-          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "nowLine": "Round 1 verdicts: The code-reviewer asked for changes; the security approved.",
           "lastSign": 212824,
           "rounds": {
             "@": {
@@ -33685,7 +33685,7 @@
         {
           "at": 212824,
           "kind": "information",
-          "text": "Round 1 verdicts: The code-reviewer asked for changes (0 blocking); the security approved.",
+          "text": "Round 1 verdicts: The code-reviewer asked for changes; the security approved.",
           "personNeeded": false,
           "command": null,
           "lengthMs": null
