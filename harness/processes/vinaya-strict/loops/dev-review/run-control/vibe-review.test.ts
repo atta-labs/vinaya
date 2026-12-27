@@ -73,6 +73,18 @@ function world(
     agent?: 'claude' | 'codex'
     titleFails?: boolean
     logFails?: boolean
+    /** Every write on the run's Log handle throws. */
+    logRefuses?: boolean
+    /** A seat's findings, in the order its reviewer returns them. */
+    findings?: Partial<Record<'code-reviewer' | 'security', { severity: string; category?: string }[]>>
+    /** The seat that returns a blocked result only the Principal can settle. */
+    escalates?: 'code-reviewer' | 'security'
+    actor?: string
+    /** The person stops being a configured Principal once a verdict is about to be posted. */
+    demoted?: boolean
+    sourceUnavailable?: boolean
+    postFails?: boolean
+    checkoutFails?: boolean
     /** The judged head, base and brief; the shared constants when absent. */
     head?: string
     base?: string
@@ -97,8 +109,15 @@ function world(
   const prompts: Record<string, string> = {}
   const checkouts: { priorFindings: string; changeDiff: string | null }[] = []
   const events: string[] = []
-  const runLog: { started?: Record<string, unknown>; ended?: unknown; exited?: unknown; flushed: number } = {
-    flushed: 0
+  const runLog: {
+    started?: Record<string, unknown>
+    verdicts: unknown[]
+    ended?: unknown
+    exited?: unknown
+    flushed: number
+  } = { verdicts: [], flushed: 0 }
+  const refuse = () => {
+    if (options.logRefuses) throw new Error('The Log refuses the write.')
   }
   const models = { 'code-reviewer': 'opus-fixture', security: 'sonnet-fixture' }
   const dispatchedModels: Record<string, string | undefined> = {}
@@ -138,21 +157,32 @@ function world(
       return {
         run: {
           started: (started) => {
+            refuse()
             events.push('run-started')
             runLog.started = started
             if (options.logFails) throw new Error('The Log is down.')
           },
           ended: (ended) => {
+            refuse()
             events.push('run-ended')
             runLog.ended = ended
             if (options.logFails) throw new Error('The Log is down.')
           },
           exited: (exited) => {
+            refuse()
             events.push('run-exited')
             runLog.exited = exited
           }
         },
+        review: {
+          verdicts: (detail) => {
+            refuse()
+            events.push('verdicts')
+            runLog.verdicts.push(detail)
+          }
+        },
         flush: async () => {
+          refuse()
           runLog.flushed++
         }
       }
@@ -170,8 +200,11 @@ function world(
       if (options.noBrief) throw new Error('No frozen brief on the Issue.')
       return brief
     },
-    readGate: () => ({ ok: true, input: gate }),
-    readActor: () => 'principal',
+    readGate: () => ({
+      ok: true,
+      input: options.demoted && dispatches.length > 0 ? { ...gate, principalAllowlist: ['someone-else'] } : gate
+    }),
+    readActor: () => options.actor ?? 'principal',
     readObjectives: () => ({
       version: objectivesVer,
       text: objectives.map((o) => `${o.id}. ${o.text}`).join('\n'),
@@ -188,7 +221,9 @@ function world(
     readCi: () => options.ci ?? 'red',
     scanConfig: () => ({ kind: 'ran', output: 'Configuration scanner output' }),
     prepareSources: async ({ base, round }) => ({
-      unavailable: [],
+      unavailable: options.sourceUnavailable
+        ? [{ sourceId: 'README.md', unavailable: { reason: 'not_found', detail: 'gone' } } as never]
+        : [],
       manifest: {
         schemaVersion: 1,
         round,
@@ -237,6 +272,7 @@ function world(
       }
     },
     checkout: ({ manifest, brief: checkedOutBrief, priorFindings, changeDiff }) => {
+      if (options.checkoutFails) throw new Error('The worktree could not be added.')
       expect(checkedOutBrief).toBe(brief)
       expect(manifest.headSha).toBe(head)
       checkouts.push({ priorFindings, changeDiff })
@@ -267,15 +303,21 @@ function world(
       expect(prompt).toContain(reviewerCandidateInputPaths(opts.cwd ?? '').brief)
       expect(prompt).toContain('Reviewer doctrine for the fixture.')
       if (role === 'security' && options.failed) throw new Error('Vendor dispatch failed.')
-      const reviewResult = {
+      const reviewResult: Record<string, unknown> = {
         role: role === 'security' ? 'security-reviewer' : role,
         schemaVersion: 1,
         status: 'completed',
         headSha: prompt.match(/headSha ([a-f0-9]+)/)?.[1],
         manifestDigest: prompt.match(/manifestDigest ([a-f0-9]+)/)?.[1],
         summary: role === 'security' ? (options.summary ?? securitySummary(options.claim)) : 'The change conforms.',
-        findings:
-          options.finding === role
+        findings: options.findings?.[role as 'code-reviewer' | 'security']
+          ? options.findings[role as 'code-reviewer' | 'security']?.map((f, i) => ({
+              ...f,
+              file: 'src/example.ts',
+              line: 20 + i,
+              description: 'A secret wording of the finding.'
+            }))
+          : options.finding === role
             ? [
                 {
                   severity: role === 'security' ? 'HIGH' : 'BLOCKER',
@@ -294,6 +336,12 @@ function world(
                 evidence: 'src/example.ts:12 returns the recorded result.'
               }))
       }
+      if (options.escalates === role) {
+        reviewResult.status = 'blocked'
+        reviewResult.blocker = { kind: 'scope_unclear', detail: 'A secret wording of the blocker.' }
+        delete reviewResult.findings
+        delete reviewResult.objectiveResults
+      }
       return {
         exitCode: 0,
         durationMs: 1,
@@ -309,6 +357,7 @@ function world(
     },
     resolveDoctrine: async () => 'Reviewer doctrine for the fixture.',
     post: (_pr, body) => {
+      if (options.postFails) throw new Error('The forge refused the verdict.')
       if (options.scopeCommentFails && body.startsWith(VIBE_CHANGE_COMMENT_MARKER))
         throw new Error('The forge refused the comment.')
       return posts.push({ author: 'principal', body: options.tamper?.(body) ?? body })
@@ -437,10 +486,10 @@ describe('vibe review', () => {
 
   it.each([
     [{ finding: 'code-reviewer' }, 'review_refused'],
-    [{ rejected: true }, 'review_refused'],
-    [{ failed: true }, 'review_refused'],
-    [{ moved: true }, 'review_failed'],
-    [{ scan: 'fail' }, 'review_failed']
+    [{ rejected: true }, 'review_missing'],
+    [{ failed: true }, 'review_missing'],
+    [{ moved: true }, 'input_changed'],
+    [{ scan: 'fail' }, 'secret_scan_not_passed']
   ] as const)(
     'ends the run with an error exit, never a successful one, when the review is refused (%j)',
     async (options, errorType) => {
@@ -545,6 +594,117 @@ describe('vibe review', () => {
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('manifest')
     expect(fixture.posts).toHaveLength(1)
+  })
+})
+
+describe('a vibe review records the verdicts', () => {
+  type Seat = 'approve' | 'changes_requested' | 'not_reviewed'
+  const finding = (
+    id: string,
+    seat: 'code-reviewer' | 'security',
+    severity: string,
+    line: number,
+    blocking: boolean,
+    category: string
+  ) => ({ id, seat, severity, place: `src/example.ts:${line}`, blocking, category })
+  const record = (code: Seat, security: Seat, blockingCount: number, findings: ReturnType<typeof finding>[] = []) => ({
+    seats: [
+      { seat: 'code-reviewer', verdict: code },
+      { seat: 'security', verdict: security }
+    ],
+    blockingCount,
+    findings
+  })
+
+  it.each([
+    ['both seats approving', {}, record('approve', 'approve', 0)],
+    [
+      'the code reviewer asking for changes with a blocking and a non-blocking finding',
+      {
+        findings: {
+          'code-reviewer': [
+            { severity: 'BLOCKER', category: 'correctness' },
+            { severity: 'MINOR', category: 'prose' }
+          ]
+        }
+      },
+      record('changes_requested', 'approve', 1, [
+        finding('F1', 'code-reviewer', 'BLOCKER', 20, true, 'correctness'),
+        finding('F2', 'code-reviewer', 'MINOR', 21, false, 'prose')
+      ])
+    ],
+    [
+      'the security reviewer failing it',
+      { findings: { security: [{ severity: 'HIGH', category: 'injection' }] } },
+      record('approve', 'changes_requested', 1, [finding('F1', 'security', 'HIGH', 20, true, 'injection')])
+    ],
+    ['one reviewer escalating', { escalates: 'code-reviewer' }, record('changes_requested', 'approve', 0)],
+    ['one reviewer giving no review', { failed: true }, record('approve', 'not_reviewed', 0)],
+    [
+      'two seats with a finding of the same id told apart by seat',
+      {
+        findings: {
+          'code-reviewer': [{ severity: 'BLOCKER', category: 'scope' }],
+          security: [{ severity: 'HIGH', category: 'auth' }]
+        }
+      },
+      record('changes_requested', 'changes_requested', 2, [
+        finding('F1', 'code-reviewer', 'BLOCKER', 20, true, 'scope'),
+        finding('F1', 'security', 'HIGH', 20, true, 'auth')
+      ])
+    ],
+    ['a failure while posting', { postFails: true }, record('approve', 'approve', 0)]
+  ] as const)('records the verdicts: %s', async (_name, options, expected) => {
+    const fixture = world(options as Parameters<typeof world>[0])
+    await fixture.run()
+    expect(fixture.runLog.verdicts).toStrictEqual([expected])
+    expect(fixture.events.indexOf('verdicts')).toBeLessThan(fixture.events.indexOf('run-ended'))
+    expect(JSON.stringify(fixture.runLog.verdicts)).not.toContain('secret wording')
+    expect(JSON.stringify(fixture.runLog.verdicts)).not.toContain('The change conforms')
+  })
+})
+
+describe('a stopped vibe review records why it stopped', () => {
+  it.each([
+    ['a reviewer asked for changes', { finding: 'security' }, 'review_refused'],
+    ['a reviewer gave no accepted review', { failed: true }, 'review_missing'],
+    ['the secret scan did not pass', { scan: 'fail' }, 'secret_scan_not_passed'],
+    ['the scan stopped passing during the review', { scanAfter: 'fail' }, 'secret_scan_not_passed'],
+    ['a named source was unavailable', { sourceUnavailable: true }, 'source_unavailable'],
+    ['the reviewed input changed meanwhile', { moved: true }, 'input_changed'],
+    ['the person may not publish verdicts', { actor: 'drive-by' }, 'publisher_not_allowed'],
+    ['the person lost the right during the review', { demoted: true }, 'publisher_not_allowed'],
+    ['a verdict could not be posted', { postFails: true }, 'verdict_not_posted'],
+    [
+      'a posted verdict did not read back',
+      { tamper: (body: string) => body.replace(/^Manifest version:.*\n/m, '') },
+      'verdict_not_posted'
+    ],
+    ['a failure outside the list', { checkoutFails: true }, 'review_failed'],
+    [
+      'a missing review beside a reviewer that asked for changes',
+      { finding: 'code-reviewer', failed: true },
+      'review_missing'
+    ]
+  ] as const)('records why it stopped: %s', async (_name, options, errorType) => {
+    const fixture = world(options as Parameters<typeof world>[0])
+    expect((await fixture.run()).kind).toBe('refused')
+    expect(fixture.runLog.ended).toEqual({ outcome: 'stopped', errorType })
+    expect(fixture.runLog.exited).toEqual({ kind: 'error', code: 1, errorType })
+  })
+})
+
+describe('a vibe review with a refusing Log', () => {
+  it.each([
+    ['approved', {}],
+    ['refused', { finding: 'code-reviewer' }]
+  ] as const)('returns and posts the same with a refusing Log: %s', async (_name, options) => {
+    const working = world(options)
+    const refusing = world({ ...options, logRefuses: true })
+    const expected = await working.run()
+    expect(await refusing.run()).toEqual(expected)
+    expect(refusing.posts).toEqual(working.posts)
+    expect(refusing.runLog.verdicts).toEqual([])
   })
 })
 
