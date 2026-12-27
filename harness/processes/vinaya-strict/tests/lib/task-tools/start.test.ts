@@ -23,6 +23,7 @@ import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
 import type { TaskHold } from '@harness/workflow/loops/dev-review/run-control/task-hold.js'
+import { liveRoomWait, type RoomRunWait, runWaitPath } from '@harness/workflow/loops/dev-review/run-control/run-wait.js'
 import {
   createTaskStartHandler,
   type PauseDisposition,
@@ -118,6 +119,7 @@ function harness(
     readiness?: StartReadinessDeps
     hostPause?: () => HostPause | null
     taskHold?: (issue: number) => TaskHold | null
+    waitingStart?: (issue: number) => RoomRunWait | null
   } = {}
 ) {
   const launches: LaunchRecord[] = []
@@ -127,6 +129,7 @@ function harness(
     ...(overrides.readiness ? { readiness: overrides.readiness } : {}),
     ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
     ...(overrides.taskHold ? { taskHold: overrides.taskHold } : {}),
+    ...(overrides.waitingStart ? { waitingStart: overrides.waitingStart } : {}),
     repoRoot: () => overrides.repoRoot ?? REPO_ROOT,
     store,
     agent: () => (overrides.agent === undefined ? 'claude' : overrides.agent),
@@ -2062,5 +2065,49 @@ describe('task_start of a labelled task', () => {
     const { handler, launches } = harness({ taskHold: () => hold })
     expect((await handler({ issue: ISSUE }, CALLER)).ok).toBe(true)
     expect(launches).toHaveLength(1)
+  })
+})
+
+describe('task_start of a start that waits for room', () => {
+  it('a start that waits for room refuses a second one, with or without a claim, naming the waiting process', async () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), 'vinaya-start-waits-'))
+    const record = (pid: number, childStartedAt: string | null) => {
+      mkdirSync(join(runWaitPath(root, ISSUE), '..'), { recursive: true })
+      writeFileSync(
+        runWaitPath(root, ISSUE),
+        JSON.stringify({
+          schemaVersion: 1,
+          reason: 'room',
+          since: '2026-12-20T10:00:00.000Z',
+          short: [{ amount: 'memory', availableBytes: 1, neededBytes: 2 }],
+          pid,
+          childStartedAt,
+          childCommand: null
+        })
+      )
+    }
+    try {
+      const { handler, launches, map } = harness({
+        waitingStart: (issue) => liveRoomWait(root, issue),
+        loopState: () => ({ kind: 'paused', reason: 'escalation', round: 1 }),
+        pauseDisposition: () => 'resolved_resume'
+      })
+      record(process.pid, null)
+      const refused = await handler({ issue: ISSUE }, CALLER)
+      expect(refused.ok).toBe(false)
+      if (!refused.ok) {
+        expect(refused.error.message).toContain('already waits for room')
+        expect(refused.error.message).toContain(`process ${process.pid}`)
+      }
+      expect({ claims: map.size, launches }).toEqual({ claims: 0, launches: [] })
+      // A process that is gone, or one given the same number since, refuses nothing.
+      record(deadPid(), null)
+      expect(liveRoomWait(root, ISSUE)).toBeNull()
+      record(process.pid, 'Mon Jan  1 00:00:00 2001')
+      expect((await handler({ issue: ISSUE }, CALLER)).ok).toBe(true)
+      expect(launches).toHaveLength(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

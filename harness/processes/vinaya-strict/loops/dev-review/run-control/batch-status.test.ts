@@ -959,3 +959,22 @@ test('hold label: a labelled task shows as held with the label as the reason', a
   expect(rows.map((row) => row.disposition)).toEqual(['held', 'ready_to_dispatch'])
   expect(rows[0]?.reason).toContain('Issue #101 carries the label `vinaya/blocked`')
 })
+
+test('a task held for too little room reads held with what is short', async () => {
+  const w = world([task(1)])
+  const rows = await readBatchRows(
+    w.batch,
+    {
+      ...w.deps,
+      room: {
+        disk: () => ({ free: { bytes: 1_000_000_000, folder: '/repo' }, unread: [] }),
+        memory: async () => ({ availableBytes: null, totalBytes: 36 * 1024 ** 3 })
+      }
+    },
+    () => ({ kind: 'waiting', reasons: [] })
+  )
+  expect(rows[0]).toMatchObject({
+    disposition: 'held',
+    reason: 'too little room: disk space: 1 GB available at /repo, 5 GB needed'
+  })
+})

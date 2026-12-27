@@ -123,7 +123,7 @@ rename succeeds for one only, and both adopt the one fresh record.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_dependency'; unmerged: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_conflict'; siblings: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_capacity'; inUse: number; capacity: number } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'held'; reason: string } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'held'; reason: string; short?: RoomAmount[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:/** A live run holds the pause and goes on by itself after the answer. */ -->
 The eligibility decision reads one snapshot of the batch's tasks, their pull
 requests and their runs, and gives every task exactly one disposition: ready,
@@ -182,6 +182,42 @@ stopped run and spends no continuation. A start that the pause refuses after the
 task read ready is not kept as a refusal. A change of the record counts as a
 change of this computer's records, so the batch reads the code host again soon
 after the lift and starts the held tasks by itself.
+
+### While the computer is short of disk space or memory
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/free-space.ts contains:export const DISK_NEEDED_BYTES = 5 * GB -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/free-space.ts contains:export const RECENT_START_BYTES = 2 * GB -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:const short = roomHold(snapshot, ready) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (message.includes(START_WAITS_PHRASE)) return { task: task.id, outcome: 'waiting_by_hand' } -->
+Before a batch starts a task or continues a stopped run it reads the free disk
+space, counting the blocks an ordinary user may use, of the file system that
+holds the repository (and so its worktrees) and of the one that holds the runtime
+folder, and the memory the computer can still give (`free-space.ts`). It starts
+only when the smaller disk space is at least 5 GB and the memory at least a tenth
+of the computer's memory plus 2 GiB, or a quarter of it where that is less. Each
+start this batch process made in the last ten minutes raises both needs by 2 GB,
+so of several ready tasks only those there is room for start. A replaced batch
+process does not remember the earlier one's starts. The amounts are fixed, not
+settings.
+
+A task without room reads held, with what is short, how much there is (in whole
+GB, rounded down), how much it needs and, for the disk, the folder it read. It is
+held as a task on a paused computer is: after dependencies and conflicts, before
+capacity, taking no slot, and counted as still moving. When the computer is also
+paused, the pause is shown. The batch posts no comment, asks no question, keeps
+no refusal and uses up no continuation. A stopped run keeps the wait it has
+served. Too little room stops no run that is going, no merge, and no fresh
+process that replaces a lost one. A change between room and no room counts as a
+change of this computer's records, a change of a number alone does not, and the
+batch starts the held tasks by itself once there is room. Its log says once that
+it holds starts and for lack of what, and once that it starts again. An amount
+that cannot be read holds nothing, and the log says once that it could not be
+read.
+
+A start a person made by hand that still waits for room holds no driver lock, so
+the batch may try to start the same task. That start is refused because it
+already waits for room; the batch keeps, posts and asks nothing, and its next
+read after the wait ends finds the run live.
 
 ### A task whose Issue is marked blocked
 
@@ -899,7 +935,7 @@ read of the code host forward. The count of waits starts again when the batch
 process is replaced; the count of starts does not (see A refused start).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const continuesEnded = -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (stoppedNow.has(id) || holding.has(id)) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (stoppedNow.has(id) || holding.has(id) || entry.roomHeld) continue -->
 A task whose pull request is open and whose run ended with no live process is
 merged or continued through the same path. If the merge step finds every merge
 condition holding, the batch merges it and starts no run, or reads it ready to
@@ -991,7 +1027,9 @@ configured default applies), its disposition, its reason when known, and the
 Principal or Operator when a pause needs someone to act; a start the batch holds
 for a change shows as paused for the Principal with the refusal as its reason, and a
 task whose run ended with no live process shows as stopped with that reason. While this computer is
-paused, a task that would start shows as held with the pause as its reason. Use `--json` to read
+paused, a task that would start shows as held with the pause as its reason; while there is too
+little room, it shows as held with what is short. Status reads the room at that moment and does
+not know the batch process's recent starts. Use `--json` to read
 the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.

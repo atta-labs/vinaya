@@ -1,3 +1,5 @@
+import { type RoomGate, runWaitPath } from '../loops/dev-review/run-control/run-wait'
+import { writeHostPause } from '../loops/dev-review/run-control/host-pause'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -24,7 +26,9 @@ import {
   withDispatchUsage,
   withGuardCounts,
   stageOfPause,
-  V2_NODE_STAGES
+  V2_NODE_STAGES,
+  type EngineHost,
+  liveEngineHost
 } from '../bin/run-engine'
 import { EventEmitter } from 'node:events'
 import { dispatchDevTool, reviewerDevToolContext } from '@harness/kernel/tools/dev-tools-server'
@@ -6268,5 +6272,278 @@ describe('the end of a supervised run and its worktree', () => {
     })
     expect(calls).toBe('')
     expect(run.worktreeLines()).toEqual([])
+  })
+})
+
+describe('a start by hand waits for room', () => {
+  const GB = 1_000_000_000
+  const GIB = 1024 ** 3
+  const START = ['--task', '7', '--agent', 'codex', '--flow', 'v2']
+  const RESUME = ['--resume', '410', '--flow', 'v2']
+
+  async function world(run: (w: ReturnType<typeof roomWorld>) => Promise<void>): Promise<void> {
+    const runtimeDir = join(fixtureDir('room-start-'), 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    const keys = ['VINAYA_RUNTIME_DIR', ENGINE_CHILD_ENV]
+    const saved = new Map(keys.map((key) => [key, process.env[key]]))
+    process.env.VINAYA_RUNTIME_DIR = runtimeDir
+    delete process.env[ENGINE_CHILD_ENV]
+    try {
+      await run(roomWorld(runtimeDir))
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }
+
+  function roomWorld(runtimeDir: string) {
+    const w = {
+      runtimeDir,
+      disk: 100 * GB,
+      memory: (30 * GIB) as number | null,
+      clock: Date.parse('2026-12-20T10:00:00.000Z'),
+      asked: 0,
+      sleeps: 0,
+      children: 0,
+      used: 0,
+      said: [] as string[],
+      held: false,
+      onSleep: (): void => {
+        w.disk = 100 * GB
+        w.memory = 30 * GIB
+      },
+      stop: (): void => {},
+      host: undefined as unknown as EngineHost,
+      driverLog: (): string[] => {
+        const path = loopLogPathFor(null, 7, runtimeDir)
+        return existsSync(path)
+          ? readFileSync(path, 'utf8')
+              .split('\n')
+              .filter((line) => /room|could not read/.test(line))
+          : []
+      }
+    }
+    w.host = {
+      env: {},
+      platform: 'linux',
+      readTaskHold: () => (w.held ? { kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' } : null),
+      resumeDeps: {
+        ...liveResumeDeps,
+        fetchPrBody: () => 'Closes #7',
+        taskFromPrBody: () => 7,
+        removedRunnerRefusal: () => null,
+        liveDriver: () => null,
+        readPauseState: () =>
+          ({
+            task: 7,
+            prNumber: 410,
+            agent: 'codex',
+            escalationId: 'esc',
+            round: 1,
+            head: 'abc',
+            reason: 'escalation'
+          }) as never,
+        readResolution: () => null,
+        readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+        fetchRulings: () => ['resume'],
+        fetchNewestRulingOrdinal: () => 1,
+        fetchNewestRulingAuthor: () => 'ada',
+        fetchRulingOrdinalsAround: () => ({ atPause: 0, newest: 1 }),
+        askPersonAgain: () => {},
+        askAboutUnretriedPause: () => {},
+        resolveEscalation: () => {
+          w.used += 1
+          return undefined as never
+        }
+      },
+      supervise: async () => {
+        w.children += 1
+        return 0
+      },
+      room: {
+        say: (line) => w.said.push(line),
+        now: () => w.clock,
+        onStop: (stop) => {
+          w.stop = stop
+          return () => {}
+        },
+        readers: () => {
+          w.asked += 1
+          return {
+            disk: () => ({ free: { bytes: w.disk, folder: '/repo' }, unread: [] }),
+            memory: async () => ({ availableBytes: w.memory, totalBytes: 36 * GIB })
+          }
+        },
+        sleep: async (ms) => {
+          w.clock += ms
+          w.sleeps += 1
+          w.onSleep()
+        }
+      }
+    }
+    return w
+  }
+
+  for (const [name, argv] of [
+    ['a start', START],
+    ['a resume', RESUME]
+  ] as const) {
+    for (const short of ['disk', 'memory'] as const) {
+      test(`${name} waits with too little ${short}, starts no child meanwhile, and starts one once there is room`, async () => {
+        await world(async (w) => {
+          if (short === 'disk') w.disk = GB
+          else w.memory = GIB
+          const meanwhile: unknown[] = []
+          const giveRoom = w.onSleep
+          w.onSleep = () => {
+            meanwhile.push([w.children, w.used, readDriverLock(w.runtimeDir, 7)])
+            giveRoom()
+          }
+          expect(await main(argv, w.host)).toBe(0)
+          expect(meanwhile).toEqual([[0, 0, null]])
+          expect(w.children).toBe(1)
+          const amounts =
+            short === 'disk'
+              ? 'disk space: 1 GB available at /repo, 5 GB needed'
+              : 'memory: 1 GB available, 6.1 GB needed'
+          for (const lines of [w.said, w.driverLog()]) {
+            expect(lines).toHaveLength(2)
+            expect(lines[0]).toContain(`task 7 waits for room before it starts: ${amounts}`)
+            expect(lines[1]).toContain('task 7 goes on: there is room to start it')
+          }
+        })
+      })
+    }
+  }
+
+  test('a wait of three hours goes on', async () => {
+    await world(async (w) => {
+      w.disk = GB
+      w.onSleep = () => {
+        if (w.sleeps === 360) w.disk = 100 * GB
+      }
+      expect(await main(START, w.host)).toBe(0)
+      expect(w.sleeps).toBe(360)
+      expect(w.children).toBe(1)
+      expect(w.said).toHaveLength(2)
+    })
+  })
+
+  test('a stopped wait leaves no ruling used and no reservation, and the same start and resume then work', async () => {
+    await world(async (w) => {
+      for (const argv of [RESUME, START]) {
+        w.disk = GB
+        w.onSleep = () => w.stop()
+        await expect(main(argv, w.host)).rejects.toThrow(/the wait of task 7 for room was stopped/)
+        expect([w.children, w.used, readDriverLock(w.runtimeDir, 7)]).toEqual([0, 0, null])
+        expect(existsSync(runWaitPath(w.runtimeDir, 7))).toBe(false)
+      }
+      w.disk = 100 * GB
+      expect(await main(RESUME, w.host)).toBe(0)
+      expect(await main(START, w.host)).toBe(0)
+      expect([w.children, w.used]).toEqual([2, 1])
+    })
+  })
+
+  test('a second start or resume while one waits is refused, naming the waiting process', async () => {
+    await world(async (w) => {
+      w.memory = GIB
+      const refusals: string[] = []
+      const giveRoom = w.onSleep
+      w.onSleep = () => {
+        const record = JSON.parse(readFileSync(runWaitPath(w.runtimeDir, 7), 'utf8')) as Record<string, unknown>
+        // The same record as another process's: this test process stands in for it under its parent's number.
+        writeFileSync(
+          runWaitPath(w.runtimeDir, 7),
+          JSON.stringify({ ...record, pid: process.ppid, childStartedAt: null, childCommand: null })
+        )
+        giveRoom()
+      }
+      const gate = w.host.room as RoomGate
+      const sleep = gate.sleep as (ms: number) => Promise<void>
+      gate.sleep = async (ms) => {
+        await sleep(ms)
+        for (const argv of [START, RESUME]) {
+          refusals.push(
+            await main(argv, w.host).then(
+              () => '',
+              (error: Error) => error.message
+            )
+          )
+        }
+      }
+      await main(START, w.host)
+      expect(refusals).toHaveLength(2)
+      for (const refusal of refusals) expect(refusal).toContain(`already waits for room (process ${process.ppid})`)
+      expect(w.used).toBe(0)
+      expect(w.children).toBe(1)
+    })
+  })
+
+  for (const [name, argv] of [
+    ['start', START],
+    ['resume', RESUME]
+  ] as const) {
+    test(`a pause of the computer set during a waiting ${name} refuses it once there is room`, async () => {
+      await world(async (w) => {
+        w.disk = GB
+        const giveRoom = w.onSleep
+        w.onSleep = () => {
+          writeHostPause(dirname(w.runtimeDir), { pausedBy: 'ada', pausedAt: '2026-12-20T10:00:00.000Z' })
+          giveRoom()
+        }
+        await expect(main(argv, w.host)).rejects.toThrow(/this computer is paused by ada/)
+        expect([w.children, w.used]).toEqual([0, 0])
+      })
+    })
+
+    test(`a block set on the task during a waiting ${name} refuses it once there is room`, async () => {
+      await world(async (w) => {
+        w.disk = GB
+        const giveRoom = w.onSleep
+        w.onSleep = () => {
+          w.held = true
+          giveRoom()
+        }
+        await expect(main(argv, w.host)).rejects.toThrow(/carries the label `vinaya\/blocked`/)
+        expect([w.children, w.used]).toEqual([0, 0])
+      })
+    })
+  }
+
+  test('a replaced child, a dry run and a shadow run do not ask', async () => {
+    await world(async (w) => {
+      w.disk = GB
+      expect(await main(['--task', '7', '--agent', 'codex', '--dry-run'], w.host)).toBe(0)
+      await expect(main([...START, '--shadow', w.runtimeDir], w.host)).rejects.toThrow()
+      process.env[ENGINE_CHILD_ENV] = '1'
+      process.env.VINAYA_ENGINE_REPLACEMENT = '1'
+      try {
+        await expect(main(START, w.host)).rejects.toThrow(/no live supervisor reservation/)
+      } finally {
+        delete process.env.VINAYA_ENGINE_REPLACEMENT
+      }
+      expect([w.asked, w.sleeps]).toEqual([0, 0])
+    })
+  })
+
+  test('an amount that cannot be read starts the run and logs one line', async () => {
+    await world(async (w) => {
+      w.memory = null
+      expect(await main(START, w.host)).toBe(0)
+      expect(w.children).toBe(1)
+      expect(w.said).toEqual(['run-engine: could not read the available memory; starts go on without that reading'])
+      expect(w.driverLog()).toHaveLength(1)
+    })
+  })
+
+  test("the runner's real entry hands the readers over", () => {
+    const readers = liveEngineHost().room?.readers(['.'])
+    expect(typeof readers?.disk).toBe('function')
+    expect(typeof readers?.memory).toBe('function')
+    const source = readFileSync(join(import.meta.dir, '../bin/run-engine.ts'), 'utf8')
+    expect(source).toContain('main(process.argv.slice(2), liveEngineHost())')
   })
 })
