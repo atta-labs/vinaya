@@ -428,9 +428,9 @@ export const TRIAL_HOOK_SCRIPT = String.raw`
 import { lstatSync, statSync } from 'node:fs'
 
 const trial = policy.trial
-// A refusal quotes little of what the agent sent: a long one could be cut off and read as no refusal.
+// A refusal quotes only the tool's name, and little of it: a long one could be cut off and read as no refusal.
 const quoted = (value) => String(value).slice(0, 200)
-if (!trial.tools.includes(tool)) deny(quoted(tool) + ' is not a tool of an evaluation trial')
+if (!trial.tools.includes(tool)) deny('tool-not-allowed', quoted(tool))
 
 // The real path behind a name, links followed; null when it cannot be told.
 const real = (raw, base) => {
@@ -505,7 +505,7 @@ const mayRead = (path) => {
 }
 const check = (raw, base) => {
   const path = real(raw, base)
-  if (!mayRead(path)) deny(tool + ' may not read ' + quoted(raw) + ' in an evaluation trial')
+  if (!mayRead(path)) deny('outside-writable-folders')
   return path
 }
 
@@ -529,12 +529,12 @@ if (tool === 'Grep' || tool === 'Glob') {
   if (tool === 'Glob') {
     const pattern = args.pattern
     if (typeof pattern !== 'string' || pattern.length > 4096 || pattern.includes('\\')) {
-      deny('this Glob pattern cannot be checked')
+      deny('outside-writable-folders')
     }
     const patterns = expand(pattern)
-    if (patterns === null) deny('this Glob pattern cannot be checked')
+    if (patterns === null) deny('outside-writable-folders')
     for (const one of patterns) {
-      if (one.startsWith('~') || one.includes('..')) deny('a Glob pattern may not leave its folder')
+      if (one.startsWith('~') || one.includes('..')) deny('outside-writable-folders')
       // The leading part with no wildcard names a real folder, which may be a link.
       const parts = one.split('/')
       const wild = parts.findIndex((part) => /[*?\[\]{}]/.test(part))

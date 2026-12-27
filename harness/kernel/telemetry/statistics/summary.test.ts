@@ -462,6 +462,22 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     } else throw new Error('expected judged')
   })
 
+  test('a counted record adds its number to the judged calls and to its reason, and one with no number counts one', () => {
+    const guard = { [A.toolJudgedBy]: ['command-guard'] }
+    const refused = { ...guard, [A.toolRefusedBy]: 'command-guard', [A.toolRefusalReason]: 'hook-bypass' }
+    const records = [
+      ...baseRun(),
+      event(E.toolJudged, 130, { ...guard, [A.checksRan]: 7 }),
+      event(E.toolJudged, 131, { ...refused, [A.checksRan]: 3 }),
+      event(E.toolJudged, 132, refused)
+    ]
+    const judged = summarizeRun(records)?.checkJudged
+    if (!judged?.known) throw new Error('expected judged')
+    expect(judged.value['command-guard']?.toolCalls).toEqual({ known: true, value: 11 })
+    expect(judged.value['command-guard']?.toolRefused).toEqual({ known: true, value: 4 })
+    expect(judged.value['command-guard']?.refusalReasons).toEqual({ known: true, value: { 'hook-bypass': 4 } })
+  })
+
   test('the summary version is 10', () => {
     expect(SUMMARY_VERSION).toBe(10)
   })

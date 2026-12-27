@@ -13,6 +13,8 @@ import {
   createLivePublicationState,
   type GeneratedOutputControl
 } from '../actions/live-developer-context'
+import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
+import { EVIDENCE_PLACEHOLDER_TEXT } from '@harness/workflow/checks/evidence-fresh-logic'
 import { BASE, BRANCH, fakeDeps, makeWorld, type World } from '@harness/workflow/tests/live-developer-context-world'
 import { execFileSync } from 'node:child_process'
 import {
@@ -507,6 +509,61 @@ const baseTools = (calls: string[]): DevToolContext =>
     }
   }) as unknown as DevToolContext
 
+describe('a saved text always has the Evidence section', () => {
+  const block = `<!-- VINAYA:EVIDENCE:START -->\n${EVIDENCE_PLACEHOLDER_TEXT}\n<!-- VINAYA:EVIDENCE:END -->`
+  const bare = 'Closes #1\n\n## Scope\n\nmore\n'
+  const added = `Closes #1\n\n## Evidence\n\n${block}\n\n## Scope\n\nmore\n`
+  const already = `Closes #1\r\n\r\n## Evidence\r\n${block}\r\n\r\n\r\n## Scope\r\nmore`
+
+  const staging = () => {
+    const dir = repo()
+    const store = stagedPullRequestStore(join(dir, 'run'))
+    const validated: string[] = []
+    const tools = withV2DevTools(baseTools([]), {
+      worktreePath: dir,
+      runId: 'run-1',
+      branch: 'task/1',
+      store,
+      findOpenPullRequest: () => null,
+      onStoragePush: () => {},
+      validateBody: async (_title, body) => {
+        validated.push(body)
+        return { ok: true }
+      }
+    })
+    return { store, tools, validated }
+  }
+
+  test('open saves a text sent without the section with one placeholder block under an Evidence heading', async () => {
+    const { store, tools } = staging()
+    await tools.openPullRequest('t', bare)
+    expect(store.read()?.body).toBe(added)
+  })
+
+  test('update saves a text sent without the section with one placeholder block under an Evidence heading', async () => {
+    const { store, tools } = staging()
+    await tools.openPullRequest('t', already)
+    await tools.updatePullRequestBody(bare)
+    expect(store.read()).toEqual({ title: 't', body: added })
+  })
+
+  test('the validation receives the same text that is saved', async () => {
+    const { store, tools, validated } = staging()
+    await tools.openPullRequest('t', bare)
+    expect(validated).toEqual([added])
+    expect(store.read()?.body).toBe(validated[0])
+  })
+
+  test('a text that has the block is saved byte for byte by open and by update', async () => {
+    const { store, tools, validated } = staging()
+    await tools.openPullRequest('t', already)
+    expect(store.read()?.body).toBe(already)
+    expect(validated).toEqual([already])
+    await tools.updatePullRequestBody(`${already}\r\n`)
+    expect(store.read()?.body).toBe(`${already}\r\n`)
+  })
+})
+
 describe('withV2DevTools', () => {
   test('while no pull request is open: publish is a storage push, open and update stage the body', async () => {
     const dir = repo()
@@ -527,7 +584,7 @@ describe('withV2DevTools', () => {
     const opened = await tools.openPullRequest('Feat(x): y', 'Closes #1')
     expect(opened.ok && (opened.result as unknown as { staged: boolean }).staged).toBe(true)
     await tools.updatePullRequestBody('Closes #1\n\nmore')
-    expect(store.read()).toEqual({ title: 'Feat(x): y', body: 'Closes #1\n\nmore' })
+    expect(store.read()).toEqual({ title: 'Feat(x): y', body: addEvidenceSection('Closes #1\n\nmore') })
     expect(calls).toEqual(['publish'])
   })
 

@@ -795,6 +795,9 @@ function checkJudgedOf(
     const one = str(r.attributes, A.toolJudgedBy)
     return one === null ? [] : [one]
   }
+  // A record may stand for a count of calls with one tool and outcome; one with no number is one call.
+  const callsOf = (rows: readonly OtelRecord[]): number =>
+    rows.reduce((sum, r) => sum + (num(r.attributes, A.checksRan) ?? 1), 0)
   const names = new Set<string>()
   for (const r of judged) {
     for (const name of judgedBy(r)) names.add(name)
@@ -810,12 +813,12 @@ function checkJudgedOf(
     const reasons: Record<string, number> = Object.create(null)
     for (const r of refusals) {
       const reason = str(r.attributes, A.toolRefusalReason) ?? UNKNOWN_VALUE
-      reasons[reason] = (reasons[reason] ?? 0) + 1
+      reasons[reason] = (reasons[reason] ?? 0) + callsOf([r])
     }
     out[name] = {
       toolCalls:
-        judged.length === 0 ? unknown(noTools) : known(judged.filter((r) => judgedBy(r).includes(name)).length),
-      toolRefused: judged.length === 0 ? unknown(noTools) : known(refusals.length),
+        judged.length === 0 ? unknown(noTools) : known(callsOf(judged.filter((r) => judgedBy(r).includes(name)))),
+      toolRefused: judged.length === 0 ? unknown(noTools) : known(callsOf(refusals)),
       refusalReasons: judged.length === 0 ? unknown(noTools) : known(reasons),
       checkRuns: ranSpans.length === 0 ? unknown(noSpan) : known(ranCount(gateSpans, name)),
       notPassed:

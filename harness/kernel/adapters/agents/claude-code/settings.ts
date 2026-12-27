@@ -14,6 +14,7 @@ import {
   type HookPolicy,
   scratchCacheEnv
 } from '@harness/kernel/isolation/policy'
+import { GUARD_CALLS_FILE } from '@harness/kernel/isolation/guard-reasons'
 import { trialGrants, trialRole } from '@harness/kernel/isolation/trial'
 
 /**
@@ -122,6 +123,7 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
     writableRoots,
     ...(refusedPlaces.length === 0 ? {} : { refusedPlaces }),
     guards: grants.hooks,
+    callsFile: join(paths.generatedDir, GUARD_CALLS_FILE),
     ...(trial === undefined ? {} : { trial: trial.hook })
   }
   const settings = {

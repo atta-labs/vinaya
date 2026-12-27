@@ -94,3 +94,18 @@ test('local, ci and rerun checks are their own spans', () => {
   expect(A.failedNames in (ci?.attributes ?? {})).toBe(false)
   expect(rerun?.attributes).toMatchObject({ [A.rerunFailed]: 1, [A.rerunAffected]: 2, [A.rerunTotal]: 3 })
 })
+
+test('a judged record that stands for a count of calls names the number', () => {
+  const { handle, logs, errors } = harness()
+  handle.checks.judged({ round: 1, tool: 'Bash', judgedBy: ['command-guard'], calls: 4 })
+  expect(errors).toEqual([])
+  expect(logs.getFinishedLogRecords()[0]?.attributes[A.checksRan]).toBe(4)
+})
+
+test('a judged record that names an agent launch sits under its span', () => {
+  const { handle, logs, errors } = harness()
+  const agent = { traceId: '1'.repeat(32), spanId: '2'.repeat(16) }
+  handle.checks.judged({ round: 1, tool: 'Bash', judgedBy: ['command-guard'], agent })
+  expect(errors).toEqual([])
+  expect(logs.getFinishedLogRecords()[0]?.spanContext?.spanId).toBe(agent.spanId)
+})
