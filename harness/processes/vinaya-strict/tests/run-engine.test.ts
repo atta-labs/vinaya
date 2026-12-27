@@ -60,7 +60,12 @@ import {
 import { ENGINE_RUNNERS } from './recovery/runners'
 import { recordedHandoff } from './handoff-fakes'
 import { LaunchContinuityLost } from '../loops/dev-review/driver/developer-dispatch'
-import { DispatchSignInRefused, DispatchUsageLimit } from '../loops/dev-review/driver/round-assess'
+import {
+  DispatchSignInRefused,
+  DispatchUsageLimit,
+  spendsInfrastructureRetry
+} from '../loops/dev-review/driver/round-assess'
+import { pauseCauseOf } from '../executing/pause-cause'
 import { PASSING_FORGE_GATES, testForge, useRuntimeDir } from './round-fakes'
 import { Database } from 'bun:sqlite'
 import { execFileSync, spawn } from 'node:child_process'
@@ -217,6 +222,7 @@ import {
   retryingForge,
   remoteHeadOf,
   liveForge,
+  readPublicationRef,
   liveLateEscalation,
   type EngineForge,
   liveDeveloperFacts,
@@ -6873,5 +6879,126 @@ describe('no next investigation', () => {
       }
     })
     expect(asked).toBe(0)
+  })
+})
+
+describe('a silent branch head read', () => {
+  const HEAD = 'a'.repeat(40)
+  const URL_WITH_SECRET = 'https://secret-user:secret-token@github.com/owner/repo.git'
+  const dirs: string[] = []
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  })
+
+  // A `git` of its own on `PATH`, so the real reader runs a program that stays silent until its limit stops it.
+  const fakeGit = (body: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'silent-git-'))
+    dirs.push(dir)
+    const git = join(dir, 'git')
+    writeFileSync(git, `#!/bin/sh\n${body}\n`)
+    chmodSync(git, 0o755)
+    return { gitDir: join(dir, 'repo.git'), env: { PATH: `${dir}:${process.env.PATH ?? ''}` } }
+  }
+  const readHead =
+    (url: string, git: { gitDir: string; env: NodeJS.ProcessEnv }, timeoutMs: number) => (branch: string) =>
+      readPublicationRef(url, branch, git, timeoutMs)
+  const thrownBy = (run: () => unknown): Error => {
+    try {
+      run()
+    } catch (err) {
+      return err as Error
+    }
+    throw new Error('the read did not throw')
+  }
+  const silentEveryTime = () => {
+    const waits: number[] = []
+    const forge = retryingForge(
+      testForge({}),
+      (ms) => waits.push(ms),
+      readHead(URL_WITH_SECRET, fakeGit('exec sleep 30'), 100)
+    )
+    return { waits, error: thrownBy(() => forge.resolveHead('task/x')) }
+  }
+
+  test('silent once and then answering gives the head after one wait and no stop', () => {
+    const waits: number[] = []
+    const git = fakeGit(
+      `if [ ! -e "$0.asked" ]; then : > "$0.asked"; exec sleep 30; fi\nprintf '${HEAD}\\trefs/heads/task/x\\n'`
+    )
+    const forge = retryingForge(testForge({}), (ms) => waits.push(ms), readHead(URL_WITH_SECRET, git, 1_500))
+    expect(forge.resolveHead('task/x')).toBe(HEAD)
+    expect(waits).toEqual([15_000])
+  })
+
+  test('silent every time stops after the same number of retries as other reads', () => {
+    const { waits, error } = silentEveryTime()
+    expect(waits).toEqual([15_000, 30_000, 60_000, 60_000, 60_000, 60_000])
+    expect(error.message).toContain(`forge read resolveHead failed after ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} retries`)
+  })
+
+  test('the stop names the lost connection as its cause and spends no automatic restart', () => {
+    const { error } = silentEveryTime()
+    expect(pauseCauseOf({ error })).toBe('forge-timeout')
+    expect(spendsInfrastructureRetry(error)).toBe(false)
+  })
+
+  test('the error holds the host and neither the user name nor the token of the address', () => {
+    for (const url of [URL_WITH_SECRET, 'secret-user@github.com:owner/repo.git']) {
+      const error = thrownBy(() => readPublicationRef(url, 'task/x', fakeGit('exec sleep 30'), 100))
+      expect(error).toMatchObject({ code: 'ETIMEDOUT', host: 'github.com' })
+      expect(error.message).toContain('github.com')
+      expect(Bun.inspect(error)).not.toContain('secret-')
+      expect(error.cause).toBeUndefined()
+    }
+  })
+
+  test('a git that fails before the limit is thrown at once, as before', () => {
+    const waits: number[] = []
+    const git = fakeGit('echo "fatal: repository not found" >&2; exit 128')
+    const forge = retryingForge(testForge({}), (ms) => waits.push(ms), readHead(URL_WITH_SECRET, git, 5_000))
+    expect(thrownBy(() => forge.resolveHead('task/x')).message).toContain('fatal: repository not found')
+    expect(waits).toEqual([])
+  })
+
+  test('a silent read of a local address is thrown at once, as before', () => {
+    const waits: number[] = []
+    const git = fakeGit('exec sleep 30')
+    const forge = retryingForge(testForge({}), (ms) => waits.push(ms), readHead('/srv/github/repo.git', git, 100))
+    const error = thrownBy(() => forge.resolveHead('task/x'))
+    expect(pauseCauseOf({ error })).toBe('unknown')
+    expect(waits).toEqual([])
+  })
+})
+
+describe('a read that failed at once', () => {
+  const stopOf = (failure: string) => {
+    const waits: number[] = []
+    let thrown = ''
+    try {
+      retryForgeRead(
+        () => {
+          throw new Error(failure)
+        },
+        (ms) => waits.push(ms),
+        'resolveHead'
+      )
+    } catch (err) {
+      thrown = (err as Error).message
+    }
+    return { waits, thrown }
+  }
+
+  test('an unknown failure is not called a refusal', () => {
+    const { thrown } = stopOf('something broke')
+    expect(thrown).toContain('forge read resolveHead failed at once, with no retry')
+    expect(thrown).not.toContain('refused')
+    expect(thrown).toContain('something broke')
+  })
+
+  test('an unauthorized answer stops at once with no wait and shows its own words', () => {
+    const { waits, thrown } = stopOf('HTTP 401: Bad credentials')
+    expect(waits).toEqual([])
+    expect(thrown).toContain('forge read resolveHead failed at once, with no retry')
+    expect(thrown).toContain('HTTP 401: Bad credentials')
   })
 })
