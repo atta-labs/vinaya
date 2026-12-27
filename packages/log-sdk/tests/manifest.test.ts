@@ -255,6 +255,7 @@ const ROOT_ENTRY_NAMES = [
   'createRunIdGenerator',
   'defaultRuntimeDir',
   'describeContractFailure',
+  'followPullRequest',
   'identityOf',
   'inspectCommandHook',
   'isSpanName',

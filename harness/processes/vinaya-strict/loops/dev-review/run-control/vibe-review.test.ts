@@ -75,6 +75,10 @@ function world(
     logFails?: boolean
     /** Every write on the run's Log handle throws. */
     logRefuses?: boolean
+    /** Handing the pull request over to be followed fails. */
+    followFails?: boolean
+    /** Nothing is recorded: there is no Log handle for the run. */
+    recordingOff?: boolean
     /** A seat's findings, in the order its reviewer returns them. */
     findings?: Partial<Record<'code-reviewer' | 'security', { severity: string; category?: string }[]>>
     /** The seat that returns a blocked result only the Principal can settle. */
@@ -109,6 +113,7 @@ function world(
   const prompts: Record<string, string> = {}
   const checkouts: { priorFindings: string; changeDiff: string | null }[] = []
   const events: string[] = []
+  const followed: unknown[] = []
   const runLog: {
     started?: Record<string, unknown>
     verdicts: unknown[]
@@ -154,6 +159,7 @@ function world(
       expect(repository).toBe('acme/widgets')
       expect(workRef).toBe(`acme/widgets#${ISSUE}`)
       expect(runId).toBe(process.env.VINAYA_RUN_ID as string)
+      if (options.recordingOff) return undefined
       return {
         run: {
           started: (started) => {
@@ -186,6 +192,11 @@ function world(
           runLog.flushed++
         }
       }
+    },
+    follow: async (input) => {
+      events.push('follow')
+      followed.push(input)
+      if (options.followFails) throw new Error('The pull request could not be followed.')
     },
     readPr: () => ({
       state: options.state ?? 'OPEN',
@@ -378,6 +389,7 @@ function world(
     prompts,
     checkouts,
     events,
+    followed,
     runLog,
     models,
     dispatchedModels,
@@ -889,5 +901,31 @@ describe('vibe review of the change since an approval', () => {
       briefHash(BRIEF_BEFORE),
       briefHash(BRIEF_NOW)
     ])
+  })
+
+  it('follows its pull request: hands over its run, pull request, Issue and workflow once, before the reviewers start', async () => {
+    const fixture = world()
+    expect((await fixture.run()).kind).toBe('posted')
+    const runId = (fixture.followed[0] as { runId: string }).runId
+    expect(fixture.followed).toEqual([
+      { runId, repository: 'acme/widgets', pr: PR, workRef: `acme/widgets#${ISSUE}`, workflow: 'vibe' }
+    ])
+    expect(runId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(fixture.events.indexOf('run-started')).toBeLessThan(fixture.events.indexOf('follow'))
+    expect(fixture.events.indexOf('follow')).toBeLessThan(fixture.events.findIndex((e) => e.startsWith('dispatch:')))
+  })
+
+  it('follows its pull request: a failing hand-over leaves the result of the review as it was', async () => {
+    const plain = await world().run()
+    const fixture = world({ followFails: true })
+    expect(await fixture.run()).toEqual(plain)
+    expect(fixture.followed).toHaveLength(1)
+    expect(fixture.runLog.ended).toEqual({ outcome: 'ready' })
+  })
+
+  it('follows its pull request: with recording off nothing is handed over', async () => {
+    const fixture = world({ recordingOff: true })
+    expect((await fixture.run()).kind).toBe('posted')
+    expect(fixture.followed).toEqual([])
   })
 })

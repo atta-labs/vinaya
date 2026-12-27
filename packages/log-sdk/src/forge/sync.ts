@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -14,12 +15,14 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { localFolder } from '../bin/follow.js'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../contract/catalogue.js'
 import { createFolderSource } from '../reader/folder-source.js'
 import type { OtelRecord } from '../reader/records.js'
 import { createReader } from '../reader/source.js'
-import { sessionMarkOf } from '../hooks/core.js'
+import { sessionMarkOf, WORKFLOW } from '../hooks/core.js'
 import { connect, type LogHandle } from '../writer/connect.js'
+import { resolveSettings } from '../writer/settings.js'
 
 /**
  * Runs `gh` with the given arguments; standard output on success, `undefined` on any failure (gh missing, not
@@ -103,6 +106,28 @@ const commits = z.array(
 )
 const revertPulls = z.array(z.object({ number: z.number(), mergedAt: z.string().nullable() }))
 
+/** How long after a followed pull request was asked about the turn-end sync leaves it alone. */
+export const FOLLOWED_ASK_AGAIN_MS = 10 * 60 * 1000
+
+/** The sync's state folder's own subfolder of followed pull requests, one file each, named by the number. */
+const FOLLOWED_DIR = 'followed'
+const FOLLOWED_FILE = /^([1-9]\d*)\.json$/
+
+const followedEntry = z
+  .object({
+    /** The run the pull request's records are written into. */
+    runId: z.string(),
+    /** The Issue the records are written under, `owner/repo#N`. */
+    workRef: z.string().max(200),
+    workflow: z.string().max(64),
+    /** When the forge was last asked about it, whether or not it answered. */
+    askedAt: z.number().optional(),
+    /** What was already written of it. */
+    state: syncState
+  })
+  .strict()
+type FollowedEntry = z.infer<typeof followedEntry>
+
 /** What one run's sync wrote, for the person running it and for tests. */
 export type RunSync = { runId: string; pr?: number; wrote: string[] }
 
@@ -112,7 +137,10 @@ export type SyncOptions = {
   repoRoot: string
   /** `owner/repo`; without it the forge cannot be asked and nothing is written. */
   repository?: string
-  /** Sync this run only; by default every run in the folder that recorded a branch. */
+  /**
+   * Sync this run only, and the open followed pull requests not asked about in the last ten minutes; by default every
+   * run in the folder that recorded a branch, and every followed pull request that may still have a fact to write.
+   */
   runId?: string
   gh?: Gh
   now?: () => number
@@ -150,7 +178,7 @@ function loadState(path: string): SyncState {
   }
 }
 
-function saveState(path: string, state: SyncState): void {
+function saveState(path: string, state: SyncState | FollowedEntry): void {
   const temporary = `${path}.${process.pid}.tmp`
   writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 })
   renameSync(temporary, path)
@@ -357,6 +385,52 @@ function findRevert(
     : undefined
 }
 
+function loadFollowed(path: string): FollowedEntry | undefined {
+  try {
+    const parsed = followedEntry.safeParse(JSON.parse(readFileSync(path, 'utf8')))
+    // The run id names files and records: one shaped like a path is never used.
+    return parsed.success && isSyncRunId(parsed.data.runId) ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const followedDirOf = (folder: string): string => join(folder, STATE_DIR, FOLLOWED_DIR)
+const followedPath = (folder: string, pr: number): string => join(followedDirOf(folder), `${pr}.json`)
+const followedLock = (folder: string, pr: number): string => join(followedDirOf(folder), `${pr}.lock`)
+
+/** The numbers of the followed pull requests, read from their own subfolder alone. */
+function followedNumbers(folder: string): number[] {
+  let names: string[]
+  try {
+    names = readdirSync(followedDirOf(folder))
+  } catch {
+    return []
+  }
+  return names
+    .map((name) => Number(FOLLOWED_FILE.exec(name)?.[1]))
+    .filter((pr) => Number.isSafeInteger(pr))
+    .sort((a, b) => a - b)
+}
+
+/** Whether the turn-end sync asks about it: still open, and not asked about in the last ten minutes. */
+const isDue = (entry: FollowedEntry, now: number): boolean =>
+  entry.state.ended === undefined && (entry.askedAt === undefined || now - entry.askedAt >= FOLLOWED_ASK_AGAIN_MS)
+
+/** Whether a followed pull request is due. It reads the followed subfolder's files and nothing else. */
+export function followedDue(folder: string, now: number = Date.now()): boolean {
+  return followedNumbers(folder).some((pr) => {
+    const entry = loadFollowed(followedPath(folder, pr))
+    return entry !== undefined && isDue(entry, now)
+  })
+}
+
+/** Whether nothing more is ever read of it: closed, reverted, or merged longer ago than a revert is looked for. */
+const isDone = (state: SyncState, now: number): boolean =>
+  state.ended === 'closed' ||
+  state.reverted === true ||
+  (state.ended === 'merged' && state.mergedAt !== undefined && now - state.mergedAt > REVERT_WINDOW_MS)
+
 function runIdsIn(folder: string): string[] {
   let names: string[]
   try {
@@ -421,6 +495,17 @@ export function workRefOfPullRequest(
 /** What `workRefOfPullRequest` returns when the Issue cannot be named without guessing. */
 export const REFUSED = ''
 
+/** `gh`, marking the lock alive at each read, so a slow sync is never taken for one that died. */
+function keptAlive(forge: Gh, lock: string): Gh {
+  return (args) => {
+    try {
+      const at = new Date()
+      utimesSync(lock, at, at)
+    } catch {}
+    return forge(args)
+  }
+}
+
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
 /**
@@ -471,10 +556,286 @@ function takeLock(path: string): (() => void) | undefined {
   }
 }
 
+type Open = NonNullable<SyncOptions['open']>
+
+const opener = (options: Pick<SyncOptions, 'repoRoot' | 'open'>, repository: string): Open =>
+  options.open ??
+  ((runId, workRef, onError, workflow) =>
+    connect({
+      repoRoot: options.repoRoot,
+      repository,
+      runId,
+      workRef,
+      ...(workflow === undefined ? {} : { workflow }),
+      onError
+    }))
+
+/**
+ * Writes what the forge says of one pull request into a run, each fact `state` does not already hold, and moves `state`
+ * with them. `failed` says a record could not be written: the caller then keeps the state it had.
+ */
+async function writeFacts(input: {
+  gh: Gh
+  repository: string
+  pr: PullRequest
+  state: SyncState
+  open: Open
+  runId: string
+  workRef: string
+  workflow: string | undefined
+}): Promise<{ wrote: string[]; failed: boolean }> {
+  const { gh, repository, pr, state, open, runId, workRef, workflow } = input
+  const wrote: string[] = []
+  let failed = false
+  const log = open(
+    runId,
+    workRef,
+    () => {
+      failed = true
+    },
+    workflow
+  )
+  try {
+    if (state.pr === undefined) {
+      log.change.opened({ change: String(pr.number), commit: pr.headRefOid, link: pr.url })
+      wrote.push('change.opened')
+      state.pr = pr.number
+    }
+    // An open pull request's CI is read again: a check re-run on the same head can turn it red or green.
+    if (state.ciFor !== pr.headRefOid || pr.state === 'OPEN') {
+      const checks = settledChecks(gh, repository, pr.headRefOid)
+      const result = checks === undefined ? undefined : checks.failing.length === 0 ? 'green' : 'red'
+      const known = state.ciFor === pr.headRefOid && (state.ciResult === undefined || state.ciResult === result)
+      if (checks !== undefined && result !== undefined && !known) {
+        const failedNames = checks.failing.map((check) => check.name)
+        log.checks.ran({
+          where: 'ci',
+          ran: checks.ran,
+          passed: checks.passed,
+          failed: checks.failing.length,
+          skipped: checks.skipped,
+          failedNames
+        })
+        log.checks.ci({ result: failedNames.length === 0 ? 'green' : 'red', failing: failedNames })
+        for (const check of checks.failing) log.checks.notPassed({ name: check.name, result: check.result })
+        wrote.push(`checks.ci ${failedNames.length === 0 ? 'green' : 'red'}`)
+        state.ciFor = pr.headRefOid
+        state.ciResult = result
+      }
+    }
+    if (pr.state === 'OPEN' && pr.mergeable === 'CONFLICTING' && state.conflictFor !== pr.headRefOid) {
+      log.change.conflicted({})
+      wrote.push('change.conflicted')
+      state.conflicted = true
+      state.conflictFor = pr.headRefOid
+    } else if (pr.mergeable === 'MERGEABLE' && state.conflicted === true) {
+      log.change.recovered()
+      wrote.push('change.recovered')
+      state.conflicted = false
+    }
+    if (pr.state === 'MERGED' && state.ended === undefined) {
+      const when = ms(pr.mergedAt)
+      log.change.merged({
+        ...(when === undefined ? {} : { when }),
+        ...(pr.mergedBy?.login ? { by: pr.mergedBy.login } : {})
+      })
+      log.run.stopRuleMet({ rule: 'approved' })
+      wrote.push('change.merged', 'run.stop_rule_met approved')
+      state.ended = 'merged'
+      if (when !== undefined) state.mergedAt = when
+    } else if (pr.state === 'CLOSED' && state.ended === undefined) {
+      const when = ms(pr.closedAt)
+      log.change.closed(when === undefined ? {} : { when })
+      wrote.push('change.closed')
+      state.ended = 'closed'
+    }
+    if (state.ended === 'merged') {
+      const revert = findRevert(gh, repository, pr, state)
+      if (revert !== undefined) {
+        log.change.reverted(revert)
+        wrote.push('change.reverted')
+        state.reverted = true
+      }
+    }
+  } finally {
+    await log.shutdown()
+  }
+  return { wrote, failed }
+}
+
+/** Whether the pull request's head is the `task/issue-<n>` branch of the Issue `workRef` names, in this repository. */
+function headNamesIssue(repository: string, pr: PullRequest, workRef: string): boolean {
+  if (pr.isCrossRepository === true || !TASK_BRANCH.test(pr.headRefName ?? '')) return false
+  const named = workRefOfPullRequest(repository, pr, { workRef, workflow: VIBE_WORKFLOW })
+  return named.toLowerCase() === workRef.toLowerCase()
+}
+
+/**
+ * Brings one followed pull request up to date, under its lock. It reads the pull request by its number and needs none
+ * of any run's records. `due` asks only about an open one not asked about lately; `all` asks about every one that may
+ * still have a fact to write; `take` is a review taking it up, which also takes up a closed one that is open again.
+ */
+async function syncFollowed(input: {
+  folder: string
+  repository: string
+  number: number
+  mode: 'due' | 'all' | 'take'
+  forge: Gh
+  now: () => number
+  open: Open
+}): Promise<RunSync | undefined> {
+  const { folder, repository, number, mode, now } = input
+  const lock = followedLock(folder, number)
+  const release = takeLock(lock)
+  if (release === undefined) return undefined
+  try {
+    const path = followedPath(folder, number)
+    const entry = loadFollowed(path)
+    if (entry === undefined) return undefined
+    const reopening = mode === 'take' && entry.state.ended === 'closed'
+    if (!reopening && isDone(entry.state, now())) return undefined
+    if (mode === 'due' && !isDue(entry, now())) return undefined
+    // Remembered before asking, so a forge that cannot be read is not asked again at every turn.
+    const asked = { ...entry, askedAt: now() }
+    saveState(path, asked)
+    const gh = keptAlive(input.forge, lock)
+    const pr = readJson(gh, ['pr', 'view', String(number), '--repo', repository, '--json', PR_FIELDS], pullRequest)
+    if (pr === undefined) return undefined
+    // A head that names another Issue than the one it was to be followed for: it is not followed.
+    if (!headNamesIssue(repository, pr, entry.workRef)) {
+      unlinkSync(path)
+      return undefined
+    }
+    const state: SyncState = { ...entry.state }
+    if (reopening) {
+      if (pr.state !== 'OPEN') return undefined
+      delete state.ended
+    }
+    const { wrote, failed } = await writeFacts({
+      gh,
+      repository,
+      pr,
+      state,
+      open: input.open,
+      runId: entry.runId,
+      workRef: entry.workRef,
+      workflow: entry.workflow
+    })
+    // A write that failed is tried again: the state moves only with the records.
+    if (!failed) saveState(path, { ...asked, state })
+    return { runId: entry.runId, pr: number, wrote: failed ? [] : wrote }
+  } finally {
+    release()
+  }
+}
+
+/** The run whose own sync state names the pull request: one that wrote its end first, else the first by id. */
+function runNaming(folder: string, pr: number): string | undefined {
+  const stateDir = join(folder, STATE_DIR)
+  let names: string[]
+  try {
+    names = readdirSync(stateDir)
+  } catch {
+    return undefined
+  }
+  const naming = names
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => name.slice(0, -'.json'.length))
+    .filter(isSyncRunId)
+    .sort()
+    .map((runId) => ({ runId, state: loadState(join(stateDir, `${runId}.json`)) }))
+    .filter(({ state }) => state.pr === pr)
+  return (naming.find(({ state }) => state.ended !== undefined) ?? naming[0])?.runId
+}
+
+/**
+ * Writes the followed file of a pull request that has none. A run's own sync may have been there first: the file then
+ * starts from that run and everything it wrote. Both locks are taken in the order a run's sync takes them (the run's,
+ * then the pull request's), so no run's sync can be writing the pull request meanwhile. `true` when it made the file.
+ */
+function claimFollowed(folder: string, pr: number, fresh: Omit<FollowedEntry, 'state'>): boolean {
+  const stateDir = join(folder, STATE_DIR)
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const found = runNaming(folder, pr)
+    const releaseRun = found === undefined ? () => {} : takeLock(join(stateDir, `${found}.lock`))
+    if (releaseRun === undefined) return false
+    try {
+      const release = takeLock(followedLock(folder, pr))
+      if (release === undefined) return false
+      try {
+        const path = followedPath(folder, pr)
+        if (loadFollowed(path) !== undefined) return false
+        // A run's sync that finished between the look and the lock is looked for again, under its own lock.
+        if (runNaming(folder, pr) !== found) continue
+        const { commitsAsked: _, ...state } = found === undefined ? {} : loadState(join(stateDir, `${found}.json`))
+        saveState(path, { ...fresh, runId: found ?? fresh.runId, state })
+        return true
+      } finally {
+        release()
+      }
+    } finally {
+      releaseRun()
+    }
+  }
+  return false
+}
+
+export type FollowOptions = {
+  repoRoot: string
+  /** `owner/repo`; without it the forge cannot be asked and nothing is followed. */
+  repository?: string
+  /** The run that records the pull request, unless a run's sync already holds its records. */
+  runId: string
+  /** The pull request's number. */
+  pr: number
+  /** The Issue its records are written under, `owner/repo#N`; its head branch must be `task/issue-N`. */
+  workRef: string
+  /** The workflow its records carry, such as `vibe`. */
+  workflow: string
+  /** The local copy's folder for this repository; by default the one the settings of `repoRoot` give. */
+  folder?: string
+  gh?: Gh
+  now?: () => number
+  /** Opens the handle the forge records are written through; the SDK's `connect` by default. */
+  open?: SyncOptions['open']
+}
+
+/**
+ * Follows a pull request until it is merged or closed, whether or not any run recorded its branch: remembers it beside
+ * the sync's state and writes what the forge says of it now; later syncs write the rest. Following it again changes
+ * nothing, except that a closed one that is open again is taken up. `undefined` when nothing was read of the forge;
+ * nothing is followed while the Log is off.
+ */
+export async function followPullRequest(options: FollowOptions): Promise<RunSync | undefined> {
+  const { repository, runId, pr, workRef, workflow } = options
+  if (repository === undefined || !isRepository(repository)) return undefined
+  if (!Number.isSafeInteger(pr) || pr <= 0 || !isSyncRunId(runId) || !WORKFLOW.test(workflow)) return undefined
+  const [named, issue, ...rest] = workRef.split('#')
+  if (named?.toLowerCase() !== repository.toLowerCase() || !/^[1-9]\d*$/.test(issue ?? '') || rest.length > 0)
+    return undefined
+  const resolved = resolveSettings({ repoRoot: options.repoRoot, repository })
+  if (!resolved.ok || resolved.settings.logs === false) return undefined
+  const folder = options.folder ?? (await localFolder(resolved.settings, options.repoRoot, repository))
+  mkdirSync(followedDirOf(folder), { recursive: true, mode: 0o700 })
+  const made = claimFollowed(folder, pr, { runId, workRef, workflow })
+  const entry = loadFollowed(followedPath(folder, pr))
+  // One already taken up, and not closed since, is left to the syncs.
+  if (entry === undefined || (!made && entry.state.pr !== undefined && entry.state.ended !== 'closed')) return undefined
+  return syncFollowed({
+    folder,
+    repository,
+    number: pr,
+    mode: 'take',
+    forge: options.gh ?? runGh,
+    now: options.now ?? Date.now,
+    open: opener(options, repository)
+  })
+}
+
 /**
  * Brings what the forge says of each run's pull request into the run's Log: the pull request it opened, its CI result
  * and failing checks for each head commit, conflicts and their recovery, its merge or close, the merge as the run's
- * approval, and a later revert of the merge. A run is linked to its pull request by the branches its hooks recorded
+ * approval, and a later revert of the merge. The followed pull requests are brought up to date too. A run is linked to its pull request by the branches its hooks recorded
  * (`vinaya.change.saved`), or else by the commits it recorded on them; each fact is written once, remembered in the folder's `.forge-sync` state.
  */
 export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
@@ -482,19 +843,9 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   if (repository === undefined || !isRepository(repository)) return []
   const forge = options.gh ?? runGh
   const now = options.now ?? Date.now
-  const open =
-    options.open ??
-    ((runId: string, workRef: string, onError: () => void, workflow?: string) =>
-      connect({
-        repoRoot: options.repoRoot,
-        repository,
-        runId,
-        workRef,
-        ...(workflow === undefined ? {} : { workflow }),
-        onError
-      }))
+  const open = opener(options, repository)
   const stateDir = join(folder, STATE_DIR)
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  mkdirSync(followedDirOf(folder), { recursive: true, mode: 0o700 })
   const results: RunSync[] = []
 
   // A named run is a file name under the folder: one shaped like a path is never synced.
@@ -504,20 +855,13 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
     const lock = join(stateDir, `${runId}.lock`)
     const release = takeLock(lock)
     if (release === undefined) continue
-    // Each forge read marks the lock alive, so a slow sync is never taken for one that died.
-    const gh: Gh = (args) => {
-      try {
-        const at = new Date()
-        utimesSync(lock, at, at)
-      } catch {}
-      return forge(args)
-    }
+    const gh = keptAlive(forge, lock)
     try {
       const statePath = join(stateDir, `${runId}.json`)
       const state = loadState(statePath)
-      if (state.ended === 'closed' || state.reverted === true) continue
-      if (state.ended === 'merged' && state.mergedAt !== undefined && now() - state.mergedAt > REVERT_WINDOW_MS)
-        continue
+      if (isDone(state, now())) continue
+      // A followed pull request is written from its own file: a run's own sync leaves it alone.
+      if (state.pr !== undefined && existsSync(followedPath(folder, state.pr))) continue
 
       let pr: PullRequest | undefined
       if (state.pr !== undefined) {
@@ -546,92 +890,40 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
       }
       if (pr === undefined) continue
 
-      const wrote: string[] = []
-      let failed = false
       // A session run marked with a workflow keeps it on the records the sync writes into it after the mark.
       const mark = sessionMarkOf(folder, runId)
       const workRef = workRefOfPullRequest(repository, pr, mark)
       // Ambiguous or contradictory task attribution writes nothing: the Issue is never guessed.
       if (workRef === REFUSED) continue
-      const log = open(
-        runId,
-        workRef,
-        () => {
-          failed = true
-        },
-        sessionMarkOf(folder, runId)?.workflow
-      )
+      // Held while writing and saving, so the pull request cannot be taken up as followed halfway through.
+      const releasePr = takeLock(followedLock(folder, pr.number))
+      if (releasePr === undefined) continue
       try {
-        if (state.pr === undefined) {
-          log.change.opened({ change: String(pr.number), commit: pr.headRefOid, link: pr.url })
-          wrote.push('change.opened')
-          state.pr = pr.number
-        }
-        // An open pull request's CI is read again: a check re-run on the same head can turn it red or green.
-        if (state.ciFor !== pr.headRefOid || pr.state === 'OPEN') {
-          const checks = settledChecks(gh, repository, pr.headRefOid)
-          const result = checks === undefined ? undefined : checks.failing.length === 0 ? 'green' : 'red'
-          const known = state.ciFor === pr.headRefOid && (state.ciResult === undefined || state.ciResult === result)
-          if (checks !== undefined && result !== undefined && !known) {
-            const failedNames = checks.failing.map((check) => check.name)
-            log.checks.ran({
-              where: 'ci',
-              ran: checks.ran,
-              passed: checks.passed,
-              failed: checks.failing.length,
-              skipped: checks.skipped,
-              failedNames
-            })
-            log.checks.ci({ result: failedNames.length === 0 ? 'green' : 'red', failing: failedNames })
-            for (const check of checks.failing) log.checks.notPassed({ name: check.name, result: check.result })
-            wrote.push(`checks.ci ${failedNames.length === 0 ? 'green' : 'red'}`)
-            state.ciFor = pr.headRefOid
-            state.ciResult = result
-          }
-        }
-        if (pr.state === 'OPEN' && pr.mergeable === 'CONFLICTING' && state.conflictFor !== pr.headRefOid) {
-          log.change.conflicted({})
-          wrote.push('change.conflicted')
-          state.conflicted = true
-          state.conflictFor = pr.headRefOid
-        } else if (pr.mergeable === 'MERGEABLE' && state.conflicted === true) {
-          log.change.recovered()
-          wrote.push('change.recovered')
-          state.conflicted = false
-        }
-        if (pr.state === 'MERGED' && state.ended === undefined) {
-          const when = ms(pr.mergedAt)
-          log.change.merged({
-            ...(when === undefined ? {} : { when }),
-            ...(pr.mergedBy?.login ? { by: pr.mergedBy.login } : {})
-          })
-          log.run.stopRuleMet({ rule: 'approved' })
-          wrote.push('change.merged', 'run.stop_rule_met approved')
-          state.ended = 'merged'
-          if (when !== undefined) state.mergedAt = when
-        } else if (pr.state === 'CLOSED' && state.ended === undefined) {
-          const when = ms(pr.closedAt)
-          log.change.closed(when === undefined ? {} : { when })
-          wrote.push('change.closed')
-          state.ended = 'closed'
-        }
-        if (state.ended === 'merged') {
-          const revert = findRevert(gh, repository, pr, state)
-          if (revert !== undefined) {
-            log.change.reverted(revert)
-            wrote.push('change.reverted')
-            state.reverted = true
-          }
-        }
+        if (existsSync(followedPath(folder, pr.number))) continue
+        const { wrote, failed } = await writeFacts({
+          gh,
+          repository,
+          pr,
+          state,
+          open,
+          runId,
+          workRef,
+          workflow: mark?.workflow
+        })
+        // A write that failed is tried again by the next sync: the state moves only with the records.
+        if (!failed) saveState(statePath, state)
+        results.push({ runId, pr: pr.number, wrote: failed ? [] : wrote })
       } finally {
-        await log.shutdown()
+        releasePr()
       }
-      // A write that failed is tried again by the next sync: the state moves only with the records.
-      if (!failed) saveState(statePath, state)
-      results.push({ runId, pr: pr.number, wrote: failed ? [] : wrote })
     } finally {
       release()
     }
+  }
+  for (const number of followedNumbers(folder)) {
+    const mode = options.runId === undefined ? 'all' : 'due'
+    const synced = await syncFollowed({ folder, repository, number, mode, forge, now, open })
+    if (synced !== undefined) results.push(synced)
   }
   return results
 }
