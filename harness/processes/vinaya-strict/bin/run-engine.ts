@@ -223,7 +223,7 @@ import {
   type DevToolOutcomeObservation,
   type DevToolResult
 } from '@harness/kernel/tools/dev-tools-server'
-import type { RefusalReceipt } from '../executing/developer/developer-turn-result'
+import { keptRefusalMessage, type RefusalReceipt } from '../executing/developer/developer-turn-result'
 import { createReadSourceTool } from '@harness/kernel/tools/read-source'
 import {
   drainLogSink,
@@ -2718,6 +2718,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                     ledgerPath: refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber),
                     round: taskInput.reviewRound(),
                     loopId: options.loopId,
+                    ...(options.sink.runId === undefined ? {} : { runId: options.sink.runId }),
                     log: (event) => sinkLog(event),
                     narrate
                   })
@@ -3890,7 +3891,8 @@ export function readNonScopeContinuation(
 /**
  * Stores one Developer tool outcome in the refusal ledger, then writes its `tool_judged` event through the run's Log
  * sink. Each write is caught and narrated apart from the other: a failed event never fails, retries or delays the call,
- * and the ledger line is the one written without it.
+ * and the ledger line is the one written without it. A refusal's message goes to the ledger line alone, never to the
+ * event.
  */
 export function recordDeveloperOutcome(
   observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
@@ -3898,13 +3900,20 @@ export function recordDeveloperOutcome(
     ledgerPath: string
     round: number
     loopId: string
+    /** The run the records name, stored on a refusal's line. */
+    runId?: string
+    /** The home folder taken out of a kept message; this machine's when absent. */
+    home?: string
     log: (event: ReturnType<typeof toolJudgedEvent>) => void
     narrate: (line: string) => void
   }
 ): void {
   const failure = (err: unknown): string => (err instanceof Error ? err.message : String(err))
   try {
-    appendRefusalReceipt(deps.ledgerPath, refusalReceiptOf(observation, deps.round))
+    appendRefusalReceipt(
+      deps.ledgerPath,
+      refusalReceiptOf(observation, deps.round, { runId: deps.runId, home: deps.home ?? homedir() })
+    )
   } catch (err) {
     deps.narrate(`could not store a ${observation.tool} outcome receipt: ${failure(err)}`)
   }
@@ -3939,12 +3948,18 @@ function recordRulingsHeld(ledgerPath: string, rulingKeys: readonly string[], na
   }
 }
 
-/** The ledger receipt of one Developer tool outcome, with the refusal's reason next to its check when it named one. */
+/**
+ * The ledger receipt of one Developer tool outcome, with the refusal's reason next to its check when it named one, and
+ * on a refusal the run it happened in and the message as the ledger keeps it.
+ */
 export function refusalReceiptOf(
   observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
-  round: number
+  round: number,
+  kept: { runId?: string; home: string } = { home: homedir() }
 ): RefusalReceipt {
   const { outcome } = observation
+  const message =
+    outcome.ok || outcome.message === undefined ? undefined : keptRefusalMessage(outcome.message, kept.home)
   return {
     id: observation.callId,
     kind: outcome.ok ? 'tool_success' : 'tool_refusal',
@@ -3956,7 +3971,9 @@ export function refusalReceiptOf(
           check: outcome.check,
           disposition: outcome.retryDisposition,
           errorClass: outcome.errorClass,
-          ...(outcome.reason === undefined ? {} : { reason: outcome.reason })
+          ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+          ...(kept.runId === undefined ? {} : { runId: kept.runId }),
+          ...(message === undefined ? {} : { message })
         })
   }
 }

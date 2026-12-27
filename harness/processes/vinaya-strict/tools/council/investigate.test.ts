@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
+import type { RefusalReceipt } from '../../executing/developer/developer-turn-result'
 import type { ReadOnlySessionFacts } from '../read-only-session/session'
+import { COMMITS_FILE, MESSAGES_FOLDER, RUNS_FILE, SINCE_FOLDER } from './handed'
 import {
   type InvestigationLauncher,
   type InvestigationRequest,
@@ -107,6 +109,9 @@ function setup(launch: InvestigationLauncher, over: Partial<InvestigationRequest
       { runId: 'r3', startedAt: '2026-12-01T00:00:00Z' }
     ],
     readRun: (id) => [rec(`span-${id}`, 'e1'), rec(`span-${id}-b`)],
+    keptRuns: [],
+    readRefusals: () => [],
+    readCommits: () => ({ commits: [], shallow: false }),
     repoRoot: repo,
     commit,
     runtimeDir,
@@ -204,10 +209,16 @@ describe('investigateFinding', () => {
     ],
     ['a missing file', { kind: 'code', runId: null, recordId: null, path: 'none.ts', lineStart: 1, lineEnd: 1 }],
     ['a range past the end', { kind: 'code', runId: null, recordId: null, path: 'a.ts', lineStart: 1, lineEnd: 4 }],
-    [
-      'a handed record file',
-      { kind: 'code', runId: null, recordId: null, path: `${RECORDS_FOLDER}/01-r1.jsonl`, lineStart: 1, lineEnd: 1 }
-    ]
+    ...[
+      `${RECORDS_FOLDER}/01-r1.jsonl`,
+      `${MESSAGES_FOLDER}/01-r1.txt`,
+      RUNS_FILE,
+      COMMITS_FILE,
+      `${SINCE_FOLDER.toUpperCase()}/runs.txt`
+    ].map((path): [string, object] => [
+      `the handed file ${path} cited as code`,
+      { kind: 'code', runId: null, recordId: null, path, lineStart: 1, lineEnd: 1 }
+    ])
   ]
   for (const [name, citation] of badCitations) {
     test(`refuses ${name} and stores nothing`, async () => {
@@ -326,6 +337,197 @@ describe('investigateFinding', () => {
     await first.run()
     await investigateFinding({ ...first.request }, async () => facts({ raw: answer() }))
     expect(listProposalIds(first.runtimeDir)).toHaveLength(2)
+  })
+})
+
+describe('what is handed beside the records', () => {
+  const checkFinding = {
+    kind: 'check-refusal',
+    key: 'check-refusal:no-push:branch protected',
+    count: 5,
+    detail: '5 refusal(s) by no-push for reason branch protected in 3 run(s)',
+    runIds: ['r1', 'r2', 'r3']
+  } as unknown as Finding
+
+  const refused = (id: string, runId: string | undefined, check: string, message?: string): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    tool: 'publish_changes',
+    check,
+    round: 1,
+    ...(runId === undefined ? {} : { runId }),
+    ...(message === undefined ? {} : { message })
+  })
+
+  const staged = async (over: Partial<InvestigationRequest>) => {
+    const files: Record<string, string> = {}
+    let prompt = ''
+    const { run } = setup(async (s) => {
+      prompt = s.prompt
+      for (const folder of [MESSAGES_FOLDER, SINCE_FOLDER])
+        for (const name of readdirSync(join(s.stagedDir, folder)))
+          files[`${folder}/${name}`] = readFileSync(join(s.stagedDir, folder, name), 'utf8')
+      return facts({ raw: answer() })
+    }, over)
+    expect((await run()).kind).toBe('proposal')
+    return { files, prompt }
+  }
+
+  test('holds the messages, each run version, the later runs and the commits', async () => {
+    const since: [string, string][] = []
+    const runs = [
+      { runId: 'r1', startedAt: '2026-12-03T00:00:00Z', processVersion: '0.5.2' },
+      { runId: 'r2', startedAt: '2026-12-02T00:00:00Z', processVersion: '0.5.1' },
+      { runId: 'r3', startedAt: '2026-12-01T00:00:00Z', processVersion: null }
+    ]
+    const { files, prompt } = await staged({
+      finding: checkFinding,
+      runs,
+      keptRuns: [
+        ...runs,
+        { runId: 'l1', startedAt: '2026-12-04T00:00:00Z', processVersion: '0.5.3' },
+        { runId: 'l2', startedAt: '2026-12-05T00:00:00Z', processVersion: '0.5.3' },
+        { runId: 'l3', startedAt: '2026-12-06T00:00:00Z', processVersion: null }
+      ],
+      readRefusals: () => [
+        refused('1', 'r1', 'no-push', 'own check message'),
+        refused('2', 'r1', 'commit-header', 'another check message'),
+        refused('3', 'r2', 'no-push'),
+        refused('4', undefined, 'no-push', 'a line of no run')
+      ],
+      readCommits: (at, head) => {
+        since.push([at, head])
+        return {
+          commits: [{ id: 'abc123', date: '2026-12-10T00:00:00Z', subject: 'Fix the push', files: ['a.ts', 'b.ts'] }],
+          shallow: false
+        }
+      }
+    })
+    const first = files[`${MESSAGES_FOLDER}/01-r1.txt`] as string
+    expect(first.indexOf('own check message')).toBeGreaterThan(0)
+    expect(first.indexOf('own check message')).toBeLessThan(first.indexOf('another check message'))
+    expect(files[`${MESSAGES_FOLDER}/02-r2.txt`]).toContain('No message was kept for 1 refusal(s)')
+    expect(files[`${MESSAGES_FOLDER}/03-r3.txt`]).toContain('No message was kept for this run.')
+    expect(JSON.stringify(files)).not.toContain('a line of no run')
+
+    const versions = files[RUNS_FILE] as string
+    expect(versions).toContain('run "r1", started 2026-12-03T00:00:00Z, process version 0.5.2')
+    expect(versions).toContain('run "r3", started 2026-12-01T00:00:00Z, process version unknown')
+    expect(versions).toContain("after the finding's newest run (started 2026-12-03T00:00:00Z): 3.")
+    expect(versions).toContain('- 0.5.3: 2 run(s)')
+    expect(versions).toContain('- unknown: 1 run(s)')
+
+    expect(since).toEqual([['2026-12-03T00:00:00Z', commit]])
+    const commits = files[COMMITS_FILE] as string
+    expect(commits).toContain(`first-parent history of ${commit}`)
+    expect(commits).toContain('may be behind the default branch')
+    expect(commits).toContain('2026-12-10T00:00:00Z abc123 Fix the push\n  a.ts\n  b.ts')
+
+    expect(prompt).toContain('private to this machine: do not quote it in your answer')
+    expect(prompt).toContain('process version 0.5.2')
+    expect(prompt).not.toContain('own check message')
+  })
+
+  test('at most 40 messages of a run, those of the finding check first', async () => {
+    const { files } = await staged({
+      finding: checkFinding,
+      readRefusals: () => [
+        refused('own', 'r1', 'no-push', 'the oldest, and own'),
+        ...Array.from({ length: 45 }, (_, i) => refused(`o${i}`, 'r1', 'other', `other message ${i}.`))
+      ]
+    })
+    const text = files[`${MESSAGES_FOLDER}/01-r1.txt`] as string
+    expect(text.match(/^--- refusal /gm)).toHaveLength(40)
+    expect(text).toContain('the oldest, and own')
+    expect(text).toContain('6 more message(s) are left out')
+    expect(text).toContain('other message 44.')
+    expect(text).not.toContain('other message 5.')
+  })
+
+  test('an unreadable history, unreadable messages and too many commits are said', async () => {
+    const unreadable = await staged({
+      readRefusals: () => {
+        throw new Error('no folder')
+      },
+      readCommits: () => {
+        throw new Error('no git')
+      }
+    })
+    expect(unreadable.files[COMMITS_FILE]).toContain('The commits could not be read')
+    expect(unreadable.files[`${MESSAGES_FOLDER}/01-r1.txt`]).toContain('The kept messages could not be read.')
+
+    const many = await staged({
+      readCommits: () => ({
+        commits: Array.from({ length: 201 }, (_, i) => ({ id: `c${i}.`, date: 'd', subject: 's', files: [] })),
+        shallow: false
+      })
+    })
+    expect(many.files[COMMITS_FILE]).toContain('There are too many to list: only the newest 200 follow')
+    expect(many.files[COMMITS_FILE]).toContain('c199.')
+    expect(many.files[COMMITS_FILE]).not.toContain('c200.')
+
+    const unknownStart = await staged({ runs: [{ runId: 'r1', startedAt: null }] })
+    expect(unknownStart.files[COMMITS_FILE]).toContain('are unknown')
+    expect(unknownStart.files[RUNS_FILE]).toContain('unknown, because no run behind the finding records its start')
+  })
+
+  const secret = 'the hook refused the push because the zebra ledger of this machine was locked by another writer twice'
+  const withMessage = { readRefusals: () => [refused('1', 'r1', 'no-push', secret)] }
+  // The same words with other white space between them, and short of the whole message.
+  const quoted = secret.slice(4, 90).replaceAll(' ', '\n  ')
+
+  const repeats: [string, object][] = [
+    ['the cause', { cause: `It says: ${quoted}` }],
+    ['what speaks against', { against: [quoted] }],
+    ['what a citation shows', { citations: [{ ...answer().investigation.citations[1], shows: quoted }] }],
+    // The other checks name what the answer said, so the repeat is judged before them.
+    ['a cited path', { citations: [{ ...answer().investigation.citations[1], path: secret.slice(0, 85) }] }]
+  ]
+  for (const [where, over] of repeats) {
+    test(`an answer that repeats a message in ${where} is refused and nothing is stored`, async () => {
+      const { run, runtimeDir } = setup(async () => facts({ raw: answer(over) }), withMessage)
+      const out = await run()
+      expect(out.kind === 'none' && out.reason).toBe('repeats_message')
+      expect(JSON.stringify(out)).not.toContain('zebra')
+      expect(existsSync(proposalsFolder(runtimeDir))).toBe(false)
+    })
+  }
+
+  test('a piece shorter than the limit, words of the finding and lines of the code may repeat', async () => {
+    const short = setup(async () => facts({ raw: answer({ cause: secret.slice(0, 79) }) }), withMessage)
+    expect((await short.run()).kind).toBe('proposal')
+
+    const said = setup(async () => facts({ raw: answer({ cause: secret }) }), {
+      ...withMessage,
+      finding: { ...finding, detail: secret }
+    })
+    expect((await said.run()).kind).toBe('proposal')
+
+    const line = 'export const theLineOfTheCodeThatTheGateQuotes = { aRatherLongName: true, another: "value here" }'
+    const root = tmp()
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+        { encoding: 'utf8' }
+      ).trim()
+    git('init', '-q')
+    writeFileSync(join(root, 'a.ts'), `one\n  ${line}\nthree\n`)
+    git('add', '.')
+    git('commit', '-q', '-m', 'init')
+    const code = setup(async () => facts({ raw: answer({ cause: `The line is ${line}` }) }), {
+      repoRoot: root,
+      commit: git('rev-parse', 'HEAD'),
+      readRefusals: () => [refused('1', 'r1', 'no-push', `refused at ${line}`)]
+    })
+    expect((await code.run()).kind).toBe('proposal')
+  })
+
+  test("a session's error text that repeats a message is withheld", async () => {
+    const { run } = setup(async () => facts({ hasResult: false, terminal: 'error', errors: [secret] }), withMessage)
+    const out = await run()
+    expect(out.kind === 'none' && out.reason).toBe('provider_error')
+    expect(JSON.stringify(out)).not.toContain('zebra')
   })
 })
 

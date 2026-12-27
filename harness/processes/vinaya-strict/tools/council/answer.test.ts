@@ -10,7 +10,7 @@ import {
 
 const binding: InvestigationBinding = {
   handed: new Map([['run-1', new Set(['evt-1', 'span-2'])]]),
-  recordsFolder: 'log-records',
+  handedFolders: ['log-records'],
   lineCount: (path) => (path === 'src/a.ts' ? 10 : null)
 }
 
@@ -136,7 +136,7 @@ describe('citations', () => {
   })
   test('a handed record file, however spelled', () => {
     for (const path of ['log-records/01-run-1.jsonl', './log-records/01-run-1.jsonl']) {
-      expect(refused([code({ path })])[0]).toContain('handed record file')
+      expect(refused([code({ path })])[0]).toContain('is a handed file')
     }
     expect(refused([code({ path: 'src/../log-records/x' })]).length).toBeGreaterThan(0)
   })

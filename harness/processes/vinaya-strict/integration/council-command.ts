@@ -9,11 +9,16 @@
  * investigation writes its proposal, and a decision rewrites its proposal, in the repository's runtime folder.
  * Nothing here prints the Log server's read credential.
  *
- * The folders, the server, the session, the clock, the Git user name and the commit come in through
+ * The investigation is also handed the refusal messages kept on this machine, the runs' process versions and the
+ * commits since the finding's newest run. No message is printed.
+ *
+ * The folders, the server, the session, the clock, the Git user name, the commit and the history come in through
  * `CouncilDeps`, so a fake session and temporary folders prove every behaviour without starting an agent.
  */
 
 import { spawnSync } from 'node:child_process'
+import { existsSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
 import { runtimeDirForRepoAsync, repoRootSync } from '@harness/kernel/run-paths.js'
@@ -22,10 +27,14 @@ import type { Finding } from '@harness/kernel/telemetry/findings/findings'
 import { type FindingsConfig, FindingsReadError, readFindings } from '@harness/kernel/telemetry/findings-live'
 import { readRunRecords } from '@harness/kernel/telemetry/statistics/collect'
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
+import type { RefusalReceipt } from '../executing/developer/developer-turn-result'
+import { readRefusalReceipts, refusalLedgerPath } from '../executing/actions'
+import { type CommitHistory, MAX_COMMITS } from '../tools/council/handed'
 import {
   type InvestigationAgent,
   type InvestigationLauncher,
   type NoProposalReason,
+  type RunBehind,
   engineInvestigationLauncher,
   investigateFinding
 } from '../tools/council/investigate'
@@ -60,6 +69,8 @@ export type CouncilDeps = {
   fetch: (input: string, init?: RequestInit) => Promise<Response>
   /** The full commit id the investigation reads the repository at. */
   commit: (repoRoot: string) => string
+  /** The first-parent history of `commit` since `since`, newest first; throws when Git cannot read it. */
+  commits: (repoRoot: string, since: string, commit: string) => CommitHistory
   /** The repository's Git user name, or `undefined` when none is set. */
   gitUserName: (repoRoot: string) => string | undefined
   now: () => Date
@@ -241,9 +252,15 @@ async function investigate(args: readonly string[], deps: CouncilDeps): Promise<
   const agentFlag: AgentFlag = flags.agent ?? config?.dispatch?.agent ?? 'claude'
   const agent = AGENT_OF[agentFlag]
   const runLimit = config?.council?.maxRuns ?? DEFAULT_MAX_RUNS
-  const startedAt = new Map<string, string>()
-  for (const summary of live.summaries)
-    if (summary.runId.known && summary.startedAt.known) startedAt.set(summary.runId.value, summary.startedAt.value)
+  const kept = new Map<string, RunBehind>()
+  for (const summary of live.summaries) {
+    if (!summary.runId.known) continue
+    kept.set(summary.runId.value, {
+      runId: summary.runId.value,
+      startedAt: summary.startedAt.known ? summary.startedAt.value : null,
+      processVersion: summary.processVersion.known ? summary.processVersion.value : null
+    })
+  }
   const repoRoot = live.place.repoRoot ?? process.cwd()
   let runtimeDir: string
   let commit: string
@@ -262,7 +279,10 @@ async function investigate(args: readonly string[], deps: CouncilDeps): Promise<
     {
       finding: found,
       coverage: live.result.coverage,
-      runs: found.runIds.map((runId) => ({ runId, startedAt: startedAt.get(runId) ?? null })),
+      runs: found.runIds.map((runId) => kept.get(runId) ?? { runId, startedAt: null, processVersion: null }),
+      keptRuns: [...kept.values()],
+      readRefusals: () => keptRefusals(runtimeDir),
+      readCommits: (since, at) => deps.commits(repoRoot, since, at),
       readRun: (runId) =>
         deps.readRecords !== undefined
           ? deps.readRecords(runId)
@@ -397,6 +417,53 @@ function git(repoRoot: string, args: string[]): string | undefined {
   return result.status === 0 ? result.stdout.trim() : undefined
 }
 
+/** Every line of every task's refusal ledger in the runtime folder; none when no ledger was ever written. */
+export function keptRefusals(runtimeDir: string): RefusalReceipt[] {
+  const folder = dirname(refusalLedgerPath(runtimeDir, 0))
+  if (!existsSync(folder)) return []
+  return readdirSync(folder)
+    .filter((name) => name.endsWith('.jsonl'))
+    .sort()
+    .flatMap((name) => readRefusalReceipts(join(folder, name)))
+}
+
+/**
+ * The first-parent history of `commit` since `since`, newest first, each commit with its date, subject and changed
+ * files; one commit more than is listed, so a longer history is told apart. Throws when Git cannot read it.
+ */
+export function readCommitsSince(repoRoot: string, since: string, commit: string): CommitHistory {
+  const at = new Date(since).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const log = spawnSync(
+    'git',
+    [
+      '-c',
+      'core.quotepath=off',
+      'log',
+      '--first-parent',
+      '--diff-merges=first-parent',
+      '--no-renames',
+      '--no-show-signature',
+      '--name-only',
+      '--format=%x1e%H%x1f%cI%x1f%s',
+      `--since=${at}`,
+      `--max-count=${MAX_COMMITS + 1}`,
+      commit,
+      '--'
+    ],
+    { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+  )
+  if (log.status !== 0) throw new Error('the history could not be read')
+  const commits = log.stdout
+    .split('\u001e')
+    .slice(1)
+    .map((entry) => {
+      const [head = '', ...files] = entry.split('\n')
+      const [id = '', date = '', ...subject] = head.split('\u001f')
+      return { id, date, subject: subject.join(' '), files: files.filter((file) => file !== '') }
+    })
+  return { commits, shallow: git(repoRoot, ['rev-parse', '--is-shallow-repository']) === 'true' }
+}
+
 /** The id and decision of the newest stored proposal of a finding. */
 export type NewestProposal = { id: string; decision: string }
 
@@ -428,6 +495,7 @@ export async function runCouncilLive(subcommand: string, args: string[]): Promis
       if (head === undefined) throw new Error('the repository has no commit to investigate')
       return head
     },
+    commits: readCommitsSince,
     gitUserName: (repoRoot) => git(repoRoot, ['config', 'user.name']),
     now: () => new Date(),
     stdout: (text) => {

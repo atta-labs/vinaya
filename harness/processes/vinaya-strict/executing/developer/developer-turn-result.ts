@@ -34,6 +34,7 @@
  * required source left unreported — which a schema cannot express.
  */
 
+import { redact } from '@harness/kernel/log/redact'
 import { CONFIDENCE_REASON_MAX_LENGTH } from '@harness/kernel/log/schema'
 import { z } from 'zod/v4'
 
@@ -440,6 +441,33 @@ export type RefusalReceipt = {
   round?: number
   /** The refusal's error class, which tells a code host outage (`dependency_unavailable`) from a rate limit. */
   errorClass?: string
+  /** The run the refusal happened in: the file is one for a task, over several runs of it. */
+  runId?: string
+  /**
+   * What the refusal told the Developer, as `keptRefusalMessage` keeps it. It stays in this file on this machine:
+   * no Log event, pause detail or stored proposal carries it.
+   */
+  message?: string
+}
+
+/** The most characters of a refusal's message the ledger keeps. */
+export const KEPT_REFUSAL_MESSAGE_LIMIT = 2000
+
+/**
+ * The message of a refusal as the ledger keeps it: secrets, addresses with credentials and the home folder's path
+ * taken out, then cut. `undefined` when there is nothing to keep or the redaction fails — never the raw text.
+ */
+export function keptRefusalMessage(message: string, home: string): string | undefined {
+  try {
+    // The shared redaction reads http addresses; an address of any other scheme loses its credentials here.
+    let clean = redact(message, home).replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s"'`<>]+@/gi, '$1<redacted>@')
+    // It also shortens the home folder only after some characters; what it left behind goes too.
+    const folder = home.replace(/[/\\]+$/, '')
+    if (folder !== '') clean = clean.split(folder).join('~')
+    return clean === '' ? undefined : clean.slice(0, KEPT_REFUSAL_MESSAGE_LIMIT)
+  } catch {
+    return undefined
+  }
 }
 
 /** The retry disposition of a refusal the code host's rate limit caused; it waits for the reset. */
