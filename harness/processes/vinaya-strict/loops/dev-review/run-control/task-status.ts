@@ -1909,6 +1909,8 @@ export function taskStatusIdentityMatches(selector: NonNullable<TaskStatusSelect
 export type TaskStatusListView = {
   rows: TaskStatusRow[]
   table: string[]
+  /** The paused-computer lines on their own, for a listing with no row to print a table for; empty without a pause. */
+  pauseLines: string[]
   /**
    * The Issues whose brief `task run`'s own preparation has already frozen.
    *
@@ -1988,7 +1990,7 @@ export function gatherTaskStatusList(
     rows.push(built.row)
     if (built.briefFrozen) briefFrozenIssues.add(built.row.issue)
   }
-  return { rows, table: renderTaskStatusTable(rows), briefFrozenIssues }
+  return { rows, table: renderTaskStatusTable(rows), pauseLines: hostPauseTableLines(), briefFrozenIssues }
 }
 
 export type SingleTaskStatus =
