@@ -41,6 +41,7 @@ const expected: Record<string, (event: LogEvent) => string> = {
   'dev_review_loop.infrastructure_retry': () => E.retried,
   'dev_review_loop.driver_heartbeat': () => E.alive,
   'dev_review_loop.conflict_reentry': () => E.changeConflicted,
+  'dev_review_loop.sent_back': () => E.roundSentBack,
   'dev_review_loop.storage_push': () => E.changeSaved,
   'dev_review_loop.local_checks_run': () => spanName(S.checks, 'local'),
   'dev_review_loop.ready_push': () => E.changePushed,
@@ -304,4 +305,19 @@ test('a tool_judged event converts to one vinaya.tool.judged record, with the re
   expect(attributeValue(refusedAttributes, A.toolJudgedBy)).toEqual(listOf(['commit-header', 'pr-body']))
   expect(attributeValue(refusedAttributes, A.toolRefusedBy)).toEqual({ stringValue: 'commit-header' })
   expect(attributeValue(refusedAttributes, A.toolRefusalReason)).toEqual({ stringValue: 'multi-line' })
+})
+
+test('an earlier line of a round sent back converts to the record the handle writes', () => {
+  const event = fixtures.find((fixture) => fixture.event === 'sent_back')!
+  const [converted] = records([event]).logs
+  expect(converted?.eventName).toBe(E.roundSentBack)
+  const values = Object.fromEntries(
+    (converted?.attributes ?? []).map((attribute) => [attribute.key, JSON.stringify(attribute.value)])
+  )
+  expect(values[A.sendBackCause]).toBe('{"stringValue":"round-test"}')
+  expect(values[A.roundNumber]).toBe('{"intValue":"1"}')
+  expect(values[A.sendBackTestFiles]).toContain('a.test.ts')
+  expect(values[A.sendBackTestChanged]).toContain('false')
+  expect(values[A.sendBackTestPassed]).toContain('2')
+  expect(values[A.sendBackTestsOmitted]).toBeUndefined()
 })

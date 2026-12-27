@@ -1,4 +1,7 @@
 import type { PauseCause } from '@harness/kernel/log/schema'
+import type { SendBackCause, SendBackTest } from '@attalabs/vinaya-log-sdk'
+import { MAX_SEND_BACK_TESTS } from '@attalabs/vinaya-log-sdk/catalogue'
+import { failedRoundTest, recordedForgeCi, returnedVerdicts, type SendBackKind, STATE_STEPS } from './actions'
 import { takeHandoffCause } from './pause-cause'
 import { type DevReviewLoopEventInput, type LoopConfig, taskStartFields } from '../tools/dev-review-policy/types'
 import type { LogEventInput, LogProducers, RecordedSteps, RunEndContext } from '@harness/kernel/log/client/translate'
@@ -48,6 +51,123 @@ export const handoffHaltReason = (reason: string): string => `${HANDOFF_HALT_PRE
 /** The pause reason a halt reason names, or null for a halt the handoff did not raise. */
 const handoffCodeOf = (haltReason: string | undefined): string | null =>
   haltReason?.startsWith(HANDOFF_HALT_PREFIX) ? haltReason.slice(HANDOFF_HALT_PREFIX.length) : null
+
+/**
+ * The send-back cause of every kind a step records. A kind for a correction, a missing or low confidence, a pull
+ * request not opened or work not pushed is a turn without a usable result. `review` and `gate-red` are refined from
+ * the recorded results: a red round test with no reviewer's remark, a red check on the code host.
+ */
+export const SEND_BACK_CAUSE_OF: Readonly<Record<SendBackKind, SendBackCause>> = {
+  correction: 'no-result',
+  'open-pull-request': 'no-result',
+  'ask-confidence': 'no-result',
+  'low-confidence': 'no-result',
+  unpushed: 'no-result',
+  'gate-red': 'local-checks',
+  conflict: 'conflict',
+  review: 'review-remark',
+  'live-red': 'live-check',
+  'ready-refused': 'refused-push',
+  'ci-red': 'red-ci',
+  'principal-send-back': 'person-decision'
+}
+
+/** The steps whose pause records keep the send-back the turn was already answering: no new send-back. */
+const CARRYING_STEPS: ReadonlySet<string> = new Set(['validate-developer-output', 'prove-conflict-repair'])
+
+type Results = Parameters<typeof failedRoundTest>[0]
+
+interface SendBackRecord {
+  seq: number
+  kind: string
+  paused: boolean
+}
+
+/** A step result's send-back with the sequence number it was recorded under; null when it carries none. */
+function sendBackOf(stdout: string | undefined): SendBackRecord | { seq: number; kind: null } | null {
+  if (!stdout) return null
+  try {
+    const parsed = JSON.parse(stdout) as {
+      seq?: unknown
+      sendBack?: { kind?: unknown } | null
+      decision?: { type?: unknown }
+    } | null
+    if (typeof parsed?.seq !== 'number') return null
+    const kind = parsed.sendBack?.kind
+    return typeof kind === 'string'
+      ? { seq: parsed.seq, kind, paused: parsed.decision?.type === 'pause' }
+      : { seq: parsed.seq, kind: null }
+  } catch {
+    return null
+  }
+}
+
+/** The highest sequence number the state steps' results in `steps` were recorded under; 0 when none. */
+const newestSeq = (steps: RecordedSteps): number =>
+  Math.max(0, ...STATE_STEPS.map((step) => sendBackOf(steps[step]?.stdout)?.seq ?? 0))
+
+/** A read of the recorded results that never fails the run: null when they cannot be read. */
+function attempted<T>(read: () => T): T | null {
+  try {
+    return read()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The failing test files that blocked the round, ten at most, with the number of the others: the file, whether the
+ * task changed it and how its runs alone ended. Never the output, an error line or a test case's name.
+ */
+function blockingTests(red: NonNullable<ReturnType<typeof failedRoundTest>>): {
+  tests: SendBackTest[]
+  omitted: number
+} {
+  const failures = [...(red.firstFailure ? [red.firstFailure] : []), ...red.otherFailures]
+  const tests = failures.slice(0, MAX_SEND_BACK_TESTS).map((failure): SendBackTest => {
+    const attempts = failure.atHead?.attempts ?? []
+    return {
+      file: failure.test,
+      ...(typeof failure.changed === 'boolean' ? { changed: failure.changed } : {}),
+      runs: attempts.length,
+      passed: attempts.filter((attempt) => attempt.outcome === 'passed').length,
+      failed: attempts.filter((attempt) => attempt.outcome === 'failed').length
+    }
+  })
+  return { tests, omitted: failures.length - tests.length + red.otherFailuresOmitted }
+}
+
+/** Why the round was sent back, from the kind the step recorded and the results it was decided on. */
+function causeOf(
+  kind: string,
+  results: Results
+): { cause: SendBackCause; tests?: SendBackTest[]; tests_omitted?: number } {
+  if (!Object.hasOwn(SEND_BACK_CAUSE_OF, kind)) return { cause: 'unknown' }
+  const mapped = SEND_BACK_CAUSE_OF[kind as SendBackKind]
+  if (kind === 'gate-red') {
+    const gate = results['run-mechanical-gates']
+    if (gate !== undefined && gate.exitCode !== 0) return { cause: mapped }
+    const conclusion = recordedForgeCi(results)?.conclusion
+    return { cause: conclusion === 'red' ? 'red-ci' : conclusion === 'unpushed' ? 'no-result' : 'unknown' }
+  }
+  if (kind !== 'review') return { cause: mapped }
+  const red = attempted(() => failedRoundTest(results))
+  if (red === null) return { cause: mapped }
+  // A reviewer's own remark: a verdict that does not approve, or a blocking finding, before the red test is folded in.
+  const remark = attempted(() =>
+    returnedVerdicts(results).some(
+      (verdict) =>
+        (verdict.verdict !== 'APPROVE' && verdict.verdict !== 'PASS') ||
+        verdict.findings.some((finding) => finding.policyTreatment === 'blocking')
+    )
+  )
+  const { tests, omitted } = blockingTests(red)
+  return {
+    cause: remark === false ? 'round-test' : mapped,
+    ...(tests.length > 0 ? { tests } : {}),
+    ...(omitted > 0 ? { tests_omitted: omitted } : {})
+  }
+}
 
 /** How a leg ended, as the driver's exit record states it. */
 export interface LegExit {
@@ -208,6 +328,11 @@ export function createVinayaLogProducers(
   let finalized = false
   const now = config.now ?? (() => Date.now())
   const nodeStarts = new Map<string, number>()
+  // The round each node started in, which is the round a send-back it records sends back.
+  const startRounds = new Map<string, number>()
+  // The newest sequence number recorded before this process ran a step: a result at or under it was already logged.
+  let loggedSeq = 0
+  const sentSeqs = new Set<number>()
 
   /**
    * Version 2 only: the time the node spent, counted toward its phase, and the local checks' own event. Version 1's
@@ -232,6 +357,22 @@ export function createVinayaLogProducers(
 
   const loop = (fields: Record<string, unknown>): LogEventInput =>
     ({ kind: 'dev_review_loop', payload: {}, loop_id: config.loopId, ...fields }) as unknown as LogEventInput
+
+  /**
+   * One `sent_back` event for a step result that carries a send-back, once per recorded sequence number: a step that
+   * completes again with the same result, in this process or a restarted one, writes none.
+   */
+  const sentBack = (nodeId: string, steps: RecordedSteps, prior: RecordedSteps): LogEventInput[] => {
+    if (!(STATE_STEPS as readonly string[]).includes(nodeId)) return []
+    loggedSeq = Math.max(loggedSeq, newestSeq(prior))
+    const record = sendBackOf(steps[nodeId]?.stdout)
+    if (record === null || record.kind === null) return []
+    if (record.seq <= loggedSeq || sentSeqs.has(record.seq)) return []
+    if (record.paused && CARRYING_STEPS.has(nodeId)) return []
+    sentSeqs.add(record.seq)
+    const results = { ...prior, ...steps } as unknown as Results
+    return [loop({ event: 'sent_back', round: startRounds.get(nodeId) ?? round, ...causeOf(record.kind, results) })]
+  }
 
   // An infrastructure pause carries its reported cause; the Engine names it from typed values where it decides the
   // pause, so a `paused` written here reads the cause the handoff named for its halt, and `unknown` for a crash.
@@ -402,28 +543,31 @@ export function createVinayaLogProducers(
           Math.max(1, ...Object.values(steps).map((step) => decodeExecutionRound(step.stderr)?.round ?? 1))
       } else if (nodeId === DEVELOP_STEP) round = Math.max(1, started)
       nodeStarts.set(nodeId, now())
+      startRounds.set(nodeId, config.reviewRound?.() ?? round)
+      loggedSeq = Math.max(loggedSeq, newestSeq(steps))
       return []
     },
-    nodeCompleted: ({ nodeId, steps }) => [
+    nodeCompleted: ({ nodeId, steps, prior = {} }) => [
       ...noteRecordedRounds(steps),
-      ...restarted(
-        steps,
-        DECIDING_STEPS.includes(nodeId)
+      ...restarted(steps, [
+        ...(DECIDING_STEPS.includes(nodeId)
           ? assessed(steps, nodeId)
           : nodeId === LIVE_STEP
             ? liveChecked(steps)
             : nodeId === PUBLISH_STEP
               ? published(steps)
-              : []
-      ),
+              : []),
+        // After the step's own events: a send-back follows the verdicts it answers.
+        ...sentBack(nodeId, steps, prior)
+      ]),
       ...timed(nodeId, steps)
     ],
-    nodeFailed: ({ nodeId, steps }) => [
+    nodeFailed: ({ nodeId, steps, prior = {} }) => [
       ...noteRecordedRounds(steps),
-      ...restarted(
-        steps,
-        DECIDING_STEPS.includes(nodeId) ? assessed(steps, nodeId) : nodeId === LIVE_STEP ? liveChecked(steps) : []
-      ),
+      ...restarted(steps, [
+        ...(DECIDING_STEPS.includes(nodeId) ? assessed(steps, nodeId) : nodeId === LIVE_STEP ? liveChecked(steps) : []),
+        ...sentBack(nodeId, steps, prior)
+      ]),
       ...timed(nodeId, steps)
     ],
     runEnded: ({ outcome, cancelled, steps }) => {

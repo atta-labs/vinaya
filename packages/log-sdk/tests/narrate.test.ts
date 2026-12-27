@@ -237,3 +237,13 @@ test('who an infrastructure pause waits on does not depend on the reason code be
     expect(reasonWaitsOn(code, null, 'usage-limit')).toBe('person')
   }
 })
+
+test('a round sent back reads with its cause in words', () => {
+  const line = (cause: string) =>
+    narrate(record(E.roundSentBack, { [A.roundNumber]: 2, [A.sendBackCause]: cause }), names)
+  expect(line('conflict')).toEqual({
+    kind: 'working',
+    text: 'Round 2 was sent back to the Developer: it conflicts with the default branch.'
+  })
+  expect(line('something-new')?.text).toBe('Round 2 was sent back to the Developer: the cause is not known.')
+})

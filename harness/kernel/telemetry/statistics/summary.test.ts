@@ -484,7 +484,7 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
   })
 
   test('the summary version is raised for review and publication times', () => {
-    expect(SUMMARY_VERSION).toBe(11)
+    expect(SUMMARY_VERSION).toBe(12)
   })
 })
 

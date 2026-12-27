@@ -33,10 +33,17 @@ import {
   createRoleLaunchers,
   decisions,
   encodeLoopState,
+  STATE_STEPS,
   type TaskInput
 } from '../executing/actions'
 import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
-import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason, toolJudgedEvent } from '../executing/log-events'
+import {
+  AGENT_STEP_ROLES,
+  createVinayaLogProducers,
+  handoffHaltReason,
+  SEND_BACK_CAUSE_OF,
+  toolJudgedEvent
+} from '../executing/log-events'
 import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
@@ -75,8 +82,8 @@ describe('the log inventory', () => {
       ...['raised', 'resolved'].filter((event) => rowsFor('handoff', event).length !== 1).map((e) => `handoff/${e}`)
     ]
     expect(uncovered).toEqual([])
-    expect(loopEventNames).toHaveLength(24)
-    expect(LOG_INVENTORY).toHaveLength(26)
+    expect(loopEventNames).toHaveLength(25)
+    expect(LOG_INVENTORY).toHaveLength(27)
   })
 
   test('each loop event the inventory lists as produced is one the run handle takes', () => {
@@ -1027,7 +1034,10 @@ describe('the deciding steps write their own rows', () => {
       } as never
     })
     expect(result.exitCode).toBe(1)
-    expect(written('validate-developer-output', result)).toEqual(['dev_review_loop/unpushed_work_resume'])
+    expect(written('validate-developer-output', result)).toEqual([
+      'dev_review_loop/unpushed_work_resume',
+      'dev_review_loop/sent_back'
+    ])
   })
 })
 
@@ -1587,5 +1597,177 @@ describe("the reviewer-output step removes a round's copies once no attempt foll
     } finally {
       chmodSync(folder, 0o700)
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Why a round was sent back
+
+describe('a round sent back writes one record with its cause', () => {
+  type Sent = { event: string; round: number; cause: string; tests?: unknown[]; tests_omitted?: number }
+  const result = (value: unknown, exitCode = 0) => ({ exitCode, stdout: JSON.stringify(value), stderr: '' })
+  const sending = (seq: number, kind: string, decision = 'develop') =>
+    result({ seq, sendBack: { kind }, decision: { type: decision }, events: [] }, 1)
+  const sentBy = (events: LogEventInput[] | undefined): Sent[] =>
+    (events ?? []).filter((event) => event.event === 'sent_back') as unknown as Sent[]
+  const complete = (
+    steps: Record<string, { exitCode: number; stdout: string; stderr: string }>,
+    nodeId = 'assess-gate',
+    producer = createVinayaLogProducers(config),
+    prior?: Record<string, { exitCode: number; stdout: string; stderr: string }>
+  ) => sentBy(producer.nodeCompleted?.({ nodeId, runId: 'r', attempt: 1, steps, ...(prior ? { prior } : {}) }))
+
+  /** The recorded results of a round whose tests ran and whose two reviews were returned. */
+  const reviewed = (failures: Array<Record<string, unknown>>, verdict = 'APPROVE', extra = {}) => {
+    const [first, ...others] = failures
+    const review = (role: string, returned: string) => ({
+      observation: { role, verdict: returned, objectives: [], findings: [] }
+    })
+    return {
+      'dispatch-reviewers': result({ round: 1, attempt: 1, inputs: { manifest: { headSha: 'h' } } }),
+      'run-round-tests': result({
+        round: 1,
+        head: 'h',
+        result: {
+          outcome: first ? 'failed' : 'passed',
+          ...(first ? { firstFailure: first, otherFailures: others } : {}),
+          ...extra
+        }
+      }),
+      'validate-reviewer-outputs': result({
+        round: 1,
+        next: 'hold',
+        accepted: { reviewer: review('reviewer', verdict), security: review('security', 'PASS') }
+      }),
+      'assess-round': sending(4, 'review')
+    }
+  }
+  const failure = (test: string, extra: Record<string, unknown> = {}) => ({
+    test,
+    location: `${test}:1`,
+    excerpt: 'error: SECRET-OUTPUT',
+    names: ['SECRET-CASE'],
+    changed: false,
+    atHead: { attempts: [{ outcome: 'passed' }, { outcome: 'failed' }] },
+    ...extra
+  })
+
+  test('every kind the loop knows of a round sent back gives its cause', () => {
+    const source = readFileSync(join(processFolder, 'executing/actions.ts'), 'utf8')
+    const union = /export type SendBackKind =([\s\S]*?)\n\n/.exec(source)?.[1] ?? ''
+    const kinds = [...union.matchAll(/'([a-z-]+)'/g)].map((match) => match[1] as string)
+    expect(kinds.length).toBeGreaterThan(0)
+    expect(Object.keys(SEND_BACK_CAUSE_OF).sort()).toEqual(kinds.sort())
+    for (const kind of kinds.filter((kind) => kind !== 'gate-red'))
+      expect(complete({ 'assess-gate': sending(1, kind) })[0]?.cause).toBe(
+        SEND_BACK_CAUSE_OF[kind as keyof typeof SEND_BACK_CAUSE_OF]
+      )
+    expect(complete({ 'assess-gate': sending(1, 'something-new') })[0]?.cause).toBe('unknown')
+  })
+
+  test('a red gate sent back is told apart: local checks, the code host, or work not pushed', () => {
+    const gate = (exitCode: number) => ({ exitCode, stdout: '', stderr: '' })
+    const causeAfter = (steps: Record<string, { exitCode: number; stdout: string; stderr: string }>) =>
+      complete({ ...steps, 'assess-gate': sending(1, 'gate-red') })[0]?.cause
+    expect(causeAfter({ 'run-mechanical-gates': gate(1) })).toBe('local-checks')
+    const ci = (conclusion: string) => ({
+      'run-mechanical-gates': gate(0),
+      'read-forge-ci': result({ round: 1, head: 'h', conclusion, failing: [] })
+    })
+    expect(causeAfter(ci('red'))).toBe('red-ci')
+    expect(causeAfter(ci('unpushed'))).toBe('no-result')
+  })
+
+  test('each step that keeps loop state writes a record for a result that has it sent back', () => {
+    for (const step of STATE_STEPS) {
+      const records = complete({ [step]: sending(1, 'conflict') }, step)
+      expect(records.map((record) => record.cause)).toEqual(['conflict'])
+    }
+  })
+
+  test('a pause that only carries an earlier send-back is not sent back again', () => {
+    for (const step of ['validate-developer-output', 'prove-conflict-repair'])
+      expect(complete({ [step]: sending(2, 'correction', 'pause') }, step)).toEqual([])
+  })
+
+  test('a step completed again, in a restarted process too, is not sent back a second time', () => {
+    const steps = { 'assess-gate': sending(3, 'conflict') }
+    const producer = createVinayaLogProducers(config)
+    expect(complete(steps, 'assess-gate', producer)).toHaveLength(1)
+    expect(complete(steps, 'assess-gate', producer)).toEqual([])
+    expect(complete(steps, 'assess-gate', createVinayaLogProducers(config), steps)).toEqual([])
+  })
+
+  test('the recorded results of an earlier process reach the producer, so the step sent back is not written twice', async () => {
+    const recorded = sending(3, 'conflict')
+    const written: LogEventInput[] = []
+    const translator = createLogTranslator(createVinayaLogProducers(config), (event) => written.push(event))
+    const actions = recordingActions({ step: async () => recorded }, translator)
+    translator.onEvent({ type: 'node:start', nodeId: 'assess-gate', runId: 'r' } as never)
+    await actions.step?.({ nodeId: 'assess-gate', results: { 'assess-gate': recorded } } as never)
+    translator.onEvent({ type: 'node:complete', nodeId: 'assess-gate', runId: 'r' } as never)
+    expect(sentBy(written)).toEqual([])
+  })
+
+  test('the round of a record is the one sent back, also when the step has opened the next one', () => {
+    let round = 2
+    const producer = createVinayaLogProducers({ ...config, reviewRound: () => round })
+    producer.nodeStarted?.({ nodeId: 'ready-push', runId: 'r', attempt: 1, steps: {} })
+    round = 3
+    expect(complete({ 'ready-push': sending(1, 'ready-refused') }, 'ready-push', producer)[0]).toMatchObject({
+      round: 2,
+      cause: 'refused-push'
+    })
+  })
+
+  test('a red round test sent back beside two approvals has the test as its cause', () => {
+    const [record] = complete(reviewed([failure('a.test.ts')]), 'assess-round')
+    expect(record).toMatchObject({ cause: 'round-test' })
+  })
+
+  test('a red round test sent back beside a remark of a reviewer keeps the remark as cause and names the tests', () => {
+    const [record] = complete(reviewed([failure('a.test.ts')], 'REQUEST CHANGES'), 'assess-round')
+    expect(record?.cause).toBe('review-remark')
+    expect(record?.tests).toHaveLength(1)
+  })
+
+  test('each test of a round sent back says whether the task changed it and how its runs alone ended', () => {
+    const [record] = complete(
+      reviewed([failure('a.test.ts'), failure('b.test.ts', { changed: true, atHead: undefined })]),
+      'assess-round'
+    )
+    expect(record?.tests).toEqual([
+      { file: 'a.test.ts', changed: false, runs: 2, passed: 1, failed: 1 },
+      { file: 'b.test.ts', changed: true, runs: 0, passed: 0, failed: 0 }
+    ])
+  })
+
+  test('eleven failing files of a round sent back name ten and count one, with no output or error text', () => {
+    const [record] = complete(reviewed(Array.from({ length: 11 }, (_, i) => failure(`t${i}.test.ts`))), 'assess-round')
+    expect(record?.tests).toHaveLength(10)
+    expect(record?.tests_omitted).toBe(1)
+    expect(JSON.stringify(record)).not.toContain('SECRET')
+  })
+
+  test('of two records of rounds sent back after one review, the first recorded is written first', () => {
+    const producer = createVinayaLogProducers(config)
+    const written = [
+      ...complete({ 'ready-push': sending(1, 'ready-refused') }, 'ready-push', producer),
+      ...complete({ 'assess-gate': sending(2, 'correction') }, 'assess-gate', producer)
+    ]
+    expect(written.map((record) => record.cause)).toEqual(['refused-push', 'no-result'])
+  })
+
+  test('a failing write of a record sent back leaves the result of the loop as it was', async () => {
+    const recorded = sending(1, 'conflict')
+    const translator = createLogTranslator(createVinayaLogProducers(config), () => {
+      throw new Error('disk full')
+    })
+    const actions = recordingActions({ step: async () => recorded }, translator)
+    translator.onEvent({ type: 'node:start', nodeId: 'assess-gate', runId: 'r' } as never)
+    expect(await actions.step?.({ nodeId: 'assess-gate', results: {} } as never)).toEqual(recorded)
+    expect(() =>
+      translator.onEvent({ type: 'node:complete', nodeId: 'assess-gate', runId: 'r' } as never)
+    ).not.toThrow()
   })
 })

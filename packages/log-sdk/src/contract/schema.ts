@@ -42,7 +42,8 @@
  */
 
 import { z } from 'zod'
-import { FINDING_CATEGORIES, LOG_RULING_KINDS, PAUSE_CAUSES } from './vocabulary.js'
+import { MAX_SEND_BACK_TESTS } from './catalogue.js'
+import { FINDING_CATEGORIES, LOG_RULING_KINDS, PAUSE_CAUSES, SEND_BACK_CAUSES } from './vocabulary.js'
 import {
   CUSTOM_EVENT_MAX_FIELDS,
   CUSTOM_EVENT_NAME_MAX_LENGTH,
@@ -700,6 +701,33 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       pr: z.number().int().positive(),
       attempt: z.number().int().positive(),
       bound: z.number().int().positive()
+    })
+    .strict(),
+  // Why a round was sent back to the Developer: one line per send-back. `round`
+  // is the round sent back, never the one it opens. `tests` names the failing
+  // test files that blocked, ten at most, `tests_omitted` counting the others;
+  // no test output, error text or case name is carried. A NEW, additive member.
+  z
+    .object({
+      ...loopShared,
+      event: z.literal('sent_back'),
+      round: z.number().int(),
+      cause: z.enum(SEND_BACK_CAUSES),
+      tests: z
+        .array(
+          z
+            .object({
+              file: z.string(),
+              changed: z.boolean().optional(),
+              runs: z.number().int().nonnegative(),
+              passed: z.number().int().nonnegative(),
+              failed: z.number().int().nonnegative()
+            })
+            .strict()
+        )
+        .max(MAX_SEND_BACK_TESTS)
+        .optional(),
+      tests_omitted: z.number().int().nonnegative().optional()
     })
     .strict(),
   // Review locally, push once (the developer-review flow's version 2). Seven

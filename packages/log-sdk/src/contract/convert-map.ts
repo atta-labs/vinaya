@@ -1,4 +1,11 @@
-import { ATTRIBUTE_NAMES as A, EARLIER_EVENT_PREFIX, EVENT_NAMES as E, SPAN_NAMES as S, spanName } from './catalogue.js'
+import {
+  ATTRIBUTE_NAMES as A,
+  EARLIER_EVENT_PREFIX,
+  EVENT_NAMES as E,
+  sendBackAttributes,
+  SPAN_NAMES as S,
+  spanName
+} from './catalogue.js'
 import { spanIdFor } from './ids.js'
 import { CUSTOM_EVENT_RESERVED_NAMESPACE } from './custom.js'
 import type { LogEvent } from './schema.js'
@@ -207,6 +214,15 @@ export function mapEarlierEvent(event: LogEvent): Mapping {
           return point(E.alive, { [A.roundNumber]: round, [A.phaseName]: event.phase })
         case 'conflict_reentry':
           return point(E.changeConflicted, { [A.change]: String(event.pr), [A.changeReentry]: event.attempt })
+        case 'sent_back':
+          return point(
+            E.roundSentBack,
+            {
+              [A.roundNumber]: round,
+              ...sendBackAttributes({ cause: event.cause, tests: event.tests, testsOmitted: event.tests_omitted })
+            },
+            roundKey
+          )
         case 'storage_push':
           return point(E.changeSaved, { [A.branch]: event.branch, [A.commit]: event.head })
         case 'local_checks_run':

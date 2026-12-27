@@ -15,6 +15,7 @@ import {
   NOT_REVIEWED,
   type PauseEntry,
   type ReviewSummary,
+  type SendBackSummary,
   type RunSummary,
   type SecurityVerdict,
   unknown
@@ -946,21 +947,68 @@ function reviewsOf(run: RunSummary): readonly ReviewSummary[] {
   )
 }
 
+/** What each recorded send-back cause reads as, after both review seats approved. */
+const APPROVED_SEND_BACK_WORDS: Readonly<Record<string, string>> = {
+  'review-remark': "a reviewer's remark",
+  'round-test': "a test of the round's own run failed",
+  'local-checks': 'the local checks failed',
+  'refused-push': 'the push was refused',
+  'red-ci': 'a check on the code host failed',
+  conflict: 'the change conflicted with the main branch',
+  'live-check': 'a live check failed',
+  'person-decision': 'a person sent it back',
+  'no-result': 'a turn gave no usable result',
+  'false-alarm': "a test the task had not changed failed in the round's run and passed every time it ran alone"
+}
+
+/** The record of why the round after a review was sent back: the first one between that review and the next. */
+function sendBackBetween(
+  sendBacks: readonly SendBackSummary[],
+  from: number | null,
+  to: number | null
+): SendBackSummary | undefined {
+  if (from === null || to === null) return undefined
+  return sendBacks.find((record) => {
+    const at = timestamp(figureValue(record.at))
+    return at !== null && at >= from && at < to
+  })
+}
+
+/** A red round test is a false alarm only with positive proof for every file that blocked. */
+function isFalseAlarm(record: SendBackSummary): boolean {
+  return (
+    record.cause === 'round-test' &&
+    record.testsOmitted === 0 &&
+    record.tests.length > 0 &&
+    record.tests.every((test) => test.changed === false && test.runs > 0 && test.passed === test.runs)
+  )
+}
+
 function reviewLosses(runs: readonly RunSummary[], stops: readonly Stop[]): LossOccurrence[] {
   const reviews = inTimeOrder(runs.flatMap((run) => reviewsOf(run).map((review) => ({ ...review, run }))))
+  const sendBacks = inTimeOrder(runs.flatMap((run) => run.sendBacks ?? []))
   return reviews.slice(0, -1).flatMap((review, i): LossOccurrence[] => {
     const next = reviews[i + 1]
-    if (next === undefined || (review.blocking === 0 && !review.allApproved)) return []
+    if (next === undefined) return []
     const at = figureValue(review.at)
+    const record = sendBackBetween(sendBacks, timestamp(at), timestamp(figureValue(next.at)))
+    // A red round test folded into the verdicts reads as a blocking finding, and is no reviewer's remark.
+    const redTest = record?.cause === 'round-test'
+    if (!redTest && review.blocking === 0 && !review.allApproved) return []
     const ms = excludingStops(timestamp(at), timestamp(figureValue(next.at)), stops)
-    const sentBack = review.blocking > 0
+    const sentBack = !redTest && review.blocking > 0
+    const cause = record === undefined ? undefined : isFalseAlarm(record) ? 'false-alarm' : record.cause
     return [
       {
         kind: sentBack ? 'review-send-back' : 'approved-send-back',
-        key: sentBack ? 'review-send-back:blocking-remarks' : 'approved-send-back:cause-unrecorded',
+        key: sentBack ? 'review-send-back:blocking-remarks' : `approved-send-back:${cause ?? 'cause-unrecorded'}`,
         detail: sentBack
           ? 'Blocking review remarks sent rounds back.'
-          : 'Rounds were sent back after both review seats approved. The cause was not recorded.',
+          : `Rounds were sent back after both review seats approved${
+              cause === undefined
+                ? '. The cause was not recorded.'
+                : `: ${APPROVED_SEND_BACK_WORDS[cause] ?? 'the recorded cause is not one the Log names'}.`
+            }`,
         ms,
         at,
         runs: [review.run, next.run],

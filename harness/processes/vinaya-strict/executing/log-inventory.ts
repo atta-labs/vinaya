@@ -143,6 +143,14 @@ export const LOG_INVENTORY: readonly InventoryRow[] = [
   },
   {
     family: 'dev_review_loop',
+    events: ['sent_back'],
+    status: 'produced',
+    from:
+      'every step that keeps the loop state: one per recorded result that carries a send-back, with the round sent back, its cause and, for a red round test, the failing files; ' +
+      AS_RUN('round.sentBack')
+  },
+  {
+    family: 'dev_review_loop',
     events: ['storage_push'],
     status: 'produced',
     from:

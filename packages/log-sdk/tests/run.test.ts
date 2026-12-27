@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spanIdFor, traceIdFor } from '../src/contract/ids.js'
+import { SEND_BACK_CAUSES } from '../src/contract/vocabulary.js'
 import type { Timers } from '../src/index.js'
 import { harness, spanNamed } from './helpers.js'
 
@@ -345,4 +346,35 @@ test('a handle that was never given a run sends no alive and holds no timer', ()
   const h = harness({ timers })
   h.handle.round.started({ number: 1 })
   expect(timers.pending()).toBe(0)
+})
+
+test('a round sent back is one record with the round, the cause and the failing test files', () => {
+  const { handle, logs, errors } = harness()
+  handle.round.started({ number: 2 })
+  handle.round.sentBack({
+    round: 2,
+    cause: 'round-test',
+    tests: Array.from({ length: 11 }, (_, i) => ({ file: `t${i}.test.ts`, runs: 2, passed: 1, failed: 1 })),
+    testsOmitted: 3
+  })
+  handle.round.sentBack({ round: 2, cause: 'nonsense' as never })
+  const [sent, outside, ...rest] = logs.getFinishedLogRecords().filter((l) => l.eventName === 'vinaya.round.sent_back')
+  expect(rest).toEqual([])
+  expect(sent?.attributes).toMatchObject({
+    'vinaya.round.number': 2,
+    'vinaya.send_back.cause': 'round-test',
+    'vinaya.send_back.tests_omitted': 4
+  })
+  expect(sent?.attributes['vinaya.send_back.test_files']).toHaveLength(10)
+  expect(sent?.attributes['vinaya.send_back.test_changed']).toContain('unknown')
+  expect(outside?.attributes['vinaya.send_back.cause']).toBe('unknown')
+  expect(outside?.attributes['vinaya.send_back.test_files']).toBeUndefined()
+  expect(errors).toEqual([])
+})
+
+test('each cause of a round sent back is written as it is given', () => {
+  const { handle, logs, errors } = harness()
+  for (const cause of SEND_BACK_CAUSES) handle.round.sentBack({ round: 1, cause })
+  expect(logs.getFinishedLogRecords().map((l) => l.attributes['vinaya.send_back.cause'])).toEqual([...SEND_BACK_CAUSES])
+  expect(errors).toEqual([])
 })

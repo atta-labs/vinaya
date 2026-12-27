@@ -32,6 +32,7 @@ export function spanName(base: (typeof SPAN_NAMES)[keyof typeof SPAN_NAMES], par
 export const EVENT_NAMES = {
   runStarted: 'vinaya.run.started',
   roundStarted: 'vinaya.round.started',
+  roundSentBack: 'vinaya.round.sent_back',
   agentStarted: 'vinaya.agent.started',
   usageRecorded: 'vinaya.usage.recorded',
   stepStarted: 'vinaya.step.started',
@@ -171,6 +172,14 @@ export const ATTRIBUTE_NAMES = {
   roundOutcome: 'vinaya.round.outcome',
   phaseName: 'vinaya.phase.name',
   phaseStep: 'vinaya.phase.step',
+  // Send-back: why a round went back to the developer. The test lists are parallel, one entry per failing file.
+  sendBackCause: 'vinaya.send_back.cause',
+  sendBackTestFiles: 'vinaya.send_back.test_files',
+  sendBackTestChanged: 'vinaya.send_back.test_changed',
+  sendBackTestRuns: 'vinaya.send_back.test_runs',
+  sendBackTestPassed: 'vinaya.send_back.test_passed',
+  sendBackTestFailed: 'vinaya.send_back.test_failed',
+  sendBackTestsOmitted: 'vinaya.send_back.tests_omitted',
   // Agent
   codingAgent: 'vinaya.agent.coding_agent',
   codingAgentVersion: 'vinaya.agent.coding_agent_version',
@@ -263,6 +272,40 @@ export const ATTRIBUTE_NAMES = {
   batchTaskRulingCounts: 'vinaya.batch.task_ruling_counts',
   batchWallMs: 'vinaya.batch.wall_ms'
 } as const
+
+/**
+ * One failing test file that blocked a round: whether the task changed it (absent when that was never read) and how
+ * its runs alone ended.
+ */
+export type SendBackTest = { file: string; changed?: boolean; runs: number; passed: number; failed: number }
+
+/** The most failing test files one send-back names; the rest are counted. */
+export const MAX_SEND_BACK_TESTS = 10
+
+/**
+ * The attributes of one send-back, the same for the handle's record and for a converted earlier-format event. Files
+ * past the limit are added to the count of those not named; a record with no test carries no test attribute.
+ */
+export function sendBackAttributes(detail: {
+  cause: string
+  tests?: readonly SendBackTest[] | undefined
+  testsOmitted?: number | undefined
+}): Record<string, string | number | string[] | number[] | undefined> {
+  const tests = (detail.tests ?? []).slice(0, MAX_SEND_BACK_TESTS)
+  const omitted = (detail.testsOmitted ?? 0) + Math.max(0, (detail.tests?.length ?? 0) - MAX_SEND_BACK_TESTS)
+  const named = tests.length > 0
+  return {
+    [ATTRIBUTE_NAMES.sendBackCause]: detail.cause,
+    [ATTRIBUTE_NAMES.sendBackTestFiles]: named ? tests.map((t) => t.file) : undefined,
+    [ATTRIBUTE_NAMES.sendBackTestChanged]: named
+      ? tests.map((t) => (t.changed === undefined ? 'unknown' : String(t.changed)))
+      : undefined,
+    [ATTRIBUTE_NAMES.sendBackTestRuns]: named ? tests.map((t) => t.runs) : undefined,
+    [ATTRIBUTE_NAMES.sendBackTestPassed]: named ? tests.map((t) => t.passed) : undefined,
+    [ATTRIBUTE_NAMES.sendBackTestFailed]: named ? tests.map((t) => t.failed) : undefined,
+    [ATTRIBUTE_NAMES.sendBackTestsOmitted]: omitted > 0 ? omitted : undefined
+  }
+}
 
 export type SpanName = (typeof SPAN_NAMES)[keyof typeof SPAN_NAMES]
 export type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES]

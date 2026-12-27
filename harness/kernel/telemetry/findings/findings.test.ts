@@ -5,6 +5,7 @@ import {
   type PauseEntry,
   type ReviewSummary,
   type RunSummary,
+  type SendBackSummary,
   unknown
 } from '../statistics/summary'
 import { computeFindings, DEFAULT_THRESHOLDS, type Finding, type FindingsThresholds } from './findings'
@@ -114,6 +115,94 @@ describe('lost time', () => {
       cost: { minutes: known(30) }
     })
     expect(finding?.detail).toContain('cause was not recorded')
+  })
+
+  const sentBackAt = (minutes: number, cause: string, extra: Partial<SendBackSummary> = {}): SendBackSummary => ({
+    at: known(date(minutes)),
+    round: 1,
+    cause,
+    tests: [],
+    testsOmitted: 0,
+    ...extra
+  })
+  const flaky = { file: 'a.test.ts', changed: false, runs: 2, passed: 2, failed: 0 }
+
+  test('each recorded cause after both approvals is its own loss with its minutes', () => {
+    const causes = [
+      'review-remark',
+      'round-test',
+      'local-checks',
+      'refused-push',
+      'red-ci',
+      'conflict',
+      'live-check',
+      'person-decision',
+      'no-result',
+      'other',
+      'unknown'
+    ]
+    const found = losses(
+      ...causes.map((cause, i) =>
+        run(cause, { reviews: [review(0), review(20 + i)], sendBacks: [sentBackAt(1, cause)] })
+      )
+    )
+    expect(Object.fromEntries(found.map((finding) => [finding.key, time(finding)]))).toEqual(
+      Object.fromEntries(causes.map((cause, i) => [`approved-send-back:${cause}`, known(20 + i)]))
+    )
+    expect(found.find((finding) => finding.key === 'approved-send-back:red-ci')?.detail).toBe(
+      'Rounds were sent back after both review seats approved: a check on the code host failed.'
+    )
+  })
+
+  test('one round number sent back twice gives each cause its own minutes', () => {
+    const found = losses(
+      run('a', {
+        reviews: [review(0), review(15), review(40)],
+        sendBacks: [sentBackAt(1, 'red-ci'), sentBackAt(16, 'conflict')]
+      })
+    )
+    expect(Object.fromEntries(found.map((finding) => [finding.key, time(finding)]))).toEqual({
+      'approved-send-back:red-ci': known(15),
+      'approved-send-back:conflict': known(25)
+    })
+  })
+
+  test('the first record after a review is its cause, not a later one of the repair', () => {
+    const [finding, ...rest] = losses(
+      run('a', {
+        reviews: [review(0), review(30)],
+        sendBacks: [sentBackAt(5, 'no-result'), sentBackAt(1, 'refused-push')]
+      })
+    )
+    expect(rest).toEqual([])
+    expect(finding).toMatchObject({ key: 'approved-send-back:refused-push', cost: { minutes: known(30) } })
+  })
+
+  test('a red test that passed every time alone, in an unchanged file, is a false alarm only with all of the proof', () => {
+    const keyOf = (extra: Partial<SendBackSummary>) =>
+      losses(
+        run('a', {
+          reviews: [review(0, ['failed test']), review(30)],
+          sendBacks: [sentBackAt(1, 'round-test', { tests: [flaky], ...extra })]
+        })
+      ).map((finding) => finding.key)
+    expect(keyOf({})).toEqual(['approved-send-back:false-alarm'])
+    for (const missing of [
+      { tests: [] },
+      { tests: [{ ...flaky, runs: 0, passed: 0 }] },
+      { tests: [{ ...flaky, passed: 1, failed: 1 }] },
+      { tests: [{ ...flaky, changed: true }] },
+      { tests: [{ ...flaky, changed: null }] },
+      { tests: [flaky, { ...flaky, changed: true }] },
+      { testsOmitted: 1 }
+    ])
+      expect(keyOf(missing)).toEqual(['approved-send-back:round-test'])
+  })
+
+  test('a round without a record keeps the line that says its cause is not recorded', () => {
+    const [finding] = losses(run('a', { reviews: [review(0), review(30)], sendBacks: [sentBackAt(31, 'conflict')] }))
+    expect(finding?.key).toBe('approved-send-back:cause-unrecorded')
+    expect(finding?.detail).toBe('Rounds were sent back after both review seats approved. The cause was not recorded.')
   })
 
   test('one review gives no loss', () => {

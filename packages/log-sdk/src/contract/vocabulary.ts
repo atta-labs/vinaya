@@ -66,6 +66,21 @@ export const FINDING_CATEGORIES = [
   'unknown'
 ] as const
 
+/** Why a round was sent back to the developer. */
+export const SEND_BACK_CAUSES = [
+  'review-remark',
+  'round-test',
+  'local-checks',
+  'refused-push',
+  'red-ci',
+  'conflict',
+  'live-check',
+  'person-decision',
+  'no-result',
+  'other',
+  'unknown'
+] as const
+
 const OTHER_REASONS = ['other', 'unknown'] as const
 const PR_BODY_REASONS = [
   'legacy-brief-marker',
@@ -117,6 +132,7 @@ export const REFUSAL_REASONS = {
 export type PauseCause = (typeof PAUSE_CAUSES)[number]
 export type LogRulingKind = (typeof LOG_RULING_KINDS)[number]
 export type FindingCategory = (typeof FINDING_CATEGORIES)[number]
+export type SendBackCause = (typeof SEND_BACK_CAUSES)[number]
 
 /** The refusal reasons of a check: its own list when it has one, else `other` and `unknown`. */
 export function refusalReasonsFor(check: string): readonly string[] {

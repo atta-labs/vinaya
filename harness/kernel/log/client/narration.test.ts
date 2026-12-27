@@ -62,6 +62,7 @@ const REQUIRED: Record<string, Record<string, unknown>> = {
     outcome: 'green'
   },
   conflict_reentry: { task: 1, pr: 1, attempt: 1, bound: 3 },
+  sent_back: { round: 1, cause: 'conflict' },
   driver_exited: { task: 1, reason: 'finished', last_decision: 'none' },
   resumed: { round: 1, by: 'principal' }
 }

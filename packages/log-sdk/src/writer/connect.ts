@@ -148,6 +148,7 @@ export type LogHandle = {
   readonly round: {
     started(options: round.StartRound): SpanParent
     ended(options?: round.EndRound): void
+    sentBack(detail: round.SentBack): void
   }
   readonly phase: { ended(options: round.PhaseEnded): void }
   readonly agent: {
@@ -494,7 +495,8 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
     },
     round: {
       started: s((o: round.StartRound) => round.started(core, o)),
-      ended: g((o?: round.EndRound) => round.ended(core, o))
+      ended: g((o?: round.EndRound) => round.ended(core, o)),
+      sentBack: g((d: round.SentBack) => round.sentBack(core, d))
     },
     phase: { ended: g((o: round.PhaseEnded) => round.phaseEnded(core, o)) },
     agent: {

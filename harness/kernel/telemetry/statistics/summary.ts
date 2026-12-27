@@ -102,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 11
+export const SUMMARY_VERSION = 12
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -169,6 +169,29 @@ export type CheckJudged = {
   readonly writeRefused?: Figure<number>
 }
 
+/** One failing test file a red round test blocked on, with how its runs alone at the round's head ended. */
+export type SendBackTestSummary = {
+  readonly file: string
+  /** Whether the task had changed the file; null when the record does not say. */
+  readonly changed: boolean | null
+  readonly runs: number
+  readonly passed: number
+  readonly failed: number
+}
+
+/** One record of a round sent back, with its cause. */
+export type SendBackSummary = {
+  readonly at: Figure<string>
+  /** The round that was sent back. */
+  readonly round: number | null
+  /** One of the Log's send-back causes. */
+  readonly cause: string
+  /** The failing test files of a red round test that blocked, ten at most. */
+  readonly tests: readonly SendBackTestSummary[]
+  /** How many more files blocked than the record names. */
+  readonly testsOmitted: number
+}
+
 export type RunSummary = {
   /**
    * The `SUMMARY_VERSION` the summary was built with, stamped when collecting stores it. A summary stored before
@@ -200,6 +223,8 @@ export type RunSummary = {
   readonly roundSummaries: readonly RoundSummary[]
   readonly reviews?: readonly ReviewSummary[]
   readonly securityVerdicts?: readonly SecurityVerdict[]
+  /** One entry per record of a round sent back, in time order. Optional: older summaries have none. */
+  readonly sendBacks?: readonly SendBackSummary[]
   readonly approvedAt?: Figure<string>
   readonly publishedAt?: Figure<string>
   readonly mergedAt?: Figure<string>
@@ -782,6 +807,43 @@ function pauseEntriesOf(records: readonly OtelRecord[]): Figure<readonly PauseEn
 
 export const NOT_REVIEWED = 'not_reviewed'
 
+/** The run's send-back records, each with the failing files its parallel attribute lists name. */
+function sendBacksOf(records: readonly OtelRecord[]): SendBackSummary[] {
+  const events = new Map<string, OtelRecord>()
+  for (const record of records) {
+    if (isEvent(record, E.roundSentBack)) events.set(identityOf(record), record)
+  }
+  return [...events.values()].sort(byTime).map((record) => {
+    const a = record.attributes
+    const files = list(a, A.sendBackTestFiles) ?? []
+    const changed = list(a, A.sendBackTestChanged) ?? []
+    const counts = [A.sendBackTestRuns, A.sendBackTestPassed, A.sendBackTestFailed].map((key) => list(a, key) ?? [])
+    const count = (values: unknown[] | undefined, i: number): number => {
+      const value = values?.[i]
+      return typeof value === 'number' ? value : 0
+    }
+    return {
+      at: timeOf(record.time, 'no send-back time recorded'),
+      round: num(a, A.roundNumber),
+      cause: str(a, A.sendBackCause) ?? UNKNOWN_VALUE,
+      tests: files.flatMap((file, i) =>
+        typeof file !== 'string'
+          ? []
+          : [
+              {
+                file,
+                changed: changed[i] === 'true' ? true : changed[i] === 'false' ? false : null,
+                runs: count(counts[0], i),
+                passed: count(counts[1], i),
+                failed: count(counts[2], i)
+              }
+            ]
+      ),
+      testsOmitted: num(a, A.sendBackTestsOmitted) ?? 0
+    }
+  })
+}
+
 /** Verdict events have their own identities even when successive reviews share a round number. */
 function reviewsOf(records: readonly OtelRecord[]): {
   reviews: ReviewSummary[]
@@ -1076,6 +1138,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
           : unknown('no total time recorded'),
     timeToGreenMs: ended(timeToGreen, 'no time to green recorded'),
     ...reviewsOf(records),
+    sendBacks: sendBacksOf(records),
     approvedAt: timeOf(approved?.time ?? null, 'no approval time recorded'),
     publishedAt: timeOf(published?.time ?? null, 'no end of the publication step recorded'),
     mergedAt: timeOf(merged?.time ?? null, 'no merge time recorded'),

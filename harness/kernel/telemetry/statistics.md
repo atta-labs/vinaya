@@ -31,6 +31,7 @@ A run whose records hold no run start, neither the `vinaya.run.started` event no
 | `pauseEntries` | one entry per pause, in the order they started, as [Pauses](#pauses) says. Unknown when the run recorded no pause |
 | `reviews` | complete pairs of verdicts from two distinct recorded seats, in verdict time order. Each holds the time of the last verdict, whether both seats approved, the blocking count and each blocking remark's category (`unknown` when absent). Two verdict events from the two seats can form one pair. Each new pair counts once even when the round number repeats. A seat recorded `not_reviewed` returned no verdict: it completes no pair and is no security verdict |
 | `securityVerdicts` | each security verdict's time, approval and blocking count, including a security verdict without its other seat |
+| `sendBacks` | each `vinaya.round.sent_back` event, in time order: its time, the round sent back, the cause, the failing test files with whether the task changed each (null when not said) and its runs alone, and how many files it does not name |
 | `approvedAt` | the time of the latest approval stop rule written by one of the run's own processes |
 | `publishedAt` | the end time of the latest phase span for `publish-ready-for-merge` |
 | `mergedAt` | the time of the latest `vinaya.change.merged` event |
