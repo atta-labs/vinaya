@@ -89,6 +89,18 @@ Every later move has a fixed destination and a rule that decides it, so two chan
 
 `harness/kernel/tests/architecture-ratchet.ts` holds the token list, the matching rule, the scope walk, the baseline writer and the base comparison. It reads the committed baseline from `harness/kernel/tests/architecture-baseline.json` and the ownership map from `harness/kernel/tests/ownership-map.json`. `harness/kernel/tests/architecture.test.ts` keeps the import checks and compares the counts with the baseline. The build job of `.github/workflows/ci.yml` runs the ratchet test and the base comparison on every pull request.
 
+The registered `atta-labs/architecture` check runs before local reviews for every change. A rename or deletion can change a comparison even when the changed file contains no code. The check runs the same Bun test file and calls the counted architecture and long import comparison functions used by the build job. It compares with the merge base of the current commit and `BASE_SHA`, or with the merge base of the current commit and `origin/main` when `BASE_SHA` is unset. It reports each failed test and each comparison refusal as one finding, preserving any line breaks in refusal text. A failed test's finding holds what Bun printed before its result line and the reason Bun prints right after it, such as a timeout. A test run that ends without a verdict fails the check, and so does an unreadable base. If one comparison throws, the check reports that it ended without an answer and still runs the other comparison.
+
+<!-- VINAYA:CLAIM: vinaya.config.json contains:"run": "./harness/kernel/tests/architecture-check.ts", -->
+<!-- VINAYA:CLAIM: harness/kernel/tests/architecture-check.test.ts contains:scope: 'full', -->
+<!-- VINAYA:CLAIM: harness/kernel/tests/architecture-check.test.ts contains:expect(spec).not.toHaveProperty('include') -->
+<!-- VINAYA:CLAIM: harness/kernel/tests/architecture-check.ts contains:const ref = process.env.BASE_SHA?.trim() || 'origin/main' -->
+<!-- VINAYA:CLAIM: harness/kernel/tests/architecture-check.ts contains:run('git', ['merge-base', '--', 'HEAD', ref]) -->
+<!-- VINAYA:CLAIM: harness/kernel/tests/architecture-check.ts contains:comparisonFindings('counted architecture', compareBase, base) -->
+<!-- VINAYA:CLAIM: harness/kernel/tests/architecture-check.ts contains:comparisonFindings('long import', compareLongImportsToBase, base) -->
+<!-- VINAYA:CLAIM: harness/kernel/tests/architecture-check.ts contains:justFailed.details.push(line) -->
+<!-- VINAYA:CLAIM: harness/kernel/tests/architecture-check.ts contains:comparison against ${base} ended without an answer. -->
+
 <!-- VINAYA:CLAIM: harness/kernel/tests/architecture-ratchet.ts contains:const source = git(root, ['show', `${rev}:${SPLIT_MAP_PATH}`]) -->
 <!-- VINAYA:CLAIM: harness/kernel/tests/architecture-ratchet.ts contains:const [headSplitMap, baseSplitMap] = [readSplitMap(root, 'HEAD'), readSplitMap(root, base)] -->
 <!-- VINAYA:CLAIM: harness/kernel/tests/architecture-ratchet.ts contains:if (carriedFromBase(baseSplitMap, old, destinations)) continue -->

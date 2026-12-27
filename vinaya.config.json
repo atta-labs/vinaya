@@ -73,6 +73,16 @@
           "optional": true
         }
       }
+    },
+    "atta-labs/architecture": {
+      "run": "./harness/kernel/tests/architecture-check.ts",
+      "scope": "full",
+      "timeoutMs": 120000,
+      "env": {
+        "BASE_SHA": {
+          "optional": true
+        }
+      }
     }
   },
   "ci": {

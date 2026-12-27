@@ -319,6 +319,19 @@ function substitutionNotices(resolved: ResolvedCheck[]): CheckError[] {
     }))
 }
 
+/**
+ * A finding's words as the summary prints them. A message can carry line breaks
+ * from a file name, and GitHub reads a log line that starts with `::`, or holds
+ * `##[`, as a command to the runner. Both are broken apart on every line, and
+ * later lines are indented under the first. The JSON line keeps the message.
+ */
+function printable(message: string): string {
+  return message
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.replace(/^(\s*):(?=:)/, '$1\\:').replaceAll('##[', '#\\#['))
+    .join('\n    ')
+}
+
 export async function checkCommand(args: string[]): Promise<void> {
   const jsonOutput = args.includes('--json')
   const diffOnly = args.includes('--diff-only')
@@ -380,7 +393,7 @@ export async function checkCommand(args: string[]): Promise<void> {
       printJson({ checks: [outcome] })
     } else {
       process.stdout.write(`✗ ${outcome.name}: refused — no checks ran\n`)
-      for (const e of refusals) process.stdout.write(`    ${e.severity}: ${e.message}\n`)
+      for (const e of refusals) process.stdout.write(`    ${e.severity}: ${printable(e.message)}\n`)
     }
     process.exitCode = 1
     return
@@ -397,7 +410,7 @@ export async function checkCommand(args: string[]): Promise<void> {
   const notices = substitutionNotices(result.resolved)
   for (const notice of notices) emitCheckError(notice)
   if (!jsonOutput) {
-    for (const notice of notices) process.stdout.write(`⚠ ${notice.message}\n`)
+    for (const notice of notices) process.stdout.write(`⚠ ${printable(notice.message)}\n`)
   }
 
   // `--all` omits a check whose own workflow already reports it. Running it
@@ -460,7 +473,7 @@ export async function checkCommand(args: string[]): Promise<void> {
       const statusText = o.skipReason ? `${o.status} (${o.skipReason})` : o.status
       const advisoryMark = advisoryNames.has(o.name) ? ' — advisory' : ''
       process.stdout.write(`${symbol} ${o.name}: ${statusText} (${Math.round(o.durationMs)}ms)${advisoryMark}\n`)
-      for (const e of o.errors) process.stdout.write(`    ${e.severity}: ${e.message}\n`)
+      for (const e of o.errors) process.stdout.write(`    ${e.severity}: ${printable(e.message)}\n`)
     }
   }
 
