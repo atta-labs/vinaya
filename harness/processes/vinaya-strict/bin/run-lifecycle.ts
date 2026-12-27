@@ -127,6 +127,7 @@ import {
   usageLimitAgentFromDetail,
   usageLimitResetFromDetail
 } from '../loops/dev-review/driver/round-assess'
+import { detectSignInRefusal, signedInAgain, signInAgentFromDetail } from '../loops/dev-review/driver/sign-in-refusal'
 import { removedRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
 import type { HeldCleanVerdict } from '../loops/dev-review/driver/reviewer-dispatch'
 import type { ParsedLaunch } from '../loops/dev-review/dispatch/dispatch'
@@ -755,6 +756,8 @@ export interface RulingWatch {
    * policy) is continued by the watch as the driver's own, with no ruling, within the task's automatic recovery budget.
    */
   inputRecovery?: boolean
+  /** Whether a signed-out agent has signed in again since `pausedAt`; absent, the host's own check. */
+  signedInAgain?: (agent: AgentName, pausedAt: string) => boolean
 }
 
 type RateLimitPullRequest = { number: number; state: PrOpenState }
@@ -919,6 +922,9 @@ export async function watchForRuling(
     }
   }
   const isUsageLimit = isUsageLimitPauseDetail(held.detail)
+  // The agent a sign-in pause waits for: that pause takes no retry budget and needs no ruling.
+  const signedOut = signInAgentFromDetail(held.detail) as AgentName | null
+  if (signedOut !== null) narrate(`${signedOut} is signed out; waiting for the sign-in, then resuming`)
   const now = watch.now ?? Date.now
   let rateLimitDeadline: number | null = null
   let waitMs: number | null = null
@@ -1098,7 +1104,7 @@ export async function watchForRuling(
   // it as the driver's own. A spent budget reports itself and falls through to the ruling the pause asks for; a
   // budget that cannot be read is a refusal, never a guess.
   const inputChange = watch.inputRecovery === true && isInputChangePause(held.reason)
-  if ((isAutomaticRecoveryPause(held.reason) || inputChange) && !isUsageLimit) {
+  if ((isAutomaticRecoveryPause(held.reason) || inputChange) && !isUsageLimit && signedOut === null) {
     const spent = Math.max(
       deps.infrastructureRetries(task, root) ?? Number.POSITIVE_INFINITY,
       held.infrastructureRetries ?? 0
@@ -1202,6 +1208,54 @@ export async function watchForRuling(
     record?.decision === 'resume' &&
     record.authenticatedBy === claimed.authenticatedBy &&
     record.authenticatedFrom === claimed.authenticatedFrom
+  // A sign-in pause resumes as the driver's own once the agent is signed in again, or the task moved to the other
+  // agent; only on a pull request read as open and a resolution read as absent, so a failed read claims nothing.
+  const claimAfterSignIn = (agent: AgentName, pr: number | null): WatchResult | null => {
+    const runsOn = tolerate(() => deps.readPauseState(root, task)?.agent, held.agent)
+    const switched = runsOn !== undefined && runsOn !== agent
+    if (!switched && !(watch.signedInAgain ?? signedInAgain)(agent, held.pausedAt)) return null
+    try {
+      if (deps.readResolution(task, escalationId) !== null) return null
+      if (pr !== null) {
+        const state = deps.fetchPrState(pr)
+        if (state === 'MERGED' || state === 'CLOSED')
+          return { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr }
+      }
+    } catch (error) {
+      narrate(
+        `a read before the resume failed: ${error instanceof Error ? error.message : String(error)}; trying again`
+      )
+      return null
+    }
+    const escalationPr = escalationPrOf(held)
+    const authority = {
+      authenticatedBy: 'driver-self',
+      authenticatedFrom: `${escalationPr ?? `issue-${task}`}-sign-in`
+    }
+    claimed = authority
+    narrate(
+      switched
+        ? `${agent} is signed out and the task now runs on ${runsOn}; resuming without waiting`
+        : `${agent} is signed in again; resuming`
+    )
+    try {
+      deps.resolveEscalation(
+        task,
+        escalationId,
+        escalationPr,
+        'resume',
+        authority.authenticatedBy,
+        authority.authenticatedFrom
+      )
+      return { kind: 'recovered', escalationId }
+    } catch (error) {
+      if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
+      if (error instanceof WrongTargetResolutionError) return { kind: 'refused', message: error.message }
+      if (error instanceof StaleEscalationError) return { kind: 'recovered', escalationId }
+      narrate(`claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+      return null
+    }
+  }
   // A line at least every ten minutes on the watch's own clock, so a stalled watch shows in the driver log.
   const watchStartedAt = now()
   let lastHeartbeatAt = watchStartedAt
@@ -1224,10 +1278,15 @@ export async function watchForRuling(
     }
     const resolution = recordPending ? null : tolerate(() => deps.readResolution(task, escalationId), null)
     if (resolution?.decision === 'cancel') return { kind: 'cancelled' }
-    if (isOwnResume(resolution)) return { kind: 'ruled', escalationId }
+    if (isOwnResume(resolution))
+      return { kind: claimed?.authenticatedBy === 'driver-self' ? 'recovered' : 'ruled', escalationId }
     if (resolution !== null) return { kind: 'consumed' }
     // The pause's pull request, read again each tick so a pause bound to one since it was raised is watched too.
     const pr = tolerate(() => deps.readPauseState(root, task)?.prNumber ?? held.prNumber, held.prNumber)
+    if (signedOut !== null && !recordPending) {
+      const outcome = claimAfterSignIn(signedOut, pr)
+      if (outcome !== null) return outcome
+    }
     // The forge is read only when its wait has run out; the local reads above keep the configured interval.
     if (sinceForgeReadMs < forgeWaitMs) {
       await watch.sleep(watch.pollMs, stop)
@@ -1589,13 +1648,15 @@ export function roleTimeouts(
 /**
  * Wraps a spawn function so each agent launch's stdout is read, when the launch ends, the way the standalone dispatch
  * reads it (`detectUsageLimit`): a launch that ended on the vendor's usage limit is reported to `onLimit` with the
- * reset it named. The launch itself is unchanged.
+ * reset it named. A launch that ended on a refused sign-in (`detectSignInRefusal`) is reported to
+ * `onSignInRefused`. The launch itself is unchanged.
  */
 export function withUsageLimitWatch(
   spawnFn: SpawnFn,
   agent: AgentName,
   onLimit: (limit: UsageLimit) => void,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  onSignInRefused: () => void = () => {}
 ): SpawnFn {
   return (command, args, options) => {
     const child = spawnFn(command, args, options)
@@ -1606,6 +1667,7 @@ export function withUsageLimitWatch(
     child.on('close', (code) => {
       const limit = detectUsageLimit(agent, stdout, code, now())
       if (limit !== null) onLimit(limit)
+      else if (detectSignInRefusal(agent, stdout, code, now())) onSignInRefused()
     })
     return child
   }

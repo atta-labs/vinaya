@@ -47,7 +47,8 @@ import {
   realReviewRecordReaders,
   reviewRecordReason,
   type ReviewRecordReaders,
-  type ReviewRecordVerdict
+  type ReviewRecordVerdict,
+  type TrancheForgeReads
 } from './brief-assembly.js'
 import {
   PLAN_REVIEW_RECORD_MARKER,
@@ -64,7 +65,10 @@ import {
   makeCheckError,
   markedCommentBody,
   readPinnedFileImporters,
-  refuse
+  refuse,
+  runIssueChecks,
+  type UnreadTaskList,
+  validateRenderedBriefForIssue
 } from './forge/forge-write.js'
 import {
   readUnchangedRenames,
@@ -288,13 +292,19 @@ function principalAllowlist(): string[] {
  * edits — serializing against a plan that may never be dispatched costs a
  * whole task for nothing — while an open pull request is someone's branch
  * touching these files right now.
+ *
+ * A task list that cannot be read skips the brief render by default, as this
+ * gate's scope does; a caller about to write `body` as new text passes
+ * `onUnreadTaskList: 'refuse'`.
  */
 export async function validateIssueWriteGate(
   body: string,
   labels: string[],
   issue: number,
-  retryCommand: string
+  retryCommand: string,
+  opts: { onUnreadTaskList?: UnreadTaskList; forgeReads?: Pick<TrancheForgeReads, 'tranche'> } = {}
 ): Promise<void> {
+  const { forgeReads } = opts
   const { errors } = await collectTaskIssueErrors(
     body,
     null,
@@ -302,8 +312,12 @@ export async function validateIssueWriteGate(
     retryCommand,
     issue,
     { kind: 'edit', issueRef: String(issue) },
-    undefined,
-    'pull-requests'
+    forgeReads && {
+      computeRenderedBriefErrors: (input) => validateRenderedBriefForIssue({ ...input, forgeReads }),
+      runIssueChecks
+    },
+    'pull-requests',
+    opts.onUnreadTaskList
   )
   const blocking = errors.filter((e) => e.severity !== 'warning')
   if (blocking.length === 0) {
@@ -321,11 +335,12 @@ export async function validateIssueWriteGate(
 export async function runIssueWriteGate(
   issue: number,
   retryCommand: string,
-  ops: DispatchTrackerOps = defaultOps
+  ops: DispatchTrackerOps = defaultOps,
+  forgeReads?: Pick<TrancheForgeReads, 'tranche'>
 ): Promise<void> {
   const body = await ops.fetchIssueBody(issue)
   const labels = await ops.fetchIssueLabels(issue)
-  await validateIssueWriteGate(body, labels, issue, retryCommand)
+  await validateIssueWriteGate(body, labels, issue, retryCommand, { forgeReads })
 }
 
 export type DispatchRepairDeps = {
@@ -648,18 +663,20 @@ export function widenSurfaceInLine(
  * still under a broader `out:` glob — propagates verbatim), then the same
  * write gate `widenSurface` runs before its own edit. A caller that must
  * refuse before any supersede posts runs this first, so a widening the gate
- * refuses leaves the Issue and its frozen briefs exactly as they were.
+ * refuses leaves the Issue and its frozen briefs exactly as they were. It
+ * grades a new text, so a task list that cannot be read refuses it.
  */
 export async function gradeWidenedSurface(
   issue: number,
   addedGlobs: string[],
   retryCommand: string,
-  ops: DispatchTrackerOps = defaultOps
+  ops: DispatchTrackerOps = defaultOps,
+  forgeReads?: Pick<TrancheForgeReads, 'tranche'>
 ): Promise<void> {
   const body = await ops.fetchIssueBody(issue)
   const labels = await ops.fetchIssueLabels(issue)
   const { newBody } = widenSurfaceInLine(body, addedGlobs)
-  await validateIssueWriteGate(newBody, labels, issue, retryCommand)
+  await validateIssueWriteGate(newBody, labels, issue, retryCommand, { onUnreadTaskList: 'refuse', forgeReads })
 }
 
 /**
@@ -675,12 +692,13 @@ async function widenSurface(
   issue: number,
   addedGlobs: string[],
   retryCommand: string,
-  ops: DispatchTrackerOps = defaultOps
+  ops: DispatchTrackerOps = defaultOps,
+  forgeReads?: Pick<TrancheForgeReads, 'tranche'>
 ): Promise<void> {
   const body = await ops.fetchIssueBody(issue)
   const labels = await ops.fetchIssueLabels(issue)
   const { newBody } = widenSurfaceInLine(body, addedGlobs)
-  await validateIssueWriteGate(newBody, labels, issue, retryCommand)
+  await validateIssueWriteGate(newBody, labels, issue, retryCommand, { onUnreadTaskList: 'refuse', forgeReads })
   try {
     await ops.writeBody(issue, newBody)
   } catch (err) {
@@ -965,7 +983,11 @@ export type PrepareTaskDeps = {
 export type DispatchPostComment = (kind: 'issue', ref: string, marker: string, body: string) => MaybePromise<string>
 
 /** Every dispatch-owned tracker seam over one tracker: reads, edits, identity, comment lookup and the post. A test passes the in-memory tracker's ops here. */
-export function createDispatchTrackerDeps(ops: DispatchTrackerOps, principals?: () => string[]) {
+export function createDispatchTrackerDeps(
+  ops: DispatchTrackerOps,
+  principals?: () => string[],
+  forgeReads?: Pick<TrancheForgeReads, 'tranche'>
+) {
   return {
     repairIssue: ((issue, body, labels, retryCommand, repairDeps) =>
       repairIssueAtDispatch(
@@ -981,9 +1003,9 @@ export function createDispatchTrackerDeps(ops: DispatchTrackerOps, principals?: 
     resolveDispatchAuthorization: () => resolveDispatchAuthorization(ops, principals),
     resolveModelForDispatch: (agent: DispatchAgent, issue: number, explicitModel: string | undefined) =>
       resolveModelForDispatch(agent, issue, explicitModel, ops),
-    runIssueWriteGate: (issue: number, retryCommand: string) => runIssueWriteGate(issue, retryCommand, ops),
+    runIssueWriteGate: (issue: number, retryCommand: string) => runIssueWriteGate(issue, retryCommand, ops, forgeReads),
     widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) =>
-      widenSurface(issue, addedGlobs, retryCommand, ops)
+      widenSurface(issue, addedGlobs, retryCommand, ops, forgeReads)
   }
 }
 

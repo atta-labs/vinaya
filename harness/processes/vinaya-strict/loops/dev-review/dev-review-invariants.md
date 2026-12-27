@@ -40,8 +40,8 @@ harness. They are declared as support files, each with a reason.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:expect(implementation).toEqual(expectedImpl) -->
 Files that landed after the baseline, such as the driver-side publication
 of each Developer turn (`developer-publication.ts`) and its test, are
-recorded under `addedSinceBaseline`, so the checkout now holds 25 modules
-and 26 test files. The test fails when a file appears or
+recorded under `addedSinceBaseline`, so the checkout now holds 26 modules
+and 27 test files. The test fails when a file appears or
 disappears without a matching entry, so the baseline can never drift
 silently.
 

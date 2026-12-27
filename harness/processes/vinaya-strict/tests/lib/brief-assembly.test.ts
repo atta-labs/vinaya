@@ -1210,16 +1210,45 @@ describe('readinessForRender — what a preview and a start each hand the render
  * lets `forge-write.ts` route such an edit through `assembleAndRenderBrief`
  * instead of leaving the whole-brief render dormant.
  *
- * The lookup itself (`createForgeSource(...).getTranche(slug)`) goes through
+ * The live read (`createForgeSource(...).getTranche(slug)`) goes through
  * the forge-state `gh` module, whose `execFileSync('gh', ...)`
  * calls run against a `PATH` snapshotted into a module-level constant at
  * import time — a PATH-boundary fake bin placed after that snapshot is
- * silently ignored, so only the local, network-free guard (no resolvable
- * repo at all) is unit-testable here; the same live-network gap
- * `apps/cli/tests/commands/brief-render.test.ts` documents for
- * `assembleAndRenderBrief`'s own forge reads.
+ * silently ignored, so these cases hand the lookup its reader instead.
  */
 describe('resolveTrancheTaskId', () => {
+  const withRepo = async (run: () => Promise<void>): Promise<void> => {
+    const originalRepo = process.env.VINAYA_REPO
+    process.env.VINAYA_REPO = 'test-owner/test-repo'
+    try {
+      await run()
+    } finally {
+      if (originalRepo === undefined) delete process.env.VINAYA_REPO
+      else process.env.VINAYA_REPO = originalRepo
+    }
+  }
+  const listed = { tranche: async () => ({ tasks: [{ id: '1', issue: 501 } as never] }) }
+
+  it('leaves a failed read as a failure, never an empty answer', () =>
+    withRepo(async () => {
+      const reads = {
+        tranche: async (): Promise<never> => {
+          throw new Error('error connecting to api.github.com')
+        }
+      }
+      await expect(resolveTrancheTaskId('fixture-tranche', 501, reads)).rejects.toThrow('error connecting')
+    }))
+
+  it('gives the number of a task in the list', () =>
+    withRepo(async () => {
+      expect(await resolveTrancheTaskId('fixture-tranche', 501, listed)).toBe('1')
+    }))
+
+  it('gives nothing for a task the list does not hold', () =>
+    withRepo(async () => {
+      expect(await resolveTrancheTaskId('fixture-tranche', 502, listed)).toBeNull()
+    }))
+
   it('returns null when the repo cannot be resolved at all', () => {
     const originalRepo = process.env.VINAYA_REPO
     delete process.env.VINAYA_REPO

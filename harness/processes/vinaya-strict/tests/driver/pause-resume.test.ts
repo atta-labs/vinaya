@@ -36,6 +36,7 @@ import {
   FORGE_OUTAGE_PAUSE_DETAIL,
   MAX_INFRASTRUCTURE_RETRIES
 } from '@harness/workflow/loops/dev-review/driver/round-assess'
+import { signInPauseDetail } from '@harness/workflow/loops/dev-review/driver/sign-in-refusal'
 import { cleanupWorlds, type LoopWorld, makeWorld, outboxLines, withWorldEnv } from './dev-review-loop-harness'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
@@ -264,6 +265,24 @@ describe('renderPauseComment (pure) — O1: every pause reason renders its detai
       expect(body).not.toContain('A Principal ruling is needed')
     }
   })
+
+  for (const [agent, command] of [
+    ['claude', 'claude auth login'],
+    ['codex', 'codex login']
+  ] as const)
+    it(`${agent} signed out: the pull request and Issue comments name the sign-in command and ask for no ruling`, () => {
+      const detail = signInPauseDetail(agent)
+      for (const body of [
+        renderPauseComment(682, 'infrastructure', detail),
+        renderNoPushStopComment(631, 'task/issue-631', 'infrastructure', detail)
+      ]) {
+        expect(body).toContain(`\`${command}\``)
+        expect(body).toContain('No Principal ruling is needed')
+        expect(body).toContain('the run goes on by itself')
+        expect(body).not.toContain('A Principal ruling is needed')
+        expect(body).not.toContain('vinaya:ruling')
+      }
+    })
 
   it('says a running loop picks up a ruling and reserves --resume for a stopped process', () => {
     const body = renderPauseComment(682, 'escalation', 'a decision is needed')
