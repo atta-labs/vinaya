@@ -949,7 +949,7 @@ function reviewsOf(run: RunSummary): readonly ReviewSummary[] {
 
 /** What each recorded send-back cause reads as, after both review seats approved. */
 const APPROVED_SEND_BACK_WORDS: Readonly<Record<string, string>> = {
-  'review-remark': "a reviewer's remark",
+  'review-remark': 'a blocking remark from review',
   'round-test': "a test of the round's own run failed",
   'local-checks': 'the local checks failed',
   'refused-push': 'the push was refused',
@@ -992,7 +992,7 @@ function reviewLosses(runs: readonly RunSummary[], stops: readonly Stop[]): Loss
     if (next === undefined) return []
     const at = figureValue(review.at)
     const record = sendBackBetween(sendBacks, timestamp(at), timestamp(figureValue(next.at)))
-    // A red round test folded into the verdicts reads as a blocking finding, and is no reviewer's remark.
+    // A red round test folded into the verdicts reads as a blocking finding, and is no remark from review.
     const redTest = record?.cause === 'round-test'
     if (!redTest && review.blocking === 0 && !review.allApproved) return []
     const ms = excludingStops(timestamp(at), timestamp(figureValue(next.at)), stops)

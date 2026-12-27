@@ -1,6 +1,6 @@
 import type { PauseCause } from '@harness/kernel/log/schema'
-import type { SendBackCause, SendBackTest } from '@attalabs/vinaya-log-sdk'
-import { MAX_SEND_BACK_TESTS } from '@attalabs/vinaya-log-sdk/catalogue'
+import type { SendBackCause } from '@attalabs/vinaya-log-sdk/contract'
+import { MAX_SEND_BACK_TESTS, type SendBackTest } from '@attalabs/vinaya-log-sdk/catalogue'
 import { failedRoundTest, recordedForgeCi, returnedVerdicts, type SendBackKind, STATE_STEPS } from './actions'
 import { takeHandoffCause } from './pause-cause'
 import { type DevReviewLoopEventInput, type LoopConfig, taskStartFields } from '../tools/dev-review-policy/types'
