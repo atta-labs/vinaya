@@ -619,7 +619,7 @@ describe('a round sent back on a failed selected test', () => {
       expect(text).not.toMatch(/(?:5|five) isolated attempts/)
       expect(review).not.toMatch(/(?:5|five) isolated attempts/)
     }
-    // A round whose only failing file is flaky carries no red round at all.
+    // The Developer still sees the flaky file when review feedback alone requires a revision.
     const only = {
       ...results,
       'run-round-tests': mech(
@@ -635,7 +635,8 @@ describe('a round sent back on a failed selected test', () => {
         })
       )
     }
-    expect(roundTestFailureOf(only)).toBeNull()
+    expect(roundTestFailureOf(only)).toContain(`passed ${count} isolated attempts at the head`)
+    expect(roundTestFailureOf(only)).not.toContain('finding T1')
   })
 
   test('lists the pre-existing failing files apart, as failures on the default branch not to fix', () => {

@@ -2001,8 +2001,11 @@ async function runRoundTestsLocked(
     const withBase = (failure: RoundTestFailure): RoundTestFailure => {
       const run = reruns.get(failure.test)
       if (run === undefined) return failure
-      // A file whose capture named no failing case takes the cases of its first failed head attempt, never invented.
-      const headCases = run.atHead?.attempts.find((attempt) => attempt.outcome === 'failed')?.failedNames
+      // Only a completed failed attempt can supply missing cases for comparison with the base.
+      const headCases =
+        run.atHead?.timedOut === true
+          ? undefined
+          : run.atHead?.attempts.find((attempt) => attempt.outcome === 'failed')?.failedNames
       const names = (failure.names ?? []).length === 0 && headCases !== undefined ? headCases : failure.names
       return { ...failure, ...run, ...(names !== undefined ? { names } : {}) }
     }

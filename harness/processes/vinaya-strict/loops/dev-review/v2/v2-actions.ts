@@ -10,7 +10,7 @@ import {
   writePreReviewTests,
   writeRoundTestsSection
 } from '../driver/reviewer-dispatch'
-import { roundTestFailureOf } from '@harness/workflow/executing/developer-prompt'
+import { flakyRoundTestSummary, roundTestFailureOf } from '@harness/workflow/executing/developer-prompt'
 import { reviewOrderOf } from './review-order'
 import {
   checkPremiseAtHead,
@@ -595,13 +595,24 @@ const GATE_OUTPUT_QUOTED_CHARS = 4000
  * each long line, then the list of further failing files (the blocking ones kept longest).
  */
 function redBeforeReviewersText(recorded: RecordedRoundTests): string {
-  const text = (result: RecordedRoundTests['result'], lineLimit: number = GATE_OUTPUT_QUOTED_CHARS): string => {
-    const told = roundTestFailureOf({
-      'dispatch-reviewers': {
-        stdout: JSON.stringify({ round: recorded.round, attempt: 1, inputs: { manifest: { headSha: recorded.head } } })
-      },
-      'run-round-tests': { stdout: JSON.stringify({ ...recorded, result }) }
-    } as unknown as Results)
+  const text = (
+    result: RecordedRoundTests['result'],
+    lineLimit: number = GATE_OUTPUT_QUOTED_CHARS,
+    includeFlaky = true
+  ): string => {
+    const told = roundTestFailureOf(
+      {
+        'dispatch-reviewers': {
+          stdout: JSON.stringify({
+            round: recorded.round,
+            attempt: 1,
+            inputs: { manifest: { headSha: recorded.head } }
+          })
+        },
+        'run-round-tests': { stdout: JSON.stringify({ ...recorded, result }) }
+      } as unknown as Results,
+      includeFlaky
+    )
     return [
       "The round's small selection of tests ran before any reviewer started, and it is red.",
       (told ?? '')
@@ -630,19 +641,23 @@ function redBeforeReviewersText(recorded: RecordedRoundTests): string {
         : {})
     }
   }
-  const lineLimit = 300
+  if (fits(text(result))) return text(result)
+  const summary = flakyRoundTestSummary(recorded.result, false, true)
+  const suffix = summary ? `\n\n${summary}` : ''
+  const truncated = '\nAdditional details about recorded files were shortened for this handoff.'
+  const budget = GATE_OUTPUT_QUOTED_CHARS - suffix.length - truncated.length
   const blocking = new Set(blockingRoundTests(result))
-  const others = [...(result.otherFailures ?? [])].sort(
+  const files = [...(result.firstFailure ? [result.firstFailure] : []), ...(result.otherFailures ?? [])].sort(
     (a, b) => Number(blocking.has(b.test)) - Number(blocking.has(a.test))
   )
-  let omitted = result.otherFailuresOmitted ?? 0
-  result = { ...result, otherFailures: others }
-  while (!fits(text(result, lineLimit)) && others.length > 0) {
+  const [first, ...others] = files
+  const render = () => text({ ...result, ...(first ? { firstFailure: first } : {}), otherFailures: others }, 300, false)
+  let shortenedText = render()
+  while (shortenedText.length > budget && others.length > 0) {
     others.pop()
-    omitted += 1
-    result = { ...result, otherFailures: others, otherFailuresOmitted: omitted }
+    shortenedText = render()
   }
-  return text(result, lineLimit).slice(0, GATE_OUTPUT_QUOTED_CHARS)
+  return `${shortenedText.slice(0, budget)}${truncated}${suffix}`
 }
 
 /**

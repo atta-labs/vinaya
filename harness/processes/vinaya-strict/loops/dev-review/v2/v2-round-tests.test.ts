@@ -366,6 +366,61 @@ describe('the round runs its selected tests beside both reviewers', () => {
       expect(line).not.toContain('5 isolated attempts')
     })
 
+    test('a reviewer-only revision still names a cleared slow file and its passes', async () => {
+      const observed = await runV2('claude', {
+        roundTests: (call, head) => (call === 1 ? withRerun(head, slowRerun) : result(head, 'passed')),
+        reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+      })
+      expect(observed.outcome).toBe('completed')
+      const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+      expect(handoff?.stdout).toContain('R1-CR-1')
+      expect(handoff?.stdout).not.toContain('-T1')
+      expect(observed.prompts.developer[1]).toContain(
+        '`/repo/a.test.ts` at `/repo/a.test.ts:12`: passed 3 isolated attempts'
+      )
+    })
+
+    test('a shortened tests-first handoff keeps cleared pass counts and real omissions separate', async () => {
+      const observed = await runV2('claude', {
+        roundTestsSetting: () => 'change',
+        setUp: (world) => {
+          world.briefNote = '\n**Surface in:** `sample.ts`\n'
+        },
+        roundTests: (call, head) => {
+          if (call !== 1) return result(head, 'passed')
+          return {
+            ...red(head),
+            baseCommit: BASE,
+            otherFailuresOmitted: 2,
+            otherFailures: [
+              ...Array.from({ length: 35 }, (_, i) => ({
+                test: `red-${i}.test.ts`,
+                location: `red-${i}.test.ts:7`,
+                excerpt: 'error: broken\n'.repeat(100)
+              })),
+              { test: 'slow.test.ts', location: 'slow.test.ts:7', excerpt: '', ...slowRerun },
+              {
+                test: 'slower.test.ts',
+                location: 'slower.test.ts:7',
+                excerpt: '',
+                ...slowRerun,
+                atHead: { attempts: fiveGreen.attempts.slice(0, 4), timedOut: true as const }
+              }
+            ]
+          }
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      const prompt = observed.prompts.developer[1] ?? ''
+      expect(prompt).toContain('2 failing test files past the list limit')
+      expect(new Set(prompt.match(/\d+ failing test files past the list limit/g))).toEqual(
+        new Set(['2 failing test files past the list limit'])
+      )
+      expect(prompt).toContain('Passed 3 isolated attempts at the head: slow.test.ts')
+      expect(prompt).toContain('Passed 4 isolated attempts at the head: slower.test.ts')
+      expect(prompt).toContain('Additional details about recorded files were shortened')
+    })
+
     test('a slow file that passed alone leaves only the blocking file in the finding', async () => {
       const observed = await runV2('claude', {
         roundTests: (call, head) =>

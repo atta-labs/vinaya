@@ -1667,13 +1667,25 @@ export function recordedRoundTests(results: Results): RecordedRoundTests | null 
   }
 }
 
+/** The test result for the exact head and round the reviewers judged. */
+export function judgedRoundTests(results: Results): RecordedRoundTests['result'] | null {
+  const recorded = recordedRoundTests(results)
+  const dispatch = recordedDispatch(results)
+  return recorded &&
+    dispatch &&
+    recorded.round === dispatch.round &&
+    recorded.head === dispatch.inputs?.manifest.headSha
+    ? recorded.result
+    : null
+}
+
 /**
  * The red test the judged head carries: the round-test result when it is `failed` and was recorded for the head and
  * round the newest reviewer dispatch took its inputs at. A result for another head or round is absent.
  *
  * A failing file that also failed when run again at the round's base commit, on the same test cases, is
  * pre-existing. One cleared as flaky by its isolated runs is also left out of
- * the red test and its other failures and listed apart in `preExisting` and `flaky`. A round whose every failing
+ * the red test and its other failures. A round whose every failing
  * file is one of those carries no red test at all, so it is assessed as if its tests passed. Failing files past the
  * carried list were never rerun, so a round with any of them keeps its failure when no named file is blocking.
  * In that case the handoff names the omitted failures as a group and has no first blocking file.
@@ -1684,25 +1696,17 @@ export function failedRoundTest(results: Results): {
   otherFailuresOmitted: number
   /** The failing files that fail at the base commit too, each with its location: named, never blocking. */
   preExisting: Array<{ test: string; location: string }>
-  /** The files cleared as flaky by their isolated runs, with their locations and pass counts. */
-  flaky: Array<{ test: string; location: string; passes: number }>
   /** The unchanged failing files whose every failing case only outran a subprocess budget, each with its location: named, never blocking. */
   environment: Array<{ test: string; location: string }>
   /** The base commit the pre-existing files were checked at, when any were. */
   baseCommit?: string
 } | null {
-  const recorded = recordedRoundTests(results)
-  const dispatch = recordedDispatch(results)
-  const judged = dispatch?.inputs?.manifest.headSha
-  if (recorded === null || dispatch === null || judged === undefined) return null
-  if (recorded.round !== dispatch.round || recorded.head !== judged) return null
-  const result = recorded.result
-  if (result.outcome !== 'failed' || result.firstFailure === undefined) return null
+  const result = judgedRoundTests(results)
+  if (result?.outcome !== 'failed' || result.firstFailure === undefined) return null
   const omitted = result.otherFailuresOmitted ?? 0
   const named = namedRoundTestFailures(result)
   const blocking = named.filter((failure) => roundTestClassOf(failure, result.baseCommit) === 'blocking')
   const shared = named.filter((failure) => isPreExisting(failure, result.baseCommit))
-  const unstable = named.filter((failure) => isFlaky(failure, result.baseCommit))
   const slow = named.filter((failure) => isEnvironment(failure, result.baseCommit))
   const [first, ...others] = blocking
   if (first === undefined && omitted === 0) return null
@@ -1711,7 +1715,6 @@ export function failedRoundTest(results: Results): {
     otherFailures: others,
     otherFailuresOmitted: omitted,
     preExisting: shared.map(({ test, location }) => ({ test, location })),
-    flaky: unstable.map(({ test, location, atHead }) => ({ test, location, passes: atHead?.attempts.length ?? 0 })),
     environment: slow.map(({ test, location }) => ({ test, location })),
     ...(result.baseCommit !== undefined ? { baseCommit: result.baseCommit } : {})
   }

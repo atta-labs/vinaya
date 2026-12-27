@@ -16,6 +16,9 @@ import { commitAndPushPrompt } from '../loops/dev-review/actions/live-developer-
 import { turnResultCorrectionPrompt, turnResultInstruction } from '../loops/dev-review/driver/turn-result'
 import {
   failedRoundTest,
+  flakyRoundTests,
+  judgedRoundTests,
+  type RecordedRoundTests,
   type RoundTestAttempt,
   type RoundTestBaseRun,
   type RoundTestHeadRuns,
@@ -340,12 +343,17 @@ function noFailureFoundSentence(test: string, notFound: { log: string | null }):
 
 /**
  * The account of a round sent back on a red selected test: the failing test, its `file:line` and its failure lines
- * in a fence no backtick run inside them can close, or null when the round's tests did not fail for the judged head.
+ * in a fence no backtick run inside them can close, along with the flaky files even when only review feedback blocks.
  * The test name, location and output were sanitized when the round-test step recorded them; they stay untrusted.
  */
-export function roundTestFailureOf(results: Readonly<Record<string, StepNodeResult>>): string | null {
+export function roundTestFailureOf(
+  results: Readonly<Record<string, StepNodeResult>>,
+  includeFlaky = true
+): string | null {
   const failure = failedRoundTest(results)
-  if (failure === null) return null
+  const result = includeFlaky ? judgedRoundTests(results) : null
+  const flaky = result ? flakyRoundTestSummary(result, failure !== null) : ''
+  if (failure === null) return flaky || null
   const fenceFor = (excerpt: string) =>
     '`'.repeat(Math.max(3, Math.max(0, ...(excerpt.match(/`+/g) ?? []).map((run) => run.length)) + 1))
   const others =
@@ -372,18 +380,6 @@ export function roundTestFailureOf(results: Readonly<Record<string, StepNodeResu
           '',
           `These selected tests failed on the same head too, but they also fail on the default branch${failure.baseCommit ? ` (checked at ${failure.baseCommit.slice(0, 12)})` : ''}: they are pre-existing failures, not part of finding ${ROUND_TEST_FINDING_ID}, and do not block the round. Do not try to fix them in this task.`,
           ...failure.preExisting.map((shared) => `- \`${shared.test}\` at \`${shared.location}\``)
-        ]
-      : []
-  // Files cleared as flaky by their isolated runs are named apart with their actual pass counts.
-  const flaky =
-    failure.flaky.length > 0
-      ? [
-          '',
-          `These selected tests failed on the same head and passed the run at the base commit${failure.baseCommit ? ` (${failure.baseCommit.slice(0, 12)})` : ''}: they are flaky, not part of finding ${ROUND_TEST_FINDING_ID}, and do not block the round. Do not try to fix them in this task.`,
-          ...failure.flaky.map(
-            ({ test, location, passes }) =>
-              `- \`${test}\` at \`${location}\`: passed ${passes} isolated attempts at the head`
-          )
         ]
       : []
   // Unchanged files whose every failing case only outran a subprocess budget are a slow host's, never the task's.
@@ -420,9 +416,44 @@ export function roundTestFailureOf(results: Readonly<Record<string, StepNodeResu
       ? [`There were also ${omitted}. Run the round's test selection to identify those files.`]
       : []),
     ...preExisting,
-    ...flaky,
+    ...(flaky ? ['', flaky] : []),
     ...environment,
     ...(first ? [reproductionParagraph([first, ...failure.otherFailures])] : [])
+  ].join('\n')
+}
+
+/** Flaky files and their observed pass counts, even when the handoff has no blocking test finding. */
+export function flakyRoundTestSummary(
+  result: RecordedRoundTests['result'],
+  hasFinding: boolean,
+  compact = false
+): string {
+  if (result.outcome !== 'failed') return ''
+  const files = flakyRoundTests(result)
+  if (files.length === 0) return ''
+  if (compact) {
+    const byPasses = new Map<number, string[]>()
+    for (const { test, atHead } of files) {
+      const passes = atHead?.attempts.length ?? 0
+      const name = test.length > 48 ? `${test.slice(0, 12)}…${test.slice(-35)}` : test
+      byPasses.set(passes, [...(byPasses.get(passes) ?? []), name])
+    }
+    return [
+      'Flaky files cleared at the base (long paths shortened). Do not try to fix them in this task.',
+      ...Array.from(
+        byPasses,
+        ([passes, names]) => `- Passed ${passes} isolated attempts at the head: ${names.join(', ')}`
+      )
+    ].join('\n')
+  }
+  const base = result.baseCommit ? ` (${result.baseCommit.slice(0, 12)})` : ''
+  const finding = hasFinding ? `, not part of finding ${ROUND_TEST_FINDING_ID},` : ''
+  return [
+    `These selected tests failed on the same head and passed the run at the base commit${base}: they are flaky${finding} and do not block the round. Do not try to fix them in this task.`,
+    ...files.map(
+      ({ test, location, atHead }) =>
+        `- \`${test}\` at \`${location}\`: passed ${atHead?.attempts.length ?? 0} isolated attempts at the head`
+    )
   ].join('\n')
 }
 
