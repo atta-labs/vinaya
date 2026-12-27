@@ -1,5 +1,7 @@
 import type { DevReviewLoopEventInput, PauseReason } from '../tools/dev-review-policy/types'
+import { randomUUID } from 'node:crypto'
 import type { PauseCause } from '@harness/kernel/log/schema'
+import type { WordsToKeep } from './run-words'
 import { noteHandoffCause, pauseCauseOf } from './pause-cause'
 import type { EscalationRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
@@ -72,6 +74,8 @@ export interface HandoffRun {
   versions: () => InputVersions
   /** Halts the run through its run control. */
   halt: (reason: string) => void
+  /** Keeps the words of a stop on this machine; absent, none are kept. */
+  keepWords?: (words: WordsToKeep) => void
   /** True when the run continues a moved review input by itself, so such a pause spends one automatic recovery. */
   inputRecovery?: boolean
 }
@@ -181,6 +185,18 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       if (done !== null) return { ...done, repeated: true }
       const round = run.round()
       const head = run.head()
+      try {
+        run.keepWords?.({
+          id: `stop:${randomUUID()}`,
+          round,
+          type: 'stop',
+          kind: request.reason,
+          text: request.detail
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        ;(deps.report ?? defaultReport)(`the words of this stop could not be kept: ${message}`)
+      }
       // The run-ended `paused` reads the cause noted here, so a pause the handoff halts names the cause its site holds.
       const cause =
         request.reason === 'infrastructure'

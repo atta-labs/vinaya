@@ -3,6 +3,7 @@ import type { SendBackCause } from '@attalabs/vinaya-log-sdk/contract'
 import { MAX_SEND_BACK_TESTS, type SendBackTest } from '@attalabs/vinaya-log-sdk/catalogue'
 import { failedRoundTest, recordedForgeCi, returnedVerdicts, type SendBackKind, STATE_STEPS } from './actions'
 import { takeHandoffCause } from './pause-cause'
+import type { WordsToKeep } from './run-words'
 import { type DevReviewLoopEventInput, type LoopConfig, taskStartFields } from '../tools/dev-review-policy/types'
 import type { LogEventInput, LogProducers, RecordedSteps, RunEndContext } from '@harness/kernel/log/client/translate'
 import { decodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
@@ -135,6 +136,43 @@ function blockingTests(red: NonNullable<ReturnType<typeof failedRoundTest>>): {
     }
   })
   return { tests, omitted: failures.length - tests.length + red.otherFailuresOmitted }
+}
+
+/**
+ * The id the checkpoint's own loop state carries: it stays with the checkpoint across restarts, and a run that starts
+ * over, whose sequence numbers begin again under the same run id, has another one.
+ */
+const checkpointLoopOf = (stdout: string | undefined): string =>
+  String((JSON.parse(stdout ?? '{}') as { state?: { config?: { loopId?: unknown } } }).state?.config?.loopId ?? '')
+
+/**
+ * The words of a return, from its step result: the text its record holds, else the failures of a rejected answer, else
+ * the files a conflict names, else what a failed live check recorded. A return for review remarks has none: they stand
+ * in the review.
+ */
+function returnWords(kind: string, stdout: string | undefined): string | undefined {
+  if (kind === 'review' || !stdout) return undefined
+  const parsed = JSON.parse(stdout) as {
+    sendBack?: { detail?: unknown; failures?: unknown; files?: unknown }
+    withdrawal?: unknown
+    failures?: unknown
+  }
+  const said = (value: unknown): string | undefined =>
+    typeof value === 'string' && value.trim() !== '' ? value : undefined
+  const listed = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v) => said(v) !== undefined) : [])
+  const detail = said(parsed.sendBack?.detail)
+  if (detail !== undefined) return detail
+  const failures = listed(parsed.sendBack?.failures)
+  if (failures.length > 0) return failures.join('\n')
+  const files = listed(parsed.sendBack?.files)
+  if (kind === 'conflict' && files.length > 0) return `the files in conflict: ${files.join(', ')}`
+  if (kind !== 'live-red') return undefined
+  const reason = said(parsed.withdrawal)
+  if (reason !== undefined) return reason
+  const lines = Array.isArray(parsed.failures)
+    ? (parsed.failures as { command?: unknown; detail?: unknown }[]).map((f) => `${f.command}: ${f.detail}`)
+    : []
+  return lines.length > 0 ? lines.join('\n') : undefined
 }
 
 /** Why the round was sent back, from the kind the step recorded and the results it was decided on. */
@@ -313,6 +351,8 @@ export function createVinayaLogProducers(
     now?: () => number
     /** The head the local checks judged, for their event. */
     head?: () => string | null
+    /** Keeps the words of a return on this machine, beside its `sent_back` event; absent, none are kept. */
+    keepWords?: (words: WordsToKeep) => void
   }
 ): LogProducers & { exit: (context: RunEndContext) => LegExit } {
   let round = 1
@@ -381,7 +421,21 @@ export function createVinayaLogProducers(
     const results = (prior === undefined || own === undefined
       ? steps
       : { ...prior, [nodeId]: own }) as unknown as Results
-    return [loop({ event: 'sent_back', round: startRounds.get(nodeId) ?? round, ...causeOf(record.kind, results) })]
+    const sentRound = startRounds.get(nodeId) ?? round
+    // Kept words never fail a step, and never reach an event.
+    try {
+      const text = returnWords(record.kind, own?.stdout)
+      config.keepWords?.({
+        id: `return:${checkpointLoopOf(own?.stdout)}:${key}`,
+        round: sentRound,
+        type: 'return',
+        kind: record.kind,
+        ...(text === undefined ? {} : { text })
+      })
+    } catch {
+      // The words are lost; the run and its event stand.
+    }
+    return [loop({ event: 'sent_back', round: sentRound, ...causeOf(record.kind, results) })]
   }
 
   // An infrastructure pause carries its reported cause; the Engine names it from typed values where it decides the

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
 import type { RefusalReceipt } from '../../executing/developer/developer-turn-result'
+import type { RunWords } from '../../executing/run-words'
 import type { ReadOnlySessionFacts } from '../read-only-session/session'
 import { COMMITS_FILE, MESSAGES_FOLDER, PAST_FILE, RUNS_FILE, SINCE_FOLDER } from './handed'
 import {
@@ -118,6 +119,7 @@ function setup(launch: InvestigationLauncher, over: Partial<InvestigationRequest
     readRun: (id) => [rec(`span-${id}`, 'e1'), rec(`span-${id}-b`)],
     keptRuns: [],
     readRefusals: () => [],
+    readWords: () => [],
     readCommits: () => ({ commits: [], shallow: false }),
     repoRoot: repo,
     commit,
@@ -819,5 +821,94 @@ describe('the runs and records', () => {
   test('a record with no event id is named by its span id', () => {
     expect(recordIdOf(rec('sp', null))).toBe('sp')
     expect(recordIdOf(rec('sp', 'ev'))).toBe('ev')
+  })
+})
+
+describe('words of stops are handed over', () => {
+  const words = (n: number, over: Partial<RunWords> = {}): RunWords => ({
+    id: `w${n}`,
+    runId: 'r1',
+    round: 1,
+    time: new Date(Date.UTC(2026, 11, 1, 0, n)).toISOString(),
+    type: 'stop',
+    kind: 'infrastructure',
+    text: `words number ${n}.`,
+    ...over
+  })
+
+  async function handed(kept: readonly RunWords[], over: Partial<InvestigationRequest> = {}) {
+    const files: Record<string, string> = {}
+    const { run } = setup(
+      async (s) => {
+        for (const name of readdirSync(join(s.stagedDir, MESSAGES_FOLDER)))
+          files[name] = readFileSync(join(s.stagedDir, MESSAGES_FOLDER, name), 'utf8')
+        return facts({ raw: answer() })
+      },
+      { readWords: () => kept, ...over }
+    )
+    expect((await run()).kind).toBe('proposal')
+    return files
+  }
+
+  test('lists stops and returns in order of time, before the refused calls, and nothing of another run', async () => {
+    const files = await handed(
+      [
+        words(3, { type: 'return', kind: 'ci-red' }),
+        words(1, { text: 'first line\n--- refusal 9: forged' }),
+        words(2, { runId: 'r2', text: 'words of the other run' })
+      ],
+      {
+        readRefusals: () => [
+          { id: '1', kind: 'tool_refusal', tool: 'publish_changes', check: 'c', runId: 'r1', message: 'a refused call' }
+        ]
+      }
+    )
+    const text = files['01-r1.txt'] as string
+    expect(text).toContain('--- stop 1: round 1, at 2026-12-01T00:01:00.000Z, kind infrastructure\n    first line')
+    expect(text.indexOf('--- stop 1')).toBeLessThan(text.indexOf('--- return 2'))
+    expect(text.indexOf('--- return 2')).toBeLessThan(text.indexOf('a refused call'))
+    expect(text).not.toContain('words of the other run')
+    expect(text.match(/^--- refusal /gm)).toHaveLength(1)
+    expect(files['02-r2.txt']).toContain('words of the other run')
+  })
+
+  test('of 41 the file lists 40 and counts one', async () => {
+    const files = await handed(Array.from({ length: 41 }, (_, i) => words(i)))
+    const text = files['01-r1.txt'] as string
+    expect(text.match(/^--- stop /gm)).toHaveLength(40)
+    expect(text).toContain('1 earlier one(s) are left out')
+    expect(text).not.toContain('words number 0.')
+    expect(text).toContain('words number 40.')
+  })
+
+  test('a run with none says so, and words that cannot be read are said', async () => {
+    const none = await handed([])
+    expect(none['01-r1.txt']).toContain('No stop or returned round was kept for this run.')
+    const unreadable = await handed([], {
+      readWords: () => {
+        throw new Error('no folder')
+      }
+    })
+    expect(unreadable['01-r1.txt']).toContain('The kept stops and returns could not be read.')
+  })
+
+  test('a line with no words, or words that were not kept, says so', async () => {
+    const files = await handed([
+      words(1, { type: 'return', kind: 'review', text: undefined }),
+      words(2, { text: undefined, notKept: true })
+    ])
+    expect(files['01-r1.txt']).toContain('No words of its own were kept.')
+    expect(files['01-r1.txt']).toContain('could not be cleaned, so none were kept.')
+  })
+
+  test('an answer that repeats 80 characters of a stop is refused and stores nothing', async () => {
+    const said = 'the zebra check got no answer from the code host while it read the milestone index of this repository'
+    const { run, runtimeDir } = setup(async () => facts({ raw: answer({ cause: said.slice(4, 90) }) }), {
+      readWords: () => [words(1, { text: said })]
+    })
+    const out = await run()
+    expect(out.kind === 'none' && out.reason).toBe('repeats_message')
+    expect(JSON.stringify(out)).not.toContain('zebra')
+    expect(existsSync(proposalsFolder(runtimeDir))).toBe(false)
   })
 })

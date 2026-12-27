@@ -1317,3 +1317,22 @@ describe('a refused ready push names the part that refused', () => {
     expect(detail).not.toContain('failing test files')
   })
 })
+
+describe('the count of a refused push', () => {
+  const firstRefused = (observed: Awaited<ReturnType<typeof runV2>>) =>
+    observed.rawEvents.find((event) => event.event === 'ready_push')
+
+  test('a push refused by checks alone records no failed test', async () => {
+    const observed = await runV2('claude', {
+      hookRefuses: (attempt) => (attempt === 1 ? checksOutput('✗ surface-scope: fail (1ms)') : null)
+    })
+    expect(firstRefused(observed)).toMatchObject({ outcome: 'refused', failed: 0 })
+  })
+
+  test('a push refused by two failed test files records two', async () => {
+    const observed = await runV2('claude', {
+      failingTests: (attempt) => (attempt === 1 ? ['/repo/a.test.ts', '/repo/b.test.ts'] : [])
+    })
+    expect(firstRefused(observed)).toMatchObject({ outcome: 'refused', failed: 2 })
+  })
+})
