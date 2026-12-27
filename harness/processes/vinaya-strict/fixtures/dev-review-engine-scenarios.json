@@ -34,7 +34,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts",
-        "sha256": "ebd6b0d935967c5f6106e140a9c24d1329ac076c75cf38ce8d7718be974a85bb"
+        "sha256": "613b073804ecf927da30835220c82320ddf2796643fc4a8c4183fe9a41139b6a"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts",
