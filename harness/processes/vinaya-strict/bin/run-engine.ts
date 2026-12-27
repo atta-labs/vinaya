@@ -316,7 +316,12 @@ import {
 } from '../loops/dev-review/driver/pause-resume'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
-import { defaultTaskSweepAsyncDeps, sweepModernTasksAsync } from '../loops/dev-review/run-control/task-sweep'
+import {
+  defaultTaskSweepAsyncDeps,
+  removeFinishedTaskWorktree,
+  sweepModernTasksAsync,
+  type TaskWorktreeRemoval
+} from '../loops/dev-review/run-control/task-sweep'
 import { sweepAtTaskStart } from '@harness/kernel/telemetry/statistics-live'
 import {
   appendDriverLine,
@@ -2162,6 +2167,41 @@ export async function liveSweepTasks(
     await sweepAtTaskStart(task, taskRunId(runtimeDir, task), log)
   } catch (error) {
     log(`Log sweep failed: ${error instanceof Error ? error.message : String(error)}`, 'failed')
+  }
+}
+
+/** The live end-of-run removal: `removeFinishedTaskWorktree`, over this run's runtime directory. */
+export function liveRemoveWorktree(task: number, runtimeDir: string): Promise<TaskWorktreeRemoval> {
+  return removeFinishedTaskWorktree(task, { ...defaultTaskSweepAsyncDeps, runtimeDir: () => runtimeDir })
+}
+
+/** How long the end of a run waits for its worktree's removal before it ends without it. */
+const WORKTREE_REMOVAL_LIMIT_MS = 120_000
+
+function startRemovalTimer(expire: () => void, ms: number): () => void {
+  const timer = setTimeout(expire, ms)
+  return () => clearTimeout(timer)
+}
+
+/** Runs the removal within its time limit and says in one line what became of the worktree. Never throws. */
+async function removeWorktreeAtEnd(
+  remove: () => Promise<TaskWorktreeRemoval>,
+  say: (line: string, mark?: 'done' | 'failed') => void,
+  startTimer: (expire: () => void, ms: number) => () => void
+): Promise<void> {
+  let stopTimer = (): void => {}
+  const expired = new Promise<never>((_, reject) => {
+    stopTimer = startTimer(() => reject(new Error('no answer within two minutes')), WORKTREE_REMOVAL_LIMIT_MS)
+  })
+  try {
+    const { outcome, folder, reason } = await Promise.race([remove(), expired])
+    const said = { removed: 'Removed', kept: 'Kept', failed: 'Could not remove' }[outcome]
+    say(`${said} ${folder}: ${reason}`.replace(/\s+/g, ' '), outcome === 'failed' ? 'failed' : 'done')
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    say(`Could not remove the worktree of this task: ${reason}`.replace(/\s+/g, ' '), 'failed')
+  } finally {
+    stopTimer()
   }
 }
 
@@ -6459,6 +6499,7 @@ export async function readStartupRateLimitReset(signal: AbortSignal, gh = 'gh'):
  * Supervises the Engine for one flow v2 task: the run executes in a child process, in a group of its own, and a
  * child that crashes is replaced by a fresh one that continues from the checkpoint the first left. The recovery
  * boundary is this surviving process; losing it, its process group or the host is outside what it recovers.
+ * Once the child is gone and the reservation released, a run no signal stopped hands its task to `removeWorktree`.
  */
 export async function superviseLive(
   args: EngineArgs,
@@ -6470,6 +6511,10 @@ export async function superviseLive(
     /** The pull request state read behind a lost child of a completed run; absent, the forge's. */
     fetchPrState?: (pr: number) => PrOpenState
     source?: { root: string; origin: string; targetRoot?: string; transportEnv?: NodeJS.ProcessEnv }
+    /** Removes the finished task's worktree as the run ends; absent, nothing is removed. */
+    removeWorktree?: (task: number, runtimeDir: string) => Promise<TaskWorktreeRemoval>
+    /** Starts the removal's time limit and returns what stops it; absent, the process's own timer. */
+    removalTimer?: (expire: () => void, ms: number) => () => void
   } = {}
 ): Promise<number> {
   const logPath = loopLogPathFor(null, args.task, runtimeDir)
@@ -6516,6 +6561,8 @@ export async function superviseLive(
     if (!lock.acquired) throw new Error(lock.message)
   }
   const paused = (): number => readPauseState(runtimeDir, args.task)?.infrastructureRetries ?? 0
+  let exitCode: number
+  let childStopped = false
   try {
     const result = await superviseEngine({
       ...(source
@@ -6661,6 +6708,9 @@ export async function superviseLive(
         }
       },
       narrate: (line) => say(line),
+      childStoppedBySignal: () => {
+        childStopped = true
+      },
       reportStop: (outcome, detail) => {
         say(detail, 'failed')
         process.stderr.write(`run-engine: ${outcome}: ${detail}\n`)
@@ -6668,7 +6718,7 @@ export async function superviseLive(
       recordRecovery: ({ attempt, cause }) =>
         say(`Automatic recovery ${attempt} of ${MAX_INFRASTRUCTURE_RETRIES} (driver-self): ${cause}`)
     })
-    return signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
+    exitCode = signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
   } finally {
     stopSignals()
     try {
@@ -6677,6 +6727,12 @@ export async function superviseLive(
       if (source) releaseEngineReservation(runtimeDir, args.task, reservation.pid, token)
     }
   }
+  // A signal may reach the supervisor or the child alone. The exit code cannot say: a cancel ends with 130 too.
+  const remove = opts.removeWorktree
+  if (remove && signalled === null && !childStopped) {
+    await removeWorktreeAtEnd(() => remove(args.task, runtimeDir), say, opts.removalTimer ?? startRemovalTimer)
+  }
+  return exitCode
 }
 
 export interface EngineHost {
@@ -6686,6 +6742,8 @@ export interface EngineHost {
   readTaskHold?: (issue: number) => TaskHold | null
   /** Replaces the reads and writes `--resume` settles its claim with. */
   resumeDeps?: ResumeDeps
+  /** Replaces the supervision of a flow version 2 run. */
+  supervise?: typeof superviseLive
 }
 
 export async function main(
@@ -6736,10 +6794,11 @@ export async function main(
           const resumedTrial = trialFor(continued.args.agent)
           bindTrialRun(runtimeDir, continued.args.task, trialAsked)
           if (continued.loaded.flowKey === 'v2' && process.env[ENGINE_CHILD_ENV] !== '1')
-            return superviseLive(continued.args, runtimeDir, {
+            return (host.supervise ?? superviseLive)(continued.args, runtimeDir, {
               rulingsOwed: by === 'principal',
               resumeBy: by,
-              source: sourceFor(runtimeDir, continued.args.task)
+              source: sourceFor(runtimeDir, continued.args.task),
+              removeWorktree: liveRemoveWorktree
             })
           return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, {
             rulingsOwed: true,
@@ -6783,7 +6842,10 @@ export async function main(
   bindTrialRun(runtimeDir, args.task, trialAsked)
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
   if (loaded.flowKey === 'v2' && !isChild)
-    return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
+    return (host.supervise ?? superviseLive)(args, runtimeDir, {
+      source: sourceFor(runtimeDir, args.task),
+      removeWorktree: liveRemoveWorktree
+    })
   if (isChild && loaded.flowKey === 'v2' && sourceRoot !== undefined) {
     const token = process.env[ENGINE_SOURCE_LOCK_ENV]
     const supervisor = Number(process.env[ENGINE_SOURCE_SUPERVISOR_ENV])

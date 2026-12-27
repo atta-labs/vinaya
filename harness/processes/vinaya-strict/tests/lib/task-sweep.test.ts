@@ -37,7 +37,8 @@ import {
   type TaskSweepAsyncDeps,
   type TaskSweepDeps,
   worktreeHasUncommittedAsync,
-  worktreeHasUnpushedCommitsAsync
+  worktreeHasUnpushedCommitsAsync,
+  removeFinishedTaskWorktree
 } from '../../loops/dev-review/run-control/task-sweep.js'
 import { runPath } from '@harness/kernel/run-paths.js'
 
@@ -1162,5 +1163,118 @@ describe('sweepModernTasksAsync — Engine run folders under engine-runs/', () =
     expect(worktrees).toEqual(['/repo/.worktrees/task/issue-5'])
     expect([...rmPaths].sort()).toEqual([runFolder, taskFolder].sort())
     expect(report.removed).toHaveLength(3)
+  })
+})
+
+describe("removes one finished task's worktree", () => {
+  const entries = [1, 2, 3].map((n) => ({
+    path: `/repo/.worktrees/task/issue-${n}`,
+    branch: `task/issue-${n}`,
+    locked: false
+  }))
+
+  /** Three finished tasks, each with its task folder and Engine run folder; the removal of task 2 is asked for. */
+  function finished(overrides: Partial<TaskSweepAsyncDeps> = {}) {
+    const root = tempDir('vinaya-remove-own-')
+    const folders = [1, 2, 3].flatMap((n) => [runPath(root, n, { area: 'task' }), join(root, 'engine-runs', String(n))])
+    for (const folder of folders) mkdirSync(folder, { recursive: true })
+    const removed: string[] = []
+    const { deps, rmPaths } = engineAsyncDeps(root, {
+      listWorktrees: async () => ({ main: '/repo', entries }),
+      fetchPrForBranch: async () => ({ number: 9, state: 'MERGED' }),
+      removeWorktree: async (_main, path) => {
+        removed.push(path)
+      },
+      ...overrides
+    })
+    return { deps, removed, rmPaths, folders }
+  }
+
+  it('removes the named task’s worktree alone and leaves every folder', async () => {
+    const { deps, removed, rmPaths, folders } = finished()
+    expect(await removeFinishedTaskWorktree(2, deps)).toEqual({
+      outcome: 'removed',
+      folder: 'worktree .worktrees/task/issue-2',
+      reason: 'PR #9 is merged, fully pushed and clean'
+    })
+    expect(removed).toEqual(['/repo/.worktrees/task/issue-2'])
+    expect(rmPaths).toEqual([])
+    for (const folder of folders) expect(existsSync(folder)).toBe(true)
+  })
+
+  const keeps: [string, Partial<TaskSweepAsyncDeps>, string][] = [
+    ['an uncommitted change', { worktreeHasUncommitted: async () => true }, 'uncommitted changes'],
+    ['a commit the remote lacks', { worktreeHasUnpushedCommits: async () => true }, 'commits the remote lacks'],
+    [
+      'a lock',
+      { listWorktrees: async () => ({ main: '/repo', entries: entries.map((e) => ({ ...e, locked: true })) }) },
+      'locked'
+    ],
+    ['an open pull request', { fetchPrForBranch: async () => ({ number: 4, state: 'OPEN' }) }, 'PR #4 is open'],
+    ['a missing pull request', { fetchPrForBranch: async () => null }, 'no pull request'],
+    [
+      'a live run of the task',
+      {
+        readDriverLockForScope: (_root, scope) => (scope === 2 ? { pid: 4242, startedAt: 'now' } : null),
+        isDriverPidAlive: () => true
+      },
+      'live driver lock'
+    ],
+    [
+      'a code host that cannot be read',
+      {
+        fetchPrForBranch: async () => {
+          throw new Error('gh: offline')
+        }
+      },
+      'gh: offline'
+    ],
+    [
+      'a branch that cannot be read',
+      {
+        developerBranchFor: async () => {
+          throw new Error('gh: offline')
+        }
+      },
+      'gh: offline'
+    ]
+  ]
+  for (const [name, overrides, reason] of keeps) {
+    it(`keeps it on ${name}, with the reason`, async () => {
+      const { deps, removed } = finished(overrides)
+      const result = await removeFinishedTaskWorktree(2, deps)
+      expect(result.outcome).toBe('kept')
+      expect(result.reason).toContain(reason)
+      expect(removed).toEqual([])
+    })
+  }
+
+  it('keeps it when a change is made between the two reads', async () => {
+    let reads = 0
+    const { deps, removed } = finished({ worktreeHasUncommitted: async () => ++reads > 1 })
+    const result = await removeFinishedTaskWorktree(2, deps)
+    expect(result).toMatchObject({ outcome: 'kept', reason: 'it has uncommitted changes' })
+    expect(removed).toEqual([])
+  })
+
+  it('keeps it when the task folders cannot be listed, and says so', async () => {
+    const notAFolder = join(tempDir('vinaya-remove-unlisted-'), 'file')
+    writeFileSync(notAFolder, '')
+    const { deps, removed } = finished({ runtimeDir: () => notAFolder })
+    const result = await removeFinishedTaskWorktree(2, deps)
+    expect(result).toMatchObject({ outcome: 'kept' })
+    expect(result.reason).toContain('task folders could not be listed')
+    expect(removed).toEqual([])
+  })
+
+  it('reports a removal that throws', async () => {
+    const { deps } = finished({
+      removeWorktree: async () => {
+        throw new Error('disk busy')
+      }
+    })
+    const result = await removeFinishedTaskWorktree(2, deps)
+    expect(result.outcome).toBe('failed')
+    expect(result.reason).toContain('disk busy')
   })
 })

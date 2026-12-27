@@ -916,7 +916,8 @@ async function sweepEngineRunsAsync(
 
 // --- task worktrees under `.worktrees/` -------------------------------------
 // Every task the loop runs gets its own checkout, with its own installed
-// dependencies, and nothing else ever removes it. Same decision as a task
+// dependencies. Its own run removes it as it ends, and the start-of-run sweep
+// removes what was left. Both make the same decision as for a task
 // folder, on a second location — but a checkout can hold work that exists
 // nowhere else, so on top of the pull-request state it must also be fully
 // pushed and clean.
@@ -979,6 +980,72 @@ async function classifyWorktree(
   }
 }
 
+/** The worktrees the loop may ever remove: those under the main worktree's `.worktrees/`. */
+function loopWorktrees(listing: WorktreeListing): WorktreeEntry[] {
+  const worktreesDir = `${resolvePath(listing.main, '.worktrees')}${sep}`
+  return listing.entries.filter((e) => resolvePath(e.path).startsWith(worktreesDir))
+}
+
+function worktreeLabel(listing: WorktreeListing, entry: WorktreeEntry): string {
+  return `worktree ${resolvePath(entry.path).slice(resolvePath(listing.main).length + 1)}`
+}
+
+export type TaskWorktreeRemoval = { outcome: 'removed' | 'kept' | 'failed'; folder: string; reason: string }
+
+/** Every task folder's name, for the live-lock read; `null` when the directory is there and cannot be listed. */
+function taskFolderNames(root: string): string[] | null {
+  try {
+    return readdirSync(tasksExecutionRoot(root))
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null
+  }
+}
+
+/**
+ * Removes one finished task's worktree, for the run of that task that is ending: the worktree of the task's
+ * developer branch, decided by `classifyWorktree` as the start-of-run sweep decides it, and decided a second
+ * time immediately before the removal. No branch counts as the caller's own: the caller has released its
+ * driver lock, so a live lock on the task is another run of it. No task folder and no Engine run folder is touched.
+ */
+export async function removeFinishedTaskWorktree(
+  task: number,
+  deps: TaskSweepAsyncDeps = defaultTaskSweepAsyncDeps
+): Promise<TaskWorktreeRemoval> {
+  const unnamed = 'the worktree of this task'
+  let listing: WorktreeListing
+  let branch: string
+  try {
+    listing = await deps.listWorktrees()
+    branch = await deps.developerBranchFor(task)
+  } catch (err) {
+    return { outcome: 'kept', folder: unnamed, reason: `could not look it up: ${message(err)}` }
+  }
+  const entry = loopWorktrees(listing).find((e) => e.branch === branch)
+  if (!entry) {
+    return { outcome: 'kept', folder: unnamed, reason: `no worktree under .worktrees/ has \`${branch}\` checked out` }
+  }
+  const folder = worktreeLabel(listing, entry)
+  const root = deps.runtimeDir()
+  const classify = async (): Promise<WorktreeClass> => {
+    const names = taskFolderNames(root)
+    if (names === null) {
+      return { kind: 'keep', reason: 'the task folders could not be listed, so a live run cannot be ruled out' }
+    }
+    return classifyWorktree(entry, await liveTaskBranches(root, names, deps), null, deps)
+  }
+
+  const first = await classify()
+  if (first.kind === 'keep') return { outcome: 'kept', folder, reason: first.reason }
+  const recheck = await classify()
+  if (recheck.kind === 'keep') return { outcome: 'kept', folder, reason: recheck.reason }
+  try {
+    await deps.removeWorktree(listing.main, entry.path)
+  } catch (err) {
+    return { outcome: 'failed', folder, reason: `finished (${recheck.reason}) but ${message(err)}` }
+  }
+  return { outcome: 'removed', folder, reason: recheck.reason }
+}
+
 async function sweepWorktreesAsync(
   root: string,
   folderNames: string[],
@@ -994,8 +1061,7 @@ async function sweepWorktreesAsync(
   } catch {
     return { removed, kept }
   }
-  const worktreesDir = `${resolvePath(listing.main, '.worktrees')}${sep}`
-  const candidates = listing.entries.filter((e) => resolvePath(e.path).startsWith(worktreesDir))
+  const candidates = loopWorktrees(listing)
   if (candidates.length === 0) return { removed, kept }
 
   let ownBranch: string | null = null
@@ -1024,7 +1090,7 @@ async function sweepWorktreesAsync(
   }
 
   for (const entry of candidates) {
-    const label = `worktree ${resolvePath(entry.path).slice(resolvePath(listing.main).length + 1)}`
+    const label = worktreeLabel(listing, entry)
     const cls = await classifyWorktree(entry, liveBranches, ownBranch, deps)
     if (cls.kind === 'keep') {
       record(label, false, `kept — ${cls.reason}`)
