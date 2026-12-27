@@ -12,12 +12,13 @@ import {
   NARRATION_KINDS,
   type NarrationKind,
   type NarrationLine,
+  pauseWords,
   reasonWaitsOn,
   type SeatNames
 } from '@attalabs/vinaya-log-sdk/narration'
 import { lookupRole, registeredRoles } from '../roles'
 
-export { NARRATION_KINDS, reasonWaitsOn }
+export { NARRATION_KINDS, pauseWords, reasonWaitsOn }
 export type { NarrationKind, NarrationLine }
 
 /** The earlier events that end a span: their record needs the event that opened the span read first. */

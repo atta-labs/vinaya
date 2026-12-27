@@ -263,6 +263,7 @@ const ROOT_ENTRY_NAMES = [
   'logHookHost',
   'mergeCommandHooks',
   'narrate',
+  'pauseWords',
   'processAndRunnerOf',
   'readFields',
   'readOtlpDocument',
