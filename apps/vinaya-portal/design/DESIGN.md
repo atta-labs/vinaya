@@ -157,7 +157,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | One task on the board | State, title and run facts; rounds as stations on one wire; rounds left; pull request; what happens now | `LineRow`, `mission-control/line-row.tsx` | Mission Control’s Line view | live |
 | Every task on one time axis | A round as a box, each seat’s turn as a bar at its recorded time, the facts and what happens now beside it | `ClockView`, `mission-control/board-clock.tsx` | Mission Control’s Clock view | live |
 | Tasks by state beside one task in full | Two columns that scroll each on its own: the list, and the picked task’s four steps, rounds, facts and terminal | `ConsoleView`, `mission-control/board-console.tsx` | Mission Control’s Console view | live |
-| Answers under the steps of a run | Four station tiles on one wire with the answer cards under each | `StatisticsLine`, `statistics/views.tsx` | Statistics’ Line view | live |
+| Every question beside the picked answer | Two columns that scroll each on its own: the questions, and the picked answer with its table | `StatisticsList`, `statistics/views.tsx` | Statistics’ List view | live |
 | Statistics: questions, board, one answer | The real board on demo data | `StatisticsBoardPanel`, `StatisticsQuestionsPanel`, `StatisticsPeek`, `site/brain/statistics/_components/StatisticsShowcase.tsx` | `/brain/statistics`, `/brain` | live |
 | A finding and its evidence | Cropped windows, run lists, bars | `site/brain/findings/_components/shots.tsx` | `/brain/findings`, `/brain` | live |
 | A proposal and its approval | Cropped windows, icon rows, versions | `site/brain/proposals/_components/shots.tsx` | `/brain/proposals`, `/brain` | live |

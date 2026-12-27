@@ -41,7 +41,7 @@ import { PERSON_NEEDED_STATES } from './task-drawer'
 import { countedTo, roundLasted, runningMs, trackerHref, waitedMs } from './task-facts'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
 import { type Reconnect, useReconnect } from './use-reconnect'
-import { useRoomBelow } from './use-room-below'
+import { useRoomBelow } from '../lib/use-room-below'
 
 /** From this window width, Tailwind's `lg`, the rounds and the terminal stand side by side and fill the window. */
 const COLUMNS_FROM = 1024

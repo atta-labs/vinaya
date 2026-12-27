@@ -95,11 +95,11 @@ export function countText(count: number): string {
 
 /**
  * A token count, in full (`1,204,300`) or `compact` for a figure read at a glance (`940`, `12K`, `1.9M`). `partial` marks
- * a sum that misses a part: `+` where there is room for a mark, ` + unknown` where there is room for the word.
+ * a sum that misses a part: `+`.
  */
 export function tokenText(
   tokens: number | null,
-  { compact = false, partial = '' }: { compact?: boolean; partial?: '' | '+' | ' + unknown' } = {}
+  { compact = false, partial = '' }: { compact?: boolean; partial?: '' | '+' } = {}
 ): string {
   if (tokens === null) return UNKNOWN_WORD
   return (compact ? compactText(tokens) : countText(tokens)) + partial

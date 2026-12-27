@@ -31,7 +31,7 @@ import {
 } from '../components'
 import { countText } from '../lib/format'
 
-const VIEW_LABELS: Record<StatisticsView, string> = { overview: 'Overview', line: 'Line', list: 'List' }
+const VIEW_LABELS: Record<StatisticsView, string> = { overview: 'Overview', list: 'List' }
 const KIND_LABELS: Record<StatisticsKind, string> = { loop: 'Loop tasks', vibe: 'Vibe issues' }
 
 const CHIP = 'flex-none rounded-full px-3.5 text-foreground'
@@ -120,7 +120,6 @@ export function StatisticsHead({
   picture?: boolean
 }) {
   const vibe = shown.kind === 'vibe'
-  const views = vibe ? STATISTICS_VIEWS.filter((view) => view !== 'line') : STATISTICS_VIEWS
   return (
     <section aria-label='Views and filters' data-slot='statistics-head'>
       <Frame>
@@ -148,10 +147,10 @@ export function StatisticsHead({
               // a picture shows one view and offers no other
               className={picture ? 'hidden' : undefined}
               aria-label='View'
-              value={vibe && shown.view === 'line' ? 'overview' : shown.view}
+              value={shown.view}
               onValueChange={(view) => onShownChange({ ...shown, view: view as StatisticsView })}
             >
-              {views.map((view) => (
+              {STATISTICS_VIEWS.map((view) => (
                 <ToggleGroupItem key={view} value={view}>
                   {VIEW_LABELS[view]}
                 </ToggleGroupItem>

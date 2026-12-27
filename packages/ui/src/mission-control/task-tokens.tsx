@@ -2,13 +2,10 @@
 
 import { seatTitle, type TaskView } from '@vinaya/mission-control'
 import { Flex, Heading, Text } from '../components'
-import { tokenText, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
-import { roundTokens, taskTokens, type TokenCount } from './task-facts'
+import { roundTokens, taskTokens, tokenWords } from './task-facts'
 import { Details, Panel } from './task-panel'
 
-const tokenWords = ({ known, partial }: TokenCount) => tokenText(known, { partial: partial ? ' + unknown' : '' })
-
-/** Each role's tokens in each round, and the task's total; a count the Log does not hold is written "unknown". */
+/** Each role's tokens in each round, and the task's total; what the Log holds no count of is named, with why. */
 export function TaskTokens({
   task,
   picture = false,
@@ -18,6 +15,7 @@ export function TaskTokens({
   picture?: boolean
   bare?: boolean
 }) {
+  const total = taskTokens(task)
   const counts = task.rounds.map((round) => ({ n: round.n, rows: roundTokens(round) }))
   return (
     <Panel title='Tokens' picture={picture} bare={bare}>
@@ -30,12 +28,18 @@ export function TaskTokens({
             <Details className='gap-1' rows={rows.map(({ role, count }) => [seatTitle(role), tokenWords(count)])} />
           ) : (
             <Text as='span' size='sm' family='mono' tone='muted'>
-              {UNKNOWN}
+              not counted
             </Text>
           )}
         </Flex>
       ))}
-      <Details rows={[['Total', tokenWords(taskTokens(task))]]} />
+      <Details rows={[['Total', tokenWords(total)]]} />
+      {/* a picture on a page is too small for it */}
+      {total.partial && !picture ? (
+        <Text size='sm' tone='muted' className='m-0'>
+          Tokens are counted when a turn ends. A turn still at work, or cut off before its end, has no count.
+        </Text>
+      ) : null}
     </Panel>
   )
 }

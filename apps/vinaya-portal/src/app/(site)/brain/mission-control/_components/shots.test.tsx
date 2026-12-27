@@ -17,8 +17,8 @@ describe('the pictures of Mission Control', () => {
     expect(html).toContain('vinaya pr rule')
   })
 
-  it('shows a count the Log does not hold as unknown', () => {
-    expect(renderToStaticMarkup(<TokensShot />)).toContain('unknown')
+  it('says which count the Log does not hold', () => {
+    expect(renderToStaticMarkup(<TokensShot />)).toContain('not counted')
   })
 
   it('shows a run at work, one that is late and one presumed dead', () => {

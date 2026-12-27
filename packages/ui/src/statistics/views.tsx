@@ -1,7 +1,6 @@
 'use client'
 
 import {
-  STATISTICS_STATIONS,
   STATISTICS_TOPICS,
   type StatisticsAnswer,
   type StatisticsAnswerId,
@@ -10,21 +9,12 @@ import {
   type StatisticsLinks,
   type StatisticsVibe
 } from '@vinaya/statistics'
-import { ArrowUpRight, ListChecks } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import type { ReactNode } from 'react'
-import {
-  ActivityGlyph,
-  Button,
-  Frame,
-  FrameSurface,
-  Heading,
-  PullRequestIcon,
-  StationTile,
-  Text,
-  Wire
-} from '../components'
+import { Button, Frame, FrameSurface, Heading, Text } from '../components'
 import { NextLink } from '../lib/next-link'
-import { seatMark } from '../mission-control/task-words'
+import { ScrollBox } from '../lib/scroll-box'
+import { useRoomBelow } from '../lib/use-room-below'
 import { cn } from '../lib/utils'
 import { StatisticsPanelTitle } from './about'
 import { StatisticsAnswerCard, UNKNOWN_FIGURE } from './answer-card'
@@ -86,77 +76,6 @@ export function StatisticsOverview({
         )
       })}
     </div>
-  )
-}
-
-const GLYPHS: Record<string, ReactNode> = {
-  agents: <ActivityGlyph size='lg' mark={seatMark('developer')} state='working' seat='developer' animated={false} />,
-  checks: <ListChecks aria-hidden className='size-6' />,
-  reviewers: (
-    <>
-      <ActivityGlyph size='lg' mark={seatMark('code-reviewer')} state='working' seat='code-reviewer' animated={false} />
-      <ActivityGlyph size='lg' mark={seatMark('security')} state='working' seat='security' animated={false} />
-    </>
-  ),
-  green: <PullRequestIcon state='approved' size='md' className='border-transparent [&>svg]:size-6' />
-}
-
-/** The steps a change passes, on one wire, the answers of each step under it. */
-export function StatisticsLine({
-  answers,
-  topic,
-  open
-}: {
-  answers: readonly StatisticsAnswer[]
-  topic: string | null
-  open: StatisticsOpen
-}) {
-  const wanted = STATISTICS_TOPICS.find((each) => each.id === topic)?.answers
-  return (
-    <section aria-label='The line of a run' data-slot='statistics-line'>
-      <Frame>
-        <ol className='m-0 grid list-none grid-cols-1 gap-x-2 gap-y-6 p-0 pt-3 @min-[701px]:grid-cols-4 @min-[701px]:gap-y-2'>
-          {STATISTICS_STATIONS.map((station, at) => (
-            // one row for the step and one for each of its answers, shared across the steps so the cards line up
-            <li
-              key={station.id}
-              className='relative flex min-w-0 flex-col gap-2 @min-[701px]:row-span-4 @min-[701px]:grid @min-[701px]:grid-rows-subgrid'
-            >
-              <div className='relative flex flex-col gap-2'>
-                {at < STATISTICS_STATIONS.length - 1 ? (
-                  <Wire done className='absolute top-8 left-1/2 hidden w-[calc(100%+0.5rem)] @min-[701px]:block' />
-                ) : null}
-                <span aria-hidden className='flex justify-center'>
-                  <StationTile
-                    at={station.id === 'green' ? 'done' : 'working'}
-                    size='lg'
-                    pulse={false}
-                    className={station.id === 'reviewers' ? 'w-28' : undefined}
-                  >
-                    {GLYPHS[station.id]}
-                  </StationTile>
-                </span>
-                <header className='flex flex-col items-center px-2 pb-2 text-center'>
-                  <Heading level={2} plain={open.picture} size='lg' weight='semibold' tone='foreground' className='m-0'>
-                    {station.title}
-                  </Heading>
-                  <Text size='md' tone='muted' className='m-0'>
-                    {station.line}
-                  </Text>
-                </header>
-              </div>
-              {answersOf(station, answers)
-                .filter((answer) => !wanted || wanted.includes(answer.id))
-                .map((answer) => (
-                  <div key={answer.id} className='grid grid-cols-1 grid-rows-[auto_auto_auto_1fr]'>
-                    <Card answer={answer} open={open} />
-                  </div>
-                ))}
-            </li>
-          ))}
-        </ol>
-      </Frame>
-    </section>
   )
 }
 
@@ -235,7 +154,8 @@ function PickedAnswer({
 
 /**
  * Every question on one side, the picked one in full beside it. `detail` draws what a page has read of it besides, such as
- * its table. Topics head the list; a vibe list has no topics.
+ * its table, and `children` stand under it. In a wide window each side scrolls on its own and the page stays still, so the
+ * list keeps its place; a narrower one sets them one under the other. Topics head the list; a vibe list has no topics.
  */
 export function StatisticsList({
   answers,
@@ -243,7 +163,8 @@ export function StatisticsList({
   picked,
   onPick,
   detail,
-  open
+  open,
+  children
 }: {
   answers: readonly (StatisticsAnswer | StatisticsCard)[]
   groups: readonly { id: string; title: string; answers: readonly string[] }[]
@@ -251,23 +172,46 @@ export function StatisticsList({
   onPick: (id: string) => void
   detail?: (id: StatisticsAnswerId) => ReactNode
   open: StatisticsOpen
+  children?: ReactNode
 }) {
+  // a picture is as high as what it holds
+  const { box, height } = useRoomBelow(open.picture ? Number.POSITIVE_INFINITY : 1024)
   const inOrder = groups.flatMap((group) => group.answers.flatMap((id) => answers.find((each) => each.id === id) ?? []))
   const chosen = inOrder.find((each) => each.id === picked) ?? inOrder[0]
   if (!chosen) return null
   const openable = STATISTICS_TOPICS.flatMap((topic) => topic.answers).find((id) => id === chosen.id) ?? null
   return (
-    <section aria-label='Answers as a list' data-slot='statistics-list'>
-      <Frame className='grid grid-cols-1 items-start @min-[901px]:grid-cols-[minmax(0,2fr)_minmax(0,5fr)]'>
-        <FrameSurface className='flex flex-col self-stretch p-2'>
-          <StatisticsQuestionList answers={answers} groups={groups} picked={chosen.id} onPick={onPick} />
-        </FrameSurface>
-        <div className='flex min-w-0 flex-col gap-2'>
+    <div
+      ref={box}
+      data-slot='statistics-list'
+      className={cn(
+        'grid grid-cols-1 items-start gap-4 @min-[901px]:grid-cols-[minmax(0,2fr)_minmax(0,5fr)]',
+        height !== undefined && 'min-h-120 grid-rows-1'
+      )}
+      style={{ height }}
+    >
+      {/* as high as its questions, and no higher than the window leaves */}
+      <Frame className='flex max-h-full min-h-0 flex-col'>
+        <ScrollBox as='section' aria-label='Questions' className='min-h-0 overflow-y-auto rounded-xl -outline-offset-2'>
+          <FrameSurface className='p-2'>
+            <StatisticsQuestionList answers={answers} groups={groups} picked={chosen.id} onPick={onPick} />
+          </FrameSurface>
+        </ScrollBox>
+      </Frame>
+      {/* a box of its own for each answer, so a pick shows it from the top */}
+      <ScrollBox
+        as='section'
+        key={chosen.id}
+        aria-label='Picked answer'
+        className='@container flex max-h-full min-h-0 min-w-0 flex-col gap-4 overflow-y-auto rounded-2xl -outline-offset-2 *:flex-none'
+      >
+        <Frame className='flex flex-col'>
           <PickedAnswer answer={chosen} openable={openable} open={open} />
           {openable === null ? null : detail?.(openable)}
-        </div>
-      </Frame>
-    </section>
+        </Frame>
+        {children}
+      </ScrollBox>
+    </div>
   )
 }
 

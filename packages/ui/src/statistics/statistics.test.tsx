@@ -99,15 +99,14 @@ describe('the vibe issues', () => {
 describe('the views', () => {
   const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
   if (picture.kind !== 'answers') throw new Error('the demo has no answers')
-  const draw = (view: 'overview' | 'line' | 'list', topic: string | null = null) =>
+  const draw = (view: 'overview' | 'list', topic: string | null = null) =>
     renderToStaticMarkup(
       <StatisticsBoard picture={picture} links={links} shown={{ view, kind: 'loop', topic, picked: null }} />
     )
   const cards = (markup: string) => markup.match(/data-slot="statistics-answer-card"/g)?.length ?? 0
 
-  test('show every answer once on the overview and on the line', () => {
+  test('show every answer once on the overview', () => {
     expect(cards(draw('overview'))).toBe(picture.answers.length)
-    expect(cards(draw('line'))).toBe(picture.answers.length)
   })
 
   test('list every question with the first one open', () => {

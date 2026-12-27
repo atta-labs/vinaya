@@ -5,7 +5,7 @@ import type { StatisticsAnswerId } from './picture'
  * of it changes what is read from the Log, so a change here never asks for a new picture.
  */
 
-export const STATISTICS_VIEWS = ['overview', 'line', 'list'] as const
+export const STATISTICS_VIEWS = ['overview', 'list'] as const
 export type StatisticsView = (typeof STATISTICS_VIEWS)[number]
 
 export const STATISTICS_KINDS = ['loop', 'vibe'] as const
@@ -24,14 +24,6 @@ export const STATISTICS_TOPICS: readonly StatisticsGroup[] = [
   { id: 'reviews', title: 'Reviews', line: 'What do the reviewers send back?', answers: ['q2', 'confidence', 'q8'] },
   { id: 'checks', title: 'Checks', line: 'What do the checks catch?', answers: ['q6', 'q5', 'q7'] },
   { id: 'time', title: 'Time and cost', line: 'What does a finished task take?', answers: ['q4', 'q3'] }
-]
-
-/** The answers by the step of a round they tell about, in the order a change passes the steps. */
-export const STATISTICS_STATIONS: readonly StatisticsGroup[] = [
-  { id: 'agents', title: 'Agents', line: 'They write the change', answers: ['q4', 'q3', 'q9'] },
-  { id: 'checks', title: 'Checks', line: 'They run on every round', answers: ['q6', 'q5', 'q7'] },
-  { id: 'reviewers', title: 'Reviewers', line: 'They approve or send it back', answers: ['q2', 'confidence', 'q8'] },
-  { id: 'green', title: 'Green', line: 'The run is done', answers: ['q1', 'q10'] }
 ]
 
 export type StatisticsShown = {

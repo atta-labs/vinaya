@@ -22,13 +22,13 @@ import {
   Text,
   Wire
 } from '../components'
-import { durationText, elapsedBetween, tokenText, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
+import { durationText, elapsedBetween, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
 import { NextLink } from '../lib/next-link'
 import { ScrollBox } from '../lib/scroll-box'
 import { cn } from '../lib/utils'
 import type { BoardRow } from './board-clock'
 import { RoundCard } from './round-card'
-import { countedTo, roundLasted, runningMs, taskTokens, waitedMs } from './task-facts'
+import { countedTo, roundLasted, runningMs, taskTokens, tokenWords, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
 import {
   lastSignClass,
@@ -41,7 +41,7 @@ import {
   stationOf,
   taskSentence
 } from './task-words'
-import { useRoomBelow } from './use-room-below'
+import { useRoomBelow } from '../lib/use-room-below'
 
 type Open = (repository: string, task: number, button: HTMLButtonElement) => void
 
@@ -265,7 +265,7 @@ function facts(row: BoardRow, now: number): [string, string][] {
     ['Machine', task.machine ?? UNKNOWN],
     ['Running for', durationText(runningMs(task, now))],
     ['Waited on you', durationText(waitedMs(task, now))],
-    ['Tokens', tokenText(tokens.known, { partial: tokens.partial ? ' + unknown' : '' })],
+    ['Tokens', tokenWords(tokens)],
     ['Sources', `${sources.length} ${sources.length === 1 ? 'document' : 'documents'}`]
   ]
 }

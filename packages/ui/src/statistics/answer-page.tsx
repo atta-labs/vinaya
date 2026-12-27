@@ -18,7 +18,7 @@ import { STATISTICS_TONE_INK, StatisticsCountStrip } from './parts'
 import { StatisticsGapNotice } from './states'
 
 /** Each column kind's width on a wide screen; the key column comes first. */
-const KEY_WIDTH = '13rem'
+const KEY_WIDTH = '12rem'
 const COLUMN_WIDTH: Record<StatisticsColumn['kind'], string> = {
   value: '5.75rem',
   wide: 'minmax(0,1fr)',
@@ -46,8 +46,14 @@ function ColumnLabel({ label, drawn }: { label: string; drawn: boolean }) {
   )
 }
 
+/** The columns' widths. They always fill the row: with no wide column to take the room left, the values share it. */
 function templateOf(columns: readonly StatisticsColumn[]): string {
-  return [KEY_WIDTH, ...columns.map((column) => COLUMN_WIDTH[column.kind])].join(' ')
+  if (columns.length === 1) return 'minmax(0,1fr) minmax(0,1fr)'
+  const filled = columns.some((column) => column.kind === 'wide')
+  return [
+    KEY_WIDTH,
+    ...columns.map(({ kind }) => (kind === 'value' && !filled ? 'minmax(5.75rem,1fr)' : COLUMN_WIDTH[kind]))
+  ].join(' ')
 }
 
 /** The rounds a key went green in, as three bars and their counts, as long as the key's share of the longest row. */
@@ -100,11 +106,7 @@ function Cell({
   most: number
 }) {
   const align =
-    column.kind === 'end'
-      ? cn('text-right', !single && '@max-[700px]:text-left')
-      : single
-        ? 'text-left @max-[700px]:text-right'
-        : 'text-left'
+    column.kind === 'end' ? cn('text-right', !single && '@max-[700px]:text-left') : single ? 'text-right' : 'text-left'
   const wide = column.kind === 'wide' && !single ? '@max-[700px]:col-span-full' : ''
   const label = <ColumnLabel label={column.label} drawn={!single} />
   if (cell.kind === 'rounds') {
@@ -150,16 +152,16 @@ function KeyTable({
       <div className='min-w-0 @min-[701px]:min-w-[56rem]'>
         <div
           aria-hidden
-          className='grid gap-4 border-b border-border px-3 py-3.5 @max-[700px]:hidden'
+          className='grid gap-3 border-b border-border px-3 py-3.5 @max-[700px]:hidden'
           style={{ gridTemplateColumns: template }}
         >
-          {[{ label: detail.keyLabel, kind: 'value' as const }, ...detail.columns].map((column) => (
+          {[{ label: detail.keyLabel, kind: 'value' as const }, ...detail.columns].map((column, at) => (
             <Text
               key={column.label}
               as='span'
               size='sm'
               tone='muted'
-              className={column.kind === 'end' ? 'text-right' : undefined}
+              className={column.kind === 'end' || (single && at === 1) ? 'text-right' : undefined}
             >
               {column.label}
             </Text>
@@ -174,7 +176,7 @@ function KeyTable({
             onClick={() => onPick(row.key)}
             className={cn(
               // the list cuts at its edges, so the focus line stands inside the row
-              'grid w-full items-center gap-4 rounded-none border-b border-border px-3 py-3.5 font-mono text-foreground -outline-offset-2',
+              'grid w-full items-center gap-3 rounded-none border-b border-border px-3 py-3.5 font-mono text-foreground -outline-offset-2',
               picked === row.key && 'bg-primary/5',
               single ? NARROW_SINGLE_ROW : NARROW_ROW
             )}
@@ -199,9 +201,18 @@ function KeyTable({
   )
 }
 
-/** One answer's per-key table on its own surface, the first row picked to begin with. */
+/** Whether every row says only what a bar of the answer already says beside it. */
+function repeatsBars({ answer, columns, rows }: StatisticsAnswerDetail): boolean {
+  if (columns.length !== 1) return false
+  return rows.every(({ key, cells: [cell] }) =>
+    answer.bars.some(({ label, value }) => label === key && cell?.kind !== 'rounds' && cell?.text === value)
+  )
+}
+
+/** The picked answer's per-key table on its own surface; none when the bars above it say the same. */
 export function StatisticsAnswerTable({ detail }: { detail: StatisticsAnswerDetail }) {
   const [picked, setPicked] = useState<string | null>(detail.rows[0]?.key ?? null)
+  if (repeatsBars(detail)) return null
   return (
     <FrameSurface className='@container'>
       <KeyTable detail={detail} picked={picked} onPick={setPicked} />

@@ -12,8 +12,9 @@ import {
 } from '@vinaya/statistics'
 import { type ReactNode, useState } from 'react'
 import { ReadingLog } from '../brain/reading-log'
-import { FrameSurface, Text } from '../components'
+import { Frame, FrameSurface, Text } from '../components'
 import { countText } from '../lib/format'
+import { cn } from '../lib/utils'
 import { StatisticsAbout } from './about'
 import { StatisticsHead } from './head'
 import {
@@ -23,13 +24,7 @@ import {
   StatisticsPartlyRead,
   statisticsBoardState
 } from './states'
-import {
-  StatisticsLine,
-  StatisticsList,
-  StatisticsNotRecorded,
-  StatisticsOverview,
-  StatisticsVibeOverview
-} from './views'
+import { StatisticsList, StatisticsNotRecorded, StatisticsOverview, StatisticsVibeOverview } from './views'
 
 /** The line under every Statistics screen: answers describe, they never claim a cause. */
 const STATISTICS_DESCRIBE_ONLY = 'Answers describe what the Log recorded; they never say one choice caused another.'
@@ -45,8 +40,8 @@ function summaryOf(picture: StatisticsPicture, shown: StatisticsShown, fixedPeri
 }
 
 /**
- * The Statistics board: its head with the views and filters, then the view chosen (a panel of cards per topic, the steps
- * of a run on one wire, or every question beside the picked answer), then what the figures rest on; or the state the
+ * The Statistics board: its head with the views and filters, then the view chosen (a panel of cards per topic, or
+ * every question beside the picked answer), then what the figures rest on; or the state the
  * picture is in. It draws the picture it is passed and never reads one. `onFiltersChange` hears a filter that changes
  * what is read; `shown` and `onShownChange` let a page keep the layout in its address, and without them the board keeps
  * it itself. `onOpenAnswer` opens an answer in place instead of following its link, and `renderPicked` draws what a page
@@ -111,9 +106,33 @@ export function StatisticsBoard({
       </div>
     )
   }
+  const describeOnly = (
+    <Text size='md' tone='muted' className='m-0'>
+      {STATISTICS_DESCRIBE_ONLY}
+    </Text>
+  )
+  // the list ends its own column with what the figures rest on, so the page has nothing under it to scroll to
+  const inList = picture.kind === 'answers' && shown.view === 'list'
+  const about =
+    picture.kind === 'answers' ? (
+      <>
+        <StatisticsAbout
+          coverage={picture.coverage}
+          ran={picture.ran}
+          footLine={picture.footLine}
+          picture={asPicture}
+        />
+        {inList ? <div className='px-4 pb-2'>{describeOnly}</div> : null}
+      </>
+    ) : null
   return (
     <div data-slot='statistics-board' data-state={state} className='@container flex flex-1 flex-col'>
-      <div className='flex flex-1 flex-col gap-2 p-2 @min-[701px]:gap-4 @min-[701px]:px-7 @min-[701px]:pt-5'>
+      <div
+        className={cn(
+          'flex flex-1 flex-col gap-2 p-2 @min-[701px]:gap-4 @min-[701px]:px-7 @min-[701px]:pt-5',
+          inList && '@min-[701px]:pb-5'
+        )}
+      >
         {state === 'failed' ? null : (
           <StatisticsHead
             filters={picture.filters}
@@ -150,21 +169,21 @@ export function StatisticsBoard({
         )}
         {picture.kind !== 'answers' ? null : shown.kind === 'vibe' && picture.vibe ? (
           shown.view === 'list' ? (
-            <>
-              <StatisticsList
-                answers={picture.vibe.cards}
-                groups={[{ id: 'vibe', title: 'Vibe issues', answers: picture.vibe.cards.map((card) => card.id) }]}
-                picked={shown.picked}
-                onPick={onPick}
-                open={open}
-              />
-              <StatisticsNotRecorded vibe={picture.vibe} picture={asPicture} />
-            </>
+            <StatisticsList
+              answers={picture.vibe.cards}
+              groups={[{ id: 'vibe', title: 'Vibe issues', answers: picture.vibe.cards.map((card) => card.id) }]}
+              picked={shown.picked}
+              onPick={onPick}
+              open={open}
+            >
+              <Frame>
+                <StatisticsNotRecorded vibe={picture.vibe} picture={asPicture} />
+              </Frame>
+              {about}
+            </StatisticsList>
           ) : (
             <StatisticsVibeOverview vibe={picture.vibe} picture={asPicture} />
           )
-        ) : shown.view === 'line' ? (
-          <StatisticsLine answers={picture.answers} topic={shown.topic} open={open} />
         ) : shown.view === 'list' ? (
           <StatisticsList
             answers={picture.answers}
@@ -173,24 +192,15 @@ export function StatisticsBoard({
             onPick={onPick}
             detail={renderPicked}
             open={open}
-          />
+          >
+            {about}
+          </StatisticsList>
         ) : (
           <StatisticsOverview answers={picture.answers} topic={shown.topic} open={open} />
         )}
-        {picture.kind === 'answers' ? (
-          <StatisticsAbout
-            coverage={picture.coverage}
-            ran={picture.ran}
-            footLine={picture.footLine}
-            picture={asPicture}
-          />
-        ) : null}
+        {inList ? null : about}
       </div>
-      <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>
-        <Text size='md' tone='muted' className='m-0'>
-          {STATISTICS_DESCRIBE_ONLY}
-        </Text>
-      </footer>
+      {inList ? null : <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>{describeOnly}</footer>}
     </div>
   )
 }

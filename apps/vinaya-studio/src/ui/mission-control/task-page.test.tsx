@@ -327,9 +327,9 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   const details = await openDetails(root)
   expect(details?.textContent).toContain('Developer4m 00sCode review3m 00sSecurity reviewunknownWaiting on you5m 00s')
   expect(details?.textContent).toContain(
-    'TokensRound 1Developer1,200Code reviewunknownRound 2Developer150Security reviewunknown'
+    'TokensRound 1Developer1,200Code reviewnot countedRound 2Developer150Security reviewnot counted'
   )
-  expect(details?.textContent).toContain('Total1,450 + unknown')
+  expect(details?.textContent).toContain('Total1,450, some turns not counted')
   expect(details?.textContent).toContain('Stated confidenceRound 1not asked in round oneRound 291%')
   expect(details?.textContent).toContain('FactsRepositoryacme/own-repoMachinestudio-devModelcodexRound limit3')
   expect(details?.textContent).toContain('Mergednot yet, per the Log')
@@ -357,7 +357,7 @@ test('includes usage and unknown turns with no recorded round in the total', asy
       developer: { input: 9, output: 4, unknownTurns: 1 }
     }
   })
-  expect((await openDetails(root)).textContent).toContain('TokensTotal13 + unknown')
+  expect((await openDetails(root)).textContent).toContain('TokensTotal13, 1 turn not counted')
 })
 
 test('marks the total incomplete when a completed seat has no recorded usage', async () => {
@@ -367,7 +367,7 @@ test('marks the total incomplete when a completed seat has no recorded usage', a
     tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
   })
   const details = await openDetails(root)
-  expect(details?.textContent).toContain('Code reviewunknownTotal1,200 + unknown')
+  expect(details?.textContent).toContain('Code reviewnot countedTotal1,200, some turns not counted')
 })
 
 test('marks the total incomplete when a later round has no usage for the same seat', async () => {
@@ -380,7 +380,9 @@ test('marks the total incomplete when a later round has no usage for the same se
     tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
   })
   const details = await openDetails(root)
-  expect(details?.textContent).toContain('TokensRound 1Developer1,200Round 2DeveloperunknownTotal1,200 + unknown')
+  expect(details?.textContent).toContain(
+    'TokensRound 1Developer1,200Round 2Developernot countedTotal1,200, some turns not counted'
+  )
 })
 
 test('uses plain numbers and unknown values when the older view omits facts', async () => {
@@ -403,7 +405,7 @@ test('uses plain numbers and unknown values when the older view omits facts', as
   expect(facts?.textContent).toContain('started unknownrunning unknownround unknown of unknown')
   expect(root.textContent).not.toContain('WAITING ON YOU')
   const details = await openDetails(root)
-  expect(details.textContent).toContain('Totalunknown')
+  expect(details.textContent).toContain('Totalnot counted')
   expect(details.textContent).toContain('Merged10:12:00 UTC')
 })
 
