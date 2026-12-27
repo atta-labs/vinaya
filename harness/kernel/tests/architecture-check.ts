@@ -33,27 +33,35 @@ function testFindings(): Finding[] {
   const result = run('bun', ['test', 'tests/architecture.test.ts'], join(REPOSITORY_ROOT, 'harness/kernel'))
   const report = result.stderr ?? ''
 
-  // Bun prints assertion diagnostics before the corresponding test result on stderr.
+  // Bun prints assertion diagnostics before the corresponding test result on stderr,
+  // and some reasons, such as a timeout, on `^` lines right after it.
   // Its closing list repeats failed names without the diagnostics.
-  const findings: Finding[] = []
+  const failures: { name: string; details: string[] }[] = []
   let diagnostics: string[] = []
+  let justFailed: (typeof failures)[number] | undefined
   for (const line of report.split(/\r?\n/)) {
     if (/^\s*\d+ tests? failed:$/.test(line)) break
+    if (justFailed && /^\s*\^ \S/.test(line)) {
+      justFailed.details.push(line)
+      continue
+    }
+    justFailed = undefined
     const match = /^\((pass|fail|skip|todo)\) (.*?)(?: \[[\d.]+m?s\])?$/.exec(line)
     if (!match) {
       diagnostics.push(line)
       continue
     }
     if (match[1] === 'fail') {
-      const detail = diagnostics.join('\n').trim() || 'Bun supplied no assertion details.'
-      findings.push({
-        message: `${match[2]}\n${detail}`,
-        file: TEST_FILE,
-        agent_recovery_prompt: `Read the failed assertion in ${TEST_FILE}, correct the source or exception it names, and re-run this check.`
-      })
+      justFailed = { name: match[2] as string, details: diagnostics }
+      failures.push(justFailed)
     }
     diagnostics = []
   }
+  const findings: Finding[] = failures.map(({ name, details }) => ({
+    message: `${name}\n${details.join('\n').trim() || 'Bun supplied no assertion details.'}`,
+    file: TEST_FILE,
+    agent_recovery_prompt: `Read the failed assertion in ${TEST_FILE}, correct the source or exception it names, and re-run this check.`
+  }))
 
   const failed = /^\s*(\d+) fail$/m.exec(report)?.[1]
   if (

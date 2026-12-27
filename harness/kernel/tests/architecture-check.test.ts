@@ -262,6 +262,33 @@ describe('the structure check', () => {
   })
 
   test(
+    'keeps the reason Bun prints after a failed test with that test',
+    () => {
+      const { root } = fixture()
+      put(
+        root,
+        TEST_PATH,
+        [
+          "import { expect, test } from 'bun:test'",
+          "test('ends in time', async () => { await Bun.sleep(5_000) }, 50)",
+          "test('holds the value', () => { expect(1).toBe(2) })",
+          ''
+        ].join('\n')
+      )
+      const { status, messages } = check(root)
+      expect(status).toBe(1)
+      expect(messages, messages.join('\n')).toHaveLength(2)
+      expect(messages[0]).toStartWith('ends in time\n')
+      expect(messages[0]).toContain('this test timed out after 50ms')
+      expect(messages[0]).not.toContain('no assertion details')
+      expect(messages[1]).toStartWith('holds the value\n')
+      expect(messages[1]).toContain('Expected: 2')
+      expect(messages[1]).not.toContain('timed out')
+    },
+    FIXTURE_TIMEOUT
+  )
+
+  test(
     'preserves a refusal for a counted file with a line break in its name',
     () => {
       const { root, base } = fixture()
