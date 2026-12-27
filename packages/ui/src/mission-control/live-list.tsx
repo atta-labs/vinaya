@@ -603,6 +603,8 @@ export type LiveListProps = {
   onRetry?: () => void
   /** Where a task's page link leads and where its drawer's terminal reads; keep it one object across renders. */
   links?: MissionControlLinks
+  /** Keep the view last picked in this browser; off for a board drawn as a picture inside another page. */
+  keepView?: boolean
   /** How each task's last sign reads: its largest unit unless a page asks for every second. */
   ages?: AgeDetail
 }
@@ -614,24 +616,29 @@ export type BoardView = keyof typeof BOARD_VIEWS
 /** Where the browser keeps the view last picked. */
 const VIEW_KEY = 'vinaya-board-view'
 
-function useBoardView(initial: BoardView): [BoardView, (view: BoardView) => void] {
-  const [view, setView] = useState(initial)
+function useBoardView(keep: boolean): [BoardView, (view: BoardView) => void] {
+  const [view, setView] = useState<BoardView>('line')
   useEffect(() => {
+    if (!keep) return
     try {
       const kept = window.localStorage.getItem(VIEW_KEY)
       if (kept && Object.hasOwn(BOARD_VIEWS, kept)) setView(kept as BoardView)
     } catch {
       // a browser that keeps nothing starts on the first view
     }
-  }, [])
-  const pick = useCallback((next: BoardView) => {
-    setView(next)
-    try {
-      window.localStorage.setItem(VIEW_KEY, next)
-    } catch {
-      // the pick still holds for this page
-    }
-  }, [])
+  }, [keep])
+  const pick = useCallback(
+    (next: BoardView) => {
+      setView(next)
+      if (!keep) return
+      try {
+        window.localStorage.setItem(VIEW_KEY, next)
+      } catch {
+        // the pick still holds for this page
+      }
+    },
+    [keep]
+  )
   return [view, pick]
 }
 
@@ -642,9 +649,10 @@ export function LiveList({
   now,
   onRetry,
   links,
-  ages = 'unit'
+  ages = 'unit',
+  keepView = false
 }: LiveListProps) {
-  const [view, setView] = useBoardView('line')
+  const [view, setView] = useBoardView(keepView)
   const [feedOpen, setFeedOpen] = useState(false)
   const status = boardStatus(full)
   const reconnect = useReconnect(status, full.phase === 'failed' ? onRetry : undefined)

@@ -152,6 +152,9 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | Mission Control: board, task, feed | The real board on a mock clock | `BoardPanel`, `TaskPanel`, `FeedPanel`, `site/brain/mission-control/_components/MissionControlShowcase.tsx` | `/brain/mission-control` | live |
 | Vinaya Brain’s top bar and its About | Mark, screens (“Soon” for one not there), live hexagon, About, scheme switch | `BrainHeader`, `BrainAbout`, `brain/brain-about.tsx` and `brain/brain-header.tsx` | `/live` and Studio | live |
 | One task on the board | State, title and run facts; rounds as stations on one wire; rounds left; pull request; what happens now | `LineRow`, `mission-control/line-row.tsx` | Mission Control’s Line view | live |
+| Every task on one time axis | A round as a box, each seat’s turn as a bar at its recorded time, the facts and what happens now beside it | `ClockView`, `mission-control/board-clock.tsx` | Mission Control’s Clock view | live |
+| Tasks by state beside one task in full | The list, the picked task’s four steps, rounds, facts and terminal, and the feed | `ConsoleView`, `mission-control/board-console.tsx` | Mission Control’s Console view | live |
+| Answers under the steps of a run | Four station tiles on one wire with the answer cards under each | `StatisticsLine`, `statistics/views.tsx` | Statistics’ Line view | live |
 | Statistics: questions, board, one answer | The real board on demo data | `StatisticsBoardPanel`, `StatisticsQuestionsPanel`, `StatisticsPeek`, `site/brain/statistics/_components/StatisticsShowcase.tsx` | `/brain/statistics`, landing, `/brain` | live |
 | A finding and its evidence | Cropped windows, run lists, bars | `site/brain/findings/_components/shots.tsx` | `/brain/findings`, `/brain` | live |
 | A proposal and its approval | Cropped windows, icon rows, versions | `site/brain/proposals/_components/shots.tsx` | `/brain/proposals`, `/brain` | live |
