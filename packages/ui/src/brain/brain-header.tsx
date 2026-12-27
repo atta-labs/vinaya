@@ -18,13 +18,16 @@ import {
   VinayaBrainIcon
 } from '../components'
 import { NextLink } from '../lib/next-link'
-import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
+import { CONTAINER_MATERIAL, CONTAINER_TONE, PANEL_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
 import { BrainAbout, type BrainAboutProps } from './brain-about'
 
 /** A screen of the Brain. One with no address is not there yet: it is named, marked "Soon" and is no link. */
 export type BrainScreen = { label: string; href?: string; active: boolean }
+
+/** Settings wears the material it picks, so the pick shows where it is made. */
+const SETTINGS_SURFACE = textureClass(CONTAINER_MATERIAL, PANEL_TONE)
 
 export type BrainHeaderProps = Omit<BrainAboutProps, 'workflows'> & {
   /** Where the mark leads: the screen the Brain opens on. */
@@ -125,7 +128,7 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
                 Settings
               </Button>
             </DialogTrigger>
-            <DialogContent aria-label='Vinaya Brain settings' className='max-w-212 p-0'>
+            <DialogContent aria-label='Vinaya Brain settings' className={cn('max-w-212 p-0', SETTINGS_SURFACE)}>
               <BrainAbout {...facts} columns />
             </DialogContent>
           </Dialog>
@@ -136,7 +139,7 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
                 <span className='sr-only'>Open the menu</span>
               </Button>
             </SheetTrigger>
-            <SheetContent side='right' className='overflow-y-auto'>
+            <SheetContent side='right' className={cn('overflow-y-auto', SETTINGS_SURFACE)}>
               <SheetHeader>
                 <SheetTitle className='sr-only'>Vinaya Brain menu</SheetTitle>
               </SheetHeader>

@@ -28,7 +28,7 @@ export const CARD_TONE: TextureTone = 'card'
  * hexagons are cut from it.
  */
 export const PLATE_TONE: TextureTone = 'secondary'
-/** The tone of the one popup that wears the material: the panel where the visitor picks it (`ThemeSwitch`). */
+/** The tone of the popups that wear the material: where the visitor picks it (`ThemeSwitch`, the Brain's Settings). */
 export const PANEL_TONE: TextureTone = 'popover'
 
 const TEXTURE_CLASS: Record<Texture, string> = {
