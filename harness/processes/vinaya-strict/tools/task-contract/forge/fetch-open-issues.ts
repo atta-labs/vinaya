@@ -19,7 +19,7 @@
  */
 
 import { graphql } from '@octokit/graphql'
-import { carriesNoResponseCode } from '../../../loops/dev-review/driver/round-assess'
+import { carriesNoResponseCode } from '@harness/workflow/loops/dev-review/driver/round-assess'
 import type { ForgeIssue } from '../tranche-types'
 import { trancheLabel } from './labels'
 

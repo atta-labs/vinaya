@@ -33,7 +33,7 @@ import type {
   TaskRef
 } from '../tranche-types'
 import { resolveGithubToken } from '@harness/kernel/adapters/code-host/github/github-token'
-import { carriesNoResponseCode } from '../../../loops/dev-review/driver/round-assess'
+import { carriesNoResponseCode } from '@harness/workflow/loops/dev-review/driver/round-assess'
 import { trancheLabel } from './labels'
 import { mapForgeFacts } from './map-forge-facts'
 
