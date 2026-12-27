@@ -5633,10 +5633,13 @@ function refuseOnPausedComputer(runtimeDir: string): void {
   if (pause !== null) throw new Error(`run-engine: ${hostPauseRefusalText(pause)}`)
 }
 
-/** The refusal of a labelled Issue, or `null`. A read that failed is `null`: the run's own start reads the labels again. */
+/**
+ * The refusal of a labelled Issue, or of labels that cannot be read, else `null`. A start passes only after a
+ * successful read, so a shadow run and a replacement of a crashed first child never follow a failed one.
+ */
 function blockedStartRefusal(read: (issue: number) => TaskHold | null, task: number): string | null {
   const hold = read(task)
-  return hold?.kind === 'held' ? taskHoldRefusalText(task, hold) : null
+  return hold === null ? null : taskHoldRefusalText(task, hold)
 }
 
 /** Runs one task on the Engine against the live forge, git and Log. */

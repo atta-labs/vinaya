@@ -110,7 +110,7 @@ import {
   stepMerge
 } from './batch-merge'
 import { describeHostPause, HOST_PAUSED_PHRASE, type HostPause, hostPauseFolder, readHostPause } from './host-pause'
-import { TASK_HELD_PHRASE } from './task-hold'
+import { TASK_HELD_PHRASE, TASK_HOLD_UNKNOWN_PHRASE } from './task-hold'
 import { hasLabel } from '@harness/workflow/tools/task-contract/forge/labels'
 import {
   deriveLoopState,
@@ -1481,8 +1481,9 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
       if (!result.ok) {
         const refused = await refuseDispatch(task, result.error.kind, result.error.message, 'returned')
-        // A start the label refused leaves no claim of its own behind.
-        if (refused.outcome === 'held_by_label' && claim.created) {
+        // A start the label refused, or one that could not read it, leaves no claim of its own behind.
+        const byLabel = refused.outcome === 'held_by_label' || result.error.message.includes(TASK_HOLD_UNKNOWN_PHRASE)
+        if (byLabel && claim.created) {
           rmSync(dispatchClaimPath(deps.runtimeDir, scope, task.id), { force: true })
         }
         return refused

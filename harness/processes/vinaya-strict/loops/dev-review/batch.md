@@ -195,7 +195,10 @@ conflicting task waiting. The batch posts no comment and asks no question about
 it, spends no continuation and does not end because of it. The label comes from
 the snapshot's one request, so the batch makes no further request for it and
 does not read who set it. A start the label refuses after the task read ready
-leaves no dispatch claim and no kept refusal. The label stops no run that is
+leaves no dispatch claim and no kept refusal; one refused because the labels
+could not be read leaves no claim either. A stopped run whose label is gone is
+continued only while no conflicting task is in flight and a slot is free, and
+waits until then. The label stops no run that is
 going and no merge: a published task with the label is merged as before. The
 batch starts the task by itself at a read after the label is gone.
 

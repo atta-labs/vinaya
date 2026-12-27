@@ -5704,6 +5704,24 @@ describe('the runner and a labelled task', () => {
     })
   })
 
+  test('hold label: labels that cannot be read refuse a start, a shadow one among them', async () => {
+    const unreadable = () => ({ kind: 'unreadable', detail: 'the code host did not answer' }) as const
+    await withRuntime(async (runtimeDir) => {
+      const shadow = join(fixtureDir('labelled-shadow-'), 'shadow')
+      for (const extra of [[], ['--shadow', shadow]]) {
+        await expect(
+          main(['--task', '7', '--agent', 'codex', ...extra], {
+            env: {},
+            platform: 'linux',
+            readTaskHold: unreadable
+          })
+        ).rejects.toThrow(/labels of Issue #7 could not be read/)
+      }
+      expect(existsSync(shadow)).toBe(false)
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
   test('hold label: --resume is refused and uses up no ruling', async () => {
     await withRuntime(async (runtimeDir) => {
       let used = 0

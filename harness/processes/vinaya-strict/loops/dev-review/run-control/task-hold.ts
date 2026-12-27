@@ -12,6 +12,9 @@ import { hasLabel, label, matchesLabel } from '@harness/workflow/tools/task-cont
 /** The words every refusal and every held task carries. */
 export const TASK_HELD_PHRASE = `carries the label \`${label('blocked')}\``
 
+/** The words every refusal carries when the labels could not be read. */
+export const TASK_HOLD_UNKNOWN_PHRASE = `so whether it carries \`${label('blocked')}\` is unknown`
+
 /** The bound on one read of the code host. */
 const READ_TIMEOUT_MS = 60_000
 
@@ -98,7 +101,7 @@ export function describeHoldAuthor(hold: TaskHeld, clean: (text: string) => stri
 /** The refusal of a start. */
 export function taskHoldRefusalText(issue: number, hold: TaskHold): string {
   if (hold.kind === 'unreadable') {
-    return `the labels of Issue #${issue} could not be read (${hold.detail}), so whether it carries \`${label('blocked')}\` is unknown; nothing is started.`
+    return `the labels of Issue #${issue} could not be read (${hold.detail}), ${TASK_HOLD_UNKNOWN_PHRASE}; nothing is started.`
   }
   return `Issue #${issue} ${TASK_HELD_PHRASE}, ${describeHoldAuthor(hold)}; the task can start once the label is gone.`
 }
@@ -120,7 +123,7 @@ export function taskHoldStartRefusal(
   } catch (error) {
     return {
       blocked: false,
-      message: `the task's Issue could not be read (${errorText(error)}), so whether it carries \`${label('blocked')}\` is unknown; nothing is started.`
+      message: `the task's Issue could not be read (${errorText(error)}), ${TASK_HOLD_UNKNOWN_PHRASE}; nothing is started.`
     }
   }
   if (issue === null) return null

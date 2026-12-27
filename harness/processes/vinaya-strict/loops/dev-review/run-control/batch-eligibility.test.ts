@@ -269,6 +269,28 @@ describe('a labelled task', () => {
     expect(read['4']).toEqual({ kind: 'waiting_dependency', unmerged: ['1'] })
   })
 
+  test('hold label: a released stopped run waits while a conflicting sibling is in flight, and for capacity', () => {
+    const released = task('1', { conflictsWith: ['2'], run: run({ recorded: true, stopped: true }) })
+    const sibling = task('2', { conflictsWith: ['1'], run: run({ recorded: true, driverLive: true }) })
+    expect(kinds({ capacity: 2, tasks: [released, sibling] })['1']).toEqual({
+      kind: 'waiting_conflict',
+      siblings: ['2']
+    })
+    const unrelated = task('3', { run: run({ recorded: true, driverLive: true }) })
+    expect(kinds({ capacity: 1, tasks: [released, unrelated] })['1']).toEqual({
+      kind: 'waiting_capacity',
+      inUse: 1,
+      capacity: 1
+    })
+    // Two conflicting stopped runs: one is continued, never both and never neither.
+    const both = kinds({
+      capacity: 2,
+      tasks: [released, task('2', { conflictsWith: ['1'], run: run({ recorded: true, stopped: true }) })]
+    })
+    expect(both['1']).toEqual({ kind: 'stopped' })
+    expect(both['2']).toEqual({ kind: 'waiting_conflict', siblings: ['1'] })
+  })
+
   test('hold label: a run that is going and a published one read as without the label', () => {
     const read = kinds({
       capacity: 3,

@@ -2501,6 +2501,22 @@ describe('a batch with a labelled task', () => {
     expect(posted).toEqual([])
   })
 
+  test('hold label: a start that cannot read the labels leaves no claim', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const startDeps: TaskStartDeps = {
+      ...fx.startDeps(),
+      taskHold: () => ({ kind: 'unreadable', detail: 'no answer' })
+    }
+    const controller = controllerFor(batch, fx, {
+      startHandler: createBatchStartHandler(batch, startDeps, () => startDeps.launch)
+    })
+    const { dispatched } = await controller.tick()
+    expect(dispatched.map((d) => d.outcome)).toEqual(['refused'])
+    expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(fx.launches).toEqual([])
+  })
+
   test('hold label: a published task with the label is still merged', async () => {
     const batch = makeBatch([{ id: '1' }])
     recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
