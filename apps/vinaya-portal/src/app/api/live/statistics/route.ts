@@ -15,7 +15,10 @@ export async function GET(request: Request) {
   const query = new URL(request.url).searchParams
   const answer = query.get('answer')
   if (answer !== null && !isStatisticsAnswerId(answer)) return liveRefusal(404, 'no such answer')
-  const read = await liveStatistics().read({ project: query.get('project'), answer })
+  // Every distinct name is a cache entry and a pass over every run, so a name longer than any project's is refused.
+  const project = query.get('project')
+  if (project !== null && project.length > 100) return liveRefusal(404, 'no such project')
+  const read = await liveStatistics().read({ project, answer })
   // A first reading outlasts this answer: the platform keeps the function going for it as long as it may run.
   after(() => liveStatistics().settled())
   if (typeof read === 'string') return liveFailure(read)
