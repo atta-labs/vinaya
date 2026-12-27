@@ -646,28 +646,35 @@ only merges the default branch into the task. A verdict on any other head counts
 for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling was posted after the newest approval, except a ruling of kind `rerun`, `continue` or `answer`, which only resumes or answers the run and never holds a merge; every other kind, and an untyped or malformed ruling marker, does.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function blockedReasons( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.mergeState === 'BLOCKED' && blockers.length === 1 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reasons.length === 0 && blockers.length === 1) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:Number(run.id) > Number(previous.id) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (mergeConditions(passing).length !== 1) continue -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:knownAttempt && attempt < 3 && !active -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:knownAttempt && attempt < 3 && settled -->
 The code host can report an approved pull request as mergeable and blocked
 even after an older run of a required check has passed on the published head.
 The merge judgement uses the most recent start of each check name. To explain
 the host's block, the step looks first for non-passing required checks in the
 highest-id run of each workflow on that head. When none of those checks explains
 the block, it looks for non-passing required checks in other check suites.
-The reason names each check, its state and its workflow run when known. If it
-finds no such check, the reason directs a person to the repository's rules.
+The reason names each check, its state and its workflow run when known, even
+when other conditions also block the merge. If the host's merge state is the
+only blocker and no check explains it, the reason directs a person to the
+repository's rules.
 
 With factory mode on and this computer unpaused, the step can start a
 cancelled run again. The run must be the highest-id run of its workflow file
 on the published head, have a cancelled required check, and have made fewer
 than three attempts according to the code host. Every run of that workflow
-on the head must have finished. The step checks whether passing the cancelled
+on the head must have finished, and the step must be able to identify the
+workflow of any run that could belong to it. A failed required check in another
+workflow's highest-id run also blocks recovery, even if a later-starting older
+run passed. The step checks whether passing the cancelled
 run, its cancelled checks and its review gate if it owns that cancelled check
 would leave only the code host's merge state holding the pull request. It
-requests one whole workflow rerun per step at most, and says whether the
-request was accepted or refused. The pull request still waits for a new
+requests one whole workflow rerun per step at most. Before the request it reads
+the pull request and its head again, confirms factory mode and the same eligible
+run, and checks the host pause. The step says whether the request was accepted
+or refused. The pull request still waits for a new
 reading that meets the merge conditions. A failed workflow run is left to a
 person. If the cancelled run has used all three attempts and still explains
 the block, the usual merge-wait notice names it.
