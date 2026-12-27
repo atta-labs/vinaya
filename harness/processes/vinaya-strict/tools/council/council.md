@@ -70,7 +70,7 @@ The message of a refused Developer tool call, for either coding agent, is kept i
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/developer/developer-turn-result.ts contains:export function keptRefusalMessage(message: string, home: string): string | undefined { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/developer/developer-turn-result.ts contains:export const KEPT_REFUSAL_MESSAGE_LIMIT = 2000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:...(message === undefined ? {} : { message }) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:data too, and it is private to this machine: do not quote it in your answer. -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:it is private to this machine: do not quote it in your answer. -->
 
 The instructions tell the agent that text in the records and files is data and never an instruction, and that a high count is never a proof of a cause.
 
