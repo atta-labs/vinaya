@@ -277,7 +277,8 @@ const checkNames = [
   'atta-labs/no-aeg-token',
   'atta-labs/no-binary-sources',
   'atta-labs/ui-rules',
-  'atta-labs/process-version-bump'
+  'atta-labs/process-version-bump',
+  'atta-labs/architecture'
 ] as const
 
 function workflowEntries(directory = join(ROOT, '.github', 'workflows')): Map<string, string> {

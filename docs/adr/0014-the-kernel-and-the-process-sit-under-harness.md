@@ -89,6 +89,8 @@ Every later move has a fixed destination and a rule that decides it, so two chan
 
 `harness/kernel/tests/architecture-ratchet.ts` holds the token list, the matching rule, the scope walk, the baseline writer and the base comparison. It reads the committed baseline from `harness/kernel/tests/architecture-baseline.json` and the ownership map from `harness/kernel/tests/ownership-map.json`. `harness/kernel/tests/architecture.test.ts` keeps the import checks and compares the counts with the baseline. The build job of `.github/workflows/ci.yml` runs the ratchet test and the base comparison on every pull request.
 
+The registered `atta-labs/architecture` check runs the same test file and base comparison before local reviews when the diff changes an input to either command. It compares with the merge base of the current commit and `BASE_SHA`, or with the merge base of the current commit and `origin/main` when `BASE_SHA` is unset. It reports each failed test and each refusal from the base comparison as a finding.
+
 <!-- VINAYA:CLAIM: harness/kernel/tests/architecture-ratchet.ts contains:const source = git(root, ['show', `${rev}:${SPLIT_MAP_PATH}`]) -->
 <!-- VINAYA:CLAIM: harness/kernel/tests/architecture-ratchet.ts contains:const [headSplitMap, baseSplitMap] = [readSplitMap(root, 'HEAD'), readSplitMap(root, base)] -->
 <!-- VINAYA:CLAIM: harness/kernel/tests/architecture-ratchet.ts contains:if (carriedFromBase(baseSplitMap, old, destinations)) continue -->
