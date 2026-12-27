@@ -9,8 +9,9 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, renameSync, unlinkSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { assembleAndRenderBrief } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { defaultControlStoreDeps, readResolution } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
@@ -234,12 +235,16 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
   }
   // A cancelled pause keeps the agent it was raised with: it is history, not a pause the new agent resumes.
   if (!cancelled) deps.rewritePauseAgent(task, agent, input.model)
-  const fromAgent = record?.agent ?? 'unrecorded'
-  const fromModel = record?.model ? record.model : 'vendor default'
+  // A state that is there and could not be read says nothing of its agent or model, which is not the same as one read
+  // and recording neither.
+  const unread = record === null && present.includes(CHECKPOINT_FILES[0])
+  const from = unread
+    ? 'a saved state that could not be read'
+    : `${record?.agent ?? 'unrecorded'} (${record?.model ? record.model : 'vendor default'})`
   const toModel = input.model ?? 'vendor default'
   deps.logLine(
     task,
-    `Switched task ${task} from ${fromAgent} (${fromModel}) to ${agent} (${toModel}); old checkpoint ${
+    `Switched task ${task} from ${from} to ${agent} (${toModel}); old checkpoint ${
       resumable
         ? 'kept in place, continued on the new agent'
         : present.length > 0
@@ -253,9 +258,11 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
       ? 'The task had no checkpoint to set aside.'
       : present.length === 0
         ? `The task had no checkpoint; the cancelled pause is kept in ${folder}.`
-        : cancelledPause
-          ? `The old checkpoint and the cancelled pause are kept in ${folder}.`
-          : `The old checkpoint is kept in ${folder}.`
+        : `${unread ? 'Its saved state could not be read, so the agent and model that wrote it are not known. ' : ''}${
+            cancelledPause
+              ? `The old checkpoint and the cancelled pause are kept in ${folder}.`
+              : `The old checkpoint is kept in ${folder}.`
+          }`
   const work = resumable
     ? 'Its branch and pull request are untouched.'
     : publishedWork
@@ -280,23 +287,56 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
   }
 }
 
-/** Reads the newest checkpoint's agent and model with a read-only sqlite handle; null when the file cannot be read. */
+/**
+ * The newest checkpoint's agent and model, both null when the open database records none; null when it holds no
+ * checkpoint table, so it is no saved state.
+ */
+function checkpointRecordIn(db: DatabaseSync): CheckpointRecord | null {
+  const columns = new Set(
+    (db.prepare('PRAGMA table_info(checkpoints)').all() as { name: string }[]).map((column) => column.name)
+  )
+  if (columns.size === 0) return null
+  const row = columns.has('model')
+    ? (db
+        .prepare(
+          `SELECT model, ${columns.has('agent') ? 'agent' : 'NULL AS agent'} FROM checkpoints WHERE checkpoint_ns = '' ORDER BY rowid DESC LIMIT 1`
+        )
+        .get() as CheckpointRecord | undefined)
+    : undefined
+  return { agent: row?.agent ?? null, model: row?.model ?? null }
+}
+
+/**
+ * Whether the file's header marks it a database in write-ahead mode with no log, shared memory or journal beside it.
+ * Throws when there is no file to read.
+ */
+function leftInWriteAheadAlone(file: string): boolean {
+  if (['-wal', '-shm', '-journal'].some((suffix) => existsSync(`${file}${suffix}`))) return false
+  const header = Buffer.alloc(20)
+  const fd = openSync(file, 'r')
+  try {
+    readSync(fd, header, 0, header.length, 0)
+  } finally {
+    closeSync(fd)
+  }
+  // Bytes 18 and 19 are the file format's write and read versions; both are 2 in write-ahead mode.
+  return header.subarray(0, 16).toString('latin1') === 'SQLite format 3\0' && header[18] === 2 && header[19] === 2
+}
+
+/**
+ * Reads the newest checkpoint's agent and model; null when the file cannot be read. The handle is read-only, except for
+ * a file left in write-ahead mode with nothing beside it. A read-only handle on such a file either cannot open it or,
+ * in other SQLite builds, opens it and leaves `-wal` and `-shm` files behind, so that one is opened for writing and only
+ * read. The choice is made before the file is opened. A writing handle is never chosen over a log or a journal, which it
+ * would merge into the file, nor at a path with no file, where it would create one.
+ */
 export async function readCheckpointRecordFromFile(file: string): Promise<CheckpointRecord | null> {
   try {
     // Loaded here: only a switch that finds a checkpoint needs a database.
     const { DatabaseSync } = await import('node:sqlite')
-    const db = new DatabaseSync(file, { readOnly: true })
+    const db = new DatabaseSync(file, { readOnly: !leftInWriteAheadAlone(file) })
     try {
-      const columns = new Set(
-        (db.prepare('PRAGMA table_info(checkpoints)').all() as { name: string }[]).map((column) => column.name)
-      )
-      if (!columns.has('model')) return null
-      const row = db
-        .prepare(
-          `SELECT model, ${columns.has('agent') ? 'agent' : 'NULL AS agent'} FROM checkpoints WHERE checkpoint_ns = '' ORDER BY rowid DESC LIMIT 1`
-        )
-        .get() as { model: string | null; agent: string | null } | undefined
-      return row === undefined ? null : { agent: row.agent, model: row.model }
+      return checkpointRecordIn(db)
     } finally {
       db.close()
     }
