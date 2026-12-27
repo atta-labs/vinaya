@@ -5706,21 +5706,31 @@ describe('the runner and a labelled task', () => {
     })
   })
 
-  test('hold label: labels that cannot be read refuse a start, a shadow one among them', async () => {
-    const unreadable = () => ({ kind: 'unreadable', detail: 'the code host did not answer' }) as const
+  const unreadable = () => ({ kind: 'unreadable', detail: 'the code host did not answer' }) as const
+
+  test('hold label: labels that cannot be read refuse a shadow run and a resume', async () => {
     await withRuntime(async (runtimeDir) => {
       const shadow = join(fixtureDir('labelled-shadow-'), 'shadow')
-      for (const extra of [[], ['--shadow', shadow]]) {
-        await expect(
-          main(['--task', '7', '--agent', 'codex', ...extra], {
-            env: {},
-            platform: 'linux',
-            readTaskHold: unreadable
-          })
-        ).rejects.toThrow(/labels of Issue #7 could not be read/)
-      }
+      const host = { env: {}, platform: 'linux', readTaskHold: unreadable }
+      const refused = /labels of Issue #7 could not be read/
+      await expect(main(['--task', '7', '--agent', 'codex', '--shadow', shadow], host)).rejects.toThrow(refused)
+      const resumeDeps = { ...liveResumeDeps, fetchPrBody: () => 'Closes #7', taskFromPrBody: () => 7 }
+      await expect(main(['--resume', '410'], { ...host, resumeDeps })).rejects.toThrow(refused)
       expect(existsSync(shadow)).toBe(false)
       expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test('hold label: a --task start whose first read fails goes on to its own start', async () => {
+    await withRuntime(async () => {
+      // It passes the hold and reaches the flow load, which refuses the flow this test names.
+      await expect(
+        main(['--task', '7', '--agent', 'codex', '--flow', 'no-such-flow'], {
+          env: {},
+          platform: 'linux',
+          readTaskHold: unreadable
+        })
+      ).rejects.toThrow(/no-such-flow/)
     })
   })
 

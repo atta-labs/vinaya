@@ -282,6 +282,9 @@ describe('a labelled task', () => {
       inUse: 1,
       capacity: 1
     })
+    // A stopped run that waits takes no slot, so an unrelated task still starts.
+    const published = task('2', { conflictsWith: ['1'], pullRequest: 'open' })
+    expect(kinds({ capacity: 1, tasks: [released, published, task('3')] })['3']).toEqual({ kind: 'ready' })
     // Two conflicting stopped runs: one is continued, never both and never neither.
     const both = kinds({
       capacity: 2,

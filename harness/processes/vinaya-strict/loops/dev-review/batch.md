@@ -196,11 +196,10 @@ it, spends no continuation and does not end because of it. The label comes from
 the snapshot's one request, so the batch makes no further request for it and
 does not read who set it. A start the label refuses after the task read ready
 leaves no dispatch claim and no kept refusal; one refused because the labels
-could not be read leaves no claim either. A stopped run whose label is gone is
-continued only while no conflicting task is in flight and a slot is free, and
-waits until then. The label stops no run that is
-going and no merge: a published task with the label is merged as before. The
-batch starts the task by itself at a read after the label is gone.
+could not be read leaves no claim either. The label stops no run that is going
+and no merge: a published task with the label is merged as before. The batch
+starts the task by itself at a read after the label is gone; a stopped run of it
+is then continued as any stopped run is (below).
 
 ### A live run that waits for a person
 
@@ -245,7 +244,11 @@ A task the batch dispatched whose run is unfinished and has no live process
 reads stopped. It holds its capacity slot and its conflicts as a running task
 does, and it never ends the batch; one whose Issue is marked blocked reads held
 instead (below). A pause, a published round, a merge and a
-cancel outrank the stopped reading.
+cancel outrank the stopped reading. A stopped run, labelled before or not, is
+continued only while no conflicting task is in flight and a slot is free. Until
+then it reads waiting on a conflict or on capacity, takes no slot and still
+keeps new conflicting tasks waiting; among conflicting stopped runs the lower
+task number is continued first.
 
 A task the batch dispatched whose pull request is open, whose Engine run is on
 this host and was not cancelled, and whose run has no live process is given to the

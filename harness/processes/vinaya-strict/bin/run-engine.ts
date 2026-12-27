@@ -5638,12 +5638,18 @@ function refuseOnPausedComputer(runtimeDir: string): void {
 }
 
 /**
- * The refusal of a labelled Issue, or of labels that cannot be read, else `null`. A start passes only after a
- * successful read, so a shadow run and a replacement of a crashed first child never follow a failed one.
+ * The refusal of a labelled Issue, else `null`. Labels that cannot be read refuse only where no later read stops the
+ * start in time: a resume, which uses up a ruling, and a shadow run. A live `--task` start goes on, and the first
+ * process of the run finds the label in the labels it reads for its branch.
  */
-function blockedStartRefusal(read: (issue: number) => TaskHold | null, task: number): string | null {
+function blockedStartRefusal(
+  read: (issue: number) => TaskHold | null,
+  task: number,
+  unreadableRefuses: boolean
+): string | null {
   const hold = read(task)
-  return hold === null ? null : taskHoldRefusalText(task, hold)
+  if (hold === null || (hold.kind === 'unreadable' && !unreadableRefuses)) return null
+  return taskHoldRefusalText(task, hold)
 }
 
 /** Runs one task on the Engine against the live forge, git and Log. */
@@ -6631,7 +6637,7 @@ export async function main(
       runtimeDir,
       deps: isChild
         ? resumeDeps
-        : { ...resumeDeps, startRefusal: (task) => blockedStartRefusal(host.readTaskHold ?? readTaskHold, task) },
+        : { ...resumeDeps, startRefusal: (task) => blockedStartRefusal(host.readTaskHold ?? readTaskHold, task, true) },
       run: async (resolved, by) => ({
         outcome: null,
         exitCode: await (async () => {
@@ -6659,7 +6665,7 @@ export async function main(
   // Only a start is checked, before anything is recorded or reserved: never a supervisor's child, nor a dry run.
   if (!isChild && !named.dryRun) refuseOnPausedComputer(runtimeDir)
   if (!isChild && !named.dryRun) {
-    const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task)
+    const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task, named.shadow !== undefined)
     if (held !== null) throw new Error(`run-engine: ${held}`)
   }
   // --task also continues an existing checkpoint, which keeps its effort unless `--effort` names another.

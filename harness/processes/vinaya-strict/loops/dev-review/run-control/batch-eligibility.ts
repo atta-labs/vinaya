@@ -196,11 +196,6 @@ export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
     const disposition = settledDisposition(task)
     if (disposition) settled.set(task.id, disposition)
   }
-  const inUse = tasks.filter((task) => {
-    const kind = settled.get(task.id)?.kind
-    return kind === 'running' || kind === 'stopped'
-  }).length
-
   // A stopped run is continued only where it may run again: while it was held by its label, a conflicting task may
   // have started and taken the place it left. Among stopped runs, the lower task number is continued first.
   const stopped = new Set(tasks.filter((task) => settled.get(task.id)?.kind === 'stopped').map((task) => task.id))
@@ -221,6 +216,11 @@ export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
     }
   }
 
+  // A stopped run that waits takes no slot: nothing of it runs.
+  const inUse = tasks.filter((task) => {
+    const kind = settled.get(task.id)?.kind
+    return kind === 'running' || kind === 'stopped'
+  }).length
   let free = Math.max(0, snapshot.capacity - inUse)
   const taken: string[] = []
 
