@@ -94,6 +94,7 @@ import {
   isDriverPidAlive,
   isHostRepairPause,
   missingEscalationNextStep,
+  askAboutUnretriedPause,
   ReplayedResolutionError,
   readDriverLock,
   readEscalationRecord,
@@ -627,6 +628,8 @@ export interface ResumeDeps {
   readEscalationRecord: (task: number, escalationId: string) => EscalationRecord | null
   readResolution: (task: number, escalationId: string) => ResolutionRecord | null
   resolveEscalation: typeof resolveEscalation
+  /** Records the question of a pause that asked nobody, once nothing will retry it; absent, none is recorded. */
+  askAboutUnretriedPause?: typeof askAboutUnretriedPause
   bindPauseToPullRequest: typeof bindPauseToPullRequest
   fetchPrBody: (pr: number) => string
   taskFromPrBody: (body: string) => number | null
@@ -660,6 +663,7 @@ export const liveResumeDeps: ResumeDeps = {
   readEscalationRecord: (task, escalationId) => readEscalationRecord(task, escalationId),
   readResolution: readResolutionRecord,
   resolveEscalation,
+  askAboutUnretriedPause,
   bindPauseToPullRequest,
   fetchPrBody,
   taskFromPrBody,
@@ -1172,6 +1176,14 @@ export async function watchForRuling(
       narrate(
         `the task's ${MAX_INFRASTRUCTURE_RETRIES} automatic infrastructure retries are spent (${spent} of ${MAX_INFRASTRUCTURE_RETRIES}); the pause now waits for a Principal ruling`
       )
+      // A pause with no id of its own has no record to read here: the writer below records it, and asks then.
+      try {
+        if (held.escalationId !== undefined) deps.askAboutUnretriedPause?.(task, held.escalationId)
+      } catch (error) {
+        narrate(
+          `the question for this pause could not be recorded: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
     } else {
       const escalationPr = escalationPrOf(held)
       const authority = {
@@ -2444,10 +2456,36 @@ export interface SuperviseDeps {
   narrate: (line: string) => void
   /** Reports a stop the Principal must read; best effort. */
   reportStop: (outcome: SuperviseOutcome, detail: string) => void
+  /** Records the question of a held pause that asked nobody, when supervision ends and nothing will retry it. */
+  askAboutHeldPause?: () => void
   /** Writes one driver-attributed record of an automatic restart; best effort. */
   recordRecovery: (detail: { attempt: number; cause: string }) => void
   /** The cap; absent, `MAX_INFRASTRUCTURE_RETRIES`. */
   max?: number
+}
+
+/**
+ * Asks about the task's held pause when it asked nobody and nothing will retry it. A pause with no escalation id of
+ * its own has no record to read. A merged or closed pull request leaves nothing to ask about; a state that cannot be
+ * read asks, since a missing question would leave a run waiting unseen.
+ */
+export function askAboutHeldPause(
+  runtimeDir: string,
+  task: number,
+  readPrState: (pr: number) => PrOpenState = fetchPrState
+): void {
+  const held = readPauseState(runtimeDir, task)
+  if (held?.escalationId === undefined) return
+  if (held.prNumber !== null) {
+    let state: PrOpenState = 'OPEN'
+    try {
+      state = readPrState(held.prNumber)
+    } catch {
+      // An unread state asks.
+    }
+    if (state === 'MERGED' || state === 'CLOSED') return
+  }
+  askAboutUnretriedPause(task, held.escalationId)
 }
 
 /** A child that was killed, or exited with a code the runner never returns, did not end on its own terms. */
@@ -2499,7 +2537,18 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
       return null
     }
   }
+  const askAboutLeftPause = (): void => {
+    try {
+      deps.askAboutHeldPause?.()
+    } catch (error) {
+      deps.narrate(
+        `the question for the held pause could not be recorded: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
   const stop = (outcome: SuperviseOutcome, exitCode: number, detail?: string): SuperviseResult => {
+    // These ends leave a held pause with nobody to retry it. A cancel ends the task, and another live driver owns it.
+    if (outcome === 'spent' || outcome === 'budget_unreadable' || outcome === 'refresh_failed') askAboutLeftPause()
     if (detail !== undefined) {
       deps.narrate(detail)
       try {
@@ -2615,7 +2664,12 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
           SIGNAL_EXIT_CODE[stopSignal],
           `the child watching the published pull request was stopped by ${stopSignal}; the child is not restarted`
         )
-      if (!childCrashed(exit)) return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
+      if (!childCrashed(exit)) {
+        // A child that ended in failure, at startup (exit 1) or paused and unwatched (exit 2), retries nothing more.
+        // Another live driver's pause is its own to retry.
+        if (exit.code !== 0 && !deps.cancelled() && deps.liveDriver(deadPid) === null) askAboutLeftPause()
+        return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
+      }
       cause =
         exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`
     }

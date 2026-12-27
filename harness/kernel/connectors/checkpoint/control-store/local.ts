@@ -1516,8 +1516,12 @@ function writeEscalationHeld(
     )
     if (result.created) return record
     const there = readEscalation(deps, task, candidateId)
-    if (there.status === 'ok' && sameEscalationInstance(there.value, input) && !resolved(candidateId))
-      return there.value
+    if (there.status === 'ok' && sameEscalationInstance(there.value, input) && !resolved(candidateId)) {
+      // A rerun that asks for something else is written over its slot, as a rerun at the canonical key is.
+      if (there.value.requestedDecision === record.requestedDecision) return there.value
+      atomicWriteFile(escalationPath(deps.root(), task, candidateId), JSON.stringify(record), deps.root())
+      return record
+    }
     // Slot taken by yet another distinct instance — try the next suffix.
   }
   throw new Error(

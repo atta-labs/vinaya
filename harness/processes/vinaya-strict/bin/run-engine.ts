@@ -237,6 +237,7 @@ import {
   abortableSleep,
   checkpointRefusalDetail,
   chooseStart,
+  askAboutHeldPause,
   claimResume,
   cleanEngineRevision,
   createChildReaper,
@@ -308,6 +309,7 @@ import {
   PAUSE_REASON_PROFILE,
   pauseStatePath,
   readPauseState,
+  askAboutUnretriedPause,
   writeEscalationRecord,
   writePauseState,
   type PauseState
@@ -2621,7 +2623,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         .read()
         .flatMap((halt) => (halt.endedAt === undefined ? [] : [{ startedAt: halt.startedAt, endedAt: halt.endedAt }]))
   /** An error the run could not absorb is a pause for the infrastructure, never a failed run. */
-  const handOffError = (thrown: unknown, facts: { error?: unknown; agentCrashed?: boolean } = {}): LegOutcome => {
+  const handOffError = (
+    thrown: unknown,
+    facts: { error?: unknown; agentCrashed?: boolean; notRetried?: boolean } = {}
+  ): LegOutcome => {
     const message = thrown instanceof Error ? thrown.message : String(thrown)
     // The cause is read from the error's own type, which the plain error below no longer has.
     const cause = pauseCauseOf({
@@ -2654,7 +2659,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       reason: stop.type === 'pause' ? stop.reason : 'infrastructure',
       detail: stop.type === 'pause' ? stop.detail : uncaughtErrorDetail(round, message),
       error,
-      cause
+      cause,
+      ...(facts.notRetried ? { notRetried: true } : {})
     })
     return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
   }
@@ -3705,7 +3711,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     }
   } catch (thrown) {
     error = thrown instanceof Error ? thrown.message : String(thrown)
-    legOutcome = handOffError(thrown)
+    // Nothing watches a pause raised here, or one this leg already raised: the run ends, so a person is asked.
+    legOutcome = handOffError(thrown, { notRetried: true })
+    try {
+      const held = readPauseState(options.runtimeDir, args.task)
+      if (held?.escalationId !== undefined)
+        (lifecycle.watch?.deps.askAboutUnretriedPause ?? askAboutUnretriedPause)(args.task, held.escalationId)
+    } catch (failure) {
+      narrate(
+        `the question for this pause could not be recorded: ${failure instanceof Error ? failure.message : String(failure)}`
+      )
+    }
     translator.endLeg(legOutcome)
   } finally {
     stopSignals()
@@ -6605,6 +6621,7 @@ export async function superviseLive(
         (await publishedRunFinished(runtimeDir, args.task, opts.fetchPrState ?? fetchPrState)) &&
         !(source && (await recordExplicitContinuation(runtimeDir, args.task, undefined))),
       heldPause: () => pauseStillHeld(runtimeDir, args.task),
+      askAboutHeldPause: () => askAboutHeldPause(runtimeDir, args.task, opts.fetchPrState ?? fetchPrState),
       cancelled: () => {
         if (signalled !== null) return true
         const held = readPauseState(runtimeDir, args.task)

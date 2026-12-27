@@ -34,10 +34,12 @@ import {
 import { storedEvents, storedSpans } from '@harness/kernel/gates/checks/runner/local-copy-probe'
 import {
   FORGE_OUTAGE_PAUSE_DETAIL,
-  MAX_INFRASTRUCTURE_RETRIES
+  MAX_INFRASTRUCTURE_RETRIES,
+  rateLimitPauseDetail
 } from '@harness/workflow/loops/dev-review/driver/round-assess'
 import { signInPauseDetail } from '@harness/workflow/loops/dev-review/driver/sign-in-refusal'
 import { cleanupWorlds, type LoopWorld, makeWorld, outboxLines, withWorldEnv } from './dev-review-loop-harness'
+import { escalationFactsFor, personRecordsOf, raiseInAnotherProcess } from './person-span-support'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   effortForRun,
@@ -686,6 +688,34 @@ describe('a sandbox capability refusal pauses once for the Operator and is never
   })
 })
 
+/** Answers an escalation from a second process, as a later start or a task tool does. */
+function resolveInAnotherProcess(
+  task: number,
+  escalationId: string,
+  pr: number | null,
+  decision: 'resume' | 'cancel',
+  by: string,
+  from = 'from-another-process'
+): string {
+  const module = join(import.meta.dir, '../../loops/dev-review/driver/pause-resume.ts')
+  const script = `import { resolveEscalation } from ${JSON.stringify(module)}
+resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, ${JSON.stringify(from)})
+process.exit(0)`
+  const run = spawnSyncBudgeted(process.execPath, ['-e', script], {
+    env: {
+      ...stripVinayaEnv(),
+      HOME: process.env.HOME,
+      VINAYA_RUNTIME_DIR: process.env.VINAYA_RUNTIME_DIR,
+      VINAYA_TASK: process.env.VINAYA_TASK,
+      VINAYA_REPO: process.env.VINAYA_REPO
+    },
+    cwd: process.cwd(),
+    encoding: 'utf8'
+  })
+  if (run.status !== 0) throw new Error(`the second process failed: ${run.stderr}`)
+  return run.stderr
+}
+
 /**
  * An escalation is a person the harness asks and, later, their answer: `writeEscalationRecord` writes
  * `log.person.asked` and `resolveEscalation` writes `log.person.answered`. These drive both directly, in-process
@@ -728,32 +758,6 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
       spans: () => folders.flatMap((f) => storedSpans(f)).filter((s) => s.name.startsWith('vinaya.person ')),
       earlier: () => outboxLines(world).filter((e) => e.kind === 'handoff')
     }
-  }
-
-  /** Answers an escalation from a second process, as a later start or a task tool does. */
-  function resolveInAnotherProcess(
-    task: number,
-    escalationId: string,
-    pr: number | null,
-    decision: 'resume' | 'cancel',
-    by: string
-  ): void {
-    const module = join(import.meta.dir, '../../loops/dev-review/driver/pause-resume.ts')
-    const script = `import { resolveEscalation } from ${JSON.stringify(module)}
-resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, 'from-another-process')
-process.exit(0)`
-    const run = spawnSyncBudgeted(process.execPath, ['-e', script], {
-      env: {
-        ...stripVinayaEnv(),
-        HOME: process.env.HOME,
-        VINAYA_RUNTIME_DIR: process.env.VINAYA_RUNTIME_DIR,
-        VINAYA_TASK: process.env.VINAYA_TASK,
-        VINAYA_REPO: process.env.VINAYA_REPO
-      },
-      cwd: process.cwd(),
-      encoding: 'utf8'
-    })
-    if (run.status !== 0) throw new Error(`the second process failed: ${run.stderr}`)
   }
 
   it('asks one person, with the ruling command to answer, and asks nothing again on an idempotent rerun of the identical pause', async () => {
@@ -906,6 +910,89 @@ process.exit(0)`
     })
 
     expect(copyOf(world).spans()).toHaveLength(1)
+  })
+})
+
+describe('a pause that asked nobody records no answer', () => {
+  afterEach(cleanupWorlds)
+
+  it.each([
+    ['the run', 'driver-self', 'infrastructure-retry'],
+    ['a ruling', 'principal', '123-1']
+  ])('a pause that asked nobody records no answer when %s resumes it', async (_who, by, from) => {
+    const world = makeWorld()
+    const facts = escalationFactsFor(world, { reason: 'infrastructure', retriedByItself: true })
+
+    await withWorldEnv(world, async () => {
+      raiseInAnotherProcess(facts)
+      const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+      const warnings = resolveInAnotherProcess(facts.task, escalationId, facts.pr, 'resume', by, from)
+      expect(warnings).toBe('')
+    })
+
+    const seen = personRecordsOf(world)
+    expect(seen.asked()).toEqual([])
+    expect(seen.spans()).toEqual([])
+  })
+})
+
+describe('an infrastructure pause comment says the run tries again', () => {
+  const retries = 'The run tries again by itself, up to five times'
+  const onlyThen = 'a Principal ruling is needed only once these tries are used up'
+  const before = 'A Principal ruling is needed before this can continue'
+
+  it('an infrastructure pause comment says the run tries again, on a pull request', () => {
+    const body = renderPauseComment(682, 'infrastructure', 'the child exited')
+    expect(body).toContain(retries)
+    expect(body).toContain(onlyThen)
+    expect(body).not.toContain(before)
+  })
+
+  it('an infrastructure pause comment says the run tries again, on the Issue, and keeps the marker line', () => {
+    const body = renderNoPushStopComment(631, 'task/issue-631', 'infrastructure', 'the child exited', undefined, 2)
+    expect(body).toContain(retries)
+    expect(body).toContain(onlyThen)
+    expect(body).not.toContain(before)
+    expect(body).toContain(principalRulingMarker(631, 3))
+    expect(body).toContain('vinaya task run --issue 631')
+  })
+
+  it('an infrastructure pause comment says the run tries again, and every other comment reads as before', () => {
+    const others: [PauseReason, string, string, string][] = [
+      ['escalation', 'a decision is needed', before, 'A Principal ruling is needed before this can continue. Post it'],
+      [
+        'infrastructure',
+        rateLimitPauseDetail(2),
+        'No Principal ruling is needed. Once the limit has reset, resume with:',
+        'No Principal ruling is needed. Once the limit has reset, continue with:'
+      ],
+      [
+        'infrastructure',
+        "Usage limit: claude's usage limit was reached",
+        'No Principal ruling is needed. Once the limit has reset, resume with:',
+        'No Principal ruling is needed. Once the limit has reset, continue with:'
+      ],
+      [
+        'infrastructure',
+        FORGE_OUTAGE_PAUSE_DETAIL,
+        'The run waits five minutes and continues once GitHub answers',
+        'The run waits five minutes and continues once GitHub answers'
+      ],
+      [
+        'sandbox_refused',
+        'the sandbox refused a command',
+        'the loop does not retry this by itself',
+        'the loop does not retry this by itself'
+      ]
+    ]
+    for (const [reason, detail, onPr, onIssue] of others) {
+      const pr = renderPauseComment(682, reason, detail)
+      const issue = renderNoPushStopComment(631, 'task/issue-631', reason, detail)
+      expect(pr).toContain(onPr)
+      expect(issue).toContain(onIssue)
+      expect(pr).not.toContain(retries)
+      expect(issue).not.toContain(retries)
+    }
   })
 })
 

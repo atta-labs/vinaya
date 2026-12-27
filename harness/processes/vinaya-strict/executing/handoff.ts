@@ -120,6 +120,8 @@ export interface PauseRequest {
   evidence?: string
   /** The Developer's accepted `needs_ruling` result this pause answers; the pause record binds it to its own identity. */
   acceptedResult?: AcceptedRulingRequest
+  /** True when the run ends on this pause with nothing watching it, so no automatic retry follows. */
+  notRetried?: boolean
 }
 
 /** What the controller accepted of a `needs_ruling` result: typed data only, never the agent's raw output. */
@@ -180,12 +182,11 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       const round = run.round()
       const head = run.head()
       // The run-ended `paused` reads the cause noted here, so a pause the handoff halts names the cause its site holds.
-      noteHandoffCause(
-        loopId,
+      const cause =
         request.reason === 'infrastructure'
           ? pauseCauseOf({ error: request.error, ...(request.cause === undefined ? {} : { siteCause: request.cause }) })
           : undefined
-      )
+      noteHandoffCause(loopId, cause)
       const pr = run.prNumber(request.detail)
       let generation: number | null = null
       try {
@@ -208,6 +209,14 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           !isForgeOutagePauseDetail(request.detail) &&
           (request.error === undefined || spendsInfrastructureRetry(request.error)))
       const infrastructureRetries = spends ? prior + 1 : prior
+      // The run retries an infrastructure pause by itself while the budget holds, whether or not this pause spent one.
+      // A usage limit and a refused sign-in are still asked about: a person can act on them while the run waits.
+      const retriedByItself =
+        request.reason === 'infrastructure' &&
+        request.notRetried !== true &&
+        infrastructureRetries < MAX_INFRASTRUCTURE_RETRIES &&
+        cause !== 'usage-limit' &&
+        cause !== 'sign-in-refused'
       let escalation: EscalationRecord | null = null
       let rulingOrdinal: number | undefined
       const automaticRateLimit = isRateLimitPauseDetail(request.detail) || isForgeOutagePauseDetail(request.detail)
@@ -232,6 +241,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
             detail: request.detail,
             evidence: request.evidence,
             automaticRateLimit,
+            ...(retriedByItself ? { retriedByItself } : {}),
             ...versions
           })
         } catch (error) {
@@ -279,6 +289,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           agent: run.agent,
           ...(run.model ? { model: run.model } : {}),
           ...(run.effort ? { effort: run.effort } : {}),
+          ...(request.notRetried ? { notRetried: true } : {}),
           resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, run.effort)
         }
         const commentDetail =
