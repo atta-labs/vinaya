@@ -35,6 +35,11 @@ import {
   generatedFile,
   offeredBeyondGrants
 } from '@harness/kernel/adapters/agents/fixtures/generated-capabilities'
+import {
+  createGuardProbe,
+  guardAnswers,
+  readStoredGuardCalls
+} from '@harness/kernel/adapters/agents/fixtures/guard-answers'
 import { CLAUDE_BUILTINS, loadRoleGrants, mcpRule } from '@harness/kernel/adapters/agents/manifest'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { resolveGrantValues, type GeneratedAgentConfig } from '@harness/kernel/isolation/policy'
@@ -1191,4 +1196,18 @@ test('git writes none of the refused places in a linked worktree', () => {
   git(worktree, 'rebase', '-q', 'task')
   expect(refused).toHaveLength(9)
   expect(refused.map(stateOf)).toEqual(before)
+})
+
+describe('each launched role decides as before', () => {
+  // Stored from the guard as it was before its refusals named a reason. A meant change of a decision updates it.
+  const rows = readStoredGuardCalls(join(import.meta.dir, 'guard-answers.json'))
+  const probe = createGuardProbe()
+
+  for (const role of ROLES)
+    test(`${role}: both agents give each stored call its stored answer`, async () => {
+      const found = await guardAnswers(probe, loadRoleGrants(grantsPath(role)), rows)
+      expect(rows.map((row, at) => ({ ...row, answers: found[at] }))).toEqual(
+        rows.map((row) => ({ ...row, answers: row.answers[role] as string }))
+      )
+    }, 100_000)
 })

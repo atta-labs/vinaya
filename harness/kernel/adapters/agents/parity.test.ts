@@ -14,6 +14,7 @@ import {
   generatedFile,
   offeredBeyondGrants
 } from './fixtures/generated-capabilities'
+import { createGuardProbe, guardAnswers, readStoredGuardCalls } from './fixtures/guard-answers'
 import { type RoleCapabilities, type RoleContract, READ_ONLY_COMMANDS, resolveRoleGrants, withEffort } from './manifest'
 import type { GeneratedAgentConfig } from '../../isolation/policy'
 import { evaluateShellGuards } from '../../isolation/shell-eval'
@@ -501,6 +502,28 @@ describe('a launch loads nothing of the person', () => {
       expect(codex.files['config.toml']).toContain('plugins = false')
       expect(codex.files['config.toml']).toContain('[skills]\ninclude_instructions = false\n')
     })
+})
+
+describe('the guard decides as before', () => {
+  // Stored from the guard as it was before its refusals named a reason. A meant change of a decision updates it.
+  const rows = readStoredGuardCalls(join(import.meta.dir, 'fixtures', 'guard-answers.json'))
+  const probe = createGuardProbe()
+
+  test('every attack row and ordinary command is a stored call', () => {
+    const stored = new Set(rows.map((row) => JSON.stringify([row.branch, row.tool, row.input.command])))
+    for (const { branch, command } of SHELL_ATTACKS)
+      expect(stored.has(JSON.stringify([branch, 'Bash', command])), command).toBe(true)
+    for (const command of ORDINARY_COMMANDS)
+      expect(stored.has(JSON.stringify(['task', 'Bash', command])), command).toBe(true)
+  })
+
+  for (const contract of LAUNCHED_SHAPES)
+    test(`${contract.role}: both agents give each stored call its stored answer`, async () => {
+      const found = await guardAnswers(probe, resolveRoleGrants(contract), rows)
+      expect(rows.map((row, at) => ({ ...row, answers: found[at] }))).toEqual(
+        rows.map((row) => ({ ...row, answers: row.answers[contract.role] as string }))
+      )
+    }, 100_000)
 })
 
 describe('an evaluation trial', () => {
