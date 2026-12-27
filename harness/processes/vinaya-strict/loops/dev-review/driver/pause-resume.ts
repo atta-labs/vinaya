@@ -1408,6 +1408,16 @@ function askPerson(record: EscalationRecord, reason: PauseReason, at: Date): voi
 }
 
 /**
+ * Records a waiting pause's question to a person once more, as a record of its own. It carries the stored record's
+ * time, never the present one: a start later than the answered question's would read as still open after the one
+ * answer. A record that says the run retries by itself asks nobody, since no answer would ever close the repeat.
+ */
+export function askPersonAgain(record: EscalationRecord): void {
+  if (record.requestedDecision === RETRIES_BY_ITSELF_DECISION) return
+  askPerson(record, record.reason as PauseReason, new Date(record.recordedAt))
+}
+
+/**
  * Asks about a held pause that asked nobody when it was raised and that no automatic retry will now go on from: a
  * restart of the run's process spent the last one while the pause waited, or the run is ending with nothing watching
  * it. Does nothing for any other pause, or for one already resolved.
