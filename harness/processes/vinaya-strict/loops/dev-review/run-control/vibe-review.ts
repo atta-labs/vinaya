@@ -1,3 +1,4 @@
+import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -113,7 +114,31 @@ type ReviewCheckout = {
 /** The reviewer seats of a vibe review, as the dispatch names them. */
 type ReviewerSeat = 'code-reviewer' | 'security'
 
-/** The run a vibe review records: its start, its end and its exit, and the send of what was written. */
+/**
+ * Why a vibe review stopped, as the end and the exit of its run record it. The kind is decided where the failure is
+ * thrown, never read from its message; `review_failed` is every failure with no code of its own.
+ */
+type StopCode =
+  | 'review_refused'
+  | 'review_missing'
+  | 'secret_scan_not_passed'
+  | 'source_unavailable'
+  | 'input_changed'
+  | 'publisher_not_allowed'
+  | 'verdict_not_posted'
+  | 'review_failed'
+
+/** A stop of a vibe review whose kind is known where it is thrown. */
+class ReviewStop extends Error {
+  constructor(
+    readonly code: StopCode,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+/** The run a vibe review records: its start, its verdicts, its end and its exit, and the send of what was written. */
 type ReviewRunLog = {
   run: {
     started: (options: {
@@ -124,6 +149,7 @@ type ReviewRunLog = {
     ended: (options: { outcome?: 'ready' | 'stopped'; errorType?: string }) => void
     exited: (detail: { kind: 'finished' | 'error'; code?: number; errorType?: string }) => void
   }
+  review: Pick<LogHandle['review'], 'verdicts'>
   flush: () => Promise<void>
 }
 
@@ -409,7 +435,7 @@ const LIVE: VibeReviewDeps = {
   openRun: ({ runId, repository, workRef }) => {
     const recorder = runRecorder()
     const log = recorder.handle(runId, repository, workRef)
-    return log === undefined ? undefined : { run: log.run, flush: () => recorder.drain() }
+    return log === undefined ? undefined : { run: log.run, review: log.review, flush: () => recorder.drain() }
   },
   readBrief: fetchFrozenBrief,
   readGate: assembleReviewGateInput,
@@ -461,19 +487,21 @@ function buildManifest(gate: ReviewGateInput, brief: string): ReviewInputManifes
     pauseBoundRuling: gate.pauseBoundRuling ?? null,
     policy: gate.policy
   })
-  if (manifest.briefHash !== gate.briefHash) throw new Error('The frozen brief does not match the merge gate input.')
+  if (manifest.briefHash !== gate.briefHash)
+    throw new ReviewStop('input_changed', 'The frozen brief does not match the merge gate input.')
   return manifest
 }
 
 function requireSamePr(current: PullRequest, judged: PullRequest): void {
-  if (current.state !== 'OPEN') throw new Error('The pull request closed during review.')
-  if (current.headRefOid !== judged.headRefOid) throw new Error('The pull request head moved during review.')
+  if (current.state !== 'OPEN') throw new ReviewStop('input_changed', 'The pull request closed during review.')
+  if (current.headRefOid !== judged.headRefOid)
+    throw new ReviewStop('input_changed', 'The pull request head moved during review.')
   if (
     current.body !== judged.body ||
     current.headRefName !== judged.headRefName ||
     current.baseRefName !== judged.baseRefName
   ) {
-    throw new Error('The pull request body or branch changed during review.')
+    throw new ReviewStop('input_changed', 'The pull request body or branch changed during review.')
   }
 }
 
@@ -554,9 +582,6 @@ async function runReviewers(
   }
 }
 
-/** The review's own verdict was not clean: a refusal, as distinct from a failure to run it. */
-class ReviewRefused extends Error {}
-
 /**
  * The review's run on the Log: started once before the first reviewer record and ended once, truthfully. Every write is
  * best effort; a Log that cannot be written never changes the review's verdict.
@@ -591,12 +616,18 @@ function reviewRun(
     })
   })
   return {
-    /** Ends the run once: a clean review is a finished exit, a refusal or a failure is an error exit saying which. */
-    async end(outcome: 'posted' | { refused: boolean }): Promise<void> {
+    /** Records what both seats decided and found: once both reviewers ended, before the review is judged. */
+    verdicts(results: Awaited<ReturnType<typeof runReviewers>>): void {
+      if (!open || log === undefined) return
+      const handle = log
+      guarded(() => handle.review.verdicts(reviewVerdictsOf(results)))
+    },
+    /** Ends the run once: a clean review is a finished exit, a stop is an error exit saying why. */
+    async end(outcome: 'posted' | StopCode): Promise<void> {
       if (!open || log === undefined) return
       open = false
       const handle = log
-      const errorType = outcome === 'posted' ? undefined : outcome.refused ? 'review_refused' : 'review_failed'
+      const errorType = outcome === 'posted' ? undefined : outcome
       guarded(() =>
         handle.run.ended(errorType === undefined ? { outcome: 'ready' } : { outcome: 'stopped', errorType })
       )
@@ -621,6 +652,45 @@ function rejectedFindings(review: ReviewResult): string[] {
     const text = description?.replace(/\s+/g, ' ').trim() || '(no description given)'
     return `${review.role} ${severity} ${location.replace(/\s+/g, ' ')} — ${text}`
   })
+}
+
+/**
+ * The verdicts record of a vibe review, in the words the loop's rounds write. It holds words from fixed lists, ids and
+ * places only: never a finding's description, a reviewer's summary or a reviewer's error. A seat whose dispatch was
+ * rejected reads `not_reviewed`; an escalation reads `changes_requested` and counts no blocker. Both seats number their
+ * findings alike, so the seat beside each id tells them apart.
+ */
+function reviewVerdictsOf(
+  results: Awaited<ReturnType<typeof runReviewers>>
+): Parameters<LogHandle['review']['verdicts']>[0] {
+  const seats = (['code-reviewer', 'security'] as const).map((seat, index) => {
+    const result = results[index]
+    return { seat, observation: result?.status === 'fulfilled' ? result.value.verdict.observation : undefined }
+  })
+  return {
+    seats: seats.map(({ seat, observation }) => ({
+      seat,
+      verdict:
+        observation === undefined
+          ? 'not_reviewed'
+          : observation.verdict === 'APPROVE' || observation.verdict === 'PASS'
+            ? 'approve'
+            : 'changes_requested'
+    })),
+    blockingCount: seats.filter(
+      ({ observation }) => observation?.verdict === 'REQUEST CHANGES' || observation?.verdict === 'FAIL'
+    ).length,
+    findings: seats.flatMap(({ seat, observation }) =>
+      (observation?.findings ?? []).map((finding) => ({
+        id: finding.id,
+        severity: finding.severity,
+        place: finding.location ?? '',
+        seat,
+        blocking: finding.policyTreatment === 'blocking',
+        ...(finding.category === undefined ? {} : { category: finding.category })
+      }))
+    )
+  }
 }
 
 function reviewProblems(results: Awaited<ReturnType<typeof runReviewers>>): string[] {
@@ -756,22 +826,28 @@ export async function runVibeReview(
     const gate = gateInput(deps, pr)
     const policy = gate.policy
     if (!policy || gate.headSha !== candidate.headRefOid)
-      throw new Error('The merge gate could not resolve the judged head and policy.')
+      throw new ReviewStop(
+        policy ? 'input_changed' : 'review_failed',
+        'The merge gate could not resolve the judged head and policy.'
+      )
     const manifest = buildManifest(gate, brief)
     const actor = deps.readActor()
     if (!isPrincipal(actor, gate.principalAllowlist))
-      throw new Error(`Only a configured Principal can publish review verdicts (${actor}).`)
+      throw new ReviewStop(
+        'publisher_not_allowed',
+        `Only a configured Principal can publish review verdicts (${actor}).`
+      )
 
     const objectives = manifest.objectivesVersion === null ? null : deps.readObjectives(task)
     if (objectives && objectives.version !== manifest.objectivesVersion)
-      throw new Error('The objectives do not match the merge gate input.')
+      throw new ReviewStop('input_changed', 'The objectives do not match the merge gate input.')
     // No reviewer starts while the scan is pending: wait for it to settle, and refuse on a failed or absent one.
     const scan = settleSecretScan({
       read: () => deps.readScan(pr, candidate.headRefName, manifest.headSha),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...(deps.scanWaitBoundMs === undefined ? {} : { boundMs: deps.scanWaitBoundMs })
     })
-    if (scan.status !== 'pass') throw new Error(scanProblem(scan, manifest.headSha))
+    if (scan.status !== 'pass') throw new ReviewStop('secret_scan_not_passed', scanProblem(scan, manifest.headSha))
     const facts: ReviewerPromptFacts = {
       objectives: objectives?.text ?? '',
       resolvedObjectives: objectives?.objectives ?? [],
@@ -837,12 +913,17 @@ export async function runVibeReview(
         models,
         change === null ? undefined : (paths) => vibeChangeParagraph(change, manifest.headSha, paths)
       )
+      recording?.verdicts(results)
     } finally {
       checkout.close()
     }
 
     const problems = reviewProblems(results)
-    if (problems.length) throw new ReviewRefused([...problems, ...new Set(rejected)].join('\n'))
+    if (problems.length) {
+      // A seat with no accepted review leaves the review incomplete, whatever the other seat decided.
+      const code = results.some((result) => result.status === 'rejected') ? 'review_missing' : 'review_refused'
+      throw new ReviewStop(code, [...problems, ...new Set(rejected)].join('\n'))
+    }
     const [code, security] = results
     if (code?.status !== 'fulfilled' || security?.status !== 'fulfilled') {
       throw new Error('Both reviews and a passing secret scan are required.')
@@ -850,7 +931,8 @@ export async function runVibeReview(
 
     const claim = security.value.review.summary.replace(/\s+/g, ' ').trim()
     const currentScan = deps.readScan(pr, candidate.headRefName, manifest.headSha)
-    if (currentScan.status !== 'pass') throw new Error(scanProblem(currentScan, manifest.headSha))
+    if (currentScan.status !== 'pass')
+      throw new ReviewStop('secret_scan_not_passed', scanProblem(currentScan, manifest.headSha))
     // The summary claims none found, labelled or not; the scan read above is the backing, cited or not.
     if (
       !opensNoneFoundClaim(stripSecretsLabel(claim)) ||
@@ -861,16 +943,17 @@ export async function runVibeReview(
           `The scan's result was ${currentScan.status}. The security summary opens: "${claim.slice(0, 200)}"`
       )
     }
-    if (currentScan.evidence !== scan.evidence) throw new Error('The secret-scan result changed during review.')
+    if (currentScan.evidence !== scan.evidence)
+      throw new ReviewStop('input_changed', 'The secret-scan result changed during review.')
 
     const ensureCurrent = (): ReviewGateInput => {
       requireSamePr(deps.readPr(pr), candidate)
       const current = gateInput(deps, pr)
       if (!compareManifest(manifestAsEchoed(buildManifest(current, brief)), manifest).bound) {
-        throw new Error('The review-input manifest changed during review.')
+        throw new ReviewStop('input_changed', 'The review-input manifest changed during review.')
       }
       if (!isPrincipal(actor, current.principalAllowlist))
-        throw new Error('The verdict author is no longer a configured Principal.')
+        throw new ReviewStop('publisher_not_allowed', 'The verdict author is no longer a configured Principal.')
       return current
     }
 
@@ -903,7 +986,7 @@ export async function runVibeReview(
       [securityBody, verifySecurity]
     ] as const) {
       const rendered = verify([{ body, author: actor }])
-      if (!rendered.ok) throw new Error(rendered.reason)
+      if (!rendered.ok) throw new ReviewStop('verdict_not_posted', rendered.reason)
     }
 
     for (const [body, verify] of [
@@ -911,12 +994,16 @@ export async function runVibeReview(
       [securityBody, verifySecurity]
     ] as const) {
       ensureCurrent()
-      const id = deps.post(pr, body)
-      posts++
-      const posted = deps.readComment(id)
-      const verification = verify([posted])
-      if (!verification.ok) throw new Error(verification.reason)
-      if (posted.body !== body) throw new Error(`Comment ${id} changed between posting and re-reading.`)
+      try {
+        const id = deps.post(pr, body)
+        posts++
+        const posted = deps.readComment(id)
+        const verification = verify([posted])
+        if (!verification.ok) throw new Error(verification.reason)
+        if (posted.body !== body) throw new Error(`Comment ${id} changed between posting and re-reading.`)
+      } catch (error) {
+        throw new ReviewStop('verdict_not_posted', error instanceof Error ? error.message : String(error))
+      }
     }
     const current = ensureCurrent()
     const evaluation = checkReviewGate({ ...current, labels: [], waiverLabelActor: null, patchIdOf: undefined })
@@ -938,7 +1025,13 @@ export async function runVibeReview(
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    await recording?.end({ refused: error instanceof ReviewRefused })
+    await recording?.end(
+      error instanceof ReviewStop
+        ? error.code
+        : error instanceof RequiredSourcesUnavailable
+          ? 'source_unavailable'
+          : 'review_failed'
+    )
     const refusal =
       posts === 0 ? reason : `${reason}\nPosted ${posts} verdict comment(s) before publication verification failed.`
     return { kind: 'refused', message: said === undefined ? refusal : `${said}\n${refusal}` }
