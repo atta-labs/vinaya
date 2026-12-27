@@ -9,8 +9,10 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -19,7 +21,7 @@ import {
   utimesSync,
   writeFileSync
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths'
@@ -49,8 +51,16 @@ import {
   defaultGitWorktreeUntrackedPaths,
   defaultReadMergedDefaultCommit,
   defaultRebaseOntoDefaultTip,
-  ownChangesRangeBase
+  defaultReadDefaultBranchTip,
+  ownChangesRangeBase,
+  ownHistoryPath
 } from '@harness/workflow/loops/dev-review/driver/git-defaults'
+import { controllerStoreReachableBy, taskControlDir } from '@harness/kernel/isolation/worker-boundary'
+import {
+  newestRoundRefusalIsOutage,
+  type RefusalReceipt,
+  tallyRefusals
+} from '@harness/workflow/executing/developer/developer-turn-result'
 import { defaultCommitWorktree } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import { readUnpushedWorkDetail } from '@harness/workflow/loops/dev-review/driver/unpushed-work'
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
@@ -2329,6 +2339,429 @@ describe('a protected change is refused before anything of the branch runs', () 
     return run(['commit-tree', run(['write-tree']), '-p', 'main', '-m', 'Chore: move on'])
   }
 })
+
+const OWN_HOOK = '.vinaya/hooks/pre-commit'
+const OWN_SURFACE: IssueSurface = { in: ['notes/**'], out: [] }
+
+/**
+ * A task's worktree and the configured remote, both real, under the live context with the Engine's own operations for
+ * the questions of whose change a file is. The forge, the build, the checks and the push are counted fakes.
+ */
+function ownScene() {
+  const hold = mkdtempSync(join(tmpdir(), 'live-own-history-'))
+  const remote = join(hold, 'remote.git')
+  const root = join(hold, 'repo')
+  mkdirSync(remote)
+  mkdirSync(root)
+  fixtureGit(remote, 'init', '-q', '--bare', '-b', 'main')
+  const git = (...args: string[]) => fixtureGit(root, ...args)
+  const write = (path: string, content: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), content)
+  }
+  const commit = (message: string) => {
+    git('add', '-A')
+    git('commit', '-q', '-m', message)
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 't')
+  git('config', 'user.email', 't@t')
+  git('config', 'commit.gpgsign', 'false')
+  write(OWN_HOOK, 'original\n')
+  write('notes/shared.txt', 'shared\n')
+  commit('Chore: first')
+  git('push', '-q', remote, 'main')
+  git('checkout', '-q', '-b', BRANCH)
+
+  /** Moves the default branch, pushes it, and comes back to the task branch. */
+  const moveDefault = (path: string, content: string) => {
+    git('checkout', '-q', 'main')
+    write(path, content)
+    const tip = commit(`Chore: move ${path}`)
+    git('push', '-q', remote, 'main')
+    git('checkout', '-q', BRANCH)
+    return tip
+  }
+
+  const started: string[] = []
+  const waits: number[] = []
+  let onWait: () => void = () => {}
+  // The branch's base as the run recorded it before anything was forged.
+  const recordedBase = git('rev-parse', 'HEAD')
+  const context = (agent: 'claude' | 'codex', timeoutMs?: number) => {
+    const world = makeWorld({ remote: null, surface: OWN_SURFACE })
+    const base = recordedBase
+    const state = createLivePublicationState(base)
+    state.turnPreHead = git('rev-parse', 'HEAD')
+    return createLiveDeveloperContext({
+      ...paramsFor(world, state, {
+        ...fakeDeps(world),
+        readWorktreeHead: () => git('rev-parse', 'HEAD'),
+        readUnpushedWorkDetail,
+        gitMergeBase: async () => base,
+        readMergedDefaultCommit: defaultReadMergedDefaultCommit,
+        gitWorktreeChangedPaths: defaultGitWorktreeChangedPaths,
+        classifyAgainstDefaultTip: defaultClassifyAgainstDefaultTip,
+        readDefaultBranchTip: defaultReadDefaultBranchTip,
+        buildVendoredCliIfMissing: () => void started.push('build'),
+        commitWorktree: (worktree, header) => {
+          started.push('commit')
+          return defaultCommitWorktree(worktree, header)
+        },
+        runWorktreeChecks: async () => {
+          started.push('checks')
+          return { passed: true, output: '' }
+        }
+      }),
+      worktree: root,
+      agent,
+      enginePublication: { remoteUrl: remote, readHead: () => null, push: () => void started.push('push') },
+      helpers: {
+        ownChangesRangeBase,
+        defaultGitWorktreeUntrackedPaths,
+        worktreeCheckEnv: (input) => ({ BRANCH: input.branch })
+      },
+      ownCopy: {
+        retryWait: async () => {
+          waits.push(1)
+          onWait()
+        },
+        ...(timeoutMs === undefined ? {} : { timeoutMs })
+      }
+    })
+  }
+  return {
+    hold,
+    remote,
+    root,
+    git,
+    write,
+    commit,
+    moveDefault,
+    started,
+    waits,
+    context,
+    copy: ownHistoryPath(runtimeRoot, 8),
+    setOnWait: (run: () => void) => {
+      onWait = run
+    },
+    stopRemote: () => renameSync(remote, `${remote}.gone`),
+    startRemote: () => renameSync(`${remote}.gone`, remote),
+    cleanup: () => rmSync(hold, { recursive: true, force: true })
+  }
+}
+
+type OwnScene = ReturnType<typeof ownScene>
+
+async function withOwnScene(run: (scene: OwnScene) => Promise<void>): Promise<void> {
+  const scene = ownScene()
+  try {
+    await run(scene)
+  } finally {
+    scene.cleanup()
+  }
+}
+
+/** A check call and a publication both refuse, and nothing of the branch has run. */
+async function expectBothRefused(scene: OwnScene, agent: 'claude' | 'codex', checks: readonly string[]) {
+  const context = scene.context(agent)
+  for (const call of [() => context.runChecks(), () => context.publishChanges(HEADER)]) {
+    const result = await call()
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(checks).toContain(result.error.check)
+    expect(result.error.retryDisposition).toBe('same_attempt')
+  }
+  expect(scene.started).toEqual([])
+}
+
+/** Every file of the copy with its size and write time. */
+function filesOf(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .sort()
+    .map((name) => {
+      const stat = lstatSync(join(dir, name))
+      return `${name} ${stat.isDirectory() ? 'dir' : `${stat.size} ${stat.mtimeMs}`}`
+    })
+}
+
+/** Ways a Developer can write the worktree's git folder, or its branches, so that git there answers otherwise. */
+const FORGERIES: Record<string, (scene: OwnScene) => void> = {
+  'a graft': (scene) => {
+    const head = scene.git('rev-parse', 'HEAD')
+    writeFileSync(join(scene.root, '.git/info/grafts'), `${scene.git('rev-parse', 'main')} ${head}\n`)
+  },
+  'a replaced commit': (scene) => void scene.git('replace', '-f', 'main', 'HEAD'),
+  'a shallow file': (scene) => writeFileSync(join(scene.root, '.git/shallow'), `${scene.git('rev-parse', 'HEAD')}\n`),
+  'a moved local default branch': (scene) => {
+    scene.git('update-ref', 'refs/heads/main', 'HEAD')
+    scene.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  },
+  'a changed remote address in the settings': (scene) => {
+    const forged = join(scene.hold, 'forged.git')
+    execFileSync('git', ['clone', '-q', '--bare', scene.root, forged])
+    execFileSync('git', ['-C', forged, 'update-ref', 'refs/heads/main', scene.git('rev-parse', 'HEAD')])
+    scene.git('config', 'remote.origin.url', forged)
+    scene.git('config', `url.${forged}.insteadOf`, scene.remote)
+  },
+  'marks in the index': (scene) => void scene.git('update-index', '--assume-unchanged', OWN_HOOK)
+}
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`own copy of the history (${agent})`, () => {
+    for (const [name, forge] of Object.entries(FORGERIES)) {
+      for (const committed of [false, true]) {
+        test(`${name} cannot hide a ${committed ? 'committed' : 'uncommitted'} protected edit`, () =>
+          withOwnScene(async (scene) => {
+            scene.write(OWN_HOOK, 'edited\n')
+            if (committed) scene.commit('Feat(engine): edit the hook')
+            forge(scene)
+            await expectBothRefused(scene, agent, ['protected-path', 'own-history', 'branch-base'])
+          }))
+      }
+    }
+
+    test('a hand-written record of an open merge cannot give a protected file an older content', () =>
+      withOwnScene(async (scene) => {
+        const older = scene.git('rev-parse', 'main')
+        scene.moveDefault(OWN_HOOK, 'newer\n')
+        scene.git('merge', '-q', '--no-edit', '--no-ff', 'main')
+        scene.write(OWN_HOOK, 'original\n')
+        writeFileSync(join(scene.root, '.git/MERGE_HEAD'), `${older}\n`)
+        await expectBothRefused(scene, agent, ['protected-path'])
+      }))
+
+    for (const forged of ['a graft', 'a replaced commit', 'a hand-written merge record'] as const) {
+      test(`a starting commit forged by ${forged} hides no protected path`, () =>
+        withOwnScene(async (scene) => {
+          let older = scene.git('rev-parse', 'main')
+          if (forged === 'a hand-written merge record') {
+            scene.moveDefault(OWN_HOOK, 'newer\n')
+            scene.git('merge', '-q', '--no-edit', '--no-ff', 'main')
+            scene.write(OWN_HOOK, 'original\n')
+            writeFileSync(join(scene.root, '.git/MERGE_HEAD'), `${older}\n`)
+          } else {
+            scene.write(OWN_HOOK, 'edited\n')
+            const head = scene.commit('Feat(engine): edit the hook')
+            older = scene.git('rev-parse', 'main')
+            // The default branch's tip reads as a child of the task's head, or as holding what that head holds.
+            if (forged === 'a graft') writeFileSync(join(scene.root, '.git/info/grafts'), `${older} ${head}\n${head}\n`)
+            else scene.git('replace', older, scene.git('commit-tree', 'HEAD^{tree}', '-m', 'Chore: forged'))
+          }
+          // Plain git in the worktree, which honors what was forged, does not list the file.
+          const plain = { ...process.env }
+          delete plain.GIT_GRAFT_FILE
+          delete plain.GIT_NO_REPLACE_OBJECTS
+          const gitAsForged = (...args: string[]) =>
+            execFileSync('git', ['-C', scene.root, ...args], {
+              env: plain,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore']
+            }).trim()
+          const start = forged === 'a hand-written merge record' ? older : gitAsForged('merge-base', 'HEAD', 'main')
+          expect(gitAsForged('diff', '--name-only', start)).not.toContain(OWN_HOOK)
+          await expectBothRefused(scene, agent, ['protected-path'])
+        }))
+    }
+
+    test('a copy that lacks a commit after a finished fetch refuses, naming the reason', () =>
+      withOwnScene(async (scene) => {
+        scene.write('notes/one.txt', 'one\n')
+        scene.commit('Feat(engine): one')
+        scene.write('notes/two.txt', 'two\n')
+        const head = scene.commit('Feat(engine): two')
+        writeFileSync(join(scene.root, '.git/shallow'), `${head}\n`)
+        const result = await scene.context(agent).runChecks()
+        expect(result).toMatchObject({
+          ok: false,
+          error: { errorClass: 'policy_refusal', retryDisposition: 'same_attempt', check: 'own-history' }
+        })
+        if (!result.ok) expect(result.error.output).toMatch(/lacks a commit|could not be fetched from the worktree/)
+        expect(scene.started).toEqual([])
+      }))
+
+    test('a fetch from the worktree that does not end refuses, naming the reason', () =>
+      withOwnScene(async (scene) => {
+        scene.write('notes/one.txt', 'one\n')
+        const first = scene.commit('Feat(engine): one')
+        scene.write('notes/two.txt', 'two\n')
+        scene.commit('Feat(engine): two')
+        // A pipe nobody writes, in place of a tree only the serving of a fetch reads.
+        const tree = scene.git('rev-parse', `${first}^{tree}`)
+        const object = join(scene.root, '.git/objects', tree.slice(0, 2), tree.slice(2))
+        rmSync(object, { force: true })
+        execFileSync('mkfifo', [object])
+        const result = await scene.context(agent, 3000).runChecks()
+        expect(result).toMatchObject({
+          ok: false,
+          error: { errorClass: 'policy_refusal', retryDisposition: 'same_attempt', check: 'own-history' }
+        })
+        if (!result.ok) expect(result.error.output).toContain('could not be fetched from the worktree, twice')
+        expect(scene.started).toEqual([])
+      }))
+
+    test("the copy lies in the task's control folder, out of reach of every writable root", () => {
+      const production = join(homedir(), '.vinaya', 'runtime', 'fixture')
+      const copy = ownHistoryPath(production, 8)
+      expect(copy.startsWith(`${taskControlDir(production, 8)}/`)).toBe(true)
+      const roots = [join(homedir(), 'fixture', '.worktrees', 'task'), join(production, 'engine-runs', '8', 'scratch')]
+      if (agent === 'codex') roots.push('/tmp', tmpdir())
+      expect(controllerStoreReachableBy(copy, roots)).toBeNull()
+    })
+
+    test('nothing in the copy changes after the call has returned', () =>
+      withOwnScene(async (scene) => {
+        scene.write('notes/one.txt', 'one\n')
+        scene.commit('Feat(engine): one')
+        expect(await scene.context(agent).runChecks()).toMatchObject({ ok: true })
+        expect(scene.copy.startsWith(`${taskControlDir(runtimeRoot, 8)}/`)).toBe(true)
+        const after = filesOf(scene.copy)
+        await new Promise((done) => setTimeout(done, 1500))
+        expect(filesOf(scene.copy)).toEqual(after)
+      }))
+  })
+
+  describe(`own copy accepts the default branch (${agent})`, () => {
+    const taskWork = (scene: OwnScene) => {
+      scene.write('notes/own.txt', 'the task change\n')
+      scene.commit('Feat(engine): the task change')
+    }
+    const accepted = async (scene: OwnScene) => {
+      expect(await scene.context(agent).runChecks()).toMatchObject({ ok: true })
+    }
+
+    test('a protected path only the default branch moved, merged and committed', () =>
+      withOwnScene(async (scene) => {
+        taskWork(scene)
+        scene.moveDefault(OWN_HOOK, 'moved\n')
+        scene.git('merge', '-q', '--no-edit', '--no-ff', 'main')
+        await accepted(scene)
+      }))
+
+    test('the same in a merge git itself left open', () =>
+      withOwnScene(async (scene) => {
+        taskWork(scene)
+        scene.moveDefault(OWN_HOOK, 'moved\n')
+        scene.git('merge', '-q', '--no-commit', '--no-ff', 'main')
+        await accepted(scene)
+      }))
+
+    test('the same in a merge left open after the default branch moved on', () =>
+      withOwnScene(async (scene) => {
+        taskWork(scene)
+        scene.moveDefault(OWN_HOOK, 'moved\n')
+        scene.git('merge', '-q', '--no-commit', '--no-ff', 'main')
+        // The default branch moves on without the worktree's merge being touched.
+        const other = join(scene.hold, 'other')
+        execFileSync('git', ['clone', '-q', scene.remote, other])
+        writeFileSync(join(other, OWN_HOOK), 'moved again\n')
+        fixtureGit(other, 'config', 'user.name', 't')
+        fixtureGit(other, 'config', 'user.email', 't@t')
+        fixtureGit(other, '-c', 'commit.gpgsign=false', 'commit', '-q', '-am', 'Chore: move on')
+        fixtureGit(other, 'push', '-q', 'origin', 'main')
+        await accepted(scene)
+      }))
+
+    test('a second call in the same run fetches into the same copy', () =>
+      withOwnScene(async (scene) => {
+        const context = scene.context(agent)
+        expect(await context.runChecks()).toMatchObject({ ok: true })
+        const made = lstatSync(join(scene.copy, 'HEAD')).ino
+        writeFileSync(join(scene.copy, 'kept'), '')
+        scene.moveDefault(OWN_HOOK, 'moved\n')
+        scene.git('merge', '-q', '--no-edit', '--no-ff', 'main')
+        expect(await context.runChecks()).toMatchObject({ ok: true })
+        expect(lstatSync(join(scene.copy, 'HEAD')).ino).toBe(made)
+        expect(existsSync(join(scene.copy, 'kept'))).toBe(true)
+      }))
+  })
+
+  describe(`own copy without the remote (${agent})`, () => {
+    const expectOutage = async (scene: OwnScene) => {
+      const result = await scene.context(agent).runChecks()
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          errorClass: 'dependency_unavailable',
+          retryDisposition: 'after_reset',
+          effectState: 'not_started',
+          check: 'own-history'
+        }
+      })
+      expect(scene.waits).toHaveLength(1)
+      expect(scene.started).toEqual([])
+      return result.ok ? null : result.error
+    }
+
+    test('a check call goes on when the task changed only files of its Surface, also after a restart', () =>
+      withOwnScene(async (scene) => {
+        const context = scene.context(agent)
+        expect(await context.runChecks()).toMatchObject({ ok: true })
+        scene.stopRemote()
+        scene.write('notes/own.txt', 'the task change\n')
+        scene.commit('Feat(engine): the task change')
+        scene.write('notes/more.txt', 'uncommitted\n')
+        expect(await context.runChecks()).toMatchObject({ ok: true })
+        expect(await scene.context(agent).runChecks()).toMatchObject({ ok: true })
+        expect(scene.waits).toEqual([])
+      }))
+
+    for (const where of ['in a later commit', 'inside the merge', 'uncommitted'] as const) {
+      test(`a protected file put back to its earlier content ${where} answers as an outage`, () =>
+        withOwnScene(async (scene) => {
+          scene.write('notes/own.txt', 'the task change\n')
+          scene.commit('Feat(engine): the task change')
+          expect(await scene.context(agent).runChecks()).toMatchObject({ ok: true })
+          scene.started.length = 0
+          scene.moveDefault(OWN_HOOK, 'newer\n')
+          if (where === 'inside the merge') {
+            scene.git('merge', '-q', '--no-commit', '--no-ff', 'main')
+            scene.write(OWN_HOOK, 'original\n')
+            scene.commit('Chore(engine): merge')
+          } else {
+            scene.git('merge', '-q', '--no-edit', '--no-ff', 'main')
+            scene.write(OWN_HOOK, 'original\n')
+            if (where === 'in a later commit') scene.commit('Feat(engine): put the hook back')
+          }
+          scene.stopRemote()
+          await expectOutage(scene)
+        }))
+    }
+
+    test('with no copy at all it answers as an outage', () =>
+      withOwnScene(async (scene) => {
+        scene.stopRemote()
+        await expectOutage(scene)
+      }))
+
+    test('a remote that answers at the second try lets the call go on', () =>
+      withOwnScene(async (scene) => {
+        scene.stopRemote()
+        scene.setOnWait(() => scene.startRemote())
+        expect(await scene.context(agent).runChecks()).toMatchObject({ ok: true })
+        expect(scene.waits).toHaveLength(1)
+      }))
+
+    test('an outage answer leaves the refusals in a row and the review round as they were', () =>
+      withOwnScene(async (scene) => {
+        scene.stopRemote()
+        const error = await expectOutage(scene)
+        const refused: RefusalReceipt = { id: 'a', kind: 'tool_refusal', tool: 'run_checks', round: 1 }
+        const outage: RefusalReceipt = {
+          id: 'b',
+          kind: 'tool_refusal',
+          tool: 'run_checks',
+          check: error?.check,
+          disposition: error?.retryDisposition,
+          errorClass: error?.errorClass,
+          round: 1
+        }
+        expect(tallyRefusals([refused, outage])).toEqual(tallyRefusals([refused]))
+        expect(newestRoundRefusalIsOutage([refused, outage], 1)).toBe(true)
+      }))
+  })
+}
 
 /**
  * The live context over a real worktree: the reads, the staging and the commit are git's own, the forge and the push
