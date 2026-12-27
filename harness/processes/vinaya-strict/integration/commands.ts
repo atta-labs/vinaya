@@ -286,6 +286,19 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'task continue',
+    needs: ['forge', 'operator-seat'],
+    description: 'Continue every batch and task run of this repository that a restart or a kill cut off',
+    flags: [
+      { flag: '--list', description: 'Only show what was cut off and what would be done with each; start nothing' }
+    ],
+    details: [
+      'Run `vinaya task continue` after a restart of the computer. It finds each batch whose process record and each single run whose driver lock are still there with no live process, prints one line for each with what it will do, then starts them in the background one after the other: batches first, each with the options its record holds, then single runs with the agent, model and effort of their newest checkpoint. The next one starts only after the one before has recorded itself as running, and only while the computer has room, which it waits for and says so.',
+      'It starts nothing that waits for a ruling, was cancelled, is held by a pause of the computer or the label `vinaya/blocked`, has a merged pull request or a closed Issue, or is still running, and names each with the reason; a run whose agent cannot be read is named with the command that continues it. A run a found batch dispatched is left to that batch. It exits 1 when something could not be read or did not come up, else 0; a second call while one is running starts nothing.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'task switch',
     needs: ['forge'],
     description: "Change a task's agent or model and start its run again in the background",

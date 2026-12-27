@@ -15,6 +15,7 @@ import {
   runBuild,
   runCouncil,
   runPause,
+  runTaskContinue,
   runVibeCheck,
   runVibeReview,
   runVibeShip
@@ -226,6 +227,8 @@ try {
         ;(await import('./commands/pr-rule.js')).issueRuleCommand(rest)
       } else if (subcommand === 'run') {
         await (await import('./commands/task-run.js')).taskRunCommand(rest)
+      } else if (subcommand === 'continue') {
+        await (await import('./commands/task-continue.js')).taskContinueCommand(rest, runTaskContinue)
       } else if (subcommand === 'switch') {
         await (await import('./commands/task-switch.js')).taskSwitchCommand(rest)
       } else if (subcommand === 'status') {
@@ -234,7 +237,7 @@ try {
         printGroupHelp('task')
       } else {
         console.error(
-          `Unknown 'task' subcommand: ${subcommand ?? '(none)'} (expected 'rule', 'run', 'switch', or 'status')`
+          `Unknown 'task' subcommand: ${subcommand ?? '(none)'} (expected 'continue', 'rule', 'run', 'switch', or 'status')`
         )
         process.exit(2)
       }

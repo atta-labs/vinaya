@@ -58,6 +58,14 @@ export async function runBuild(
   const { runBuild: run } = await import('../loops/dev-review/run-control/build.js')
   return run(input)
 }
+/** Show, and without `list` continue, every batch and run of this repository that was cut off. */
+export async function runTaskContinue(
+  input: { list: boolean },
+  overrides?: Parameters<typeof import('../loops/dev-review/run-control/task-continue.js').runTaskContinue>[1]
+) {
+  const { runTaskContinue: run } = await import('../loops/dev-review/run-control/task-continue.js')
+  return run(input, overrides)
+}
 export async function runVibeCheck(input: { cwd: string; committed: boolean }) {
   const { formatVibeCheck, runVibeCheck: run } = await import('./vibe-check.js')
   const report = await run(input)

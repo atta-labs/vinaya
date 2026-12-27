@@ -74,7 +74,7 @@ type BatchRunInput = {
 }
 
 /** The command a background start runs: this one, without the flag. */
-function foregroundArgv(input: BatchRunInput): string[] {
+export function foregroundArgv(input: BatchRunInput): string[] {
   return [
     'batch',
     'run',
