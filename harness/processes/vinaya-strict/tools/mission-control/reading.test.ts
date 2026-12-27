@@ -98,6 +98,12 @@ function turn(
   else if (how === 'failed') log.agent.failed({ errorType: 'timeout' })
 }
 
+/** What a ready task has besides its approvals: a pull request, and its checks run and passed. */
+function passed(log: LogHandle, change = '9') {
+  log.change.opened({ change })
+  log.checks.ci({ result: 'green', failing: [] })
+}
+
 /** A round that approved: the developer, both reviewers, green checks, every verdict approve. */
 function approvedRound(log: LogHandle, n: number) {
   log.round.started({ number: n })
@@ -114,6 +120,7 @@ function approvedRound(log: LogHandle, n: number) {
     findings: []
   })
   log.round.ended({ outcome: 'green' })
+  log.checks.ci({ result: 'green', failing: [] })
 }
 
 /** Every record of the run, in the SDK reader's order, taken as the record reading takes them. */
@@ -396,6 +403,7 @@ describe('the record reading — O2, eight states', () => {
 
     const ready = startRun(7)
     ready.log.change.opened({ change: '9' })
+    ready.log.checks.ci({ result: 'green', failing: [] })
     ready.log.run.stopRuleMet({ rule: 'approved' })
     expect(only(await readRun(ready.runId))).toMatchObject({
       state: 'ready_to_merge',
@@ -513,6 +521,37 @@ describe('the record reading — O2, eight states', () => {
     expect(next.tasks.map((t) => t.task)).toEqual([15])
   })
 
+  it('is ready to merge only with a pull request and passed checks, and says what else it waits for', async () => {
+    const approved = async (task: number, more: (log: LogHandle) => void, over = true) => {
+      const { runId, log } = startRun(task)
+      more(log)
+      log.run.stopRuleMet({ rule: 'approved' })
+      if (over) log.run.exited({ kind: 'finished', code: 0 })
+      return only(await readRun(runId))
+    }
+    const open = (result?: 'green' | 'red' | 'pending' | 'skipped') => (log: LogHandle) => {
+      log.change.opened({ change: '21' })
+      if (result) log.checks.ci({ result, failing: result === 'red' ? ['test'] : [] })
+    }
+    type Seen = { state: string; nowLine: string; command: string | null; ready: boolean }
+    const read = async (task: number, more: (log: LogHandle) => void, over?: boolean): Promise<Seen> => {
+      const { state, nowLine, command, readyAt } = await approved(task, more, over)
+      return { state, nowLine, command, ready: readyAt != null }
+    }
+    const waits = (nowLine: string) => ({ state: 'needs_a_look', nowLine, command: null, ready: false })
+    expect(await read(301, () => {})).toEqual(waits('Approved. Waiting for the pull request.'))
+    expect(await read(302, open())).toEqual(waits("Approved. The checks' result is not recorded."))
+    expect(await read(303, open('red'))).toEqual(waits('Approved. The checks failed.'))
+    expect(await read(304, open('pending'))).toEqual(waits('Approved. Waiting for the checks.'))
+    expect(await read(305, open('skipped'))).toEqual(waits('Approved. No checks ran.'))
+    expect(await read(306, open('green'))).toMatchObject({ state: 'ready_to_merge', ready: true })
+    // While its run goes on it is at work, not something to look at.
+    expect(await read(307, open(), false)).toMatchObject({
+      state: 'running',
+      nowLine: 'Approved. Waiting for the checks.'
+    })
+  })
+
   it('the eight states sort in board order, then by task number', async () => {
     const picture = emptyPicture()
     const streams: RecordEvent[] = []
@@ -521,6 +560,7 @@ describe('the record reading — O2, eight states', () => {
       for (const e of await recordsOf(runId, T0 + position * 1000)) streams.push({ ...e, position: ++position })
     }
     const ready = startRun(30)
+    passed(ready.log)
     ready.log.run.stopRuleMet({ rule: 'approved' })
     const running = startRun(31)
     running.log.round.started({ number: 1 })
@@ -863,6 +903,7 @@ describe('the record reading — O5, last sign and silence', () => {
 
   it('late records of earlier rounds and steps never reopen a finished task or move its last sign later', async () => {
     const { runId, log } = startRun(2704)
+    log.change.opened({ change: '9' })
     approvedRound(log, 1)
     log.run.ended({ outcome: 'ready', rounds: 1 })
     log.run.exited({ kind: 'finished', code: 0 })
@@ -889,6 +930,7 @@ describe('the record reading — O5, last sign and silence', () => {
     log.run.paused({ round: 1, why: 'developer_turn_blocked' })
     log.person.asked({ kind: 'strategy', key: 'q', why: 'escalation', startTime: T0 })
     log.round.started({ number: 2 })
+    passed(log)
     log.run.ended({ outcome: 'ready', rounds: 2 })
     log.run.exited({ kind: 'finished', code: 0 })
     const events = await recordsOf(runId, T0, 1000)
@@ -1391,6 +1433,7 @@ describe('the record reading — the run, turn, token, story and wait times', ()
     const { runId, log } = startRun(81)
     log.round.started({ number: 1 })
     expect(only(await readRun(runId)).readyAt).toBeNull()
+    passed(log)
     log.run.stopRuleMet({ rule: 'approved' })
     log.run.ended({ outcome: 'ready', rounds: 1 })
     const events = await recordsOf(runId)
@@ -1607,6 +1650,7 @@ describe('the record reading — one Issue across separate vibe review and sessi
     const review = vibeHandle(runId, ref)
     review.run.started({ process: 'vibe', seats: [{ seat: 'code-reviewer', model: 'opus' }] })
     if (outcome === 'ready') {
+      passed(review)
       review.run.ended({ outcome: 'ready' })
       review.run.exited({ kind: 'finished', code: 0 })
     } else {
@@ -1923,10 +1967,14 @@ describe('the record reading — the Now line of a running task', () => {
     const { runId, log } = startRun(602, { governed: true })
     log.round.started({ number: 1 })
     log.run.stopRuleMet({ rule: 'approved' })
+    log.change.opened({ change: '9' })
     log.run.stageChanged({ to: 'required_ci', round: 1 })
     const approved = await recordsOf(runId, T0)
     const waiting = only(tick(reduceAllRecords(emptyPicture(), approved), T0 + MIN).picture)
-    expect(waiting).toMatchObject({ state: 'ready_to_merge', nowLine: 'Waiting for the required checks on GitHub.' })
+    expect(waiting).toMatchObject({ state: 'running', nowLine: 'Waiting for the required checks on GitHub.' })
+    log.checks.ci({ result: 'green', failing: [] })
+    const green = only(tick(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)), T0 + MIN).picture)
+    expect(green.state).toBe('ready_to_merge')
     log.run.stageChanged({ to: 'develop', round: 1 })
     turn(log, 'developer', 1, 'open')
     const back = only(tick(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)), T0 + MIN).picture)

@@ -142,7 +142,12 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
     }
   }
   if (stop) return { state: 'stopped_itself', amber: false, reason: reasonSentence(stop.condition), decision: null }
-  if (endedReady) return { state: 'ready_to_merge', amber: false, reason: null, decision: null }
+  if (endedReady) {
+    const waiting = readyWaitsFor(task)
+    if (waiting === null) return { state: 'ready_to_merge', amber: false, reason: null, decision: null }
+    // While its run goes on it is at work; once over, a person looks at what is still missing.
+    if (task.signals.over) return { state: 'needs_a_look', amber: false, reason: waiting, decision: null }
+  }
   if (exit && exit.reason !== 'reexec') {
     // A driver that exited with nothing recorded that explains why: not
     // running, not silent, so a person reads its own last decision.
@@ -153,8 +158,25 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
   return { state: 'running', amber: silence >= AMBER_AFTER_MS, reason: null, decision: null }
 }
 
+/**
+ * What an approved task still lacks to be ready to merge, as its now line says it: a pull request, or checks of it
+ * that ran and passed. `null` when it lacks nothing. A result nothing records is never read as passed.
+ */
+function readyWaitsFor(task: TaskPicture): string | null {
+  if (task.pr === null) return 'Approved. Waiting for the pull request.'
+  const result = task.signals.checks?.result
+  if (result === 'green') return null
+  if (result === 'red') return 'Approved. The checks failed.'
+  if (result === 'skipped') return 'Approved. No checks ran.'
+  if (result === undefined && task.signals.over) return "Approved. The checks' result is not recorded."
+  return 'Approved. Waiting for the checks.'
+}
+
+const isReady = (task: TaskPicture): boolean => task.signals.endedReady && readyWaitsFor(task) === null
+
 function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; command: string | null } {
-  const pr = task.pr
+  // an approved task that lacks its pull request or a passed check asks for no ruling
+  const pr = state === 'needs_a_look' && task.signals.endedReady ? null : task.pr
   switch (state) {
     case 'running':
       return { whoActs: LOOP, command: null }
@@ -256,6 +278,8 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
     case 'presumed_dead':
       return 'No sign of life for ten minutes or more, and no exit recorded.'
     case 'needs_a_look':
+      if (task.signals.endedReady && task.signals.over && standing.reason?.startsWith('Approved.'))
+        return standing.reason
       return standing.reason !== null && Object.values(REASON_SENTENCES).includes(standing.reason)
         ? `${capital(standing.reason)}.`
         : `Stopped: ${standing.reason ?? standing.decision}.`
@@ -263,7 +287,10 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
       if (standing.amber) return 'No sign of life for five minutes or more.'
       // The round's end can be recorded after the pause, so a run waiting out a GitHub limit keeps the pause's line.
       const waiting = task.signals.pause?.cause === GITHUB_LIMIT_PAUSE_CAUSE
-      return (waiting ? GITHUB_LIMIT_LINE : (stageLineOf(task, newest?.position ?? null) ?? latest)) ?? 'Running.'
+      const missing = task.signals.endedReady ? readyWaitsFor(task) : null
+      return (
+        (waiting ? GITHUB_LIMIT_LINE : (stageLineOf(task, newest?.position ?? null) ?? missing ?? latest)) ?? 'Running.'
+      )
     }
     case 'needs_you': {
       // The driver leaving because it paused says nothing about why: the line says what the pause waits for.
@@ -275,10 +302,7 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
     case 'stopped_itself':
       return latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':
-      // Approved, while its run still waits for the required checks: the line says so.
-      return (
-        (task.signals.exit === null ? stageLineOf(task, newest?.position ?? null) : null) ?? latest ?? 'Ready to merge.'
-      )
+      return latest ?? 'Ready to merge.'
     case 'merged':
       return latest ?? 'Merged.'
     case 'closed':
@@ -347,7 +371,7 @@ function withWait(task: TaskPicture, receivedAt: number): TaskPicture {
  * own takes its receipt time.
  */
 function withReadyTime(task: TaskPicture, wasReady: boolean, record: OtelRecord, event: RecordEvent): TaskPicture {
-  if (!task.signals.endedReady) return task.readyAt == null ? task : { ...task, readyAt: null }
+  if (!isReady(task)) return task.readyAt == null ? task : { ...task, readyAt: null }
   if (wasReady) return task
   const at = nanosToMs(record.time) ?? (event.receivedAt > 0 ? event.receivedAt : null)
   return { ...task, readyAt: at }
@@ -1009,6 +1033,8 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.pause = null
       signals.stop = null
       signals.endedReady = false
+      signals.over = false
+      delete signals.checks
       // The resume is a watermark too: a signal recorded before it and delivered after it is not set again.
       markEnd()
     }
@@ -1162,7 +1188,10 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     const kind = text(a[A.exitKind])
     const reason = kind === null ? 'unknown' : (REASON_OF_EXIT_KIND[kind] ?? kind)
     signals.exit = { reason, lastDecision: safeWord(a[A.errorType]) ?? reason }
-    if (reason === 'finished') signals.endedReady = true
+    if (reason === 'finished') {
+      signals.endedReady = true
+      signals.over = true
+    }
     markEnd()
   } else if (isSpanOf(record, S.run) && isVibeRecord(record)) {
     // A vibe task is reviewed by separate review runs, none of which writes a round: the newest review's end replaces
@@ -1170,6 +1199,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     const outcome = a[A.runOutcome]
     if (!late && (outcome === 'ready' || outcome === 'stopped')) {
       signals.endedReady = outcome === 'ready'
+      signals.over = outcome === 'ready'
       signals.stop = outcome === 'stopped' ? { condition: 'stopped' } : null
       // A vibe review writes no verdict record; it ends ready only once both approvals are posted.
       if (outcome === 'ready') next = { ...next, rounds: next.rounds.map(withApprovals) }
@@ -1178,6 +1208,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (isSpanOf(record, S.run)) {
     if (a[A.runOutcome] === 'ready') {
       signals.endedReady = true
+      signals.over = true
       markEnd()
     } else if (a[A.runOutcome] === 'stopped' && signals.stop === null && !signals.endedReady) {
       signals.stop = { condition: 'stopped' }
@@ -1186,10 +1217,27 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (record.name === E.changeOpened) {
     next = { ...withPr(next, changeNumber(a[A.change])), prUrl: text(a[A.changeLink]) }
   } else if (record.name === E.changeConflicted) {
-    if (!late) signals.endedReady = false
+    if (!late) {
+      signals.endedReady = false
+      signals.over = false
+      delete signals.checks
+    }
   } else if (record.name === E.stageChanged) {
     // An approved run sent back to its developer, such as by a failed required check, is at work again and not ready.
-    if (!late && a[A.stageTo] === 'develop') signals.endedReady = false
+    if (!late && a[A.stageTo] === 'develop') {
+      signals.endedReady = false
+      signals.over = false
+      delete signals.checks
+    }
+  } else if (isSpanOf(record, S.checks) && a[A.checkWhere] === 'ci') {
+    // The pull request's own checks. The newest read stands, whenever it is delivered.
+    const result = a[A.result]
+    const at = nanosToMs(record.time) ?? event.receivedAt
+    if (
+      (result === 'green' || result === 'red' || result === 'pending' || result === 'skipped') &&
+      at >= (signals.checks?.at ?? 0)
+    )
+      signals.checks = { result, at }
   } else if (record.name === E.changeMerged || record.name === E.changeClosed) {
     signals.change = {
       state: record.name === E.changeMerged ? 'merged' : 'closed',
@@ -1493,7 +1541,7 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   if (record.traceId !== '' && !task.loopIds.includes(record.traceId)) {
     task = { ...task, loopIds: [...task.loopIds, record.traceId] }
   }
-  const wasReady = task.signals.endedReady
+  const wasReady = isReady(task)
   task = withReadyRound(readOtelRecord(task, record, event))
   task = withReadyTime(task, wasReady, record, event)
   task = withWait(task, event.receivedAt)

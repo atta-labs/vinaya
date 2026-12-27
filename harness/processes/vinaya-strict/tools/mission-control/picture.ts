@@ -229,6 +229,10 @@ export type TaskSignals = {
    * ready. A vibe review's stopped end clears it.
    */
   endedReady: boolean
+  /** The newest result of the pull request's checks, with its record's time; absent while none is recorded. */
+  checks?: { result: 'green' | 'red' | 'pending' | 'skipped'; at: number }
+  /** The approved run has ended: nothing more of it is on its way. */
+  over?: boolean
   /** The newest driver exit, while no other loop record came after it. */
   exit: { reason: string; lastDecision: string } | null
   /**
