@@ -111,6 +111,8 @@ const LONG_LENS = 0.65
    rises with the energy, turns up to the ring, leaving the harness below the frame, and flies through it: the ring
    is the portal. With it, main has no shield round it. Off, the dive goes into the shield as before. */
 const MIND = true
+/* how far into the dive the energy is out of main's top cell and rising in view */
+const ENERGY_OUT = 0.36
 const MIND_GAP = 2.4
 const MIND_RING = 1.3
 /* how far from the ring, in ring radii, the dive stops rising and turns to fly through it */
@@ -279,13 +281,11 @@ function startHeroScene(
      fabric's ink and strength come from heroColor and heroFabricAlpha, per scheme */
   let { bg, ink, sand, card, flow, fabricInk, fabricAlpha } = palette
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: skyUnder, stencil: true })
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, stencil: true })
   renderer.setPixelRatio(devicePixelRatio || 1) // the screen's full density, so every line and point stays sharp
   renderer.localClippingEnabled = true
   const scene = new THREE.Scene()
-  /* over a page's own sky the canvas is see-through, so those stars show behind everything from the first frame */
-  scene.background = skyUnder ? null : new THREE.Color(bg)
-  if (skyUnder) renderer.setClearColor(bg, 0)
+  scene.background = new THREE.Color(bg)
   const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 400)
 
   let disposed = false
@@ -921,9 +921,6 @@ function startHeroScene(
         const charges = bolts.map((b) => boltCharge(b))
         const flow = buildEnergyFlow(THREE)
         scene.add(flow.points)
-        /* over a page's own sky the stars are that sky's alone: a second set here would move with the hero as it
-           scrolls away, at its own speed, and fade with it */
-        flow.points.visible = !skyUnder
         const mind = buildIntelligence(THREE)
         scene.add(mind.ring, mind.energy)
         /* with the intelligence the shield is only its glowing outlines, see-through, and its topmost cell opens to let
@@ -1138,6 +1135,10 @@ function startHeroScene(
           /* where the scroll is: on the hero, rising to the ring, or at it (the top bar follows this, HeroPortalCopy.tsx) */
           const stage = lift <= 0 ? 'hero' : atRing === 'on' ? 'ring' : 'rise'
           if (hero.dataset.heroStage !== stage) hero.dataset.heroStage = stage
+          /* the energy is out of main's top cell and rising in view (the cell opens over the first ENERGY_OUT of the
+             dive): the page may scroll from here (VinayaHeroEmblem.tsx) */
+          const energy = q >= ENERGY_OUT ? 'on' : 'off'
+          if (hero.dataset.heroEnergy !== energy) hero.dataset.heroEnergy = energy
         }
         // The lockup flip (lockup-flip.js) follows this same gated progress, not the raw scroll.
         const over = reduced || (energyEnds ? after >= DRAIN_S + LIT_S : pTarget >= 1)
@@ -1456,8 +1457,8 @@ function startHeroScene(
     const next = readPalette(hero)
     if (!next) return
     ;({ bg, ink, sand, card, flow, fabricInk, fabricAlpha } = next)
-    scene.background = skyUnder ? null : new THREE.Color(bg)
-    renderer.setClearColor(bg, skyUnder ? 0 : 1)
+    scene.background = new THREE.Color(bg)
+    renderer.setClearColor(bg, 1)
     if (!live) return
     live.harness.retheme()
     live.field.retheme({ ink: fabricInk, surface: bg, opacity: fabricAlpha * FABRIC.share })

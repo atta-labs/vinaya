@@ -39,6 +39,9 @@ if (typeof window !== 'undefined' && window.location.pathname === '/') {
    appear in the same frame. If the scene never paints (no WebGL, an unreadable theme), the lockup
    shows anyway after this long. */
 const LOCKUP_FALLBACK_MS = 2500
+/* the longest the intro holds the page still, should the scene never reach the mark */
+const INTRO_LOCK_MAX_MS = 15000
+
 /* The homepage's own render has the default opening's words (FactoryCopy.tsx) and needs no script for them. An opening
    asked for by name has the hero's older ones, but the render cannot read the address: this marks <html> before
    anything is painted, so hero-core.css keeps the default's words out of sight until the older ones take their place. */
@@ -148,6 +151,85 @@ function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
     }
   }, [timeline])
 
+  /* Over a pinned sky (the timeline's `skyUnder`) the scene does not scroll away: it stays pinned while the page moves
+     on and fades out in place, onto the sky, which draws the same points from the scene's own camera (sky-link.js),
+     so nothing in the sky moves or ends. Set here, from the page's scroll alone, so it holds from the first moment,
+     before the scene has loaded or drawn a frame. */
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const hero = heroViewportRef.current
+    const track = hero?.parentElement
+    if (!skyUnder || !canvas || !hero || !track) return
+    let near = true
+    const fade = () => {
+      // off screen the scene is faded out already: nothing to measure
+      if (!near) return
+      const screen = Math.max(1, hero.clientHeight)
+      const pinned = Math.max(0, track.clientHeight / screen - 1)
+      const left = -track.getBoundingClientRect().top / screen
+      /* not pinned, the scene scrolls away with the page and fades onto the sky over its first 0.8 screen */
+      const gone =
+        pinned > 0
+          ? Math.min(1, Math.max(0, (left - pinned * 0.7) / (pinned * 0.3)))
+          : Math.min(1, Math.max(0, left / 0.8))
+      canvas.style.opacity = String(1 - gone * gone * (3 - 2 * gone))
+    }
+    fade()
+    const watch = new IntersectionObserver((entries) => {
+      const now = entries.some((e) => e.isIntersecting)
+      if (now) near = true
+      fade() // once more on the way out, so the last step of a fast scroll is not missed
+      near = now
+    })
+    watch.observe(track)
+    document.addEventListener('scroll', fade, { capture: true, passive: true })
+    window.addEventListener('resize', fade)
+    return () => {
+      watch.disconnect()
+      document.removeEventListener('scroll', fade, { capture: true })
+      window.removeEventListener('resize', fade)
+      canvas.style.opacity = ''
+    }
+  }, [skyUnder])
+
+  /* the page does not scroll while the intro plays, from the first paint until the energy is out of main and rising
+     in view (the viewport's `data-hero-energy`), so the hero's lower edge never comes up over a scene still building.
+     The hold is server-rendered (`data-hero-hold`, hero-core.css), so no scroll gets in before the scripts run; this
+     lifts it. Never with reduced motion (the CSS skips it), at once when the page opens already scrolled (a restored
+     position), and never later than INTRO_LOCK_MAX_MS, whatever the scene does. */
+  useEffect(() => {
+    const hero = heroViewportRef.current
+    if (!hero) return
+    /* the homepage's openings stand assembled from the first frame and never hold the page, so its render leaves the
+       hold out; only the build-first opening, asked for by name (`?opening=original`), takes it, from here */
+    if (heroOpening(timeline).openingAtOnce) {
+      hero.removeAttribute('data-hero-hold')
+      return
+    }
+    if (skyUnder && opensAtOnce(timeline)) hero.setAttribute('data-hero-hold', '')
+    if (!hero.hasAttribute('data-hero-hold')) return
+    const release = () => {
+      hero.removeAttribute('data-hero-hold')
+      watch.disconnect()
+      window.clearTimeout(cap)
+    }
+    const watch = new MutationObserver(() => {
+      if (hero.dataset.heroEnergy === 'on') release()
+    })
+    const scroller = hero.closest<HTMLElement>('[data-site-scroll]')
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || (scroller && scroller.scrollTop > 0)) {
+      hero.removeAttribute('data-hero-hold')
+      return
+    }
+    watch.observe(hero, { attributes: true, attributeFilter: ['data-hero-energy'] })
+    const cap = window.setTimeout(release, INTRO_LOCK_MAX_MS)
+    /* only stop watching: the hold goes with the hero, and a remount (StrictMode) must find it still in place */
+    return () => {
+      watch.disconnect()
+      window.clearTimeout(cap)
+    }
+  }, [timeline])
+
   // The hero renders no wordmark of its own: the lockup sits in the top bar from the start, docked here before paint
   // (a layout effect) and revealed with the scene's first painted frame, so main, the fabric and the lockup arrive in
   // the same frame. The lockup nodes live in the persisted `(site)/layout.tsx` topbar and outlive this component, so
@@ -176,6 +258,7 @@ function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
         <div
           ref={heroViewportRef}
           data-hero-viewport
+          data-hero-hold={skyUnder && !opensAtOnce(timeline) ? '' : undefined}
           className={`sticky top-0 h-dvh w-full overflow-hidden ${skyUnder ? '' : 'bg-background'}`}
         >
           {/* Covers the whole viewport box from y = 0, so the fabric runs under the transparent top bar to the very

@@ -22,9 +22,7 @@ const REST_FULL = 0.3
 const THIN_OVER = 0.6
 
 /* `density` is the share of the flow's points a page shows at most: 1 for the landing, less for a quieter page */
-/* `steady`: these are the only stars on the page, its hero's too, so they keep their own view and their full number
-   however far the page has gone */
-export function startSky(canvas, { screens, reduced, density = 1, steady = false }) {
+export function startSky(canvas, { screens, reduced, density = 1 }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
   renderer.setClearColor(0x000000, 0)
   const scene = new THREE.Scene()
@@ -58,13 +56,13 @@ export function startSky(canvas, { screens, reduced, density = 1, steady = false
   const frame = (now) => {
     raf = running ? requestAnimationFrame(frame) : 0
     /* under a hero the view is the hero's own, on the hero's clock, and holds while the hero's scene is pinned */
-    const lead = steady ? null : skyLink.camera
+    const lead = skyLink.camera
     const at = screens()
     const s = Math.max(0, at - (lead ? skyLink.pinned : 0))
     /* full behind the hero, thinner behind what follows it, thinning as the hero's scene fades out */
     const from = lead ? skyLink.pinned * 0.45 : 0
     const gone = Math.min(1, Math.max(0, (at - from) / THIN_OVER))
-    flow.setFull(steady ? density : density * (1 - (1 - REST_FULL) * gone * gone * (3 - 2 * gone)))
+    flow.setFull(density * (1 - (1 - REST_FULL) * gone * gone * (3 - 2 * gone)))
     const turn = s * TURN
     if (lead) {
       camera.position.copy(lead.position)
