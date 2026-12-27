@@ -525,6 +525,7 @@ function recordedRerunFacts(failure: RoundTestFailure): {
       ? {
           atHead: {
             attempts,
+            ...(failure.atHead.timedOut === true ? { timedOut: true } : {}),
             ...(failure.atHead.detail !== undefined ? { detail: sanitizeForgeText(failure.atHead.detail, 300) } : {})
           }
         }
@@ -752,11 +753,11 @@ function describeRoundTests(result: RecordedRoundTests['result'], judged: string
     shared.length > 0 && result.baseCommit !== undefined
       ? `; pre-existing, failing at the base ${result.baseCommit.slice(0, 12)} too: ${shared.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file is new, so the round is assessed as passed)' : ''}`
       : ''
-  // A failing file that passed five isolated head attempts and the base run is logged as flaky and spends no turn.
+  // Each flaky file is logged with the number of head attempts it passed.
   const unstable = result.outcome === 'failed' ? flakyRoundTests(result) : []
   const flaky =
     unstable.length > 0
-      ? `; flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated attempts at the head and at the base ${(result.baseCommit ?? '').slice(0, 12)}: ${unstable.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
+      ? `${unstable.map(({ test, atHead }) => `; flaky, passing ${atHead?.attempts.length ?? 0} isolated attempts at the head and at the base ${(result.baseCommit ?? '').slice(0, 12)}: ${test}`).join('')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
       : ''
   // An unchanged failing file whose every failing case only outran a subprocess budget is named apart too.
   const slow = result.outcome === 'failed' ? environmentRoundTests(result) : []
@@ -1419,6 +1420,7 @@ function recordedFailureRuling(ruling: ReadyFailureRuling): ReadyFailureRuling {
               attempts: file.atHead.attempts
                 .slice(0, ROUND_TEST_HEAD_ATTEMPTS)
                 .flatMap((attempt) => recordedAttempt(attempt) ?? []),
+              ...(file.atHead.timedOut === true ? { timedOut: true } : {}),
               ...(file.atHead.detail !== undefined ? { detail: sanitizeForgeText(file.atHead.detail, 300) } : {})
             }
           }

@@ -92,6 +92,7 @@ import {
 import {
   changedReviewInputs,
   classifyRoundTestFailure,
+  ROUND_TEST_FILE_BUDGET_MS,
   type RecordedRoundTestFailure
 } from '@harness/workflow/executing/actions'
 import { briefHash, type ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
@@ -3770,6 +3771,82 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
     }, 120_000)
 
+    // Let real isolated test processes run while controlling only their shared file budget.
+    const timeAfterThreePasses = (stop: 'during attempt' | 'between attempts') => {
+      const start = Date.now()
+      let now = start
+      let fileRuns = 0
+      return {
+        now: () => now,
+        deadlineAt: start + 4 * ROUND_TEST_FILE_BUDGET_MS,
+        deadlineMs: 4 * ROUND_TEST_FILE_BUDGET_MS,
+        startDeadline: (fire: () => void, ms: number) => {
+          if (ms === ROUND_TEST_FILE_BUDGET_MS) {
+            fileRuns++
+            if (stop === 'during attempt' && fileRuns === 4) fire()
+            if (stop === 'between attempts' && fileRuns === 3) now += ROUND_TEST_FILE_BUDGET_MS
+          }
+          return () => {}
+        }
+      }
+    }
+
+    test.each(['during attempt', 'between attempts'] as const)(
+      'three isolated passes until the time ran out are recorded and logged when time runs out %s',
+      async (stop) => {
+        const { dir, head, base } = repoAtBase(['stable.test.ts'])
+        const logs: string[] = []
+        const result = await runRoundTestsLive({
+          ...common(dir),
+          ...timeAfterThreePasses(stop),
+          head,
+          log: (line) => logs.push(line)
+        })
+        expect(result.outcome).toBe('failed')
+        expect(result.firstFailure).toMatchObject({
+          changed: false,
+          atHead: { attempts: Array.from({ length: 3 }, () => ({ outcome: 'passed' })), timedOut: true },
+          atBase: { outcome: 'passed' }
+        })
+        expect(logs.at(-1)).toContain(
+          `flaky, passing 3 isolated head attempts and the base ${base.slice(0, 12)} run: stable.test.ts`
+        )
+      },
+      60_000
+    )
+
+    test('the ready push keeps five isolated passes even when an unchanged file runs out of time', async () => {
+      const tests = ['stable.test.ts']
+      const { dir, head, base } = repoAtBase(tests)
+      const gate = {
+        passed: false,
+        output: 'stable.test.ts:\n(fail) stable [0.10ms]\n',
+        selection: {
+          version: 1,
+          head,
+          selected: [join(dir, 'stable.test.ts')],
+          mode: 'full',
+          fullCount: 1,
+          native: { base, baseKind: 'merge-base', groups: [{ tests, runner: 'bun', cwd: '.' }] }
+        },
+        failed: [join(dir, 'stable.test.ts')],
+        wallMs: 1
+      } as unknown as Parameters<typeof classifyReadyFailuresLive>[0]['gate']
+      const ruling = await classifyReadyFailuresLive({
+        ...common(dir),
+        ...timeAfterThreePasses('between attempts'),
+        head,
+        gate
+      })
+      expect(ruling.files).toHaveLength(1)
+      expect(ruling.files[0]).toMatchObject({
+        classification: 'blocking',
+        changed: false,
+        atHead: { attempts: Array.from({ length: 3 }, () => ({ outcome: 'passed' })), timedOut: true },
+        atBase: { outcome: 'passed' }
+      })
+    }, 60_000)
+
     test('the ready gate rules each failing file at the exact head and the recorded selection base', async () => {
       const { dir, head, base } = repoAtBase(['stable.test.ts'])
       const logs: string[] = []
@@ -4096,6 +4173,37 @@ describe('classifying a failing round test file from its reruns', () => {
 
   test('five green head attempts and a green base run are flaky', () => {
     expect(classOf({ atHead: fiveGreen, atBase: green })).toBe('flaky')
+  })
+
+  const threeGreen = { attempts: fiveGreen.attempts.slice(0, 3), timedOut: true as const }
+
+  test.each([3, 4])('three isolated passes until the time ran out clear the round with %i passes', (count) => {
+    const file = failure({
+      changed: false,
+      atHead: { ...threeGreen, attempts: fiveGreen.attempts.slice(0, count) },
+      atBase: green
+    })
+    const options = { allowTimeLimitedFlakes: true }
+    expect(classifyRoundTestFailure(file, BASE, options).classification).toBe('flaky')
+    expect(classifyRoundTestFailure(file, BASE).classification).toBe('blocking')
+  })
+
+  const stillBlocking: Array<[string, Partial<RecordedRoundTestFailure>]> = [
+    ['only two passes', { atHead: { ...threeGreen, attempts: threeGreen.attempts.slice(0, 2) } }],
+    ['a failed attempt', { atHead: { ...threeGreen, attempts: [...threeGreen.attempts, { outcome: 'failed' }] } }],
+    [
+      'an attempt with no verdict',
+      { atHead: { ...threeGreen, attempts: [...threeGreen.attempts, { outcome: 'none' }] } }
+    ],
+    ['a cancel', { atHead: { attempts: threeGreen.attempts, detail: 'cancelled' } }],
+    ['a changed file', { changed: true }],
+    ['an unread change set', { changed: undefined }],
+    ['a base run without a verdict', { atBase: { outcome: 'none' } }],
+    ['an older record without the time field', { atHead: { attempts: threeGreen.attempts } }]
+  ]
+  test.each(stillBlocking)('three isolated passes until the time ran out do not clear %s', (_label, extra) => {
+    const file = failure({ changed: false, atHead: threeGreen, atBase: green, ...extra })
+    expect(classifyRoundTestFailure(file, BASE, { allowTimeLimitedFlakes: true }).classification).toBe('blocking')
   })
 
   test('a changed or added file blocks whatever its reruns say', () => {

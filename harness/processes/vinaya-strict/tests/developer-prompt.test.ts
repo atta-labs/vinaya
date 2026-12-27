@@ -14,7 +14,7 @@ import { publishingInstructionLine } from '../loops/dev-review/driver/driver-hel
 import { renderDeveloperDoctrineBlock } from '../loops/dev-review/driver/developer-dispatch'
 import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
 import { turnResultInstruction } from '../loops/dev-review/driver/turn-result'
-import { encodeLoopState, recordedVerdicts } from '../executing/actions'
+import { encodeLoopState, recordedRoundTests, recordedVerdicts, renderRoundTestsSection } from '../executing/actions'
 import {
   conflictMergeText,
   type DeveloperPromptFacts,
@@ -579,9 +579,15 @@ describe('a round sent back on a failed selected test', () => {
     )
   })
 
-  test('names the flaky files apart, as failures not to fix, when another file still blocks', () => {
+  test.each([3, 5])('names a slow file and its %i isolated passes for the Developer and reviewers', (count) => {
     const BASE = 'b'.repeat(40)
-    const attempts = Array.from({ length: 5 }, () => ({ outcome: 'passed' as const }))
+    const attempts = Array.from({ length: count }, () => ({ outcome: 'passed' as const }))
+    const flaky = {
+      ...failure('pkg/flaky.test.ts', 'pkg'),
+      changed: false,
+      atHead: { attempts, ...(count === 3 ? { timedOut: true } : {}) },
+      atBase: { outcome: 'passed' }
+    }
     const results = {
       'dispatch-reviewers': dispatched,
       'run-round-tests': mech(
@@ -592,11 +598,7 @@ describe('a round sent back on a failed selected test', () => {
           result: {
             outcome: 'failed',
             baseCommit: BASE,
-            firstFailure: {
-              ...failure('pkg/flaky.test.ts', 'pkg'),
-              atHead: { attempts },
-              atBase: { outcome: 'passed' }
-            },
+            firstFailure: flaky,
             otherFailures: [failure('pkg/new.test.ts', 'pkg')]
           }
         })
@@ -607,7 +609,15 @@ describe('a round sent back on a failed selected test', () => {
     expect(text).toContain(
       'they are flaky, not part of finding T1, and do not block the round. Do not try to fix them in this task.'
     )
-    expect(text).toContain('- `pkg/flaky.test.ts` at `pkg/flaky.test.ts:3`')
+    expect(text).toContain(`- \`pkg/flaky.test.ts\` at \`pkg/flaky.test.ts:3\`: passed ${count} isolated attempts`)
+    const record = recordedRoundTests(results)
+    if (record === null) throw new Error('expected a round test result')
+    const review = renderRoundTestsSection(record)
+    expect(review).toContain(`class: flaky; reason: it passed ${count} isolated attempts at the head`)
+    if (count === 3) {
+      expect(text).not.toMatch(/(?:5|five) isolated attempts/)
+      expect(review).not.toMatch(/(?:5|five) isolated attempts/)
+    }
     // A round whose only failing file is flaky carries no red round at all.
     const only = {
       ...results,
@@ -619,11 +629,7 @@ describe('a round sent back on a failed selected test', () => {
           result: {
             outcome: 'failed',
             baseCommit: BASE,
-            firstFailure: {
-              ...failure('pkg/flaky.test.ts', 'pkg'),
-              atHead: { attempts },
-              atBase: { outcome: 'passed' }
-            }
+            firstFailure: flaky
           }
         })
       )

@@ -307,9 +307,51 @@ describe('the round runs its selected tests beside both reviewers', () => {
     })
     const green = { outcome: 'passed' as const }
     const fiveGreen = { attempts: Array.from({ length: 5 }, () => green) }
+    const slowRerun = {
+      changed: false,
+      atHead: { attempts: fiveGreen.attempts.slice(0, 3), timedOut: true },
+      atBase: green
+    }
+
+    test('a slow file that passed alone leaves the round approved and the round tests line counts the isolated passes', async () => {
+      const observed = await runV2('claude', {
+        roundTests: (_call, head) => withRerun(head, slowRerun)
+      })
+      expect(observed.outcome).toBe('completed')
+      const [ended] = observed.rawEvents.filter((event) => event.event === 'round_ended')
+      expect(ended?.outcome).toBe('green')
+      expect(observed.spawns.developer).toBe(1)
+      const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+      expect(handoff?.stdout ?? '').not.toContain('T1')
+      const [record] = records(observed, 'run-round-tests')
+      expect(record?.result.outcome).toBe('failed')
+      expect(record?.result.firstFailure?.atHead).toEqual(slowRerun.atHead)
+      const line = observed.world.evidenceLogs.find((entry) => entry.startsWith('round tests: failed')) ?? ''
+      expect(line).toContain(`flaky, passing 3 isolated attempts at the head and at the base ${BASE.slice(0, 12)}`)
+      expect(line).not.toContain('5 isolated attempts')
+    })
+
+    test('a slow file that passed alone leaves only the blocking file in the finding', async () => {
+      const observed = await runV2('claude', {
+        roundTests: (call, head) =>
+          call === 1
+            ? {
+                ...withRerun(head, slowRerun),
+                otherFailures: [{ test: 'b.test.ts', location: 'b.test.ts:7', excerpt: 'error: broken', changed: true }]
+              }
+            : result(head, 'passed')
+      })
+      const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+      const findings = JSON.parse(handoff?.stdout ?? '[]') as Array<{ id: string; file: string }>
+      const t1 = findings.filter((finding) => finding.id.endsWith('-T1'))
+      expect(t1).toHaveLength(1)
+      expect(JSON.stringify(t1[0])).toContain('b.test.ts:7')
+      expect(JSON.stringify(t1[0])).not.toContain('a.test.ts')
+      expect(observed.prompts.developer[1]).toContain('passed 3 isolated attempts at the head')
+    })
 
     for (const agent of ['claude', 'codex'] as const) {
-      test(`${agent}: a file that passed five head attempts and the base run is flaky, logged, and spends no extra Developer turn`, async () => {
+      test(`${agent}: the round tests line counts the isolated passes for a flaky file with all five passes`, async () => {
         const observed = await runV2(agent, {
           roundTests: (_call, head) => withRerun(head, { atHead: fiveGreen, atBase: green })
         })

@@ -383,13 +383,16 @@ export function roundTestFailureOf(results: Readonly<Record<string, StepNodeResu
           ...failure.preExisting.map((shared) => `- \`${shared.test}\` at \`${shared.location}\``)
         ]
       : []
-  // Files that passed five isolated head attempts and the base run are logged as flaky: named apart, never to fix.
+  // Files cleared as flaky by their isolated runs are named apart with their actual pass counts.
   const flaky =
     failure.flaky.length > 0
       ? [
           '',
-          `These selected tests failed once on the same head, then passed five isolated attempts at the head and the run at the base commit${failure.baseCommit ? ` (${failure.baseCommit.slice(0, 12)})` : ''}: they are flaky, not part of finding ${ROUND_TEST_FINDING_ID}, and do not block the round. Do not try to fix them in this task.`,
-          ...failure.flaky.map((unstable) => `- \`${unstable.test}\` at \`${unstable.location}\``)
+          `These selected tests failed on the same head and passed the run at the base commit${failure.baseCommit ? ` (${failure.baseCommit.slice(0, 12)})` : ''}: they are flaky, not part of finding ${ROUND_TEST_FINDING_ID}, and do not block the round. Do not try to fix them in this task.`,
+          ...failure.flaky.map(
+            ({ test, location, passes }) =>
+              `- \`${test}\` at \`${location}\`: passed ${passes} isolated attempts at the head`
+          )
         ]
       : []
   // Unchanged files whose every failing case only outran a subprocess budget are a slow host's, never the task's.
