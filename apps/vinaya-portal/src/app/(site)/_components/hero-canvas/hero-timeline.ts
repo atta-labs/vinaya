@@ -138,10 +138,8 @@ export const LANDING_TIMELINE: HeroTimeline = {
    seconds and in one move; Vinaya's name and the install command come with the mark, and one scroll leaves the hero
    for the page. */
 export const SELF_PLAYING_TIMELINE: HeroTimeline = {
-  /* one screen, and a little more scroll it stays pinned for: over that it fades out whole, in place
-     (VinayaHeroEmblem.tsx), so its lower edge is never seen going up the page. What follows is drawn up a little under its end, so it
-     comes into view as the hero goes */
-  trackClass: 'relative -mb-32 h-[140dvh] w-full',
+  /* one screen tall: the hero is not pinned, it scrolls away with the page once its intro is up at the mark */
+  trackClass: 'relative h-[100dvh] w-full',
   lineClass: 'hidden',
   split: 0.85,
   ringReached: 0.95,

@@ -152,7 +152,7 @@ function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
   }, [timeline])
 
   /* Over a pinned sky (the timeline's `skyUnder`) the scene does not scroll away: it stays pinned while the page moves
-     on and fades out in place with its words, onto the sky, which draws the same points from the scene's own camera (sky-link.js),
+     on and fades out in place, onto the sky, which draws the same points from the scene's own camera (sky-link.js),
      so nothing in the sky moves or ends. Set here, from the page's scroll alone, so it holds from the first moment,
      before the scene has loaded or drawn a frame. */
   useEffect(() => {
@@ -161,22 +161,18 @@ function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
     const track = hero?.parentElement
     if (!skyUnder || !canvas || !hero || !track) return
     let near = true
-    let copy: HTMLElement | null = null
     const fade = () => {
       // off screen the scene is faded out already: nothing to measure
       if (!near) return
       const screen = Math.max(1, hero.clientHeight)
       const pinned = Math.max(0, track.clientHeight / screen - 1)
       const left = -track.getBoundingClientRect().top / screen
-      /* gone a little before the pin lets go, so nothing of it is left to move */
-      const gone = pinned > 0 ? Math.min(1, Math.max(0, left / (pinned * 0.9))) : 0
-      const seen = String(1 - gone * gone * (3 - 2 * gone))
-      canvas.style.opacity = seen
-      copy = hero.querySelector<HTMLElement>('[data-factory-copy]')
-      if (!copy) return
-      copy.style.opacity = seen
-      // out of the keyboard's way once it cannot be seen
-      if (copy.inert !== gone >= 1) copy.inert = gone >= 1
+      /* not pinned, the scene scrolls away with the page and fades onto the sky over its first 0.8 screen */
+      const gone =
+        pinned > 0
+          ? Math.min(1, Math.max(0, (left - pinned * 0.7) / (pinned * 0.3)))
+          : Math.min(1, Math.max(0, left / 0.8))
+      canvas.style.opacity = String(1 - gone * gone * (3 - 2 * gone))
     }
     fade()
     const watch = new IntersectionObserver((entries) => {
@@ -193,10 +189,6 @@ function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
       document.removeEventListener('scroll', fade, { capture: true })
       window.removeEventListener('resize', fade)
       canvas.style.opacity = ''
-      if (copy) {
-        copy.style.opacity = ''
-        copy.inert = false
-      }
     }
   }, [skyUnder])
 
