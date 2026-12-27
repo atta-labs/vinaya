@@ -21,6 +21,8 @@ export type NarrationKind = (typeof NARRATION_KINDS)[number]
 
 export type NarrationLine = { kind: NarrationKind; text: string }
 
+const UNKNOWN_CAUSE_WORDS = 'a step could not be carried out and the cause is not known'
+
 /** Why the loop stops or pauses, in words, and whether a person has to act. A reason absent from this table reads as paused, with its code. */
 const REASONS: Record<string, { words: string; person: boolean }> = {
   escalation: { words: 'a role escalated a question', person: true },
@@ -33,7 +35,7 @@ const REASONS: Record<string, { words: string; person: boolean }> = {
   repeat_finding: { words: 'the same blocking finding stayed open two rounds in a row', person: true },
   repeat_failure: { words: 'the same mechanical failure happened twice in a row', person: true },
   time_budget: { words: 'the time budget was passed', person: true },
-  infrastructure: { words: 'a role or file the round needed was missing', person: true },
+  infrastructure: { words: UNKNOWN_CAUSE_WORDS, person: true },
   no_push: { words: 'work was left unpushed', person: true },
   objectives_changed: { words: 'the objectives changed during the round', person: false },
   ruling_posted: { words: 'a ruling was posted during the round', person: false },
@@ -46,11 +48,33 @@ const REASONS: Record<string, { words: string; person: boolean }> = {
   escalated: { words: 'a role escalated a question', person: true }
 }
 
-/** The pause cause of a refused GitHub request limit, which the loop waits out itself whatever reason code it names. */
-const GITHUB_LIMIT_CAUSE = 'forge-rate-limit'
-const GITHUB_LIMIT_REASON = {
-  words: "GitHub's request limit is used up, and the run goes on by itself once GitHub resets it",
-  person: false
+/**
+ * What happened, and whether a person has to act, for each cause an infrastructure pause records. A cause with
+ * `null` words says nothing of what happened: the pause's reason code keeps its own sentence, if it has one.
+ */
+const CAUSES: Record<string, { words: string | null; person: boolean }> = {
+  'forge-timeout': { words: 'the connection to GitHub failed', person: false },
+  'forge-rate-limit': {
+    words: "GitHub's request limit is used up, and the run goes on by itself once GitHub resets it",
+    person: false
+  },
+  'ci-main-red': { words: 'the checks on the default branch are failing', person: false },
+  'build-race': { words: 'two builds got in the way of each other', person: false },
+  'flaky-test': { words: 'a test passed and failed on the same code', person: false },
+  'checkpoint-mismatch': { words: "the run's saved progress did not match its work", person: false },
+  'dirty-worktree': { words: 'the worktree held changes that were not committed', person: false },
+  'usage-limit': { words: "the agent's usage limit is used up", person: true },
+  'sign-in-refused': { words: "the agent's sign-in was refused", person: true },
+  'agent-launch-failed': { words: 'the agent failed to start or to finish', person: false },
+  'developer-stalled': { words: 'the Developer stopped changing the code', person: false },
+  'conflict-unresolved': { words: 'a merge conflict stayed unresolved', person: false },
+  'forge-unreadable': { words: 'GitHub could not be read', person: false },
+  'ci-not-finished': { words: 'the required CI did not finish in time', person: false },
+  'ci-setup-failed': { words: 'CI could not give a result for the code', person: false },
+  'evidence-not-written': { words: 'the record of the checks did not reach the pull request', person: false },
+  'run-setup-failed': { words: "the run's setup could not finish", person: false },
+  other: { words: null, person: false },
+  unknown: { words: null, person: false }
 }
 
 /** Reasons a pause record names without a code. */
@@ -98,9 +122,24 @@ function reasonKey(reasonCode: string | null, fallbackReason: string | null): st
 }
 
 function reasonOf(reasonCode: string | null, fallbackReason: string | null, cause: string | null) {
-  if (cause === GITHUB_LIMIT_CAUSE) return GITHUB_LIMIT_REASON
   const key = reasonKey(reasonCode, fallbackReason)
-  return key ? REASONS[key] : undefined
+  const coded = key ? REASONS[key] : undefined
+  const caused = cause !== null && Object.hasOwn(CAUSES, cause) ? CAUSES[cause] : undefined
+  if (!caused) return coded
+  const own = reasonCode === null ? undefined : REASONS[reasonCode]
+  return { words: caused.words ?? own?.words ?? UNKNOWN_CAUSE_WORDS, person: caused.person }
+}
+
+/**
+ * The words of a pause's reason without the sentence around them, from the same tables the lines use; `null` when
+ * neither the recorded cause nor the reason code has any.
+ */
+export function pauseWords(
+  reasonCode: string | null,
+  fallbackReason: string | null = null,
+  cause: string | null = null
+): string | null {
+  return reasonOf(reasonCode, fallbackReason, cause)?.words ?? null
 }
 
 /**
@@ -109,7 +148,8 @@ function reasonOf(reasonCode: string | null, fallbackReason: string | null, caus
  * itself, `null` when the table does not hold the reason. `reasonCode` is a
  * pause's reason code or a stop's condition; `fallbackReason` is a pause's
  * three-value reason, read only when no code is given. `cause` is a pause's
- * recorded cause: a GitHub request limit waits on the loop.
+ * recorded cause, which decides over the code: only a refused sign-in and a
+ * used-up usage limit wait on a person.
  */
 export function reasonWaitsOn(
   reasonCode: string | null,
