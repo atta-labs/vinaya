@@ -189,7 +189,12 @@ export function mapEarlierEvent(event: LogEvent): Mapping {
               [A.findingsOpen]: event.open,
               [A.findingsResolved]: event.resolved,
               [A.findingsNew]: event.new,
-              [A.findingsRecurring]: event.recurring
+              [A.findingsRecurring]: event.recurring,
+              [A.findingsOpenIds]: event.open_ids,
+              [A.findingsCarriedIds]: event.carried_ids,
+              [A.findingsNewIds]: event.new_ids,
+              [A.findingsResolvedIds]: event.resolved_ids,
+              [A.findingsReopenedIds]: event.reopened_ids
             },
             roundKey
           )

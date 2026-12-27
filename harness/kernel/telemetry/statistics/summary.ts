@@ -85,7 +85,18 @@ export type RoundSummary = {
     readonly resolved: readonly string[]
     readonly new: readonly string[]
     readonly recurring: readonly string[]
+    /** Absent for a comparison that recorded no durable identities. */
+    readonly identities?: FindingIdentities
   }>
+}
+
+/** A comparison by durable finding identity, against the previous reviewed round; blocking findings only. */
+export type FindingIdentities = {
+  readonly open: readonly string[]
+  readonly carried: readonly string[]
+  readonly new: readonly string[]
+  readonly resolved: readonly string[]
+  readonly reopened: readonly string[]
 }
 
 export type NotPassed = {
@@ -102,7 +113,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 16
+export const SUMMARY_VERSION = 17
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -725,10 +736,27 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
                 open: strings(compared.attributes, A.findingsOpen) ?? [],
                 resolved: strings(compared.attributes, A.findingsResolved) ?? [],
                 new: strings(compared.attributes, A.findingsNew) ?? [],
-                recurring: strings(compared.attributes, A.findingsRecurring) ?? []
+                recurring: strings(compared.attributes, A.findingsRecurring) ?? [],
+                ...identitiesOf(compared.attributes)
               })
       }
     })
+}
+
+/** The durable finding identities a comparison recorded; nothing at all for one that recorded none. */
+function identitiesOf(attributes: Attrs): { identities?: FindingIdentities } {
+  const open = strings(attributes, A.findingsOpenIds)
+  return open === null
+    ? {}
+    : {
+        identities: {
+          open,
+          carried: strings(attributes, A.findingsCarriedIds) ?? [],
+          new: strings(attributes, A.findingsNewIds) ?? [],
+          resolved: strings(attributes, A.findingsResolvedIds) ?? [],
+          reopened: strings(attributes, A.findingsReopenedIds) ?? []
+        }
+      }
 }
 
 function pullRequestNumber(records: readonly OtelRecord[]): Figure<number> {

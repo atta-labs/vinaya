@@ -868,6 +868,26 @@ function q8(a: Answers['q8'], usedCount: number): Presented {
     bar: bar(REPEAT_RULE_WORDS[rule], plural(runs.count, 'run'), share(runs.count, usedCount), 'destructive'),
     runIds: runs.runIds
   }))
+  const repeated = a.repeated.known ? a.repeated.value : null
+  items.push(
+    repeated === null
+      ? {
+          bar: { label: 'findings seen again', value: 'not recorded', share: null, tone: 'muted', state: 'unknown' },
+          runIds: []
+        }
+      : {
+          bar: bar(
+            `findings seen again, in ${plural(repeated.runsRecorded, 'run')} that record them`,
+            plural(repeated.findings, 'finding'),
+            share(repeated.runIds.length, repeated.runsRecorded),
+            'warning'
+          ),
+          runIds: repeated.runIds
+        }
+  )
+  const unknowns: StatisticsUnknown[] = a.repeated.known
+    ? []
+    : [{ what: 'Findings seen again', why: a.repeated.reason }]
   return {
     answer: face(
       card(
@@ -875,16 +895,16 @@ function q8(a: Answers['q8'], usedCount: number): Presented {
         String(stops),
         'runs stopped on a finding not fixed or come back',
         items,
-        [],
+        unknowns,
         coverageWords(a.coverage, '')
       ),
       { segments: [segment(stops, usedCount, 'destructive')], line: `of ${plural(usedCount, 'run')}` }
     ),
     items,
     summary:
-      'Runs the loop stopped because a finding was not fixed, or was fixed and came back. Repeated findings are not listed: the Log matches findings by their wording, so a reworded repeat reads as new.',
-    keyLabel: 'Stop',
-    unknownCount: 0
+      'Runs the loop stopped because a finding was not fixed, or was fixed and came back. Findings seen again are blocking findings still open a round later, or resolved and open again, in runs that record a finding’s identity; a resolved one that returns in other words reads as new.',
+    keyLabel: 'Stop or finding',
+    unknownCount: unknowns.length
   }
 }
 

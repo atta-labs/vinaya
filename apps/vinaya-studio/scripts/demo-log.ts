@@ -282,7 +282,12 @@ function writesOf({ run, process, version, startedAt, returns, after }: DemoRun)
           open: blocking,
           resolved: earlier.filter((id) => id !== again),
           new: ids.filter((id) => id !== again),
-          recurring: again ? [again] : []
+          recurring: again ? [again] : [],
+          openIds: blocking,
+          carriedIds: again ? [again] : [],
+          newIds: ids.filter((id) => id !== again),
+          resolvedIds: earlier.filter((id) => id !== again),
+          reopenedIds: []
         })
     })
     on(when.to, (log, now) => {

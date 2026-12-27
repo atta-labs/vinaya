@@ -76,7 +76,17 @@ type RoundPlan = {
   pause: { why: string; ms: number; person: boolean } | null
   reviewers: (Turn & { verdict: string })[]
   findings: Finding[]
-  compared: { open: string[]; resolved: string[]; new: string[]; recurring: string[] } | null
+  compared: {
+    open: string[]
+    resolved: string[]
+    new: string[]
+    recurring: string[]
+    openIds: string[]
+    carriedIds: string[]
+    newIds: string[]
+    resolvedIds: string[]
+    reopenedIds: string[]
+  } | null
   files: number | null
   linesAdded: number | null
   linesRemoved: number | null
@@ -249,7 +259,12 @@ function planVinaya(shape: VinayaShape, runId: string, rng: Rng): RunPlan {
               open: findings.filter((f) => f.blocking).map((f) => f.id),
               resolved: open.filter((f) => !recurring.includes(f)).map((f) => f.id),
               new: fresh.map((f) => f.id),
-              recurring: recurring.map((f) => f.id)
+              recurring: recurring.map((f) => f.id),
+              openIds: findings.filter((f) => f.blocking).map((f) => f.id),
+              carriedIds: recurring.filter((f) => f.blocking).map((f) => f.id),
+              newIds: fresh.filter((f) => f.blocking).map((f) => f.id),
+              resolvedIds: open.filter((f) => f.blocking && !recurring.includes(f)).map((f) => f.id),
+              reopenedIds: []
             },
       files,
       linesAdded: files * between(rng, 8, 40),

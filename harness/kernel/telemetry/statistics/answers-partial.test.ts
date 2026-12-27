@@ -276,6 +276,31 @@ describe('Question 8', () => {
     ])
   })
 
+  test('counts repeated findings only over the runs that recorded identities', () => {
+    const compared = (carried: string[], reopened: string[] = []) =>
+      known({
+        open: [],
+        resolved: [],
+        new: [],
+        recurring: [],
+        identities: { open: [], carried, new: [], resolved: [], reopened }
+      })
+    const answer = repeatStops([
+      run('r1', {
+        roundSummaries: [round(2, { comparison: compared(['a']) }), round(3, { comparison: compared(['a'], ['b']) })]
+      }),
+      run('r2', { roundSummaries: [round(2, { comparison: compared([]) })] }),
+      run('r3', {
+        roundSummaries: [round(2, { comparison: known({ open: [], resolved: [], new: [], recurring: [] }) })]
+      })
+    ])
+    expect(answer.repeated).toEqual(known({ findings: 2, runsRecorded: 2, runIds: ['r1'] }))
+  })
+
+  test('with no identities recorded the repeats are unknown, never 0', () => {
+    expect(repeatStops([run('r1')]).repeated.known).toBe(false)
+  })
+
   test('no such stop is a known 0', () => {
     expect(repeatStops([run('r1')]).stops).toEqual({ count: 0, runIds: [] })
   })

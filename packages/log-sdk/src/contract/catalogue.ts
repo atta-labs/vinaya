@@ -205,6 +205,11 @@ export const ATTRIBUTE_NAMES = {
   findingsResolved: 'vinaya.review.resolved',
   findingsNew: 'vinaya.review.new',
   findingsRecurring: 'vinaya.review.recurring',
+  findingsOpenIds: 'vinaya.review.open_ids',
+  findingsCarriedIds: 'vinaya.review.carried_ids',
+  findingsNewIds: 'vinaya.review.new_ids',
+  findingsResolvedIds: 'vinaya.review.resolved_ids',
+  findingsReopenedIds: 'vinaya.review.reopened_ids',
   // Checks
   checkWhere: 'vinaya.checks.where',
   checksRan: 'vinaya.checks.ran',

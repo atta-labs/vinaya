@@ -29,6 +29,7 @@ import { type Figure, known, type RunSummary, unknown } from './summary'
 
 /** The stop rules of a loop that ended because a finding was not fixed, or was fixed and came back. */
 const REPEAT_RULES = ['same_finding', 'fixed_finding_returned'] as const
+const NO_IDENTITIES_REASON = 'no run recorded durable finding identities'
 /** Check names that also read the pull request's text, so a changed answer says nothing about the check itself. */
 const READS_PULL_REQUEST_TEXT = /^vinaya (checks$|check\b)/i
 const UNRECORDED_SEAT = 'unrecorded'
@@ -470,12 +471,21 @@ export type RepeatStopsAnswer = {
   readonly stops: Counted
   /** The same runs, by rule. */
   readonly byRule: readonly { readonly rule: (typeof REPEAT_RULES)[number]; readonly runs: Counted }[]
+  /**
+   * Findings still open a reviewed round later, or resolved and open again, counted once per run over the runs that
+   * recorded durable identities. Unknown when no run recorded them: such a run is not one with no repeat.
+   */
+  readonly repeated: Figure<{
+    readonly findings: number
+    readonly runsRecorded: number
+    readonly runIds: readonly string[]
+  }>
   readonly coverage: Coverage
 }
 
 /**
- * Question 8: the runs that stopped because a finding was not fixed or came back. The findings comparisons are not
- * read here: they match a finding by its wording, so a reworded repeat is listed as new.
+ * Question 8: the runs that stopped because a finding was not fixed or came back, and the findings seen again where a
+ * run recorded durable identities. The wording lists of a comparison are not read: a reworded repeat reads as new there.
  */
 export function repeatStops(summaries: readonly RunSummary[]): RepeatStopsAnswer {
   const parts = partition(summaries)
@@ -487,10 +497,28 @@ export function repeatStops(summaries: readonly RunSummary[]): RepeatStopsAnswer
         .map((u) => u.key)
     )
   }))
+  let recorded = 0
+  let findings = 0
+  const withRepeat: string[] = []
+  for (const { run, key } of parts.used) {
+    const compared = run.roundSummaries.flatMap((r) =>
+      r.comparison.known && r.comparison.value.identities ? [r.comparison.value.identities] : []
+    )
+    if (compared.length === 0) continue
+    recorded += 1
+    const mine = new Set(compared.flatMap((c) => [...c.carried, ...c.reopened]))
+    findings += mine.size
+    if (mine.size > 0) withRepeat.push(key)
+  }
+  const repeated: RepeatStopsAnswer['repeated'] =
+    recorded === 0
+      ? unknown(NO_IDENTITIES_REASON)
+      : known({ findings, runsRecorded: recorded, runIds: sortedKeys(withRepeat) })
   return {
     stops: counted(distinctKeys(byRule.flatMap((r) => r.runs.runIds))),
     byRule,
-    coverage: coverageOf(summaries, parts, [])
+    repeated,
+    coverage: coverageOf(summaries, parts, repeated.known ? [] : [{ figure: 'repeated', reason: repeated.reason }])
   }
 }
 

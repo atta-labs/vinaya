@@ -442,6 +442,13 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again, in 31 runs that record them",
+              "value": "0 findings",
+              "share": 0,
+              "tone": "warning",
+              "state": "known"
             }
           ],
           "unknowns": [],
@@ -633,7 +640,7 @@
           "tone": "foreground"
         },
         {
-          "value": "20",
+          "value": "21",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -948,13 +955,25 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again",
+              "value": "not recorded",
+              "share": null,
+              "tone": "muted",
+              "state": "unknown"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Findings seen again",
+              "why": "no run recorded durable finding identities"
+            }
+          ],
           "note": null,
           "coverage": "4 runs",
           "line": "of 4 runs",
-          "notKnown": 0
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -1067,7 +1086,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "7d|gsd": {
@@ -1125,7 +1144,7 @@
           "tone": "foreground"
         },
         {
-          "value": "19",
+          "value": "20",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -1440,13 +1459,25 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again",
+              "value": "not recorded",
+              "share": null,
+              "tone": "muted",
+              "state": "unknown"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Findings seen again",
+              "why": "no run recorded durable finding identities"
+            }
+          ],
           "note": null,
           "coverage": "2 runs",
           "line": "of 2 runs",
-          "notKnown": 0
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -1559,7 +1590,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 19 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "30d|vinaya-strict": {
@@ -1998,6 +2029,13 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again, in 96 runs that record them",
+              "value": "6 findings",
+              "share": 0.0625,
+              "tone": "warning",
+              "state": "known"
             }
           ],
           "unknowns": [],
@@ -2210,7 +2248,7 @@
           "tone": "foreground"
         },
         {
-          "value": "20",
+          "value": "21",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -2525,13 +2563,25 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again",
+              "value": "not recorded",
+              "share": null,
+              "tone": "muted",
+              "state": "unknown"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Findings seen again",
+              "why": "no run recorded durable finding identities"
+            }
+          ],
           "note": null,
           "coverage": "18 runs",
           "line": "of 18 runs",
-          "notKnown": 0
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -2644,7 +2694,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "30d|gsd": {
@@ -2702,7 +2752,7 @@
           "tone": "foreground"
         },
         {
-          "value": "19",
+          "value": "20",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -3017,13 +3067,25 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again",
+              "value": "not recorded",
+              "share": null,
+              "tone": "muted",
+              "state": "unknown"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Findings seen again",
+              "why": "no run recorded durable finding identities"
+            }
+          ],
           "note": null,
           "coverage": "11 runs",
           "line": "of 11 runs",
-          "notKnown": 0
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -3136,7 +3198,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 19 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "90d|vinaya-strict": {
@@ -3575,6 +3637,13 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again, in 182 runs that record them",
+              "value": "17 findings",
+              "share": 0.09340659340659341,
+              "tone": "warning",
+              "state": "known"
             }
           ],
           "unknowns": [],
@@ -3794,7 +3863,7 @@
           "tone": "foreground"
         },
         {
-          "value": "20",
+          "value": "21",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -4109,13 +4178,25 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again",
+              "value": "not recorded",
+              "share": null,
+              "tone": "muted",
+              "state": "unknown"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Findings seen again",
+              "why": "no run recorded durable finding identities"
+            }
+          ],
           "note": null,
           "coverage": "54 runs",
           "line": "of 54 runs",
-          "notKnown": 0
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -4235,7 +4316,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "90d|gsd": {
@@ -4293,7 +4374,7 @@
           "tone": "foreground"
         },
         {
-          "value": "20",
+          "value": "21",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -4608,13 +4689,25 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again",
+              "value": "not recorded",
+              "share": null,
+              "tone": "muted",
+              "state": "unknown"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Findings seen again",
+              "why": "no run recorded durable finding identities"
+            }
+          ],
           "note": null,
           "coverage": "30 runs",
           "line": "of 30 runs",
-          "notKnown": 0
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -4734,7 +4827,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "all|vinaya-strict": {
@@ -5173,6 +5266,13 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again, in 182 runs that record them",
+              "value": "17 findings",
+              "share": 0.09340659340659341,
+              "tone": "warning",
+              "state": "known"
             }
           ],
           "unknowns": [],
@@ -5392,7 +5492,7 @@
           "tone": "foreground"
         },
         {
-          "value": "20",
+          "value": "21",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -5707,13 +5807,25 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again",
+              "value": "not recorded",
+              "share": null,
+              "tone": "muted",
+              "state": "unknown"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Findings seen again",
+              "why": "no run recorded durable finding identities"
+            }
+          ],
           "note": null,
           "coverage": "54 runs",
           "line": "of 54 runs",
-          "notKnown": 0
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -5833,7 +5945,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "all|gsd": {
@@ -5891,7 +6003,7 @@
           "tone": "foreground"
         },
         {
-          "value": "20",
+          "value": "21",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -6206,13 +6318,25 @@
               "share": 0,
               "tone": "destructive",
               "state": "known"
+            },
+            {
+              "label": "findings seen again",
+              "value": "not recorded",
+              "share": null,
+              "tone": "muted",
+              "state": "unknown"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Findings seen again",
+              "why": "no run recorded durable finding identities"
+            }
+          ],
           "note": null,
           "coverage": "30 runs",
           "line": "of 30 runs",
-          "notKnown": 0
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -6332,7 +6456,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     }
   },
@@ -8702,6 +8826,13 @@
             "share": 0,
             "tone": "destructive",
             "state": "known"
+          },
+          {
+            "label": "findings seen again, in 96 runs that record them",
+            "value": "6 findings",
+            "share": 0.0625,
+            "tone": "warning",
+            "state": "known"
           }
         ],
         "unknowns": [],
@@ -8716,7 +8847,7 @@
         "line": "of 185 runs",
         "notKnown": 0
       },
-      "summary": "Runs the loop stopped because a finding was not fixed, or was fixed and came back. Repeated findings are not listed: the Log matches findings by their wording, so a reworded repeat reads as new.",
+      "summary": "Runs the loop stopped because a finding was not fixed, or was fixed and came back. Findings seen again are blocking findings still open a round later, or resolved and open again, in runs that record a finding’s identity; a resolved one that returns in other words reads as new.",
       "coverage": [
         {
           "value": "186",
@@ -8748,7 +8879,7 @@
         }
       ],
       "tableLabel": "Which runs stop on a finding that was not fixed?",
-      "keyLabel": "Stop",
+      "keyLabel": "Stop or finding",
       "columns": [
         {
           "label": "Value",
@@ -8813,6 +8944,74 @@
           ],
           "runCount": 0,
           "runs": []
+        },
+        {
+          "key": "findings seen again, in 96 runs that record them",
+          "cells": [
+            {
+              "kind": "text",
+              "text": "6 findings",
+              "tone": "foreground"
+            }
+          ],
+          "runCount": 6,
+          "runs": [
+            {
+              "id": "demo-0085-2520",
+              "state": "green",
+              "title": "Task #2520",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2520",
+              "taskNumber": 2520,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "4 rounds",
+              "time": "25m 17s"
+            },
+            {
+              "id": "demo-0103-2504",
+              "state": "stopped",
+              "title": "Task #2504",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2504",
+              "taskNumber": 2504,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "6 rounds",
+              "time": "1h 07m"
+            },
+            {
+              "id": "demo-0135-2478",
+              "state": "paused",
+              "title": "Task #2478",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2478",
+              "taskNumber": 2478,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "6 rounds",
+              "time": "55m 37s"
+            },
+            {
+              "id": "demo-0140-2474",
+              "state": "green",
+              "title": "Task #2474",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2474",
+              "taskNumber": 2474,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "3 rounds",
+              "time": "56m 47s"
+            },
+            {
+              "id": "demo-0186-2434",
+              "state": "paused",
+              "title": "Task #2434",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2434",
+              "taskNumber": 2434,
+              "process": "vinaya strict 0.47.1",
+              "rounds": "6 rounds",
+              "time": "30m 58s"
+            }
+          ]
         }
       ],
       "gap": null,
