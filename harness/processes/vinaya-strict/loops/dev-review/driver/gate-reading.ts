@@ -405,6 +405,8 @@ export type RestWorkflowRun = {
   conclusion: string | null
   created_at: string | null
   run_started_at: string | null
+  /** The code host's attempt number, starting at one. */
+  run_attempt?: number | null
 }
 
 /**

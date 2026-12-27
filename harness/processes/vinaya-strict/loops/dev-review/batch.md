@@ -555,7 +555,7 @@ batch only reads: it never starts or resumes the exited run.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pullRequest = publishedPullRequest(gathered, id) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(input: MergeInput): MergeDecision { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(read: MergeInput): MergeDecision { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (run?.publishedRound == null && run?.ended !== true) return undefined -->
 Each tick, before it dispatches, takes every task that reads published and has an
 open pull request, and asks the merge step about it. Such a task has a published
@@ -565,7 +565,7 @@ task with a pause reads paused, so neither is merged. A task with an open pull
 request and no Engine run on this host is not asked about.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function runWorkOf( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: 'waiting', reasons: blockers, work, ...(notice ? { notice } : {}), ...carried } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const work = runWorkOf(input) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:run.path === BODY_CHECKS_WORKFLOW_PATH -->
 When the merge step answers that it waits, it also says what a run still has to
 do on the pull request, judged from the same reading as the merge conditions and
@@ -585,7 +585,7 @@ it cannot tell yet.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.head !== publishedHead) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:(reading.mergeState !== 'CLEAN' && reading.mergeState !== 'UNSTABLE') -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead, ambiguousChecks)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:isRequired(pullRequestNumber: $pr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...requiredCheckBlockers(input)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.codeReview !== 'APPROVE') { -->
@@ -646,18 +646,52 @@ only merges the default branch into the task. A verdict on any other head counts
 for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling was posted after the newest approval, except a ruling of kind `rerun`, `continue` or `answer`, which only resumes or answers the run and never holds a merge; every other kind, and an untyped or malformed ruling marker, does.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function blockedReasons( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.mergeState === 'BLOCKED' && blockers.length === 1 -->
-The code host can report a pull request blocked while every condition above
-holds: only the newest run of each check name, by start time, is judged. When
-the pull request reads mergeable and blocked and there is no other reason, the
-reason also names each required check that has, on the published head, a run in
-another check suite that did not pass, a run still going included: the check,
-that run's state, and the check suite's workflow run when the run list of the
-head holds it. These are the runs that were seen; the code host does not tell
-which run it counts. When there is no such run, the reason says that no check
-explains the block, so that a person looks at the rules of the repository. The
-words change nothing else: the pull request still waits, the work left for the
-run is judged as before, and no run is started again.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reasons.length === 0 && blockers.length === 1) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:Number(other.id) > Number(run.id) && sameWorkflow(run, other) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (mergeConditions(passing).length !== 1) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:knownAttempt && attempt < 3 && settled -->
+The code host can report an approved pull request as mergeable and blocked
+even after an older run of a required check has passed on the published head.
+The merge judgement uses the most recent start of each check name. Within one
+check suite, a result that another run of the same check provably started after
+never counts. To explain
+the host's block, the step looks first for non-passing required checks in the
+highest-id run of each workflow on that head. It uses the current result for
+each check in a suite and can match a run by workflow ID when its path is missing.
+When a start time is missing or equal and the results that may be current
+differ, the step names none of them as the cause and says that the current result
+could not be determined; it also starts no run. That is about the highest-id run
+of a workflow. In the suite of a run that a higher-id run replaced, such a result
+says nothing about the check: it holds back neither the merge nor the restart,
+and it is not named.
+When none of those checks explains
+the block, it looks for non-passing required checks in other check suites.
+The reason names each check, its state and its workflow run when known, even
+when other conditions also block the merge. If the host's merge state is the
+only blocker and no check explains it, the reason directs a person to the
+repository's rules.
+
+With factory mode on and this computer unpaused, the step can start a
+cancelled run again. The run must be the highest-id run of its workflow file
+on the published head, have a cancelled required check, and have made fewer
+than three attempts according to the code host. Every run of that workflow
+on the head must have finished, and the step must be able to identify the
+workflow of any run that could belong to it. A failed required check in another
+workflow's highest-id run also blocks recovery, even if a later-starting older
+run passed or the newest workflow failed before creating its required job.
+A required job that the cancellation kept the cancelled run itself from
+creating does not block recovery.
+The step checks whether passing the cancelled
+run, its cancelled checks and its review gate if it owns that cancelled check
+would leave only the code host's merge state holding the pull request. It
+requests one whole workflow rerun per step at most. Before the request it reads
+the pull request and its head again, confirms factory mode, and reads the workflow
+list after those forge reads to confirm the same eligible run. It checks the host
+pause immediately before the request. The step says whether the request was accepted
+or refused. The pull request still waits for a new
+reading that meets the merge conditions. A failed workflow run is left to a
+person. If the cancelled run has used all three attempts and still explains
+the block, the usual merge-wait notice names it.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const OPERATIONAL_RULING_KINDS: readonly string[] = ['rerun', 'continue', 'answer'] -->
 
@@ -694,7 +728,9 @@ first tick after the lift merges it.
 An approved change that does not merge is told to a person. With factory mode
 on, when both reviews and the review gate approve the published head, the run has
 no work of its own left, and the same reasons have stood at that head for five
-minutes, the merge step posts one comment on the pull request. It names the
+minutes, the merge step posts one comment on the pull request. A cancelled
+required workflow that explains the block can also qualify through the rerun
+judgement above. The comment names the
 reasons and says that the loop keeps trying and merges by itself once they are
 gone. A merge call the code host refuses is such a reason. The reasons are
 posted redacted, each as one line that reads as no control marker, verdict or
@@ -714,8 +750,8 @@ answer. The same reasons at the same head get no second comment and no second
 question: a restarted process finds its own comment and posts nothing, and one
 that cannot read the comments posts nothing on that tick. Nothing is posted or
 recorded, and the time does not count on, while factory mode is off, this
-computer is paused or the pull request cannot be read; nothing is posted while a
-review of the head is not approved or the run still has work of its own. A
+computer is paused or the pull request cannot be read. The cancelled-workflow
+case still requires both reviewers' approvals on the published head. A
 comment, a question or an answer that cannot be written never changes what the
 step answers. A process that has ended, or a pull request a person merged or
 closed by hand, leaves the question unanswered, since the merge step does not run

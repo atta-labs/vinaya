@@ -16,7 +16,11 @@ import {
   isChangesetsReleasePr,
   newestVerdictBodies
 } from '@harness/workflow/tools/review-gate'
-import { BODY_CHECKS_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
+import {
+  BODY_CHECKS_WORKFLOW_PATH,
+  REVIEW_WORKFLOW_PATH
+} from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
+import { REVIEW_GATE_CHECK_RUN_NAME } from '@harness/workflow/tools/review-gate-check-name.js'
 import { fetchFromOrigin, ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import { recordForgeWritten } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { parseRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
@@ -83,6 +87,8 @@ export type MergeChecks = {
   statuses: MergeCommitStatus[]
   /** The newest change to ready of the pull request; absent when it never was a draft made ready. */
   readyForReview?: { at: string } | 'unreadable'
+  /** Runs set aside: of a replaced workflow run, with a current result that cannot be told. */
+  untold?: MergeCheckRun[]
 }
 
 /** What one read of a task's pull request says. */
@@ -159,15 +165,30 @@ type MergeWaiting = {
 export type MergeDecision =
   | ({ kind: 'merge'; head: string } & MergeWarnings)
   | ({ kind: 'ready_to_merge'; head: string } & MergeWarnings)
-  | MergeWaiting
+  | (MergeWaiting & { rerunId?: number })
   | { kind: 'never'; reason: string }
 
 const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 
-/** The newest run per check name by start time, ties and unreadable times keeping the first seen, as the shared fact reader does. */
+/** Whether the run's own check suite holds a run of its name that provably started later. */
+function isSuperseded(run: MergeCheckRun, runs: readonly MergeCheckRun[]): boolean {
+  if (run.checkSuiteId === null) return false
+  return runs.some(
+    (other) =>
+      other.checkSuiteId === run.checkSuiteId &&
+      other.name === run.name &&
+      Date.parse(other.startedAt ?? '') > Date.parse(run.startedAt ?? '')
+  )
+}
+
+/**
+ * The newest run per check name by start time, ties and unreadable times keeping the first seen, as the shared fact
+ * reader does. A run superseded within its own suite is left out first, so it never wins through a third run whose
+ * start cannot be read.
+ */
 function newestRunPerName(runs: readonly MergeCheckRun[]): MergeCheckRun[] {
   const latest = new Map<string, MergeCheckRun>()
-  for (const run of runs) {
+  for (const run of runs.filter((candidate) => !isSuperseded(candidate, runs))) {
     const seen = latest.get(run.name)
     if (seen === undefined) {
       latest.set(run.name, run)
@@ -212,7 +233,8 @@ function awaitsNewRun(checks: MergeChecks, run: MergeCheckRun): boolean {
 export function mergeChecksBlockers(
   checks: MergeChecks,
   workflowRuns: readonly RestWorkflowRun[] | null,
-  publishedHead: string
+  publishedHead: string,
+  ambiguousChecks?: ReadonlySet<string>
 ): string[] {
   const blockers: string[] = []
   if (checks.head !== publishedHead) {
@@ -222,6 +244,7 @@ export function mergeChecksBlockers(
   if (runs.length === 0) blockers.push('no check run is reported on the head')
   const skippedForDraft = new Set(checks.runs.filter((run) => awaitsNewRun(checks, run)).map((run) => run.name))
   for (const run of runs) {
+    if (ambiguousChecks?.has(run.name)) continue
     if (awaitsNewRun(checks, run)) {
       blockers.push(
         checks.readyForReview === 'unreadable'
@@ -271,8 +294,9 @@ export function namedCheckState(
 ): string {
   if (checks.head !== head) return 'missing'
   const startedAt = (run: RestWorkflowRun): number => Date.parse(run.run_started_at ?? run.created_at ?? '') || 0
+  const untold = new Set(checks.untold?.filter((run) => run.name === required.check).map((run) => run.checkSuiteId))
   const newest = workflowRuns
-    .filter((run) => run.path === required.workflow)
+    .filter((run) => run.path === required.workflow && !untold.has(run.check_suite_id ?? null))
     .sort((a, b) => startedAt(b) - startedAt(a) || Number(b.id) - Number(a.id))[0]
   if (newest === undefined || typeof newest.check_suite_id !== 'number') return 'missing'
   const [check] = newestRunPerName(
@@ -353,28 +377,118 @@ function namingOpenItems(blockers: string[], reading: MergeReading, head: string
   return blockers.map((blocker, at) => (at === wait ? `${blocker} (open: ${items.join(', ')})` : blocker))
 }
 
+function sameWorkflow(a: RestWorkflowRun, b: RestWorkflowRun): boolean {
+  return (
+    (Boolean(a.path) && a.path === b.path) || (typeof a.workflow_id === 'number' && a.workflow_id === b.workflow_id)
+  )
+}
+
+/** The code host counts the highest run ID, regardless of when an attempt began. */
+function newestWorkflowRunsById(runs: readonly RestWorkflowRun[]): RestWorkflowRun[] {
+  return runs.filter((run) => !runs.some((other) => Number(other.id) > Number(run.id) && sameWorkflow(run, other)))
+}
+
+function checksBySuite(runs: readonly MergeCheckRun[]): Map<number, MergeCheckRun[]> {
+  const suites = new Map<number, MergeCheckRun[]>()
+  for (const run of runs) {
+    if (run.checkSuiteId === null) continue
+    const suite = suites.get(run.checkSuiteId)
+    if (suite) suite.push(run)
+    else suites.set(run.checkSuiteId, [run])
+  }
+  return suites
+}
+
+type AmbiguousChecks = {
+  /** Names with no known current result in a suite the code host may still count. */
+  names: ReadonlySet<string>
+  /** The runs with no known current result in the suite of a replaced workflow run. */
+  untold: ReadonlySet<MergeCheckRun>
+}
+
 /**
- * What can be seen behind a block no other condition explains: each run of a required check, in another check suite than
- * the run of that name the judgement took, that did not pass. It says that no check explains the block when there is none.
+ * Reruns retain their suite. When the runs of one name that nothing there provably follows disagree, the data cannot
+ * tell which is current. In the suite of a workflow run that a higher run ID replaced, that says nothing of the check.
  */
-function blockedReasons(checks: MergeChecks, workflowRuns: readonly RestWorkflowRun[] | null): string[] {
+function ambiguousChecksOf(
+  checks: readonly MergeCheckRun[],
+  workflowRuns: readonly RestWorkflowRun[] | null
+): AmbiguousChecks {
+  const newest = new Set(newestWorkflowRunsById(workflowRuns ?? []))
+  const replaced = new Set((workflowRuns ?? []).filter((run) => !newest.has(run)).map((run) => run.check_suite_id))
+  const result = (run: MergeCheckRun): string => (passed(run) ? 'passed' : `${run.status} ${run.conclusion}`)
+  const names = new Set<string>()
+  const untold = new Set<MergeCheckRun>()
+  for (const [id, suite] of checksBySuite(checks)) {
+    const possible = suite.filter((run) => !isSuperseded(run, suite))
+    for (const name of new Set(possible.map((run) => run.name))) {
+      if (new Set(possible.filter((run) => run.name === name).map(result)).size < 2) continue
+      if (!replaced.has(id)) names.add(name)
+      else for (const run of suite) if (run.name === name) untold.add(run)
+    }
+  }
+  return { names, untold }
+}
+
+/** The reading both judgements use: without the results of replaced workflow runs that cannot be told. */
+function withoutUntold(reading: MergeReading): MergeReading {
+  const { untold } = ambiguousChecksOf(reading.checks.runs, reading.workflowRuns)
+  if (untold.size === 0) return reading
+  const checks = {
+    ...reading.checks,
+    runs: reading.checks.runs.filter((run) => !untold.has(run)),
+    untold: [...untold]
+  }
+  const gateSuites = new Set(
+    reading.workflowRuns?.filter((run) => run.path === REVIEW_WORKFLOW_PATH).map((run) => run.check_suite_id)
+  )
+  const isGate = (run: MergeCheckRun): boolean =>
+    run.name === REVIEW_GATE_CHECK_RUN_NAME && gateSuites.has(run.checkSuiteId)
+  if (reading.facts.gate === 'green' || !checks.untold.some(isGate)) return { ...reading, checks }
+  // The gate's word was read with the runs set aside: read it again from the others.
+  const [gate] = newestRunPerName(checks.runs.filter(isGate))
+  const word = gate === undefined ? null : passed(gate) ? 'green' : gate.status === 'COMPLETED' ? 'red' : 'running'
+  return { ...reading, checks, facts: { ...reading.facts, gate: word } }
+}
+
+/** Name checks in the workflow runs that can explain the block, falling back to other suites when needed. */
+function blockedReasons(
+  checks: MergeChecks,
+  workflowRuns: readonly RestWorkflowRun[] | null,
+  ambiguousNames: ReadonlySet<string>
+): string[] {
   const judged = new Map(newestRunPerName(checks.runs).map((run) => [run.name, run.checkSuiteId]))
-  const seen = checks.runs
-    .filter((run) => run.required && run.checkSuiteId !== judged.get(run.name) && !passed(run))
-    .map((run) => {
-      const state = run.status === 'COMPLETED' ? (run.conclusion ?? 'completed without a conclusion') : run.status
-      const owner =
-        run.checkSuiteId === null ? undefined : workflowRuns?.find((w) => w.check_suite_id === run.checkSuiteId)
-      const where = owner === undefined ? '' : `, workflow run ${owner.id}`
-      return `required check ${run.name} also has a run in another check suite that is ${state.toLowerCase()}${where}`
-    })
-  if (seen.length === 0) return ["no check explains the block; a person has to look at the repository's rules"]
+  const newest = new Set(newestWorkflowRunsById(workflowRuns ?? []))
+  const bySuite = checksBySuite(checks.runs)
+  const current: string[] = []
+  const other: string[] = []
+  const currentChecks = [
+    ...[...bySuite.values()].flatMap(newestRunPerName),
+    ...checks.runs.filter((check) => check.checkSuiteId === null)
+  ]
+  for (const run of currentChecks) {
+    if (!run.required || passed(run) || ambiguousNames.has(run.name)) continue
+    const state = run.status === 'COMPLETED' ? (run.conclusion ?? 'completed without a conclusion') : run.status
+    const owner =
+      run.checkSuiteId === null ? undefined : workflowRuns?.find((w) => w.check_suite_id === run.checkSuiteId)
+    const where = owner === undefined ? '' : `, workflow run ${owner.id}`
+    if (owner && (owner.path || typeof owner.workflow_id === 'number') && newest.has(owner)) {
+      current.push(`required check ${run.name} is ${state.toLowerCase()} in newest workflow run ${owner.id}`)
+    } else if (run.checkSuiteId !== judged.get(run.name)) {
+      other.push(
+        `required check ${run.name} also has a run in another check suite that is ${state.toLowerCase()}${where}`
+      )
+    } else if (owner !== undefined) {
+      other.push(`required check ${run.name} is ${state.toLowerCase()} in workflow run ${owner.id}`)
+    }
+  }
+  const seen = current.length > 0 ? current : other
   // Sorted, so the order the code host lists the runs in never changes the reason.
   return [...new Set(seen)].sort()
 }
 
-/** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
-export function mergeBlockers(input: MergeInput): string[] {
+/** The conditions themselves, without diagnostics about the host's merge state. */
+function mergeConditions(input: MergeInput, ambiguousChecks?: ReadonlySet<string>): string[] {
   const { reading, publishedHead, expectedBranch } = input
   const blockers: string[] = []
   if (reading.branch !== expectedBranch)
@@ -393,9 +507,14 @@ export function mergeBlockers(input: MergeInput): string[] {
       `the code host reports ${reading.mergeable} and ${reading.mergeState}, not MERGEABLE and CLEAN or UNSTABLE`
     )
   }
-  blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead))
-  blockers.push(...requiredCheckBlockers(input))
-  if (reading.facts.gate !== 'green') blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
+  blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead, ambiguousChecks))
+  const required = input.requiredCheck
+  if (required === null || 'unreadable' in required || !ambiguousChecks?.has(required.check)) {
+    blockers.push(...requiredCheckBlockers(input))
+  }
+  if (reading.facts.gate !== 'green' && !ambiguousChecks?.has(REVIEW_GATE_CHECK_RUN_NAME)) {
+    blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
+  }
   if (reading.facts.codeReview !== 'APPROVE') {
     blockers.push(`no code review approval on the head (${reading.facts.codeReview ?? 'none'})`)
   }
@@ -403,11 +522,171 @@ export function mergeBlockers(input: MergeInput): string[] {
     blockers.push(`no security review pass on the head (${reading.facts.security ?? 'none'})`)
   if (reading.unconsumedSendBack) blockers.push('a send-back ruling is not consumed yet')
   if (reading.rulingAfterPublication) blockers.push('a Principal ruling is newer than the publication')
-  // With the merge state's sentence as the only blocker, the reason is not known yet.
-  if (reading.mergeable === 'MERGEABLE' && reading.mergeState === 'BLOCKED' && blockers.length === 1) {
-    blockers.push(...blockedReasons(reading.checks, reading.workflowRuns))
+  return blockers
+}
+
+/** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
+export function mergeBlockers(input: MergeInput): string[] {
+  const { reading, publishedHead } = input
+  if (
+    !(
+      reading.mergeable === 'MERGEABLE' &&
+      reading.mergeState === 'BLOCKED' &&
+      reading.head === publishedHead &&
+      reading.checks.head === publishedHead
+    )
+  )
+    return namingOpenItems(mergeConditions(input), reading, publishedHead)
+  const { names } = ambiguousChecksOf(reading.checks.runs, reading.workflowRuns)
+  const blockers = mergeConditions(input, names)
+  const reasons = blockedReasons(reading.checks, reading.workflowRuns, names)
+  if (names.size > 0) blockers.push('the current result of a check could not be determined')
+  if (reasons.length === 0 && blockers.length === 1) {
+    blockers.push("no check explains the block; a person has to look at the repository's rules")
   }
+  blockers.push(...reasons)
   return namingOpenItems(blockers, reading, publishedHead)
+}
+
+/** Change only the cancelled answers that this attempt could replace. */
+function withPassingRun(reading: MergeReading, owner: RestWorkflowRun, runs: RestWorkflowRun[]): MergeReading {
+  const isCancelledCheck = (check: MergeCheckRun): boolean =>
+    check.checkSuiteId === owner.check_suite_id && check.status === 'COMPLETED' && check.conclusion === 'CANCELLED'
+  // The fact reader selects the gate from its own workflow before it dedupes by start time.
+  const gateSuites = new Set(runs.filter((run) => run.path === REVIEW_WORKFLOW_PATH).map((run) => run.check_suite_id))
+  const [gate] = newestRunPerName(
+    reading.checks.runs.filter(
+      (check) =>
+        check.name === REVIEW_GATE_CHECK_RUN_NAME && check.checkSuiteId !== null && gateSuites.has(check.checkSuiteId)
+    )
+  )
+  return {
+    ...reading,
+    checks: {
+      ...reading.checks,
+      runs: reading.checks.runs.map((check) => (isCancelledCheck(check) ? { ...check, conclusion: 'SUCCESS' } : check))
+    },
+    workflowRuns: runs.map((run) => (run === owner ? { ...run, conclusion: 'success' } : run)),
+    facts:
+      gate && reading.facts.gate === 'red' && isCancelledCheck(gate)
+        ? { ...reading.facts, gate: 'green' }
+        : reading.facts
+  }
+}
+
+type CancelledRunRecovery = { id: number; canRerun: boolean; notice?: MergeWaitFacts }
+
+/** A later-started retry of an older run can hide a required check in the run the host counts. */
+function newestRunsHaveOtherHolds(
+  candidate: RestWorkflowRun,
+  input: MergeInput,
+  requiredBySuite: ReadonlyMap<number, MergeCheckRun[]>,
+  newest: readonly RestWorkflowRun[],
+  runs: readonly RestWorkflowRun[]
+): boolean {
+  return newest.some((run) => {
+    const required = requiredBySuite.get(run.check_suite_id ?? -1) ?? []
+    const reported = new Set(required.map((check) => check.name))
+    // A workflow can fail before it creates jobs. A required check in an older suite cannot stand in for it.
+    const missingRequired = runs.some(
+      (older) =>
+        older !== run &&
+        sameWorkflow(run, older) &&
+        // A run set aside still shows that the workflow has the job.
+        [
+          ...(requiredBySuite.get(older.check_suite_id ?? -1) ?? []),
+          ...(input.reading.checks.untold ?? []).filter(
+            (check) => check.required && check.checkSuiteId === older.check_suite_id
+          )
+        ].some((check) => !reported.has(check.name))
+    )
+    const configured = input.requiredCheck
+    const missingConfigured =
+      configured !== null &&
+      !('unreadable' in configured) &&
+      run.path === configured.workflow &&
+      namedCheckState(input.reading.checks, [run], input.publishedHead, configured) === 'missing'
+    if (run !== candidate && (missingRequired || missingConfigured)) return true
+    return required.some(
+      (check) =>
+        !passed(check) &&
+        // More than one cancelled workflow may need recovery. Recover those one at a time.
+        !(
+          run.status === 'completed' &&
+          run.conclusion === 'cancelled' &&
+          check.status === 'COMPLETED' &&
+          check.conclusion === 'CANCELLED'
+        )
+    )
+  })
+}
+
+/** Every run that could belong to this workflow must be identifiable, finished and no newer. */
+function canRerunNewest(owner: RestWorkflowRun, runs: readonly RestWorkflowRun[]): boolean {
+  return !runs.some((run) => {
+    if (run === owner) return false
+    const sameId = typeof owner.workflow_id === 'number' && run.workflow_id === owner.workflow_id
+    if (!run.path) return sameId || run.workflow_id == null || owner.workflow_id == null
+    if (!sameWorkflow(owner, run)) return false
+    return run.status !== 'completed' || Number(run.id) > Number(owner.id)
+  })
+}
+
+/** Test whether passing one cancelled run would leave only the code host's merge state in the way. */
+function cancelledRunRecovery(input: MergeInput): CancelledRunRecovery | undefined {
+  const { reading, publishedHead } = input
+  const runs = reading.workflowRuns
+  if (
+    reading.mergeable !== 'MERGEABLE' ||
+    reading.mergeState !== 'BLOCKED' ||
+    reading.facts.head !== publishedHead ||
+    runs === null
+  )
+    return undefined
+
+  if (ambiguousChecksOf(reading.checks.runs, runs).names.size > 0) return undefined
+  const requiredBySuite = checksBySuite(reading.checks.runs.filter((check) => check.required))
+  for (const [id, suite] of requiredBySuite) requiredBySuite.set(id, newestRunPerName(suite))
+  const newest = newestWorkflowRunsById(runs).sort((a, b) => Number(b.id) - Number(a.id))
+  let blocked: CancelledRunRecovery | undefined
+  for (const run of newest) {
+    if (
+      !run.path ||
+      run.status !== 'completed' ||
+      run.conclusion !== 'cancelled' ||
+      typeof run.check_suite_id !== 'number' ||
+      !requiredBySuite
+        .get(run.check_suite_id)
+        ?.some((check) => check.status === 'COMPLETED' && check.conclusion === 'CANCELLED')
+    )
+      continue
+    if (newestRunsHaveOtherHolds(run, input, requiredBySuite, newest, runs)) continue
+    const configured = input.requiredCheck
+    // Missing only: a configured check that another run of the workflow reports as anything else still holds.
+    const ownConfiguredJobMissing =
+      configured !== null &&
+      !('unreadable' in configured) &&
+      run.path === configured.workflow &&
+      !reading.checks.runs.some(
+        (check) => check.checkSuiteId === run.check_suite_id && check.name === configured.check
+      ) &&
+      namedCheckState(reading.checks, runs, publishedHead, configured) === 'missing'
+    const passing = {
+      ...input,
+      reading: withPassingRun(reading, run, runs),
+      requiredCheck: ownConfiguredJobMissing ? null : configured
+    }
+    if (mergeConditions(passing).length !== 1) continue
+    const attempt = run.run_attempt
+    const knownAttempt = typeof attempt === 'number' && Number.isInteger(attempt) && attempt >= 1
+    const settled = canRerunNewest(run, runs)
+    const canRerun = input.factoryMode && knownAttempt && attempt < 3 && settled
+    const notice = knownAttempt && settled ? waitFactsOf(passing, { kind: 'none' }) : undefined
+    const recovery = { id: run.id, canRerun, ...(notice ? { notice } : {}) }
+    if (canRerun) return recovery
+    blocked ??= recovery
+  }
+  return blocked
 }
 
 /**
@@ -493,7 +772,8 @@ function waitFactsOf(input: MergeInput, work: RunWork): MergeWaitFacts | undefin
 }
 
 /** The merge decision. The release pull request is never merged; factory mode off shows a clean task as ready to merge. */
-export function decideMerge(input: MergeInput): MergeDecision {
+export function decideMerge(read: MergeInput): MergeDecision {
+  const input = { ...read, reading: withoutUntold(read.reading) }
   if (input.isReleasePr)
     return { kind: 'never', reason: 'the changesets release pull request is never merged by a batch' }
   const blockers = mergeBlockers(input)
@@ -501,8 +781,10 @@ export function decideMerge(input: MergeInput): MergeDecision {
   const carried = warnings.length > 0 ? { warnings } : {}
   if (blockers.length > 0) {
     const work = runWorkOf(input)
-    const notice = waitFactsOf(input, work)
-    return { kind: 'waiting', reasons: blockers, work, ...(notice ? { notice } : {}), ...carried }
+    const recovery = cancelledRunRecovery(input)
+    const notice = waitFactsOf(input, work) ?? recovery?.notice
+    const rerun = recovery?.canRerun ? { rerunId: recovery.id } : {}
+    return { kind: 'waiting', reasons: blockers, work, ...(notice ? { notice } : {}), ...carried, ...rerun }
   }
   return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried }
 }
@@ -814,19 +1096,26 @@ export function fetchMergeChecks(
   }
 }
 
-export function fetchWorkflowRuns(repo: BatchScope['repo'], head: string): RestWorkflowRun[] | null {
+export function fetchWorkflowRuns(
+  repo: BatchScope['repo'],
+  head: string,
+  read: (args: string[]) => string = (args) =>
+    execFileSync('gh', args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: READ_MAX_BUFFER,
+      timeout: READ_TIMEOUT_MS
+    })
+): RestWorkflowRun[] | null {
   if (!/^[0-9a-f]{40}$/i.test(head)) return null
   try {
-    const out = execFileSync(
-      'gh',
-      [
-        'api',
-        `repos/${repo.owner}/${repo.repo}/actions/runs?head_sha=${head}&per_page=100`,
-        '--jq',
-        '.workflow_runs[] | {id, name, path, workflow_id, check_suite_id, status, conclusion, created_at, run_started_at}'
-      ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: READ_MAX_BUFFER, timeout: READ_TIMEOUT_MS }
-    )
+    const out = read([
+      'api',
+      `repos/${repo.owner}/${repo.repo}/actions/runs?head_sha=${head}&per_page=100`,
+      '--paginate',
+      '--jq',
+      '.workflow_runs[] | {id, name, path, workflow_id, check_suite_id, status, conclusion, created_at, run_started_at, run_attempt}'
+    ])
     return out
       .split('\n')
       .filter((line) => line.trim().length > 0)
@@ -863,6 +1152,16 @@ export async function mergePullRequest(repo: BatchScope['repo'], pr: number, hea
   )
 }
 
+/** Rerun the whole workflow at its original head. */
+export async function rerunWorkflow(
+  repo: BatchScope['repo'],
+  id: number,
+  run: (args: string[], options: { timeout: number }) => Promise<unknown> = (args, options) =>
+    execFileAsync('gh', args, options)
+): Promise<void> {
+  await run(['run', 'rerun', String(id), '--repo', `${repo.owner}/${repo.repo}`], { timeout: READ_TIMEOUT_MS })
+}
+
 export type MergeStepOutcome =
   | ({ kind: 'merged'; head: string; recordError?: string } & MergeWarnings)
   | ({ kind: 'ready_to_merge'; head: string } & MergeWarnings)
@@ -872,7 +1171,7 @@ export type MergeStepOutcome =
 
 export type MergeStepDeps = {
   repo: BatchScope['repo']
-  /** The pause of this computer, read right before the merge call. */
+  /** The pause of this computer, read right before a merge or rerun. */
   hostPause?: () => HostPause | null
   /** Factory mode from the default branch's configuration. Off when the read fails. */
   readFactoryMode: () => boolean
@@ -881,9 +1180,12 @@ export type MergeStepDeps = {
   readPrincipals: () => readonly string[]
   readReading: (pr: number, principals: readonly string[]) => MergeReading | null
   readPublishedHead: (branch: string) => string | null
+  /** Reads the workflow list again after the other rerun checks, immediately before the final pause check. */
+  readWorkflowRuns?: (head: string) => RestWorkflowRun[] | null
   /** Whether the branch and author name the changesets release pull request. */
   isReleasePr: (branch: string, author: string | null) => boolean
   merge: (pr: number, head: string) => Promise<void>
+  rerun?: (id: number) => Promise<void>
   /** Records one merge as a forge write. */
   recordWrite: (write: { action: string; target: string }) => void
   /** Tells a person of an approved change that does not merge; handed every outcome of the step. Absent: nobody is told. */
@@ -918,12 +1220,14 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
     readPrincipals: () => resolveTrustedPrincipals(),
     readReading: (pr, principals) => readMergeReading(repo, pr, principals),
     readPublishedHead: readRemoteBranchTip,
+    readWorkflowRuns: (head) => fetchWorkflowRuns(repo, head),
     // The release actor is resolved only for the release branch: resolving it is a network read.
     isReleasePr: (branch, author) =>
       branch === CHANGESET_RELEASE_BRANCH &&
       isChangesetsReleasePr(branch, author, resolveReleaseActor(loadTrustAnchorConfig(trustAnchor))),
     hostPause: () => readHostPause(),
     merge: (pr, head) => mergePullRequest(repo, pr, head),
+    rerun: (id) => rerunWorkflow(repo, id),
     recordWrite: recordForgeWritten,
     notice: createMergeWaitNotice()
   }
@@ -935,11 +1239,12 @@ export function inspectMerge(
   tranche: string,
   task: Pick<BatchTask, 'id'>,
   pr: number,
-  factoryMode: boolean,
-  expectedHeadBranch?: string
+  factoryMode: boolean | (() => boolean),
+  expectedHeadBranch?: string,
+  readWorkflowRuns?: MergeStepDeps['readWorkflowRuns']
 ): MergeDecision {
   const expectedBranch = expectedHeadBranch ?? `task/${tranche}/${task.id}`
-  const reading = deps.readReading(pr, deps.readPrincipals())
+  let reading = deps.readReading(pr, deps.readPrincipals())
   if (reading === null) {
     return {
       kind: 'waiting',
@@ -956,17 +1261,21 @@ export function inspectMerge(
       work: { kind: 'unknown' }
     }
   }
+  const factoryEnabled = typeof factoryMode === 'function' ? factoryMode() : factoryMode
   let requiredCheck: RequiredCheckReading
   try {
     requiredCheck = deps.readRequiredCheck()
   } catch (error) {
     requiredCheck = { unreadable: error instanceof Error ? error.message : String(error) }
   }
+  if (readWorkflowRuns && factoryEnabled && publishedHead !== null && reading.head === publishedHead) {
+    reading = { ...reading, workflowRuns: readWorkflowRuns(publishedHead) }
+  }
   const input: MergeInput = {
     reading,
     publishedHead: publishedHead ?? '',
     expectedBranch,
-    factoryMode,
+    factoryMode: factoryEnabled,
     requiredCheck,
     isReleasePr
   }
@@ -974,7 +1283,7 @@ export function inspectMerge(
   return decision.kind === 'waiting' &&
     reading.head === publishedHead &&
     reading.facts.head === publishedHead &&
-    mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead ?? '').length === 0 &&
+    mergeChecksBlockers(withoutUntold(reading).checks, reading.workflowRuns, publishedHead ?? '').length === 0 &&
     requiredCheckBlockers(input).length === 0
     ? { ...decision, checksGreen: true }
     : decision
@@ -1019,6 +1328,41 @@ async function mergeOnce(
   try {
     seen.factoryMode = deps.readFactoryMode()
     const decision = inspectMerge(deps, tranche, task, pr, seen.factoryMode, expectedHeadBranch)
+    if (decision.kind === 'waiting') {
+      const { rerunId, ...waiting } = decision
+      if (rerunId === undefined || !deps.rerun || !deps.readWorkflowRuns || (deps.hostPause?.() ?? null) !== null)
+        return waiting
+      // Reconfirm the same candidate on the current head and config before the write.
+      let refreshed: MergeDecision
+      try {
+        refreshed = inspectMerge(
+          deps,
+          tranche,
+          task,
+          pr,
+          () => {
+            seen.factoryMode = deps.readFactoryMode()
+            return seen.factoryMode
+          },
+          expectedHeadBranch,
+          deps.readWorkflowRuns
+        )
+      } catch {
+        seen.factoryMode = false
+        return waiting
+      }
+      if (refreshed.kind !== 'waiting') return waiting
+      const { rerunId: confirmedId, ...current } = refreshed
+      if (confirmedId !== rerunId || (deps.hostPause?.() ?? null) !== null) return current
+      let reason: string
+      try {
+        await deps.rerun(rerunId)
+        reason = `started workflow run ${rerunId} again`
+      } catch {
+        reason = `the code host refused to start workflow run ${rerunId} again`
+      }
+      return { ...current, reasons: [...current.reasons, reason] }
+    }
     if (decision.kind !== 'merge') return decision
     const carried = decision.warnings === undefined ? {} : { warnings: decision.warnings }
     // Read after the pull request and right before the merge call, so nothing slips in between.
