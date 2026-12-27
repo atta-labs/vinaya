@@ -29,6 +29,7 @@ import { cleanupAllReviewerIsolationArtifacts } from '../driver/reviewer-isolati
 import { parseMergeTreeConflictFiles } from '../driver/gate-reading'
 import {
   checkpointPath,
+  engineLiveDevToolsContext,
   liveRecovery,
   liveTaskInput,
   runDirectory,
@@ -84,6 +85,8 @@ export interface Scenario {
   seedWorktree?: (worktree: string, repo: string) => void
   /** The `[live]` Test Plan lines of the frozen brief; default none. */
   live?: readonly string[]
+  /** An explicit Test Plan command, used when the round must find a named case. */
+  namedTestCommand?: string
   /** Whether the host holds the agent sign-ins a `[live]` line may name; default it does. */
   signedIn?: boolean
   /** Whether this run of a `[live]` line (1-based, over the whole world) fails; default none does. */
@@ -651,9 +654,10 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     `const all = await Bun.file(${JSON.stringify(gates)}).json(); const [next] = all; if (all.length > 1) await Bun.write(${JSON.stringify(gates)}, JSON.stringify(all.slice(1))); await Bun.write(${JSON.stringify(join(root, 'gate-runs'))}, String(Number(await Bun.file(${JSON.stringify(join(root, 'gate-runs'))}).text().catch(() => '0')) + 1)); console.log(next.output); process.exit(next.code)\n`
   )
   const policy: ReviewPolicy = { ...DEFAULT_REVIEW_POLICY, ...scenario.policy }
-  const testPlan = scenario.live
-    ? `\n## 9. Test Plan\n\n\`\`\`\nbun test a.test.ts → 0 fail\n\`\`\`\n\n${scenario.live.map((line) => `- **[live]** ${line}`).join('\n')}\n`
-    : ''
+  const testPlan =
+    scenario.live || scenario.namedTestCommand
+      ? `\n## 9. Test Plan\n\n\`\`\`\n${scenario.namedTestCommand ?? 'bun test a.test.ts'} → 0 fail\n\`\`\`\n\n${(scenario.live ?? []).map((line) => `- **[live]** ${line}`).join('\n')}\n`
+      : ''
   const brief = `# Frozen brief\n\n## Objectives\n\nO1. Do the thing.\n\n**Revision:** ${world.remote}\n${testPlan}`
   const published: Array<Record<string, unknown>> = []
   const markers: string[] = []
@@ -1044,6 +1048,22 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     heldReview: null
   })
   const sockets = new Map<string, string>()
+  const devTools = engineLiveDevToolsContext({
+    branch: BRANCH,
+    worktreePath: worktree,
+    task: TASK,
+    runtimeDir,
+    agent,
+    repo: null,
+    round: () => task.reviewRound(),
+    enginePublication: {
+      remoteUrl: repo,
+      readHead: () => world.remote,
+      push: () => {
+        throw new Error('the fixture publishes through its own forge')
+      }
+    }
+  }).context
   const engineOptions = (): EngineRunOptions => ({
     args: { task: TASK, agent, dryRun: false, flow: 'v2' },
     process: PROCESS,
@@ -1086,7 +1106,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
         }
       }
     },
-    devToolsContext: {} as never,
+    devToolsContext: devTools,
     out: () => {},
     developerFacts: async () => facts(),
     spawnFn: (_command, args, options) => {

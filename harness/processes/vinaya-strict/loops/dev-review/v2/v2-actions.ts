@@ -122,6 +122,8 @@ import {
   heldVerdictBodies,
   isApprovalCarried,
   isSentBack,
+  judgeBeforeMechanicalGates,
+  worktreePolicyRefused,
   latestRecord,
   liveWithdrawalStands,
   NO_COUNTERS,
@@ -566,6 +568,8 @@ export async function runLocalChecks(
   task: TaskInput,
   context: ActionContext
 ): Promise<{ exitCode: number; stdout: string }> {
+  const refused = await judgeBeforeMechanicalGates(task)
+  if (refused !== null) return refused
   // A turn that only re-stated its confidence changed nothing: the head's gate result stands as read.
   const previous = context.results['run-mechanical-gates']
   if (previous && latestRecord(context.results)?.answered === 'ask-confidence')
@@ -3548,7 +3552,13 @@ export const V2_ACTION_BINDINGS: Readonly<Record<string, V2Binding>> = {
   'vinaya.v2-carry-approvals': { adapts: [], build: () => carryApprovals },
   'vinaya.v2-local-checks': { adapts: [runCli], build: (task) => (context) => runLocalChecks(task, context) },
   'vinaya.v2-run-round-tests': { adapts: [], build: (task) => (context) => runRoundTestsStep(task, context) },
-  'vinaya.v2-check-premise': { adapts: [checkPremiseAtHead], build: (task) => () => checkPremiseStaged(task) },
+  'vinaya.v2-check-premise': {
+    adapts: [checkPremiseAtHead],
+    build:
+      (task) =>
+      ({ results }) =>
+        worktreePolicyRefused(results) ? ok() : checkPremiseStaged(task)
+  },
   'vinaya.v2-ready-push': { adapts: [], build: (task) => (context) => readyPush(task, context) },
   'vinaya.v2-classify-ready-push': { adapts: [], build: () => classifyReadyPush },
   'vinaya.v2-open-pull-request': { adapts: [], build: (task) => (context) => openPullRequestStep(task, context) },

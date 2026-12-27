@@ -428,6 +428,7 @@ export async function replay(scenario: Scenario) {
   // It configures no security scan either, so the scan step never reads the trust anchor from the forge.
   taskInput.bound = {
     ...taskInput.bound,
+    protectedChangeRefusal: async () => null,
     localGateControl: () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
     probeAgentSandbox: async () => ({ ok: true }),
     resolveSecurityScanCommand: () => null

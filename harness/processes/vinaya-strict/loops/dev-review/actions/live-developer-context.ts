@@ -905,7 +905,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       'Restore a readable worktree and make the same call again.'
     )
   })
-  // Asked before a call builds, commits or runs a check: a protected change of this worktree that the task's Surface
+  // Asked before a call builds, commits, checks or refreshes Evidence: a protected change that the task's Surface
   // does not name is refused while nothing of the branch has run. The refusal at the push stays behind it.
   const protectedChangeRefusal = async (rangeHead: string | null, known?: Extract<Judged, { ok: true }>) => {
     const inner = innerRepositoryRefusal()
@@ -932,10 +932,31 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           'Restore the branch base and make the same call again.'
         )
       }
-    const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
     const changed = own ? own.changedPaths : worktreeChangedPaths(rangeHead)
     // A declared generated output is the loop's own: a Developer edit there is put back, not refused.
-    const blocking = blockingPaths(changed, surface).filter((path) => !declared.has(path))
+    const protectedPaths = blockingPaths(changed, null).filter((path) => !declared.has(path))
+    if (protectedPaths.length === 0) return null
+    let surface: IssueSurface | null
+    try {
+      surface = (d.readTaskSurface ?? d.resolveTaskSurface)?.(task) ?? null
+    } catch (error) {
+      const reason = firstErrorLine(
+        error instanceof Error ? error.message : String(error),
+        'the read gave no error text'
+      )
+      return {
+        ok: false as const,
+        error: devToolError(
+          'dependency_unavailable',
+          'after_reset',
+          'not_started',
+          'protected-path',
+          `the task's Surface could not be read, so the protected changes could not be judged: ${reason}`,
+          'Make the same call again once the task Issue can be read.'
+        )
+      }
+    }
+    const blocking = blockingPaths(protectedPaths, surface)
     if (blocking.length === 0) return null
     const exempt = notTheTasksOwn(blocking, own)
     const ownPaths = blocking.filter((path) => !exempt.has(path))
@@ -1590,6 +1611,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           )
         }
       }
+      const refusal = await protectedChangeRefusal(null)
+      if (refusal !== null) return refusal
       const result = await d.refreshPrEvidence({
         worktreePath: worktree,
         prNumber,
@@ -1604,7 +1627,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       result: await d.readPrView({ branch, repo })
     }),
     innerRepositoryRefusal: async () => innerRepositoryRefusal(),
-    protectedChangeRefusal: async () => protectedChangeRefusal(safeRemoteHead()),
+    // A worktree check judges the whole candidate, including changes carried by a previously pushed commit.
+    protectedChangeRefusal: async () => protectedChangeRefusal(null),
     runChecks: async () => {
       const refusal = await protectedChangeRefusal(safeRemoteHead())
       if (refusal !== null) return refusal

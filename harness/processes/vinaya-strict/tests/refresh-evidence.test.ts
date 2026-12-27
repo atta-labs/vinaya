@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 import { pushedEvidenceMarker, refreshPrEvidence, type RefreshEvidenceDeps } from '../executing/refresh-evidence'
 import { programFile } from '../tools/programs'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { refreshEvidenceStep, type TaskInput } from '../executing/actions'
+import { devToolError } from '@harness/kernel/tools/dev-tools-server'
+import { createActions, refreshEvidenceStep, type TaskInput } from '../executing/actions'
 
 const deps = (stdout: string, status: number, calls: unknown[] = []): RefreshEvidenceDeps => ({
   worktreePath: '/wt',
@@ -124,6 +125,31 @@ describe('the Evidence refresh step on a resumed round', () => {
     )
     expect(JSON.parse(red.stdout)).toMatchObject({ evidence: 'skipped' })
     expect(run().exitCode).toBe(0)
+  })
+
+  test('Evidence is skipped when the worktree is judged before the local checks', async () => {
+    const task = {
+      bound: {
+        protectedChangeRefusal: async () => ({
+          ok: false as const,
+          error: devToolError(
+            'policy_refusal',
+            'same_attempt',
+            'not_started',
+            'protected-path',
+            'protected edit',
+            'restore it'
+          )
+        }),
+        refreshPrEvidence: () => {
+          throw new Error('the report must not start')
+        }
+      }
+    } as unknown as TaskInput
+    const gate = await createActions(task)['harness.run-gates']!({ results: {} } as never)
+    expect(gate).toMatchObject({ exitCode: 1, stdout: expect.stringContaining('protected edit') })
+    const refresh = refreshEvidenceStep(task, { results: { 'run-mechanical-gates': gate } } as never)
+    expect(JSON.parse(refresh.stdout)).toEqual({ evidence: 'skipped', head: null })
   })
 })
 

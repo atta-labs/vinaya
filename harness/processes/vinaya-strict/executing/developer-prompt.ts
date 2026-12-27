@@ -27,6 +27,7 @@ import {
   latestRecord,
   recordedForgeCi,
   ROUND_TEST_FINDING_ID,
+  WORKTREE_POLICY_GATE_HEADER,
   type SendBack
 } from './actions'
 
@@ -234,8 +235,11 @@ export function revisionFacts(results: Readonly<Record<string, StepNodeResult>>)
       ? [
           {
             reference: 'run-mechanical-gates',
-            // The tests-first report already bounds diagnostic excerpts and keeps its recorded paths whole.
-            summary: gates.stdout.startsWith(TESTS_FIRST_RED_HEADER) ? gates.stdout : gates.stdout.slice(-4000)
+            // Keep all the paths the Developer needs to restore. The tests-first report bounds its own excerpts.
+            summary:
+              gates.stdout.startsWith(WORKTREE_POLICY_GATE_HEADER) || gates.stdout.startsWith(TESTS_FIRST_RED_HEADER)
+                ? gates.stdout
+                : gates.stdout.slice(-4000)
           }
         ]
       : ci?.conclusion === 'red'
@@ -670,6 +674,16 @@ function revisionPromptText(
   const { unresolvedFindings, gateOutput } = revisionFacts(results)
   const handoff = kind === 'review' ? unresolvedFindings : []
   const forgeCiRed = gateOutput.find((gate) => gate.reference === 'read-forge-ci')
+  const worktreeRefusal =
+    kind === 'gate-red' ? gateOutput.find((gate) => gate.summary.startsWith(WORKTREE_POLICY_GATE_HEADER)) : undefined
+  if (worktreeRefusal)
+    return [
+      worktreeRefusal.summary,
+      facts.flow === 'v2' ? testRunRuleV2(facts.scratch) : '',
+      'Restoring the worktree to the existing published commit needs no new commit. If the restoration changes that commit’s contents, publish the correction on this branch. Then finish your turn.'
+    ]
+      .filter(Boolean)
+      .join('\n\n')
   return [
     kind === 'conflict'
       ? facts.openMergeFiles != null

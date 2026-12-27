@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-tools-server'
+import type { DeveloperToolContext } from '../loops/dev-review/actions/developer-dev-tools-context'
 import type { BoundFunctions } from './actions'
 import type { HandoffDeps } from './handoff'
 
@@ -27,6 +28,7 @@ export const BOUND_FUNCTION_CLASSES = {
   installWorktreeDependencies: 'run-local',
   fetchSourceRevision: 'read',
   pullRequestView: 'read',
+  protectedChangeRefusal: 'run-local',
   findOpenPrForBranch: 'read',
   readWorktreeHead: 'read',
   writeHeldVerdict: 'run-local',
@@ -229,7 +231,7 @@ export function shadowHandoffDeps(deps: HandoffDeps, recorder: ShadowRecorder): 
  * The Developer's tool context with its four publication tools replaced by refusing recorders. A refused call
  * answers as a structured refusal the agent reads like any other; reads and the checks are kept.
  */
-export function shadowDevToolContext(context: DevToolContext, recorder: ShadowRecorder): DevToolContext {
+export function shadowDevToolContext(context: DeveloperToolContext, recorder: ShadowRecorder): DeveloperToolContext {
   const refused =
     (name: EffectKey<typeof DEV_TOOL_CLASSES>) =>
     async (...args: unknown[]) => {
