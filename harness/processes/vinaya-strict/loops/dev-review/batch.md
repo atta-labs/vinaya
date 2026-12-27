@@ -565,7 +565,7 @@ task with a pause reads paused, so neither is merged. A task with an open pull
 request and no Engine run on this host is not asked about.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function runWorkOf( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: 'waiting', reasons: blockers, work, ...(notice ? { notice } : {}), ...carried } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const work = runWorkOf(input) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:run.path === BODY_CHECKS_WORKFLOW_PATH -->
 When the merge step answers that it waits, it also says what a run still has to
 do on the pull request, judged from the same reading as the merge conditions and
@@ -647,17 +647,30 @@ for nothing, and so does one whose own patch cannot be read for either head. No 
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function blockedReasons( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.mergeState === 'BLOCKED' && blockers.length === 1 -->
-The code host can report a pull request blocked while every condition above
-holds: only the newest run of each check name, by start time, is judged. When
-the pull request reads mergeable and blocked and there is no other reason, the
-reason also names each required check that has, on the published head, a run in
-another check suite that did not pass, a run still going included: the check,
-that run's state, and the check suite's workflow run when the run list of the
-head holds it. These are the runs that were seen; the code host does not tell
-which run it counts. When there is no such run, the reason says that no check
-explains the block, so that a person looks at the rules of the repository. The
-words change nothing else: the pull request still waits, the work left for the
-run is judged as before, and no run is started again.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:Number(run.id) > Number(previous.id) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (mergeConditions(passing).length !== 1) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:knownAttempt && attempt < 3 && !active -->
+The code host can report an approved pull request as mergeable and blocked
+even after an older run of a required check has passed on the published head.
+The merge judgement uses the most recent start of each check name. To explain
+the host's block, the step looks first for non-passing required checks in the
+highest-id run of each workflow on that head. When none of those checks explains
+the block, it looks for non-passing required checks in other check suites.
+The reason names each check, its state and its workflow run when known. If it
+finds no such check, the reason directs a person to the repository's rules.
+
+With factory mode on and this computer unpaused, the step can start a
+cancelled run again. The run must be the highest-id run of its workflow file
+on the published head, have a cancelled required check, and have made fewer
+than three attempts according to the code host. Every run of that workflow
+on the head must have finished. The step checks whether passing the cancelled
+run, its cancelled checks and its review gate if it owns that cancelled check
+would leave only the code host's merge state holding the pull request. It
+requests one whole workflow rerun per step at most, and says whether the
+request was accepted or refused. The pull request still waits for a new
+reading that meets the merge conditions. A failed workflow run is left to a
+person. If the cancelled run has used all three attempts and still explains
+the block, the usual merge-wait notice names it.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const OPERATIONAL_RULING_KINDS: readonly string[] = ['rerun', 'continue', 'answer'] -->
 
@@ -694,7 +707,9 @@ first tick after the lift merges it.
 An approved change that does not merge is told to a person. With factory mode
 on, when both reviews and the review gate approve the published head, the run has
 no work of its own left, and the same reasons have stood at that head for five
-minutes, the merge step posts one comment on the pull request. It names the
+minutes, the merge step posts one comment on the pull request. A cancelled
+required workflow that explains the block can also qualify through the rerun
+judgement above. The comment names the
 reasons and says that the loop keeps trying and merges by itself once they are
 gone. A merge call the code host refuses is such a reason. The reasons are
 posted redacted, each as one line that reads as no control marker, verdict or
@@ -714,8 +729,8 @@ answer. The same reasons at the same head get no second comment and no second
 question: a restarted process finds its own comment and posts nothing, and one
 that cannot read the comments posts nothing on that tick. Nothing is posted or
 recorded, and the time does not count on, while factory mode is off, this
-computer is paused or the pull request cannot be read; nothing is posted while a
-review of the head is not approved or the run still has work of its own. A
+computer is paused or the pull request cannot be read. The cancelled-workflow
+case still requires both reviewers' approvals on the published head. A
 comment, a question or an answer that cannot be written never changes what the
 step answers. A process that has ended, or a pull request a person merged or
 closed by hand, leaves the question unanswered, since the merge step does not run
