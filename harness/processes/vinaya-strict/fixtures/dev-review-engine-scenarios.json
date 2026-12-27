@@ -33,6 +33,10 @@
         "sha256": "982059496e1c125dfb10b30b6ec9566db80bf8ca2723d01185c67838cb9a0512"
       },
       {
+        "path": "harness/processes/vinaya-strict/loops/dev-review/driver/own-history.ts",
+        "sha256": "556a186a6d47d4bcd5e3931b81459f3b5a3d2d5ee584d24dfdb54c06c3813b8c"
+      },
+      {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts",
         "sha256": "401866fcdc878d083e5873afbe0c7c1ccd5611c162e82759c00fc29a202c3092"
       },
