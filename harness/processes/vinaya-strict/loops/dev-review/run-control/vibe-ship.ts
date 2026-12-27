@@ -656,14 +656,18 @@ function projectLine(registry: Registry, changed: readonly string[]): string {
 
 /**
  * The Surface `in:` globs of the changed paths: each one's directory, and `*` for a file at the repository root. A
- * directory whose name reads as a pattern (a route folder such as `[task]`) is named by the folder above it, since
- * the pattern would match no file.
+ * folder whose name reads as a pattern (a route folder such as `[task]`) cannot be named or pinned, so its file is
+ * covered by the nearest folder above that holds a changed file with a plain path.
  */
 function surfaceGlobs(changed: readonly string[]): string[] {
+  const isPattern = (path: string) => /[[*?{]/.test(path)
+  const plain = changed.filter((file) => !isPattern(file))
   const named = (directory: string) => {
-    const segments = directory.split('/')
-    const pattern = segments.findIndex((segment) => /[[*?{]/.test(segment))
-    return pattern > 0 ? segments.slice(0, pattern).join('/') : directory
+    if (!isPattern(directory)) return directory
+    let above = directory
+    while (above.includes('/') && (isPattern(above) || !plain.some((file) => file.startsWith(`${above}/`))))
+      above = dirname(above)
+    return above
   }
   return [...new Set(changed.map((file) => (file.includes('/') ? named(dirname(file)) : '*')))].sort()
 }

@@ -1166,7 +1166,7 @@ describe('vibe ship composes one Boundary even when the Planner wrote its own se
 })
 
 describe('vibe ship pins only the files the diff changes', () => {
-  it('names a route folder written in brackets by the folder above it', () => {
+  it('covers a route folder written in brackets by a folder above that holds a plain file', () => {
     const record = readShortRecord({
       title: 'Feat(portal): A task has its page',
       labels: ['vinaya/vibe'],
@@ -1175,9 +1175,9 @@ describe('vibe ship pins only the files the diff changes', () => {
     const body = composeVibeBody({
       record,
       registry: [{ name: 'app', path: '.' }],
-      changed: ['app/live/task/[task]/page.tsx', 'app/(site)/page.tsx']
+      changed: ['app/live/page.tsx', 'app/live/task/[task]/page.tsx', 'app/(site)/page.tsx']
     })
-    expect(body).toContain('in: app/(site), app/live/task\n')
+    expect(body).toContain('in: app/(site), app/live\n')
   })
 
   it('leaves a path the Planner backticks in its account as plain text', () => {
