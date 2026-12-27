@@ -18,7 +18,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/driver-lifecycle.ts",
-        "sha256": "7bd748b76be2b786b27e6b8ccb198b511ca65a7c47248f8105fe4b86f22ee6f2"
+        "sha256": "46ed77af35a9aab4b8bc9bb5e47b5cad273bff5646ec1a81917cb933f9a2f708"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/gate-reading.ts",
