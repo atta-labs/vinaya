@@ -162,20 +162,14 @@ describe('vinaya findings', () => {
       })
     )
 
-  test('the short list prints ten findings, says two more and gives slow tasks one line', async () => {
+  test('the short list prints no finding without a measured loss and counts each for the full list', async () => {
     const h = await harness(twelve())
     expect(await runFindings([], h.deps)).toBe(0)
     const text = h.out.join('')
-    expect(text).toContain('14 findings.')
-    expect(text.match(/^check-not-passing {2}/gm)).toHaveLength(10)
-    expect(text).toContain('2 more findings; --all prints every one.')
-    expect(text).toContain('Tasks over the round or time threshold: 2; --all lists them.')
-    expect(text).not.toContain('task-over-threshold')
-    expect(text).not.toContain('runs: a, b')
-    expect(text).toContain('2 of 2 tasks')
-    expect(text).toContain(
-      'quiet since 2026-12-03T00:00:00.000Z: 0 kept runs that could have shown it started after that; quiet is not fixed'
-    )
+    expect(text).toContain('No lost time found.')
+    expect(text).toContain('14 more findings. --all prints every one.')
+    expect(text).not.toContain('[check-not-passing:')
+    expect(text).not.toContain('minutes lost unknown')
   })
 
   test('--all prints every finding in full, slow tasks and run ids included', async () => {
@@ -233,7 +227,7 @@ describe('vinaya findings', () => {
   test('too few runs prints not enough data, still with coverage', async () => {
     const h = await harness([refused('a')])
     expect(await runFindings([], h.deps)).toBe(0)
-    expect(h.out.join('')).toContain('Not enough data: 1 runs kept, at least 2 needed.')
+    expect(h.out.join('')).toContain('Not enough data: 1 runs kept, at least 2 needed for recurring counts.')
     expect(h.out.join('')).toContain('Coverage')
   })
 
@@ -318,7 +312,7 @@ describe('the newest council decision beside a finding', () => {
 
     const text = await harness([refused('a'), refused('b'), run('c')])
     text.deps.runtimeDir = async () => runtimeDir
-    expect(await runFindings([], text.deps)).toBe(0)
+    expect(await runFindings(['--all'], text.deps)).toBe(0)
     expect(text.out.join('')).toContain(`council: ${newer.id} dismissed`)
     expect(text.out.join('')).toContain('check-refusal')
   })
@@ -342,6 +336,130 @@ describe('the newest council decision beside a finding', () => {
     stored(runtimeDir, { kind: 'check-refusal', key: 'other' } as Finding, '2026-12-01T00:00:00.000Z')
     const findings = await shown(h, runtimeDir)
     expect(findings[0]?.newestProposal).toBeUndefined()
+  })
+})
+
+describe('short list', () => {
+  const start = Date.UTC(2026, 11, 3)
+  const iso = (minutes: number) => new Date(start + minutes * 60_000).toISOString()
+  const date = (minutes: number) => known(iso(minutes))
+  const stop = (id: string, minutes: number | null, extra: Partial<RunSummary> = {}) =>
+    run(id, {
+      pauses: 1,
+      pauseEntries: known([
+        {
+          why: 'infrastructure',
+          cause: id,
+          verifiedCause: null,
+          startedAt: date(0),
+          end: minutes === null ? U() : known({ at: iso(minutes), by: 'person' })
+        }
+      ]),
+      ...extra
+    })
+  const history = [
+    stop('behind', 15, { startedAt: date(-8 * 1440) }),
+    stop('new', 22),
+    run('unknown', { startedAt: U() })
+  ]
+  const output = async (args: string[], runs: RunSummary[]) => {
+    const h = await harness(runs, { server: false, config: () => ({ minRuns: 1 }) })
+    expect(await runFindings(args, h.deps)).toBe(0)
+    return h.out.join('')
+  }
+
+  test('damage appears before the period and losses', async () => {
+    const text = await output([], [stop('evidence', 35), run('damage', { incidents: 1 })])
+    expect(text.startsWith('Damage after merge\n')).toBe(true)
+    expect(text.indexOf('severe-run:damage')).toBeLessThan(text.indexOf('stop-time:evidence'))
+    expect(text).not.toContain('minutes lost unknown')
+  })
+
+  test('state explicitly when there was no damage', async () => {
+    expect(await output([], [run('plain')])).toMatch(/^Damage after merge: none recorded\./)
+  })
+
+  test('shows the five greatest of six losses with the key, minutes, count, tasks and last day', async () => {
+    const text = await output(
+      [],
+      Array.from({ length: 6 }, (_, i) => stop(`cause-${i}`, 10 + i))
+    )
+    const keys = [...(text.match(/\[stop-time:cause-\d\]/g) ?? [])]
+    expect(keys).toEqual([5, 4, 3, 2, 1].map((i) => `[stop-time:cause-${i}]`))
+    expect(text).toContain('15 minutes lost · 1 time · 1 task · last seen 2026-12-03')
+    expect(text).toContain('1 more finding.')
+  })
+
+  test('security and immediate refusals get one line each with task counts', async () => {
+    const fixed = run('fixed', {
+      securityVerdicts: [
+        { at: date(1), approved: false, blocking: 2 },
+        { at: date(2), approved: true, blocking: 0 }
+      ]
+    })
+    const held = run('held', { securityVerdicts: [{ at: date(3), approved: false, blocking: 1 }] })
+    const text = await output([], [fixed, held, refused('a'), refused('b')])
+    expect(text.match(/^Security review.*$/gm)).toEqual([
+      'Security review stopped 2 tasks. The last security verdict approved in 1 of them.'
+    ])
+    expect(text.match(/^Immediate agent refusals.*$/gm)).toEqual(['Immediate agent refusals: 4 in 2 tasks.'])
+  })
+
+  test('a recorded cause with control characters stays on its one line, shown visibly', async () => {
+    const forged = stop('a\nDamage after merge: none recorded.\u001b[2J', 30)
+    for (const args of [[], ['--all']]) {
+      const text = await output(args, [forged])
+      expect(text).toContain('a\\u{a}Damage after merge: none recorded.\\u{1b}[2J')
+      expect(text).not.toContain('\u001b')
+    }
+  })
+
+  test('missing endpoints are counted and named', async () => {
+    expect(await output([], [stop('held', null)])).toContain('minutes lost unknown for 1 of 1 occurrence')
+  })
+
+  test('seven days end with the newest kept run and exclude unknown start times', async () => {
+    const newerOtherHost = run('newer', { hostId: known('elsewhere'), startedAt: date(20 * 1440) })
+    const text = await output(
+      ['--host', 'here'],
+      [...history.map((summary) => ({ ...summary, hostId: known('here') })), newerOtherHost]
+    )
+    expect(text).toContain(
+      'seven days ending at the newest run start (2026-11-26T00:00:00.000Z to 2026-12-03T00:00:00.000Z)'
+    )
+    expect(text).toContain('Unknown start time excluded 1 run')
+    expect(text).not.toContain('stop-time:behind')
+    expect(text).toContain('stop-time:new')
+  })
+
+  test('--since brings in the older finding', async () => {
+    const text = await output(['--since', '2026-11-24'], history)
+    expect(text).toContain('requested dates (2026-11-24T00:00:00.000Z to no end bound)')
+    expect(text).toContain('stop-time:behind')
+  })
+
+  test('--all displays every finding in full over all runs', async () => {
+    const text = await output(['--all'], history)
+    expect(text).toContain('Period: all runs.')
+    expect(text).toContain('stop-time:behind')
+    expect(text).toContain('runs: behind')
+  })
+
+  test('JSON captures the same period, every finding and exact minutes', async () => {
+    const runs = Array.from({ length: 6 }, (_, i) => stop(`loss-${i}`, 10.25 + i))
+    const result = JSON.parse(await output(['--json'], [...history, ...runs])) as {
+      period: { mode: string; from: string; to: string; unknownStartExcluded: number }
+      findings: Finding[]
+    }
+    expect(result.period).toEqual({
+      mode: 'latest-seven-days',
+      from: '2026-11-26T00:00:00.000Z',
+      to: '2026-12-03T00:00:00.000Z',
+      unknownStartExcluded: 1
+    })
+    expect(result.findings.map(({ key }) => key)).not.toContain('stop-time:behind')
+    expect(result.findings.filter(({ kind }) => kind === 'stop-time')).toHaveLength(7)
+    expect(result.findings.find(({ key }) => key === 'stop-time:loss-0')?.cost.minutes).toEqual(known(10.25))
   })
 })
 

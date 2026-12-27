@@ -12,12 +12,13 @@
  * A summary already stored is never replaced by one read from records that lack
  * the run's started event: the folder may hold only part of a run, such as the
  * sweep's end of it. A stored summary built with an older `SUMMARY_VERSION` is
- * read again whole from the server, and only from there. A batch is not a run:
+ * read again whole from the server or from an intact local copy. A batch is not a run:
  * its events give a batch summary, kept apart and counted in no run figure.
  */
 
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
 import { createFolderSource, createOtlpSource, createReader, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
@@ -143,6 +144,26 @@ const onlyCommands = (records: readonly OtelRecord[]): boolean => records.length
  */
 const holdsRunStart = (records: readonly OtelRecord[]): boolean =>
   records.some((record) => record.kind === 'started' && record.name === E.runStarted)
+
+/** An unchanged folder can rebuild a summary only if it still reproduces the stored evidence. */
+function reproduces(stored: unknown, rebuilt: unknown): boolean {
+  if (stored === null || typeof stored !== 'object' || rebuilt === null || typeof rebuilt !== 'object')
+    return isDeepStrictEqual(stored, rebuilt)
+  if (Array.isArray(stored))
+    return (
+      Array.isArray(rebuilt) &&
+      stored.length === rebuilt.length &&
+      stored.every((value, i) => reproduces(value, rebuilt[i]))
+    )
+  return Object.entries(stored).every(
+    ([key, value]) => Object.hasOwn(rebuilt, key) && reproduces(value, (rebuilt as Record<string, unknown>)[key])
+  )
+}
+
+function canRebuildLocally(stored: RunSummary, summary: RunSummary): boolean {
+  const { summaryVersion: _version, ...evidence } = stored
+  return reproduces(evidence, summary)
+}
 
 async function decode(documents: readonly unknown[]): Promise<OtelRecord[]> {
   const source = createOtlpSource({ name: 'log server', supply: async () => ({ documents }), foreign: false })
@@ -293,6 +314,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
     // read from, so the summary stays and the print is kept from now on.
     // A summary stored before the workflow existed has none: it is read again while its records remain.
     const lacksWorkflow = stored !== null && stored.workflow === undefined
+    const outdated = before !== null && stored?.finished === true && summaryVersionOf(stored) < SUMMARY_VERSION
     if (before === null && stored?.finished === true && !lacksWorkflow) {
       await store.saveFolderPrint(traceId, print)
       continue
@@ -300,7 +322,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
     // A print is saved only for a run stored finished, a run with no run start, or a run id that held only command records.
     // A print saved before batches were read may be a batch's: a run id with no stored summary is opened once more.
     if (before !== null && (stored?.finished === true || (stored === null && batchesCollected))) {
-      if (samePrint(before, print) && !lacksWorkflow) continue
+      if (samePrint(before, print) && !lacksWorkflow && !outdated) continue
       // Files the folder's cleaning removed: the summary read from them whole stays, though new files arrived.
       if (stored !== null && lostFiles(before, print)) continue
     }
@@ -322,7 +344,8 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
     } else {
       // A folder holding only part of a run, such as the sweep's end of it, never replaces its stored summary: the
       // server read below rebuilds the run whole when a server is given.
-      await keep(summary, stored, holdsRunStart(records))
+      const whole = holdsRunStart(records) && (!outdated || stored === null || canRebuildLocally(stored, summary))
+      await keep(summary, stored, whole)
     }
     // A run whose records hold no run start and that has no stored summary keeps its print too, so it is read
     // again only when its files change.
