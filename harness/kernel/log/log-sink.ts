@@ -662,7 +662,7 @@ async function defaultResolveLogDestination(
   // inside-the-repo folder refusal, so the config cached under this root is the
   // one read for it.
   const repoRoot = repoRootSync()
-  return resolveLogDestinationFrom({
+  const destination = resolveLogDestinationFrom({
     localConfig,
     folderOnly,
     trustAnchorConfig: unattended ? await processTrustAnchor(repoRoot) : null,
@@ -671,6 +671,7 @@ async function defaultResolveLogDestination(
     defaultFolder: join(await runtimeDirForRepoAsync(repo), 'logs'),
     repoRoot
   })
+  return withoutRealServerInTests(destination)
 }
 
 /**
@@ -699,6 +700,10 @@ export function unresolvedLogDestination(env: NodeJS.ProcessEnv): ResolvedLogDes
       kind: 'none',
       reason: 'the process ended before its log destination was resolved, and a CI job never records to a folder'
     }
+  }
+  if (loaded?.logs && loaded.logs.url !== undefined) {
+    const server = withoutRealServerInTests({ kind: 'server', url: loaded.logs.url })
+    if (server.kind === 'none') return server
   }
   const localConfig = loaded?.logs && loaded.logs.url !== undefined ? { ...loaded, logs: undefined } : loaded
   const unattended = isUnattendedProcess(process.env)
@@ -1042,6 +1047,21 @@ export async function resolveLogAppendPath(
         )
       : null
   return outboxPathFor({ outboxRoot: () => root }, repo, issue ?? branchIssue)
+}
+
+/**
+ * A test file running in this very process (Bun's test runner) sends nothing to a Log server off this machine: its
+ * records are fixtures, and they stay out of the real Log even where the run kept a credential. A server on this
+ * machine is a test's own.
+ */
+export function withoutRealServerInTests(
+  destination: ResolvedLogDestination,
+  main: string = typeof Bun === 'undefined' ? '' : Bun.main
+): ResolvedLogDestination {
+  if (destination.kind !== 'server' || !/\.(test|spec)\.[cm]?[jt]sx?$/.test(main)) return destination
+  const host = URL.canParse(destination.url) ? new URL(destination.url).hostname : ''
+  if (['localhost', '127.0.0.1', '[::1]'].includes(host)) return destination
+  return { kind: 'none', reason: 'a test run sends nothing to a Log server off this machine' }
 }
 
 function hostFromEnv(env: NodeJS.ProcessEnv): Host {

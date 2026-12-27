@@ -11,6 +11,10 @@ new producer to omit the version or ruling slot.
 
 One `log(e)`, one sink: each typed event is delivered live to the configured destination, and a local retry queue holds events only while a server is unreachable. The full design is the Linear "Tech spec — The Vinaya Log"; this file is the durable, in-repo reference for what has shipped — the schema, the header, and the append — not a restatement of the whole spec.
 
+## A test run never writes to the real Log
+
+The repository config points the Log at the real server, so a test run that kept the write token could put fixtures in it. Two walls stop that. Every folder a test run starts in has a `bunfig.toml` that removes the Log credentials before any test (`scripts/test-no-log-token.ts`, or the fuller process preload). Behind it, the sink itself (`withoutRealServerInTests`, `log-sink.ts`) records nothing when the process's main file is a test file and the destination is a server off this machine, whatever folder the run started in. A child process a test spawns is covered by the first wall alone.
+
 ## Disabling recording and Engine destinations
 
 `"logs": false` disables every Log destination for both task runners, including
