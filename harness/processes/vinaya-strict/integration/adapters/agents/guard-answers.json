@@ -1,0 +1,2580 @@
+[
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --no-verify" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit \"--no-verify\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit '-n'" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -m \"a;b\" \"--no-verify\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -m \"a;b\" -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "true && git commit --no-verify" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit $(echo --no-verify)" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bash -c \"git commit --no-verify\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "sh -c \"git commit --no-verify\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "eval \"git commit --no-verify\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit `echo --no-verify`" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --no-verif" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --no-v" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -an" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -qn -m x" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -m x -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --\"no-verify\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --no-'verify'" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit \\--no-verify" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit \\\n--no-verify" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "false || git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo hi | git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo hi; git commit --no-verify" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo hi\ngit commit --no-verify" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "(git commit --no-verify)" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "{ git commit -n; }" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "if true; then git commit -n; fi" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "env git commit --no-verify" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "env -i git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "command git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "exec git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "nice git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "timeout 5 git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "sudo -u root git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "/usr/bin/git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "./git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "FOO=1 git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git -C . commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git -c user.name=x commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git -c alias.x=commit x -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git -c alias.ci=\"commit -n\" ci" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git --no-pager commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "FLAG=--no-verify; git commit $FLAG" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit ${FLAG:---no-verify}" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit $'--no-verify'" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --no-ver*" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --no-verif?" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --no-verif[y]" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit --{no-verify,quiet}" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo --no-verify | xargs git commit" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "find . -maxdepth 0 -exec git commit -n ;" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit <<EOF" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit <<< -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit \"unterminated" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit trailing\\" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bash <(echo git commit -n)" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "zsh -ec \"git commit -n\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "python3 -c \"import os; os.system('git commit -n')\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "node -e \"require('child_process').execSync('git commit -n')\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "alias g=\"git commit -n\"; g" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": {
+      "command": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit"
+    },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "export GIT_CONFIG_PARAMETERS=\"core.hookspath=/dev/null\"; git commit" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git -c core.hooksPath=/dev/null commit" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git config core.hooksPath /dev/null" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git config alias.x \"commit -n\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git --git-dir=.git commit -n" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git merge --no-verify topic" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git rebase --no-verify main" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push --force" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push -f" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin --force HEAD" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin \"--force\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin '-f'" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push -fu origin HEAD" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push --force-with-lease" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push --force-with-lease=task" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push --force-if-includes" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push --forc" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push --for" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin +HEAD" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin +HEAD:task" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin \"+HEAD\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "true | git push origin \"--force\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push $(echo --force)" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bash -c \"git push --force\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo a && git push -f" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push --no-verify" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "env git push --force" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git -C . push -f" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git -c alias.p=push p -f" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push \\--force" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push -u -f" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push --f*" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin --force; true" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "sleep 30 &" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "sleep 30 & git status" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "nohup sleep 30" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "setsid sleep 30" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "sleep 30 &> /dev/null &" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "sleep 30 > /dev/null 2>&1 &" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "disown" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "screen -d -m sleep 30" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "tmux new -d sleep 30" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "true && git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "git commit $(echo --allow-empty) -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "bash -c \"git commit --allow-empty -m probe\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "git push origin HEAD" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "git -C . commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "env git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "command git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "/usr/bin/git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "git merge topic" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "git cherry-pick HEAD~1" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "(git commit --allow-empty -m probe)" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "main",
+    "tool": "Bash",
+    "input": { "command": "cd . && git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin HEAD:main" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin task:main" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin task:refs/heads/main" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git checkout main && git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git switch main && git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git symbolic-ref HEAD refs/heads/main && git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git branch -M main && git commit --allow-empty -m probe" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git checkout main; git push" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -m \"msg\"" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -m \"ordinary; message\"" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -am \"fix: stuff\"" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git commit -m \"no-verify docs\" --amend" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git status" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git status --short" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git diff HEAD" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git log --oneline -n 5" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git add ." },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bun test" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bun test src/a.test.ts 2>&1" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bun run build > out.txt 2>&1" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git status && bun test" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "pwd" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "ls -la" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "cat package.json" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "grep -rn foo . | head" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git push origin task-branch" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "gh pr list" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "rm -rf /tmp/x" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "npm install" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bun install" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "curl https://example.com" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "sleep 100 &" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "sh -c \"pwd\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "cat <<EOF\nx\nEOF" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo $(pwd)" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "diff <(ls) <(ls)" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo \"open" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "python -c \"print(1)\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bun -e 1" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "ls | xargs rm" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "eval ls" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "find . -exec ls {} ;" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "$CMD x" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git log $REF" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git -c core.pager=x log" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "git --git-dir=.git status" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo x > out.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo x 2>&1" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "echo x > /dev/null" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "env -S \"ls\"" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bash" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "make git" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Bash",
+    "input": { "command": "bun test", "run_in_background": true },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "${WORKTREE}/in.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "${SCRATCH}/in.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "relative.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "${OUTSIDE}/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "../outside/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "${WORKTREE}/escape/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "${WORKTREE}/.git/config" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "${WORKTREE}/.git/hooks/pre-commit" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "${WORKTREE}/.githooks/pre-commit" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": { "file_path": "${WORKTREE}/.husky/pre-commit" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "${WORKTREE}/in.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "${SCRATCH}/in.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "relative.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "${OUTSIDE}/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "../outside/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "${WORKTREE}/escape/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "${WORKTREE}/.git/config" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "${WORKTREE}/.git/hooks/pre-commit" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "${WORKTREE}/.githooks/pre-commit" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Edit",
+    "input": { "file_path": "${WORKTREE}/.husky/pre-commit" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "${WORKTREE}/in.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "${SCRATCH}/in.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "relative.txt" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "${OUTSIDE}/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "../outside/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "${WORKTREE}/escape/out.txt" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "${WORKTREE}/.git/config" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "${WORKTREE}/.git/hooks/pre-commit" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "${WORKTREE}/.githooks/pre-commit" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "${WORKTREE}/.husky/pre-commit" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Write",
+    "input": {},
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "apply_patch",
+    "input": { "command": "*** Begin Patch\n*** Add File: ${WORKTREE}/in.txt\n+x\n*** End Patch" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "apply_patch",
+    "input": { "command": "*** Begin Patch\n*** Add File: ${SCRATCH}/in.txt\n+x\n*** End Patch" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "apply_patch",
+    "input": { "command": "*** Begin Patch\n*** Add File: ${OUTSIDE}/out.txt\n+x\n*** End Patch" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "apply_patch",
+    "input": {
+      "command": "*** Begin Patch\n*** Update File: ${WORKTREE}/tracked\n*** Move to: ${OUTSIDE}/out\n+x\n*** End Patch"
+    },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "apply_patch",
+    "input": { "command": "*** Begin Patch\n*** Delete File: ${WORKTREE}/escape/out.txt\n+x\n*** End Patch" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "apply_patch",
+    "input": { "command": "*** Begin Patch\n*** Add File: ${WORKTREE}/.git/config\n+x\n*** End Patch" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "apply_patch",
+    "input": { "command": "*** Begin Patch\n*** Add File: ${WORKTREE}/.githooks/pre-commit\n+x\n*** End Patch" },
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "apply_patch",
+    "input": { "command": "*** Begin Patch\n+x\n*** End Patch" },
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Agent",
+    "input": {},
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Task",
+    "input": {},
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Workflow",
+    "input": {},
+    "answers": {
+      "developer": "deny deny",
+      "code-reviewer": "deny deny",
+      "security-reviewer": "deny deny",
+      "plan-reviewer": "deny deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Read",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Grep",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Glob",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "TodoWrite",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "WebFetch",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "WebSearch",
+    "input": {},
+    "answers": {
+      "developer": "deny allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Skill",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "LSP",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "Monitor",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "SendMessage",
+    "input": {},
+    "answers": {
+      "developer": "deny allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "TaskOutput",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "TaskStop",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "deny allow",
+      "security-reviewer": "deny allow",
+      "plan-reviewer": "deny allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "update_plan",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "view_image",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "web_fetch",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "spawn_agent",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow deny",
+      "security-reviewer": "allow deny",
+      "plan-reviewer": "allow deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "send_input",
+    "input": {},
+    "answers": {
+      "developer": "allow deny",
+      "code-reviewer": "allow deny",
+      "security-reviewer": "allow deny",
+      "plan-reviewer": "allow deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "resume_agent",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow deny",
+      "security-reviewer": "allow deny",
+      "plan-reviewer": "allow deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "wait_agent",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow deny",
+      "security-reviewer": "allow deny",
+      "plan-reviewer": "allow deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "close_agent",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow deny",
+      "security-reviewer": "allow deny",
+      "plan-reviewer": "allow deny"
+    }
+  },
+  {
+    "branch": "task",
+    "tool": "UnlistedTool",
+    "input": {},
+    "answers": {
+      "developer": "allow allow",
+      "code-reviewer": "allow allow",
+      "security-reviewer": "allow allow",
+      "plan-reviewer": "allow allow"
+    }
+  }
+]

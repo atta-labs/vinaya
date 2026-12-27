@@ -78,11 +78,40 @@ const PR_BODY_REASONS = [
   'unknown'
 ] as const
 
+/**
+ * The reasons the command guard of a launched agent refuses a call. Where each comes from and what the agent is
+ * told is the harness's table; the names alone travel in the Log.
+ */
+const GUARD_REFUSAL_REASONS = [
+  'here-document',
+  'command-substitution',
+  'process-substitution',
+  'open-quote',
+  'background-work',
+  'force-push',
+  'hook-bypass',
+  'default-branch',
+  'inline-program',
+  'indirect-command',
+  'variable-command',
+  'hidden-git-options',
+  'output-into-file',
+  'denied-command',
+  'command-not-allowed',
+  'tool-not-allowed',
+  'subagent',
+  'outside-writable-folders',
+  'protected-git-place',
+  'other',
+  'unknown'
+] as const
+
 /** The reasons a check refuses a call, keyed by the check; a check not listed here has `other` and `unknown` only. */
 export const REFUSAL_REASONS = {
   'commit-header': ['missing', 'empty', 'multi-line', 'format', 'too-long', 'other', 'unknown'],
   'pr-body': PR_BODY_REASONS,
-  'pr-body-gate': PR_BODY_REASONS
+  'pr-body-gate': PR_BODY_REASONS,
+  'command-guard': GUARD_REFUSAL_REASONS
 } as const
 
 export type PauseCause = (typeof PAUSE_CAUSES)[number]

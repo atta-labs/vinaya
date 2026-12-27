@@ -217,7 +217,8 @@ describe('the developer before and after the capability contract', () => {
     // The hook's code learned flag-anywhere rules; the policy it embeds gained the refused places alone.
     const { refusedPlaces: embeddedRefused, ...rest } = JSON.parse(embeddedPolicy(codex))
     expect(embeddedRefused).toEqual(refusedPlaces)
-    expect(rest).toEqual(JSON.parse(embeddedPolicy(before.codex)))
+    // Intended: the guard counts each call it judged into its own generated folder.
+    expect(rest).toEqual({ ...JSON.parse(embeddedPolicy(before.codex)), callsFile: '/gen/developer/guard-calls.jsonl' })
   })
 
   for (const role of VINAYA_LAUNCHED_ROLES)
@@ -325,6 +326,7 @@ describe('the developer before and after the capability contract', () => {
     const policyThen = JSON.parse(embeddedPolicy(before.claude))
     for (const tool of NEWLY_DENIED) policyThen.tools[tool] = 'deny'
     policyThen.refusedPlaces = refusedPlaces
+    policyThen.callsFile = '/gen/developer/guard-calls.jsonl'
     expect(policyNow).toEqual(policyThen)
   })
 
