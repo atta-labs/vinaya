@@ -56,7 +56,7 @@ describe('the board', () => {
   test('says a fixed period in words and offers no choice of one', () => {
     const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
     const markup = renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} fixedPeriod='Since May' />)
-    expect(markup).toContain('Since May')
+    expect(markup.replace(/<!-- -->/g, '')).toContain('since May')
     expect(markup).not.toContain('data-statistics-control="period"')
   })
 })
@@ -72,19 +72,52 @@ describe('the vibe issues', () => {
     notRecorded: [{ what: 'Area changed', why: 'a review names no files' }]
   }
 
-  test('stand in a part of their own after the answers, with what is not recorded, and open nothing', () => {
-    const markup = renderToStaticMarkup(<StatisticsBoard picture={{ ...picture, vibe }} links={links} />)
-    const part = markup.slice(markup.indexOf('data-slot="statistics-vibe"'))
-    expect(markup.indexOf('data-slot="statistics-vibe"')).toBeGreaterThan(
-      markup.indexOf('data-slot="statistics-answer-grid"')
+  const vibeShown = { view: 'overview', kind: 'vibe', topic: null, picked: null } as const
+
+  test('stand in a view of their own, apart from the answers, with what is not recorded, and open nothing', () => {
+    const markup = renderToStaticMarkup(
+      <StatisticsBoard picture={{ ...picture, vibe }} links={links} shown={vibeShown} />
     )
-    expect(part).toContain('How many vibe issues are approved?')
-    expect(part).toContain('NOT RECORDED')
-    expect(part).not.toContain('aria-label="Open V1"')
+    expect(markup).toContain('data-slot="statistics-vibe"')
+    expect(markup).not.toContain('data-slot="statistics-answer-grid"')
+    expect(markup).toContain('How many vibe issues are approved?')
+    expect(markup).toContain('Not recorded yet')
+    expect(markup).not.toContain('aria-label="Open V1"')
+    // no line of a run and no topics for this work
+    expect(markup).not.toContain('>Line</button>')
+    expect(markup).not.toContain('aria-label="Topic"')
   })
 
   test('are not drawn when the picture has none', () => {
-    expect(renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} />)).not.toContain('Vibe issues')
+    const { vibe: _, ...none } = picture
+    const markup = renderToStaticMarkup(<StatisticsBoard picture={none} links={links} shown={vibeShown} />)
+    expect(markup).not.toContain('Vibe issues')
+    expect(markup).toContain('data-slot="statistics-answer-grid"')
+  })
+})
+
+describe('the views', () => {
+  const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+  if (picture.kind !== 'answers') throw new Error('the demo has no answers')
+  const draw = (view: 'overview' | 'line' | 'list', topic: string | null = null) =>
+    renderToStaticMarkup(
+      <StatisticsBoard picture={picture} links={links} shown={{ view, kind: 'loop', topic, picked: null }} />
+    )
+  const cards = (markup: string) => markup.match(/data-slot="statistics-answer-card"/g)?.length ?? 0
+
+  test('show every answer once on the overview and on the line', () => {
+    expect(cards(draw('overview'))).toBe(picture.answers.length)
+    expect(cards(draw('line'))).toBe(picture.answers.length)
+  })
+
+  test('list every question with the first one open', () => {
+    const markup = draw('list')
+    for (const answer of picture.answers) expect(markup).toContain(`data-answer="${answer.id}"`)
+    expect(markup.match(/aria-pressed="true"[^>]*data-answer|data-answer="q1"[^>]*aria-pressed="true"/g)).not.toBeNull()
+  })
+
+  test('keep one topic when one is chosen', () => {
+    expect(cards(draw('overview', 'time'))).toBe(2)
   })
 })
 

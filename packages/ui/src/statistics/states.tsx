@@ -18,7 +18,6 @@ import {
 import { countText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
-import { ANSWER_COLUMNS } from './answer-card'
 
 /**
  * The board's states other than its answers: reading, an empty Log, a Log not read, and a source not reached. Each says
@@ -44,7 +43,7 @@ function StatisticsReadingCard() {
     <div
       aria-hidden
       data-slot='statistics-reading-card'
-      className='mb-4 flex min-h-64 flex-col gap-3.5 rounded-lg border border-border bg-background px-5 py-4.5'
+      className='flex min-h-64 flex-col gap-3.5 rounded-xl bg-card px-5 py-4.5'
     >
       <div className={cn(PLACEHOLDER, 'h-4 w-3/4')} />
       <div className={cn(PLACEHOLDER, 'h-7 w-2/5')} />
@@ -71,7 +70,7 @@ export function StatisticsReading({ progress }: { progress: { read: number; tota
         {progress ? `${countText(progress.read)} of ${countText(progress.total)} runs. ` : null}
         No figure shows until its runs are read; nothing half-counted.
       </StatePanel>
-      <div aria-busy className={ANSWER_COLUMNS}>
+      <div aria-busy className='grid grid-cols-1 gap-2 @min-[701px]:grid-cols-2 @min-[1101px]:grid-cols-3'>
         {Array.from({ length: PLACEHOLDER_CARDS }, (_, index) => (
           <StatisticsReadingCard key={index} />
         ))}

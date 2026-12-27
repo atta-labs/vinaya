@@ -1,8 +1,14 @@
-import type { StatisticsBar, StatisticsCount, StatisticsTone, StatisticsUnknown } from '@vinaya/statistics'
-import { Stat, type StatTone, Text } from '../components'
+import type {
+  StatisticsBar,
+  StatisticsCount,
+  StatisticsSegment,
+  StatisticsTone,
+  StatisticsUnknown
+} from '@vinaya/statistics'
+import { CircleDashed } from 'lucide-react'
+import { Frame, FrameSurface, Stat, type StatTone, Text } from '../components'
 import { percentText } from '../lib/format'
 import { clamp01 } from '../lib/math'
-import { ScrollBox } from '../lib/scroll-box'
 import { cn } from '../lib/utils'
 
 /**
@@ -81,6 +87,35 @@ function StatisticsBarRow({ bar }: { bar: StatisticsBar }) {
   )
 }
 
+/** One bar in parts, each as long as its share; with no part at all, the dashed outline of a figure not known. */
+export function StatisticsSegmentBar({
+  segments,
+  className
+}: {
+  segments?: readonly StatisticsSegment[]
+  className?: string
+}) {
+  if (!segments || segments.length === 0)
+    return <span aria-hidden className={cn('block h-2 rounded-full border border-dashed border-input', className)} />
+  return (
+    <span
+      aria-hidden
+      data-slot='statistics-segments'
+      className={cn('flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted-foreground/15', className)}
+    >
+      {segments.map((segment, at) =>
+        segment.share > 0 ? (
+          <span
+            key={at}
+            className={cn('h-full flex-none', TONE_FILL[segment.tone])}
+            style={{ width: percentText(clamp01(segment.share)) }}
+          />
+        ) : null
+      )}
+    </span>
+  )
+}
+
 /** A card's bars, top to bottom. */
 export function StatisticsBarList({ bars }: { bars: readonly StatisticsBar[] }) {
   return (
@@ -92,55 +127,38 @@ export function StatisticsBarList({ bars }: { bars: readonly StatisticsBar[] }) 
   )
 }
 
-/** The pill that marks a figure the Log cannot give: dashed, labelled, never a zero. */
-function StatisticsUnknownPill({ word }: { word: string }) {
+/** One figure the Log cannot give: a dashed circle, what it is, and why. Never a zero. */
+export function StatisticsUnknownRow({ unknown }: { unknown: StatisticsUnknown }) {
   return (
-    <Text
-      as='span'
-      size='2xs'
-      family='mono'
-      tone='muted'
-      tracking='widest'
-      data-slot='statistics-unknown-pill'
-      className='whitespace-nowrap rounded-sm border border-dashed border-input px-1.5 py-0.5'
-    >
-      {word}
-    </Text>
-  )
-}
-
-/** One unknown figure: the pill, what is unknown, and why. */
-export function StatisticsUnknownRow({ unknown, word = 'UNKNOWN' }: { unknown: StatisticsUnknown; word?: string }) {
-  return (
-    <div data-slot='statistics-unknown' className='grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2.5'>
-      <StatisticsUnknownPill word={word} />
-      <Text as='span' size='xs' tone='muted' leading='snug'>
-        <span className='text-foreground'>{unknown.what}</span> · {unknown.why}
+    <div data-slot='statistics-unknown' className='grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2'>
+      <CircleDashed aria-hidden className='mt-1 size-3 text-muted-foreground' />
+      <Text as='span' size='sm' tone='muted' leading='snug'>
+        <span className='text-foreground'>{unknown.what}</span>: {unknown.why}
       </Text>
     </div>
   )
 }
 
-/** A row of counts that stays on one line and scrolls sideways on a narrow screen. */
+/** Counts side by side, each on its own tile. */
 export function StatisticsCountStrip({ counts, label }: { counts: readonly StatisticsCount[]; label: string }) {
   return (
-    <ScrollBox
-      as='section'
-      aria-label={label}
-      data-slot='statistics-count-strip'
-      className='flex flex-nowrap overflow-x-auto border-b border-border -outline-offset-2 [scrollbar-width:none]'
-    >
-      {counts.map((count) => (
-        <Stat
-          key={count.label}
-          layout='row'
-          value={count.value}
-          label={count.label}
-          tone={STATISTICS_STAT_TONE[count.tone]}
-          title={count.hint}
-          className='flex-none whitespace-nowrap border-r border-border px-6 py-5 last:border-r-0'
-        />
-      ))}
-    </ScrollBox>
+    <section aria-label={label} data-slot='statistics-count-strip'>
+      <Frame className='grid grid-cols-2 @min-[701px]:flex'>
+        {counts.map((count) => (
+          <FrameSurface key={count.label} className='flex flex-1 items-center px-4.5 py-4'>
+            <Stat
+              layout='row'
+              size='md'
+              emphasis
+              value={count.value}
+              label={count.label}
+              tone={STATISTICS_STAT_TONE[count.tone]}
+              title={count.hint}
+              className='[&_[data-slot=stat-label]]:text-sm [&_[data-slot=stat-label]]:font-normal [&_[data-slot=stat-label]]:text-muted-foreground'
+            />
+          </FrameSurface>
+        ))}
+      </Frame>
+    </section>
   )
 }

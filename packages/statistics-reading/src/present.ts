@@ -228,7 +228,7 @@ function figureName(figure: string): string {
       .replace(/^check .+\.(?=[a-zA-Z]+$)/, 'check ')
       .replace(/^version \S+\.(?=[a-zA-Z]+$)/, '')
       .replace(/^agentTime\.(.+)$/, 'agent time of the $1')
-      .replace(/^[^.]+\.(?=[a-zA-Z]+$)/, '')
+      .replace(/^.+\.(?=[a-zA-Z]+$)/, '')
       .trim() || 'model'
   )
 }
@@ -341,6 +341,27 @@ function text(value: string, tone: StatisticsTone = 'foreground'): StatisticsCel
   return { kind: 'text', text: value, tone }
 }
 
+type Face = Pick<StatisticsAnswer, 'cardLabel' | 'segments' | 'line'>
+
+/** What a card draws of an answer beside its figure; what the Log cannot give is left out, never written as zero. */
+const face = (answer: StatisticsAnswer, { cardLabel, segments, line }: Face): StatisticsAnswer => ({
+  ...answer,
+  ...(cardLabel ? { cardLabel } : {}),
+  ...(segments && segments.some((s) => s.share > 0) ? { segments } : {}),
+  ...(line ? { line } : {})
+})
+
+const segment = (part: number, whole: number, tone: StatisticsTone = 'primary') => ({
+  share: share(part, whole),
+  tone
+})
+
+const sentence = (words: string): string => words.replace(/^./, (c) => c.toUpperCase())
+
+/** A seat in words: `code-reviewer` reads `code review`, `developer` reads `developers`. */
+const seatWords = (seat: string): string =>
+  seat === 'code-reviewer' ? 'code review' : seat === 'developer' ? 'developers' : seat.replace(/-/g, ' ')
+
 function card(
   id: StatisticsAnswerId,
   figure: string | null,
@@ -390,7 +411,7 @@ function q1(a: CompletionAnswer, used: readonly RunSummary[]): Presented {
           text(String(m.paused.count), 'muted'),
           text(String(escalated), escalated > 0 ? 'warning' : 'muted'),
           { kind: 'rounds', counts: roundCells(m.roundsToGreen) },
-          text(time === null ? 'unknown' : `${durationWords(time)} median`, 'muted')
+          text(time === null ? 'unknown' : durationWords(time), 'muted')
         ]
       }
     })
@@ -402,12 +423,25 @@ function q1(a: CompletionAnswer, used: readonly RunSummary[]): Presented {
     unknownsOf(a.coverage.unknowns),
     coverageWords(a.coverage, 'per model used')
   )
+  const missed = used.length - green
+  const line =
+    missed === 0
+      ? 'Every run went green'
+      : takenOver === missed
+        ? `The other ${countText(missed)} ${missed === 1 ? 'was' : 'were'} taken over by a later run`
+        : takenOver > 0
+          ? `${countText(missed)} did not, ${countText(takenOver)} of them taken over by a later run`
+          : `${countText(missed)} did not go green`
+  const drawn = face(answer, {
+    segments: [segment(green, used.length, 'success'), segment(missed, used.length, 'muted')],
+    line
+  })
   return {
     answer:
       takenOver === 0
-        ? answer
+        ? drawn
         : {
-            ...answer,
+            ...drawn,
             note: {
               lead: `${countText(takenOver)} of the ${countText(used.length - green)} not green`,
               text: 'were taken over by a later run of the same task'
@@ -416,14 +450,14 @@ function q1(a: CompletionAnswer, used: readonly RunSummary[]): Presented {
     items,
     summary:
       'Runs started and finished per model, as each seat recorded it. A run counts under every model one of its seats used, so the rows add up to more than the runs read.',
-    keyLabel: 'MODEL',
+    keyLabel: 'Model',
     columns: [
-      { label: 'STARTED', kind: 'value' },
-      { label: 'GREEN', kind: 'value' },
-      { label: 'PAUSED', kind: 'value' },
-      { label: 'ESCALATED', kind: 'value' },
-      { label: 'GREEN IN ROUND 1 · 2 · 3+', kind: 'wide' },
-      { label: 'TIME TO GREEN', kind: 'end' }
+      { label: 'Started', kind: 'value' },
+      { label: 'Green', kind: 'value' },
+      { label: 'Paused', kind: 'value' },
+      { label: 'Escalated', kind: 'value' },
+      { label: 'Green in round 1, 2, 3 or later', kind: 'wide' },
+      { label: 'Median time to green', kind: 'end' }
     ],
     unknownCount: reasonsIn(a.coverage.unknowns)
   }
@@ -448,19 +482,26 @@ function q2(a: Answers['q2']): Presented {
     ...(perSeat && !perSeat.known ? [{ what: 'Findings by severity, per seat', why: perSeat.reason }] : []),
     ...unknownsOf(a.coverage.unknowns, 1)
   ]
+  const bySeat = a.seats.map(
+    (seat, at) =>
+      `${seatWords(seat.seat)} ${at === 0 ? 'sent back ' : ''}${countText(seat.changesRequested)} of ${countText(seat.verdictsRead)}`
+  )
   return {
-    answer: card(
-      'q2',
-      verdicts > 0 ? percent(sentBack, verdicts) : null,
-      verdicts > 0 ? `of ${plural(verdicts, 'final round verdict')} asked for changes` : 'no verdict recorded',
-      items,
-      unknowns,
-      coverageWords(a.coverage, plural(verdicts, 'verdict'))
+    answer: face(
+      card(
+        'q2',
+        verdicts > 0 ? percent(sentBack, verdicts) : null,
+        verdicts > 0 ? `of ${plural(verdicts, 'final round verdict')} asked for changes` : 'no verdict recorded',
+        items,
+        unknowns,
+        coverageWords(a.coverage, plural(verdicts, 'verdict'))
+      ),
+      { segments: [segment(sentBack, verdicts, 'destructive')], line: sentence(bySeat.join(', ')) }
     ),
     items,
     summary:
       'Each review seat’s last verdict in each round, and how many asked for changes. A verdict replaced later in its round, and a review repeated after its round closed, are not counted. A seat is named as the run recorded it; findings that name no seat are counted apart.',
-    keyLabel: 'SEAT',
+    keyLabel: 'Seat',
     unknownCount: reasonsIn(a.coverage.unknowns) + (perSeat && !perSeat.known ? 1 : 0)
   }
 }
@@ -532,19 +573,30 @@ function q3(a: Answers['q3']): Presented {
       1
     )
   ]
+  const spent = [...perSeat.entries()].filter(([, v]) => v.complete > 0).sort((x, y) => y[1].tokens - x[1].tokens)
+  const spentWords = spent.map(
+    ([seat, v], at) => `${seatWords(seat)} ${at === 0 ? `used ${tokenWords(v.tokens)} in all` : tokenWords(v.tokens)}`
+  )
   return {
-    answer: card(
-      'q3',
-      mid === null ? null : tokenWords(mid),
-      'tokens for the median task, all seats, cache reads included',
-      items,
-      unknowns,
-      coverageWords(a.coverage, `${perUnit.length} of ${plural(a.units.length, 'task')} recorded every seat`)
+    answer: face(
+      card(
+        'q3',
+        mid === null ? null : tokenWords(mid),
+        'tokens for the median task, all seats, cache reads included',
+        items,
+        unknowns,
+        coverageWords(a.coverage, `${perUnit.length} of ${plural(a.units.length, 'task')} recorded every seat`)
+      ),
+      {
+        cardLabel: 'tokens for the median task',
+        segments: spent.map(([, v], at) => segment(v.tokens, all, at === 0 ? 'primary' : 'muted')),
+        line: sentence(spentWords.join(', '))
+      }
     ),
     items,
     summary:
       'Tokens per task and seat (input, with its cache reads, and output), added over the task’s runs. A task’s total counts only when every seat recorded its usage.',
-    keyLabel: 'SEAT',
+    keyLabel: 'Seat',
     unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
@@ -588,19 +640,31 @@ function q4(a: Answers['q4'], used: readonly RunSummary[]): Presented {
     })
   )
   const mid = median(totals)
+  const [working, checking] = parts
+  const timeWords = [
+    working?.mid === null || working === undefined ? null : `agents work ${durationWords(working.mid)}`,
+    checking?.mid === null || checking === undefined ? null : `checks take ${durationWords(checking.mid)}`
+  ].filter((words) => words !== null)
   return {
-    answer: card(
-      'q4',
-      mid === null ? null : durationWords(mid),
-      'median run, start to end, pauses and merge wait included',
-      items,
-      unknownsOf(a.coverage.unknowns),
-      coverageWords(a.coverage, 'overlapping agents counted once')
+    answer: face(
+      card(
+        'q4',
+        mid === null ? null : durationWords(mid),
+        'median run, start to end, pauses and merge wait included',
+        items,
+        unknownsOf(a.coverage.unknowns),
+        coverageWords(a.coverage, 'overlapping agents counted once')
+      ),
+      {
+        cardLabel: 'for the median run, start to end',
+        segments: mid === null ? [] : [segment(working?.mid ?? 0, mid), segment(checking?.mid ?? 0, mid, 'muted')],
+        line: sentence(timeWords.join(', '))
+      }
     ),
     items,
     summary:
       'The middle value of each part on its own, so the parts do not add up to the whole: agents working (overlapping seats counted once), checks running, and pauses, over the runs that paused. A run that never wrote its own end is left out of the whole.',
-    keyLabel: 'PART',
+    keyLabel: 'Part',
     unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
@@ -671,15 +735,28 @@ function q5(a: Answers['q5']): Presented {
         : resolved !== null
           ? [String(resolved), 'findings gone a round later; failed checks unknown']
           : [null, 'failed checks, and findings gone a round later']
+  const caught = [
+    failures === null ? null : `${plural(failures, 'failed check')}`,
+    resolved === null ? null : `${plural(resolved, 'finding')} gone`
+  ].filter((words) => words !== null)
   return {
-    answer: {
-      ...card('q5', figure, figureLabel, items, unknowns, coverageWords(a.coverage, '')),
-      ...(a.checkFailures.known ? { note: unjudgedNote(a.checkFailures.value.byResult) } : {})
-    },
+    answer: face(
+      {
+        ...card('q5', figure, figureLabel, items, unknowns, coverageWords(a.coverage, '')),
+        ...(a.checkFailures.known ? { note: unjudgedNote(a.checkFailures.value.byResult) } : {})
+      },
+      {
+        ...(failures !== null && resolved !== null
+          ? { cardLabel: 'things caught: failed checks and findings gone a round later' }
+          : {}),
+        segments: [segment(failures ?? 0, whole, 'destructive'), segment(resolved ?? 0, whole, 'success')],
+        line: caught.join(', ')
+      }
+    ),
     items,
     summary:
       'What the runs caught before merge, and what escaped after it. A finding counts once the next review round no longer raises it, which does not prove the change fixed it.',
-    keyLabel: 'CATCH',
+    keyLabel: 'Catch',
     unknownCount: unknowns.length
   }
 }
@@ -716,24 +793,34 @@ function q6(a: Answers['q6']): Presented {
   if (!a.falseRejections.known) unknowns.push({ what: 'False rejections', why: a.falseRejections.reason })
   const ran = a.ran.value.known ? a.ran.value.value : null
   const passed = a.passed.value.known ? a.passed.value.value : null
+  const next = items[1]
   return {
-    answer: {
-      ...card(
-        'q6',
-        top && total > 0 ? top.bar.label : null,
-        top && total > 0 ? `${topCount} of ${plural(total, 'check failure')}` : 'no check failure recorded',
-        items,
-        unknowns,
-        ran === null
-          ? coverageWords(a.coverage, '')
-          : `${plural(a.ran.runIds.length, 'run')} ran checks · ${countText(ran)} ran${passed === null ? '' : `, ${countText(passed)} passed`}`
-      ),
-      note: unjudgedNote(a.checks.flatMap((c) => c.byResult))
-    },
+    answer: face(
+      {
+        ...card(
+          'q6',
+          top && total > 0 ? top.bar.label : null,
+          top && total > 0 ? `${topCount} of ${plural(total, 'check failure')}` : 'no check failure recorded',
+          items,
+          unknowns,
+          ran === null
+            ? coverageWords(a.coverage, '')
+            : `${plural(a.ran.runIds.length, 'run')} ran checks · ${countText(ran)} ran${passed === null ? '' : `, ${countText(passed)} passed`}`
+        ),
+        note: unjudgedNote(a.checks.flatMap((c) => c.byResult))
+      },
+      top && total > 0
+        ? {
+            cardLabel: `fails most: ${countText(topCount)} of ${plural(total, 'failure')}`,
+            segments: [segment(topCount, total, 'destructive')],
+            ...(next ? { line: `Next, ${next.bar.label}: ${next.bar.value}` } : {})
+          }
+        : {}
+    ),
     items,
     summary:
       'Failures by check, as each run’s checks recorded them, and how many checks ran and passed. A check that was cancelled, timed out or gave no answer is not a failure.',
-    keyLabel: 'CHECK',
+    keyLabel: 'Check',
     unknownCount: reasonsIn(a.coverage.unknowns, unknowns)
   }
 }
@@ -742,18 +829,21 @@ function q7(a: Answers['q7']): Presented {
   const items = checkItems(a.failures, 'muted', true)
   const unknowns: StatisticsUnknown[] = a.determinism.known ? [] : [{ what: 'Determinism', why: a.determinism.reason }]
   return {
-    answer: card(
-      'q7',
-      null,
-      'whether a check answers the same twice',
-      items,
-      unknowns,
-      coverageWords(a.coverage, 'failures by check version')
+    answer: face(
+      card(
+        'q7',
+        null,
+        'whether a check answers the same twice',
+        items,
+        unknowns,
+        coverageWords(a.coverage, 'failures by check version')
+      ),
+      a.determinism.known ? {} : { line: sentence(a.determinism.reason) }
     ),
     items,
     summary:
       'Whether a check gives the same answer on the same input. The Log lists each check’s failures by version; it records no input fingerprint, so the answer itself stays unknown.',
-    keyLabel: 'CHECK',
+    keyLabel: 'Check',
     unknownCount: unknowns.length
   }
 }
@@ -789,17 +879,25 @@ function q8(a: Answers['q8'], usedCount: number): Presented {
   ]
   const unknowns: StatisticsUnknown[] = a.findings.known ? [] : [{ what: 'Recurring findings', why: a.findings.reason }]
   return {
-    answer: card(
-      'q8',
-      findings === null ? null : String(byFinding.size),
-      'findings came back in a later round',
-      items,
-      unknowns,
-      coverageWords(a.coverage, '')
+    answer: face(
+      card(
+        'q8',
+        findings === null ? null : String(byFinding.size),
+        'findings came back in a later round',
+        items,
+        unknowns,
+        coverageWords(a.coverage, '')
+      ),
+      {
+        ...(findings === null
+          ? { cardLabel: 'whether findings come back in a later round' }
+          : { segments: [segment(stops, usedCount, 'destructive')] }),
+        line: `${plural(stops, 'run')} ended on the same finding`
+      }
     ),
     items,
     summary: 'Findings a later round raised again, and the runs whose last stop was the same finding coming back.',
-    keyLabel: 'KEY',
+    keyLabel: 'Key',
     unknownCount: reasonsIn(a.coverage.unknowns, unknowns)
   }
 }
@@ -820,18 +918,27 @@ function q9(a: Answers['q9']): Presented {
   const unknowns: StatisticsUnknown[] = unmet && !unmet.known ? [{ what: 'Unmet objectives', why: unmet.reason }] : []
   const unnamed = a.coverage.runsUsed - a.versions.reduce((s, v) => s + v.runs.count, 0)
   if (unnamed > 0) unknowns.push({ what: `Version of ${plural(unnamed, 'run')}`, why: 'the run recorded none' })
+  const busiest = items[0]
   return {
-    answer: card(
-      'q9',
-      a.versions.length > 0 ? String(a.versions.length) : null,
-      a.versions.length === 1 ? 'process version seen' : 'process versions seen',
-      items,
-      unknowns,
-      coverageWords(a.coverage, 'median rounds to green')
+    answer: face(
+      card(
+        'q9',
+        a.versions.length > 0 ? String(a.versions.length) : null,
+        a.versions.length === 1 ? 'process version seen' : 'process versions seen',
+        items,
+        unknowns,
+        coverageWords(a.coverage, 'median rounds to green')
+      ),
+      busiest
+        ? {
+            segments: [segment(most, a.coverage.runsUsed)],
+            line: `${busiest.bar.label} ran most: ${busiest.bar.value.replace(' · ', ', ')}`
+          }
+        : {}
     ),
     items,
     summary: 'Runs by the process version they started on, most runs first, with the median round each went green in.',
-    keyLabel: 'VERSION',
+    keyLabel: 'Version',
     unknownCount: reasonsIn(a.coverage.unknowns, unknowns)
   }
 }
@@ -846,6 +953,8 @@ function q10(a: Answers['q10'], used: readonly RunSummary[]): Presented {
   const greens = a.bands.reduce((s, b) => s + b.runs.count, 0)
   let figure: string | null = null
   let figureLabel = 'no band has enough runs yet'
+  let figureBand = ''
+  const measured: { label: string; runs: number; rounds: number | null }[] = []
   const items = a.bands.map((b): Item => {
     const label = BAND_LABEL[b.band] ?? b.band
     if (b.sample === 'insufficient') {
@@ -858,7 +967,9 @@ function q10(a: Answers['q10'], used: readonly RunSummary[]): Presented {
     if (figure === null && rounds !== null) {
       figure = plural(rounds, 'round')
       figureLabel = `median, at ${label}`
+      figureBand = label
     }
+    measured.push({ label, runs: b.runs.count, rounds })
     return {
       bar: bar(
         label,
@@ -888,14 +999,22 @@ function q10(a: Answers['q10'], used: readonly RunSummary[]): Presented {
     unknowns,
     `${plural(greens, 'green run')} · a band needs 5 runs`
   )
+  const others = measured.filter((b) => b.label !== figureBand && b.rounds !== null)
+  const drawn = face(presented, {
+    ...(figureBand ? { cardLabel: `to green, at ${figureBand}` } : {}),
+    segments: measured.map((b) => segment(b.runs, greens, b.rounds !== null && b.rounds <= 1 ? 'success' : 'warning')),
+    line: others.length
+      ? others.map((b) => `At ${b.label}, ${roundsWords(b.rounds)}`).join('. ')
+      : 'A band needs 5 runs'
+  })
   return {
     answer: thin
-      ? { ...presented, note: { lead: 'Too few runs', text: 'a band needs 5 runs before it gets a figure' } }
-      : presented,
+      ? { ...drawn, note: { lead: 'Too few runs', text: 'a band needs 5 runs before it gets a figure' } }
+      : drawn,
     items,
     summary:
       'Green runs banded by how many files the green round changed, with the median round each band went green in. A band of fewer than 5 runs shows its count and no figure.',
-    keyLabel: 'BAND',
+    keyLabel: 'Band',
     unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
@@ -934,19 +1053,32 @@ function q11(a: Answers['confidence']): Presented {
       ? [{ what: 'Rounds without a figure', why: `${plural(missing, 'round')} stated no confidence or verdict` }]
       : []
   return {
-    answer: card(
-      'confidence',
-      confident.length > 0 ? percent(approved, confident.length) : null,
-      confident.length > 0
-        ? `of rounds with confidence ${CONFIDENT} or more were approved${beside}`
-        : 'no confident round recorded',
-      items,
-      unknowns,
-      `${plural(a.rounds.length, 'round')} from round 2 on`
+    answer: face(
+      card(
+        'confidence',
+        confident.length > 0 ? percent(approved, confident.length) : null,
+        confident.length > 0
+          ? `of rounds with confidence ${CONFIDENT} or more were approved${beside}`
+          : 'no confident round recorded',
+        items,
+        unknowns,
+        `${plural(a.rounds.length, 'round')} from round 2 on`
+      ),
+      {
+        ...(confident.length > 0
+          ? {
+              cardLabel: `of rounds with confidence ${CONFIDENT} or more were approved`,
+              segments: [segment(approved, confident.length, 'success')]
+            }
+          : {}),
+        ...(doubtful.length > 0
+          ? { line: `Under ${CONFIDENT}, ${percent(doubtfulApproved, doubtful.length)} were approved` }
+          : {})
+      }
     ),
     items,
     summary: `The confidence a developer stated in each round from round 2 on, beside whether every reviewer approved that round. ${CONFIDENT} or more counts as confident.`,
-    keyLabel: 'CONFIDENCE',
+    keyLabel: 'Confidence',
     unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
@@ -1068,7 +1200,10 @@ export function presentStatisticsPicture(
     },
     ran: ranOf(kept),
     counts,
-    answers: presented.map((p) => p.answer),
+    answers: presented.map((p) => ({ ...p.answer, notKnown: p.unknownCount })),
+    footLine: `${presented.length} answers from ${plural(processes, 'process', 'processes')}. ${plural(unknownReasons, 'reason is', 'reasons are')} not known. ${
+      escapes === null ? 'Escapes are not recorded.' : `${plural(escapes, 'escape')} recorded.`
+    }`,
     ...(vibe === null ? {} : { vibe }),
     gap
   }
@@ -1146,29 +1281,29 @@ export function presentStatisticsDetail(
     }
   })
   const strip: StatisticsCount[] = [
-    { value: String(coverage.runsRead), label: 'RUNS READ', tone: 'foreground' },
-    { value: String(coverage.runsUsed), label: 'USED', tone: 'foreground' },
+    { value: String(coverage.runsRead), label: 'Runs read', tone: 'foreground' },
+    { value: String(coverage.runsUsed), label: 'Used', tone: 'foreground' },
     {
       value: String(coverage.unfinishedLeftOut),
-      label: 'UNFINISHED · LEFT OUT',
+      label: 'Unfinished, left out',
       tone: 'muted',
       hint: 'Their run has not ended yet'
     },
     {
       value: String(coverage.noWorkRefLeftOut),
-      label: 'NO WORK REFERENCE · LEFT OUT',
+      label: 'No work reference',
       tone: 'muted',
       hint: 'Finished, but named no task, plan task or phase'
     },
-    { value: String(found.unknownCount), label: 'REASONS UNKNOWN', tone: 'muted', hint: UNKNOWN_HINT }
+    { value: String(found.unknownCount), label: 'Reasons unknown', tone: 'muted', hint: UNKNOWN_HINT }
   ]
   return {
-    answer: found.answer,
+    answer: { ...found.answer, notKnown: found.unknownCount },
     summary: found.summary,
     coverage: strip,
     tableLabel: found.answer.question,
     keyLabel: found.keyLabel,
-    columns: found.columns ?? [{ label: 'VALUE', kind: 'end' }],
+    columns: found.columns ?? [{ label: 'Value', kind: 'end' }],
     rows,
     gap: gapOf(read),
     footnote:

@@ -77,7 +77,8 @@ export function presentVibe(
     unknowns: [],
     note: null,
     coverage,
-    ...rest
+    ...rest,
+    notKnown: rest.unknowns?.length ?? 0
   })
 
   // Approved and merged
@@ -156,6 +157,14 @@ export function presentVibe(
   }
   const models = [...byModel].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 
+  const drawn = (part: number, whole: number, tone: StatisticsBar['tone'] = 'primary') => ({
+    share: share(part, whole),
+    tone
+  })
+  const took = (test: (count: number) => boolean): number => perIssue.filter(test).length
+  const spent = [...seatTokens].sort((a, b) => b[1] - a[1])
+  const [busiest] = models
+
   const cards: StatisticsCard[] = [
     card('V1', 'How many vibe issues are approved?', {
       figure: `${passed}/${issues.length}`,
@@ -166,7 +175,11 @@ export function presentVibe(
           ? []
           : [bar('merge recorded', `${toMerge.length} of ${issues.length}`, share(toMerge.length, issues.length))])
       ],
-      unknowns: mergeUnknown
+      unknowns: mergeUnknown,
+      segments: [drawn(passed, issues.length, 'success')],
+      ...(merges === undefined
+        ? {}
+        : { line: `The merge is recorded for ${countText(toMerge.length)} of ${countText(issues.length)}` })
     }),
     card('V2', 'How many reviews does one issue take?', {
       figure: countText(median(perIssue) ?? 0),
@@ -175,7 +188,27 @@ export function presentVibe(
         withReviews('1 review', (n) => n === 1),
         withReviews('2 reviews', (n) => n === 2),
         withReviews('3 or more', (n) => n >= 3)
-      ]
+      ],
+      segments: [
+        drawn(
+          took((n) => n === 1),
+          issues.length
+        ),
+        drawn(
+          took((n) => n === 2),
+          issues.length,
+          'muted'
+        ),
+        drawn(
+          took((n) => n >= 3),
+          issues.length,
+          'muted'
+        )
+      ],
+      line: `${plural(
+        took((n) => n === 1),
+        'issue'
+      )} took 1, ${countText(took((n) => n === 2))} took 2, ${countText(took((n) => n >= 3))} took 3 or more`
     }),
     card('V3', 'How do the reviews end?', {
       figure: ended.length === 0 ? null : percent(endedWell, ended.length),
@@ -189,7 +222,13 @@ export function presentVibe(
         stopped > 0
           ? [{ what: `Why ${plural(stopped, 'review')} stopped`, why: 'the run records that it failed, not the cause' }]
           : [],
-      note: running > 0 ? { lead: plural(running, 'review'), text: 'not ended, in none of these bars' } : null
+      note: running > 0 ? { lead: plural(running, 'review'), text: 'not ended, in none of these bars' } : null,
+      segments: [
+        drawn(endedWell, ended.length, 'success'),
+        drawn(refused, ended.length, 'destructive'),
+        drawn(stopped, ended.length, 'muted')
+      ],
+      line: `${countText(endedWell)} approved, ${countText(refused)} not, ${plural(stopped, 'review')} stopped`
     }),
     card('V4', 'How long from the first review to the merge?', {
       figure: midMerge === null ? null : durationWords(midMerge),
@@ -201,7 +240,9 @@ export function presentVibe(
         ...(midMerge === null ? [] : [bar('first review to merge', durationWords(midMerge), share(midMerge, longest))]),
         ...(midReview === null ? [] : [bar('one review', durationWords(midReview), share(midReview, longest))])
       ],
-      unknowns: mergeUnknown
+      unknowns: mergeUnknown,
+      ...(midMerge === null ? {} : { segments: [drawn(1, 1)] }),
+      ...(midReview === null ? {} : { line: `One review takes ${durationWords(midReview)}` })
     }),
     card('V5', 'What do the reviews cost?', {
       figure: midTokens === null ? null : tokenWords(midTokens),
@@ -217,7 +258,18 @@ export function presentVibe(
                 why: 'a review recorded no input or output count, so the issue is left out'
               }
             ]
-          : []
+          : [],
+      segments: spent.map(([, tokens], at) => drawn(tokens, allTokens, at === 0 ? 'primary' : 'muted')),
+      ...(spent.length === 0
+        ? {}
+        : {
+            line: spent
+              .map(([seat, tokens], at) => {
+                const who = seat === 'code-reviewer' ? 'Code review' : seat.replace(/-/g, ' ')
+                return `${who} ${tokenWords(tokens)}${at === 0 ? ' in all' : ''}`
+              })
+              .join(', ')
+          })
     }),
     card('V6', 'Which models review?', {
       figure: countText(models.length),
@@ -225,7 +277,17 @@ export function presentVibe(
       bars: models.map(([model, count]) =>
         bar(model, `${count} of ${ended.length} reviews`, share(count, ended.length), 'foreground')
       ),
-      unknowns: noModel > 0 ? [{ what: `Model · ${plural(noModel, 'review')}`, why: 'no reviewer names one' }] : []
+      unknowns: noModel > 0 ? [{ what: `Model · ${plural(noModel, 'review')}`, why: 'no reviewer names one' }] : [],
+      segments: models.map(([, count], at) =>
+        drawn(
+          count,
+          models.reduce((sum, [, n]) => sum + n, 0),
+          at === 0 ? 'primary' : 'muted'
+        )
+      ),
+      ...(busiest
+        ? { line: `${busiest[0]} most often: ${countText(busiest[1])} of ${plural(ended.length, 'review')}` }
+        : {})
     })
   ]
   return {

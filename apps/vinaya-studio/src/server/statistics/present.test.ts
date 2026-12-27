@@ -453,7 +453,7 @@ describe('one answer opened', () => {
   test('Q1 lists each model with its rounds and the runs behind it', () => {
     const runs = [run('a'), run('b', { rounds: known(2), workRef: known('Task 1') })]
     const detail = presentStatisticsDetail('q1', runs, ALL, NOW, READ)
-    expect(detail?.keyLabel).toBe('MODEL')
+    expect(detail?.keyLabel).toBe('Model')
     const row = detail?.rows[0]
     expect(row?.key).toBe('sonnet')
     expect(row?.runCount).toBe(2)

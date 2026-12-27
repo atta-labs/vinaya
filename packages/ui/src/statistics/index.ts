@@ -5,7 +5,7 @@
 
 // The screens are public; the parts they are made of stay inside this folder.
 export { StatisticsAnswerCard } from './answer-card'
-export { StatisticsAnswerPage } from './answer-page'
+export { StatisticsAnswerPage, StatisticsAnswerTable } from './answer-page'
 export { StatisticsBoard } from './board'
 export { StatisticsBarList, StatisticsCountStrip } from './parts'
 export { StatisticsQuestionList } from './question-list'

@@ -16,6 +16,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 54
+        },
+        {
+          "what": "Engine",
+          "value": "vinaya",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "vinaya-strict",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "0.49.2",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -85,7 +107,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "53 runs · per model used"
+          "coverage": "53 runs · per model used",
+          "segments": [
+            {
+              "share": 0.9622641509433962,
+              "tone": "success"
+            },
+            {
+              "share": 0.03773584905660377,
+              "tone": "muted"
+            }
+          ],
+          "line": "2 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -121,7 +155,15 @@
             }
           ],
           "note": null,
-          "coverage": "53 runs · 228 verdicts"
+          "coverage": "53 runs · 228 verdicts",
+          "segments": [
+            {
+              "share": 0.2675438596491228,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Code review sent back 49 of 114, security 12 of 114",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -160,7 +202,24 @@
             }
           ],
           "note": null,
-          "coverage": "53 runs · 53 of 53 tasks recorded every seat"
+          "coverage": "53 runs · 53 of 53 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.5507025839059133,
+              "tone": "primary"
+            },
+            {
+              "share": 0.2672657601937646,
+              "tone": "muted"
+            },
+            {
+              "share": 0.1820316559003221,
+              "tone": "muted"
+            }
+          ],
+          "line": "Developers used 246M in all, code review 119M, security 81M",
+          "notKnown": 3
         },
         {
           "id": "q4",
@@ -194,7 +253,20 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "53 runs · overlapping agents counted once"
+          "coverage": "53 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.8737044208334012,
+              "tone": "primary"
+            },
+            {
+              "share": 0.05524821425665891,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 8m 57s, checks take 34s",
+          "notKnown": 0
         },
         {
           "id": "q5",
@@ -233,7 +305,20 @@
             }
           ],
           "note": null,
-          "coverage": "53 runs"
+          "coverage": "53 runs",
+          "cardLabel": "things caught: failed checks and findings gone a round later",
+          "segments": [
+            {
+              "share": 0.2976190476190476,
+              "tone": "destructive"
+            },
+            {
+              "share": 0.7023809523809523,
+              "tone": "success"
+            }
+          ],
+          "line": "25 failed checks, 59 findings gone",
+          "notKnown": 1
         },
         {
           "id": "q6",
@@ -283,7 +368,16 @@
             }
           ],
           "note": null,
-          "coverage": "53 runs ran checks · 1,946 ran, 1,921 passed"
+          "coverage": "53 runs ran checks · 1,946 ran, 1,921 passed",
+          "cardLabel": "fails most: 11 of 25 failures",
+          "segments": [
+            {
+              "share": 0.44,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Next, type check: 9 failures",
+          "notKnown": 3
         },
         {
           "id": "q7",
@@ -329,7 +423,9 @@
             }
           ],
           "note": null,
-          "coverage": "53 runs · failures by check version"
+          "coverage": "53 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -361,7 +457,10 @@
             }
           ],
           "note": null,
-          "coverage": "53 runs"
+          "coverage": "53 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -386,7 +485,15 @@
             }
           ],
           "note": null,
-          "coverage": "53 runs · median rounds to green"
+          "coverage": "53 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 1,
+              "tone": "primary"
+            }
+          ],
+          "line": "0.49.2 ran most: 53 runs, 2 rounds",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -423,7 +530,20 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "51 green runs · a band needs 5 runs"
+          "coverage": "51 green runs · a band needs 5 runs",
+          "cardLabel": "to green, at 3 files or fewer",
+          "segments": [
+            {
+              "share": 0.7843137254901961,
+              "tone": "warning"
+            },
+            {
+              "share": 0.19607843137254902,
+              "tone": "warning"
+            }
+          ],
+          "line": "At 4 to 10 files, 2 rounds",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -455,9 +575,19 @@
             }
           ],
           "note": null,
-          "coverage": "61 rounds from round 2 on"
+          "coverage": "61 rounds from round 2 on",
+          "cardLabel": "of rounds with confidence 80 or more were approved",
+          "segments": [
+            {
+              "share": 0.7,
+              "tone": "success"
+            }
+          ],
+          "line": "Under 80, 10% were approved",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 15 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "7d|superpowers": {
@@ -476,6 +606,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 4
+        },
+        {
+          "what": "Engine",
+          "value": "claude-code",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "superpowers",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "5.1.0",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -545,7 +697,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "4 runs · per model used"
+          "coverage": "4 runs · per model used",
+          "segments": [
+            {
+              "share": 1,
+              "tone": "success"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Every run went green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -574,7 +738,15 @@
             }
           ],
           "note": null,
-          "coverage": "4 runs · 10 verdicts"
+          "coverage": "4 runs · 10 verdicts",
+          "segments": [
+            {
+              "share": 0.6,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Task reviewer sent back 6 of 10",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -606,7 +778,20 @@
             }
           ],
           "note": null,
-          "coverage": "4 runs · 4 of 4 tasks recorded every seat"
+          "coverage": "4 runs · 4 of 4 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.6875362809249018,
+              "tone": "primary"
+            },
+            {
+              "share": 0.3124637190750981,
+              "tone": "muted"
+            }
+          ],
+          "line": "Implementer used 28M in all, task reviewer 13M",
+          "notKnown": 2
         },
         {
           "id": "q4",
@@ -649,7 +834,20 @@
             }
           ],
           "note": null,
-          "coverage": "4 runs · overlapping agents counted once"
+          "coverage": "4 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.946468055963213,
+              "tone": "primary"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 6m 27s",
+          "notKnown": 2
         },
         {
           "id": "q5",
@@ -696,7 +894,8 @@
             }
           ],
           "note": null,
-          "coverage": "4 runs"
+          "coverage": "4 runs",
+          "notKnown": 3
         },
         {
           "id": "q6",
@@ -717,7 +916,8 @@
             }
           ],
           "note": null,
-          "coverage": "4 runs"
+          "coverage": "4 runs",
+          "notKnown": 6
         },
         {
           "id": "q7",
@@ -734,7 +934,9 @@
             }
           ],
           "note": null,
-          "coverage": "4 runs · failures by check version"
+          "coverage": "4 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -766,7 +968,10 @@
             }
           ],
           "note": null,
-          "coverage": "4 runs"
+          "coverage": "4 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -791,7 +996,15 @@
             }
           ],
           "note": null,
-          "coverage": "4 runs · median rounds to green"
+          "coverage": "4 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 1,
+              "tone": "primary"
+            }
+          ],
+          "line": "5.1.0 ran most: 4 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -833,7 +1046,9 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "0 green runs · a band needs 5 runs"
+          "coverage": "0 green runs · a band needs 5 runs",
+          "line": "A band needs 5 runs",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -865,9 +1080,11 @@
             }
           ],
           "note": null,
-          "coverage": "6 rounds from round 2 on"
+          "coverage": "6 rounds from round 2 on",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "7d|gsd": {
@@ -886,6 +1103,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 2
+        },
+        {
+          "what": "Engine",
+          "value": "claude-code",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "gsd",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "1.9.4",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -955,7 +1194,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "2 runs · per model used"
+          "coverage": "2 runs · per model used",
+          "segments": [
+            {
+              "share": 1,
+              "tone": "success"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Every run went green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -984,7 +1235,15 @@
             }
           ],
           "note": null,
-          "coverage": "2 runs · 5 verdicts"
+          "coverage": "2 runs · 5 verdicts",
+          "segments": [
+            {
+              "share": 0.2,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Gsd verifier sent back 1 of 5",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -1016,7 +1275,20 @@
             }
           ],
           "note": null,
-          "coverage": "2 runs · 2 of 2 tasks recorded every seat"
+          "coverage": "2 runs · 2 of 2 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.6936846958175532,
+              "tone": "primary"
+            },
+            {
+              "share": 0.3063153041824468,
+              "tone": "muted"
+            }
+          ],
+          "line": "Gsd executor used 27M in all, gsd verifier 12M",
+          "notKnown": 1
         },
         {
           "id": "q4",
@@ -1059,7 +1331,20 @@
             }
           ],
           "note": null,
-          "coverage": "2 runs · overlapping agents counted once"
+          "coverage": "2 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.9174848915293565,
+              "tone": "primary"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 13m 45s",
+          "notKnown": 2
         },
         {
           "id": "q5",
@@ -1106,7 +1391,8 @@
             }
           ],
           "note": null,
-          "coverage": "2 runs"
+          "coverage": "2 runs",
+          "notKnown": 3
         },
         {
           "id": "q6",
@@ -1127,7 +1413,8 @@
             }
           ],
           "note": null,
-          "coverage": "2 runs"
+          "coverage": "2 runs",
+          "notKnown": 6
         },
         {
           "id": "q7",
@@ -1144,7 +1431,9 @@
             }
           ],
           "note": null,
-          "coverage": "2 runs · failures by check version"
+          "coverage": "2 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -1176,7 +1465,10 @@
             }
           ],
           "note": null,
-          "coverage": "2 runs"
+          "coverage": "2 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -1201,7 +1493,15 @@
             }
           ],
           "note": null,
-          "coverage": "2 runs · median rounds to green"
+          "coverage": "2 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 1,
+              "tone": "primary"
+            }
+          ],
+          "line": "1.9.4 ran most: 2 runs, 2 rounds",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -1243,7 +1543,9 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "0 green runs · a band needs 5 runs"
+          "coverage": "0 green runs · a band needs 5 runs",
+          "line": "A band needs 5 runs",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -1275,9 +1577,11 @@
             }
           ],
           "note": null,
-          "coverage": "3 rounds from round 2 on"
+          "coverage": "3 rounds from round 2 on",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "30d|vinaya-strict": {
@@ -1296,6 +1600,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 186
+        },
+        {
+          "what": "Engine",
+          "value": "vinaya",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "vinaya-strict",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "0.47.1, 0.48.0, 0.49.2",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -1364,7 +1690,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "185 runs · per model used"
+          "coverage": "185 runs · per model used",
+          "segments": [
+            {
+              "share": 0.9135135135135135,
+              "tone": "success"
+            },
+            {
+              "share": 0.08648648648648649,
+              "tone": "muted"
+            }
+          ],
+          "line": "16 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -1400,7 +1738,15 @@
             }
           ],
           "note": null,
-          "coverage": "185 runs · 784 verdicts"
+          "coverage": "185 runs · 784 verdicts",
+          "segments": [
+            {
+              "share": 0.28188775510204084,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Code review sent back 172 of 392, security 49 of 392",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -1439,7 +1785,24 @@
             }
           ],
           "note": null,
-          "coverage": "185 runs · 185 of 185 tasks recorded every seat"
+          "coverage": "185 runs · 185 of 185 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.5600277485480428,
+              "tone": "primary"
+            },
+            {
+              "share": 0.2571393098986567,
+              "tone": "muted"
+            },
+            {
+              "share": 0.18283294155330046,
+              "tone": "muted"
+            }
+          ],
+          "line": "Developers used 1.2B in all, code review 533M, security 379M",
+          "notKnown": 3
         },
         {
           "id": "q4",
@@ -1473,7 +1836,20 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "185 runs · overlapping agents counted once"
+          "coverage": "185 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.9059249834034079,
+              "tone": "primary"
+            },
+            {
+              "share": 0.06519403454420516,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 10m 22s, checks take 45s",
+          "notKnown": 0
         },
         {
           "id": "q5",
@@ -1507,7 +1883,20 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "185 runs"
+          "coverage": "185 runs",
+          "cardLabel": "things caught: failed checks and findings gone a round later",
+          "segments": [
+            {
+              "share": 0.38436482084690554,
+              "tone": "destructive"
+            },
+            {
+              "share": 0.6058631921824105,
+              "tone": "success"
+            }
+          ],
+          "line": "118 failed checks, 186 findings gone",
+          "notKnown": 0
         },
         {
           "id": "q6",
@@ -1557,7 +1946,16 @@
             }
           ],
           "note": null,
-          "coverage": "185 runs ran checks · 7,140 ran, 7,022 passed"
+          "coverage": "185 runs ran checks · 7,140 ran, 7,022 passed",
+          "cardLabel": "fails most: 56 of 118 failures",
+          "segments": [
+            {
+              "share": 0.4745762711864407,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Next, type check: 37 failures",
+          "notKnown": 3
         },
         {
           "id": "q7",
@@ -1603,7 +2001,9 @@
             }
           ],
           "note": null,
-          "coverage": "185 runs · failures by check version"
+          "coverage": "185 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -1630,7 +2030,15 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "185 runs"
+          "coverage": "185 runs",
+          "segments": [
+            {
+              "share": 0.016216216216216217,
+              "tone": "destructive"
+            }
+          ],
+          "line": "3 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -1669,7 +2077,15 @@
             }
           ],
           "note": null,
-          "coverage": "185 runs · median rounds to green"
+          "coverage": "185 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 0.4540540540540541,
+              "tone": "primary"
+            }
+          ],
+          "line": "0.48.0 ran most: 84 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -1703,7 +2119,24 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "169 green runs · a band needs 5 runs"
+          "coverage": "169 green runs · a band needs 5 runs",
+          "cardLabel": "to green, at 3 files or fewer",
+          "segments": [
+            {
+              "share": 0.6923076923076923,
+              "tone": "success"
+            },
+            {
+              "share": 0.2603550295857988,
+              "tone": "warning"
+            },
+            {
+              "share": 0.047337278106508875,
+              "tone": "success"
+            }
+          ],
+          "line": "At 4 to 10 files, 2 rounds. At 11 files or more, 1 round",
+          "notKnown": 0
         },
         {
           "id": "confidence",
@@ -1735,9 +2168,19 @@
             }
           ],
           "note": null,
-          "coverage": "207 rounds from round 2 on"
+          "coverage": "207 rounds from round 2 on",
+          "cardLabel": "of rounds with confidence 80 or more were approved",
+          "segments": [
+            {
+              "share": 0.6210526315789474,
+              "tone": "success"
+            }
+          ],
+          "line": "Under 80, 19% were approved",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 13 reasons are not known. 6 escapes recorded.",
       "gap": null
     },
     "30d|superpowers": {
@@ -1756,6 +2199,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 18
+        },
+        {
+          "what": "Engine",
+          "value": "claude-code",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "superpowers",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "5.1.0",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -1825,7 +2290,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "18 runs · per model used"
+          "coverage": "18 runs · per model used",
+          "segments": [
+            {
+              "share": 0.9444444444444444,
+              "tone": "success"
+            },
+            {
+              "share": 0.05555555555555555,
+              "tone": "muted"
+            }
+          ],
+          "line": "1 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -1854,7 +2331,15 @@
             }
           ],
           "note": null,
-          "coverage": "18 runs · 38 verdicts"
+          "coverage": "18 runs · 38 verdicts",
+          "segments": [
+            {
+              "share": 0.42105263157894735,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Task reviewer sent back 16 of 38",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -1886,7 +2371,20 @@
             }
           ],
           "note": null,
-          "coverage": "18 runs · 18 of 18 tasks recorded every seat"
+          "coverage": "18 runs · 18 of 18 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.687034052601845,
+              "tone": "primary"
+            },
+            {
+              "share": 0.31296594739815503,
+              "tone": "muted"
+            }
+          ],
+          "line": "Implementer used 123M in all, task reviewer 56M",
+          "notKnown": 2
         },
         {
           "id": "q4",
@@ -1929,7 +2427,20 @@
             }
           ],
           "note": null,
-          "coverage": "18 runs · overlapping agents counted once"
+          "coverage": "18 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.9032307054064866,
+              "tone": "primary"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 12m 12s",
+          "notKnown": 2
         },
         {
           "id": "q5",
@@ -1976,7 +2487,8 @@
             }
           ],
           "note": null,
-          "coverage": "18 runs"
+          "coverage": "18 runs",
+          "notKnown": 3
         },
         {
           "id": "q6",
@@ -1997,7 +2509,8 @@
             }
           ],
           "note": null,
-          "coverage": "18 runs"
+          "coverage": "18 runs",
+          "notKnown": 6
         },
         {
           "id": "q7",
@@ -2014,7 +2527,9 @@
             }
           ],
           "note": null,
-          "coverage": "18 runs · failures by check version"
+          "coverage": "18 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -2046,7 +2561,10 @@
             }
           ],
           "note": null,
-          "coverage": "18 runs"
+          "coverage": "18 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -2071,7 +2589,15 @@
             }
           ],
           "note": null,
-          "coverage": "18 runs · median rounds to green"
+          "coverage": "18 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 1,
+              "tone": "primary"
+            }
+          ],
+          "line": "5.1.0 ran most: 18 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -2113,7 +2639,9 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "0 green runs · a band needs 5 runs"
+          "coverage": "0 green runs · a band needs 5 runs",
+          "line": "A band needs 5 runs",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -2145,9 +2673,11 @@
             }
           ],
           "note": null,
-          "coverage": "20 rounds from round 2 on"
+          "coverage": "20 rounds from round 2 on",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "30d|gsd": {
@@ -2166,6 +2696,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 11
+        },
+        {
+          "what": "Engine",
+          "value": "claude-code",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "gsd",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "1.9.4",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -2235,7 +2787,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "11 runs · per model used"
+          "coverage": "11 runs · per model used",
+          "segments": [
+            {
+              "share": 0.6363636363636364,
+              "tone": "success"
+            },
+            {
+              "share": 0.36363636363636365,
+              "tone": "muted"
+            }
+          ],
+          "line": "4 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -2264,7 +2828,15 @@
             }
           ],
           "note": null,
-          "coverage": "11 runs · 35 verdicts"
+          "coverage": "11 runs · 35 verdicts",
+          "segments": [
+            {
+              "share": 0.5428571428571428,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Gsd verifier sent back 19 of 35",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -2296,7 +2868,20 @@
             }
           ],
           "note": null,
-          "coverage": "11 runs · 11 of 11 tasks recorded every seat"
+          "coverage": "11 runs · 11 of 11 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.6938998637102183,
+              "tone": "primary"
+            },
+            {
+              "share": 0.3061001362897817,
+              "tone": "muted"
+            }
+          ],
+          "line": "Gsd executor used 113M in all, gsd verifier 50M",
+          "notKnown": 1
         },
         {
           "id": "q4",
@@ -2339,7 +2924,20 @@
             }
           ],
           "note": null,
-          "coverage": "11 runs · overlapping agents counted once"
+          "coverage": "11 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.7837577169658748,
+              "tone": "primary"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 13m 45s",
+          "notKnown": 2
         },
         {
           "id": "q5",
@@ -2386,7 +2984,8 @@
             }
           ],
           "note": null,
-          "coverage": "11 runs"
+          "coverage": "11 runs",
+          "notKnown": 3
         },
         {
           "id": "q6",
@@ -2407,7 +3006,8 @@
             }
           ],
           "note": null,
-          "coverage": "11 runs"
+          "coverage": "11 runs",
+          "notKnown": 6
         },
         {
           "id": "q7",
@@ -2424,7 +3024,9 @@
             }
           ],
           "note": null,
-          "coverage": "11 runs · failures by check version"
+          "coverage": "11 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -2456,7 +3058,10 @@
             }
           ],
           "note": null,
-          "coverage": "11 runs"
+          "coverage": "11 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -2481,7 +3086,15 @@
             }
           ],
           "note": null,
-          "coverage": "11 runs · median rounds to green"
+          "coverage": "11 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 1,
+              "tone": "primary"
+            }
+          ],
+          "line": "1.9.4 ran most: 11 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -2523,7 +3136,9 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "0 green runs · a band needs 5 runs"
+          "coverage": "0 green runs · a band needs 5 runs",
+          "line": "A band needs 5 runs",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -2555,9 +3170,11 @@
             }
           ],
           "note": null,
-          "coverage": "24 rounds from round 2 on"
+          "coverage": "24 rounds from round 2 on",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "90d|vinaya-strict": {
@@ -2576,6 +3193,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 371
+        },
+        {
+          "what": "Engine",
+          "value": "vinaya",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "vinaya-strict",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "0.46.0 to 0.49.2 · 4 versions",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -2644,7 +3283,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "370 runs · per model used"
+          "coverage": "370 runs · per model used",
+          "segments": [
+            {
+              "share": 0.8945945945945946,
+              "tone": "success"
+            },
+            {
+              "share": 0.10540540540540541,
+              "tone": "muted"
+            }
+          ],
+          "line": "39 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -2680,7 +3331,15 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · 1,626 verdicts"
+          "coverage": "370 runs · 1,626 verdicts",
+          "segments": [
+            {
+              "share": 0.2952029520295203,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Code review sent back 367 of 813, security 113 of 813",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -2719,7 +3378,24 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · 370 of 370 tasks recorded every seat"
+          "coverage": "370 runs · 370 of 370 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.563386204035681,
+              "tone": "primary"
+            },
+            {
+              "share": 0.2550780425779917,
+              "tone": "muted"
+            },
+            {
+              "share": 0.1815357533863273,
+              "tone": "muted"
+            }
+          ],
+          "line": "Developers used 2.5B in all, code review 1.1B, security 804M",
+          "notKnown": 3
         },
         {
           "id": "q4",
@@ -2753,7 +3429,20 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "370 runs · overlapping agents counted once"
+          "coverage": "370 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.8896627975776613,
+              "tone": "primary"
+            },
+            {
+              "share": 0.0648324621748152,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 10m 53s, checks take 48s",
+          "notKnown": 0
         },
         {
           "id": "q5",
@@ -2787,7 +3476,20 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "370 runs"
+          "coverage": "370 runs",
+          "cardLabel": "things caught: failed checks and findings gone a round later",
+          "segments": [
+            {
+              "share": 0.4003021148036254,
+              "tone": "destructive"
+            },
+            {
+              "share": 0.5876132930513596,
+              "tone": "success"
+            }
+          ],
+          "line": "265 failed checks, 389 findings gone",
+          "notKnown": 0
         },
         {
           "id": "q6",
@@ -2837,7 +3539,16 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs ran checks · 15,092 ran, 14,827 passed"
+          "coverage": "370 runs ran checks · 15,092 ran, 14,827 passed",
+          "cardLabel": "fails most: 121 of 265 failures",
+          "segments": [
+            {
+              "share": 0.45660377358490567,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Next, type check: 86 failures",
+          "notKnown": 3
         },
         {
           "id": "q7",
@@ -2883,7 +3594,9 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · failures by check version"
+          "coverage": "370 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -2910,7 +3623,15 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "370 runs"
+          "coverage": "370 runs",
+          "segments": [
+            {
+              "share": 0.021621621621621623,
+              "tone": "destructive"
+            }
+          ],
+          "line": "8 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -2956,7 +3677,15 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · median rounds to green"
+          "coverage": "370 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 0.37567567567567567,
+              "tone": "primary"
+            }
+          ],
+          "line": "0.46.0 ran most: 139 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -2990,7 +3719,24 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "331 green runs · a band needs 5 runs"
+          "coverage": "331 green runs · a band needs 5 runs",
+          "cardLabel": "to green, at 3 files or fewer",
+          "segments": [
+            {
+              "share": 0.6737160120845922,
+              "tone": "success"
+            },
+            {
+              "share": 0.2688821752265861,
+              "tone": "warning"
+            },
+            {
+              "share": 0.05740181268882175,
+              "tone": "success"
+            }
+          ],
+          "line": "At 4 to 10 files, 2 rounds. At 11 files or more, 1 round",
+          "notKnown": 0
         },
         {
           "id": "confidence",
@@ -3022,9 +3768,19 @@
             }
           ],
           "note": null,
-          "coverage": "443 rounds from round 2 on"
+          "coverage": "443 rounds from round 2 on",
+          "cardLabel": "of rounds with confidence 80 or more were approved",
+          "segments": [
+            {
+              "share": 0.5882352941176471,
+              "tone": "success"
+            }
+          ],
+          "line": "Under 80, 13% were approved",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 13 reasons are not known. 13 escapes recorded.",
       "gap": null
     },
     "90d|superpowers": {
@@ -3043,6 +3799,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 54
+        },
+        {
+          "what": "Engine",
+          "value": "claude-code",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "superpowers",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "5.0.2, 5.1.0",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -3112,7 +3890,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "54 runs · per model used"
+          "coverage": "54 runs · per model used",
+          "segments": [
+            {
+              "share": 0.8888888888888888,
+              "tone": "success"
+            },
+            {
+              "share": 0.1111111111111111,
+              "tone": "muted"
+            }
+          ],
+          "line": "6 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -3141,7 +3931,15 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · 127 verdicts"
+          "coverage": "54 runs · 127 verdicts",
+          "segments": [
+            {
+              "share": 0.4330708661417323,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Task reviewer sent back 55 of 127",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -3173,7 +3971,20 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · 54 of 54 tasks recorded every seat"
+          "coverage": "54 runs · 54 of 54 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.6887081655276337,
+              "tone": "primary"
+            },
+            {
+              "share": 0.31129183447236636,
+              "tone": "muted"
+            }
+          ],
+          "line": "Implementer used 362M in all, task reviewer 164M",
+          "notKnown": 2
         },
         {
           "id": "q4",
@@ -3216,7 +4027,20 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · overlapping agents counted once"
+          "coverage": "54 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.9348224201657707,
+              "tone": "primary"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 11m 38s",
+          "notKnown": 2
         },
         {
           "id": "q5",
@@ -3263,7 +4087,8 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs"
+          "coverage": "54 runs",
+          "notKnown": 3
         },
         {
           "id": "q6",
@@ -3284,7 +4109,8 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs"
+          "coverage": "54 runs",
+          "notKnown": 6
         },
         {
           "id": "q7",
@@ -3301,7 +4127,9 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · failures by check version"
+          "coverage": "54 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -3333,7 +4161,10 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs"
+          "coverage": "54 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -3365,7 +4196,15 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · median rounds to green"
+          "coverage": "54 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 0.6666666666666666,
+              "tone": "primary"
+            }
+          ],
+          "line": "5.0.2 ran most: 36 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -3407,7 +4246,9 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "0 green runs · a band needs 5 runs"
+          "coverage": "0 green runs · a band needs 5 runs",
+          "line": "A band needs 5 runs",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -3439,9 +4280,11 @@
             }
           ],
           "note": null,
-          "coverage": "73 rounds from round 2 on"
+          "coverage": "73 rounds from round 2 on",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "90d|gsd": {
@@ -3460,6 +4303,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 30
+        },
+        {
+          "what": "Engine",
+          "value": "claude-code",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "gsd",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "1.8.0, 1.9.4",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -3529,7 +4394,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "30 runs · per model used"
+          "coverage": "30 runs · per model used",
+          "segments": [
+            {
+              "share": 0.8666666666666667,
+              "tone": "success"
+            },
+            {
+              "share": 0.13333333333333333,
+              "tone": "muted"
+            }
+          ],
+          "line": "4 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -3558,7 +4435,15 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · 74 verdicts"
+          "coverage": "30 runs · 74 verdicts",
+          "segments": [
+            {
+              "share": 0.47297297297297297,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Gsd verifier sent back 35 of 74",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -3590,7 +4475,20 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · 30 of 30 tasks recorded every seat"
+          "coverage": "30 runs · 30 of 30 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.6912326784893481,
+              "tone": "primary"
+            },
+            {
+              "share": 0.3087673215106519,
+              "tone": "muted"
+            }
+          ],
+          "line": "Gsd executor used 273M in all, gsd verifier 122M",
+          "notKnown": 2
         },
         {
           "id": "q4",
@@ -3633,7 +4531,20 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · overlapping agents counted once"
+          "coverage": "30 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.8864225655423421,
+              "tone": "primary"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 13m 17s",
+          "notKnown": 2
         },
         {
           "id": "q5",
@@ -3680,7 +4591,8 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs"
+          "coverage": "30 runs",
+          "notKnown": 3
         },
         {
           "id": "q6",
@@ -3701,7 +4613,8 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs"
+          "coverage": "30 runs",
+          "notKnown": 6
         },
         {
           "id": "q7",
@@ -3718,7 +4631,9 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · failures by check version"
+          "coverage": "30 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -3750,7 +4665,10 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs"
+          "coverage": "30 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -3782,7 +4700,15 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · median rounds to green"
+          "coverage": "30 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 0.5,
+              "tone": "primary"
+            }
+          ],
+          "line": "1.8.0 ran most: 15 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -3824,7 +4750,9 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "0 green runs · a band needs 5 runs"
+          "coverage": "0 green runs · a band needs 5 runs",
+          "line": "A band needs 5 runs",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -3856,9 +4784,11 @@
             }
           ],
           "note": null,
-          "coverage": "44 rounds from round 2 on"
+          "coverage": "44 rounds from round 2 on",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "all|vinaya-strict": {
@@ -3877,6 +4807,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 371
+        },
+        {
+          "what": "Engine",
+          "value": "vinaya",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "vinaya-strict",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "0.46.0 to 0.49.2 · 4 versions",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -3945,7 +4897,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "370 runs · per model used"
+          "coverage": "370 runs · per model used",
+          "segments": [
+            {
+              "share": 0.8945945945945946,
+              "tone": "success"
+            },
+            {
+              "share": 0.10540540540540541,
+              "tone": "muted"
+            }
+          ],
+          "line": "39 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -3981,7 +4945,15 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · 1,626 verdicts"
+          "coverage": "370 runs · 1,626 verdicts",
+          "segments": [
+            {
+              "share": 0.2952029520295203,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Code review sent back 367 of 813, security 113 of 813",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -4020,7 +4992,24 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · 370 of 370 tasks recorded every seat"
+          "coverage": "370 runs · 370 of 370 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.563386204035681,
+              "tone": "primary"
+            },
+            {
+              "share": 0.2550780425779917,
+              "tone": "muted"
+            },
+            {
+              "share": 0.1815357533863273,
+              "tone": "muted"
+            }
+          ],
+          "line": "Developers used 2.5B in all, code review 1.1B, security 804M",
+          "notKnown": 3
         },
         {
           "id": "q4",
@@ -4054,7 +5043,20 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "370 runs · overlapping agents counted once"
+          "coverage": "370 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.8896627975776613,
+              "tone": "primary"
+            },
+            {
+              "share": 0.0648324621748152,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 10m 53s, checks take 48s",
+          "notKnown": 0
         },
         {
           "id": "q5",
@@ -4088,7 +5090,20 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "370 runs"
+          "coverage": "370 runs",
+          "cardLabel": "things caught: failed checks and findings gone a round later",
+          "segments": [
+            {
+              "share": 0.4003021148036254,
+              "tone": "destructive"
+            },
+            {
+              "share": 0.5876132930513596,
+              "tone": "success"
+            }
+          ],
+          "line": "265 failed checks, 389 findings gone",
+          "notKnown": 0
         },
         {
           "id": "q6",
@@ -4138,7 +5153,16 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs ran checks · 15,092 ran, 14,827 passed"
+          "coverage": "370 runs ran checks · 15,092 ran, 14,827 passed",
+          "cardLabel": "fails most: 121 of 265 failures",
+          "segments": [
+            {
+              "share": 0.45660377358490567,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Next, type check: 86 failures",
+          "notKnown": 3
         },
         {
           "id": "q7",
@@ -4184,7 +5208,9 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · failures by check version"
+          "coverage": "370 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -4211,7 +5237,15 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "370 runs"
+          "coverage": "370 runs",
+          "segments": [
+            {
+              "share": 0.021621621621621623,
+              "tone": "destructive"
+            }
+          ],
+          "line": "8 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -4257,7 +5291,15 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · median rounds to green"
+          "coverage": "370 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 0.37567567567567567,
+              "tone": "primary"
+            }
+          ],
+          "line": "0.46.0 ran most: 139 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -4291,7 +5333,24 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "331 green runs · a band needs 5 runs"
+          "coverage": "331 green runs · a band needs 5 runs",
+          "cardLabel": "to green, at 3 files or fewer",
+          "segments": [
+            {
+              "share": 0.6737160120845922,
+              "tone": "success"
+            },
+            {
+              "share": 0.2688821752265861,
+              "tone": "warning"
+            },
+            {
+              "share": 0.05740181268882175,
+              "tone": "success"
+            }
+          ],
+          "line": "At 4 to 10 files, 2 rounds. At 11 files or more, 1 round",
+          "notKnown": 0
         },
         {
           "id": "confidence",
@@ -4323,9 +5382,19 @@
             }
           ],
           "note": null,
-          "coverage": "443 rounds from round 2 on"
+          "coverage": "443 rounds from round 2 on",
+          "cardLabel": "of rounds with confidence 80 or more were approved",
+          "segments": [
+            {
+              "share": 0.5882352941176471,
+              "tone": "success"
+            }
+          ],
+          "line": "Under 80, 13% were approved",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 13 reasons are not known. 13 escapes recorded.",
       "gap": null
     },
     "all|superpowers": {
@@ -4344,6 +5413,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 54
+        },
+        {
+          "what": "Engine",
+          "value": "claude-code",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "superpowers",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "5.0.2, 5.1.0",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -4413,7 +5504,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "54 runs · per model used"
+          "coverage": "54 runs · per model used",
+          "segments": [
+            {
+              "share": 0.8888888888888888,
+              "tone": "success"
+            },
+            {
+              "share": 0.1111111111111111,
+              "tone": "muted"
+            }
+          ],
+          "line": "6 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -4442,7 +5545,15 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · 127 verdicts"
+          "coverage": "54 runs · 127 verdicts",
+          "segments": [
+            {
+              "share": 0.4330708661417323,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Task reviewer sent back 55 of 127",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -4474,7 +5585,20 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · 54 of 54 tasks recorded every seat"
+          "coverage": "54 runs · 54 of 54 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.6887081655276337,
+              "tone": "primary"
+            },
+            {
+              "share": 0.31129183447236636,
+              "tone": "muted"
+            }
+          ],
+          "line": "Implementer used 362M in all, task reviewer 164M",
+          "notKnown": 2
         },
         {
           "id": "q4",
@@ -4517,7 +5641,20 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · overlapping agents counted once"
+          "coverage": "54 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.9348224201657707,
+              "tone": "primary"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 11m 38s",
+          "notKnown": 2
         },
         {
           "id": "q5",
@@ -4564,7 +5701,8 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs"
+          "coverage": "54 runs",
+          "notKnown": 3
         },
         {
           "id": "q6",
@@ -4585,7 +5723,8 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs"
+          "coverage": "54 runs",
+          "notKnown": 6
         },
         {
           "id": "q7",
@@ -4602,7 +5741,9 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · failures by check version"
+          "coverage": "54 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -4634,7 +5775,10 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs"
+          "coverage": "54 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -4666,7 +5810,15 @@
             }
           ],
           "note": null,
-          "coverage": "54 runs · median rounds to green"
+          "coverage": "54 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 0.6666666666666666,
+              "tone": "primary"
+            }
+          ],
+          "line": "5.0.2 ran most: 36 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -4708,7 +5860,9 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "0 green runs · a band needs 5 runs"
+          "coverage": "0 green runs · a band needs 5 runs",
+          "line": "A band needs 5 runs",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -4740,9 +5894,11 @@
             }
           ],
           "note": null,
-          "coverage": "73 rounds from round 2 on"
+          "coverage": "73 rounds from round 2 on",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "all|gsd": {
@@ -4761,6 +5917,28 @@
         "tests": 0,
         "vibe": 0
       },
+      "ran": [
+        {
+          "what": "Vinaya",
+          "value": null,
+          "notRecorded": 30
+        },
+        {
+          "what": "Engine",
+          "value": "claude-code",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop",
+          "value": "gsd",
+          "notRecorded": 0
+        },
+        {
+          "what": "Loop rules",
+          "value": "1.8.0, 1.9.4",
+          "notRecorded": 0
+        }
+      ],
       "counts": [
         {
           "value": "11",
@@ -4830,7 +6008,19 @@
           ],
           "unknowns": [],
           "note": null,
-          "coverage": "30 runs · per model used"
+          "coverage": "30 runs · per model used",
+          "segments": [
+            {
+              "share": 0.8666666666666667,
+              "tone": "success"
+            },
+            {
+              "share": 0.13333333333333333,
+              "tone": "muted"
+            }
+          ],
+          "line": "4 did not go green",
+          "notKnown": 0
         },
         {
           "id": "q2",
@@ -4859,7 +6049,15 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · 74 verdicts"
+          "coverage": "30 runs · 74 verdicts",
+          "segments": [
+            {
+              "share": 0.47297297297297297,
+              "tone": "destructive"
+            }
+          ],
+          "line": "Gsd verifier sent back 35 of 74",
+          "notKnown": 2
         },
         {
           "id": "q3",
@@ -4891,7 +6089,20 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · 30 of 30 tasks recorded every seat"
+          "coverage": "30 runs · 30 of 30 tasks recorded every seat",
+          "cardLabel": "tokens for the median task",
+          "segments": [
+            {
+              "share": 0.6912326784893481,
+              "tone": "primary"
+            },
+            {
+              "share": 0.3087673215106519,
+              "tone": "muted"
+            }
+          ],
+          "line": "Gsd executor used 273M in all, gsd verifier 122M",
+          "notKnown": 2
         },
         {
           "id": "q4",
@@ -4934,7 +6145,20 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · overlapping agents counted once"
+          "coverage": "30 runs · overlapping agents counted once",
+          "cardLabel": "for the median run, start to end",
+          "segments": [
+            {
+              "share": 0.8864225655423421,
+              "tone": "primary"
+            },
+            {
+              "share": 0,
+              "tone": "muted"
+            }
+          ],
+          "line": "Agents work 13m 17s",
+          "notKnown": 2
         },
         {
           "id": "q5",
@@ -4981,7 +6205,8 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs"
+          "coverage": "30 runs",
+          "notKnown": 3
         },
         {
           "id": "q6",
@@ -5002,7 +6227,8 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs"
+          "coverage": "30 runs",
+          "notKnown": 6
         },
         {
           "id": "q7",
@@ -5019,7 +6245,9 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · failures by check version"
+          "coverage": "30 runs · failures by check version",
+          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "notKnown": 1
         },
         {
           "id": "q8",
@@ -5051,7 +6279,10 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs"
+          "coverage": "30 runs",
+          "cardLabel": "whether findings come back in a later round",
+          "line": "0 runs ended on the same finding",
+          "notKnown": 1
         },
         {
           "id": "q9",
@@ -5083,7 +6314,15 @@
             }
           ],
           "note": null,
-          "coverage": "30 runs · median rounds to green"
+          "coverage": "30 runs · median rounds to green",
+          "segments": [
+            {
+              "share": 0.5,
+              "tone": "primary"
+            }
+          ],
+          "line": "1.8.0 ran most: 15 runs, 1 round",
+          "notKnown": 1
         },
         {
           "id": "q10",
@@ -5125,7 +6364,9 @@
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
           },
-          "coverage": "0 green runs · a band needs 5 runs"
+          "coverage": "0 green runs · a band needs 5 runs",
+          "line": "A band needs 5 runs",
+          "notKnown": 1
         },
         {
           "id": "confidence",
@@ -5157,9 +6398,11 @@
             }
           ],
           "note": null,
-          "coverage": "44 rounds from round 2 on"
+          "coverage": "44 rounds from round 2 on",
+          "notKnown": 2
         }
       ],
+      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
       "gap": null
     }
   },
@@ -5204,64 +6447,76 @@
         ],
         "unknowns": [],
         "note": null,
-        "coverage": "185 runs · per model used"
+        "coverage": "185 runs · per model used",
+        "segments": [
+          {
+            "share": 0.9135135135135135,
+            "tone": "success"
+          },
+          {
+            "share": 0.08648648648648649,
+            "tone": "muted"
+          }
+        ],
+        "line": "16 did not go green",
+        "notKnown": 0
       },
       "summary": "Runs started and finished per model, as each seat recorded it. A run counts under every model one of its seats used, so the rows add up to more than the runs read.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "0",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "How often do runs reach green, by model?",
-      "keyLabel": "MODEL",
+      "keyLabel": "Model",
       "columns": [
         {
-          "label": "STARTED",
+          "label": "Started",
           "kind": "value"
         },
         {
-          "label": "GREEN",
+          "label": "Green",
           "kind": "value"
         },
         {
-          "label": "PAUSED",
+          "label": "Paused",
           "kind": "value"
         },
         {
-          "label": "ESCALATED",
+          "label": "Escalated",
           "kind": "value"
         },
         {
-          "label": "GREEN IN ROUND 1 · 2 · 3+",
+          "label": "Green in round 1, 2, 3 or later",
           "kind": "wide"
         },
         {
-          "label": "TIME TO GREEN",
+          "label": "Median time to green",
           "kind": "end"
         }
       ],
@@ -5295,7 +6550,7 @@
             },
             {
               "kind": "text",
-              "text": "11m 27s median",
+              "text": "11m 27s",
               "tone": "muted"
             }
           ],
@@ -5387,7 +6642,7 @@
             },
             {
               "kind": "text",
-              "text": "10m 41s median",
+              "text": "10m 41s",
               "tone": "muted"
             }
           ],
@@ -5479,7 +6734,7 @@
             },
             {
               "kind": "text",
-              "text": "11m 00s median",
+              "text": "11m 00s",
               "tone": "muted"
             }
           ],
@@ -5571,7 +6826,7 @@
             },
             {
               "kind": "text",
-              "text": "10m 41s median",
+              "text": "10m 41s",
               "tone": "muted"
             }
           ],
@@ -5673,44 +6928,52 @@
           }
         ],
         "note": null,
-        "coverage": "185 runs · 784 verdicts"
+        "coverage": "185 runs · 784 verdicts",
+        "segments": [
+          {
+            "share": 0.28188775510204084,
+            "tone": "destructive"
+          }
+        ],
+        "line": "Code review sent back 172 of 392, security 49 of 392",
+        "notKnown": 2
       },
       "summary": "Each review seat’s last verdict in each round, and how many asked for changes. A verdict replaced later in its round, and a review repeated after its round closed, are not counted. A seat is named as the run recorded it; findings that name no seat are counted apart.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "2",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "How often do reviewers ask for changes?",
-      "keyLabel": "SEAT",
+      "keyLabel": "Seat",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -5893,44 +7156,61 @@
           }
         ],
         "note": null,
-        "coverage": "185 runs · 185 of 185 tasks recorded every seat"
+        "coverage": "185 runs · 185 of 185 tasks recorded every seat",
+        "cardLabel": "tokens for the median task",
+        "segments": [
+          {
+            "share": 0.5600277485480428,
+            "tone": "primary"
+          },
+          {
+            "share": 0.2571393098986567,
+            "tone": "muted"
+          },
+          {
+            "share": 0.18283294155330046,
+            "tone": "muted"
+          }
+        ],
+        "line": "Developers used 1.2B in all, code review 533M, security 379M",
+        "notKnown": 3
       },
       "summary": "Tokens per task and seat (input, with its cache reads, and output), added over the task’s runs. A task’s total counts only when every seat recorded its usage.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "3",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "What does a unit of work cost?",
-      "keyLabel": "SEAT",
+      "keyLabel": "Seat",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -6176,44 +7456,57 @@
         ],
         "unknowns": [],
         "note": null,
-        "coverage": "185 runs · overlapping agents counted once"
+        "coverage": "185 runs · overlapping agents counted once",
+        "cardLabel": "for the median run, start to end",
+        "segments": [
+          {
+            "share": 0.9059249834034079,
+            "tone": "primary"
+          },
+          {
+            "share": 0.06519403454420516,
+            "tone": "muted"
+          }
+        ],
+        "line": "Agents work 10m 22s, checks take 45s",
+        "notKnown": 0
       },
       "summary": "The middle value of each part on its own, so the parts do not add up to the whole: agents working (overlapping seats counted once), checks running, and pauses, over the runs that paused. A run that never wrote its own end is left out of the whole.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "0",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "Where does the time go?",
-      "keyLabel": "PART",
+      "keyLabel": "Part",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -6459,44 +7752,57 @@
         ],
         "unknowns": [],
         "note": null,
-        "coverage": "185 runs"
+        "coverage": "185 runs",
+        "cardLabel": "things caught: failed checks and findings gone a round later",
+        "segments": [
+          {
+            "share": 0.38436482084690554,
+            "tone": "destructive"
+          },
+          {
+            "share": 0.6058631921824105,
+            "tone": "success"
+          }
+        ],
+        "line": "118 failed checks, 186 findings gone",
+        "notKnown": 0
       },
       "summary": "What the runs caught before merge, and what escaped after it. A finding counts once the next review round no longer raises it, which does not prove the change fixed it.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "0",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "Does the product catch anything?",
-      "keyLabel": "CATCH",
+      "keyLabel": "Catch",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -6758,44 +8064,53 @@
           }
         ],
         "note": null,
-        "coverage": "185 runs ran checks · 7,140 ran, 7,022 passed"
+        "coverage": "185 runs ran checks · 7,140 ran, 7,022 passed",
+        "cardLabel": "fails most: 56 of 118 failures",
+        "segments": [
+          {
+            "share": 0.4745762711864407,
+            "tone": "destructive"
+          }
+        ],
+        "line": "Next, type check: 37 failures",
+        "notKnown": 3
       },
       "summary": "Failures by check, as each run’s checks recorded them, and how many checks ran and passed. A check that was cancelled, timed out or gave no answer is not a failure.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "3",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "Which checks fail most often?",
-      "keyLabel": "CHECK",
+      "keyLabel": "Check",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -7121,44 +8436,46 @@
           }
         ],
         "note": null,
-        "coverage": "185 runs · failures by check version"
+        "coverage": "185 runs · failures by check version",
+        "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+        "notKnown": 1
       },
       "summary": "Whether a check gives the same answer on the same input. The Log lists each check’s failures by version; it records no input fingerprint, so the answer itself stays unknown.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "1",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "Are checks deterministic?",
-      "keyLabel": "CHECK",
+      "keyLabel": "Check",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -7465,44 +8782,52 @@
         ],
         "unknowns": [],
         "note": null,
-        "coverage": "185 runs"
+        "coverage": "185 runs",
+        "segments": [
+          {
+            "share": 0.016216216216216217,
+            "tone": "destructive"
+          }
+        ],
+        "line": "3 runs ended on the same finding",
+        "notKnown": 1
       },
       "summary": "Findings a later round raised again, and the runs whose last stop was the same finding coming back.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "1",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "Which findings recur?",
-      "keyLabel": "KEY",
+      "keyLabel": "Key",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -7663,44 +8988,52 @@
           }
         ],
         "note": null,
-        "coverage": "185 runs · median rounds to green"
+        "coverage": "185 runs · median rounds to green",
+        "segments": [
+          {
+            "share": 0.4540540540540541,
+            "tone": "primary"
+          }
+        ],
+        "line": "0.48.0 ran most: 84 runs, 1 round",
+        "notKnown": 1
       },
       "summary": "Runs by the process version they started on, most runs first, with the median round each went green in.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "1",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "Is the instruction version the problem?",
-      "keyLabel": "VERSION",
+      "keyLabel": "Version",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -7946,44 +9279,61 @@
         ],
         "unknowns": [],
         "note": null,
-        "coverage": "169 green runs · a band needs 5 runs"
+        "coverage": "169 green runs · a band needs 5 runs",
+        "cardLabel": "to green, at 3 files or fewer",
+        "segments": [
+          {
+            "share": 0.6923076923076923,
+            "tone": "success"
+          },
+          {
+            "share": 0.2603550295857988,
+            "tone": "warning"
+          },
+          {
+            "share": 0.047337278106508875,
+            "tone": "success"
+          }
+        ],
+        "line": "At 4 to 10 files, 2 rounds. At 11 files or more, 1 round",
+        "notKnown": 0
       },
       "summary": "Green runs banded by how many files the green round changed, with the median round each band went green in. A band of fewer than 5 runs shows its count and no figure.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "0",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "What change size converges?",
-      "keyLabel": "BAND",
+      "keyLabel": "Band",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],
@@ -8227,44 +9577,53 @@
           }
         ],
         "note": null,
-        "coverage": "207 rounds from round 2 on"
+        "coverage": "207 rounds from round 2 on",
+        "cardLabel": "of rounds with confidence 80 or more were approved",
+        "segments": [
+          {
+            "share": 0.6210526315789474,
+            "tone": "success"
+          }
+        ],
+        "line": "Under 80, 19% were approved",
+        "notKnown": 2
       },
       "summary": "The confidence a developer stated in each round from round 2 on, beside whether every reviewer approved that round. 80 or more counts as confident.",
       "coverage": [
         {
           "value": "186",
-          "label": "RUNS READ",
+          "label": "Runs read",
           "tone": "foreground"
         },
         {
           "value": "185",
-          "label": "USED",
+          "label": "Used",
           "tone": "foreground"
         },
         {
           "value": "1",
-          "label": "UNFINISHED · LEFT OUT",
+          "label": "Unfinished, left out",
           "tone": "muted",
           "hint": "Their run has not ended yet"
         },
         {
           "value": "0",
-          "label": "NO WORK REFERENCE · LEFT OUT",
+          "label": "No work reference",
           "tone": "muted",
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
           "value": "2",
-          "label": "REASONS UNKNOWN",
+          "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
       "tableLabel": "Does stated confidence predict review outcome?",
-      "keyLabel": "CONFIDENCE",
+      "keyLabel": "Confidence",
       "columns": [
         {
-          "label": "VALUE",
+          "label": "Value",
           "kind": "end"
         }
       ],

@@ -3,13 +3,16 @@
 import {
   filtersFromParams,
   paramsFromFilters,
+  paramsFromShown,
+  shownFromParams,
   type StatisticsAnswerId,
   type StatisticsFilters,
   type StatisticsLinks,
   type StatisticsPicture,
-  type StatisticsReply
+  type StatisticsReply,
+  type StatisticsShown
 } from '@vinaya/statistics'
-import { KeepPlace, StatisticsAnswerPage, StatisticsBoard } from '@vinaya/ui'
+import { KeepPlace, StatePanel, StatisticsAnswerPage, StatisticsAnswerTable, StatisticsBoard } from '@vinaya/ui'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LIVE_STATISTICS_ROUTE, type LiveFailure, STATISTICS_SINCE_TEXT } from '@/lib/live/wire'
@@ -22,9 +25,12 @@ const BOARD = '/live/statistics'
 /** The pause before asking again while the server is still reading the Log. The server itself waits before it answers. */
 const READING_AGAIN_MS = 1_000
 
-/** The address's query for `filters`. Only the project is a visitor's choice, so an address never names the rest. */
-function queryOf({ project }: StatisticsFilters): string {
-  const query = new URLSearchParams(paramsFromFilters({ ...filtersFromParams({}), project })).toString()
+/** The address's query. Of the filters only the project is a visitor's choice; `shown` adds how the page is laid out. */
+function queryOf({ project }: StatisticsFilters, shown?: StatisticsShown): string {
+  const query = new URLSearchParams({
+    ...paramsFromFilters({ ...filtersFromParams({}), project }),
+    ...(shown ? paramsFromShown(shown) : {})
+  }).toString()
   return query ? `?${query}` : ''
 }
 
@@ -99,6 +105,15 @@ function pictureWithout(read: Exclude<Read, { state: 'read' }>, filters: Statist
   }
 }
 
+/** The table of the answer picked in the list, read as an opened answer is. */
+function PickedTable({ id, query }: { id: StatisticsAnswerId; query: string }) {
+  const { read } = useReply(`${LIVE_STATISTICS_ROUTE}${query ? `${query}&` : '?'}answer=${id}`)
+  if (read.state === 'reading') return <StatePanel size='line' state='loading' title='Reading this answer.' />
+  return read.state === 'read' && read.reply.kind === 'detail' && read.reply.detail !== null ? (
+    <StatisticsAnswerTable key={id} detail={read.reply.detail} />
+  ) : null
+}
+
 /** The Statistics board or, with `answer`, that answer opened; the board says why when no run stands behind an answer. */
 export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
   const params = useSearchParams()
@@ -106,7 +121,9 @@ export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
   const pathname = usePathname()
   const live = useLive().picture
   const filters = useMemo(() => filtersFromParams({ period: 'all', project: params.get('project') }), [params])
+  const shown = useMemo(() => shownFromParams((name) => params.get(name)), [params])
   const query = queryOf(filters)
+  const kept = queryOf(filters, shown)
   const asked = answer ? `${query ? `${query}&` : '?'}answer=${answer}` : query
   const { read, retry, retrying } = useReply(`${LIVE_STATISTICS_ROUTE}${asked}`)
 
@@ -114,12 +131,12 @@ export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
     // Only a task the live picture holds has a page here; an older run is named without a link.
     const held = new Set([...(live?.repository.tasks ?? []), ...(live?.finished ?? [])].map(({ task }) => task))
     return {
-      answerHref: (id) => `${BOARD}/${id}${query}`,
-      boardHref: `${BOARD}${query}`,
+      answerHref: (id) => `${BOARD}/${id}${kept}`,
+      boardHref: `${BOARD}${kept}`,
       runHref: ({ taskNumber }) => (taskNumber !== null && held.has(taskNumber) ? `/live/task/${taskNumber}` : null),
       connectHref: '/docs/start'
     }
-  }, [live, query])
+  }, [live, kept])
 
   const onRetry = read.state === 'failed' && read.failure === 'not-configured' ? undefined : retry
   return (
@@ -144,7 +161,10 @@ export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
           fixedPeriod={STATISTICS_SINCE_TEXT}
           onRetry={onRetry}
           retrying={retrying}
-          onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next)}`, { scroll: false })}
+          onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next, shown)}`, { scroll: false })}
+          shown={shown}
+          onShownChange={(next) => router.replace(`${pathname}${queryOf(filters, next)}`, { scroll: false })}
+          renderPicked={(id) => <PickedTable id={id} query={query} />}
         />
       )}
     </KeepPlace>

@@ -48,6 +48,9 @@ export type StatisticsUnknown = {
   readonly why: string
 }
 
+/** One part of the single bar a card draws: its share of the whole (0 to 1) and its colour role. */
+export type StatisticsSegment = { readonly share: number; readonly tone: StatisticsTone }
+
 /** One answer as its card shows it. */
 export type StatisticsAnswer = {
   readonly id: StatisticsAnswerId
@@ -64,6 +67,14 @@ export type StatisticsAnswer = {
   readonly note: { readonly lead: string; readonly text: string } | null
   /** What the answer was built from, in one line: `24 runs · per model used`. */
   readonly coverage: string
+  /** The figure's words on a card, where they are shorter than `figureLabel`. */
+  readonly cardLabel?: string
+  /** The card's one bar; absent or empty draws a dashed outline, as a figure the Log cannot give does. */
+  readonly segments?: readonly StatisticsSegment[]
+  /** The one line under the card's bar, built from the answer's own figures. */
+  readonly line?: string
+  /** How many reasons the answer has for a figure it cannot give. */
+  readonly notKnown?: number
 }
 
 /** One card outside the numbered questions, drawn as an answer's is and opening nothing. */
@@ -154,8 +165,10 @@ export type StatisticsPicture =
       readonly coverage: StatisticsCoverage
       /** What ran the runs used: the release, the engine, the loop and its rules. */
       readonly ran?: readonly StatisticsRan[]
-      /** The strip of every answer at a glance. */
+      /** Every answer at a glance, as counts. */
       readonly counts: readonly StatisticsCount[]
+      /** The same in one sentence, for the foot of the page. */
+      readonly footLine?: string
       readonly answers: readonly StatisticsAnswer[]
       /** The vibe issues of the period, apart from the answers; absent when none was reviewed or another process or a project is chosen. */
       readonly vibe?: StatisticsVibe
