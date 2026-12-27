@@ -4,9 +4,10 @@
  * A task's line: its rounds as stations on one wire (the Developer, then the reviewers), scrolling to the newest, then
  * the rounds left and the pull request at its end.
  */
+import { useStillPreference } from '../lib/reduced-motion'
 import type { RoundView, TaskView } from '@vinaya/mission-control'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import {
   ActivityGlyph,
@@ -61,7 +62,7 @@ function Station({ seats, animated, tight }: { seats: Seat[]; animated: boolean;
 
 /** The wire from the Developer to the reviewers. While a seat of the round works, a light runs along it. */
 function RoundWire({ done, lit, tight }: { done: boolean; lit: boolean; tight: boolean }) {
-  const still = useReducedMotion()
+  const still = useStillPreference()
   return (
     <Wire done={done} className={cn('shrink-0', tight ? 'w-3' : 'w-7')}>
       {lit && !still ? (

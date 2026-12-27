@@ -1,7 +1,8 @@
 'use client'
 
+import { useStillPreference } from '../lib/reduced-motion'
 import { Hexagon } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
 import { cn } from '../lib/utils'
 
 /** Whether what is watched is sending now: not answered yet, sending, quiet, or out of reach. */
@@ -16,7 +17,7 @@ const BREATH = { duration: 2.6, repeat: Number.POSITIVE_INFINITY, repeatType: 'm
  * is filled. `animated={false}`, or a reduced-motion preference, holds it still.
  */
 export function LiveMark({ signal, animated = true }: { signal: LiveMarkSignal; animated?: boolean }) {
-  const reduced = useReducedMotion()
+  const reduced = useStillPreference()
   const live = signal === 'live'
   return (
     <span className='relative size-3.5 shrink-0' aria-hidden data-live-signal={signal}>

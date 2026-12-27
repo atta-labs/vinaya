@@ -1,6 +1,7 @@
 'use client'
 
-import { motion, useInView, useReducedMotion } from 'motion/react'
+import { useStillPreference } from '../lib/reduced-motion'
+import { motion, useInView } from 'motion/react'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { ENGRAVING_CLASSES, ENGRAVING_CUT, ENGRAVING_FIRE } from '../lib/engraving'
 import { cn } from '../lib/utils'
@@ -97,7 +98,7 @@ export function EngravedMark({
   const id = useId()
   // forged for the first time, it waits until it is well up the screen, where the eye already is
   const seen = useInView(box, { once: true, amount: 0.3, margin: carved ? '0px' : '0px 0px -20% 0px' })
-  const still = useReducedMotion() === true
+  const still = useStillPreference()
   const [cold, setCold] = useState(false)
   const [touched, setTouched] = useState(false)
   const first = fire && !cold
