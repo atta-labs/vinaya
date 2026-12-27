@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
+import { compareBase, REPOSITORY_ROOT } from './architecture-ratchet'
+import { compareLongImportsToBase } from './long-import-ratchet'
 
 const CHECK = 'atta-labs/architecture'
-const ROOT = join(import.meta.dir, '../../..')
 const TEST_FILE = 'harness/kernel/tests/architecture.test.ts'
-const RATCHET = 'harness/kernel/tests/architecture-ratchet.ts'
 
 type Finding = { message: string; agent_recovery_prompt: string; file?: string }
 
-function run(command: string, args: string[], cwd = ROOT) {
+function run(command: string, args: string[], cwd = REPOSITORY_ROOT) {
   return spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
@@ -30,7 +30,7 @@ function unanswered(command: string, result: ReturnType<typeof run>): Finding {
 
 function testFindings(): Finding[] {
   const command = 'bun test tests/architecture.test.ts from harness/kernel'
-  const result = run('bun', ['test', 'tests/architecture.test.ts'], join(ROOT, 'harness/kernel'))
+  const result = run('bun', ['test', 'tests/architecture.test.ts'], join(REPOSITORY_ROOT, 'harness/kernel'))
   const report = result.stderr ?? ''
 
   // Bun prints assertion diagnostics before the corresponding test result on stderr.
@@ -69,34 +69,25 @@ function testFindings(): Finding[] {
   return [...findings, unanswered(command, result)]
 }
 
-function comparisonFindings(base: string): Finding[] {
-  const result = run('bun', [RATCHET, '--compare-base', base])
-  const report = result.stdout ?? ''
-  if (
-    result.status === 0 &&
-    !result.error &&
-    /^architecture ratchet: .+/m.test(report) &&
-    /^long import ratchet: .+/m.test(report)
-  ) {
-    return []
-  }
-
-  // The comparison writes one refusal per line. Bun's runtime errors use a different format.
-  const stderr = result.stderr ?? ''
-  const refusals = stderr.trimEnd().split(/\r?\n/).filter(Boolean)
-  if (
-    !result.error &&
-    (result.status === 1 || result.status === 2) &&
-    refusals.length > 0 &&
-    !/^(?:error: |[ \t]+at )/m.test(stderr)
-  ) {
-    return refusals.map((message) => ({
+function comparisonFindings(
+  name: string,
+  compare: (root: string, base: string) => { failures: string[] },
+  base: string
+): Finding[] {
+  try {
+    return compare(REPOSITORY_ROOT, base).failures.map((message) => ({
       message,
       agent_recovery_prompt:
         'Remove the added process or role name, shorten the import, or correct the declaration named in the refusal, then re-run this check.'
     }))
+  } catch (error) {
+    return [
+      {
+        message: `The ${name} comparison against ${base} ended without an answer. ${String(error)}`,
+        agent_recovery_prompt: 'Fix the reported comparison error, then re-run this check.'
+      }
+    ]
   }
-  return [unanswered(`bun ${RATCHET} --compare-base ${base}`, result)]
 }
 
 function main(): number {
@@ -105,7 +96,8 @@ function main(): number {
   const base = mergeBase.stdout?.trim()
   const findings = testFindings()
   if (mergeBase.status === 0 && base) {
-    findings.push(...comparisonFindings(base))
+    findings.push(...comparisonFindings('counted architecture', compareBase, base))
+    findings.push(...comparisonFindings('long import', compareLongImportsToBase, base))
   } else {
     findings.push({
       message: `The architecture base cannot be read. git merge-base could not resolve HEAD and ${ref}.`,

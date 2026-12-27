@@ -3,7 +3,6 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { globToRegex } from '../gates/glob-to-regex'
 
 const ROOT = join(import.meta.dir, '../../..')
 const CHECK = 'atta-labs/architecture'
@@ -16,59 +15,26 @@ const BASELINE = 'harness/kernel/tests/architecture-baseline.json'
 const EXCEPTIONS = 'harness/kernel/tests/architecture-exceptions.json'
 const LONG_IMPORT_EXCEPTIONS = 'harness/kernel/tests/long-import-exceptions.json'
 const OWNERSHIP_MAP = 'harness/kernel/tests/ownership-map.json'
-const SPLIT_MAP = 'harness/kernel/tests/split-map.json'
 const ALIASES = 'packages/typescript-config/base.json'
 const WORKFLOW = '.github/workflows/ci.yml'
 const FIXTURE_TIMEOUT = 180_000
 const config = (await Bun.file(join(ROOT, 'vinaya.config.json')).json()) as {
-  checks: Record<string, { include: string[] }>
+  checks: Record<string, unknown>
 }
 const spec = config.checks[CHECK]
-const selects = (file: string): boolean => (spec?.include ?? []).some((pattern) => globToRegex(pattern).test(file))
 
 describe('the registration of the structure check', () => {
-  test('selects the structure check for a web application TypeScript change', () => {
-    expect(selects(WEB_APP)).toBe(true)
-  })
-
-  test('registers a diff check with a two-minute timeout and an optional base', () => {
+  test('registers a full check with a two-minute timeout and an optional base', () => {
     expect(spec).toMatchObject({
       run: `./${CHECK_PATH}`,
-      scope: 'diff',
+      scope: 'full',
       timeoutMs: 120_000,
       env: { BASE_SHA: { optional: true } }
     })
   })
 
-  test('selects tracked sources in the packages and harness, including harness and CLI JavaScript', () => {
-    for (const file of [
-      'packages/example/index.ts',
-      'harness/kernel/example.ts',
-      'harness/foo.mjs',
-      'apps/cli/src/foo.js'
-    ]) {
-      expect(selects(file)).toBe(true)
-    }
-  })
-
-  test('selects the lists, alias table, package manifests and workflows', () => {
-    for (const file of [
-      BASELINE,
-      EXCEPTIONS,
-      LONG_IMPORT_EXCEPTIONS,
-      OWNERSHIP_MAP,
-      SPLIT_MAP,
-      ALIASES,
-      'package.json',
-      'packages/log-sdk/package.json',
-      WORKFLOW
-    ]) {
-      expect(selects(file)).toBe(true)
-    }
-  })
-
-  test('skips a Markdown-only change', () => {
-    expect(selects('docs/adr/architecture.md')).toBe(false)
+  test('registers without an include list', () => {
+    expect(spec).not.toHaveProperty('include')
   })
 })
 
@@ -296,14 +262,40 @@ describe('the structure check', () => {
   })
 
   test(
-    'fails when the comparison exits successfully after printing only one verdict',
+    'preserves a refusal for a counted file with a line break in its name',
     () => {
-      const { root } = fixture()
-      const partial = `if (import.meta.main) { console.log('architecture ratchet: no growth'); process.exit(0) }\n`
-      put(root, RATCHET_PATH, partial + readFileSync(join(ROOT, RATCHET_PATH), 'utf8'))
+      const { root, base } = fixture()
+      const file = 'apps/cli/src/commands/line\nbreak.ts'
+      put(root, file, '// developer\nexport {}\n')
+      commit(root)
+
+      const comparison = bun(root, [RATCHET_PATH, '--compare-base', base])
+      expect(comparison.status).toBe(1)
       const result = check(root)
-      expect(result).toEqual({ status: 1, messages: [expect.stringContaining('--compare-base')] })
-      expect(result.messages[0]).toContain('ended without an answer')
+      expect(result.status).toBe(1)
+      const refusals = result.messages.slice(1)
+      expect(refusals).toHaveLength(2)
+      expect(refusals[0]).toStartWith(`${file}: counts 1, base 0`)
+      expect(`${refusals.join('\n')}\n`).toBe(comparison.stderr)
+    },
+    FIXTURE_TIMEOUT
+  )
+
+  test(
+    'reports an unreadable ownership map and still compares long imports',
+    () => {
+      const { root, base } = fixture()
+      put(root, OWNERSHIP_MAP, '{')
+      put(root, WEB_APP, "import { value } from '../../../packages/example/value'\nexport { value }\n")
+      commit(root)
+
+      expect(bun(root, [RATCHET_PATH, '--compare-base', base]).status).toBe(1)
+      const result = check(root)
+      expect(result.status).toBe(1)
+      expect(result.messages.filter((message) => message.startsWith('The counted architecture comparison'))).toEqual([
+        expect.stringContaining('ended without an answer')
+      ])
+      expect(result.messages.filter((message) => message.startsWith(`${WEB_APP} imports`))).toHaveLength(2)
     },
     FIXTURE_TIMEOUT
   )
