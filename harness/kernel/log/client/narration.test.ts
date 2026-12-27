@@ -343,12 +343,14 @@ describe('a pause for a GitHub limit, recorded in the earlier format', () => {
     })
   })
 
-  it('a GitHub limit alone changes the line: another cause and none keep the present one', () => {
-    const present = {
+  it('another cause is named, and no cause says the cause is not known', () => {
+    expect(pause('forge-timeout')).toEqual({
+      kind: 'paused',
+      text: 'The loop paused itself: the connection to GitHub failed.'
+    })
+    expect(pause()).toEqual({
       kind: 'blocked',
-      text: 'The loop paused for a person: a role or file the round needed was missing.'
-    } as const
-    expect(pause('forge-timeout')).toEqual(present)
-    expect(pause()).toEqual(present)
+      text: 'The loop paused for a person: a step could not be carried out and the cause is not known.'
+    })
   })
 })
