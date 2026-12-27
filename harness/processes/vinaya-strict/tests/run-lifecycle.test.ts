@@ -124,6 +124,7 @@ import {
   type RulingWatch,
   type WatchResult
 } from '../bin/run-lifecycle'
+import { type SignInAgainSources, signedInAgain, signInPauseDetail } from '../loops/dev-review/driver/sign-in-refusal'
 import { unconsumedSendBackOf } from '../loops/dev-review/review-gate-input'
 import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
@@ -4047,5 +4048,125 @@ exit 1
     const read = readStartupRateLimitReset(stop.signal, gh)
     setTimeout(() => stop.abort(), 100)
     await expect(read).rejects.toThrow()
+  })
+})
+
+describe('the ruling watch waits for the sign-in', () => {
+  const TASK = 44
+  const PR = 440
+  const PAUSED_AT = '2026-12-26T12:00:00.000Z'
+
+  const heldFor = (agent: 'claude' | 'codex'): PauseState => ({
+    task: TASK,
+    round: 1,
+    head: 'abc',
+    branch: `task/issue-${TASK}`,
+    prNumber: PR,
+    reason: 'infrastructure',
+    detail: signInPauseDetail(agent),
+    pausedAt: PAUSED_AT,
+    agent,
+    escalationId: 'esc-sign-in',
+    infrastructureRetries: MAX_INFRASTRUCTURE_RETRIES
+  })
+
+  interface Scene {
+    resolution: ResolutionRecord | null
+    ordinal: number
+    prState: 'OPEN' | 'MERGED' | 'CLOSED'
+    runsOn: 'claude' | 'codex'
+    signedIn: (agent: 'claude' | 'codex', pausedAt: string) => boolean
+    onSleep: (scene: Scene) => void
+  }
+
+  async function watchSignIn(change: Partial<Scene> = {}) {
+    const scene: Scene = {
+      resolution: null,
+      ordinal: 0,
+      prState: 'OPEN',
+      runsOn: 'claude',
+      signedIn: () => false,
+      onSleep: () => {},
+      ...change
+    }
+    const claims: Array<{ by: string; from: string }> = []
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
+      readPauseState: () => ({ ...heldFor('claude'), agent: scene.runsOn }),
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+      readResolution: () => scene.resolution,
+      resolveEscalation: (_task, _id, _pr, decision, by, from) => {
+        claims.push({ by, from })
+        return { escalation: {} as EscalationRecord, resolution: { decision } as ResolutionRecord, epoch: 1 }
+      },
+      fetchPrState: () => scene.prState,
+      fetchNewestRulingOrdinal: () => scene.ordinal,
+      fetchNewestRulingAuthor: () => 'principal'
+    }
+    const stop = new AbortController()
+    let polls = 0
+    const watch: RulingWatch = {
+      deps,
+      pollMs: 1,
+      signedInAgain: (agent, pausedAt) => scene.signedIn(agent, pausedAt),
+      sleep: async () => {
+        scene.onSleep(scene)
+        if (++polls > 20) stop.abort()
+      }
+    }
+    const result = await watchForRuling(fixtureDir('sign-in-wait-'), TASK, watch, stop.signal)
+    return { result, claims, polls }
+  }
+
+  const oldLogin: SignInAgainSources = {
+    env: {},
+    home: '/nowhere',
+    platform: 'linux',
+    run: () => ({ status: 0, stdout: '' }),
+    modifiedMs: () => Date.parse(PAUSED_AT) - 60_000
+  }
+
+  test('a status of signed in with an old login keeps waiting and claims nothing', async () => {
+    const run = await watchSignIn({ signedIn: (agent, at) => signedInAgain(agent, at, oldLogin) })
+    expect(run.result).toEqual({ kind: 'stopped' })
+    expect(run.claims).toEqual([])
+    expect(run.polls).toBeGreaterThan(20)
+  })
+
+  test('five retries already spent do not stop the resume after the sign-in', async () => {
+    let checks = 0
+    const run = await watchSignIn({ signedIn: () => ++checks > 3 })
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-sign-in' })
+    expect(run.claims).toEqual([{ by: 'driver-self', from: `${PR}-sign-in` }])
+    expect(run.polls).toBe(3)
+  })
+
+  test('a cancel ends the wait', async () => {
+    const run = await watchSignIn({
+      onSleep: (scene) => {
+        scene.resolution = { decision: 'cancel' } as ResolutionRecord
+      }
+    })
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.claims).toEqual([])
+  })
+
+  test('a ruling ends the wait', async () => {
+    const run = await watchSignIn({ ordinal: 0, onSleep: (scene) => (scene.ordinal = 1) })
+    expect(run.result).toEqual({ kind: 'ruled', escalationId: 'esc-sign-in' })
+    expect(run.claims).toEqual([{ by: 'principal', from: `${PR}-1` }])
+  })
+
+  test.each(['MERGED', 'CLOSED'] as const)('a %s pull request ends the wait', async (prState) => {
+    const run = await watchSignIn({ prState, signedIn: () => true })
+    expect(run.result).toEqual({ kind: 'ended', state: prState === 'MERGED' ? 'merged' : 'closed', pr: PR })
+    expect(run.claims).toEqual([])
+  })
+
+  test('a switch to the other agent ends the wait with no sign-in', async () => {
+    const run = await watchSignIn({ onSleep: (scene) => (scene.runsOn = 'codex') })
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-sign-in' })
+    expect(run.claims).toEqual([{ by: 'driver-self', from: `${PR}-sign-in` }])
   })
 })

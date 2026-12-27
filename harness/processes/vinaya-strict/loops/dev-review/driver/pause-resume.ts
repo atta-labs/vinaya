@@ -52,6 +52,7 @@ import {
   loadLoopState,
   MAX_INFRASTRUCTURE_RETRIES
 } from './round-assess.js'
+import { SIGN_IN_COMMANDS, signInAgentFromDetail } from './sign-in-refusal.js'
 import { removedRunnerRefusal } from '../run-control/task-run-engine.js'
 import { readIfExists } from './reviewer-dispatch.js'
 import { rulingNamesEscalation } from './developer-dispatch.js'
@@ -257,6 +258,7 @@ export function renderPauseComment(
   task?: number
 ): string {
   const resume = pauseContinueCommand(invocation, task)
+  const signedOut = signInAgentFromDetail(detail)
   return [
     `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
     '',
@@ -266,7 +268,9 @@ export function renderPauseComment(
         ? 'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; resume with this command only when that process has stopped:'
         : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
           ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
-          : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
+          : signedOut !== null
+            ? `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; resume with this command only when that process has stopped:`
+            : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
     '',
     '```',
     resume,
@@ -430,6 +434,19 @@ export function renderNoPushStopComment(
       '',
       'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
       'No Principal ruling is needed. Once the limit has reset, continue with:',
+      '',
+      '```',
+      noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),
+      '```'
+    ].join('\n')
+  }
+  const signedOut = signInAgentFromDetail(detail)
+  if (signedOut !== null) {
+    return [
+      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      '',
+      'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
+      `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; continue it with this command only when that process has stopped:`,
       '',
       '```',
       noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),

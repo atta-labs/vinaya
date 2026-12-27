@@ -606,6 +606,49 @@ for (const vendor of VENDORS)
       })
     }, 60_000)
 
+    test(`a refused sign-in on ${vendor} pauses once, spends no retry, starts no agent while signed out and resumes by itself`, async () => {
+      let world: World | undefined
+      const launchesWhileSignedOut: number[] = []
+      const retriesWhileSignedOut: Array<number | undefined> = []
+      let checks = 0
+      const { watch, state } = fakeWatch()
+      world = createWorld()
+      const run = await replay({
+        vendor,
+        world,
+        launch: (step, attempt) => (step === 'develop' && attempt === 1 ? signInRefused(vendor) : undefined),
+        lifecycle: {
+          watch: {
+            ...watch,
+            signedInAgain: (agent) => {
+              expect(agent).toBe(vendor)
+              launchesWhileSignedOut.push(readLedger(world!.runtimeDir).launches.develop)
+              retriesWhileSignedOut.push(readPauseState(world!.runtimeDir, TASK)?.infrastructureRetries)
+              return ++checks > 3
+            }
+          },
+          handleSignals: false
+        }
+      })
+      expect(run.trace.outcome).toBe('completed')
+      expect(run.handoff.calls.filter((call) => call.startsWith('pause-state:'))).toEqual([
+        'pause-state:infrastructure'
+      ])
+      expect(launchesWhileSignedOut).toEqual([1, 1, 1, 1])
+      expect(retriesWhileSignedOut).toEqual([0, 0, 0, 0])
+      const paused = run.events.filter((event) => event.event === 'paused') as Array<{ cause?: string }>
+      expect(paused.map((event) => event.cause)).toEqual(['sign-in-refused'])
+      const command = vendor === 'claude' ? 'claude auth login' : 'codex login'
+      expect(driverLog(world)).toContain(
+        `${vendor} is signed out on this machine. Sign it in with \`${command}\`; the run goes on by itself`
+      )
+      expect(state.claims).toEqual([
+        { decision: 'resume', by: 'driver-self', from: expect.stringMatching(/-sign-in$/) }
+      ])
+      expect(run.ledger.launches.develop).toBe(2)
+      expect(commentKeys(run.ledger).sort()).toEqual(eachCommentOnce().sort())
+    }, 60_000)
+
     // --- 08: version incompatibility on resume ---------------------------------------------
 
     for (const [label, formatVersion, runtimeVersion, code] of [
@@ -783,6 +826,34 @@ for (const vendor of VENDORS)
       })
     }, 120_000)
   })
+
+/** The stdout records a signed-out launch prints. Codex's wording comes from the program's own text, not a live run. */
+function signInRefused(vendor: Vendor): { records: Record<string, unknown>[]; exitCode: number } {
+  if (vendor === 'claude')
+    return {
+      records: [
+        { type: 'system', session_id: 's-refused' },
+        {
+          type: 'assistant',
+          session_id: 's-refused',
+          error: 'authentication_failed',
+          is_api_error_message: true,
+          message: { model: '<synthetic>', content: [{ type: 'text', text: 'Please run /login' }] }
+        },
+        { type: 'result', session_id: 's-refused', subtype: 'success', is_error: true }
+      ],
+      exitCode: 1
+    }
+  const message = 'Your access token could not be refreshed. Please sign in again.'
+  return {
+    records: [
+      { type: 'thread.started', thread_id: 't-refused' },
+      { type: 'error', message },
+      { type: 'turn.failed', error: { message } }
+    ],
+    exitCode: 1
+  }
+}
 
 /** The stdout records a vendor's CLI prints when the subscription's usage limit ends its turn, resetting 30 minutes after `now`. */
 function usageLimited(
