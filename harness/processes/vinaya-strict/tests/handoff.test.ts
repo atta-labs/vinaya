@@ -753,7 +753,21 @@ describe('a retried pause asks nobody', () => {
   })
 
   test('a retried pause asks nobody: a supervisor that gives up on a crashed child records the question', async () => {
-    const stops: [Partial<SuperviseDeps>, number][] = [
+    const exits = (code: number) => ({ pid: 1, exited: Promise.resolve({ code, signal: null }) })
+    const crashThenExit = (code: number): Partial<SuperviseDeps> => {
+      let launched = 0
+      return {
+        spawnChild: () =>
+          ++launched === 1 ? { pid: 1, exited: Promise.resolve({ code: null, signal: 'SIGKILL' }) } : exits(code)
+      }
+    }
+    const stops: [Partial<SuperviseDeps>, number, ('OPEN' | 'MERGED' | 'CLOSED')?][] = [
+      // A replacement child that fails while starting ends with exit 1.
+      [crashThenExit(1), 1],
+      [{ ...crashThenExit(1), liveDriver: () => ({ pid: 2 }) as never }, 0],
+      // The child ended because a person merged or closed the pull request: nothing is left to ask about.
+      [crashThenExit(2), 0, 'MERGED'],
+      [{ readBudget: () => MAX_INFRASTRUCTURE_RETRIES }, 0, 'CLOSED'],
       [{ readBudget: () => MAX_INFRASTRUCTURE_RETRIES }, 1],
       [{ readBudget: () => null }, 1],
       [{ spawnChild: () => ({ pid: 1, exited: Promise.resolve({ code: 2, signal: null }) }) }, 1],
@@ -761,7 +775,7 @@ describe('a retried pause asks nobody', () => {
       [{ liveDriver: () => ({ pid: 2 }) as never }, 0],
       [{ spawnChild: () => ({ pid: 1, exited: Promise.resolve({ code: 0, signal: null }) }) }, 0]
     ]
-    for (const [stopsBy, questions] of stops) {
+    for (const [stopsBy, questions, prState = 'OPEN'] of stops) {
       const world = makeWorld()
       await withWorldEnv(world, async () => {
         runRecorder().bind({})
@@ -777,7 +791,7 @@ describe('a retried pause asks nobody', () => {
           narrate: () => {},
           reportStop: () => {},
           recordRecovery: () => {},
-          askAboutHeldPause: () => askAboutHeldPause(world.runtimeDir, world.task),
+          askAboutHeldPause: () => askAboutHeldPause(world.runtimeDir, world.task, () => prState),
           ...stopsBy
         })
         expect(askedIn(world)).toHaveLength(questions)

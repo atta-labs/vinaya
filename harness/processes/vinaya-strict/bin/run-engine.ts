@@ -6621,7 +6621,7 @@ export async function superviseLive(
         (await publishedRunFinished(runtimeDir, args.task, opts.fetchPrState ?? fetchPrState)) &&
         !(source && (await recordExplicitContinuation(runtimeDir, args.task, undefined))),
       heldPause: () => pauseStillHeld(runtimeDir, args.task),
-      askAboutHeldPause: () => askAboutHeldPause(runtimeDir, args.task),
+      askAboutHeldPause: () => askAboutHeldPause(runtimeDir, args.task, opts.fetchPrState ?? fetchPrState),
       cancelled: () => {
         if (signalled !== null) return true
         const held = readPauseState(runtimeDir, args.task)

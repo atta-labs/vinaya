@@ -2466,11 +2466,26 @@ export interface SuperviseDeps {
 
 /**
  * Asks about the task's held pause when it asked nobody and nothing will retry it. A pause with no escalation id of
- * its own has no record to read.
+ * its own has no record to read. A merged or closed pull request leaves nothing to ask about; a state that cannot be
+ * read asks, since a missing question would leave a run waiting unseen.
  */
-export function askAboutHeldPause(runtimeDir: string, task: number): void {
+export function askAboutHeldPause(
+  runtimeDir: string,
+  task: number,
+  readPrState: (pr: number) => PrOpenState = fetchPrState
+): void {
   const held = readPauseState(runtimeDir, task)
-  if (held?.escalationId !== undefined) askAboutUnretriedPause(task, held.escalationId)
+  if (held?.escalationId === undefined) return
+  if (held.prNumber !== null) {
+    let state: PrOpenState = 'OPEN'
+    try {
+      state = readPrState(held.prNumber)
+    } catch {
+      // An unread state asks.
+    }
+    if (state === 'MERGED' || state === 'CLOSED') return
+  }
+  askAboutUnretriedPause(task, held.escalationId)
 }
 
 /** A child that was killed, or exited with a code the runner never returns, did not end on its own terms. */
@@ -2650,8 +2665,9 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
           `the child watching the published pull request was stopped by ${stopSignal}; the child is not restarted`
         )
       if (!childCrashed(exit)) {
-        // Exit 2 is a child that failed or refused to start, so it may never have waited in the held pause.
-        if (exit.code === 2) askAboutLeftPause()
+        // A child that ended in failure, at startup (exit 1) or paused and unwatched (exit 2), retries nothing more.
+        // Another live driver's pause is its own to retry.
+        if (exit.code !== 0 && !deps.cancelled() && deps.liveDriver(deadPid) === null) askAboutLeftPause()
         return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
       }
       cause =
