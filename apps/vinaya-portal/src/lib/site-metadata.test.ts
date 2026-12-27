@@ -6,6 +6,7 @@ import {
   generateStaticParams
 } from '@/app/(site)/docs/(guide)/[group]/[[...slug]]/page'
 import { DOCS_PAGES } from '@/app/(site)/docs/_lib/portal-docs'
+import { CHECKS } from '@/content/checks'
 import robots from '@/app/robots'
 import sitemap from '@/app/sitemap'
 import {
@@ -97,6 +98,28 @@ describe('share tags', () => {
   it('a docs address without an entry names no description, so the root one holds', async () => {
     const params = Promise.resolve({ group: 'no-such-page' })
     expect(await docsMetadata({ params, searchParams: Promise.resolve({}) })).not.toHaveProperty('description')
+  })
+
+  it('a page with a lead is described by that lead', () => {
+    const source = (file: string) => readFileSync(join(APP_ROOT, '(site)', file), 'utf-8')
+    for (const [file, shown] of [
+      ['harness/engine/page.tsx', 'lead: LEAD,'],
+      ['harness/dev-review-loop/page.tsx', 'lead: LEAD,'],
+      ['harness/plan-review-loop/page.tsx', 'lead: LEAD,'],
+      ['docs/(guide)/process/checks/page.tsx', 'line={LEAD}']
+    ] as const) {
+      expect(source(file), file).toContain('description: LEAD')
+      expect(source(file), file).toContain(shown)
+    }
+    const described = source('brain/page.tsx').match(/description: '([^']+)'/)?.[1]
+    const lead = source('brain/_components/BrainHero.tsx').match(/<Text [^>]*variant='intro'[^>]*>([^<]+)<\/Text>/)?.[1]
+    expect(described).toBeTruthy()
+    expect(described).toBe(lead?.replace(/\s+/g, ' ').trim())
+  })
+
+  it('the checks page counts the checks its table lists', () => {
+    const checks = readFileSync(join(APP_ROOT, '(site)/docs/(guide)/process/checks/page.tsx'), 'utf-8')
+    expect(checks).toContain(`All ${CHECKS.length} core checks`)
   })
 
   it('the picture says the site name and description', () => {
