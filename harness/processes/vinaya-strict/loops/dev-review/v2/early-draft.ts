@@ -345,19 +345,22 @@ function failedResult(
   const read = fns.readCheckExcerpt ?? ((jobId: number, max: number) => readFailedCheckExcerpt(jobId, max))
   let remaining = MAX_FAILURE_EXCERPT_TOTAL_CHARS
   const recorded = failures.slice(0, MAX_OTHER_FAILURES + 1).map((failure) => {
+    const step = failure.step ? ` (step "${failure.step}")` : ''
+    const again = rerun === 'ran' ? 'and again after one rerun' : 'and the code host refused to run it again'
+    const heading = sanitizeForgeText(`The required check's job on GitHub failed on this head, ${again}${step}.`, 300)
     let lines: string | null = null
     const room = remaining > 0
     if (room) {
+      // The heading shares the excerpt's limit, and the cap below cuts from the end, where the failed step's last
+      // lines are: ask for what is left after the heading, the newline and the reader's own cut mark.
+      const left = MAX_FAILURE_EXCERPT_CHARS - heading.length - 2
       try {
-        lines = read(failure.jobId, Math.min(MAX_FAILURE_EXCERPT_CHARS, remaining))
+        lines = read(failure.jobId, Math.min(left, remaining))
       } catch {
         lines = null
       }
       remaining -= lines?.length ?? 0
     }
-    const step = failure.step ? ` (step "${failure.step}")` : ''
-    const again = rerun === 'ran' ? 'and again after one rerun' : 'and the code host refused to run it again'
-    const heading = `The required check's job on GitHub failed on this head, ${again}${step}.`
     const absent = room ? 'Its log could not be read.' : 'Its lines are past the excerpt limit.'
     return {
       test: sanitizeForgeText(failure.job, 200),
