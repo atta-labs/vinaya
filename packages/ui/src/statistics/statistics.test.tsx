@@ -96,6 +96,19 @@ describe('the vibe issues', () => {
   })
 })
 
+describe('a board still being read', () => {
+  test('says what it does, and keeps the jokes under it from assistive technology', () => {
+    const markup = renderToStaticMarkup(
+      <StatisticsBoard
+        picture={{ kind: 'reading', filters: DEFAULT_STATISTICS_FILTERS, progress: null }}
+        links={links}
+      />
+    )
+    expect(markup).toContain('Reading the Log')
+    expect(markup).toMatch(/<div aria-hidden="true" data-slot="idle-log"/)
+  })
+})
+
 describe('the views', () => {
   const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
   if (picture.kind !== 'answers') throw new Error('the demo has no answers')

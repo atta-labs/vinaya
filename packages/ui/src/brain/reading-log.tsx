@@ -1,8 +1,10 @@
 import { Text, VinayaBrainIcon } from '../components'
+import { IdleLog } from './idle-log'
 
 /**
- * A Brain screen before anything is read: its mark at work and one line, in the middle. No head, tab or count stands
- * round it, since there is nothing yet for one to act on. Under reduced motion the mark is still.
+ * A Brain screen before anything is read: its mark at work, one line, and under it a few light words from the agents
+ * (`IdleLog`), in the middle. No head, tab or count stands round it, since there is nothing yet for one to act on. Under
+ * reduced motion the mark and the words are still.
  */
 export function ReadingLog({ label, detail }: { label: string; detail?: string }) {
   return (
@@ -25,6 +27,7 @@ export function ReadingLog({ label, detail }: { label: string; detail?: string }
           </Text>
         ) : null}
       </span>
+      <IdleLog />
     </div>
   )
 }
