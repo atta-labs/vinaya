@@ -2,6 +2,9 @@ import { type RoomGate, runWaitPath } from '../loops/dev-review/run-control/run-
 import { writeHostPause } from '../loops/dev-review/run-control/host-pause'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
+import { engineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
+import { createV2Actions } from '../loops/dev-review/v2/v2-actions'
+import { fixtureGit } from './inner-repository-fixture'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import {
@@ -2724,6 +2727,258 @@ function liveContext(world: World, overrides: Partial<ReturnType<typeof fakeDeps
 }
 
 describe('the Engine builds its Developer context from the shared live context', () => {
+  const candidate = () => {
+    const repo = fixtureDir('engine-protected-worktree-')
+    const git = (...args: string[]) => fixtureGit(repo, ...args)
+    git('init', '-qb', 'main')
+    writeFileSync(join(repo, 'sample.txt'), 'base\n')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    const branch = 'task/issue-7'
+    git('checkout', '-qb', branch)
+    writeFileSync(join(repo, 'sample.txt'), 'candidate\n')
+    git('commit', '-qam', 'candidate')
+    const head = git('rev-parse', 'HEAD')
+    const settings = join(repo, 'vinaya.config.json')
+    const state = initialLoopState({
+      loopId: 'loop-under-test',
+      task: 7,
+      reviewers: ['reviewer', 'security'],
+      models: {},
+      maxRounds: 3,
+      maxTaskMinutes: 0
+    })
+    return { repo, git, branch, head, settings, state }
+  }
+
+  for (const kind of ['settings', 'nested repository'] as const) {
+    test(`v1: ${kind} is judged before the local checks through the Engine`, async () => {
+      const { options, calls, runtimeDir } = stubRun()
+      const { repo, branch, head, settings, state } = candidate()
+      const gateCli = join(runtimeDir, 'check.ts')
+      writeFileSync(gateCli, 'console.log("the local checks ran")\n')
+      const task = {
+        ...options.taskInput,
+        runtimeDir,
+        issueNumber: 7,
+        worktreePath: repo,
+        branch,
+        checkProgram: gateCli,
+        reviewRound: () => 1,
+        loopState: state,
+        remoteHead: () => head,
+        bound: { pullRequestView: () => ({ number: 70, body: '', state: 'OPEN', headRefOid: head }) }
+      } as TaskInput
+      const { context } = engineLiveDevToolsContext({
+        branch,
+        worktreePath: repo,
+        task: 7,
+        runtimeDir,
+        agent: 'claude',
+        repo: null,
+        round: task.reviewRound,
+        deps: { ...engineDeveloperOperations(), readTaskSurface: () => null },
+        enginePublication: { remoteUrl: repo, readHead: () => head, push: () => {} }
+      })
+      const actions = createActions(task)
+      const gates: { exitCode: number; stdout?: string }[] = []
+      const prompts: string[] = []
+      const nested = join(repo, 'vendor')
+      let developerTurns = 0
+      const result = await runEngine({
+        ...options,
+        taskInput: task,
+        devToolsContext: context,
+        developerFacts: async () => ({
+          ...FACTS,
+          headSha: head,
+          resume: { task: 7, branch, worktree: repo, remoteHead: head }
+        }),
+        actions: {
+          ...options.actions,
+          'harness.run-gates': async (input) => {
+            const gate = await actions['harness.run-gates']!(input)
+            gates.push(gate)
+            return gate
+          },
+          'vinaya.assess-gate': actions['vinaya.assess-gate']!
+        },
+        spawnFn: (command, args, spawnOptions) => {
+          const child = options.spawnFn!(command, args, spawnOptions)
+          if (calls.at(-1) !== 'spawn:develop') return child
+          developerTurns++
+          if (developerTurns === 1 && kind === 'settings') writeFileSync(settings, '{}\n')
+          if (developerTurns === 1 && kind === 'nested repository') {
+            mkdirSync(nested)
+            fixtureGit(nested, 'init', '-q')
+            writeFileSync(join(nested, 'readme'), 'fixture\n')
+          }
+          if (developerTurns === 2) rmSync(kind === 'settings' ? settings : nested, { recursive: kind !== 'settings' })
+          if (child.stdin) {
+            const write = child.stdin.write.bind(child.stdin)
+            child.stdin.write = ((chunk: string) => {
+              prompts.push(String(chunk))
+              return write(chunk)
+            }) as typeof child.stdin.write
+          }
+          return child
+        }
+      })
+      expect(result.exitCode).toBe(0)
+      expect(gates.map((gate) => gate.exitCode)).toEqual([1, 0])
+      const path = kind === 'settings' ? 'vinaya.config.json' : 'vendor'
+      const instruction = kind === 'settings' ? 'widen_surface' : 'Remove each named folder'
+      expect(gates[0]?.stdout).toContain(path)
+      expect(gates[0]?.stdout).toContain(instruction)
+      expect(gates[1]?.stdout).toContain('the local checks ran')
+      expect(prompts.join('\n')).toContain(instruction)
+      expect(prompts.join('\n')).toContain('needs no new commit')
+      expect(calls.filter((call) => call.startsWith('spawn:')).slice(0, 2)).toEqual(['spawn:develop', 'spawn:develop'])
+    })
+  }
+
+  test('the worktree is judged before the local checks reuse a confidence-only result in either flow', async () => {
+    const { repo, branch, head, settings, state } = candidate()
+    const runtimeDir = fixtureDir('judgement-confidence-')
+    const checkProgram = join(runtimeDir, 'check.ts')
+    writeFileSync(checkProgram, 'console.log("the local checks ran")\n')
+    const previous = { kind: 'mechanical', exitCode: 0, stdout: 'earlier gate result' }
+    const results = {
+      'run-mechanical-gates': previous,
+      'validate-developer-output': {
+        kind: 'mechanical',
+        exitCode: 0,
+        stdout: recordOutput({}, state, { answered: 'ask-confidence' })
+      }
+    }
+    for (const flow of ['v1', 'v2'] as const) {
+      let named = false
+      const { context } = engineLiveDevToolsContext({
+        branch,
+        worktreePath: repo,
+        task: 7,
+        runtimeDir,
+        agent: 'codex',
+        repo: null,
+        round: () => 2,
+        deps: {
+          ...engineDeveloperOperations(),
+          readTaskSurface: () => (named ? { in: ['vinaya.config.json'], out: [] } : null)
+        },
+        enginePublication: { remoteUrl: repo, readHead: () => head, push: () => {} }
+      })
+      const task = {
+        branch,
+        checkProgram,
+        issueNumber: 7,
+        runtimeDir,
+        worktreePath: repo,
+        bound: {
+          protectedChangeRefusal: context.protectedChangeRefusal,
+          pullRequestView: () => ({ number: 70, body: '', state: 'OPEN', headRefOid: head })
+        },
+        v2: { stagedPullRequest: () => null }
+      } as unknown as TaskInput
+      const gate =
+        flow === 'v1' ? createActions(task)['harness.run-gates']! : createV2Actions(task)['vinaya.v2-local-checks']!
+      writeFileSync(settings, '{}\n')
+      expect(await gate({ results } as never)).toMatchObject({
+        exitCode: 1,
+        stdout: expect.stringContaining('vinaya.config.json')
+      })
+      rmSync(settings)
+      expect(await gate({ results } as never)).toEqual({ exitCode: 0, stdout: previous.stdout })
+      named = true
+      writeFileSync(settings, '{}\n')
+      expect(await gate({ results: {} } as never)).toMatchObject({
+        exitCode: 0,
+        stdout: expect.stringContaining('the local checks ran')
+      })
+      rmSync(settings)
+    }
+  })
+
+  test('a Surface command failure is judged before the local checks and becomes an infrastructure pause', async () => {
+    const { repo, branch, head, settings } = candidate()
+    const runtimeDir = fixtureDir('judgement-unreadable-surface-')
+    const { context } = engineLiveDevToolsContext({
+      branch,
+      worktreePath: repo,
+      task: 7,
+      runtimeDir,
+      agent: 'codex',
+      repo: null,
+      round: () => 1,
+      enginePublication: { remoteUrl: repo, readHead: () => head, push: () => {} }
+    })
+    writeFileSync(settings, '{}\n')
+    const pauses: unknown[] = []
+    const task = {
+      bound: { protectedChangeRefusal: context.protectedChangeRefusal },
+      handoff: { pause: (request: unknown) => void pauses.push(request) }
+    } as unknown as TaskInput
+    const calls = await ghCallsDuring(async () => {
+      for (const gate of [
+        createActions(task)['harness.run-gates']!,
+        createV2Actions(task)['vinaya.v2-local-checks']!
+      ]) {
+        expect(await gate({ results: {} } as never)).toMatchObject({ refused: true, exitCode: 1 })
+      }
+    })
+    const requests = calls.trim().split('\n')
+    expect(requests.length).toBeGreaterThanOrEqual(2)
+    expect([...new Set(requests)]).toEqual(['issue view 7 --json body'])
+    expect(pauses).toEqual(
+      Array.from({ length: 2 }, () => ({
+        reason: 'infrastructure',
+        cause: 'forge-unreadable',
+        detail: expect.stringContaining("the task's Surface could not be read")
+      }))
+    )
+  })
+
+  test('an unreadable inner repository is judged before the local checks and pauses either flow', async () => {
+    const { repo, branch, head } = candidate()
+    const runtimeDir = fixtureDir('judgement-unreadable-inner-')
+    const nested = join(repo, 'nested')
+    mkdirSync(nested)
+    fixtureGit(nested, 'init', '-q')
+    writeFileSync(join(nested, 'readme'), 'fixture\n')
+    const { context } = engineLiveDevToolsContext({
+      branch,
+      worktreePath: repo,
+      task: 7,
+      runtimeDir,
+      agent: 'codex',
+      repo: null,
+      round: () => 1,
+      deps: { ...engineDeveloperOperations(), readDefaultBranchTip: () => null },
+      enginePublication: { remoteUrl: repo, readHead: () => head, push: () => {} }
+    })
+    const pauses: unknown[] = []
+    const task = {
+      bound: { protectedChangeRefusal: context.protectedChangeRefusal },
+      handoff: { pause: (request: unknown) => void pauses.push(request) }
+    } as unknown as TaskInput
+    for (const gate of [createActions(task)['harness.run-gates']!, createV2Actions(task)['vinaya.v2-local-checks']!]) {
+      expect(await gate({ results: {} } as never)).toMatchObject({
+        refused: true,
+        exitCode: 1,
+        stdout: expect.stringContaining('inner-repository')
+      })
+    }
+    expect(pauses).toHaveLength(2)
+    for (const pause of pauses) expect(pause).toMatchObject({ reason: 'infrastructure', cause: 'forge-unreadable' })
+  })
+
+  test('a missing judgement stops before the local checks in either flow', async () => {
+    const task = { bound: {} } as TaskInput
+    for (const gate of [createActions(task)['harness.run-gates']!, createV2Actions(task)['vinaya.v2-local-checks']!]) {
+      await expect(gate({ results: {} } as never)).rejects.toThrow('has no protected-change judgement wired')
+    }
+  })
+
   test('the runner builds that context through the shared module and keeps no push or pull-request open of its own', () => {
     const source = readFileSync(join(import.meta.dir, '..', 'bin', 'run-engine.ts'), 'utf8')
     expect(source).toContain('createLiveDeveloperContext(')

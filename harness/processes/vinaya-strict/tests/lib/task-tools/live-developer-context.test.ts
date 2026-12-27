@@ -52,7 +52,8 @@ import {
   defaultReadMergedDefaultCommit,
   defaultRebaseOntoDefaultTip,
   defaultReadDefaultBranchTip,
-  ownChangesRangeBase
+  ownChangesRangeBase,
+  readTaskSurface
 } from '@harness/workflow/loops/dev-review/driver/git-defaults'
 import { ownHistoryPath } from '@harness/workflow/loops/dev-review/driver/own-history'
 import { controllerStoreReachableBy, taskControlDir } from '@harness/kernel/isolation/worker-boundary'
@@ -2389,8 +2390,14 @@ function ownScene() {
   let onWait: () => void = () => {}
   // The branch's base as the run recorded it before anything was forged.
   const recordedBase = git('rev-parse', 'HEAD')
-  const context = (agent: 'claude' | 'codex', timeoutMs?: number) => {
-    const world = makeWorld({ remote: null, surface: OWN_SURFACE })
+  const bodyWrites: string[] = []
+  const context = (
+    agent: 'claude' | 'codex',
+    timeoutMs?: number,
+    overrides?: Partial<LiveDeveloperContextParams['d']>,
+    generatedOutputs?: GeneratedOutputControl
+  ) => {
+    const world = makeWorld({ remote: null, surface: OWN_SURFACE, pr: { number: 7 }, prBody: PR_BODY })
     const base = recordedBase
     const state = createLivePublicationState(base)
     state.turnPreHead = git('rev-parse', 'HEAD')
@@ -2412,10 +2419,17 @@ function ownScene() {
         runWorktreeChecks: async () => {
           started.push('checks')
           return { passed: true, output: '' }
-        }
+        },
+        refreshPrEvidence: async () => {
+          started.push('report')
+          return { head: git('rev-parse', 'HEAD'), checksPassed: true, evidence: 'evidence' }
+        },
+        updatePrBody: async ({ body }) => void bodyWrites.push(body),
+        ...overrides
       }),
       worktree: root,
       agent,
+      ...(generatedOutputs ? { generatedOutputs } : {}),
       enginePublication: { remoteUrl: remote, readHead: () => null, push: () => void started.push('push') },
       helpers: {
         ownChangesRangeBase,
@@ -2440,6 +2454,7 @@ function ownScene() {
     commit,
     moveDefault,
     started,
+    bodyWrites,
     waits,
     context,
     copy: ownHistoryPath(runtimeRoot, 8),
@@ -2453,6 +2468,97 @@ function ownScene() {
 }
 
 type OwnScene = ReturnType<typeof ownScene>
+
+for (const agent of ['claude', 'codex'] as const) {
+  test(`evidence refresh is judged first for ${agent}`, () =>
+    withOwnScene(async (scene) => {
+      const context = scene.context(agent)
+      const paths = [OWN_HOOK, '.vinaya/hooks/new-hook']
+      for (const path of paths) scene.write(path, 'changed\n')
+      for (const committed of [false, true]) {
+        if (committed) scene.commit('Feat(engine): change protected files')
+        const result = await context.refreshEvidence()
+        expect(result.ok).toBe(false)
+        if (result.ok) throw new Error('Evidence refresh accepted a protected change')
+        expect(result.error).toMatchObject({ errorClass: 'policy_refusal', check: 'protected-path' })
+        for (const path of paths) expect(result.error.output).toContain(path)
+        expect(result.error.output).toContain('Restore each file as the default branch has it')
+        expect(result.error.output).toContain('widen_surface')
+      }
+      expect(scene.started).toEqual([])
+      expect(scene.bodyWrites).toEqual([])
+    }))
+
+  test(`evidence refresh is judged first for ${agent} with a nested repository`, () =>
+    withOwnScene(async (scene) => {
+      const folder = join(scene.root, 'vendor/nested')
+      scene.write('vendor/nested/readme', 'nested fixture\n')
+      fixtureGit(folder, 'init', '-q')
+      fixtureGit(folder, 'add', '.')
+      fixtureGit(folder, 'commit', '-qm', 'nested fixture')
+      const result = await scene.context(agent).refreshEvidence()
+      expect(result.ok).toBe(false)
+      if (result.ok) throw new Error('Evidence refresh accepted a nested repository')
+      expect(result.error).toMatchObject({ errorClass: 'policy_refusal', check: 'inner-repository' })
+      expect(result.error.output).toContain('vendor/nested')
+      expect(scene.started).toEqual([])
+      expect(scene.bodyWrites).toEqual([])
+    }))
+
+  for (const change of ['named', 'merged', 'open merge', 'generated'] as const) {
+    test(`evidence refresh is judged first for ${agent} with an allowed ${change} change`, () =>
+      withOwnScene(async (scene) => {
+        scene.write('notes/task.txt', 'a task change\n')
+        scene.commit('Feat(engine): task change')
+        if (change === 'merged' || change === 'open merge') {
+          const tip = scene.moveDefault(OWN_HOOK, 'default branch change\n')
+          scene.git('merge', '-q', '--no-ff', change === 'merged' ? '--no-edit' : '--no-commit', tip)
+        } else {
+          scene.write(OWN_HOOK, 'hook change\n')
+          if (change === 'generated') scene.commit('Chore(engine): generated hook')
+        }
+        const context = scene.context(
+          agent,
+          undefined,
+          change === 'named' ? { resolveTaskSurface: () => ({ in: [OWN_HOOK], out: [] }) } : undefined,
+          change === 'generated'
+            ? { produce: () => ({ ok: true, committed: null }), verify: () => new Set([OWN_HOOK]) }
+            : undefined
+        )
+        expect(await context.refreshEvidence()).toEqual({
+          ok: true,
+          result: { head: scene.git('rev-parse', 'HEAD'), checksPassed: true, evidence: 'evidence' }
+        })
+        expect(scene.started).toEqual(['report'])
+      }))
+  }
+
+  test(`evidence refresh is judged first for ${agent} when the Surface read fails`, () =>
+    withOwnScene(async (scene) => {
+      const bin = join(scene.hold, 'bin')
+      mkdirSync(bin)
+      writeFileSync(join(bin, 'gh'), '#!/bin/sh\nprintf "fixture forge unavailable\\n" >&2\nexit 1\n', { mode: 0o755 })
+      const previous = process.env.PATH
+      process.env.PATH = `${bin}:${previous ?? ''}`
+      try {
+        const context = scene.context(agent, undefined, { readTaskSurface })
+        scene.write(OWN_HOOK, 'hook change\n')
+        const result = await context.refreshEvidence()
+        expect(result).toMatchObject({
+          ok: false,
+          error: { errorClass: 'dependency_unavailable', check: 'protected-path', effectState: 'not_started' }
+        })
+        expect(scene.started).toEqual([])
+        expect(scene.bodyWrites).toEqual([])
+        scene.git('restore', '--', OWN_HOOK)
+        expect((await context.refreshEvidence()).ok).toBe(true)
+        expect(scene.started).toEqual(['report'])
+      } finally {
+        if (previous === undefined) delete process.env.PATH
+        else process.env.PATH = previous
+      }
+    }))
+}
 
 async function withOwnScene(run: (scene: OwnScene) => Promise<void>): Promise<void> {
   const scene = ownScene()

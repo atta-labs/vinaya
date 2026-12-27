@@ -335,6 +335,7 @@ describe('the round runs its selected tests beside both reviewers', () => {
         branch: 'task/issue-7',
         issueNumber: TASK,
         reviewRound: () => 2,
+        bound: { protectedChangeRefusal: async () => null },
         frozenBrief: () => '**Surface in:** `sample.ts`\n',
         v2: {
           roundTestsSetting: () => 'change',

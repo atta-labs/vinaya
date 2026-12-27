@@ -27,6 +27,7 @@ import {
   defaultRebaseOntoDefaultTip,
   defaultResolveTaskSurface,
   defaultRestoreWorktreeHead,
+  readTaskSurface,
   type DefaultTipClassification,
   type MergeDefaultTipResult,
   type MergedDefaultCommit,
@@ -88,6 +89,8 @@ export type EngineDeveloperOperations = {
   gitIsAncestor: (ancestor: string, descendant: string) => boolean
   /** The task Issue's Surface, or `null` when it has none. */
   resolveTaskSurface?: (task: number) => IssueSurface | null
+  /** The same Surface read, with read failures reported to the early judgement. */
+  readTaskSurface?: typeof readTaskSurface
   /** The worktree's current branch, or `null` when unreadable. */
   readWorktreeBranch: (worktreePath: string) => string | null
   /** Builds this repository's vendored CLI before a commit when its ignored bin is absent. */
@@ -186,6 +189,7 @@ export function engineDeveloperOperations(): EngineDeveloperOperations {
     readDefaultBranchTip: defaultReadDefaultBranchTip,
     gitIsAncestor: defaultGitIsAncestor,
     resolveTaskSurface: defaultResolveTaskSurface,
+    readTaskSurface,
     readWorktreeBranch: defaultReadWorktreeBranch,
     buildVendoredCliIfMissing: defaultBuildVendoredCliIfMissing,
     gitWorktreeDiffText: defaultGitWorktreeDiffText,

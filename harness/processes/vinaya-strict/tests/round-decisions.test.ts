@@ -383,6 +383,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   task.checkProgram = gateCli
   task.bound = {
     ...task.bound,
+    protectedChangeRefusal: async () => null,
     localGateControl: () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
     probeAgentSandbox: async () => ({ ok: true }),
     // The security-scan command is the default branch's trust-anchor config: none is declared here, so no read of the real GitHub.

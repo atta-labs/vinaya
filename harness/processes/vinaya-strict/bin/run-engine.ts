@@ -2223,7 +2223,7 @@ export interface EngineRunOptions {
   /** The recorder each launch's agent turn is written through; absent, the process's own. */
   turnRecorder?: RunRecorder
   startHost: (options: Parameters<typeof startDevToolsHost>[0]) => Promise<Pick<DevToolsHost, 'close'>>
-  devToolsContext: DevToolContext
+  devToolsContext: DeveloperToolContext
   /** Told every Engine event, unaltered, before the trace and the Log see it. */
   observe?: (event: NodeLifecycle) => void
   spawnFn?: SpawnFn
@@ -3034,6 +3034,9 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       if (dispatched?.inputs) roundReviewInputs.set(dispatched.round, dispatched.inputs)
     }
     // Every flow's shared actions, and version 2's own beside them; a flow binds only the ones it names.
+    const protectedChangeRefusal = options.devToolsContext.protectedChangeRefusal
+    if (options.taskInput && protectedChangeRefusal)
+      options.taskInput.bound = { ...options.taskInput.bound, protectedChangeRefusal }
     const base = options.actions ?? { ...createActions(options.taskInput), ...createV2Actions(options.taskInput) }
     // The pull request found by the reconcile step is the one the heartbeat reports.
     const noting: ActionRegistry = Object.fromEntries(
@@ -4488,7 +4491,12 @@ export function engineLiveDevToolsContext(input: {
     refreshEvidence: () => servingDeveloperToolCall(() => turn.refreshEvidence()),
     readPullRequest: () => servingDeveloperToolCall(() => turn.readPullRequest()),
     runChecks: () => servingDeveloperToolCall(() => turn.runChecks()),
-    protectedChangeRefusal: () => servingDeveloperToolCall(async () => (await turn.protectedChangeRefusal?.()) ?? null),
+    protectedChangeRefusal: () =>
+      servingDeveloperToolCall(() => {
+        if (!turn.protectedChangeRefusal)
+          throw new Error('the Developer context has no protected-change judgement wired')
+        return turn.protectedChangeRefusal()
+      }),
     fetchDocumentation: (request) => servingDeveloperToolCall(() => turn.fetchDocumentation(request))
   }
   return {
