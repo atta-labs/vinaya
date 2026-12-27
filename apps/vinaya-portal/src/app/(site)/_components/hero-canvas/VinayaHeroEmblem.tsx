@@ -177,9 +177,6 @@ function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
          cut off in a straight line */
       const soft = pinned > 0 ? 0 : Math.min(screen * 0.45, Math.max(0, left * screen * 1.5))
       canvas.style.maskImage = soft > 0 ? `linear-gradient(to top, transparent, black ${soft}px)` : ''
-      // the first stars go too, for the same reason as the scene's own (hero-scene.js): the sky's are the only ones
-      const stars = hero.querySelector<HTMLElement>('canvas[data-stars]')
-      if (stars) stars.style.visibility = left > 0 ? 'hidden' : ''
     }
     fade()
     const watch = new IntersectionObserver((entries) => {

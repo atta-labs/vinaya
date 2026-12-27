@@ -8,7 +8,15 @@ import { useEffect, useRef } from 'react'
 
 type Sky = { setRunning: (on: boolean) => void; dispose: () => void }
 
-export function SkyBackdrop({ box, density = 1 }: { box: React.RefObject<HTMLElement | null>; density?: number }) {
+export function SkyBackdrop({
+  box,
+  density = 1,
+  steady = false
+}: {
+  box: React.RefObject<HTMLElement | null>
+  density?: number
+  steady?: boolean
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -23,7 +31,7 @@ export function SkyBackdrop({ box, density = 1 }: { box: React.RefObject<HTMLEle
     const screens = () => (reduced ? 0 : -track.getBoundingClientRect().top / (window.innerHeight || 1))
     import('./sky-scene').then(({ startSky }) => {
       if (disposed) return
-      const started: Sky = startSky(canvas, { screens, reduced, density })
+      const started: Sky = startSky(canvas, { screens, reduced, density, steady })
       sky = started
       watch = new IntersectionObserver((entries) => started.setRunning(entries.some((e) => e.isIntersecting)))
       watch.observe(track)
@@ -33,7 +41,7 @@ export function SkyBackdrop({ box, density = 1 }: { box: React.RefObject<HTMLEle
       watch?.disconnect()
       sky?.dispose()
     }
-  }, [box, density])
+  }, [box, density, steady])
 
   return <canvas ref={canvasRef} data-sky aria-hidden className='absolute inset-0 block size-full' />
 }

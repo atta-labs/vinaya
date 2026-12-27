@@ -7,7 +7,16 @@ import { SkyBackdrop } from './SkyBackdrop'
    the sections after it stand in the same universe, with no join between them. What is inside paints no background of
    its own (the hero's `skyUnder` timeline, the sections' `sky`). */
 /** `density`: the share of the sky's points shown, 1 for the landing, less for a quieter page. */
-export function SkyPage({ children, density = 1 }: { children: ReactNode; density?: number }) {
+export function SkyPage({
+  children,
+  density = 1,
+  steady = false
+}: {
+  children: ReactNode
+  density?: number
+  /* for a page whose hero draws no stars: one unchanging field from top to end */
+  steady?: boolean
+}) {
   const box = useRef<HTMLDivElement>(null)
   return (
     // clipped to its own stretch: once the page ends, the pinned sky would otherwise hang a screen below it, over
@@ -18,7 +27,7 @@ export function SkyPage({ children, density = 1 }: { children: ReactNode; densit
           the box's very end */}
       <div className='pointer-events-none sticky top-0 -z-10 h-0'>
         <div className='absolute inset-x-0 top-0 h-dvh'>
-          <SkyBackdrop box={box} density={density} />
+          <SkyBackdrop box={box} density={density} steady={steady} />
         </div>
       </div>
       {children}

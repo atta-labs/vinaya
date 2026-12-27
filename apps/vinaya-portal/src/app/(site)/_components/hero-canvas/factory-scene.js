@@ -155,27 +155,11 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   /* the one name, made of the points of the five; with less motion asked for it is plain lettering */
   const gathered = still ? null : gatherWord({ ...uni, uInk: wordInk })
   if (gathered) led.scene.add(gathered.points)
-  /* from above the view stands nearer than the homepage's does there, among fewer of them: the same points once more,
-     drawn in by as much, fill it as that one is filled, and go out one by one as it turns */
-  const theirDots = points.material
-  const dots = new THREE.ShaderMaterial({
-    uniforms: { ...theirDots.uniforms, uKeep: { value: 0 } },
-    vertexShader: theirDots.vertexShader,
-    fragmentShader: theirDots.fragmentShader,
-    transparent: true,
-    depthWrite: false
-  })
-  const nearer = new THREE.Points(points.geometry, dots)
-  nearer.renderOrder = 1.4
-  nearer.frustumCulled = false
-  led.scene.add(nearer)
 
   const paint = () => {
     const dark = made.paint()
     wordInk.value.copy(token('--muted-foreground'))
     stacks.retheme(dark)
-    dots.blending = theirDots.blending
-    dots.needsUpdate = true
   }
 
   /* ── where everything stands on this screen: the unit between the row of steps and the hero's
@@ -262,10 +246,6 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     mark.off = back / Math.cos(mark.tip)
     mark.ring = mark.off / MARK_FAR
     lean.position.set(0, lift, 0)
-    const eyes = lift + rise + Math.sin(stand.under - looks[0]) * stand.away
-    const drawn = (eyes - led.rest.y) / led.rest.distance
-    nearer.scale.setScalar(drawn)
-    nearer.position.y = led.rest.y * (1 - drawn)
     lean.scale.setScalar(size)
     /* it runs as fast on every screen, whatever the unit's size */
     place.rate = FIRE.speed / (GROOVE * scale)
@@ -544,8 +524,6 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     wove = woven * smoothstep(-0.4, 0.9, u)
     thread.value = wove
     led.fabric.mesh.visible = wove > 0
-    dots.uniforms.uKeep.value = theirDots.uniforms.uKeep.value * (1 - smoothstep(beats.tilts[0], beats.tilts[2], t))
-    nearer.visible = t < beats.tilts[2]
     told(t)
     if (gathered) gather(t)
     else iterate(words)
@@ -755,8 +733,7 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     watch.disconnect()
     settle()
     redrawn.disconnect()
-    led.scene.remove(lean, stacks.streams, nearer)
-    dots.dispose()
+    led.scene.remove(lean, stacks.streams)
     led.onMind(null)
     stacks.dispose()
     metal.geometry.dispose()

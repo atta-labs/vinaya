@@ -142,17 +142,8 @@ html[data-hero-words="named"] [data-factory-copy] {
   }
 }
 /* the scene stands over them whole by then, and has its own */
-[data-hero-factory] [data-stars] {
+[data-hero-factory] [data-stars],
+/* the page's own sky is its only stars (SkyPage `steady`) */
+html:not([data-hero-words="named"]) [data-stars] {
   visibility: hidden;
-}
-/* the sky under the page has every point from the start; it stays dark until the opening's own canvas, which has
-   its own, stands over it, so no point shows and then goes. It shows on its own after 15 s should the scene never play */
-@keyframes hero-sky-cap {
-  to {
-    opacity: 1;
-  }
-}
-html:not([data-hero-words="named"]):has([data-factory-copy]):not(:has([data-hero-factory])) [data-sky] {
-  opacity: 0;
-  animation: hero-sky-cap 1ms 15s forwards;
 }

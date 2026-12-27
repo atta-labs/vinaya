@@ -16,7 +16,7 @@ import { HarnessSteps } from './vinaya-process/_components/HarnessSteps'
 export default function HomePage() {
   return (
     <main>
-      <SkyPage>
+      <SkyPage steady>
         <VinayaHeroEmblem timeline={SELF_PLAYING_TIMELINE} />
         {/* the hero is not pinned (the page does not scroll until its intro is up at the mark): it scrolls
             away natively, scene and words together, and the statement follows it */}

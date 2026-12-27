@@ -281,11 +281,13 @@ function startHeroScene(
      fabric's ink and strength come from heroColor and heroFabricAlpha, per scheme */
   let { bg, ink, sand, card, flow, fabricInk, fabricAlpha } = palette
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, stencil: true })
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: skyUnder, stencil: true })
   renderer.setPixelRatio(devicePixelRatio || 1) // the screen's full density, so every line and point stays sharp
   renderer.localClippingEnabled = true
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(bg)
+  /* over a page's own sky the canvas is see-through, so those stars show behind everything from the first frame */
+  scene.background = skyUnder ? null : new THREE.Color(bg)
+  if (skyUnder) renderer.setClearColor(bg, 0)
   const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 400)
 
   let disposed = false
@@ -921,6 +923,9 @@ function startHeroScene(
         const charges = bolts.map((b) => boltCharge(b))
         const flow = buildEnergyFlow(THREE)
         scene.add(flow.points)
+        /* over a page's own sky the stars are that sky's alone: a second set here would move with the hero as it
+           scrolls away, at its own speed, and fade with it */
+        flow.points.visible = !skyUnder
         const mind = buildIntelligence(THREE)
         scene.add(mind.ring, mind.energy)
         /* with the intelligence the shield is only its glowing outlines, see-through, and its topmost cell opens to let
@@ -1309,9 +1314,6 @@ function startHeroScene(
         field.setFade(...FABRIC.far.map((share) => dist * share))
         cosmos.face(camera)
         reframe?.()
-        /* one starfield once the page moves: this scene scrolls away with the page and the sky under it barely moves, so
-           the stars are left to the sky, which draws the same ones from this camera */
-        if (skyUnder) cosmos.flow.points.visible = track.getBoundingClientRect().top > -1
         if (step) return
         if (hidden) {
           /* nothing to draw */
@@ -1460,8 +1462,8 @@ function startHeroScene(
     const next = readPalette(hero)
     if (!next) return
     ;({ bg, ink, sand, card, flow, fabricInk, fabricAlpha } = next)
-    scene.background = new THREE.Color(bg)
-    renderer.setClearColor(bg, 1)
+    scene.background = skyUnder ? null : new THREE.Color(bg)
+    renderer.setClearColor(bg, skyUnder ? 0 : 1)
     if (!live) return
     live.harness.retheme()
     live.field.retheme({ ink: fabricInk, surface: bg, opacity: fabricAlpha * FABRIC.share })
