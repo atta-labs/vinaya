@@ -6,7 +6,7 @@
  * `inproc-5.test.ts`.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,8 +20,12 @@ import {
   defaultGitWorktreeDiffText,
   defaultMergeDefaultTip,
   defaultRebaseOntoDefaultTip,
-  defaultRestoreWorktreeHead
+  defaultRestoreWorktreeHead,
+  uncommittedPaths,
+  withMonitorProgramOff
 } from '@harness/workflow/loops/dev-review/driver/git-defaults.js'
+import { gitEnvOf } from '@harness/workflow/loops/dev-review/v2/flow-v2-live.js'
+import { type LeftBehind, leftBehindPrograms } from '../left-behind-programs-fixture'
 import {
   defaultCommitWorktree,
   defaultUpdatePrBody,
@@ -34,7 +38,7 @@ import {
   validateCommitHeader
 } from '@harness/workflow/loops/dev-review/driver/developer-publication.js'
 import { readUnpushedWorkDetail } from '@harness/workflow/loops/dev-review/driver/unpushed-work.js'
-import { engineLiveDevToolsContext } from '../../bin/run-engine'
+import { engineLiveDevToolsContext, publicationGitEnv } from '../../bin/run-engine'
 import { BRANCH, fakeDeps, makeWorld } from '../live-developer-context-world'
 import { cleanupWorlds } from './dev-review-loop-harness.js'
 
@@ -910,4 +914,165 @@ describe('merge left open: the pre-turn merge the Developer cannot start', () =>
       expect(world.pushes).toEqual([])
     }
   )
+})
+
+/** A clone of a bare `origin`: a task branch with one commit, and a default branch that moved after it. */
+function leftBehindRepo(programs: LeftBehind, conflicting: boolean, mainFiles: Record<string, string> = {}) {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const dir = mkdtempSync(join(tmpdir(), 'left-behind-repo-'))
+  const remote = mkdtempSync(join(tmpdir(), 'left-behind-origin-'))
+  git(remote, 'init', '-q', '--bare', '-b', 'main')
+  git(dir, 'init', '-q', '-b', 'main')
+  git(dir, 'config', 'user.name', 't')
+  git(dir, 'config', 'user.email', 't@t')
+  git(dir, 'remote', 'add', 'origin', remote)
+  const commit = (files: Record<string, string>): string => {
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(join(dir, file, '..'), { recursive: true })
+      writeFileSync(join(dir, file), content)
+    }
+    git(dir, 'add', '-f', ...Object.keys(files))
+    git(dir, 'commit', '-q', '-m', Object.keys(files).join(' '))
+    return git(dir, 'rev-parse', 'HEAD')
+  }
+  commit({ 'shared.txt': 'base\n' })
+  const arm = programs.commitHook(dir)
+  git(dir, 'push', '-q', 'origin', 'main')
+  git(dir, 'checkout', '-q', '-b', 'task/t/1')
+  const head = commit({ [conflicting ? 'shared.txt' : 'own.txt']: 'task\n' })
+  git(dir, 'checkout', '-q', 'main')
+  const tip = commit({ 'shared.txt': 'main\n', ...mainFiles })
+  git(dir, 'push', '-q', 'origin', 'main')
+  git(dir, 'checkout', '-q', 'task/t/1')
+  return { dir, remote, head, tip, git, arm }
+}
+
+describe('no monitor program starts', () => {
+  let programs: LeftBehind
+  beforeEach(() => {
+    programs = leftBehindPrograms()
+  })
+  afterEach(() => programs.restore())
+
+  for (const settings of ['shared', 'worktree'] as const) {
+    /** A repository whose named settings file names the monitor program, proved to start it when nothing turns it off. */
+    const monitored = (): string => {
+      const { dir, git } = leftBehindRepo(programs, false)
+      if (settings === 'worktree') git(dir, 'config', 'extensions.worktreeConfig', 'true')
+      git(dir, 'config', settings === 'worktree' ? '--worktree' : '--local', 'core.fsmonitor', programs.monitor)
+      programs.clear()
+      const bare = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
+      execFileSync('git', ['-C', dir, 'status', '--porcelain'], { env: bare, stdio: 'ignore' })
+      expect(programs.written()).toContain('monitor invented')
+      programs.clear()
+      return dir
+    }
+
+    it(`on a read of the worktree through the driver, named in the ${settings} settings`, () => {
+      expect(uncommittedPaths(monitored())).not.toBeNull()
+      expect(programs.written()).toBe('')
+    })
+
+    it(`on a git status of the second flow, named in the ${settings} settings`, () => {
+      const dir = monitored()
+      execFileSync('git', ['-C', dir, 'status', '--porcelain'], { env: gitEnvOf(), stdio: 'ignore' })
+      expect(programs.written()).toBe('')
+    })
+
+    it(`on a git status of the publication push, named in the ${settings} settings`, () => {
+      const dir = monitored()
+      const env = publicationGitEnv(dir, 'https', process.env)
+      execFileSync('git', ['-C', dir, 'status', '--porcelain'], { env, stdio: 'ignore' })
+      expect(programs.written()).toBe('')
+    })
+  }
+
+  it('and an earlier inline git setting is kept', () => {
+    const earlier = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.commitGraph', GIT_CONFIG_VALUE_0: 'false' }
+    expect(withMonitorProgramOff({ ...earlier })).toEqual({
+      ...earlier,
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_1: 'core.fsmonitor',
+      GIT_CONFIG_VALUE_1: 'false'
+    })
+  })
+})
+
+describe('no hook of the worktree runs', () => {
+  let programs: LeftBehind
+  beforeEach(() => {
+    programs = leftBehindPrograms()
+  })
+  afterEach(() => programs.restore())
+
+  const repo = (conflicting: boolean, mainFiles: Record<string, string> = {}) => {
+    const made = leftBehindRepo(programs, conflicting, mainFiles)
+    made.arm()
+    return made
+  }
+
+  it('on a clean merge of the default branch, which a plain merge would have started', () => {
+    const { dir, remote, tip, git } = repo(false)
+    expect(defaultMergeDefaultTip(dir, tip, remote)).toMatchObject({ ok: true, merged: true })
+    expect(programs.written()).toBe('')
+    git(dir, 'reset', '-q', '--hard', 'HEAD^')
+    programs.clear()
+    git(dir, 'merge', '-q', '--no-edit', '--no-ff', tip)
+    expect(programs.written()).toContain('post-merge invented')
+  })
+
+  it('on a conflicting merge of the default branch and its undo', () => {
+    const { dir, remote, head, tip, git } = repo(true)
+    expect(defaultMergeDefaultTip(dir, tip, remote)).toMatchObject({ ok: false, conflictFiles: ['shared.txt'] })
+    expect(programs.written()).toBe('')
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(head)
+  })
+
+  it('on a conflicting merge left open and found again', () => {
+    const { dir, remote, tip } = repo(true, { '.claude/commands/c.md': 'main\n' })
+    const open = { ok: false, conflictFiles: ['shared.txt'] }
+    expect(defaultMergeDefaultTip(dir, tip, remote, 'claude')).toMatchObject({ ...open, openMerge: { started: true } })
+    expect(defaultMergeDefaultTip(dir, tip, remote, 'claude')).toMatchObject({ ...open, openMerge: { started: false } })
+    expect(programs.written()).toBe('')
+  })
+
+  it('on a clean rebase onto the default branch and the move back', () => {
+    const { dir, remote, head, tip } = repo(false)
+    expect(defaultRebaseOntoDefaultTip(dir, tip, remote)).toMatchObject({ ok: true })
+    expect(defaultRestoreWorktreeHead(dir, head)).toBe(true)
+    expect(programs.written()).toBe('')
+  })
+
+  it('on a conflicting rebase onto the default branch and its undo', () => {
+    const { dir, remote, head, tip, git } = repo(true)
+    expect(defaultRebaseOntoDefaultTip(dir, tip, remote)).toMatchObject({ ok: false, conflictFiles: ['shared.txt'] })
+    expect(programs.written()).toBe('')
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(head)
+  })
+})
+
+describe('the commit and the push still run their hooks', () => {
+  let programs: LeftBehind
+  beforeEach(() => {
+    programs = leftBehindPrograms()
+  })
+  afterEach(() => programs.restore())
+
+  it("on the controller's commit", () => {
+    const { dir, arm } = leftBehindRepo(programs, false)
+    arm()
+    writeFileSync(join(dir, 'own.txt'), 'edited\n')
+    expect(defaultCommitWorktree(dir, 'Fix(loop): edit')).toMatchObject({ ok: true })
+    expect(programs.written()).toContain('pre-commit')
+    expect(programs.written()).toContain('commit-msg')
+  })
+
+  it('on its publication push', () => {
+    const { dir, head, git, remote, arm } = leftBehindRepo(programs, false)
+    arm()
+    pushBranchClassified(dir, 'task/t/1')
+    expect(programs.written()).toContain('pre-push')
+    expect(git(remote, 'rev-parse', 'refs/heads/task/t/1')).toBe(head)
+  })
 })

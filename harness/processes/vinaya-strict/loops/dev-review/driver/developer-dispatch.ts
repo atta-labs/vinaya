@@ -1065,6 +1065,14 @@ export function developerBranchAndTitleFor(
 }
 
 /**
+ * `git` for a step that creates, resets or catches up a task's worktree: no hook of that worktree runs, whether it is
+ * committed, changed or untracked.
+ */
+function worktreeGit(args: string[]): string {
+  return sh('git', ['-c', 'core.hooksPath=/dev/null', ...args])
+}
+
+/**
  * O1: creates the task's own worktree at `.worktrees/<branch>`, on `<branch>`,
  * cut from `origin/main`'s tip — the loop's round-1 fresh-dispatch path calls
  * it once, before the first Developer dispatch, so the brief's own Step 0 can
@@ -1106,7 +1114,7 @@ export function createTaskWorktree(branch: string, opts: { branchHasTaskCommits?
   if (remoteBranchExisted) {
     createTaskWorktreeFromRemote(branch)
   } else if (!worktreeExisted) {
-    sh('git', ['worktree', 'add', worktreeDir, '-b', branch, '--no-track', 'origin/main'])
+    worktreeGit(['worktree', 'add', worktreeDir, '-b', branch, '--no-track', 'origin/main'])
   }
   // Shared repository config: tasks started together contend for its lock, so a held lock is waited out.
   if (configValue('push.autoSetupRemote') !== 'true')
@@ -1115,11 +1123,11 @@ export function createTaskWorktree(branch: string, opts: { branchHasTaskCommits?
     // Fast-forward only: a branch with no task commits catches up to the default branch.
     if (opts.branchHasTaskCommits === false) resetEmptyTaskWorktree(branch, worktreeDir)
   } else if (!worktreeExisted) {
-    sh('git', ['push', '--no-verify', 'origin', `origin/main:refs/heads/${branch}`])
+    worktreeGit(['push', '--no-verify', 'origin', `origin/main:refs/heads/${branch}`])
   } else if (opts.branchHasTaskCommits !== false || !resetEmptyTaskWorktree(branch, worktreeDir)) {
     reconcileExistingTaskWorktree(branch, worktreeDir)
   }
-  retryOnConfigLock(() => sh('git', ['-C', worktreeDir, 'branch', '-u', `origin/${branch}`]))
+  retryOnConfigLock(() => worktreeGit(['-C', worktreeDir, 'branch', '-u', `origin/${branch}`]))
 }
 
 /** One repository config value, or null when it is unset. */
@@ -1207,7 +1215,7 @@ function removeStaleConfigLock(env: ConfigLockEnv): boolean {
 export function createTaskWorktreeFromRemote(branch: string): void {
   const worktreeDir = join('.worktrees', branch)
   if (existsSync(worktreeDir)) return
-  sh('git', [
+  worktreeGit([
     'fetch',
     '--quiet',
     '--no-recurse-submodules',
@@ -1222,7 +1230,7 @@ export function createTaskWorktreeFromRemote(branch: string): void {
     localHead = null
   }
   if (localHead === null) {
-    sh('git', ['worktree', 'add', '--track', '-b', branch, worktreeDir, `origin/${branch}`])
+    worktreeGit(['worktree', 'add', '--track', '-b', branch, worktreeDir, `origin/${branch}`])
     return
   }
   if (localHead !== remoteHead) {
@@ -1230,8 +1238,8 @@ export function createTaskWorktreeFromRemote(branch: string): void {
       `local branch ${branch} is at ${localHead} but origin/${branch} is at ${remoteHead}; reconcile them, then resume`
     )
   }
-  sh('git', ['worktree', 'add', worktreeDir, branch])
-  retryOnConfigLock(() => sh('git', ['-C', worktreeDir, 'branch', '-u', `origin/${branch}`]))
+  worktreeGit(['worktree', 'add', worktreeDir, branch])
+  retryOnConfigLock(() => worktreeGit(['-C', worktreeDir, 'branch', '-u', `origin/${branch}`]))
 }
 
 /** The start found a remote task branch its existing worktree cannot fast-forward to. */
@@ -1259,18 +1267,18 @@ export class TaskWorktreeDivergedError extends Error {
  * the caller then reconciles the worktree as it is.
  */
 function resetEmptyTaskWorktree(branch: string, worktreeDir: string): boolean {
-  sh('git', ['-C', worktreeDir, 'fetch', '--quiet', '--no-recurse-submodules', 'origin', 'main'])
+  worktreeGit(['-C', worktreeDir, 'fetch', '--quiet', '--no-recurse-submodules', 'origin', 'main'])
   const tip = sh('git', ['-C', worktreeDir, 'rev-parse', 'origin/main']).trim()
   const head = sh('git', ['-C', worktreeDir, 'rev-parse', 'HEAD']).trim()
   if (head !== tip) {
     try {
       sh('git', ['-C', worktreeDir, 'merge-base', '--is-ancestor', head, tip])
-      sh('git', ['-C', worktreeDir, 'merge', '--ff-only', '--quiet', tip])
+      worktreeGit(['-C', worktreeDir, 'merge', '--ff-only', '--quiet', tip])
     } catch {
       return false
     }
   }
-  sh('git', ['-C', worktreeDir, 'push', '--no-verify', 'origin', `${tip}:refs/heads/${branch}`])
+  worktreeGit(['-C', worktreeDir, 'push', '--no-verify', 'origin', `${tip}:refs/heads/${branch}`])
   return true
 }
 
@@ -1284,14 +1292,14 @@ function resetEmptyTaskWorktree(branch: string, worktreeDir: string): boolean {
 function reconcileExistingTaskWorktree(branch: string, worktreeDir: string): void {
   const remoteListing = sh('git', ['ls-remote', '--heads', 'origin', branch]).trim()
   if (remoteListing === '') {
-    sh('git', ['-C', worktreeDir, 'push', '--no-verify', 'origin', `HEAD:refs/heads/${branch}`])
+    worktreeGit(['-C', worktreeDir, 'push', '--no-verify', 'origin', `HEAD:refs/heads/${branch}`])
     return
   }
-  sh('git', ['-C', worktreeDir, 'fetch', '--quiet', '--no-recurse-submodules', 'origin', branch])
+  worktreeGit(['-C', worktreeDir, 'fetch', '--quiet', '--no-recurse-submodules', 'origin', branch])
   const worktreeHead = sh('git', ['-C', worktreeDir, 'rev-parse', 'HEAD']).trim()
   const remoteHead = sh('git', ['-C', worktreeDir, 'rev-parse', `origin/${branch}`]).trim()
   try {
-    sh('git', ['-C', worktreeDir, 'merge', '--ff-only', `origin/${branch}`])
+    worktreeGit(['-C', worktreeDir, 'merge', '--ff-only', `origin/${branch}`])
   } catch {
     // A remote branch the worktree is already ahead of needs no fast-forward.
     try {
