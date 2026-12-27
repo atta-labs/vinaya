@@ -206,6 +206,23 @@ const NO_RESPONSE_CODES = new Set([
   'FailedToOpenSocket'
 ])
 
+/**
+ * Does the error, or anything on its `cause` chain, carry a code that says no
+ * response came back? Unlike `isGitHubConnectionFailure` it asks for no host
+ * name, so it is only for a caller that knows its own request went to GitHub:
+ * a `fetch` failure often names none. A response GitHub did send carries no
+ * such code.
+ */
+export function carriesNoResponseCode(err: unknown): boolean {
+  let current: unknown = err
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth += 1) {
+    const { code, cause } = current as { code?: unknown; cause?: unknown }
+    if (typeof code === 'string' && NO_RESPONSE_CODES.has(code)) return true
+    current = cause
+  }
+  return false
+}
+
 /** What a transport failure's own cause says when no response came back — the tail of a Go `url.Error` (`gh`) or of git's `unable to access` line. */
 const NO_RESPONSE_CAUSE =
   /dial tcp|i\/o timeout|connection refused|connection reset|no such host|network is unreachable|TLS handshake timeout|Client\.Timeout exceeded|server misbehaving|^EOF$|could not resolve host|failed to connect|couldn't connect to server|connection timed out|no route to host|operation timed out|resolving timed out/i

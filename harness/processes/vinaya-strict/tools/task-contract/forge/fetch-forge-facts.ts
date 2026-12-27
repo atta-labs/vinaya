@@ -33,6 +33,7 @@ import type {
   TaskRef
 } from '../tranche-types'
 import { resolveGithubToken } from '@harness/kernel/adapters/code-host/github/github-token'
+import { carriesNoResponseCode } from '../../../loops/dev-review/driver/round-assess'
 import { trancheLabel } from './labels'
 import { mapForgeFacts } from './map-forge-facts'
 
@@ -120,6 +121,8 @@ export type ForgeFactsByIssue = {
   prRefs: Map<number, PrRef>
   unavailable: boolean
   reason?: string
+  /** Present only when the request got no answer because the connection failed. */
+  noResponse?: true
 }
 
 /**
@@ -161,7 +164,8 @@ export async function fetchForgeFactsByIssue(input: FetchForgeFactsInput): Promi
       facts: new Map(),
       prRefs: new Map(),
       unavailable: true,
-      reason: `GitHub query failed: ${describeError(err)}`
+      reason: `GitHub query failed: ${describeError(err)}`,
+      ...(carriesNoResponseCode(err) ? { noResponse: true as const } : {})
     }
   }
 
@@ -194,7 +198,8 @@ export async function fetchForgeFactsByIssue(input: FetchForgeFactsInput): Promi
 export async function fetchForgeFacts(input: FetchForgeFactsInput): Promise<ForgeFactsSnapshot> {
   const byIssue = await fetchForgeFactsByIssue(input)
   if (byIssue.unavailable) {
-    return { facts: new Map(), prRefs: new Map(), unavailable: true, reason: byIssue.reason }
+    const { reason, noResponse } = byIssue
+    return { facts: new Map(), prRefs: new Map(), unavailable: true, reason, ...(noResponse ? { noResponse } : {}) }
   }
 
   // Map back to task ids. Where several Issues share a task id, the open one
