@@ -206,6 +206,7 @@ import {
 } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import {
   BUDGET_KILL_ERROR,
+  classifyReviewRoundTestFailure,
   classifyRoundTestFailure,
   isPlainDirectory,
   ROUND_TEST_FILE_BUDGET_MS,
@@ -2000,8 +2001,11 @@ async function runRoundTestsLocked(
     const withBase = (failure: RoundTestFailure): RoundTestFailure => {
       const run = reruns.get(failure.test)
       if (run === undefined) return failure
-      // A file whose capture named no failing case takes the cases of its first failed head attempt, never invented.
-      const headCases = run.atHead?.attempts.find((attempt) => attempt.outcome === 'failed')?.failedNames
+      // Only a completed failed attempt can supply missing cases for comparison with the base.
+      const headCases =
+        run.atHead?.timedOut === true
+          ? undefined
+          : run.atHead?.attempts.find((attempt) => attempt.outcome === 'failed')?.failedNames
       const names = (failure.names ?? []).length === 0 && headCases !== undefined ? headCases : failure.names
       return { ...failure, ...run, ...(names !== undefined ? { names } : {}) }
     }
@@ -2014,15 +2018,27 @@ async function runRoundTestsLocked(
     const classified = [failedResult.firstFailure, ...(failedResult.otherFailures ?? [])].flatMap((failure) =>
       failure === undefined || baseCommit === null
         ? []
-        : [{ test: failure.test, ...classifyRoundTestFailure(failure, baseCommit, { environment: true }) }]
+        : [
+            {
+              test: failure.test,
+              passes: failure.atHead?.attempts.length ?? 0,
+              ...classifyReviewRoundTestFailure(failure, baseCommit)
+            }
+          ]
     )
-    const classifiedLine = (classification: 'flaky' | 'pre-existing' | 'environment', label: string) => {
+    const classifiedLine = (classification: 'pre-existing' | 'environment', label: string) => {
       const files = classified.filter((entry) => entry.classification === classification)
       return files.length > 0 ? `; ${label}: ${files.map((entry) => entry.test).join(', ')}` : ''
     }
     const baseLabel = baseCommit === null ? '' : baseCommit.slice(0, 12)
+    const flaky = classified
+      .filter((entry) => entry.classification === 'flaky')
+      .map(
+        ({ test, passes }) => `; flaky, passing ${passes} isolated head attempts and the base ${baseLabel} run: ${test}`
+      )
+      .join('')
     ctx.log(
-      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${classifiedLine('pre-existing', `failing at the base ${baseLabel} too (pre-existing)`)}${classifiedLine('flaky', `flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated head attempts and the base ${baseLabel} run`)}${classifiedLine('environment', 'environment, every failing case only outran a subprocess budget in a file the task did not change')}`
+      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${classifiedLine('pre-existing', `failing at the base ${baseLabel} too (pre-existing)`)}${flaky}${classifiedLine('environment', 'environment, every failing case only outran a subprocess budget in a file the task did not change')}`
     )
     return failedResult
   } finally {
@@ -2385,11 +2401,16 @@ async function rerunFailures(input: {
       const file = directory === '.' ? failure.test : failure.test.slice(directory.length + 1)
       const fileDeadline = Math.min(input.deadlineAt, input.now() + ROUND_TEST_FILE_BUDGET_MS)
       const attempts: RoundTestAttempt[] = []
-      let detail: string | undefined
+      let timeLimit: Pick<RoundTestHeadRuns, 'timedOut' | 'detail'> = {}
       for (let attempt = 1; attempt <= ROUND_TEST_HEAD_ATTEMPTS; attempt++) {
         const remaining = fileDeadline - input.now()
         if (remaining <= 0) {
-          detail = 'no time was left for further attempts'
+          if (input.signal?.aborted) {
+            everyRemaining('cancelled')
+            rerunsOf(failure.test).atHead = { attempts, detail: 'cancelled' }
+            return verdicts
+          }
+          timeLimit = { timedOut: true, detail: 'no time was left for further attempts' }
           break
         }
         const run = await superviseChild({
@@ -2404,20 +2425,22 @@ async function rerunFailures(input: {
           deadlineMs: Math.max(1, remaining),
           ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
         })
-        if (run.interrupted === 'cancel') {
+        if (run.interrupted === 'cancel' || input.signal?.aborted) {
           everyRemaining('cancelled')
           rerunsOf(failure.test).atHead = { attempts, detail: 'cancelled' }
           return verdicts
         }
         if (run.interrupted === 'deadline') {
-          detail = "timed out at the file's time limit"
+          const failedNames = failedCaseNames(`${run.stdout}\n${run.stderr}`)
+          if (failedNames.length > 0) attempts.push({ outcome: 'failed', failedNames })
+          timeLimit = { timedOut: true, detail: "timed out at the file's time limit" }
           break
         }
         const result = attemptOf(run, 'head attempt')
         attempts.push(result)
         if (result.outcome !== 'passed') break
       }
-      rerunsOf(failure.test).atHead = { attempts, ...(detail !== undefined ? { detail } : {}) }
+      rerunsOf(failure.test).atHead = { attempts, ...timeLimit }
     }
     const lockfiles = await runGit(
       ['diff', '--quiet', base, input.head, '--', ...DEPENDENCY_LOCKFILES],
