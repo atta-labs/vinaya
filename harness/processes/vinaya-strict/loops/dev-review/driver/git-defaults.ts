@@ -352,7 +352,8 @@ export function defaultReadDefaultBranchTip(remoteUrl: string | null): string | 
   let remote: string
   try {
     remote = execFileSync('git', ['ls-remote', remoteUrl, 'refs/heads/main'], {
-      cwd: tmpdir(),
+      // A folder no Developer can put a repository in, whose settings git would obey.
+      cwd: '/',
       encoding: 'utf8',
       timeout: 30_000,
       stdio: ['ignore', 'pipe', 'pipe']

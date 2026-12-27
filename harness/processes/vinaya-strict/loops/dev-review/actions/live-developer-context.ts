@@ -53,6 +53,7 @@ import {
   worktreePathsAsAt
 } from '../driver/git-defaults.js'
 import {
+  CopyReadError,
   judgeOwnHistory,
   OwnHistory,
   ownHistoryPath,
@@ -856,20 +857,22 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       const stale = refreshed.remoteFailure !== null
       let own: OwnJudgement
       try {
-        own = withBranchProgramsOff(() =>
-          judgeOwnHistory({
-            history,
-            worktree,
-            head,
-            stale,
-            fromPushed: rangeHead !== null,
-            fastForwardBase: state.publicationFastForwardBase,
-            conflictRetry: state.pendingConflictFiles !== null
-          })
+        own = await driverWrite(async () =>
+          withBranchProgramsOff(() =>
+            judgeOwnHistory({
+              history,
+              worktree,
+              head,
+              stale,
+              fromPushed: rangeHead !== null,
+              fastForwardBase: state.publicationFastForwardBase,
+              conflictRetry: state.pendingConflictFiles !== null
+            })
+          )
         )
       } catch (err) {
-        // A copy that cannot answer is made afresh by the next call.
-        await driverWrite(async () => history.discard())
+        // A copy git cannot read is made afresh by the next call; a failure of the worktree keeps it.
+        if (err instanceof CopyReadError) await driverWrite(async () => history.discard())
         return ownRefusal(
           `the changes could not be listed: ${firstErrorLine(err instanceof Error ? err.message : String(err), 'git gave no error text')}`
         )

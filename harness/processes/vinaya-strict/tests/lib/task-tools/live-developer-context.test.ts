@@ -2565,6 +2565,53 @@ for (const agent of ['claude', 'codex'] as const) {
         }))
     }
 
+    const NEW_HOOK = '.vinaya/hooks/pre-push'
+
+    test("a line in the worktree's exclude file cannot hide a new protected file", () =>
+      withOwnScene(async (scene) => {
+        scene.write(NEW_HOOK, 'new\n')
+        mkdirSync(join(scene.root, '.git/info'), { recursive: true })
+        writeFileSync(join(scene.root, '.git/info/exclude'), `${NEW_HOOK}\n`)
+        expect(scene.git('status', '--porcelain', '--untracked-files=all')).toBe('')
+        await expectBothRefused(scene, agent, ['protected-path'])
+      }))
+
+    test('an ignore file the task wrote cannot hide a new protected file', () =>
+      withOwnScene(async (scene) => {
+        scene.write(NEW_HOOK, 'new\n')
+        scene.write('.vinaya/.gitignore', '*\n')
+        expect(scene.git('status', '--porcelain', '--untracked-files=all')).toBe('')
+        await expectBothRefused(scene, agent, ['protected-path'])
+      }))
+
+    test("a forged tree in the worktree's objects cannot hide a staged protected edit", () =>
+      withOwnScene(async (scene) => {
+        const committed = scene.git('rev-parse', 'HEAD:.vinaya/hooks')
+        scene.write(OWN_HOOK, 'edited\n')
+        scene.git('add', '-A')
+        const edited = scene.git('rev-parse', `${scene.git('write-tree')}:.vinaya/hooks`)
+        const object = (id: string) => join(scene.root, '.git/objects', id.slice(0, 2), id.slice(2))
+        rmSync(object(committed), { force: true })
+        writeFileSync(object(committed), readFileSync(object(edited)))
+        await expectBothRefused(scene, agent, ['protected-path'])
+      }))
+
+    test("a repository around the temporary folder does not redirect the remote's listing", () =>
+      withOwnScene(async (scene) => {
+        const temporary = join(scene.hold, 'temporary')
+        mkdirSync(temporary)
+        fixtureGit(temporary, 'init', '-q')
+        fixtureGit(temporary, 'config', `url.${join(scene.hold, 'elsewhere')}.insteadOf`, scene.remote)
+        const before = process.env.TMPDIR
+        process.env.TMPDIR = temporary
+        try {
+          expect(await scene.context(agent).runChecks()).toMatchObject({ ok: true })
+        } finally {
+          if (before === undefined) delete process.env.TMPDIR
+          else process.env.TMPDIR = before
+        }
+      }))
+
     test('a copy that lacks a commit after a finished fetch refuses, naming the reason', () =>
       withOwnScene(async (scene) => {
         scene.write('notes/one.txt', 'one\n')
@@ -2577,7 +2624,7 @@ for (const agent of ['claude', 'codex'] as const) {
           ok: false,
           error: { errorClass: 'policy_refusal', retryDisposition: 'same_attempt', check: 'own-history' }
         })
-        if (!result.ok) expect(result.error.output).toMatch(/lacks a commit|could not be fetched from the worktree/)
+        if (!result.ok) expect(result.error.output).toContain('the copy lacks a commit of the task')
         expect(scene.started).toEqual([])
       }))
 
@@ -2630,6 +2677,15 @@ for (const agent of ['claude', 'codex'] as const) {
     const accepted = async (scene: OwnScene) => {
       expect(await scene.context(agent).runChecks()).toMatchObject({ ok: true })
     }
+
+    test("a file the default branch's ignore rules name is no change", () =>
+      withOwnScene(async (scene) => {
+        scene.moveDefault('.gitignore', '*.log\n')
+        scene.git('merge', '-q', '--no-edit', '--no-ff', 'main')
+        taskWork(scene)
+        scene.write('.vinaya/hooks/debug.log', 'noise\n')
+        await accepted(scene)
+      }))
 
     test('a protected path only the default branch moved, merged and committed', () =>
       withOwnScene(async (scene) => {

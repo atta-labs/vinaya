@@ -2,9 +2,9 @@
  * The controller's own copy of a task's history: where it lies, how it is filled, and what it says the task changed.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, type Stats, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { runPath } from '@harness/kernel/run-paths.js'
 import { firstErrorLine } from '../actions/live-developer-context.js'
 import {
@@ -45,8 +45,11 @@ const REPOSITORY_VARIABLES = [
   'GIT_SHALLOW_FILE'
 ]
 
-/** No clean-up in the background, which would write into the control folder after the call, and no hook or monitor. */
-const COPY_SETTINGS = [
+/**
+ * No clean-up in the background, which would write into the control folder after the call, and no hook or monitor. A
+ * function, since this module and `git-defaults.js` load each other and `NO_HOOKS` may not be set yet at load time.
+ */
+const copySettings = (): string[] => [
   '-c',
   'gc.auto=0',
   '-c',
@@ -59,6 +62,9 @@ const COPY_SETTINGS = [
   '-c',
   'core.fsmonitor=false'
 ]
+
+/** Where a git command that names no repository runs: a folder no Developer can put one in. */
+const NO_REPOSITORY_CWD = '/'
 
 /** The short environment of every git command that reads the copy or the worktree for it: no user or system settings. */
 function copyEnv(): NodeJS.ProcessEnv {
@@ -99,7 +105,12 @@ type GitRun = { ok: true; stdout: string } | { ok: false; reason: string }
  */
 function runGitWithin(args: readonly string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<GitRun> {
   return new Promise((done) => {
-    const child = spawn('git', [...args], { cwd: tmpdir(), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('git', [...args], {
+      cwd: NO_REPOSITORY_CWD,
+      env,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
     let stdout = ''
     let stderr = ''
     let timedOut = false
@@ -145,18 +156,58 @@ function removeLocks(dir: string): void {
 /** The two places the copy fetches from: the configured remote and the task's worktree. */
 type CopySource = 'configured' | 'worktree'
 
+/** git could not read the copy itself, so the copy is made afresh. */
+export class CopyReadError extends Error {}
+
+/** The operator's own ignore file, which the controller's commit honours and no Developer sandbox may write. */
+function operatorExcludesFile(dir: string): string {
+  try {
+    const named = execFileSync('git', [`--git-dir=${dir}`, 'config', '--path', '--get', 'core.excludesFile'], {
+      cwd: NO_REPOSITORY_CWD,
+      env: remoteEnv(),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    }).trim()
+    if (named) return named
+  } catch {
+    // Unset: git's own default place.
+  }
+  return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'ignore')
+}
+
+/** The `.gitignore` files of a tree listing, as their paths and content ids. */
+function ignoreFiles(listing: string): { path: string; id: string }[] {
+  return [...parseTreeListing(listing)]
+    .filter(([path, entry]) => /(^|\/)\.gitignore$/.test(path) && entry.startsWith('100'))
+    .map(([path, entry]) => ({ path, id: entry.slice(entry.indexOf(' ') + 1) }))
+}
+
+function statOf(path: string): Stats | null {
+  try {
+    return lstatSync(path)
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    throw err
+  }
+}
+
 /** The controller's copy. Every read runs on the copy alone, with `copyEnv`, and never fetches a missing object. */
 export class OwnHistory {
   constructor(readonly dir: string) {}
 
   private read(args: readonly string[]): string {
-    return execFileSync('git', [`--git-dir=${this.dir}`, ...COPY_SETTINGS, ...args], {
-      cwd: tmpdir(),
-      env: copyEnv(),
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 256 * 1024 * 1024
-    })
+    try {
+      return execFileSync('git', [`--git-dir=${this.dir}`, ...copySettings(), ...args], {
+        cwd: tmpdir(),
+        env: copyEnv(),
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 256 * 1024 * 1024
+      })
+    } catch (err) {
+      throw new CopyReadError(err instanceof Error ? err.message : String(err))
+    }
   }
 
   private ok(args: readonly string[]): string | null {
@@ -249,6 +300,102 @@ export class OwnHistory {
     writeFileSync(join(this.dir, DECLARED_OUTPUTS_FILE), `${JSON.stringify([...paths].sort())}\n`)
   }
 
+  /**
+   * Fetches the content of the default branch's `.gitignore` files, the only file contents the copy holds. Answers why
+   * it could not, or `null`.
+   */
+  async holdIgnoreFiles(env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string | null> {
+    const tip = this.tip()
+    if (tip === null) return null
+    for (const { id } of ignoreFiles(this.read(['ls-tree', '-r', '-z', '--full-tree', tip]))) {
+      if (this.ok(['cat-file', '-e', id]) !== null) continue
+      const { GIT_NO_LAZY_FETCH: _, ...lazy } = env
+      const got = await runGitWithin(
+        [`--git-dir=${this.dir}`, ...copySettings(), 'cat-file', '-e', id],
+        lazy,
+        timeoutMs
+      )
+      if (!got.ok) return got.reason
+    }
+    return null
+  }
+
+  /**
+   * The paths the worktree's files hold otherwise than `head`: changed, gone or untracked. Read by git of the copy, with
+   * an index of its own, so nothing the worktree's git folder says of a file is asked: not its index, its objects or its
+   * exclude file. A file is ignored only by the `.gitignore` files the default branch commits and the operator's own.
+   */
+  differingFiles(worktree: string, head: string): string[] {
+    if (!existsSync(worktree)) return []
+    const scratch = join(this.dir, 'vinaya-worktree')
+    rmSync(scratch, { recursive: true, force: true })
+    const rules = join(scratch, 'rules')
+    mkdirSync(rules, { recursive: true })
+    try {
+      const env = { ...copyEnv(), GIT_INDEX_FILE: join(scratch, 'index') }
+      const excludes = operatorExcludesFile(this.dir)
+      const git = (tree: string, args: readonly string[], input?: string): string =>
+        execFileSync(
+          'git',
+          [
+            `--git-dir=${this.dir}`,
+            `--work-tree=${tree}`,
+            ...copySettings(),
+            '-c',
+            `core.excludesFile=${excludes}`,
+            ...args
+          ],
+          {
+            cwd: tree,
+            env,
+            encoding: 'utf8',
+            stdio: ['pipe', 'pipe', 'pipe'],
+            maxBuffer: 256 * 1024 * 1024,
+            ...(input === undefined ? {} : { input })
+          }
+        )
+      const root = resolve(worktree)
+      git(root, ['read-tree', head])
+      git(root, ['update-index', '-q', '--refresh'])
+      const changed = git(root, ['diff-files', '--name-only', '--no-renames', '--ignore-submodules=dirty', '-z'])
+        .split('\0')
+        .filter(Boolean)
+
+      const tip = this.tip()
+      const listing = tip === null ? '' : this.read(['ls-tree', '-r', '-z', '--full-tree', tip])
+      for (const { path, id } of ignoreFiles(listing)) {
+        // A content the copy does not hold ignores nothing, which only adds to the listing.
+        if (this.ok(['cat-file', '-e', id]) === null) continue
+        mkdirSync(dirname(join(rules, path)), { recursive: true })
+        writeFileSync(join(rules, path), this.read(['cat-file', 'blob', id]))
+      }
+
+      // Every untracked path, a folder with nothing tracked as one name, then opened only when no rule ignores it.
+      let batch = git(root, ['ls-files', '--others', '--directory', '--no-empty-directory', '-z'])
+        .split('\0')
+        .filter(Boolean)
+        .map((path) => path.replace(/\/$/, ''))
+      const untracked: string[] = []
+      while (batch.length > 0) {
+        for (const path of batch)
+          if (statOf(join(root, path))?.isDirectory() && statOf(join(rules, path)) === null)
+            mkdirSync(join(rules, path), { recursive: true })
+        const ignored = ignoredByRules(git, rules, batch)
+        const next: string[] = []
+        for (const path of batch) {
+          if (ignored.has(path)) continue
+          if (!statOf(join(root, path))?.isDirectory()) untracked.push(path)
+          else if (statOf(join(root, path, '.git')) !== null) untracked.push(`${path}/`)
+          else for (const name of readdirSync(join(root, path))) next.push(`${path}/${name}`)
+        }
+        batch = next
+      }
+      return [...changed, ...untracked]
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  }
+
   /** Whether the copy holds every commit the named ones reach. */
   connected(commits: readonly string[]): boolean {
     return !existsSync(join(this.dir, 'shallow')) && this.ok(['rev-list', '--quiet', ...commits, '--']) !== null
@@ -323,6 +470,33 @@ export type OwnHistoryRefreshInput = {
   timeoutMs?: number
 }
 
+/** Which of `paths` the ignore files under `rules` ignore. */
+function ignoredByRules(
+  git: (tree: string, args: readonly string[], input?: string) => string,
+  rules: string,
+  paths: readonly string[]
+): Set<string> {
+  let out: string
+  try {
+    // `./` keeps a name that begins with a colon from reading as a pattern.
+    const input = `${paths.map((path) => `./${path}`).join('\0')}\0`
+    out = git(rules, ['check-ignore', '--no-index', '-v', '-n', '-z', '--stdin'], input)
+  } catch (err) {
+    // Exit 1 says that no path matched.
+    const failed = err as { status?: number; stdout?: string }
+    if (failed.status !== 1) throw err
+    out = String(failed.stdout ?? '')
+  }
+  const fields = out.split('\0')
+  const ignored = new Set<string>()
+  // Four fields a path: the rule's file, its line, its pattern and the path.
+  for (let at = 0; at + 3 < fields.length; at += 4) {
+    const pattern = fields[at + 2] ?? ''
+    if (pattern !== '' && !pattern.startsWith('!')) ignored.add((fields[at + 3] ?? '').replace(/^\.\//, ''))
+  }
+  return ignored
+}
+
 const LIST_TIMEOUT_MS = 30_000
 const REMOTE_FETCH_TIMEOUT_MS = 180_000
 const WORKTREE_FETCH_TIMEOUT_MS = 120_000
@@ -330,7 +504,7 @@ const WORKTREE_FETCH_TIMEOUT_MS = 120_000
 /** A fetch into the copy of names and content ids only, which is all a decision needs. */
 const fetchIntoCopy = (dir: string, extra: readonly string[]): string[] => [
   `--git-dir=${dir}`,
-  ...COPY_SETTINGS,
+  ...copySettings(),
   'fetch',
   '-q',
   '--no-tags',
@@ -391,7 +565,9 @@ async function fetchFromRemote(history: OwnHistory, input: OwnHistoryRefreshInpu
   const main = 'refs/heads/main'
   const task = `refs/heads/${input.branch}`
   const env = remoteEnv()
-  const listed = await runGitWithin(['ls-remote', input.remoteUrl, main, task], env, input.timeoutMs ?? LIST_TIMEOUT_MS)
+  // Names the copy, so no repository around the working folder is found and its settings obeyed.
+  const list = [`--git-dir=${history.dir}`, 'ls-remote', input.remoteUrl, main, task]
+  const listed = await runGitWithin(list, env, input.timeoutMs ?? LIST_TIMEOUT_MS)
   if (!listed.ok) return listed.reason
   const refs = new Set(listed.stdout.split('\n').map((line) => line.split('\t')[1]))
   if (!refs.has(main)) return 'the remote lists no default branch'
@@ -406,7 +582,7 @@ async function fetchFromRemote(history: OwnHistory, input: OwnHistoryRefreshInpu
     return fetched.reason
   }
   if (!refs.has(task)) rmSync(join(history.dir, PUSHED_REF), { force: true })
-  return null
+  return history.holdIgnoreFiles(env, input.timeoutMs ?? REMOTE_FETCH_TIMEOUT_MS)
 }
 
 /** What the copy and the worktree together say the task changed. */
@@ -423,6 +599,18 @@ export type OwnJudgement = {
   /** Every changed path: the committed ones from the copy, the uncommitted ones from the worktree. */
   changedPaths: string[]
   uncommitted: Set<string>
+}
+
+/** The files a sparse checkout left out of the worktree; `core.sparseCheckout` is read from settings no Developer writes. */
+function sparseLeftOut(worktree: string): Set<string> {
+  if (gitOk(worktree, ['config', '--bool', 'core.sparseCheckout']) !== 'true') return new Set()
+  return new Set(
+    (gitOk(worktree, ['ls-files', '-t', '-z']) ?? '')
+      .split('\0')
+      .filter((entry) => entry.startsWith('S '))
+      .map((entry) => entry.slice(2))
+      .filter((path) => !existsSync(join(worktree, path)))
+  )
 }
 
 /**
@@ -465,13 +653,26 @@ export function judgeOwnHistory(input: {
     committed.push(...history.diff(tip, head).filter((path) => advanced.has(path)))
   }
   if (stale) committed.push(...history.pathsOfCommitsOutside(head, tip))
-  const uncommitted = uncommittedPaths(worktree)
-  if (uncommitted === null) throw new Error('the uncommitted files of the worktree could not be listed')
-  let changedPaths = [...new Set([...committed, ...uncommitted])]
+  const listed = uncommittedPaths(worktree)
+  if (listed === null) throw new Error('the uncommitted files of the worktree could not be listed')
+  // The worktree's own listing can leave a file out, so the files are also read against the copy.
+  const uncommitted = [...new Set([...listed, ...history.differingFiles(worktree, head)])]
+  // A file a sparse checkout left out is no change.
+  const leftOut = sparseLeftOut(worktree)
+  let changedPaths = [...new Set([...committed, ...uncommitted.filter((path) => !leftOut.has(path))])]
   // What the worktree holds exactly as the commit being merged does is what the open merge brings in.
   if (incoming !== null && !stale) {
     const brought = new Set(worktreePathsMatching(worktree, history.entries(incoming, changedPaths), changedPaths))
     changedPaths = changedPaths.filter((path) => !brought.has(path))
   }
-  return { history, head, tip, base, stale, incoming, changedPaths, uncommitted: new Set(uncommitted) }
+  return {
+    history,
+    head,
+    tip,
+    base,
+    stale,
+    incoming,
+    changedPaths,
+    uncommitted: new Set(uncommitted.filter((path) => !leftOut.has(path)))
+  }
 }
