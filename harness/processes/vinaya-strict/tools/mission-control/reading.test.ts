@@ -1661,13 +1661,114 @@ describe('the record reading — a pause for a GitHub limit', () => {
     expect(task.state).toBe('presumed_dead')
   })
 
-  it('a pause like the one for a GitHub limit with another cause still waits for a person', async () => {
-    const events = await limitPaused(504, 'forge-timeout')
-    const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + MIN).picture)
-    expect(task).toMatchObject({ state: 'needs_you', reason: 'paused: a role or file the round needed was missing' })
+  it('a pause like the one for a GitHub limit with no cause still waits for a person', async () => {
+    const { runId, log } = startRun(504)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'infrastructure' })
+    const task = only(tick(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)), T0 + MIN).picture)
+    expect(task).toMatchObject({
+      state: 'needs_you',
+      reason: 'paused: a step could not be carried out and the cause is not known'
+    })
+  })
+})
 
-    const decided = await limitPaused(505, 'forge-timeout', true)
-    const stopped = only(reduceAllRecords(emptyPicture(), decided))
-    expect(stopped.feed.some((entry) => entry.text.includes('A person has to act.'))).toBe(true)
+const RETRIED = [
+  ['infrastructure', 'forge-timeout', 'the connection to GitHub failed'],
+  ['developer_forge_outage', 'forge-unreadable', 'GitHub could not be read'],
+  ['developer_blocked_recovery', 'unknown', 'a step could not be carried out and the cause is not known'],
+  ['developer_turn_no_adapter', 'agent-launch-failed', 'the agent failed to start or to finish']
+] as const
+
+describe('the record reading — a paused run that retries by itself', () => {
+  type Before = 'none' | 'stop' | 'ready'
+  let next = 600
+
+  function retrying(task: number, why: string, cause: (typeof RETRIED)[number][1], before: Before) {
+    const { runId, log } = startRun(task)
+    log.round.started({ number: 1 })
+    if (before === 'stop') log.run.stopRuleMet({ rule: 'person_stop' })
+    if (before === 'ready') log.run.stopRuleMet({ rule: 'approved' })
+    log.run.paused({ round: 1, why, cause })
+    return { runId, log }
+  }
+  const read = async (runId: string, at = T0 + MIN) =>
+    only(tick(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)), at).picture)
+
+  for (const [why, cause, words] of RETRIED) {
+    it(`a paused run that retries by itself is running, for ${why}`, async () => {
+      for (const before of ['none', 'stop', 'ready'] as const) {
+        next += 1
+        const task = await read(retrying(next, why, cause, before).runId)
+        expect(task).toMatchObject({ state: 'running', whoActs: 'the loop', attentionSince: null })
+        expect(task.nowLine).toBe(`The loop paused itself: ${words}.`)
+        expect(task.feed.filter((entry) => entry.personNeeded || entry.kind === 'blocked')).toEqual([])
+      }
+    })
+  }
+
+  it('a paused run that retries by itself is presumed dead after ten silent minutes', async () => {
+    const { runId } = retrying(620, 'infrastructure', 'forge-timeout', 'ready')
+    expect((await read(runId, T0 + PRESUMED_DEAD_AFTER_MS + MIN)).state).toBe('presumed_dead')
+  })
+
+  it('a paused run that retries by itself needs a look once its driver exits', async () => {
+    const { runId, log } = retrying(621, 'infrastructure', 'forge-timeout', 'ready')
+    log.run.exited({ kind: 'paused', code: 0 })
+    expect((await read(runId)).state).toBe('needs_a_look')
+  })
+})
+
+describe('the record reading — a paused run that asks a person', () => {
+  const WORDS = 'the connection to GitHub failed'
+  const question = (log: LogHandle) =>
+    log.person.asked({ kind: 'strategy', key: 'q', why: 'escalation', startTime: T0 })
+
+  for (const [number, order] of [
+    [630, 'before'],
+    [631, 'after']
+  ] as const) {
+    it(`a paused run that asks a person needs you, the question ${order} the pause`, async () => {
+      const { runId, log } = startRun(number)
+      log.round.started({ number: 1 })
+      log.run.stopRuleMet({ rule: 'person_stop' })
+      if (order === 'before') question(log)
+      log.run.paused({ round: 1, why: 'developer_forge_outage', cause: 'forge-timeout' })
+      if (order === 'after') question(log)
+      const paused = only(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)))
+      expect(paused).toMatchObject({ state: 'needs_you', reason: `paused: ${WORDS}` })
+      expect(paused.nowLine).toBe(`Paused: ${WORDS}.`)
+      expect(paused.feed.filter((e) => e.personNeeded).map((e) => e.text)).toContain('Waiting for a person.')
+    })
+  }
+
+  it('a paused run that asks a person runs again once the question is answered', async () => {
+    const { runId, log } = startRun(632)
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'person_stop' })
+    log.run.paused({ round: 1, why: 'infrastructure', cause: 'forge-timeout' })
+    question(log)
+    log.person.answered({ kind: 'strategy', spanId: 'unused', by: 'principal', startTime: T0 })
+    const task = only(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)))
+    expect(task).toMatchObject({ state: 'running', whoActs: 'the loop' })
+  })
+
+  it('a paused run that asks a person never shows a cause outside the closed list', async () => {
+    const SECRET = 'SENTINEL-CAUSE-7c2'
+    const { runId, log } = startRun(633)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'infrastructure', cause: 'forge-timeout' })
+    question(log)
+    const events = (await recordsOf(runId, T0)).map((event) =>
+      event.record.attributes[A.pauseCause] === undefined
+        ? event
+        : {
+            ...event,
+            record: { ...event.record, attributes: { ...event.record.attributes, [A.pauseCause]: SECRET } }
+          }
+    )
+    const picture = reduceAllRecords(emptyPicture(), events)
+    expect(only(picture).state).toBe('needs_you')
+    expect(JSON.stringify(picture)).not.toContain(SECRET)
   })
 })

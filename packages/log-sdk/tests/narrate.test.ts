@@ -5,6 +5,8 @@ import {
   narrate,
   NARRATION_KINDS,
   type OtelRecord,
+  PAUSE_CAUSES,
+  pauseWords,
   reasonWaitsOn,
   type SeatNames,
   SPAN_NAMES as S
@@ -173,14 +175,65 @@ test('a pause recorded with the cause of a GitHub limit says the run goes on by 
   expect(reasonWaitsOn('infrastructure', null, 'forge-rate-limit')).toBe('loop')
 })
 
-test('a GitHub limit is the one cause that changes a pause line: another cause and none keep the present line', () => {
-  const present = {
+const UNKNOWN_WORDS = 'a step could not be carried out and the cause is not known'
+const PERSON_CAUSES: readonly string[] = ['sign-in-refused', 'usage-limit']
+const NAMED_CAUSES = PAUSE_CAUSES.filter((cause) => cause !== 'other' && cause !== 'unknown')
+const infrastructure = (cause?: string, why = 'infrastructure') =>
+  narrate(record(E.pauseStarted, { [A.pauseWhy]: why, ...(cause === undefined ? {} : { [A.pauseCause]: cause }) }))
+
+test('an infrastructure pause names its cause: every listed cause has words, each named one its own', () => {
+  for (const cause of PAUSE_CAUSES) expect(pauseWords(null, null, cause)).toBeString()
+  const named = NAMED_CAUSES.map((cause) => pauseWords('infrastructure', null, cause))
+  expect(new Set(named).size).toBe(NAMED_CAUSES.length)
+  expect(named).not.toContain(UNKNOWN_WORDS)
+})
+
+test('an infrastructure pause names its cause: an unknown one is said to be unknown, and no line guesses one', () => {
+  for (const cause of ['other', 'unknown', undefined]) {
+    expect(infrastructure(cause)?.text).toEndWith(`: ${UNKNOWN_WORDS}.`)
+  }
+  for (const cause of [...PAUSE_CAUSES, undefined]) {
+    expect(infrastructure(cause)?.text).not.toContain('needed was missing')
+  }
+})
+
+test('an infrastructure pause names its cause whatever reason code it records', () => {
+  expect(infrastructure('forge-timeout', 'developer_forge_outage')).toEqual({
+    kind: 'paused',
+    text: `The loop paused itself: ${pauseWords(null, null, 'forge-timeout')}.`
+  })
+  expect(infrastructure('sign-in-refused')).toEqual({
     kind: 'blocked',
-    text: 'The loop paused for a person: a role or file the round needed was missing.'
-  } as const
-  expect(narrate(record(E.pauseStarted, { [A.pauseWhy]: 'infrastructure' }))).toEqual(present)
-  expect(narrate(record(E.pauseStarted, { [A.pauseWhy]: 'infrastructure', [A.pauseCause]: 'forge-timeout' }))).toEqual(
-    present
-  )
-  expect(reasonWaitsOn('infrastructure', null, 'forge-timeout')).toBe('person')
+    text: `The loop paused for a person: ${pauseWords(null, null, 'sign-in-refused')}.`
+  })
+})
+
+test('an infrastructure pause names its cause, and a reason code with words of its own keeps them beside unknown', () => {
+  expect(pauseWords('sandbox_refused', null, 'unknown')).toBe(pauseWords('sandbox_refused'))
+  expect(pauseWords('sandbox_refused', null, 'other')).toBe(pauseWords('sandbox_refused'))
+  expect(pauseWords('developer_turn_stale', null, 'unknown')).toBe(UNKNOWN_WORDS)
+  expect(pauseWords('infrastructure', null, 'free text')).toBe(UNKNOWN_WORDS)
+  expect(pauseWords('nothing', null, 'constructor')).toBeNull()
+})
+
+test('who an infrastructure pause waits on: a person for a refused sign-in and a used-up usage limit', () => {
+  for (const cause of PERSON_CAUSES) expect(reasonWaitsOn('infrastructure', null, cause)).toBe('person')
+})
+
+test('who an infrastructure pause waits on: a person when no cause is recorded', () => {
+  expect(reasonWaitsOn('infrastructure')).toBe('person')
+  expect(reasonWaitsOn('infrastructure', null, 'free text')).toBe('person')
+})
+
+test('who an infrastructure pause waits on: the loop for every other cause', () => {
+  for (const cause of PAUSE_CAUSES.filter((c) => !PERSON_CAUSES.includes(c))) {
+    expect(reasonWaitsOn('infrastructure', null, cause)).toBe('loop')
+  }
+})
+
+test('who an infrastructure pause waits on does not depend on the reason code beside a cause', () => {
+  for (const code of ['developer_blocked_recovery', 'developer_forge_outage']) {
+    expect(reasonWaitsOn(code, null, 'forge-timeout')).toBe('loop')
+    expect(reasonWaitsOn(code, null, 'usage-limit')).toBe('person')
+  }
 })
