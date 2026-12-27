@@ -2456,10 +2456,21 @@ export interface SuperviseDeps {
   narrate: (line: string) => void
   /** Reports a stop the Principal must read; best effort. */
   reportStop: (outcome: SuperviseOutcome, detail: string) => void
+  /** Records the question of a held pause that asked nobody, when supervision ends and nothing will retry it. */
+  askAboutHeldPause?: () => void
   /** Writes one driver-attributed record of an automatic restart; best effort. */
   recordRecovery: (detail: { attempt: number; cause: string }) => void
   /** The cap; absent, `MAX_INFRASTRUCTURE_RETRIES`. */
   max?: number
+}
+
+/**
+ * Asks about the task's held pause when it asked nobody and nothing will retry it. A pause with no escalation id of
+ * its own has no record to read.
+ */
+export function askAboutHeldPause(runtimeDir: string, task: number): void {
+  const held = readPauseState(runtimeDir, task)
+  if (held?.escalationId !== undefined) askAboutUnretriedPause(task, held.escalationId)
 }
 
 /** A child that was killed, or exited with a code the runner never returns, did not end on its own terms. */
@@ -2511,7 +2522,18 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
       return null
     }
   }
+  const askAboutLeftPause = (): void => {
+    try {
+      deps.askAboutHeldPause?.()
+    } catch (error) {
+      deps.narrate(
+        `the question for the held pause could not be recorded: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
   const stop = (outcome: SuperviseOutcome, exitCode: number, detail?: string): SuperviseResult => {
+    // These ends leave a held pause with nobody to retry it. A cancel ends the task, and another live driver owns it.
+    if (outcome === 'spent' || outcome === 'budget_unreadable' || outcome === 'refresh_failed') askAboutLeftPause()
     if (detail !== undefined) {
       deps.narrate(detail)
       try {
@@ -2627,7 +2649,11 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
           SIGNAL_EXIT_CODE[stopSignal],
           `the child watching the published pull request was stopped by ${stopSignal}; the child is not restarted`
         )
-      if (!childCrashed(exit)) return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
+      if (!childCrashed(exit)) {
+        // Exit 2 is a child that failed or refused to start, so it may never have waited in the held pause.
+        if (exit.code === 2) askAboutLeftPause()
+        return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
+      }
       cause =
         exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`
     }

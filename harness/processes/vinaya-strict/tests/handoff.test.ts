@@ -34,7 +34,13 @@ import {
 } from '../executing/handoff'
 import { createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
 import { heldReviews } from './round-fakes'
-import { liveResumeDeps, watchForRuling } from '../bin/run-lifecycle'
+import {
+  askAboutHeldPause,
+  liveResumeDeps,
+  type SuperviseDeps,
+  superviseEngine,
+  watchForRuling
+} from '../bin/run-lifecycle'
 import { recordedHandoff } from './handoff-fakes'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
 import { cleanupWorlds, type LoopWorld, makeWorld, withWorldEnv } from './driver/dev-review-loop-harness'
@@ -744,6 +750,39 @@ describe('a retried pause asks nobody', () => {
       askAboutUnretriedPause(world.task, `${world.task}-1-${world.head}`)
       expect(askedIn(world)).toHaveLength(0)
     })
+  })
+
+  test('a retried pause asks nobody: a supervisor that gives up on a crashed child records the question', async () => {
+    const stops: [Partial<SuperviseDeps>, number][] = [
+      [{ readBudget: () => MAX_INFRASTRUCTURE_RETRIES }, 1],
+      [{ readBudget: () => null }, 1],
+      [{ spawnChild: () => ({ pid: 1, exited: Promise.resolve({ code: 2, signal: null }) }) }, 1],
+      // Another live driver owns the pause, and a child that ended well left nothing unwatched.
+      [{ liveDriver: () => ({ pid: 2 }) as never }, 0],
+      [{ spawnChild: () => ({ pid: 1, exited: Promise.resolve({ code: 0, signal: null }) }) }, 0]
+    ]
+    for (const [stopsBy, questions] of stops) {
+      const world = makeWorld()
+      await withWorldEnv(world, async () => {
+        runRecorder().bind({})
+        pauseOf(world, failed, 3)
+        expect(askedIn(world)).toHaveLength(0)
+        await superviseEngine({
+          spawnChild: () => ({ pid: 1, exited: Promise.resolve({ code: null, signal: 'SIGKILL' }) }),
+          readBudget: () => 0,
+          recordRestart: () => 1,
+          liveDriver: () => null,
+          fenceChild: () => {},
+          cancelled: () => false,
+          narrate: () => {},
+          reportStop: () => {},
+          recordRecovery: () => {},
+          askAboutHeldPause: () => askAboutHeldPause(world.runtimeDir, world.task),
+          ...stopsBy
+        })
+        expect(askedIn(world)).toHaveLength(questions)
+      })
+    }
   })
 
   test('a retried pause asks nobody: the repeat of a later pause at one head records its question and answer', async () => {
