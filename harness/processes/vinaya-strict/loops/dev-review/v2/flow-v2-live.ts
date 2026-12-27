@@ -1101,7 +1101,14 @@ export async function runReadyGateLive(input: {
   const drift = await worktreeDrift(input.worktreePath, input.head, input.signal)
   if (drift !== null) {
     log(`ready push failed: all; refused before the hook ran: ${drift.split('\n')[0]}`)
-    return { passed: false, output: `ready push refused: ${drift}`, selection: null, failed: 'all', wallMs: 0 }
+    return {
+      passed: false,
+      output: `ready push refused: ${drift}`,
+      selection: null,
+      failed: 'all',
+      wallMs: 0,
+      refusedBeforeHook: true
+    }
   }
   const hook = input.publicationHook ?? (await prePushHookPath(input.worktreePath, input.signal))
   const hasNativeRunner = existsSync(join(input.worktreePath, REPOSITORY_LOCAL_RUN))
@@ -1112,7 +1119,8 @@ export async function runReadyGateLive(input: {
         output: 'no pre-push hook to prove the native ready tests',
         selection: null,
         failed: 'all',
-        wallMs: 0
+        wallMs: 0,
+        refusedBeforeHook: true
       }
     log(`ready push: ${NO_LOCAL_TESTS_MARKER} (the repository has no pre-push hook)`)
     return {
