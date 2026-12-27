@@ -264,6 +264,28 @@ it. No read before the refusal starts a program inside a nested repository, and
 a listing of changed files that cannot be read refuses the call. Whose change a
 file is, the judgement asks of the controller's own copy of the history, never
 of the worktree's git folder (the next paragraphs).
+
+Both flows ask the same judgement before the controller's checks after a
+Developer turn, even when a confidence-only answer would reuse the preceding
+gate result. A protected-path, inner-repository or own-history policy refusal
+makes the gate red before any check, named test or reviewer starts. The next
+Developer turn gets the refusal's paths and instructions. Restoring the
+worktree can clear the gate without a new commit. If the controller cannot
+make the judgement, it stops the step for infrastructure recovery. A failed
+read of the task's Surface is such a failure when the judgement finds a
+protected change to name. A readable task with no Surface names no
+protected paths.
+
+With a pull request open, `refresh_evidence` asks the same judgement before
+starting the report or updating the record of files beyond the Surface. A
+refusal leaves the pull request body untouched. Version 1 skips its automatic
+Evidence refresh when the preceding local gate is red, so that refresh uses
+the judgement already made for the round.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/actions.ts contains:const refused = await judgeBeforeMechanicalGates(task) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/v2-actions.ts contains:const refused = await judgeBeforeMechanicalGates(task) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:const refusal = await protectedChangeRefusal(null) -->
+
 A call that only settles a push already sent is not refused here. A hand edit
 of a generated output under the hook folder is put back before the commit, from
 the default branch or from a generated commit the controller itself recorded; a

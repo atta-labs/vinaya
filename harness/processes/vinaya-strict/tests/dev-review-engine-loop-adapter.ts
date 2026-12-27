@@ -29,6 +29,7 @@ import { probeAgentSandbox } from '@harness/kernel/adapters/agents/sandbox-probe
 import type { SandboxProbeRun } from '@harness/kernel/isolation/sandbox-probe'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import {
+  engineLiveDevToolsContext,
   liveDeveloperFacts,
   liveTaskInput,
   resumeEngine,
@@ -724,7 +725,24 @@ async function drive(
   const unavailable = async (): Promise<never> => {
     throw new Error('unused fake tool')
   }
+  const judgement = engineLiveDevToolsContext({
+    branch: BRANCH,
+    worktreePath: worktree,
+    task: TASK,
+    runtimeDir,
+    agent,
+    repo: null,
+    round: () => task.reviewRound(),
+    enginePublication: {
+      remoteUrl: repo,
+      readHead: () => head,
+      push: () => {
+        throw new Error('the fixture publishes through its own forge')
+      }
+    }
+  }).context.protectedChangeRefusal
   const devTools = createDeveloperDevToolContext({
+    ...(judgement ? { protectedChangeRefusal: judgement } : {}),
     readPublicationCheckInput: () => ({
       worktreeBranch: git('-C', worktree, 'branch', '--show-current'),
       expectedBranch: BRANCH,

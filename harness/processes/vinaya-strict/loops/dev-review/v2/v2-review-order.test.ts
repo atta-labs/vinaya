@@ -69,6 +69,7 @@ function world(
     issueNumber: 3,
     branch: 'task/x/3',
     reviewRound: () => 1,
+    bound: { protectedChangeRefusal: async () => null },
     frozenBrief: () => `**Surface in:** \`${options.surface ?? 'src'}\`\n`,
     v2: {
       roundTestsSetting: () => 'change' as const,
