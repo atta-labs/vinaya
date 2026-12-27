@@ -13,8 +13,11 @@ import {
   defaultBuildVendoredCliIfMissing,
   defaultCommitWorktree,
   pullRequestAddressFromCreateOutput,
-  pullRequestAddressOfOutcome
+  pullRequestAddressOfOutcome,
+  readPushHookStop
 } from '@harness/workflow/loops/dev-review/driver/developer-defaults.js'
+import { installVinayaCheckRegistry, coreCheckRegistry } from '../../checks/registry'
+installVinayaCheckRegistry()
 import {
   createGeneratedOutputControl,
   openMergeFilesInConflict
@@ -449,5 +452,69 @@ describe('the command that opens a draft', () => {
     } finally {
       f.dispose()
     }
+  })
+})
+
+describe('readPushHookStop reads what stopped the push', () => {
+  const stopLine = (part: string) =>
+    `vinaya pre-push: the ${part} step stopped this push — its findings are printed above; with none above it did not start, so install the dependencies and try again`
+
+  /** The check command's own output in a throwaway repository holding only these checks, then the hook's stop line. */
+  const checksStop = (): string => {
+    const repo = mkdtempSync(join(tmpdir(), 'vinaya-hook-stop-repo-'))
+    const home = mkdtempSync(join(tmpdir(), 'vinaya-hook-stop-home-'))
+    try {
+      const script = (file: string, body: string) => {
+        writeFileSync(join(repo, file), `#!/bin/sh\n${body}\n`)
+        chmodSync(join(repo, file), 0o755)
+        return `./${file}`
+      }
+      const failing = script('fail.sh', 'exit 1')
+      const checks = {
+        'team/passes': { run: script('pass.sh', 'exit 0'), scope: 'full' },
+        'team/skipped': { run: failing, scope: 'full', requiresOpenPr: true },
+        'team/slow': { run: script('slow.sh', 'exec sleep 30'), scope: 'full', timeoutMs: 500 },
+        'team/broken': { run: failing, scope: 'full' },
+        'team/advice': { run: failing, scope: 'full', advisory: true }
+      }
+      writeFileSync(join(repo, 'vinaya.config.json'), JSON.stringify({ checks }))
+      const result = Bun.spawnSync(['bun', join(import.meta.dir, '../../checks/check.ts'), '--all', '--local'], {
+        cwd: repo,
+        env: {
+          ...process.env,
+          HOME: home,
+          VINAYA_CHECK_EXCLUDE: coreCheckRegistry()
+            .map((spec) => spec.name)
+            .join(',')
+        }
+      })
+      return `${result.stdout.toString()}${result.stderr.toString()}${stopLine('checks')}\n`
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  test('the real output of the check command gives the part and the two lists', () => {
+    const output = checksStop()
+    // Every state the lists must tell apart is in the output that was read.
+    for (const mark of ['✓ team/passes', '· team/skipped', '✗ team/slow', '✗ team/broken', '✗ team/advice'])
+      expect(output).toContain(mark)
+    expect(readPushHookStop(output)).toEqual({ part: 'checks', failed: ['team/broken'], timedOut: ['team/slow'] })
+  }, 120_000)
+
+  for (const part of ['lint', 'typecheck', 'tests', 'test selection']) {
+    test(`the ${part} step is named, with no check`, () => {
+      const output = `✓ team/passes: pass (3ms)\nsomething is wrong\n${stopLine(part)}`
+      expect(readPushHookStop(output)).toEqual({ part, failed: [], timedOut: [] })
+    })
+  }
+
+  test('the last stop line wins over one a step printed', () => {
+    expect(readPushHookStop(`${stopLine('checks')}\nmore\n${stopLine('tests')}`).part).toBe('tests')
+  })
+
+  test('an output with neither line gives no part and no check', () => {
+    expect(readPushHookStop('our own hook\nrefused')).toEqual({ part: null, failed: [], timedOut: [] })
   })
 })
