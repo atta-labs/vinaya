@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { RoundView, TaskView } from '@vinaya/mission-control'
-import { clockWindow, placeOf, roundEnd } from './clock-window'
+import { clockWindow, placeOf, roundEnd, roundStart } from './clock-window'
 
 const MINUTE = 60_000
 const NOW = 1_000 * 15 * MINUTE
@@ -39,6 +39,18 @@ describe('the clock axis', () => {
     const seats = [{ seat: 'developer', state: 'done' as const, endedAt: NOW - MINUTE }]
     const short = round({ startedAt: NOW - 60 * MINUTE, wallMs: 10 * MINUTE, outcome: 'green', seats })
     expect(roundEnd(task([short]), short, NOW)).toBe(NOW - MINUTE)
+  })
+
+  test('begins a round at its Developer turn when that is earlier than the round record', () => {
+    const seats = [{ seat: 'developer', state: 'done' as const, startedAt: NOW - 20 * MINUTE }]
+    expect(roundStart(round({ startedAt: NOW - 10 * MINUTE, seats }))).toBe(NOW - 20 * MINUTE)
+  })
+
+  test('draws an open round that recorded no start from its seats', () => {
+    const seats = [{ seat: 'developer', state: 'working' as const, startedAt: NOW - 5 * MINUTE }]
+    const open = round({ seats })
+    expect([roundStart(open), roundEnd(task([open]), open, NOW)]).toEqual([NOW - 5 * MINUTE, NOW])
+    expect(roundStart(round({}))).toBeNull()
   })
 
   test('runs an open round to now only while the task still runs', () => {

@@ -5,11 +5,28 @@
  * recorded time, so the gap between two bars is a wait.
  */
 import { seatTitle, type TaskView } from '@vinaya/mission-control'
-import { ACTIVITY_GLYPH_STATE_LABELS, Button, FrameSurface, StatusMark, Text } from '../components'
+import {
+  ACTIVITY_GLYPH_STATE_LABELS,
+  ActivityGlyph,
+  Button,
+  FrameSurface,
+  PullRequestIcon,
+  StatusMark,
+  Text
+} from '../components'
 import { clockText, percentText, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
 import { cn } from '../lib/utils'
-import { type ClockWindow, clockWindow, placeOf, roundEnd } from './clock-window'
-import { lastSignClass, lastSignText, nowClass, ROW_EDGES, roundStatus, type Seat, taskSentence } from './task-words'
+import { type ClockWindow, clockWindow, placeOf, roundEnd, roundStart } from './clock-window'
+import {
+  lastSignClass,
+  lastSignText,
+  nowClass,
+  ROW_EDGES,
+  roundStatus,
+  type Seat,
+  seatMark,
+  taskSentence
+} from './task-words'
 
 export type BoardRow = { repositoryId: string; repository: string; task: TaskView }
 
@@ -17,10 +34,21 @@ const BAR_FILL: Record<Seat['state'], string> = {
   not_started: 'bg-muted-foreground/30',
   working: 'bg-foreground',
   done: 'bg-success',
-  changes_requested: 'bg-destructive',
+  // hollow and dashed, so it differs from an approval by more than colour
+  changes_requested: 'border border-dashed border-destructive bg-destructive/20',
   needs_you: 'bg-warning-ink',
   no_word: 'bg-muted-foreground/60',
   no_verdict: 'bg-muted-foreground/60'
+}
+
+/** A box's tint by how its round stands, and the one short word that fits in it. */
+function boxOf(task: TaskView, round: TaskView['rounds'][number], latest: boolean, word: string) {
+  if (latest && task.state === 'needs_you') return { tint: 'border-warning/50 bg-warning/10', short: 'Waiting' }
+  if (round.outcome === 'green') return { tint: 'border-success/50 bg-success/10', short: word }
+  if (round.outcome === 'changes_requested')
+    return { tint: 'border-destructive/50 bg-destructive/10', short: 'Changes' }
+  if (round.outcome === 'escalated') return { tint: 'border-warning/50 bg-warning/10', short: word }
+  return { tint: 'border-border bg-muted/40', short: word }
 }
 
 const COLUMNS =
@@ -36,8 +64,9 @@ function Track({ row, window, now }: { row: BoardRow; window: ClockWindow; now: 
   const rounds = [...task.rounds].sort((a, b) => a.n - b.n)
   const latest = rounds.at(-1)?.n
   const timed = rounds.flatMap((round) => {
+    const start = roundStart(round)
     const end = roundEnd(task, round, now)
-    return round.startedAt === null || end === null ? [] : [{ round, start: round.startedAt, end }]
+    return start === null || end === null ? [] : [{ round, start, end }]
   })
   const shown = timed.filter(({ end }) => end > window.from)
   const note =
@@ -63,17 +92,38 @@ function Track({ row, window, now }: { row: BoardRow; window: ClockWindow; now: 
         {shown.map(({ round, start, end }) => {
           const status = roundStatus(task, round, round.n === latest)
           const from = Math.max(start, window.from)
+          const box = boxOf(task, round, round.n === latest, status.word)
           return (
             <li
               key={round.n}
-              className='absolute inset-y-1 flex min-w-6 flex-col gap-1 overflow-hidden rounded-md border border-border bg-muted/40 px-1 py-1'
-              style={{ left: at(window, from), width: width(window, from, end) }}
+              className={cn(
+                'absolute inset-y-1 flex min-w-8 flex-col gap-1 overflow-hidden rounded-md border px-1 py-1',
+                box.tint
+              )}
+              // a box near the axis's end is held by its end, so its least width grows back into the axis
+              style={
+                placeOf(window, from) > 0.9
+                  ? { right: percentText(1 - placeOf(window, end)), width: width(window, from, end) }
+                  : { left: at(window, from), width: width(window, from, end) }
+              }
               title={`Round ${round.n}: ${status.word}`}
               data-clock-round={round.n}
             >
-              <Text as='span' size='2xs' weight='semibold' tone='foreground' className='whitespace-nowrap'>
-                R{round.n} <span className={status.ink}>{status.word}</span>
+              {/* one line high: a word that does not fit wraps below it and is cut whole, never in half */}
+              <Text
+                as='span'
+                aria-hidden
+                size='xs'
+                weight='semibold'
+                tone='foreground'
+                className='flex h-4 shrink-0 flex-wrap gap-x-1 overflow-hidden'
+              >
+                <span>R{round.n}</span>
+                <span className='whitespace-nowrap font-normal'>{box.short}</span>
               </Text>
+              <span className='sr-only'>
+                Round {round.n}: {status.word}
+              </span>
               {round.seats.map((seat) => {
                 const began = seat.startedAt ?? null
                 const ended = seat.endedAt ?? (seat.state === 'working' ? now : null)
@@ -99,6 +149,19 @@ function Track({ row, window, now }: { row: BoardRow; window: ClockWindow; now: 
           )
         })}
       </ul>
+      {task.prState === 'merged' && task.prStateSince !== null && task.prStateSince > window.from ? (
+        <span
+          className='absolute top-1/2 flex -translate-y-1/2 items-center gap-1 whitespace-nowrap pl-1'
+          // held inside the axis: near its end the marker stands against the right edge
+          style={placeOf(window, task.prStateSince) > 0.8 ? { right: 0 } : { left: at(window, task.prStateSince) }}
+          data-clock-part='merged'
+        >
+          <PullRequestIcon state='merged' className='border-transparent' />
+          <Text as='span' size='xs' family='mono' tone='muted'>
+            PR {task.pr}
+          </Text>
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -108,8 +171,9 @@ function Facts({ row, onOpen }: { row: BoardRow; onOpen: Open }) {
   const { task, repository, repositoryId } = row
   const title = taskSentence(task.title)
   const sources = task.sources ?? []
+  const seats = [...task.rounds].sort((a, b) => a.n - b.n).at(-1)?.seats ?? []
   return (
-    <div className='grid min-w-0 grid-cols-[2rem_minmax(0,1fr)] content-start gap-x-3'>
+    <div className='grid min-w-0 grid-cols-[2rem_minmax(0,1fr)_auto] content-start gap-x-3'>
       <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={false} />
       <div className='flex min-w-0 flex-col gap-1'>
         <Button
@@ -138,6 +202,17 @@ function Facts({ row, onOpen }: { row: BoardRow; onOpen: Open }) {
           ) : null}
         </Text>
       </div>
+      <span className='flex flex-col items-center gap-0.5' data-cell='seats'>
+        {seats.map((seat) => (
+          <ActivityGlyph
+            key={seat.seat}
+            mark={seatMark(seat.seat)}
+            state={seat.state}
+            seat={seat.seat}
+            animated={false}
+          />
+        ))}
+      </span>
     </div>
   )
 }
@@ -183,8 +258,8 @@ export function ClockView({ rows, now, onOpen }: { rows: BoardRow[]; now: number
   const time = (value: number) => clockText(value, zone).slice(0, 5)
   return (
     <div className='flex flex-col gap-2' data-board-part='clock'>
-      <FrameSurface className={cn('hidden px-4 py-2 @min-[1100px]/board:grid', COLUMNS)}>
-        <Text as='span' size='sm' tone='muted'>
+      <FrameSurface className={cn('grid px-4 py-2', COLUMNS)}>
+        <Text as='span' size='sm' tone='muted' className='hidden @min-[1100px]/board:block'>
           Task
         </Text>
         <div aria-hidden className='relative min-h-6'>
@@ -205,7 +280,7 @@ export function ClockView({ rows, now, onOpen }: { rows: BoardRow[]; now: number
             {time(now)}
           </Text>
         </div>
-        <Text as='span' size='sm' tone='muted'>
+        <Text as='span' size='sm' tone='muted' className='hidden @min-[1100px]/board:block'>
           Now
         </Text>
       </FrameSurface>

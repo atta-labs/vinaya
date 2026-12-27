@@ -7,9 +7,18 @@ const LONGEST = 180 * MINUTE
 
 export type ClockWindow = { from: number; to: number; ticks: number[] }
 
+/**
+ * When a round began on the axis: the earliest of its own recorded start and its seats' starts, since a round is often
+ * recorded after its Developer's turn began. `null` when none is known.
+ */
+export function roundStart(round: RoundView): number | null {
+  const starts = [round.startedAt, ...round.seats.map((seat) => seat.startedAt)].filter((at) => at != null)
+  return starts.length > 0 ? Math.min(...starts) : null
+}
+
 /** From the earliest round on show to now, never under one hour or over three, starting on a quarter hour. */
 export function clockWindow(tasks: readonly TaskView[], now: number): ClockWindow {
-  const starts = tasks.flatMap((task) => task.rounds.flatMap((round) => round.startedAt ?? []))
+  const starts = tasks.flatMap((task) => task.rounds.flatMap((round) => roundStart(round) ?? []))
   const reach = starts.length > 0 ? now - Math.min(...starts) : SHORTEST
   const span = Math.min(LONGEST, Math.max(SHORTEST, reach))
   const quarter = 15 * MINUTE

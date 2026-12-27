@@ -506,7 +506,15 @@ export function LiveFeed({ state: full, repository = null, taskState = null, onC
   return (
     <section aria-label='Live feed' data-board-part='feed' className='flex min-h-0 flex-1 flex-col'>
       <div className='flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 font-mono text-sm lg:px-6'>
-        <Text as='span' size='sm' family='mono' weight='bold' tracking='widest' data-feed-part='head'>
+        <Text
+          as='span'
+          size='sm'
+          family='mono'
+          weight='bold'
+          tracking='widest'
+          data-feed-part='head'
+          className='text-balance'
+        >
           {LIVE_KINDS.has(status.kind) ? 'LIVE' : status.label.toUpperCase()}
           {onlyRepository ? ` · ${onlyRepository}` : ''}
           {taskCount > 0 || QUIET_STATUSES.includes(status.kind)
@@ -642,6 +650,20 @@ function useBoardView(keep: boolean): [BoardView, (view: BoardView) => void] {
   return [view, pick]
 }
 
+/** Whether the window is a phone's, where the Clock's axis has no room. */
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(false)
+  useEffect(() => {
+    const query = window.matchMedia?.('(max-width: 767px)')
+    if (!query) return
+    const read = () => setPhone(query.matches)
+    read()
+    query.addEventListener('change', read)
+    return () => query.removeEventListener('change', read)
+  }, [])
+  return phone
+}
+
 /** The presentational list: the projected picture in, rows out. */
 export function LiveList({
   state: full,
@@ -652,7 +674,10 @@ export function LiveList({
   ages = 'unit',
   keepView = false
 }: LiveListProps) {
-  const [view, setView] = useBoardView(keepView)
+  const [kept, setView] = useBoardView(keepView)
+  const phone = usePhone()
+  // a phone has no Clock: it shows Line, and the kept pick stands for a wider screen
+  const view = phone && kept === 'clock' ? 'line' : kept
   const [feedOpen, setFeedOpen] = useState(false)
   const status = boardStatus(full)
   const reconnect = useReconnect(status, full.phase === 'failed' ? onRetry : undefined)
@@ -788,11 +813,13 @@ export function LiveList({
                 value={view}
                 onValueChange={(next) => setView(next as BoardView)}
               >
-                {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => (
-                  <ToggleGroupItem key={name} value={name}>
-                    {BOARD_VIEWS[name]}
-                  </ToggleGroupItem>
-                ))}
+                {(Object.keys(BOARD_VIEWS) as BoardView[])
+                  .filter((name) => !(phone && name === 'clock'))
+                  .map((name) => (
+                    <ToggleGroupItem key={name} value={name}>
+                      {BOARD_VIEWS[name]}
+                    </ToggleGroupItem>
+                  ))}
               </ToggleGroup>
               <Toggle
                 variant='outline'

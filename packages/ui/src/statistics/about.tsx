@@ -75,7 +75,14 @@ export function StatisticsAbout({
             </Text>
             <DescriptionList className='grid grid-cols-1 gap-x-8 gap-y-2.5 @min-[1101px]:grid-cols-2'>
               {read(coverage).map(({ term, value, why }) => (
-                <DescriptionItem key={term} size='md' term={term} termTone='muted' title={why}>
+                <DescriptionItem
+                  key={term}
+                  size='md'
+                  term={term}
+                  termTone='muted'
+                  title={why}
+                  className='flex-nowrap [&_dd]:shrink-0'
+                >
                   {countText(value)}
                 </DescriptionItem>
               ))}
