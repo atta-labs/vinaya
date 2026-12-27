@@ -9,12 +9,12 @@ export type BrainShellProps = {
 } & (({ footer?: true } & FooterProps) | { footer: false })
 
 /**
- * Vinaya Brain's frame: the whole window, its header and screen on the card surface, and the Vinaya footer at the foot
- * unless the app turns it off with `footer={false}`.
+ * Vinaya Brain's frame: the whole window, its header and screen on the one page background every Brain screen shares,
+ * and the Vinaya footer at the foot unless the app turns it off with `footer={false}`.
  */
 export function BrainShell({ children, ...shell }: BrainShellProps) {
   return (
-    <div className='flex min-h-dvh w-full flex-col bg-card text-card-foreground'>
+    <div className='flex min-h-dvh w-full flex-col bg-background text-foreground'>
       {children}
       {shell.footer === false ? null : <BrainFooter {...shell} />}
     </div>
