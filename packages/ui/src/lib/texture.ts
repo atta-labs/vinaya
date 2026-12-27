@@ -52,7 +52,8 @@ const TONE_FILL: Record<TextureTone, string> = {
 
 /**
  * The classes that lay a material under a surface, in the tone's colour when one is given; nothing without a material.
- * A material looks the same on every component: one grain, one light, never a version of its own for one of them.
+ * A material looks the same on every component: one grain, one light, never a version of its own for one of them. A
+ * screen read for its data takes the grain alone (`data-unlit`, globals.css).
  */
 export function textureClass(texture?: Texture, tone?: TextureTone): string | undefined {
   if (!texture) return undefined

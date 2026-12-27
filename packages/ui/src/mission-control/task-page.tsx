@@ -424,7 +424,7 @@ function TaskPageBody({
   const reconnect = useReconnect(status, onRetry)
   return (
     <KeepPlace pending={reconnect.retrying} role='group' aria-label={`Task ${taskNumber}`} className='flex-initial'>
-      <div className='flex flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:pt-5 sm:pb-7'>
+      <div data-unlit='' className='flex flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:pt-5 sm:pb-7'>
         <Frame>
           <FrameSurface className='flex flex-col gap-2.5 px-5 py-4'>
             <Text as='div' size='sm' family='mono'>

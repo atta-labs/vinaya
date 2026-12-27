@@ -41,8 +41,8 @@ export function StatisticsQuestionList({
                   data-answer={answer.id}
                   onClick={() => onPick(answer.id as StatisticsAnswer['id'])}
                   className={cn(
-                    'grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 whitespace-normal rounded-lg border-l-2 border-transparent px-4 py-2.5 text-left -outline-offset-2',
-                    on && 'border-primary bg-primary/5'
+                    'grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 whitespace-normal rounded-lg border border-transparent px-4 py-2.5 text-left -outline-offset-2',
+                    on && 'border-primary/40 bg-primary/5'
                   )}
                 >
                   <Text as='span' size='md' weight='semibold' tone='foreground' leading='snug'>

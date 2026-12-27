@@ -5,6 +5,7 @@ import { Check, GitMerge, Pause, Play, Wrench } from 'lucide-react'
 import { animate, type MotionValue, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import { NamedIcon } from '../../icons'
+import { ShippingIcon } from '../../icons/topics'
 import { PIPE } from '../../hero-factory/deploy'
 import { TUBE } from '../../hero-factory/deploy-pipe'
 import { move } from '../../hero-spec/motion'
@@ -350,7 +351,7 @@ export function FactoryPicture() {
       </svg>
       <Tile at='done'>
         <Turned opacity={taken} className='border-success bg-success/20' />
-        <GitMerge {...MARK} />
+        <ShippingIcon className='size-11' />
       </Tile>
     </Picture>
   )

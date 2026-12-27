@@ -48,6 +48,7 @@ import {
   LogSdkIcon,
   EventsIcon,
   DeliveryIcon,
+  ShippingIcon,
   ArchitectAndPlannerIcon,
   PlannerAndReviewerIcon,
   DeveloperAndReviewersIcon,
@@ -112,7 +113,8 @@ export const ELEMENT_ICONS = {
   'own-loop': OwnLoopIcon,
   'log-sdk': LogSdkIcon,
   events: EventsIcon,
-  delivery: DeliveryIcon
+  delivery: DeliveryIcon,
+  shipping: ShippingIcon
 } satisfies Record<string, Icon>
 
 export type Element = keyof typeof ELEMENT_ICONS

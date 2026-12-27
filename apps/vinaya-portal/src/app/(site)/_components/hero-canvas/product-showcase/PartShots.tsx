@@ -4,7 +4,7 @@ import { ArrowRight, Check } from 'lucide-react'
 import { ChromeFrame, CodeBlock, CodeWindow, FadeSwap, ShowcasePiece, Text, cn } from '@vinaya/ui'
 import { useInView, useReducedMotion } from 'motion/react'
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
-import { BoardAlone } from '@/app/(site)/brain/mission-control/_components/MissionControlShowcase'
+import { BoardPicture } from '@/app/(site)/brain/mission-control/_components/MissionControlShowcase'
 import { EngineEditor } from './EngineEditor'
 import { EngineGraph } from './EngineGraph'
 
@@ -401,7 +401,7 @@ export function SdkShot() {
 
 /* ---------- Brain ---------- */
 
-/** Mission Control's board alone, in its wide line layout, running on the demo, as the Mission Control page shows it. */
+/** Mission Control's board on the demo with its live feed in front, as the Mission Control page shows it. */
 export function BrainShot() {
-  return <BoardAlone />
+  return <BoardPicture />
 }

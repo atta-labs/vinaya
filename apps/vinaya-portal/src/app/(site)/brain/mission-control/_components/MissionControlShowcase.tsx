@@ -53,13 +53,12 @@ export function BoardPanel() {
   )
 }
 
-/** The board alone, for a panel another page draws: the Brain's picture on the home page. Nothing is laid over it, and
- * it stands clear of the panel's carved mark. On a phone, with no part to leave room for, it takes the panel's width. */
-export function BoardAlone() {
+/** The board and its feed for a panel another page draws: the Brain's picture on the home page. */
+export function BoardPicture() {
   return (
     <MotionProvider>
       <OnScreen>
-        <AloneBoard />
+        <BoardParts />
       </OnScreen>
     </MotionProvider>
   )
@@ -156,11 +155,19 @@ function useMockTerminal(task: number, now: number): TerminalFetch {
 }
 
 function Board() {
+  return (
+    // tall enough for seven or eight of the mock's rows; the rest fade out at the panel's foot
+    <ShowcasePanel height='h-114 md:h-180' light='top-left' mark={MISSION_CONTROL_ENGRAVING}>
+      <BoardParts />
+    </ShowcasePanel>
+  )
+}
+
+/** The board behind, whole to the panel's right edge, and the live feed laid over it. */
+function BoardParts() {
   const { state, now, links } = useMockMissionControl()
   return (
-    // tall enough for seven or eight of the mock's rows; the rest fade out at the panel's foot. The board behind runs
-    // to the panel's right edge, whole; the feed is laid over it
-    <ShowcasePanel height='h-114 md:h-180' light='top-left' mark={MISSION_CONTROL_ENGRAVING}>
+    <>
       <Part live place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-24 md:w-[98%]' }}>
         <LiveList state={state} now={now} links={links} ages='seconds' compact />
       </Part>
@@ -175,16 +182,7 @@ function Board() {
       >
         <MockFeed state={state} />
       </Part>
-    </ShowcasePanel>
-  )
-}
-
-function AloneBoard() {
-  const { state, now, links } = useMockMissionControl()
-  return (
-    <Part live place={{ height: 'h-full md:h-150', at: 'w-full md:left-[5%] md:top-24 md:w-[90%]' }}>
-      <LiveList state={state} now={now} links={links} ages='seconds' compact />
-    </Part>
+    </>
   )
 }
 

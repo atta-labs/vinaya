@@ -760,6 +760,7 @@ export function LiveList({
         aria-label='Board'
         className='@container/board flex min-w-0 flex-col gap-2 p-2 lg:gap-4 lg:px-7 lg:pt-5 lg:pb-7'
         data-board-part='board'
+        data-unlit=''
       >
         {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
         {view === 'console' ? null : (
