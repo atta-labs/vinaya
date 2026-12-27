@@ -155,6 +155,12 @@ export type RoundPicture = {
   endedAt: number | null
   /** The round's own wall time as its end record states it; `null` until it ends. */
   wallMs: number | null
+  /** The recorded time of the round's first start; absent until one is read. */
+  openedAt?: number | null
+  /** The recorded time of the round's newest close; absent until it closes. */
+  closedAt?: number | null
+  /** A close that stated green, and whether a review was recorded after it; absent for every other close. */
+  greenClose?: { wallMs: number | null; reviewedAfter: boolean }
   outcome: 'green' | 'changes_requested' | 'escalated' | null
   /** Whether the round's checks passed at its newest gate read; `null` before one. */
   checksGreen: boolean | null

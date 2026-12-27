@@ -472,8 +472,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     } else throw new Error('expected judged')
   })
 
-  test('the summary version is 14', () => {
-    expect(SUMMARY_VERSION).toBe(14)
+  test('the summary version is 15', () => {
+    expect(SUMMARY_VERSION).toBe(15)
   })
 })
 
@@ -1111,5 +1111,36 @@ describe('summarizeRun: checks, phases and the change', () => {
     const summary = summarizeRun(records)
     expect(summary?.reverts).toBe(1)
     expect(summary?.incidents).toBe(2)
+  })
+})
+
+describe('summarizeRun: a round closed with changes and carried on', () => {
+  const closed = (): OtelRecord[] => [
+    ...baseRun(),
+    event(E.roundStarted, 10, { [A.roundNumber]: 1 }, 'started', 'round-1'),
+    span(S.round, 10, 20, { [A.roundNumber]: 1, [A.roundOutcome]: 'changes_requested' }, null, 'round-1')
+  ]
+  const approvals = (seconds: number): OtelRecord =>
+    event(E.reviewVerdicts, seconds, { [A.roundNumber]: 1, [A.seats]: ['security'], [A.verdicts]: ['approve'] })
+  const turnAfter = span(`${S.agent} security`, 30, 40, { [A.roundNumber]: 1 })
+  const first = (records: OtelRecord[]) => summarizeRun(records)?.roundSummaries[0]
+
+  test('takes the newest close, over the whole round', () => {
+    const round = first([
+      ...closed(),
+      span(S.round, 25, 50, { [A.roundNumber]: 1, [A.roundOutcome]: 'green' }, null, 'round-1')
+    ])
+    expect(round?.outcome).toEqual({ known: true, value: 'green' })
+    expect(round?.timeMs).toEqual({ known: true, value: 40_000 })
+  })
+
+  test('has no result while reopened', () => {
+    expect(first([...closed(), turnAfter])?.outcome.known).toBe(false)
+  })
+
+  test('is green once the run records it ended ready with every verdict passing', () => {
+    const round = first([...closed(), turnAfter, approvals(41), event(E.stopRuleMet, 45, { [A.rule]: 'approved' })])
+    expect(round?.outcome).toEqual({ known: true, value: 'green' })
+    expect(round?.timeMs).toEqual({ known: true, value: 30_000 })
   })
 })

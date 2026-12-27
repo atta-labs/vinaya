@@ -86,6 +86,8 @@ One entry per round number seen on a `vinaya.round` span or a `vinaya.round.star
 | `confidence`, `extraTurnSpent` | the latest `vinaya.confidence` and whether any `vinaya.confidence.after_extra_turn` is true, on `vinaya.agent.confidence_stated` events |
 | `comparison` | `vinaya.review.open`, `resolved`, `new` and `recurring` ids on the latest `vinaya.review.findings_compared` event |
 
+**A round's last result.** A round closed more than once (reopened and closed again) is summarized from its newest close. Its `timeMs` runs from its earliest recorded start to that close. Turns that start after the close leave `outcome` and `timeMs` unknown (`round reopened, not closed again`). A review recorded with no round after the newest round's close belongs to that round. When the run recorded that it ended ready (the `approved` stop rule, or a run span ending `ready`) over a newest round closed with another result, and every verdict of that round passes, the round is `green` and `timeMs` runs to the end of its last turn.
+
 ## Checks and phases
 
 | Field | Read from |

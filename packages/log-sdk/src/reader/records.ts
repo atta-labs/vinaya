@@ -161,8 +161,10 @@ export function decodeLog(resource: Attributes, log: unknown, source: string): O
 }
 
 /**
- * The identity a reader drops a second copy by: a span's trace and span id, an
- * event's own identity. A record with neither a span id nor an identity of its
+ * The identity a reader drops a second copy by: a span's trace id, span id and
+ * end time, an event's own identity. A resent span is the same record, end time
+ * included; a span closed again under one id, such as a round reopened and
+ * closed a second time, ends at another time and is kept. A record with neither a span id nor an identity of its
  * own is identified by its name and time, so two such records never collide on
  * empty ids alone.
  */
@@ -170,7 +172,7 @@ export function identityOf(record: OtelRecord): string {
   if (record.kind === 'span') {
     return record.spanId === ''
       ? `span::${record.traceId}:${record.name}:${record.startTime}:${record.time}`
-      : `span:${record.traceId}:${record.spanId}`
+      : `span:${record.traceId}:${record.spanId}:${record.time}`
   }
   if (record.eventId !== null) return `${record.kind}:${record.eventId}`
   return `${record.kind}:${record.traceId}:${record.spanId}:${record.name}:${record.time}`

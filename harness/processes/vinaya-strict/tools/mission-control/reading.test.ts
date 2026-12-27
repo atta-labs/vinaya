@@ -1939,3 +1939,65 @@ describe('the record reading — the Now line of a running task', () => {
     expect(line).toBe('The local checks are running.')
   })
 })
+
+describe('the record reading — a round closed with changes and carried on', () => {
+  const later = () => Bun.sleep(5)
+
+  async function closedWithChanges(task: number) {
+    const { runId, log } = startRun(task)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    turn(log, 'code-reviewer', 1)
+    log.review.verdicts({
+      seats: [{ seat: 'code-reviewer', verdict: 'request_changes' }],
+      blockingCount: 1,
+      findings: []
+    })
+    log.round.ended({ outcome: 'changes_requested' })
+    await later()
+    return { runId, log }
+  }
+
+  const approve = (log: LogHandle) => {
+    turn(log, 'code-reviewer', 1)
+    log.review.verdicts({
+      seats: [{ seat: 'code-reviewer', verdict: 'approve' }],
+      blockingCount: 0,
+      findings: []
+    })
+  }
+
+  const round = async (runId: string) => only(await readRun(runId)).rounds[0]
+
+  it('reads the reopened round as open while its newer turn runs', async () => {
+    const { runId, log } = await closedWithChanges(3001)
+    turn(log, 'developer', 1, 'open')
+    expect(await round(runId)).toMatchObject({ outcome: null, endedAt: null, wallMs: null })
+  })
+
+  it('takes the second close of a reopened round', async () => {
+    const { runId, log } = await closedWithChanges(3002)
+    log.round.started({ number: 1 })
+    approve(log)
+    await later()
+    log.round.ended({ outcome: 'green' })
+    const read = await round(runId)
+    expect(read?.outcome).toBe('green')
+    expect(read?.wallMs).toBe((read?.closedAt ?? 0) - (read?.openedAt ?? 0))
+  })
+
+  it('is green when the run records every review passed with no second close', async () => {
+    const { runId, log } = await closedWithChanges(3003)
+    approve(log)
+    log.run.stopRuleMet({ rule: 'approved' })
+    const read = await round(runId)
+    expect(read?.outcome).toBe('green')
+    expect(read?.wallMs).toBeGreaterThan(0)
+  })
+
+  it('keeps the recorded result when the run ends ready over a verdict that did not pass', async () => {
+    const { runId, log } = await closedWithChanges(3004)
+    log.run.stopRuleMet({ rule: 'approved' })
+    expect((await round(runId))?.outcome).toBe('changes_requested')
+  })
+})

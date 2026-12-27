@@ -102,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 14
+export const SUMMARY_VERSION = 15
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -506,6 +506,17 @@ function summarizeSeats(
   return { seats, intervals: all }
 }
 
+/** A verdict word that passes a change. */
+const PASSING_VERDICTS: ReadonlySet<string> = new Set(['approve', 'APPROVE', 'PASS'])
+
+/** Whether the run recorded that it ended ready: its approved stop, or a run span ending ready. */
+const recordedReady = (records: readonly OtelRecord[]): boolean =>
+  records.some(
+    (r) =>
+      (isEvent(r, E.stopRuleMet) && str(r.attributes, A.rule) === 'approved') ||
+      (isSpan(r, S.run) && str(r.attributes, A.runOutcome) === 'ready')
+  )
+
 function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
   const spans = records.filter((r) => isSpan(r, S.round))
   const started = records.filter((r) => r.kind === 'started' && r.name === E.roundStarted)
@@ -531,18 +542,52 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
   const inRound = (name: string, n: number): OtelRecord[] =>
     records.filter((r) => isEvent(r, name) && roundOf(r) === n).sort(byTime)
 
+  const ready = recordedReady(records)
+  // A round named only by a turn is still the newest one.
+  const lastRound = highestRoundNamed(records) ?? Math.max(...numbers)
   return [...numbers]
     .sort((a, b) => a - b)
     .map((n): RoundSummary => {
-      const span = spans.find((r) => num(r.attributes, A.roundNumber) === n)
+      // A reopened round closes more than once: its result is its newest close's.
+      // A resume closes what it finds open as stopped: with no turn since the earlier close, that result stands.
+      const turns = records.filter(
+        (r) => ((r.kind === 'started' && r.name === E.agentStarted) || isSpan(r, S.agent)) && roundOf(r) === n
+      )
+      const closes: OtelRecord[] = []
+      for (const close of spans.filter((r) => num(r.attributes, A.roundNumber) === n).sort(byTime)) {
+        const before = closes.at(-1)
+        const idle =
+          before !== undefined &&
+          str(close.attributes, A.roundOutcome) === 'stopped' &&
+          !turns.some((t) => {
+            const at = ns(t.startTime ?? t.time) ?? 0n
+            return at > (ns(before.time) ?? 0n) && at < (ns(close.time) ?? 0n)
+          })
+        if (!idle) closes.push(close)
+      }
+      const span = closes.at(-1)
       const attrs = span?.attributes ?? {}
       const finished = span !== undefined && intervalOf(span) !== null
+      const closedNs = span === undefined ? null : ns(span.time)
       const ended = (key: string, what: string): Figure<number> =>
         figureOf(num(attrs, key), span === undefined ? 'round span not ended' : `no ${what} recorded`)
-      const interval = span === undefined ? null : intervalOf(span)
-
+      const laterTurns = closedNs === null ? [] : turns.filter((r) => (ns(r.startTime ?? r.time) ?? 0n) > closedNs)
+      // A review recorded with no round after this round's close, before any later round began, belongs to it: work
+      // carried on past a close is recorded with no round number.
+      const laterRoundAt = records.reduce<bigint | null>((first, r) => {
+        const at = (roundOf(r) ?? 0) > n ? ns(r.startTime ?? r.time) : null
+        return at !== null && (first === null || at < first) ? at : first
+      }, null)
+      const carriedOn =
+        closedNs === null
+          ? []
+          : records.filter((r) => {
+              if (!isEvent(r, E.reviewVerdicts) || roundOf(r) !== null) return false
+              const at = ns(r.time) ?? 0n
+              return at > closedNs && (laterRoundAt === null || at < laterRoundAt)
+            })
       // Each seat's latest verdict in the round counts; an event whose seats all gave a later verdict is replaced.
-      const verdictEvents = inRound(E.reviewVerdicts, n)
+      const verdictEvents = [...inRound(E.reviewVerdicts, n), ...carriedOn].sort(byTime)
       const latestFor = new Map<string, number>()
       verdictEvents.forEach((event, index) => {
         for (const seat of strings(event.attributes, A.seats) ?? []) latestFor.set(seat, index)
@@ -604,6 +649,34 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
         }
       }
 
+      // Work after the newest close leaves the round without a result, until the run records that it ended ready:
+      // then the newest round, every verdict of it passing, is green and ends with its last turn.
+      const closedGreen = str(attrs, A.roundOutcome) === 'green'
+      const given = verdicts.known ? Object.values(verdicts.value) : []
+      const allPass = given.every((v) => PASSING_VERDICTS.has(v))
+      // A round closed green stays green unless a later review of it did not pass; another turns green only as the
+      // newest round, every verdict of it passing.
+      const passed = finished && ready && allPass && (closedGreen || (n === lastRound && given.length > 0))
+      const open = !passed && laterTurns.length > 0
+      // A round closed once, or closed green with no review after, runs for its close's own interval. One closed again,
+      // or found green later, runs from its first close's start to its last turn.
+      const carriedToGreen = passed && (!closedGreen || carriedOn.length > 0)
+      const starts = closes.flatMap((r) => {
+        const at = ns(r.startTime)
+        return at === null ? [] : [ms(at)]
+      })
+      const ends = [
+        ...(closedNs === null ? [] : [closedNs]),
+        ...(carriedToGreen ? laterTurns.filter((r) => isSpan(r, S.agent)).map((r) => ns(r.time) ?? 0n) : [])
+      ]
+      const interval = span === undefined ? null : intervalOf(span)
+      const lasted: Figure<number> =
+        interval === null
+          ? unknown('round span not ended')
+          : open
+            ? unknown('round reopened, not closed again')
+            : known(Math.max(...ends.map((at) => ms(at))) - Math.min(...starts))
+
       const confidences = inRound(E.confidenceStated, n)
       const stated = confidences.map((e) => num(e.attributes, A.confidence)).filter((v): v is number => v !== null)
       const flags = confidences
@@ -613,11 +686,15 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
 
       return {
         number: n,
-        outcome: figureOf(str(attrs, A.roundOutcome), finished ? 'no round outcome recorded' : 'round span not ended'),
+        outcome: passed
+          ? known('green')
+          : open
+            ? unknown('round reopened, not closed again')
+            : figureOf(str(attrs, A.roundOutcome), finished ? 'no round outcome recorded' : 'round span not ended'),
         filesChanged: ended(A.roundFilesChanged, 'files changed'),
         linesAdded: ended(A.roundLinesAdded, 'lines added'),
         linesRemoved: ended(A.roundLinesRemoved, 'lines removed'),
-        timeMs: interval === null ? unknown('round span not ended') : known(interval.endMs - interval.startMs),
+        timeMs: lasted,
         verdicts,
         findings,
         findingCategories,

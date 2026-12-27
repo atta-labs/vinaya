@@ -417,6 +417,41 @@ function emptyRound(n: number, runSeats: readonly string[] = []): RoundPicture {
   }
 }
 
+/** The round read as open again when work of it started after its newest close: its old result no longer holds. */
+function reopened(round: RoundPicture, startedAt: number | null): RoundPicture {
+  if (startedAt === null || round.closedAt == null || startedAt <= round.closedAt) return round
+  return { ...round, endedAt: null, wallMs: null, outcome: null }
+}
+
+/**
+ * The round a review naming none belongs to: the newest one, when the review was recorded after that round closed.
+ * Work carried on past a close is recorded with no round number.
+ */
+function carriedOnRound(task: TaskPicture, record: OtelRecord): number | null {
+  const round = task.rounds.at(-1)
+  const at = nanosToMs(record.time)
+  return round?.closedAt != null && at !== null && at > round.closedAt ? round.n : null
+}
+
+/**
+ * The newest round of a task that ended ready, when it closed with another result or was reopened: green once every
+ * verdict it holds approves and no seat is at work, ending when its last turn did. Some runs record that every review
+ * passed with no second close of the round.
+ */
+function withReadyRound(task: TaskPicture): TaskPicture {
+  const round = task.rounds.at(-1)
+  if (!task.signals.endedReady || round === undefined || round.closedAt == null || round.outcome === 'green')
+    return task
+  if (round.reviewers.some((v) => v.outcome !== 'approve')) return task
+  if (round.reviewers.length === 0 && !round.greenClose) return task
+  if (round.seats.some((s) => s.state === 'working')) return task
+  // Closed green with no review since: the close's own length stands.
+  const kept = round.greenClose && !round.greenClose.reviewedAfter ? round.greenClose : null
+  const end = kept ? round.closedAt : Math.max(round.closedAt, ...round.seats.map((s) => s.endedAt ?? 0))
+  const wallMs = kept ? kept.wallMs : round.openedAt != null ? end - round.openedAt : round.wallMs
+  return withRound(task, round.n, (r) => ({ ...r, outcome: 'green', endedAt: end, wallMs }))
+}
+
 /** The task with round `n` replaced by what `change` makes of it (an empty round when it is new); rounds stay in number order. */
 function withRound(task: TaskPicture, n: number, change: (round: RoundPicture) => RoundPicture): TaskPicture {
   const existing = task.rounds.find((r) => r.n === n)
@@ -978,12 +1013,29 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       const startedAt = nanosToMs(record.startTime)
       const endedAt = nanosToMs(record.time)
       const outcome = a[A.roundOutcome]
-      next = withRound(next, round, (r) => ({
-        ...r,
-        endedAt: event.receivedAt,
-        wallMs: startedAt !== null && endedAt !== null && endedAt >= startedAt ? endedAt - startedAt : r.wallMs,
-        outcome: outcome === 'green' || outcome === 'changes_requested' || outcome === 'escalated' ? outcome : r.outcome
-      }))
+      next = withRound(next, round, (r) => {
+        // An earlier close delivered late says nothing about a round closed again since.
+        if (endedAt !== null && r.closedAt != null && endedAt < r.closedAt) return r
+        const workedSince = r.seats.some((s) => r.closedAt != null && (s.startedAt ?? 0) > r.closedAt)
+        // A resume closes what it finds open as stopped: with no turn since the earlier close, that result stands.
+        if (outcome === 'stopped' && r.closedAt != null && !workedSince) return r
+        // A round closed again runs from its first close's start; one closed once, from its own.
+        const openedAt = r.openedAt != null && startedAt !== null ? Math.min(r.openedAt, startedAt) : startedAt
+        const closed: RoundPicture = {
+          ...r,
+          openedAt,
+          closedAt: endedAt ?? r.closedAt,
+          endedAt: event.receivedAt,
+          wallMs: openedAt !== null && endedAt !== null && endedAt >= openedAt ? endedAt - openedAt : r.wallMs,
+          outcome:
+            outcome === 'green' || outcome === 'changes_requested' || outcome === 'escalated' ? outcome : r.outcome
+        }
+        if (closed.outcome === 'green') closed.greenClose = { wallMs: closed.wallMs, reviewedAfter: false }
+        else delete closed.greenClose
+        // A turn that started after this close, read before it, still holds the round open.
+        const turnAfter = Math.max(...r.seats.map((s) => s.startedAt ?? 0), 0)
+        return reopened(closed, turnAfter === 0 ? null : turnAfter)
+      })
     }
   } else if (record.name === E.agentStarted) {
     if (seat !== null) {
@@ -996,7 +1048,13 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
         // A turn starts here: its start is this record's time, and an end from an earlier turn of the seat is cleared.
         const startedAt = nanosToMs(record.time)
         next = withRound(next, round, (r) =>
-          withSeat({ ...r, agents: { ...r.agents, [seat]: 'working' } }, seat, 'working', { startedAt, endedAt: null })
+          reopened(
+            withSeat({ ...r, agents: { ...r.agents, [seat]: 'working' } }, seat, 'working', {
+              startedAt,
+              endedAt: null
+            }),
+            startedAt
+          )
         )
       }
     }
@@ -1057,7 +1115,13 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       }))
     }
   } else if (record.name === E.reviewVerdicts) {
-    if (round !== null) next = withRound(next, round, (r) => verdictsOfRecord(r, record))
+    const of = round ?? carriedOnRound(next, record)
+    if (of !== null) {
+      next = withRound(next, of, (r) => {
+        const read = verdictsOfRecord(r, record)
+        return round === null && r.greenClose ? { ...read, greenClose: { ...r.greenClose, reviewedAfter: true } } : read
+      })
+    }
   } else if (record.name === E.pauseStarted) {
     // Only a reason the narration's table or the loop's own person-needed codes know is kept; free text is not.
     const recorded = text(a[A.pauseWhy])
@@ -1422,7 +1486,7 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
     task = { ...task, loopIds: [...task.loopIds, record.traceId] }
   }
   const wasReady = task.signals.endedReady
-  task = readOtelRecord(task, record, event)
+  task = withReadyRound(readOtelRecord(task, record, event))
   task = withReadyTime(task, wasReady, record, event)
   task = withWait(task, event.receivedAt)
   task = addStory(task, record, event)

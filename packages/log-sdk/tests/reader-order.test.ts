@@ -265,3 +265,21 @@ test("a follow polled after each of a writer's alternating events and spans hand
     rmSync(runtimeDir, { recursive: true, force: true })
   }
 })
+
+test('a span resent is dropped, and the same span closed again at another time is kept', () => {
+  const close = (end: number, outcome: string): OtelRecord =>
+    event(null, null, end, {
+      kind: 'span',
+      startTime: '1',
+      name: 'vinaya.round 1',
+      attributes: { outcome }
+    })
+  const ordering = createOrdering()
+  const { ready, duplicates } = ordering.push([
+    close(5, 'changes_requested'),
+    close(5, 'changes_requested'),
+    close(9, 'green')
+  ])
+  expect(ready.map((record) => record.attributes.outcome as string)).toEqual(['changes_requested', 'green'])
+  expect(duplicates).toBe(1)
+})
