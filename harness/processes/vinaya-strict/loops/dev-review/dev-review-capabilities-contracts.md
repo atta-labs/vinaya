@@ -82,7 +82,7 @@ The callable-tools column is one table in code, `ROLE_TOOL_GRANTS` in `harness/k
 | `repair_plan` | Apply dispatch's deterministic repairs and return the repaired frozen brief and hash, or a finding requiring a ruling | Write; idempotent for unchanged valid inputs | When the plan no longer fits the default branch. No caller-supplied plan, objectives edits, or Surface widening. The Engine records exact repair hashes separately from the review manifest. |
 | `fetch_documentation` | Read one public documentation page and record its delivery against the run's required-source manifest | Read | Use for each required source. Do not use for arbitrary browsing or private sources. |
 | `run_checks` | Run the repository's complete gate set on the current head | Executes repository code (not read-only); its read-only hint is false | Use before publishing. Not a substitute for focused tests; it neither publishes nor refreshes evidence. A failed check returns data, never permission to bypass. |
-| `publish_changes` | Commit the worktree under a one-line header and push the task branch through every publication gate | Write | The only way work reaches the forge. |
+| `publish_changes` | Commit the worktree under a one-line `Type(scope): Description` header of at most 72 characters and push the task branch through every publication gate | Write | The only way work reaches the forge. |
 | `open_pull_request` | Open the task's pull request | Write | Once, after the first publication. |
 | `update_pull_request_body` | Replace the pull-request text after validation | Write; idempotent | When the report changes. |
 | `refresh_evidence` | Rebuild the Evidence block for the current head | Write | After each publication; it runs only the checks the Evidence block attests. |

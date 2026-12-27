@@ -19,7 +19,7 @@ sidebar_title: "Template: PR report"
 Closes #[N]
 <!-- VINAYA:CLOSES:END -->
 
-**For:** [model + environment that executed the task, matching the brief's `For:` line]
+**For:** `[model + environment that executed the task, matching the For line of the brief]`
 <!-- VINAYA:PROJECT:START -->
 **Project:** [project(s), comma-separated, matching the brief]
 <!-- VINAYA:PROJECT:END -->
