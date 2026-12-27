@@ -984,6 +984,164 @@ describe('computeFindings', () => {
   })
 })
 
+const minute = (minutes: number) => new Date(Date.UTC(2026, 0, 1) + minutes * 60_000).toISOString()
+const stretch = (from: number, to: number) => ({ startMs: Date.parse(minute(from)), endMs: Date.parse(minute(to)) })
+const outage = (start: number, end: number | null, extra: Partial<PauseEntry> = {}): PauseEntry => ({
+  why: 'infrastructure',
+  cause: 'unknown',
+  verifiedCause: null,
+  startedAt: known(minute(start)),
+  end: end === null ? U() : known({ at: minute(end), by: 'run' }),
+  ...extra
+})
+const allFindings = (runs: RunSummary[]) => computeFindings(runs, {}, { ...thresholds, minRuns: 1 }).findings
+const byKey = (runs: RunSummary[], prefix: string) => allFindings(runs).filter((f) => f.key.startsWith(prefix))
+
+describe('runs that stood still', () => {
+  const still = (id: string, from: number, to: number, extra: Partial<RunSummary> = {}) =>
+    run(id, { hostId: known('host'), stretches: known([stretch(from, to)]), ...extra })
+  const found = (...runs: RunSummary[]) =>
+    Object.fromEntries(byKey(runs, 'stood-still').map((f) => [f.key, [f.count, f.loss?.knownMinutes, f.tasks.length]]))
+
+  test('four tasks on one host silent together are one moment, its clock time counted once', () => {
+    const runs = [still('a', 0, 60), still('b', 1, 61), still('c', 2, 58), still('d', 0, 60)]
+    expect(found(...runs)).toEqual({ 'stood-still:together': [1, 61, 4] })
+    const [finding] = byKey(runs, 'stood-still')
+    expect(finding?.detail).toContain('1 moment(s)')
+    expect(finding?.detail).toContain('do not say why')
+  })
+
+  test('one task alone is the other finding, apart from the common moments', () => {
+    expect(found(still('a', 0, 30), still('b', 0, 30), still('c', 200, 215))).toEqual({
+      'stood-still:together': [1, 30, 2],
+      'stood-still:alone': [1, 15, 1]
+    })
+  })
+
+  test('two runs of one task are alone, their shared minutes counted once', () => {
+    const second = still('a2', 0, 30, { workRef: known('task-a') })
+    expect(found(still('a', 0, 30), second)).toEqual({ 'stood-still:alone': [2, 30, 1] })
+  })
+
+  test('two hosts, an unknown host or an overlap under five minutes give no common moment', () => {
+    for (const other of [
+      still('b', 0, 30, { hostId: known('other') }),
+      still('b', 0, 30, { hostId: U() }),
+      still('b', 26, 56)
+    ])
+      expect(found(still('a', 0, 30), other)).toEqual({ 'stood-still:alone': [2, 60, 2] })
+  })
+
+  test('a stretch inside a stop gives nothing, and one half inside counts its other half', () => {
+    const stopped = (from: number, to: number) => ({ pauses: 1, pauseEntries: known([outage(from, to)]) })
+    expect(found(still('a', 10, 40, stopped(0, 50)))).toEqual({})
+    expect(found(still('a', 10, 40, stopped(25, 90)))).toEqual({ 'stood-still:alone': [1, 15, 1] })
+    expect(found(still('a', 10, 40, stopped(19, 90)))).toEqual({})
+  })
+
+  test('a stretch that may lie in a stop with no recorded end is a missing time', () => {
+    const open = { pauses: 1, pauseEntries: known([outage(0, null)]) }
+    const [finding] = byKey([still('a', 10, 40, open)], 'stood-still')
+    expect(finding?.loss).toEqual({ knownMinutes: 0, missingTimes: 1 })
+    expect(finding?.cost.minutes.known).toBe(false)
+  })
+
+  test('a summary without the field, or with unknown stretches, is unknown', () => {
+    const runs = [run('a'), run('b', { stretches: U() })]
+    expect(byKey(runs, 'stood-still')).toEqual([])
+    expect(computeFindings(runs).coverage.unknown.stretches).toBe(2)
+  })
+})
+
+describe('stops at one moment', () => {
+  const stopped = (id: string, start: number, extra: Partial<PauseEntry> = {}, more: Partial<RunSummary> = {}) =>
+    run(id, {
+      hostId: known('host'),
+      pauses: 1,
+      pauseEntries: known([outage(start, start + 30, extra)]),
+      ...more
+    })
+  const moments = (...runs: RunSummary[]) => byKey(runs, 'stops-at-once')
+
+  test('three tasks stopped within five minutes are one moment with its tasks and causes', () => {
+    const [finding] = moments(
+      stopped('a', 0, { cause: 'forge-unreadable' }),
+      stopped('b', 3),
+      stopped('c', 5, { cause: 'provider' })
+    )
+    expect(finding).toMatchObject({ count: 1, tasks: ['task-a', 'task-b', 'task-c'], loss: { knownMinutes: 35 } })
+    expect(finding?.detail).toContain('1 moment(s)')
+    expect(finding?.detail).toContain('causes forge-unreadable, provider, unknown')
+  })
+
+  test('six minutes apart give none', () => {
+    expect(moments(stopped('a', 0), stopped('b', 6))).toEqual([])
+  })
+
+  test('stops that wait for a decision give none', () => {
+    const waiting = { why: 'principal_item' }
+    expect(moments(stopped('a', 0, waiting), stopped('b', 0, waiting), stopped('c', 0, waiting))).toEqual([])
+  })
+
+  test('an infrastructure stop with the cause unknown counts', () => {
+    expect(moments(stopped('a', 0), stopped('b', 1))[0]?.count).toBe(1)
+  })
+
+  test('two stops of one task give none', () => {
+    const twice = { workRef: known('task-a') }
+    expect(moments(stopped('a', 0), stopped('a2', 1, {}, twice))).toEqual([])
+  })
+
+  test('two tasks on different hosts, or of an unrecorded host, give none', () => {
+    for (const hostId of [known('other'), U<string>()])
+      expect(moments(stopped('a', 0), stopped('b', 0, {}, { hostId }))).toEqual([])
+  })
+
+  test('two moments are counted, and a stop with no end is a missing time', () => {
+    const [finding] = moments(stopped('a', 0), stopped('b', 1), stopped('c', 100), stopped('d', 100, { end: U() }))
+    expect(finding).toMatchObject({ count: 2, loss: { knownMinutes: 31, missingTimes: 1 } })
+  })
+
+  test('the findings on each cause are as before', () => {
+    const [finding] = byKey([stopped('a', 0), stopped('b', 1)], 'stop-time')
+    // Each task's stop counts its own thirty minutes, as before.
+    expect(finding).toMatchObject({ key: 'stop-time:unknown', count: 2, loss: { knownMinutes: 60 } })
+  })
+})
+
+describe('slow publication', () => {
+  const published = (end: number, extra: Partial<RunSummary> = {}) =>
+    run('a', { approvedAt: known(minute(0)), publishedAt: known(minute(end)), ...extra })
+  const slow = (...runs: RunSummary[]) => byKey(runs, 'slow-publication')
+
+  test('81 minutes from approval to publication are a finding with 81 minutes', () => {
+    expect(slow(published(81))[0]).toMatchObject({ count: 1, tasks: ['task-a'], cost: { minutes: known(81) } })
+  })
+
+  test('eleven minutes, or exactly thirty, give none', () => {
+    expect(slow(published(11))).toEqual([])
+    expect(slow(published(30))).toEqual([])
+  })
+
+  test('the minutes of a stop and of a stretch in between are taken away', () => {
+    const extra = {
+      pauses: 1,
+      pauseEntries: known([outage(10, 30)]),
+      stretches: known([stretch(20, 50)])
+    }
+    expect(slow(published(81, extra))[0]?.loss?.knownMinutes).toBe(41)
+    expect(slow(published(70, extra))).toEqual([])
+  })
+
+  test('an approval of another run of the change counts, and one after the publication does not', () => {
+    const change = { pullRequestNumber: known(7), workRef: known('task-a') }
+    const approval = run('approval', { ...change, approvedAt: known(minute(0)) })
+    const publication = run('publication', { ...change, publishedAt: known(minute(45)) })
+    expect(slow(approval, publication)[0]?.loss?.knownMinutes).toBe(45)
+    expect(slow(published(45, { approvedAt: known(minute(50)) }))).toEqual([])
+  })
+})
+
 describe('refused starts', () => {
   const at = (minutes: number) => new Date(Date.UTC(2026, 0, 1) + minutes * 60_000).toISOString()
   let count = 0

@@ -39,6 +39,9 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 | `approved-send-back` | `approved-send-back:<cause>`, `approved-send-back:false-alarm`, or `approved-send-back:cause-unrecorded` | reviews followed by another review of the task, where both seats approved and nothing blocked, or where the round was sent back for a red test of its own | none |
 | `stop-time` | `stop-time:<cause>` | stops with this cause, counting each chain once | none |
 | `merge-wait` | `merge-wait:after-publication` | approved changes that merged more than five minutes after publication ended, plus eligible merges missing a time | none |
+| `stood-still` | `stood-still:together`, `stood-still:alone` | moments in which runs of different tasks on one host stood still at once; stretches of a run that stood still alone | none |
+| `stops-at-once` | `stops-at-once:infrastructure` | moments in which infrastructure stops began in different tasks on one host | none |
+| `slow-publication` | `slow-publication:approval-to-publication` | approved changes whose publication took more than thirty minutes | none |
 | `refused-start` | `refused-start:<kind>` | starts refused with that kind before a run existed | none |
 
 ## How time is measured
@@ -50,6 +53,16 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function isFalseAlarm(record: SendBackSummary): boolean { -->
 - **Stopped.** Time runs from the first pause's start to the end of its last repeat. The key uses the latest verified cause in the chain, or the reported cause when none was verified. Overlapping chains of the same cause within a task share the overlapping minutes. A chain with no recorded start or final end counts with unknown time.
 - **Waiting for a merge.** Time runs from the end of `publish-ready-for-merge` to the merge. A change still waiting has no occurrence. A change counts as approved when its publication ended, its last review before the merge approved with nothing blocking, or an approval was recorded by then. The same merge observed across a task's runs counts once.
+
+- **Stood still.** Read from each run's stretches without a record ([statistics.md](statistics.md#stretches-without-a-record)); a run whose stretches are unknown gives nothing. The part of a stretch inside a stop of the same task is taken away, and a stretch with less than ten minutes left is nothing. A stretch that may lie in a stop with a missing start or end is a missing time under `stood-still:alone`. Stretches belong to one moment when their runs are on one recorded host, are of different tasks and overlap by five minutes or more; a chain of such overlaps is one moment. The minutes of a moment are its clock time, once, not the sum over its runs. The minutes of one task's runs alone that overlap are counted once too.
+- **Stops at once.** A stop for infrastructure is one whose recorded `why` is `infrastructure`, whatever its cause. Such stops of different tasks on one recorded host that began within five minutes of the first make one moment. Its minutes are the clock time from its first stop to its last end, shared minutes of two moments on a host counted once; a stop with no end makes the moment a missing time. The finding names the tasks and the causes. The `stop-time` findings on each cause are unchanged.
+- **Slow publication.** Time runs from the last approval the run's own process recorded to the end of `publish-ready-for-merge`, over the runs of one change. The task's stops and the stretches without a record are taken away, and the finding begins above thirty minutes of what is left (the usual publication takes about eleven, because the tests run in it). Where stretches are unknown none is taken away. The finding's minutes are all of what is left.
+
+A stood-still finding says that runs stood still, a stops-at-once finding that stops began together, and a slow publication that it was slow. None of the three names a cause.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function stillLosses( -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function outageLosses( -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function publicationLosses( -->
 
 - **Refused start.** Read from the kept records of a start ([statistics.md](statistics.md)), not from run summaries. One finding covers one kind of refusal. Time runs from a task's first refusal of that kind to the next record that its start went on; more refusals in between add nothing to the time, though each is counted. Records are one task when they share the Issue, or the tranche and number. A task that has not started yet is a missing time, never zero, and so is a refused batch, which names no task and is named in the detail. `loss.missingTimes` counts each refusal still waiting for its start, so it is never more than the finding's count.
 
@@ -91,7 +104,7 @@ Each finding carries its kind, key, count, denominator and `per`, rate, the runs
 
 ## Quiet
 
-`quiet` states the start of the finding's newest run (`since`) and how many kept runs that could have shown it started after that (`laterRuns`). A run could have shown a finding when it holds the figure the finding is counted from and its denominator is not zero; every run could have shown a severe run. For a lost-time finding `since` is the last time it was seen, and a run could have shown it when it holds a review (for a send-back), has its pauses listed or had none (for a stop), or merged (for a merge wait). Quiet is a date and a number, not a verdict: a finding can be quiet and not fixed, and the text says so.
+`quiet` states the start of the finding's newest run (`since`) and how many kept runs that could have shown it started after that (`laterRuns`). A run could have shown a finding when it holds the figure the finding is counted from and its denominator is not zero; every run could have shown a severe run. For a lost-time finding `since` is the last time it was seen, and a run could have shown it when it holds a review (for a send-back), has its pauses listed or had none (for a stop), merged (for a merge wait), has known stretches (for standing still), records its host and has its pauses listed or had none (for stops at once), or holds its approval and publication times (for a slow publication). Quiet is a date and a number, not a verdict: a finding can be quiet and not fixed, and the text says so.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:return c.count !== null && c.denominator !== 0 -->
 
@@ -157,7 +170,7 @@ bun harness/kernel/telemetry/findings/exam-run.ts score --set <set folder> --out
 
 `freeze` writes the records, the key and `manifest.json`: each file with its SHA-256 digest, and one fingerprint over that list. The same input gives the same fingerprint on any machine.
 
-`score` replays the findings over the set as they would have been at each past moment, one every six hours (00:00, 06:00, 12:00 and 18:00 UTC): only records whose `time` is at or before the moment count, summarized by `summarizeRun` and judged by `computeFindings` with `DEFAULT_THRESHOLDS`, whatever the machine's configuration says. Records of single tool calls and of step starts feed no finding and are left out of the replay, not out of the set. It prints the score and saves it to a new file. The score names the set's fingerprint, the commit of the code that ran and whether that code had uncommitted changes.
+`score` replays the findings over the set as they would have been at each past moment, one every six hours (00:00, 06:00, 12:00 and 18:00 UTC): only records whose `time` is at or before the moment count, summarized by `summarizeRun` and judged by `computeFindings` with `DEFAULT_THRESHOLDS`, whatever the machine's configuration says. Records of single tool calls and of step starts feed no finding by themselves and are left out of the replay, not out of the set, and out of the choice of its moments. They do show a run at work, so the stretches without a record are read from all records written by the moment. It prints the score and saves it to a new file. The score names the set's fingerprint, the commit of the code that ran and whether that code had uncommitted changes.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam.ts contains:export const MOMENT_HOURS = 6 -->
 
