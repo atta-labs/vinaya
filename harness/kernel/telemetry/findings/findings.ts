@@ -5,7 +5,18 @@
  * runs behind it. A figure the summaries do not hold reads unknown with a reason, never zero, and nothing is inferred.
  */
 
-import { type CheckJudged, type Figure, known, type PauseEntry, type RunSummary, unknown } from '../statistics/summary'
+import {
+  type CheckJudged,
+  clockOf,
+  type Counts,
+  type Figure,
+  type Interval,
+  known,
+  type PauseEntry,
+  type RunSummary,
+  type SecurityVerdict,
+  unknown
+} from '../statistics/summary'
 
 export type FindingKind =
   | 'check-refusal'
@@ -16,6 +27,10 @@ export type FindingKind =
   | 'finding-category'
   | 'task-over-threshold'
   | 'severe-run'
+  | 'review-send-back'
+  | 'approved-send-back'
+  | 'stop-time'
+  | 'merge-wait'
 
 /** The runs the findings are computed over. A field left out keeps every run. A set filter drops a run whose figure is unknown. */
 export type FindingsFilter = {
@@ -91,6 +106,12 @@ export type Finding = {
   readonly tasks: readonly string[]
   readonly runsWithoutTask: number
   readonly cost: FindingCost
+  /** Measured minutes even when missing occurrences leave the total unknown. */
+  readonly loss?: {
+    readonly knownMinutes: number
+    readonly missingTimes: number
+    readonly blockingKinds?: Counts
+  }
   /** The earliest and latest start of the runs behind it, ISO; `null` when no run recorded one. */
   readonly firstSeen: string | null
   readonly lastSeen: string | null
@@ -127,14 +148,30 @@ export type FindingsCoverage = {
   readonly unknown: Readonly<Record<string, number>>
 }
 
-export type FindingsResult =
-  | { readonly status: 'findings'; readonly findings: readonly Finding[]; readonly coverage: FindingsCoverage }
-  | {
-      readonly status: 'not-enough-data'
-      readonly runsKept: number
-      readonly minRuns: number
-      readonly coverage: FindingsCoverage
-    }
+export type FindingsPeriod = {
+  readonly mode: 'all' | 'explicit' | 'latest-seven-days'
+  readonly from: string | null
+  readonly to: string | null
+  readonly unknownStartExcluded: number
+}
+
+type FindingsContext = {
+  readonly coverage: FindingsCoverage
+  readonly period: FindingsPeriod
+  readonly security: { readonly stoppedTasks: number; readonly lastApprovedTasks: number }
+  readonly refusals: { readonly count: number; readonly tasks: number }
+}
+
+export type FindingsResult = FindingsContext &
+  (
+    | { readonly status: 'findings'; readonly findings: readonly Finding[] }
+    | {
+        readonly status: 'not-enough-data'
+        readonly runsKept: number
+        readonly minRuns: number
+        readonly findings: readonly Finding[]
+      }
+  )
 
 const runIdOf = (run: RunSummary): string => (run.runId.known ? run.runId.value : run.traceId)
 const figureValue = <T>(figure: Figure<T> | undefined): T | null => (figure?.known ? figure.value : null)
@@ -159,7 +196,11 @@ const EVIDENCE: readonly (readonly [string, (run: RunSummary) => boolean])[] = [
   ['pauseEntries', (r) => r.pauses === 0 || r.pauseEntries?.known === true],
   ['rulingKinds', (r) => r.rulingKinds?.known === true],
   ['findingCategories', (r) => r.findingCategories?.known === true],
-  ['checkJudged', (r) => r.checkJudged?.known === true]
+  ['checkJudged', (r) => r.checkJudged?.known === true],
+  ['reviews', (r) => r.reviews !== undefined],
+  ['approvedAt', (r) => r.approvedAt?.known === true],
+  ['publishedAt', (r) => r.publishedAt?.known === true],
+  ['mergedAt', (r) => r.mergedAt?.known === true]
 ]
 
 /** `vinaya check <name>` records the check `<name>`; a job that runs other checks (`vinaya check --all`) does not match. */
@@ -247,20 +288,49 @@ function joinNames(runs: readonly RunSummary[]): { runs: RunSummary[]; names: Ma
   return { runs: joined, names }
 }
 
-function keeps(run: RunSummary, filter: FindingsFilter): boolean {
+function matchesRun(run: RunSummary, filter: FindingsFilter): boolean {
   if (filter.project !== undefined && !(figureValue(run.projects) ?? []).includes(filter.project)) return false
   if (filter.processVersion !== undefined && figureValue(run.processVersion) !== filter.processVersion) return false
   if (filter.model !== undefined && !run.seats.some((s) => s.models.includes(filter.model as string))) return false
   if (filter.host !== undefined && figureValue(run.hostId) !== filter.host) return false
   if (filter.tranche !== undefined && figureValue(run.workGroup) !== filter.tranche) return false
-  if (filter.from !== undefined || filter.to !== undefined) {
-    const at = figureValue(run.startedAt)
-    if (at === null) return false
-    const ms = Date.parse(at)
-    if (filter.from !== undefined && ms < Date.parse(filter.from)) return false
-    if (filter.to !== undefined && ms > Date.parse(filter.to)) return false
-  }
   return true
+}
+
+const timestamp = (at: string | null | undefined): number | null => {
+  const time = Date.parse(at ?? '')
+  return Number.isFinite(time) ? time : null
+}
+
+function periodOf(runs: readonly RunSummary[], filter: FindingsFilter, recent: boolean): FindingsPeriod {
+  const from = filter.from ?? null
+  const to = filter.to ?? null
+  if (!recent && from === null && to === null) return { mode: 'all', from, to, unknownStartExcluded: 0 }
+  let latest: number | null = null
+  let unknownStartExcluded = 0
+  for (const run of runs) {
+    const start = timestamp(figureValue(run.startedAt))
+    if (start === null) unknownStartExcluded++
+    else if (latest === null || start > latest) latest = start
+  }
+  if (from !== null || to !== null) return { mode: 'explicit', from, to, unknownStartExcluded }
+  const start = latest === null ? null : new Date(latest - 7 * 86_400_000).toISOString()
+  return {
+    mode: 'latest-seven-days',
+    from: start,
+    to: latest === null ? null : new Date(latest).toISOString(),
+    unknownStartExcluded
+  }
+}
+
+function inPeriod(run: RunSummary, period: FindingsPeriod): boolean {
+  if (period.mode === 'all') return true
+  const at = timestamp(figureValue(run.startedAt))
+  return (
+    at !== null &&
+    at >= (timestamp(period.from) ?? Number.NEGATIVE_INFINITY) &&
+    at <= (timestamp(period.to) ?? Number.POSITIVE_INFINITY)
+  )
 }
 
 function coverageOf(read: number, kept: readonly RunSummary[]): FindingsCoverage {
@@ -319,11 +389,7 @@ function costOf(runs: readonly RunSummary[]): FindingCost {
       (rules) => rules.filter((rule) => rule !== 'approved').length,
       'stop rule'
     ),
-    minutes: all(
-      (r) => figureValue(r.totalMs),
-      (ms) => sum(ms) / 60000,
-      'total time'
-    )
+    minutes: unknown('time lost was not measured for this finding')
   }
 }
 
@@ -547,7 +613,7 @@ function chainsOf(entries: readonly PauseEntry[], keyOf: (entry: PauseEntry) => 
     const at = latest.get(key)
     const chain = at === undefined ? undefined : chains[at]
     if (entry.raisedAgain === true && at !== undefined && chain !== undefined) {
-      chains[at] = { ...chain, verifiedCause: entry.verifiedCause ?? chain.verifiedCause }
+      chains[at] = { ...chain, end: entry.end, verifiedCause: entry.verifiedCause ?? chain.verifiedCause }
     } else {
       latest.set(key, chains.length)
       chains.push(entry)
@@ -695,41 +761,314 @@ function overThreshold(all: Kept, t: FindingsThresholds): Finding[] {
   return out
 }
 
-function severeRuns(all: Kept): Finding[] {
+function taskRuns(runs: readonly RunSummary[]): Map<string, RunSummary[]> {
+  const byTask = new Map<string, RunSummary[]>()
+  for (const run of runs) {
+    const ref = figureValue(run.workRef)
+    const key = ref === null ? `run:${run.traceId}` : `task:${ref}`
+    const group = byTask.get(key) ?? []
+    group.push(run)
+    byTask.set(key, group)
+  }
+  for (const group of byTask.values()) {
+    group.sort(
+      (a, b) =>
+        (figureValue(a.startedAt) ?? '').localeCompare(figureValue(b.startedAt) ?? '') ||
+        a.traceId.localeCompare(b.traceId)
+    )
+  }
+  return byTask
+}
+
+function verdictsOf(runs: readonly RunSummary[]): SecurityVerdict[] {
+  return inTimeOrder(
+    runs.flatMap(
+      (run) =>
+        run.securityVerdicts ??
+        run.roundSummaries.flatMap((round) => {
+          const verdict = figureValue(round.verdicts)?.security
+          const blocking = figureValue(round.findings)?.bySeat.security?.blocking ?? 0
+          if (verdict === undefined && blocking === 0) return []
+          return [
+            { at: unknown<string>('older summary has no verdict time'), approved: verdict === 'approve', blocking }
+          ]
+        })
+    )
+  )
+}
+
+/** Leave undated entries at their recorded positions while ordering every dated entry by time. */
+function inTimeOrder<T extends { readonly at: Figure<string> }>(entries: readonly T[]): T[] {
+  const time = (entry: T) => timestamp(figureValue(entry.at))
+  const timed = entries
+    .filter((entry) => time(entry) !== null)
+    .sort((a, b) => (time(a) as number) - (time(b) as number))
+  let i = 0
+  return entries.map((entry) => (time(entry) === null ? entry : (timed[i++] as T)))
+}
+
+function severeRuns(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Finding[] {
   const out: Finding[] = []
-  for (const run of all.runs) {
-    // A finding that stays open is counted once in each round, so this is not a number of different findings.
-    const blockingSecurity = run.roundSummaries.reduce(
-      (n, r) => n + (figureValue(r.findings)?.bySeat.security?.blocking ?? 0),
-      0
-    )
-    const parts = [
-      run.reverts > 0 ? `${run.reverts} revert(s)` : null,
-      run.incidents > 0 ? `${run.incidents} incident(s)` : null,
-      blockingSecurity > 0 ? `${blockingSecurity} blocking security finding(s) in its rounds` : null
-    ].filter((v): v is string => v !== null)
-    if (parts.length === 0) continue
-    out.push(
-      build(
-        {
-          kind: 'severe-run',
-          key: `severe-run:${runIdOf(run)}`,
-          count: run.reverts + run.incidents + blockingSecurity,
-          detail: `run ${runIdOf(run)}: ${parts.join(', ')}`,
-          threshold: null
-        },
-        [run],
-        all,
-        // Every run records its reverts, incidents and rounds.
-        () => true
+  for (const runs of grouped.values()) {
+    const verdicts = verdictsOf(runs)
+    const merges = new Set<string | number>()
+    for (const run of runs) {
+      const merge = timestamp(figureValue(run.mergedAt))
+      const lastSecurity = verdicts
+        .filter((v) => {
+          const at = timestamp(figureValue(v.at))
+          return merge === null || (at !== null && at <= merge)
+        })
+        .at(-1)
+      const change = figureValue(run.pullRequestNumber) ?? merge ?? run.traceId
+      const blockingSecurity =
+        figureValue(run.pullRequestState) === 'merged' && !merges.has(change) ? (lastSecurity?.blocking ?? 0) : 0
+      if (blockingSecurity > 0) merges.add(change)
+      const parts = [
+        run.reverts > 0 ? `${run.reverts} revert(s)` : null,
+        run.incidents > 0 ? `${run.incidents} incident(s)` : null,
+        blockingSecurity > 0 ? `merged with ${blockingSecurity} blocking security finding(s) in the last verdict` : null
+      ].filter((v): v is string => v !== null)
+      if (parts.length === 0) continue
+      out.push(
+        build(
+          {
+            kind: 'severe-run',
+            key: `severe-run:${runIdOf(run)}`,
+            count: run.reverts + run.incidents + blockingSecurity,
+            detail: `run ${runIdOf(run)}: ${parts.join(', ')}`,
+            threshold: null
+          },
+          [run],
+          all,
+          // Every run records its reverts, incidents and rounds.
+          () => true
+        )
       )
+    }
+  }
+  return out
+}
+
+type LossKind = 'review-send-back' | 'approved-send-back' | 'stop-time' | 'merge-wait'
+
+type LossOccurrence = {
+  readonly kind: LossKind
+  readonly key: string
+  readonly detail: string
+  readonly runs: readonly RunSummary[]
+  readonly at: string | null
+  readonly ms: number | null
+  readonly blockingKinds?: readonly string[]
+}
+
+const MINUTE = 60_000
+const LOSS_MINUTES = 10
+const WAIT_MINUTES = 5
+
+type Stop = {
+  readonly run: RunSummary
+  readonly cause: string
+  readonly start: number | null
+  readonly end: number | null
+}
+
+function stopsOf(runs: readonly RunSummary[]): Stop[] {
+  return runs.flatMap((run) =>
+    chainsOf(figureValue(run.pauseEntries) ?? [], (entry) => JSON.stringify([entry.round, entry.why, entry.cause])).map(
+      (entry) => ({
+        run,
+        cause: entry.verifiedCause ?? entry.cause,
+        start: timestamp(figureValue(entry.startedAt)),
+        end: timestamp(figureValue(entry.end)?.at)
+      })
     )
+  )
+}
+
+function elapsed(start: number | null, end: number | null): number | null {
+  return start === null || end === null || end < start ? null : end - start
+}
+
+function excludingStops(start: number | null, end: number | null, stops: readonly Stop[]): number | null {
+  if (start === null || end === null || end < start) return null
+  if (start === end) return 0
+  const overlaps: Interval[] = []
+  for (const stop of stops) {
+    if ((stop.start !== null && stop.start >= end) || (stop.end !== null && stop.end <= start)) continue
+    if (stop.start === null || stop.end === null || stop.end < stop.start) return null
+    overlaps.push({ startMs: Math.max(start, stop.start), endMs: Math.min(end, stop.end) })
+  }
+  return end - start - clockOf(overlaps)
+}
+
+function reviewLosses(runs: readonly RunSummary[], stops: readonly Stop[]): LossOccurrence[] {
+  const reviews = inTimeOrder(runs.flatMap((run) => (run.reviews ?? []).map((review) => ({ ...review, run }))))
+  return reviews.slice(0, -1).flatMap((review, i): LossOccurrence[] => {
+    const next = reviews[i + 1]
+    if (next === undefined || (review.blocking === 0 && !review.allApproved)) return []
+    const at = figureValue(review.at)
+    const ms = excludingStops(timestamp(at), timestamp(figureValue(next.at)), stops)
+    const sentBack = review.blocking > 0
+    return [
+      {
+        kind: sentBack ? 'review-send-back' : 'approved-send-back',
+        key: sentBack ? 'review-send-back:blocking-remarks' : 'approved-send-back:cause-unrecorded',
+        detail: sentBack
+          ? 'Reviewers sent rounds back.'
+          : 'Rounds were sent back after both reviewers approved. The cause was not recorded.',
+        ms,
+        at,
+        runs: [review.run, next.run],
+        ...(sentBack ? { blockingKinds: review.blockingKinds } : {})
+      }
+    ]
+  })
+}
+
+function stopLosses(stops: readonly Stop[]): LossOccurrence[] {
+  const through = new Map<string, number>()
+  return [...stops]
+    .sort((a, b) => (a.start ?? Number.POSITIVE_INFINITY) - (b.start ?? Number.POSITIVE_INFINITY))
+    .map((stop) => {
+      let ms = elapsed(stop.start, stop.end)
+      if (ms !== null && stop.start !== null && stop.end !== null) {
+        const previous = through.get(stop.cause) ?? Number.NEGATIVE_INFINITY
+        ms = Math.max(0, stop.end - Math.max(stop.start, previous))
+        through.set(stop.cause, Math.max(stop.end, previous))
+      }
+      return {
+        kind: 'stop-time',
+        key: `stop-time:${stop.cause}`,
+        detail: `Work stopped for ${stop.cause}.`,
+        at: stop.start === null ? null : new Date(stop.start).toISOString(),
+        ms,
+        runs: [stop.run]
+      }
+    })
+}
+
+function mergeLosses(runs: readonly RunSummary[]): LossOccurrence[] {
+  const merged = new Map<string | number, RunSummary>()
+  for (const run of runs) {
+    if (figureValue(run.pullRequestState) !== 'merged') continue
+    const key = figureValue(run.pullRequestNumber) ?? figureValue(run.mergedAt) ?? run.traceId
+    const previous = merged.get(key)
+    if (previous === undefined || run.mergedAt?.known) merged.set(key, run)
+  }
+  return [...merged.values()].flatMap((run): LossOccurrence[] => {
+    const at = figureValue(run.mergedAt)
+    const end = timestamp(at)
+    const ownPublication = timestamp(figureValue(run.publishedAt))
+    if (end !== null && ownPublication !== null && ownPublication > end) return []
+    const number = figureValue(run.pullRequestNumber)
+    const matching = runs.filter((other) => {
+      const change = figureValue(other.pullRequestNumber)
+      return change === null || number === null || change === number
+    })
+    const publications = matching.flatMap((other) => {
+      const time = timestamp(figureValue(other.publishedAt))
+      return time === null || (end !== null && time > end) ? [] : [{ time, run: other }]
+    })
+    const published = publications.sort((a, b) => a.time - b.time).at(-1)
+    const latestReview = inTimeOrder(
+      matching
+        .flatMap((other) => other.reviews ?? [])
+        .filter((review) => {
+          const time = timestamp(figureValue(review.at))
+          return end === null || (time !== null && time <= end)
+        })
+    ).at(-1)
+    const approved =
+      published !== undefined ||
+      (latestReview?.allApproved === true && latestReview.blocking === 0) ||
+      matching.some((other) => {
+        const time = timestamp(figureValue(other.approvedAt))
+        return time !== null ? end === null || time <= end : figureValue(other.stopRule) === 'approved'
+      })
+    if (!approved) return []
+    const ms = elapsed(published?.time ?? null, end)
+    if (ms !== null && ms <= WAIT_MINUTES * MINUTE) return []
+    return [
+      {
+        kind: 'merge-wait',
+        key: 'merge-wait:after-publication',
+        detail: 'Approved changes waited for their merge.',
+        at,
+        ms,
+        runs: published === undefined ? [run] : [published.run, run]
+      }
+    ]
+  })
+}
+
+function lossFindings(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Finding[] {
+  const byKey = new Map<string, LossOccurrence[]>()
+  for (const runs of grouped.values()) {
+    const stops = stopsOf(runs)
+    // Old summaries can say that a pause happened without holding its endpoints.
+    const unrecorded = runs
+      .filter((run) => run.pauses > 0 && !run.pauseEntries?.known)
+      .map((run) => ({ run, cause: UNRECORDED, start: null, end: null }))
+    const occurrences = [...reviewLosses(runs, [...stops, ...unrecorded]), ...stopLosses(stops), ...mergeLosses(runs)]
+    for (const occurrence of occurrences) {
+      const group = byKey.get(occurrence.key) ?? []
+      group.push(occurrence)
+      byKey.set(occurrence.key, group)
+    }
+  }
+  const out: Finding[] = []
+  for (const group of byKey.values()) {
+    const sample = group[0]
+    if (sample === undefined) continue
+    const knownMinutes = sum(group.map(({ ms }) => ms ?? 0)) / MINUTE
+    const missingTimes = group.filter(({ ms }) => ms === null).length
+    if (knownMinutes < LOSS_MINUTES && missingTimes === 0) continue
+    const kinds = new Map<string, number>()
+    for (const { blockingKinds } of group)
+      for (const kind of blockingKinds ?? []) kinds.set(kind, (kinds.get(kind) ?? 0) + 1)
+    const blockingKinds =
+      kinds.size === 0 ? undefined : Object.fromEntries([...kinds].sort(([a], [b]) => a.localeCompare(b)))
+    const detail =
+      blockingKinds === undefined
+        ? sample.detail
+        : `${sample.detail} Blocking remarks by kind: ${Object.entries(blockingKinds)
+            .map(([kind, n]) => `${kind} ${n}`)
+            .join(', ')}.`
+    const runs = [...new Set(group.flatMap((occurrence) => occurrence.runs))]
+    const times = group.flatMap(({ at }) => (at === null ? [] : [at])).sort()
+    const finding = build(
+      {
+        kind: sample.kind,
+        key: sample.key,
+        count: group.length,
+        detail,
+        threshold: { name: 'lost minutes', value: LOSS_MINUTES }
+      },
+      runs,
+      all,
+      () => false
+    )
+    out.push({
+      ...finding,
+      firstSeen: times[0] ?? null,
+      lastSeen: times.at(-1) ?? null,
+      cost: {
+        ...finding.cost,
+        minutes: missingTimes === 0 ? known(knownMinutes) : unknown('one or more occurrences lack a recorded time')
+      },
+      loss: { knownMinutes, missingTimes, ...(blockingKinds === undefined ? {} : { blockingKinds }) }
+    })
   }
   return out
 }
 
 const KIND_ORDER: readonly FindingKind[] = [
   'severe-run',
+  'review-send-back',
+  'approved-send-back',
+  'stop-time',
+  'merge-wait',
   'check-refusal',
   'pause',
   'ruling',
@@ -739,17 +1078,20 @@ const KIND_ORDER: readonly FindingKind[] = [
   'task-over-threshold'
 ]
 
-/** Severe runs first, then findings that hit a task, then findings with no task, then single slow tasks. */
-const WITH_TASKS = 1
+/** Damage first, then timed losses, then recurring counts and single slow tasks. */
+const WITH_TASKS = 2
 function tierOf(finding: Finding): number {
   if (finding.kind === 'severe-run') return 0
-  if (finding.kind === 'task-over-threshold') return 3
-  return finding.tasks.length > 0 ? WITH_TASKS : 2
+  if (finding.loss !== undefined) return 1
+  if (finding.kind === 'task-over-threshold') return 4
+  return finding.tasks.length > 0 ? WITH_TASKS : 3
 }
 
 function byOrder(a: Finding, b: Finding): number {
   const tier = tierOf(a) - tierOf(b)
   if (tier !== 0) return tier
+  if (a.loss !== undefined && b.loss !== undefined && a.loss.knownMinutes !== b.loss.knownMinutes)
+    return b.loss.knownMinutes - a.loss.knownMinutes
   // Every finding of one result keeps the same tasks, so more tasks hit is a larger share of them.
   if (tierOf(a) === WITH_TASKS && a.tasks.length !== b.tasks.length) return b.tasks.length - a.tasks.length
   const kind = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
@@ -759,24 +1101,53 @@ function byOrder(a: Finding, b: Finding): number {
 
 /**
  * The findings over `summaries` kept by `filter`. The same summaries, filter and thresholds always return the same
- * findings in the same order: severe runs, then the share of the kept tasks hit, then kind and key.
+ * findings in the same order. Only the findings command opts into the default seven-day period.
  */
 export function computeFindings(
   summaries: readonly RunSummary[],
   filter: FindingsFilter = {},
-  thresholds: FindingsThresholds = DEFAULT_THRESHOLDS
+  thresholds: FindingsThresholds = DEFAULT_THRESHOLDS,
+  recent = false
 ): FindingsResult {
-  const kept = summaries.filter((run) => keeps(run, filter))
+  const matching = summaries.filter((run) => matchesRun(run, filter))
+  const period = periodOf(matching, filter, recent)
+  const kept = matching.filter((run) => inPeriod(run, period))
   const coverage = coverageOf(summaries.length, kept)
-  if (kept.length < thresholds.minRuns) {
-    return { status: 'not-enough-data', runsKept: kept.length, minRuns: thresholds.minRuns, coverage }
-  }
   const { runs, names } = joinNames(kept)
   const all: Kept = { runs, tasks: tasksOf(runs).tasks.length }
+  const grouped = taskRuns(runs)
+  const security = { stoppedTasks: 0, lastApprovedTasks: 0 }
+  const refusals = { count: 0, tasks: 0 }
+  for (const group of grouped.values()) {
+    const verdicts = verdictsOf(group)
+    if (verdicts.some((v) => v.blocking > 0)) {
+      security.stoppedTasks++
+      if (verdicts.at(-1)?.approved === true) security.lastApprovedTasks++
+    }
+    const refused = sum(
+      group.flatMap((run) =>
+        Object.values(figureValue(run.checkJudged) ?? {}).map((judged) => figureValue(judged.toolRefused) ?? 0)
+      )
+    )
+    refusals.count += refused
+    if (refused > 0) refusals.tasks++
+  }
+  const context = { coverage, period, security, refusals }
+  const losses = [...severeRuns(all, grouped), ...lossFindings(all, grouped)]
+  if (kept.length < thresholds.minRuns && losses.length === 0) {
+    return {
+      status: 'not-enough-data',
+      runsKept: kept.length,
+      minRuns: thresholds.minRuns,
+      findings: losses.sort(byOrder),
+      ...context
+    }
+  }
   const findings = [
-    ...severeRuns(all),
-    ...specs(thresholds).flatMap((spec) => keyedFindings(all, spec, names)),
-    ...overThreshold(all, thresholds)
+    ...losses,
+    ...(kept.length < thresholds.minRuns
+      ? []
+      : [...specs(thresholds).flatMap((spec) => keyedFindings(all, spec, names)), ...overThreshold(all, thresholds)])
   ].sort(byOrder)
-  return { status: 'findings', findings, coverage }
+  return { status: 'findings', findings, ...context }
 }

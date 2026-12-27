@@ -14,7 +14,7 @@
  */
 
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
-import type { Finding, FindingsFilter } from '@harness/kernel/telemetry/findings/findings'
+import type { Finding, FindingsFilter, FindingsPeriod } from '@harness/kernel/telemetry/findings/findings'
 import {
   type CoverageReport,
   type FindingsConfig,
@@ -57,7 +57,7 @@ const USAGE =
 type Flags = { json: boolean; all: boolean; filter: FindingsFilter }
 
 /** How many findings the short list prints. */
-const SHORT_LIST = 10
+const SHORT_LIST = 5
 
 const VALUE_FLAGS: Record<string, keyof FindingsFilter> = {
   '--project': 'project',
@@ -109,11 +109,7 @@ const figureText = (figure: Finding['denominator']): string =>
 
 const costText = (finding: Finding): string => {
   const part = (name: string, figure: Finding['cost']['rounds']): string => `${name} ${figureText(figure)}`
-  return [
-    part('rounds', finding.cost.rounds),
-    part('stops', finding.cost.stops),
-    part('minutes', finding.cost.minutes)
-  ].join(', ')
+  return [part('rounds', finding.cost.rounds), part('stops', finding.cost.stops)].join(', ')
 }
 
 const rateText = (finding: Finding): string =>
@@ -121,6 +117,8 @@ const rateText = (finding: Finding): string =>
 
 const tasksText = (finding: Finding): string =>
   `${finding.tasks.length} of ${finding.keptTasks} tasks${finding.runsWithoutTask > 0 ? ` (+${finding.runsWithoutTask} runs with no task)` : ''}`
+
+const counted = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`
 
 function quietText({ quiet }: Finding): string {
   const since =
@@ -130,32 +128,19 @@ function quietText({ quiet }: Finding): string {
   return `${since}; quiet is not fixed`
 }
 
-/** A finding in a few lines, for the short list. */
-function renderShort(finding: Finding, proposal: NewestProposal | undefined): string {
-  // A task's own rounds are its count, not a share of anything, so only a share of a population is a rate.
-  const rate = finding.rate === null ? '' : `; rate ${rateText(finding)} of ${figureText(finding.denominator)}`
-  const lines = [
-    `${finding.kind}  ${finding.key}`,
-    `  ${finding.detail}${rate}`,
-    `  ${tasksText(finding)}`,
-    `  ${quietText(finding)}`
-  ]
-  if (proposal !== undefined) lines.push(`  council: ${proposal.id} ${proposal.decision}`)
-  return lines.join('\n')
+function minutesText(finding: Finding): string {
+  if (finding.cost.minutes.known) return `${counted(Math.round(finding.cost.minutes.value), 'minute')} lost`
+  if (finding.loss === undefined) return 'minutes lost unknown'
+  const { knownMinutes, missingTimes } = finding.loss
+  const measured = knownMinutes > 0 ? ` (${Math.round(knownMinutes)} minutes measured)` : ''
+  return `minutes lost unknown for ${missingTimes} of ${counted(finding.count, 'occurrence')}${measured}`
 }
 
-/** The short list: the first findings, how many more there are, and the slow tasks as one line. */
-function renderShortList(
-  findings: readonly Finding[],
-  proposalOf: (finding: Finding) => NewestProposal | undefined
-): string[] {
-  const listed = findings.filter((finding) => finding.kind !== 'task-over-threshold')
-  const parts = listed.slice(0, SHORT_LIST).map((finding) => renderShort(finding, proposalOf(finding)))
-  const more = listed.length - SHORT_LIST
-  if (more > 0) parts.push(`${more} more findings; --all prints every one.`)
-  const slow = findings.length - listed.length
-  if (slow > 0) parts.push(`Tasks over the round or time threshold: ${slow}; --all lists them.`)
-  return parts
+/** A single finding line, including the stable key used by council. */
+function renderShort(finding: Finding, proposal: NewestProposal | undefined): string {
+  const tasks = finding.tasks.length + finding.runsWithoutTask
+  const council = proposal === undefined ? '' : ` · council: ${proposal.id} ${proposal.decision}`
+  return `${finding.detail} [${finding.key}] · ${minutesText(finding)} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'}${council}`
 }
 
 function renderFinding(finding: Finding, proposal: NewestProposal | undefined): string {
@@ -165,6 +150,7 @@ function renderFinding(finding: Finding, proposal: NewestProposal | undefined): 
     `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rateText(finding)}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
     `  affected: ${finding.runs} runs, ${tasksText(finding)}${finding.tasks.length > 0 ? `: ${finding.tasks.join(', ')}` : ''}`,
     `  cost: ${costText(finding)}`,
+    `  ${minutesText(finding)}`,
     `  seen: ${finding.firstSeen ?? 'unknown'} to ${finding.lastSeen ?? 'unknown'}`,
     `  ${quietText(finding)}`,
     `  threshold: ${finding.threshold === null ? 'none' : `${finding.threshold.name} ${finding.threshold.value}`}`,
@@ -182,6 +168,12 @@ function renderFinding(finding: Finding, proposal: NewestProposal | undefined): 
   if (proposal !== undefined) lines.push(`  council: ${proposal.id} ${proposal.decision}`)
   lines.push(`  runs: ${finding.runIds.join(', ')}`)
   return lines.join('\n')
+}
+
+function renderPeriod(period: FindingsPeriod): string {
+  if (period.mode === 'all') return 'Period: all runs.'
+  const label = period.mode === 'latest-seven-days' ? 'seven days ending at the newest run start' : 'requested dates'
+  return `Period: ${label} (${period.from ?? 'no start bound'} to ${period.to ?? 'no end bound'}). Unknown start time excluded ${counted(period.unknownStartExcluded, 'run')}.`
 }
 
 function renderCoverage(coverage: CoverageReport): string {
@@ -213,7 +205,8 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
       config: deps.config,
       env: deps.env,
       fetch: deps.fetch,
-      filter: flags.filter
+      filter: flags.filter,
+      recent: !flags.all
     })
   } catch (error) {
     if (!(error instanceof FindingsReadError)) throw error
@@ -246,14 +239,14 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
           note: 'Every finding is observed, not a diagnosis.',
           status: result.status,
           thresholds,
-          ...(result.status === 'findings'
-            ? {
-                findings: result.findings.map((finding) => {
-                  const newestProposal = proposalOf(finding)
-                  return newestProposal === undefined ? finding : { ...finding, newestProposal }
-                })
-              }
-            : { findings: [], runsKept: result.runsKept, minRuns: result.minRuns }),
+          ...(result.status === 'not-enough-data' ? { runsKept: result.runsKept, minRuns: result.minRuns } : {}),
+          period: result.period,
+          security: result.security,
+          refusals: result.refusals,
+          findings: result.findings.map((finding) => {
+            const newestProposal = proposalOf(finding)
+            return newestProposal === undefined ? finding : { ...finding, newestProposal }
+          }),
           coverage
         },
         null,
@@ -263,14 +256,30 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
     return 0
   }
 
-  const parts: string[] = ['Every finding is observed, not a diagnosis.']
-  if (result.status === 'not-enough-data')
-    parts.push(`Not enough data: ${result.runsKept} runs kept, at least ${result.minRuns} needed.`)
-  else if (result.findings.length === 0) parts.push('No finding crossed its threshold.')
-  else {
-    parts.push(`${result.findings.length} findings.`)
-    if (flags.all) for (const finding of result.findings) parts.push(renderFinding(finding, proposalOf(finding)))
-    else parts.push(...renderShortList(result.findings, proposalOf))
+  const damage = result.findings.filter((finding) => finding.kind === 'severe-run')
+  const problems = result.findings.filter((finding) => finding.kind !== 'severe-run')
+  const parts = [damage.length === 0 ? 'Damage after merge: none recorded.' : 'Damage after merge']
+  const render = (finding: Finding) => (flags.all ? renderFinding : renderShort)(finding, proposalOf(finding))
+  parts.push(...damage.map(render), renderPeriod(result.period), 'Every finding is observed, not a diagnosis.')
+  if (result.status === 'not-enough-data') {
+    parts.push(`Not enough data: ${result.runsKept} runs kept, at least ${result.minRuns} needed for recurring counts.`)
+  } else if (result.findings.length === 0) parts.push('No finding crossed its threshold.')
+  const listed = flags.all
+    ? problems
+    : problems
+        .filter(
+          (finding) =>
+            finding.kind !== 'check-refusal' && finding.kind !== 'task-over-threshold' && finding.kind !== 'pause'
+        )
+        .slice(0, SHORT_LIST)
+  parts.push(...listed.map(render))
+  parts.push(
+    `Security review stopped ${counted(result.security.stoppedTasks, 'task')}. The last security verdict approved in ${result.security.lastApprovedTasks} of them.`,
+    `Immediate agent refusals: ${result.refusals.count} in ${counted(result.refusals.tasks, 'task')}.`
+  )
+  if (!flags.all) {
+    const more = problems.length - listed.length
+    parts.push(`${more} more ${more === 1 ? 'finding' : 'findings'}. --all prints every one.`)
   }
   parts.push(renderCoverage(coverage))
   deps.stdout(`${parts.join('\n\n')}\n`)

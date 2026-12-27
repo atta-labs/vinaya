@@ -102,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 10
+export const SUMMARY_VERSION = 11
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -121,6 +121,9 @@ export type PauseEntry = {
   readonly cause: string
   /** The cause a verification record named for this pause; `null` when none exists. */
   readonly verifiedCause: string | null
+  readonly startedAt?: Figure<string>
+  /** The recorded round used to connect a pause to its repeats. */
+  readonly round?: number
   /** When the pause ended and who ended it (`person` or `run`). Optional: older summaries have none. */
   readonly end?: Figure<{ readonly at: string; readonly by: string }>
   /**
@@ -133,6 +136,19 @@ export type PauseEntry = {
    * Optional: older summaries have none.
    */
   readonly raisedAgain?: boolean
+}
+
+export type SecurityVerdict = {
+  readonly at: Figure<string>
+  readonly approved: boolean
+  readonly blocking: number
+}
+
+export type ReviewSummary = {
+  readonly at: Figure<string>
+  readonly allApproved: boolean
+  readonly blocking: number
+  readonly blockingKinds: readonly string[]
 }
 
 /** What one check judged: coding-agent tool calls and check runs, how many it refused or did not pass, and why. */
@@ -182,6 +198,11 @@ export type RunSummary = {
   /** The clock time while any seat's agent span was open, overlap counted once. */
   readonly agentClockMs: Figure<number>
   readonly roundSummaries: readonly RoundSummary[]
+  readonly reviews?: readonly ReviewSummary[]
+  readonly securityVerdicts?: readonly SecurityVerdict[]
+  readonly approvedAt?: Figure<string>
+  readonly publishedAt?: Figure<string>
+  readonly mergedAt?: Figure<string>
   readonly checks: Figure<{
     readonly ran: Figure<number>
     readonly passed: Figure<number>
@@ -288,13 +309,18 @@ function intervalOf(record: OtelRecord): Interval | null {
 
 const isoOf = (value: bigint): string => new Date(ms(value)).toISOString()
 
+const timeOf = (value: string | null, reason: string): Figure<string> => {
+  const time = ns(value)
+  return time === null ? unknown(reason) : known(isoOf(time))
+}
+
 function byTime(a: OtelRecord, b: OtelRecord): number {
   const left = ns(a.time) ?? 0n
   const right = ns(b.time) ?? 0n
   return left < right ? -1 : left > right ? 1 : 0
 }
 
-function clockOf(intervals: readonly Interval[]): number {
+export function clockOf(intervals: readonly Interval[]): number {
   const sorted = [...intervals].sort((a, b) => a.startMs - b.startMs)
   let total = 0
   let reach = Number.NEGATIVE_INFINITY
@@ -741,12 +767,88 @@ function pauseEntriesOf(records: readonly OtelRecord[]): Figure<readonly PauseEn
       why,
       cause,
       verifiedCause: verified.get(pause) ?? null,
+      startedAt: timeOf(
+        ns(pause.start?.time ?? null) === null ? (pause.span?.startTime ?? null) : (pause.start?.time ?? null),
+        'no start of the pause recorded'
+      ),
+      ...(round === null ? {} : { round }),
       end: span === null ? unknown(noEnd) : known({ at: isoOf(ns(span.time) as bigint), by }),
       ruling: span === null ? unknown(noEnd) : known(ruled ? (kind ?? UNKNOWN_VALUE) : null),
       raisedAgain
     }
   })
   return known(entries)
+}
+
+/** Verdict events have their own identities even when successive reviews share a round number. */
+function reviewsOf(records: readonly OtelRecord[]): {
+  reviews: ReviewSummary[]
+  securityVerdicts: SecurityVerdict[]
+} {
+  const events = new Map<string, OtelRecord>()
+  for (const record of records) {
+    if (isEvent(record, E.reviewVerdicts)) events.set(identityOf(record), record)
+  }
+  const reviews: ReviewSummary[] = []
+  const securityVerdicts: SecurityVerdict[] = []
+  const pending = new Map<string, { record: OtelRecord; verdict: string }>()
+  const roleOf = (seat: string) => (seat === 'code-review' ? 'code-reviewer' : seat)
+  let previousRound: string | undefined
+  // Unknown times preserve their position among the inputs, since they cannot be ordered by time.
+  const ordered = [...events.values()]
+  const timed = ordered.filter((event) => ns(event.time) !== null).sort(byTime)
+  let nextTimed = 0
+  for (const entry of ordered) {
+    const record = ns(entry.time) === null ? entry : (timed[nextTimed++] as OtelRecord)
+    const a = record.attributes
+    const seats = strings(a, A.seats) ?? []
+    const verdicts = strings(a, A.verdicts) ?? []
+    const round = String(num(a, A.roundNumber) ?? num(a, A.round) ?? record.spanId)
+    if (previousRound !== round || seats.some((seat) => pending.has(roleOf(seat)))) pending.clear()
+    previousRound = round
+    const at = timeOf(record.time, 'no verdict time recorded')
+    const blocking = list(a, A.findingBlocking) ?? []
+    const findingSeats = strings(a, A.findingSeats) ?? []
+    seats.forEach((seat, i) => {
+      const verdict = verdicts[i]
+      if (verdict === undefined || verdict === '') return
+      const role = roleOf(seat)
+      if (role !== 'code-reviewer' && role !== 'security') return
+      pending.set(role, { record, verdict })
+      if (role === 'security') {
+        const count = blocking.filter(
+          (blocks, index) =>
+            blocks === true && (findingSeats[index] === seat || (!findingSeats[index] && seats.length === 1))
+        ).length
+        securityVerdicts.push({
+          at,
+          approved: verdict === 'approve',
+          blocking: Math.max(count, seats.length === 1 ? (num(a, A.blockingCount) ?? 0) : 0)
+        })
+      }
+    })
+    if (pending.size !== 2) continue
+    const pair = [...pending.values()]
+    const blockingKinds: string[] = []
+    let count = 0
+    for (const event of new Set(pair.map((seat) => seat.record))) {
+      const flags = list(event.attributes, A.findingBlocking) ?? []
+      const kinds = strings(event.attributes, A.findingCategories) ?? []
+      const recorded = flags.flatMap((blocks, i) => (blocks === true ? [kinds[i] || UNKNOWN_VALUE] : []))
+      const total = Math.max(recorded.length, num(event.attributes, A.blockingCount) ?? 0)
+      count += total
+      blockingKinds.push(...recorded)
+      for (let i = recorded.length; i < total; i++) blockingKinds.push(UNKNOWN_VALUE)
+    }
+    reviews.push({
+      at: pair.every((seat) => ns(seat.record.time) !== null) ? at : unknown('no time for one or more verdicts'),
+      allApproved: pair.every((seat) => seat.verdict === 'approve'),
+      blocking: count,
+      blockingKinds
+    })
+    pending.clear()
+  }
+  return { reviews, securityVerdicts }
 }
 
 function rulingKindsOf(records: readonly OtelRecord[]): Figure<readonly string[]> {
@@ -940,6 +1042,11 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
 
   const prEvents = records.filter((r) => isEvent(r, E.changeMerged) || isEvent(r, E.changeClosed)).sort(byTime)
   const lastEnd = prEvents.at(-1)
+  const merged = prEvents.filter((r) => isEvent(r, E.changeMerged)).at(-1)
+  const published = phaseSpans
+    .filter((r) => str(r.attributes, A.phaseStep) === 'publish-ready-for-merge')
+    .sort(byTime)
+    .at(-1)
   const opened = records.some((r) => isEvent(r, E.changeOpened))
 
   const startedAt = startNs === null ? unknown<string>('no start time recorded') : known(isoOf(startNs))
@@ -968,6 +1075,10 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
           ? known(ms(endNs) - ms(startNs))
           : unknown('no total time recorded'),
     timeToGreenMs: ended(timeToGreen, 'no time to green recorded'),
+    ...reviewsOf(records),
+    approvedAt: timeOf(approved?.time ?? null, 'no approval time recorded'),
+    publishedAt: timeOf(published?.time ?? null, 'no end of the publication step recorded'),
+    mergedAt: timeOf(merged?.time ?? null, 'no merge time recorded'),
     pauses: pauses.length,
     waitedMs:
       pauses.length === 0 ? known(0) : openPauses > 0 ? unknown(`${openPauses} pause(s) not ended`) : known(waited),
