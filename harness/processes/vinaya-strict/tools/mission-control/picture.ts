@@ -218,9 +218,21 @@ export type TaskSignals = {
   handoff: { class: string } | null
   /**
    * A stop condition met and not yet followed by a new round, or the stopped end of a vibe task's newest review: its
-   * condition, as recorded. A vibe review's ready end clears it.
+   * condition, as recorded. A vibe review's ready end clears it. A stop from a vibe review also names its run and the
+   * word that run's end records give for why, `null` while neither gives one.
    */
-  stop: { condition: string } | null
+  stop: { condition: string; review?: { run: string; word: string | null } } | null
+  /**
+   * The vibe review run whose end was read last: the word its end records give, and `before`, the newest end of the
+   * task when its first end record was read. Its two end records are one end, so neither is late because of the other.
+   * A newer end of another kind drops it.
+   */
+  reviewEnd?: { run: string; word: string | null; before: number }
+  /**
+   * What each vibe review run's verdicts ask, by run: every refusal a request for a change, or a question open. A run
+   * whose verdicts ask neither, or were not read, has no entry. The newest `REVIEW_VERDICTS_KEPT` are kept.
+   */
+  reviewVerdicts?: Record<string, 'change' | 'question'>
   /**
    * The loop ended ready: a green stop, a ready journal, or a finished driver; or a vibe task's newest review ended
    * ready. A vibe review's stopped end clears it.

@@ -94,6 +94,38 @@ function storyWith(
 const PRINCIPAL = 'the Principal'
 const LOOP = 'the loop'
 const NO_ONE = 'no one'
+const SESSION = 'the session that made the change'
+
+/** The most vibe review runs of a task whose verdicts it keeps. */
+const REVIEW_VERDICTS_KEPT = 20
+
+/** The words a vibe review records for why it stopped. */
+const REVIEW_STOP_WORDS: ReadonlySet<string> = new Set([
+  'review_refused',
+  'review_missing',
+  'secret_scan_not_passed',
+  'source_unavailable',
+  'input_changed',
+  'publisher_not_allowed',
+  'verdict_not_posted',
+  'review_failed'
+])
+
+/**
+ * The reason code of a task stopped by a vibe review. A refusal reads by what the verdicts of that same run ask; a
+ * missing word, and one not known, reads as a failed review.
+ */
+function reviewStopCode({ signals }: TaskPicture): string | null {
+  const review = signals.stop?.review
+  if (review === undefined) return null
+  const { run, word } = review
+  if (word === 'review_refused') {
+    const asks = signals.reviewVerdicts?.[run]
+    if (asks === 'change') return 'review_change_requested'
+    return asks === 'question' ? 'review_question' : word
+  }
+  return word !== null && REVIEW_STOP_WORDS.has(word) ? word : 'review_failed'
+}
 
 function whole(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) ? value : null
@@ -169,7 +201,10 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
   }
   // A pause with a cause that waits on the loop is retried by the run itself: no earlier stop or ready end decides it.
   if (caused === null) {
-    if (stop) return { state: 'stopped_itself', amber: false, reason: reasonSentence(stop.condition), decision: null }
+    if (stop) {
+      const reason = reasonSentence(reviewStopCode(task) ?? stop.condition)
+      return { state: 'stopped_itself', amber: false, reason, decision: null }
+    }
     if (endedReady) {
       const waiting = readyWaitsFor(task)
       if (waiting === null) return { state: 'ready_to_merge', amber: false, reason: null, decision: null }
@@ -220,6 +255,10 @@ function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; 
       // the `vinaya task run` continue command only when that run is paused.
       return { whoActs: PRINCIPAL, command: pr === null ? null : 'vinaya task status' }
     default:
+      // Only the session that made the change can answer a request for one: there is nothing for the Principal to run.
+      if (state === 'stopped_itself' && reviewStopCode(task) === 'review_change_requested') {
+        return { whoActs: SESSION, command: null }
+      }
       return { whoActs: PRINCIPAL, command: pr === null ? null : `vinaya pr rule ${pr} --file <ruling.md>` }
   }
 }
@@ -262,7 +301,17 @@ const REASON_SENTENCES: Record<string, string> = {
   signal: 'the driver was stopped by a signal',
   unknown: 'the driver exited without saying why',
   strategy: 'a person was asked for a strategy decision',
-  handoff: 'a person was asked to take over'
+  handoff: 'a person was asked to take over',
+  review_change_requested: 'stopped: a reviewer asked for a change',
+  review_question: 'stopped: a question from a reviewer is open',
+  review_refused: 'stopped: the review ended without both approvals',
+  review_missing: 'stopped: a reviewer gave no accepted review',
+  secret_scan_not_passed: 'stopped: the secret scan did not pass',
+  source_unavailable: 'stopped: a required source could not be read',
+  input_changed: 'stopped: what was under review changed',
+  publisher_not_allowed: 'stopped: the account may not publish review verdicts',
+  verdict_not_posted: 'stopped: a review verdict could not be posted',
+  review_failed: 'stopped: the review failed with an error'
 }
 
 /** A code as a plain sentence, or as recorded when no sentence is known. A missing code stays missing. */
@@ -343,6 +392,10 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
       return latest ?? 'Waiting for a person.'
     }
     case 'stopped_itself':
+      // A vibe review's two end records are read in either order, so the story's latest line is not the reason.
+      if (task.signals.stop?.review && standing.reason !== null) {
+        return `${capital(standing.reason.slice('stopped: '.length))}.`
+      }
       return latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':
       return latest ?? 'Ready to merge.'
@@ -978,6 +1031,22 @@ function verdictsOfRecord(round: RoundPicture, record: OtelRecord): RoundPicture
   return next
 }
 
+/**
+ * The runs' verdicts with this review run's added. A vibe review reads an escalation as `changes_requested` and counts
+ * no blocker for it, so more of those words than the blocking count means a question is open.
+ */
+function withReviewVerdicts(
+  before: TaskPicture['signals']['reviewVerdicts'],
+  { traceId, attributes }: OtelRecord
+): TaskPicture['signals']['reviewVerdicts'] {
+  const asked = list(attributes[A.verdicts]).filter((word) => word === 'changes_requested').length
+  const blocking = whole(attributes[A.blockingCount])
+  const { [traceId]: _replaced, ...others } = before ?? {}
+  if (asked === 0 || blocking === null || asked < blocking) return others
+  const entries = [...Object.entries(others), [traceId, asked === blocking ? 'change' : 'question'] as const]
+  return Object.fromEntries(entries.slice(-REVIEW_VERDICTS_KEPT))
+}
+
 function addUsage(task: TaskPicture, seat: string, a: OtelRecord['attributes'], round: number | null): TaskPicture {
   const input = a[A.usageInputTokens]
   const output = a[A.usageOutputTokens]
@@ -1060,12 +1129,30 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   next = withPr(next, changeNumber(a[A.workChange]))
   const machine = machineName(record.resource[A.osType])
   if (machine) next.machine = machine
+  // A vibe review ends with two records, its run's span and its exit, delivered in either order.
+  const vibe = isVibeRecord(record)
+  const outcome = a[A.runOutcome]
+  const reviewSpan = vibe && isSpanOf(record, S.run) && (outcome === 'ready' || outcome === 'stopped')
+  const reviewEnds = reviewSpan || (vibe && record.name === E.exited)
+  const pair = reviewEnds && signals.reviewEnd?.run === record.traceId ? signals.reviewEnd : undefined
   // A record recorded before the newest end signal never clears one: it was delivered late.
-  const late = (signals.endedAt ?? 0) > event.receivedAt
+  const late = (pair?.before ?? signals.endedAt ?? 0) > event.receivedAt
   const markEnd = (): void => {
-    if (event.receivedAt > (signals.endedAt ?? 0)) signals.endedAt = event.receivedAt
+    if (event.receivedAt <= (signals.endedAt ?? 0)) return
+    signals.endedAt = event.receivedAt
+    if (!reviewEnds) delete signals.reviewEnd
   }
-  if (record.name !== E.exited && !late) signals.exit = null
+  // Neither a review's own end span nor its verdicts say that a driver which exited is at work again.
+  const keepsExit = record.name === E.exited || reviewSpan || (vibe && record.name === E.reviewVerdicts)
+  if (!keepsExit && !late) signals.exit = null
+  /** Notes this end of a vibe review's run and returns the word its end records give so far. */
+  const noteReviewEnd = (): string | null => {
+    const word = pair?.word ?? safeWord(a[A.errorType])
+    signals.reviewEnd = { run: record.traceId, word, before: pair?.before ?? signals.endedAt ?? 0 }
+    if (signals.stop?.review?.run === record.traceId)
+      signals.stop = { ...signals.stop, review: { run: record.traceId, word } }
+    return word
+  }
   const round = roundOfRecord(record)
   const seat = safeWord(a[A.agentName]) ?? safeWord(a[A.seat])
 
@@ -1189,6 +1276,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       }))
     }
   } else if (record.name === E.reviewVerdicts) {
+    if (vibe) signals.reviewVerdicts = withReviewVerdicts(signals.reviewVerdicts, record)
     const of = round ?? carriedOnRound(next, record)
     if (of !== null) {
       next = withRound(next, of, (r) => {
@@ -1228,6 +1316,8 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       markEnd()
     }
   } else if (record.name === E.exited) {
+    // A review's exit delivered behind a newer end of the task changes nothing, like its run's end.
+    if (vibe && late) return next
     const kind = text(a[A.exitKind])
     const reason = kind === null ? 'unknown' : (REASON_OF_EXIT_KIND[kind] ?? kind)
     signals.exit = { reason, lastDecision: safeWord(a[A.errorType]) ?? reason }
@@ -1235,25 +1325,26 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.endedReady = true
       signals.over = true
     }
+    if (vibe) noteReviewEnd()
     markEnd()
-  } else if (isSpanOf(record, S.run) && isVibeRecord(record)) {
+  } else if (isSpanOf(record, S.run) && vibe) {
     // A vibe task is reviewed by separate review runs, none of which writes a round: the newest review's end replaces
     // what an earlier review's end set, and an end delivered behind a newer end of the task changes nothing.
-    const outcome = a[A.runOutcome]
     if (!late && (outcome === 'ready' || outcome === 'stopped')) {
+      const word = noteReviewEnd()
       signals.endedReady = outcome === 'ready'
       signals.over = outcome === 'ready'
-      signals.stop = outcome === 'stopped' ? { condition: 'stopped' } : null
+      signals.stop = outcome === 'stopped' ? { condition: 'stopped', review: { run: record.traceId, word } } : null
       // A vibe review writes no verdict record; it ends ready only once both approvals are posted.
       if (outcome === 'ready') next = { ...next, rounds: next.rounds.map(withApprovals) }
       markEnd()
     }
   } else if (isSpanOf(record, S.run)) {
-    if (a[A.runOutcome] === 'ready') {
+    if (outcome === 'ready') {
       signals.endedReady = true
       signals.over = true
       markEnd()
-    } else if (a[A.runOutcome] === 'stopped' && signals.stop === null && !signals.endedReady) {
+    } else if (outcome === 'stopped' && signals.stop === null && !signals.endedReady) {
       signals.stop = { condition: 'stopped' }
       markEnd()
     }
