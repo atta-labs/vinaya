@@ -95,6 +95,7 @@ import {
   isHostRepairPause,
   missingEscalationNextStep,
   askAboutUnretriedPause,
+  askPersonAgain,
   ReplayedResolutionError,
   readDriverLock,
   readEscalationRecord,
@@ -630,6 +631,8 @@ export interface ResumeDeps {
   resolveEscalation: typeof resolveEscalation
   /** Records the question of a pause that asked nobody, once nothing will retry it; absent, none is recorded. */
   askAboutUnretriedPause?: typeof askAboutUnretriedPause
+  /** Records a waiting pause's question once more, from its stored record if there is one; absent, none is repeated. */
+  askPersonAgain?: (task: number, escalationId: string) => void
   bindPauseToPullRequest: typeof bindPauseToPullRequest
   fetchPrBody: (pr: number) => string
   taskFromPrBody: (body: string) => number | null
@@ -664,6 +667,10 @@ export const liveResumeDeps: ResumeDeps = {
   readResolution: readResolutionRecord,
   resolveEscalation,
   askAboutUnretriedPause,
+  askPersonAgain: (task, escalationId) => {
+    const record = readEscalationRecord(task, escalationId)
+    if (record !== null) askPersonAgain(record)
+  },
   bindPauseToPullRequest,
   fetchPrBody,
   taskFromPrBody,
@@ -873,6 +880,9 @@ export const USAGE_LIMIT_WAIT_SLICE_MS = 30_000
 /** How long a wait for the code host goes before it says again that it is still waiting. */
 export const HOST_WAIT_LINE_MS = 3_600_000
 
+/** How long a wait on a usage limit or a sign-in goes before its question to a person is recorded again. */
+const ASK_AGAIN_MS = 3_600_000
+
 /** The line of a failed read that says what git or the forge answered, else its first line that is no command echo. */
 function hostFailureReason(error: unknown): string {
   const { stderr, message } = (error ?? {}) as { stderr?: unknown; message?: unknown }
@@ -1007,6 +1017,27 @@ export async function watchForRuling(
   }
   if (isUsageLimit && waitMs === null)
     narrate('the usage limit pause records no valid reset time; it stays until a ruling or a cancel')
+  // A wait on a usage limit or a sign-in records its question again after each full hour since the pause. The hours
+  // already over when this watch starts count as asked, and hours that passed unseen make one question between them.
+  const asksAgain = (isUsageLimit && waitMs !== 0) || signedOut !== null
+  const hoursWaited = (): number => Math.max(0, Math.floor((now() - Date.parse(held.pausedAt)) / ASK_AGAIN_MS))
+  let hoursAsked = asksAgain ? hoursWaited() : 0
+  // Every wait of this watch sleeps here, asking before the sleep: a wait that ends with it asks nothing more.
+  const sleep = (ms: number, signal: AbortSignal): Promise<void> => {
+    const hours = asksAgain && !signal.aborted ? hoursWaited() : 0
+    if (hours > hoursAsked) {
+      hoursAsked = hours
+      try {
+        // Only the pause's own id: the natural id may name an earlier pause's record at the same head.
+        if (held.escalationId !== undefined) deps.askPersonAgain?.(task, held.escalationId)
+      } catch (error) {
+        narrate(
+          `the question for this pause could not be recorded again: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
+    return watch.sleep(ms, signal)
+  }
   if (waitMs !== null) {
     if (isUsageLimit && waitMs > 0)
       narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
@@ -1068,7 +1099,7 @@ export async function watchForRuling(
           const slice = new AbortController()
           const woke = await Promise.race([
             result,
-            watch.sleep(USAGE_LIMIT_WAIT_SLICE_MS, AbortSignal.any([stop, slice.signal])).then(() => undefined)
+            sleep(USAGE_LIMIT_WAIT_SLICE_MS, AbortSignal.any([stop, slice.signal])).then(() => undefined)
           ])
           slice.abort()
           if (stop.aborted) break
@@ -1097,7 +1128,7 @@ export async function watchForRuling(
       remaining = rateLimitDeadline === null ? remaining : rateLimitDeadline - now()
     ) {
       const slice = Math.min(remaining, USAGE_LIMIT_WAIT_SLICE_MS)
-      await watch.sleep(slice, stop)
+      await sleep(slice, stop)
       if (stop.aborted) return { kind: 'stopped' }
       remaining -= slice
       sincePrRead += slice
@@ -1154,7 +1185,7 @@ export async function watchForRuling(
           }
         }
       }
-      await watch.sleep(isRateLimit ? Math.min(watch.pollMs, USAGE_LIMIT_WAIT_SLICE_MS) : watch.pollMs, stop)
+      await sleep(isRateLimit ? Math.min(watch.pollMs, USAGE_LIMIT_WAIT_SLICE_MS) : watch.pollMs, stop)
     }
     return { kind: 'stopped' }
   }
@@ -1196,7 +1227,7 @@ export async function watchForRuling(
           : `automatic retry ${spent} of ${MAX_INFRASTRUCTURE_RETRIES}: resuming the ${held.reason} pause with no ruling`
       )
       // One wait before the retry, so a cancel or a merge during it is read before anything is claimed.
-      await watch.sleep(watch.pollMs, stop)
+      await sleep(watch.pollMs, stop)
       // A code host that cannot be reached is waited for, with no limit: nothing is claimed until it answers.
       const hostWait = codeHostWait(now, narrate)
       while (!stop.aborted) {
@@ -1207,7 +1238,7 @@ export async function watchForRuling(
           narrate(
             `the pause's resolution could not be read: ${error instanceof Error ? error.message : String(error)}; trying again`
           )
-          await watch.sleep(watch.pollMs, stop)
+          await sleep(watch.pollMs, stop)
           continue
         }
         if (record?.decision === 'cancel') return { kind: 'cancelled' }
@@ -1232,7 +1263,7 @@ export async function watchForRuling(
               hostWait.answered()
               narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
             }
-            await watch.sleep(watch.pollMs, stop)
+            await sleep(watch.pollMs, stop)
             continue
           }
           hostWait.answered()
@@ -1247,7 +1278,7 @@ export async function watchForRuling(
             // its time limit included, leaves the resume to go on. A stopped read never ends a wait already running.
             if (isGitHubConnectionFailure(error) || (hostWait.running() && isStoppedRead(error))) {
               hostWait.unreached(error)
-              await watch.sleep(watch.pollMs, stop)
+              await sleep(watch.pollMs, stop)
               continue
             }
           }
@@ -1270,7 +1301,7 @@ export async function watchForRuling(
           narrate(
             `claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; reading it again`
           )
-          await watch.sleep(watch.pollMs, stop)
+          await sleep(watch.pollMs, stop)
         }
       }
       return { kind: 'stopped' }
@@ -1378,7 +1409,7 @@ export async function watchForRuling(
     }
     // The forge is read only when its wait has run out; the local reads above keep the configured interval.
     if (sinceForgeReadMs < forgeWaitMs) {
-      await watch.sleep(watch.pollMs, stop)
+      await sleep(watch.pollMs, stop)
       sinceForgeReadMs += watch.pollMs
       continue
     }
@@ -1457,7 +1488,7 @@ export async function watchForRuling(
         }
       }
     }
-    await watch.sleep(watch.pollMs, stop)
+    await sleep(watch.pollMs, stop)
     sinceForgeReadMs += watch.pollMs
   }
   return { kind: 'stopped' }
