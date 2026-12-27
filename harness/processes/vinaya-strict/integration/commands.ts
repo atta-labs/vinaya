@@ -271,6 +271,7 @@ export const COMMANDS: readonly Command[] = [
       'A brief already frozen on the Issue is reused, never re-posted — the second `task dispatch`/`task brief` call this composes around does not fail the whole run, it just skips straight to running the loop. A task whose Issue refuses preparation (a missing brief section, an unmet dispatch gate) is refused before any agent starts, with nothing posted.',
       "Refuses when the frozen brief's developer branch already has an open pull request AND a driver is still live for it — a driver that crashed or was killed leaves its PR behind, and this command is the one that revives it, in any state, pause held or not.",
       'While this computer is paused (`vinaya pause`) the run is refused, in the foreground and with `--background`, before anything is prepared; the refusal says who paused, when, why and how to lift it.',
+      'A task whose Issue carries the label `vinaya/blocked` is refused the same way, before anything is prepared; the refusal names the label, who set it and when. The run can start once the label is gone. Labels that cannot be read refuse the run.',
       "The exit code is the Engine run's own; a usage or argv error exits `2` and a refusal before the Engine starts exits `3`. A pause the run cannot continue by itself names the `vinaya task run` command for this task's own branch — `<tranche> <n>` for a tranche task, `--issue <n>` for a backlog one."
     ],
     status: 'shipped'
@@ -287,6 +288,7 @@ export const COMMANDS: readonly Command[] = [
     details: [
       'Refuses, changing nothing, while a run is working a turn of the task, naming its pid. A run that only waits at a pause is stopped first; if it has not exited after 30 seconds, the switch refuses. A checkpoint the Engine can continue stays where it is, and the run goes on from it with its round, findings and approvals; on another agent the Developer starts a fresh session. Only a checkpoint it cannot continue (cancelled, completed, out of rounds, unreadable or naming no agent) is moved into a timestamped `switched-*` folder of the task’s run directory, never deleted. The branch, its commits and its pull request are untouched, and the next run starts from them.',
       'While this computer is paused (`vinaya pause`) the switch is refused, changing nothing: no waiting run is stopped and no checkpoint moved.',
+      'A task whose Issue carries the label `vinaya/blocked` is refused the same way, changing nothing, until the label is gone.',
       'The command then starts the run itself, as `task run --background` does; if that start fails, it prints the command to run. It writes one driver-log line naming the from and to agent, the from and to model, and where the checkpoint went. A held pause is rewritten to name the new agent. `run-engine --resume` refuses an agent other than the one the held pause names, and its refusal names this command. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued.'
     ],
     status: 'shipped'
@@ -308,7 +310,8 @@ export const COMMANDS: readonly Command[] = [
     details: [
       'Read-only: one `gh issue list` for every open task Issue across every tranche (title/label resolved through the same `resolveTaskIssueRef` `list-tasks.ts` already uses), the open pull request per branch, and the driver pid record / pause record / publish effect markers under `<outboxRoot>/dev-review-loop/<task>/` — never a `ps` scan, never a re-parse of posted verdict comments to decide `published`.',
       "`running` names the driver's pid (its pid record); `paused` names the reason from the pause record; `published` means the newest round's reviewer and security verdict effect markers both read `posted`; `no driver` is the fallback when none of the above holds.",
-      "`vinaya task status <tranche> <n>` narrows to one task and adds the last round's held or published verdict lines (`round-<n>-reviewer.md`/`round-<n>-security.md`, whichever their outbox carries) plus the exact `vinaya task run` command that continues it when paused."
+      "`vinaya task status <tranche> <n>` narrows to one task and adds the last round's held or published verdict lines (`round-<n>-reviewer.md`/`round-<n>-security.md`, whichever their outbox carries) plus the exact `vinaya task run` command that continues it when paused.",
+      'The table, here and in the status tool, adds one line for each open task whose Issue carries the label `vinaya/blocked`: which task, who set it and when, or that who set it could not be read. The `--json` rows are unchanged.'
     ],
     status: 'shipped'
   },

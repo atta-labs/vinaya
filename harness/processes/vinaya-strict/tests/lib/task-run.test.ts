@@ -1528,3 +1528,56 @@ describe('runTask on a paused computer', () => {
     expect(started).toEqual([480])
   })
 })
+
+describe('runTask of a labelled task', () => {
+  it('hold label: a run by tranche or Issue is refused before anything is prepared, widened or assigned', async () => {
+    const inputs = [
+      { tranche: 'task-run-v1', n: 2, agent: 'claude' as const },
+      { issue: 480, agent: 'claude' as const },
+      { issue: 480, agent: 'claude' as const, widenSurface: { globs: ['apps/cli'], reason: 'why' } }
+    ]
+    const refusalOf = (input: (typeof inputs)[number], overrides: Partial<RunTaskDeps>) =>
+      // Every preparation dependency of `deps` throws when called, so a refusal proves none ran.
+      runTask(
+        input,
+        deps({
+          findTaskIssue: () => 480,
+          assignIssue: () => {
+            throw new Error('assigned')
+          },
+          ...overrides
+        })
+      ).catch((error: Error) => error.message)
+    for (const input of inputs) {
+      expect(
+        await refusalOf(input, { taskHold: () => ({ kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' }) })
+      ).toContain('Issue #480 carries the label `vinaya/blocked`, set by ada')
+      expect(await refusalOf(input, { taskHold: () => ({ kind: 'unreadable', detail: 'offline' }) })).toContain(
+        'could not be read (offline)'
+      )
+    }
+    const unresolved = await refusalOf(inputs[0] as (typeof inputs)[number], {
+      findTaskIssue: () => {
+        throw new Error('offline')
+      },
+      taskHold: () => null
+    })
+    expect(unresolved).toContain("the task's Issue could not be read (offline)")
+
+    const started: number[] = []
+    await runTask(
+      { issue: 480, agent: 'claude' },
+      deps({
+        taskHold: () => null,
+        prepareIssueTask: async () => ({ issue: 480, brief: 'b', commentUrl: 'https://example.test/1', version: 1 }),
+        developerBranchFor: () => 'task/issue-480',
+        findOpenPrForBranch: () => null,
+        engine: engineStart((start) => {
+          started.push(start.task)
+          return 0
+        })
+      })
+    )
+    expect(started).toEqual([480])
+  })
+})

@@ -90,9 +90,11 @@ export async function readBatchRows(
           }
         }
         // A run that ended with its pull request open and still has work on it reads stopped, with that work as its reason.
-        const work = gathered.snapshot.tasks.find((snapshot) => snapshot.id === id)?.run.ended
-          ? workLeftOf(outcome)
-          : undefined
+        const snapshotTask = gathered.snapshot.tasks.find((snapshot) => snapshot.id === id)
+        const work = snapshotTask?.run.ended ? workLeftOf(outcome) : undefined
+        if (work !== undefined && snapshotTask?.labelHold !== undefined) {
+          return [{ ...row, disposition: 'held', reason: snapshotTask.labelHold }]
+        }
         if (work !== undefined) {
           return [{ ...row, disposition: 'stopped', reason: stoppedWithWorkReason(work) }]
         }

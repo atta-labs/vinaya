@@ -183,6 +183,24 @@ task read ready is not kept as a refusal. A change of the record counts as a
 change of this computer's records, so the batch reads the code host again soon
 after the lift and starts the held tasks by itself.
 
+### A task whose Issue is marked blocked
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.labelHold !== undefined) return { id: task.id, disposition: { kind: 'held', reason: task.labelHold } } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (message.includes(TASK_HELD_PHRASE)) return { task: task.id, outcome: 'held_by_label' } -->
+A task whose Issue carries the label `vinaya/blocked` is not started and a
+stopped run of it is not continued (`task-hold.ts`). It reads held, with the
+label as its reason, after dependencies and conflicts and before capacity. It
+takes no slot and, with no run of it going and no open pull request, keeps no
+conflicting task waiting. The batch posts no comment and asks no question about
+it, spends no continuation and does not end because of it. The label comes from
+the snapshot's one request, so the batch makes no further request for it and
+does not read who set it. A start the label refuses after the task read ready
+leaves no dispatch claim and no kept refusal; one refused because the labels
+could not be read leaves no claim either. The label stops no run that is going
+and no merge: a published task with the label is merged as before. The batch
+starts the task by itself at a read after the label is gone; a stopped run of it
+is then continued as any stopped run is (below).
+
 ### A live run that waits for a person
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const held = state.kind === 'running' ? livePauseForAPerson(root, task.issue) : null -->
@@ -220,12 +238,17 @@ below the capacity again.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return kind === 'running' || kind === 'stopped' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'stopped'; reason?: string } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.stopped) return task.pullRequest === 'open' ? { kind: 'running' } : { kind: 'stopped' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.pullRequest === 'open') return { kind: 'running' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.ended && task.pullRequest === 'open') return { kind: 'published' } -->
 A task the batch dispatched whose run is unfinished and has no live process
 reads stopped. It holds its capacity slot and its conflicts as a running task
-does, and it never ends the batch. A pause, a published round, a merge and a
-cancel outrank the stopped reading.
+does, and it never ends the batch; one whose Issue is marked blocked reads held
+instead (below). A pause, a published round, a merge and a
+cancel outrank the stopped reading. A stopped run, labelled before or not, is
+continued only while no conflicting task is in flight and a slot is free. Until
+then it reads waiting on a conflict or on capacity, takes no slot and still
+keeps new conflicting tasks waiting; among conflicting stopped runs the lower
+task number is continued first.
 
 A task the batch dispatched whose pull request is open, whose Engine run is on
 this host and was not cancelled, and whose run has no live process is given to the

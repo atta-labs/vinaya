@@ -231,9 +231,11 @@ if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
 JSON
   exit 0
 fi
+# The labels answer the hold read. The branch read finds a tranche label and no title, so the fresh-start readiness
+# check, which needs a forge token, is skipped as a failed read.
 if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
   cat <<'JSON'
-{"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}]}
+{"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}],"labels":[{"name":"vinaya/tranche:conformance"}]}
 JSON
   exit 0
 fi
@@ -426,7 +428,7 @@ export function defineConformanceSuite(runtime: 'claude' | 'codex', invocation: 
         const client = new SpawnRpcClient(invocation, sb.env, sb.sandbox)
         await client.request('initialize', {})
         const { isError, structured } = await client.callTool('task_start', { tranche: 'conformance', id: '1' })
-        expect(isError).toBe(false)
+        expect(isError, JSON.stringify(structured)).toBe(false)
         expect(structured.started).toBe(true)
         expect(structured.mode).toBe('attended')
         expect(structured.run).toEqual({ tranche: 'conformance', id: '1' })

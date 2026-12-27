@@ -3277,3 +3277,62 @@ describe('the task status table on a paused computer', () => {
     }
   })
 })
+
+describe('the task status table and labelled tasks', () => {
+  it('hold label: one line for each labelled task with who and when, and none without the label', () => {
+    const home = tempDir()
+    const bin = join(home, 'bin')
+    mkdirSync(bin, { recursive: true })
+    const issue = (number: number, id: number, labels: string[]) => ({
+      number,
+      title: `[hold-v1] ${id} — Task ${id}`,
+      labels: ['vinaya/tranche:hold-v1', ...labels].map((name) => ({ name }))
+    })
+    writeFileSync(
+      join(home, 'issues.json'),
+      JSON.stringify([issue(801, 1, ['vinaya/blocked']), issue(802, 2, ['vinaya/blocked']), issue(803, 3, [])])
+    )
+    const script = `#!/bin/sh
+case "$*" in
+  "api repos/acme/widget/contents/vinaya.config.json"*) echo '${Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')}' ;;
+  *issues/801/timeline*) echo '{"label":"vinaya/blocked","actor":"ada","at":"2026-12-20T10:00:00Z"}' ;;
+  "issue list"*--search*) echo '[]' ;;
+  "issue list"*) cat "${join(home, 'issues.json')}" ;;
+  "issue view"*) echo '{"comments":[]}' ;;
+  "pr "*) echo '[]' ;;
+  *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
+esac
+`
+    writeFileSync(join(bin, 'gh'), script)
+    chmodSync(join(bin, 'gh'), 0o755)
+    const cli = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
+    const child = spawnSyncBudgeted(
+      'bun',
+      [
+        '-e',
+        `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
+console.log('TABLE:' + JSON.stringify(gatherTaskStatusList(null, 'read').table))`
+      ],
+      {
+        cwd: cli,
+        env: {
+          ...stripVinayaEnv(),
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          VINAYA_REPO: 'acme/widget',
+          GITHUB_REPOSITORY: 'acme/widget'
+        },
+        encoding: 'utf8'
+      }
+    )
+    const line = String(child.stdout)
+      .split('\n')
+      .find((l) => l.startsWith('TABLE:'))
+    if (!line) throw new Error(`reader printed no table\n${child.stdout}\n${child.stderr}`)
+    const table = JSON.parse(line.slice('TABLE:'.length)) as string[]
+    expect(table.filter((l) => l.includes('vinaya/blocked'))).toEqual([
+      'Task hold-v1 1 (Issue #801) carries the label `vinaya/blocked`, set by ada at 2026-12-20T10:00:00Z.',
+      'Task hold-v1 2 (Issue #802) carries the label `vinaya/blocked`, who set it and when could not be read.'
+    ])
+  })
+})
