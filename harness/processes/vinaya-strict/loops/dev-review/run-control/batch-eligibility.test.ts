@@ -251,3 +251,33 @@ describe('eligibility on a paused computer', () => {
     expect(classifyEnding(decideBatch({ capacity: 1, hostPause: 'p', tasks: [task('1')] }))).toBeNull()
   })
 })
+
+describe('a labelled task', () => {
+  test('hold label: it reads held, takes no place and does not block a conflicting task', () => {
+    const read = kinds({
+      capacity: 1,
+      tasks: [
+        task('1', { labelHold: 'the label', conflictsWith: ['2'] }),
+        task('2', { conflictsWith: ['1'] }),
+        task('3', { labelHold: 'the label', run: run({ recorded: true, stopped: true }) }),
+        task('4', { labelHold: 'the label', dependsOn: ['1'] })
+      ]
+    })
+    expect(read['1']).toEqual({ kind: 'held', reason: 'the label' })
+    expect(read['2']).toEqual({ kind: 'ready' })
+    expect(read['3']).toEqual({ kind: 'held', reason: 'the label' })
+    expect(read['4']).toEqual({ kind: 'waiting_dependency', unmerged: ['1'] })
+  })
+
+  test('hold label: a run that is going and a published one read as without the label', () => {
+    const read = kinds({
+      capacity: 3,
+      tasks: [
+        task('1', { labelHold: 'l', run: run({ recorded: true, driverLive: true }) }),
+        task('2', { labelHold: 'l', pullRequest: 'open' })
+      ]
+    })
+    expect(read['1']).toEqual({ kind: 'running' })
+    expect(read['2']).toEqual({ kind: 'published' })
+  })
+})

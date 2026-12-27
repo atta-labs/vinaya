@@ -61,6 +61,8 @@ export type BatchTaskSnapshot = {
   /** The Principal closed the Issue by hand and the dispatch gate recognizes it as merged. */
   handClosedMerged?: boolean
   cancelled: boolean
+  /** Set when the task's Issue carries the blocked label: why no run of it starts or is continued. */
+  labelHold?: string
   run: BatchRunReading
 }
 
@@ -78,7 +80,7 @@ export type TaskDisposition =
   | { kind: 'waiting_dependency'; unmerged: string[] }
   | { kind: 'waiting_conflict'; siblings: string[] }
   | { kind: 'waiting_capacity'; inUse: number; capacity: number }
-  /** A task that would start, held by the pause of this computer. */
+  /** A task that would start or be continued, held by the pause of this computer or by its Issue's blocked label. */
   | { kind: 'held'; reason: string }
   | {
       kind: 'paused'
@@ -128,6 +130,9 @@ function occupiesCollisionDomain(task: BatchTaskSnapshot): boolean {
   if (isMerged(task)) return false
   if (task.pullRequest === 'open') return true
   if (isCancelled(task)) return false
+  // A held task with no run going takes no place: the task it conflicts with can start.
+  const going = task.run.driverLive || task.run.publishedRound !== null || task.run.pause !== null
+  if (task.labelHold !== undefined && !going) return false
   const { recorded, driverLive, publishedRound, pause } = task.run
   return recorded || driverLive || publishedRound !== null || pause !== null
 }
@@ -153,7 +158,10 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
   // and its pull request keeps its conflicting siblings waiting.
   if (task.run.ended && task.pullRequest === 'open') return { kind: 'published' }
   // A run with no live process keeps its slot and its conflict; with an open pull request it reads as it always did.
-  if (task.run.stopped) return task.pullRequest === 'open' ? { kind: 'running' } : { kind: 'stopped' }
+  if (task.run.stopped) {
+    if (task.pullRequest === 'open') return { kind: 'running' }
+    return task.labelHold === undefined ? { kind: 'stopped' } : { kind: 'held', reason: task.labelHold }
+  }
   // An open pull request with no run on this host belongs to a run elsewhere: published work, not a start.
   if (task.pullRequest === 'open') return { kind: 'published' }
   return null
@@ -165,6 +173,8 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
  * A candidate is ready only when every Depends-on task is merged, no
  * Conflicts-with sibling occupies its collision domain, and a capacity slot is
  * free. Only running and stopped tasks hold a slot; paused and published tasks do not.
+ * A candidate whose Issue carries the blocked label, with no unmet dependency or conflict, is held: it takes no slot
+ * and keeps no sibling waiting. A stopped task with the label is held the same way.
  * While this computer is paused a candidate with no unmet dependency or conflict is held instead, and takes no slot.
  * Candidates are taken in ascending task number, and a candidate that conflicts
  * with one already taken waits on it. The result is in ascending task number.
@@ -211,6 +221,9 @@ export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
     const raced = taken.filter((id) => conflicts(task.id, id))
     const siblings = [...new Set([...blocking, ...raced])].sort(compareTaskIds)
     if (siblings.length > 0) return { id: task.id, disposition: { kind: 'waiting_conflict', siblings } }
+
+    // Not taken: a task held by its own label blocks no conflicting task.
+    if (task.labelHold !== undefined) return { id: task.id, disposition: { kind: 'held', reason: task.labelHold } }
 
     if (snapshot.hostPause !== undefined) {
       taken.push(task.id)

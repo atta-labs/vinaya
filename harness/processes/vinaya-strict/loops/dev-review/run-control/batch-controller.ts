@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
@@ -66,6 +66,7 @@ import {
   type CompletedTask,
   clearStartRefusal,
   clearStopContinuations,
+  dispatchClaimPath,
   noteStartRefusal,
   readBatchCompletion,
   readDispatchClaim,
@@ -109,6 +110,8 @@ import {
   stepMerge
 } from './batch-merge'
 import { describeHostPause, HOST_PAUSED_PHRASE, type HostPause, hostPauseFolder, readHostPause } from './host-pause'
+import { TASK_HELD_PHRASE } from './task-hold'
+import { hasLabel } from '@harness/workflow/tools/task-contract/forge/labels'
 import {
   deriveLoopState,
   newestEnginePublication,
@@ -150,6 +153,8 @@ export type ForgeTaskReading = {
   mergedPullRequest?: number | null
   /** The task Issue's update time, from the snapshot's one answer. Absent: the snapshot did not ask for the Issue. */
   issueUpdatedAt?: string | null
+  /** The task Issue carries the blocked label, from the snapshot's one answer. */
+  blocked?: boolean
   /** The default branch's commit, from the snapshot's one answer. Absent: the snapshot did not read it. */
   defaultBranchCommit?: string | null
 }
@@ -779,8 +784,15 @@ export async function gatherBatchSnapshot(
     ) {
       run = outsideRun()
     }
+    const labelHold = reading.blocked && reading.pullRequest !== 'merged' ? labelHoldReason(task.issue) : undefined
     // A start refused for a reason only a change can clear is a pause the Principal sees, while nothing it waits on changed.
-    if ((!hasRunOnThisHost(run) || run.stopped) && reading.pullRequest !== 'merged' && reading.pullRequest !== 'open') {
+    // A task its label holds reads held instead, so nothing is posted or asked about it.
+    if (
+      labelHold === undefined &&
+      (!hasRunOnThisHost(run) || run.stopped) &&
+      reading.pullRequest !== 'merged' &&
+      reading.pullRequest !== 'open'
+    ) {
       const refusal = readStartRefusal(deps.runtimeDir, scope, task.id, readOnly)
       if (refusal?.class === 'needs_change' && refusal.inputs) {
         const current: StartRefusalInputs = {
@@ -818,6 +830,7 @@ export async function gatherBatchSnapshot(
       conflictsWith: task.conflictsWith.map((edge) => edgeTarget(edge, byIssue)).map((target) => target.id),
       pullRequest: reading.pullRequest,
       cancelled: notPlanned.has(task.id),
+      ...(labelHold === undefined ? {} : { labelHold }),
       run
     }
   })
@@ -998,6 +1011,8 @@ export type DispatchOutcome =
   | { task: string; outcome: 'has_run' }
   /** This computer was paused after the task read ready: nothing was started or kept. */
   | { task: string; outcome: 'held_by_pause' }
+  /** The blocked label was set after the task read ready: nothing was started or kept. */
+  | { task: string; outcome: 'held_by_label' }
   | { task: string; outcome: 'refused'; message: string }
 
 /** The driver log line for a dispatch: a started task names the agent and model it runs on. */
@@ -1403,6 +1418,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   ): Promise<DispatchOutcome> {
     // A start the pause of this computer refused is no refusal to keep: no comment, no question.
     if (hostPaused() || message.includes(HOST_PAUSED_PHRASE)) return { task: task.id, outcome: 'held_by_pause' }
+    // Nor is one the blocked label refused.
+    if (message.includes(TASK_HELD_PHRASE)) return { task: task.id, outcome: 'held_by_label' }
     if (recording) {
       recordEvent(`refusal-${task.id}`, {
         // The same refusal on every tick is one record, not one per tick.
@@ -1460,9 +1477,16 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       if (continuation && (await removeReusedDriverLock(task)) === 'replaced')
         return { task: task.id, outcome: 'has_run' }
       if (hostPaused()) return { task: task.id, outcome: 'held_by_pause' }
-      recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
+      const claim = recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
-      if (!result.ok) return await refuseDispatch(task, result.error.kind, result.error.message, 'returned')
+      if (!result.ok) {
+        const refused = await refuseDispatch(task, result.error.kind, result.error.message, 'returned')
+        // A start the label refused leaves no claim of its own behind.
+        if (refused.outcome === 'held_by_label' && claim.created) {
+          rmSync(dispatchClaimPath(deps.runtimeDir, scope, task.id), { force: true })
+        }
+        return refused
+      }
       const held = readStartRefusal(deps.runtimeDir, scope, task.id)
       releaseStartRefusal(task)
       answerStartRefusal(task, held)
@@ -1534,11 +1558,16 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     const answers = new Map(merges.map(({ task, outcome }) => [task, outcome]))
     const holding = new Set<string>()
     const read = decisions.map((decision): BatchDecision => {
-      const ended = gathered.snapshot.tasks.find(({ id }) => id === decision.id)?.run.ended === true
-      if (!ended || decision.disposition.kind !== 'published') return decision
+      const snapshot = gathered.snapshot.tasks.find(({ id }) => id === decision.id)
+      if (snapshot?.run.ended !== true || decision.disposition.kind !== 'published') return decision
       const outcome = answers.get(decision.id)
       const work = workLeftOf(outcome)
-      if (work !== undefined) return { id: decision.id, disposition: { kind: 'stopped', reason: work } }
+      if (work !== undefined) {
+        // The label stops the continuation, never the merge: only a task with work left reads held.
+        return snapshot.labelHold === undefined
+          ? { id: decision.id, disposition: { kind: 'stopped', reason: work } }
+          : { id: decision.id, disposition: { kind: 'held', reason: snapshot.labelHold } }
+      }
       if (outcome?.kind === 'refused' || (outcome?.kind === 'waiting' && outcome.work?.kind !== 'none')) {
         holding.add(decision.id)
       }
@@ -2259,6 +2288,10 @@ type IssueAnswer = {
 }
 type PullRequestsAnswer = { nodes?: ListedPullRequest[] }
 
+/** Why a task the blocked label holds reads held. Who set it is not read: the batch makes no request for this. */
+const labelHoldReason = (issue: number): string =>
+  `Issue #${issue} ${TASK_HELD_PHRASE}; the batch starts the task once the label is gone`
+
 /** The one GraphQL query of a snapshot: each branch's pull requests in every state and each Issue's state. */
 function forgeQuery(branchCount: number, issues: readonly number[]): string {
   const variables = [
@@ -2411,6 +2444,12 @@ export function createForgeReaders(
         openPullRequest: openPullRequestOf(nodes),
         mergedPullRequest: mergedPullRequestOf(nodes),
         remoteBranch,
+        ...(hasLabel(
+          'blocked',
+          (fresh.get(task.issue)?.labels?.nodes ?? []).flatMap((l) => (l.name ? [l.name] : []))
+        )
+          ? { blocked: true }
+          : {}),
         ...(fresh.get(task.issue)?.updatedAt ? { issueUpdatedAt: fresh.get(task.issue)?.updatedAt } : {}),
         ...(defaultCommit ? { defaultBranchCommit: defaultCommit } : {})
       }

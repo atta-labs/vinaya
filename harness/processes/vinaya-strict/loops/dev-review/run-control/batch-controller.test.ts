@@ -2411,3 +2411,138 @@ describe('a batch on a paused computer', () => {
     expect((await controller.tick()).decisions.map(({ disposition }) => disposition.kind)).toEqual(['held'])
   })
 })
+
+describe('a batch with a labelled task', () => {
+  const readingsWith =
+    (blocked: () => boolean): BatchControllerDeps['readForge'] =>
+    async (_, tasks) =>
+      new Map<string, ForgeTaskReading>(
+        tasks.map((task) => [
+          task.id,
+          { pullRequest: 'none', remoteBranch: false, ...(task.id === '1' && blocked() ? { blocked: true } : {}) }
+        ])
+      )
+
+  test('hold label: it is held, the conflicting task starts, nothing is posted, and it starts after the label', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1', conflictsWith: ['#102'] }, { id: '2' }])
+    let blocked = true
+    const posted: string[] = []
+    const lines: string[] = []
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      readForge: readingsWith(() => blocked),
+      postIssueComment: (_issue, marker) => {
+        posted.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => posted.push('question'),
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 5) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    // The loop went on until it was stopped: a held task never ends the batch.
+    expect(sleeps).toBe(5)
+    expect(lines.join('\n')).toContain('1: held: Issue #')
+    expect(fx.launches.map((launch) => launch.issue)).toEqual([batch.tasks[1]?.issue as number])
+    expect(posted).toEqual([])
+    expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+
+    blocked = false
+    const later = controllerFor(makeBatch([{ id: '1' }]), fx, { readForge: readingsWith(() => blocked) })
+    expect((await later.tick()).dispatched.map((d) => d.outcome)).toEqual(['started'])
+  })
+
+  test('hold label: a stopped run of it is not continued and its count stays', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      readForge: readingsWith(() => true),
+      readRun: () => ({ ...NO_RUN, recorded: true, stopped: true }),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 100) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(sleeps).toBe(100)
+    expect(fx.launches).toEqual([])
+    expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(0)
+  })
+
+  test('hold label: a label set during a start leaves no claim, kept refusal, comment or question', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const posted: string[] = []
+    const startDeps: TaskStartDeps = {
+      ...fx.startDeps(),
+      taskHold: () => ({ kind: 'held', setBy: 'ada', setAt: null })
+    }
+    const controller = controllerFor(batch, fx, {
+      startHandler: createBatchStartHandler(batch, startDeps, () => startDeps.launch),
+      postIssueComment: (_issue, marker) => {
+        posted.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => posted.push('question')
+    })
+    const { dispatched } = await controller.tick()
+    expect(dispatched).toEqual([{ task: '1', outcome: 'held_by_label' }])
+    expect(readStartRefusal(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(fx.store.size).toBe(0)
+    expect(posted).toEqual([])
+  })
+
+  test('hold label: a published task with the label is still merged', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const merged: number[] = []
+    const controller = controllerFor(batch, fixture(), {
+      readForge: async () =>
+        new Map<string, ForgeTaskReading>([
+          ['1', { pullRequest: 'open', openPullRequest: 41, remoteBranch: true, blocked: true }]
+        ]),
+      readRun: () => ({ ...NO_RUN, recorded: true, publishedRound: 1 }),
+      merge: async (_, pullRequest) => {
+        merged.push(pullRequest)
+        return { kind: 'merged' } as never
+      }
+    })
+    await controller.tick()
+    expect(merged).toEqual([41])
+  })
+
+  test('hold label: the snapshot takes the label from its one request', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const askedWith = async (labels: string[]) => {
+      let requests = 0
+      const readers = createForgeReaders(repo, {
+        gh: async () => {
+          requests += 1
+          return JSON.stringify({
+            data: {
+              repository: {
+                defaultBranchRef: { name: 'main' },
+                p0: { nodes: [] },
+                i0: { state: 'OPEN', labels: { nodes: labels.map((name) => ({ name })) } }
+              }
+            }
+          })
+        },
+        listBranches: () => ''
+      })
+      const forge = await readers.readForge(batch, batch.tasks)
+      return { requests, blocked: forge.get('1')?.blocked === true }
+    }
+    expect(await askedWith(['vinaya/blocked'])).toEqual({ requests: 1, blocked: true })
+    expect(await askedWith(['bug'])).toEqual({ requests: 1, blocked: false })
+  })
+})

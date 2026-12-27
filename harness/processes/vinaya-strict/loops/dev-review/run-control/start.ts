@@ -98,6 +98,7 @@
  */
 
 import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
+import { readTaskHold, type TaskHold, taskHoldStartRefusal } from './task-hold.js'
 import type { ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -228,6 +229,8 @@ export type StartReadinessDeps = {
 export type TaskStartDeps = {
   /** The pause of this computer, read before a start is claimed. */
   hostPause?: () => HostPause | null
+  /** The blocked label of the task's Issue, read before a start is claimed. */
+  taskHold?: (issue: number) => TaskHold | null
   /** The fresh-start readiness check. Absent, a start is never checked here. */
   readiness?: StartReadinessDeps
   /** The local checkout's stable identity for the request-identity computation — never network-resolved, see this file's own header. */
@@ -1305,6 +1308,7 @@ function claimAddressFor(ref: TaskToolRef): TaskAddress {
 
 export const defaultTaskStartDeps: TaskStartDeps = {
   hostPause: () => readHostPause(),
+  taskHold: (issue) => readTaskHold(issue),
   readiness: {
     branchFor: (issue) => developerBranchFor(issue),
     openPullRequest: (branch) => findOpenPrForBranch(branch) !== null,
@@ -1403,6 +1407,14 @@ export function createTaskStartHandler(
     const pause = deps.hostPause?.() ?? null
     if (pause !== null) {
       return { ok: false, error: taskToolError('precondition', `task_start: ${hostPauseRefusalText(pause)}`) }
+    }
+
+    // Beside it, the task's own hold: the Issue's labels, read before anything is claimed or pruned.
+    const { taskHold } = deps
+    const held = taskHold ? taskHoldStartRefusal(() => deps.resolveIssue(parsed.data), taskHold) : null
+    if (held !== null) {
+      const kind = held.blocked ? 'precondition' : 'infrastructure'
+      return { ok: false, error: taskToolError(kind, `task_start: ${held.message}`) }
     }
 
     const agent = deps.agent()

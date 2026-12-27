@@ -183,6 +183,22 @@ task read ready is not kept as a refusal. A change of the record counts as a
 change of this computer's records, so the batch reads the code host again soon
 after the lift and starts the held tasks by itself.
 
+### A task whose Issue is marked blocked
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.labelHold !== undefined) return { id: task.id, disposition: { kind: 'held', reason: task.labelHold } } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (message.includes(TASK_HELD_PHRASE)) return { task: task.id, outcome: 'held_by_label' } -->
+A task whose Issue carries the label `vinaya/blocked` is not started and a
+stopped run of it is not continued (`task-hold.ts`). It reads held, with the
+label as its reason, after dependencies and conflicts and before capacity. It
+takes no slot and, with no run of it going and no open pull request, keeps no
+conflicting task waiting. The batch posts no comment and asks no question about
+it, spends no continuation and does not end because of it. The label comes from
+the snapshot's one request, so the batch makes no further request for it and
+does not read who set it. A start the label refuses after the task read ready
+leaves no dispatch claim and no kept refusal. The label stops no run that is
+going and no merge: a published task with the label is merged as before. The
+batch starts the task by itself at a read after the label is gone.
+
 ### A live run that waits for a person
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const held = state.kind === 'running' ? livePauseForAPerson(root, task.issue) : null -->

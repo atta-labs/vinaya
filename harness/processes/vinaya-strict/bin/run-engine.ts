@@ -434,6 +434,13 @@ import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runPath, runtimeDirForRepoAs
 import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
 import { hostPauseFolder, hostPauseRefusalText, readHostPause } from '../loops/dev-review/run-control/host-pause'
 import {
+  readTaskHold,
+  type TaskHold,
+  taskHoldFromLabels,
+  taskHoldRefusalText,
+  type TaskHoldReaders
+} from '../loops/dev-review/run-control/task-hold'
+import {
   defaultGitWorktreeUntrackedPaths,
   defaultPatchIdOf,
   ownChangesRangeBase,
@@ -4562,6 +4569,10 @@ export async function liveTaskInput(
   lookups: {
     fetchTitle?: (n: number) => string
     fetchLabels?: (n: number) => string[]
+    /** This process is the first of a run: labels that show the blocked label end it before any agent starts. */
+    startsRun?: boolean
+    /** Replaces the timeline read that says who set the blocked label. */
+    fetchLabeledEvents?: TaskHoldReaders['labeledEvents']
     /** Replaces the one Issue read that gives the run its task facts. */
     fetchStart?: IssueStartRead
     policy?: typeof reviewPolicyForLoop
@@ -4623,11 +4634,12 @@ export async function liveTaskInput(
     startupIssueRead(lookups.fetchTitle ?? fetchIssueTitle),
     startupIssueRead(lookups.fetchLabels ?? fetchIssueLabels)
   )
-  const { branch, title: derivedTitle } = developerBranchAndTitleFor(
-    args.task,
-    branchLookups.fetchTitle,
-    branchLookups.fetchLabels
-  )
+  const { branch, title: derivedTitle } = developerBranchAndTitleFor(args.task, branchLookups.fetchTitle, (n) => {
+    const labels = branchLookups.fetchLabels(n)
+    const hold = lookups.startsRun ? taskHoldFromLabels(n, labels, lookups.fetchLabeledEvents) : null
+    if (hold !== null) throw new Error(`run-engine: ${taskHoldRefusalText(n, hold)}`)
+    return labels
+  })
   const taskTitle = derivedTitle ?? startTitle
   const titled = {
     ...(taskTitle ? { title: taskTitle } : {}),
@@ -5621,6 +5633,12 @@ function refuseOnPausedComputer(runtimeDir: string): void {
   if (pause !== null) throw new Error(`run-engine: ${hostPauseRefusalText(pause)}`)
 }
 
+/** The refusal of a labelled Issue, or `null`. A read that failed is `null`: the run's own start reads the labels again. */
+function blockedStartRefusal(read: (issue: number) => TaskHold | null, task: number): string | null {
+  const hold = read(task)
+  return hold?.kind === 'held' ? taskHoldRefusalText(task, hold) : null
+}
+
 /** Runs one task on the Engine against the live forge, git and Log. */
 async function runLive(
   args: EngineArgs,
@@ -5669,6 +5687,8 @@ async function runLive(
       ? (branch: string) => readPublicationRef(publicationUrl, branch, publicationGit)
       : undefined
   const taskInput = await liveTaskInput(args, repoRoot, runtimeDir, loopId, {
+    // A replacement process of a run that is going does not look at the blocked label.
+    startsRun: opts.supervised?.replacement !== true,
     checkProgram: programFile('check'),
     ...(resolvePublicationHead ? { resolvePublicationHead } : {}),
     ...(repo
@@ -6558,6 +6578,10 @@ export async function superviseLive(
 export interface EngineHost {
   env: NodeJS.ProcessEnv
   platform: string
+  /** Replaces the read of the task Issue's blocked label. */
+  readTaskHold?: (issue: number) => TaskHold | null
+  /** Replaces the reads and writes `--resume` settles its claim with. */
+  resumeDeps?: ResumeDeps
 }
 
 export async function main(
@@ -6594,9 +6618,13 @@ export async function main(
     const runtimeDir = await liveRuntimeDir(repoRoot, args.flow)
     // Read before the resume is claimed and a ruling used up. The child a supervisor launched continues a going run.
     if (!isChild) refuseOnPausedComputer(runtimeDir)
+    const resumeDeps = host.resumeDeps ?? liveResumeDeps
     const result = await resumeEngine({
       args,
       runtimeDir,
+      deps: isChild
+        ? resumeDeps
+        : { ...resumeDeps, startRefusal: (task) => blockedStartRefusal(host.readTaskHold ?? readTaskHold, task) },
       run: async (resolved, by) => ({
         outcome: null,
         exitCode: await (async () => {
@@ -6622,7 +6650,11 @@ export async function main(
   const named = parseArgs(argv)
   const runtimeDir = await liveRuntimeDir(repoRoot, named.flow, named.task)
   // Only a start is checked, before anything is recorded or reserved: never a supervisor's child, nor a dry run.
-  if (!isChild && !named.dryRun) refuseOnPausedComputer(runtimeDir)
+  if (!isChild && !named.dryRun) {
+    refuseOnPausedComputer(runtimeDir)
+    const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task)
+    if (held !== null) throw new Error(`run-engine: ${held}`)
+  }
   // --task also continues an existing checkpoint, which keeps its effort unless `--effort` names another.
   const parsed: EngineArgs = {
     ...named,

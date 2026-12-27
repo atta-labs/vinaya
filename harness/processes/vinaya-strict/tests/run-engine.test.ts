@@ -30,7 +30,7 @@ import { EventEmitter } from 'node:events'
 import { generateClaudeSettings } from '@harness/kernel/adapters/agents/claude-code/settings'
 import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
 import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest'
-import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
+import { childCrashed, ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
   runV2,
@@ -1680,7 +1680,7 @@ describe('a replacement child returns to the pause its predecessor held', () => 
         clearDriverLock(root, 7)
         const switched = await switchTask(
           { task: 7, agent },
-          { ...liveSwitchDeps(root, () => false), startBackground: async () => 'acknowledged' }
+          { ...liveSwitchDeps(root, () => false), taskHold: () => null, startBackground: async () => 'acknowledged' }
         )
         expect(switched.kind).toBe('switched')
         expect(existsSync(pauseStatePath(root, 7))).toBe(false)
@@ -5655,5 +5655,86 @@ describe("the guard's counts reach the Log", () => {
     mkdirSync(file)
     expect(() => start().emit('close', 0)).not.toThrow()
     expect(logged).toEqual([])
+  })
+})
+
+describe('the runner and a labelled task', () => {
+  const held = () => ({ kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' }) as const
+  const refusal = /Issue #7 carries the label `vinaya\/blocked`, set by ada/
+
+  /** A runtime folder of its own with no pause record, and this process no supervisor's child. */
+  async function withRuntime(run: (runtimeDir: string) => Promise<void>): Promise<void> {
+    const runtimeDir = join(fixtureDir('labelled-task-'), 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    const saved = new Map(['VINAYA_RUNTIME_DIR', ENGINE_CHILD_ENV].map((key) => [key, process.env[key]]))
+    process.env.VINAYA_RUNTIME_DIR = runtimeDir
+    delete process.env[ENGINE_CHILD_ENV]
+    try {
+      await run(runtimeDir)
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }
+
+  const startLookups = {
+    policy: () => ({ maxRounds: 4, maxTaskMinutes: 90 }) as never,
+    fetchStart: () => {
+      throw new Error('could not reach the forge')
+    },
+    fetchLabels: () => ['vinaya/blocked'],
+    fetchLabeledEvents: () => [{ label: 'vinaya/blocked', actor: 'ada', at: '2026-12-20T10:00:00Z' }],
+    forge: testForge()
+  }
+  const start = (startsRun: boolean) =>
+    liveTaskInput({ task: 7, agent: 'claude', dryRun: false }, '/repo', '/runtime', 'l', {
+      ...startLookups,
+      startsRun
+    })
+
+  test('hold label: --task is refused before a reservation is taken', async () => {
+    await withRuntime(async (runtimeDir) => {
+      await expect(
+        main(['--task', '7', '--agent', 'codex'], { env: {}, platform: 'linux', readTaskHold: held })
+      ).rejects.toThrow(refusal)
+      expect(readDriverLock(runtimeDir, 7)).toBeNull()
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test('hold label: --resume is refused and uses up no ruling', async () => {
+    await withRuntime(async (runtimeDir) => {
+      let used = 0
+      const resumeDeps = {
+        ...liveResumeDeps,
+        fetchPrBody: () => 'Closes #7',
+        taskFromPrBody: () => 7,
+        resolveEscalation: () => {
+          used += 1
+          return undefined as never
+        }
+      }
+      await expect(
+        main(['--resume', '410'], { env: {}, platform: 'linux', readTaskHold: held, resumeDeps })
+      ).rejects.toThrow(refusal)
+      expect(used).toBe(0)
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test("hold label: after a failed first read the run's own read ends it, and it is not started again", async () => {
+    const failure = await start(true).then(
+      () => null,
+      (error: Error) => error
+    )
+    expect(failure?.message).toMatch(refusal)
+    const code = engineRejectionExitCode(failure, { [ENGINE_STARTUP_RATE_LIMIT_ENV]: '76' })
+    expect(childCrashed({ code, signal: null })).toBe(false)
+  })
+
+  test('hold label: a replacement process of a going run is not stopped by the label', async () => {
+    expect((await start(false)).branch).toBe('task/issue-7')
   })
 })

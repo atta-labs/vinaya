@@ -11,6 +11,8 @@
  */
 
 import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
+import { resolveOpenTaskIssueForRef } from './handlers.js'
+import { readTaskHold, type TaskHold, taskHoldStartRefusal } from './task-hold.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -166,6 +168,10 @@ export type RunTaskOutcome = EngineTaskResult
 export type RunTaskDeps = {
   /** The pause of this computer, read before the task is prepared. */
   hostPause?: () => HostPause | null
+  /** The task's Issue, found by reading only, so its labels are read before the preparation writes. */
+  findTaskIssue?: (input: RunTaskInput) => number | null
+  /** The blocked label of that Issue. */
+  taskHold?: (issue: number) => TaskHold | null
   runnerConfig?: () => ReturnType<typeof loadConfig>
   engine?: Partial<EngineRunnerDeps>
 
@@ -390,6 +396,9 @@ const defaultWidenSurfaceDeps: WidenSurfaceDeps = {
 /** Exported for `task-run-background.ts`'s own `resolveIssueForRunTask` call — the same real preparation functions, never a second copy. */
 export const defaultRunTaskDeps: RunTaskDeps = {
   hostPause: () => readHostPause(),
+  findTaskIssue: (input) =>
+    'issue' in input ? input.issue : resolveOpenTaskIssueForRef({ tranche: input.tranche, id: String(input.n) }),
+  taskHold: (issue) => readTaskHold(issue),
   prepareTask: realPrepareTask,
   prepareIssueTask: realPrepareIssueTask,
   assembleAndRenderBrief: realAssembleAndRenderBrief,
@@ -494,6 +503,17 @@ export async function resolveIssueForRunTask(
   }
 }
 
+/** The refusal the blocked label of the task's Issue gives a start, read before its preparation, or `null`. */
+export function runTaskHoldRefusal(
+  input: RunTaskInput,
+  deps: Pick<RunTaskDeps, 'findTaskIssue' | 'taskHold'>
+): string | null {
+  const { findTaskIssue, taskHold } = deps
+  if (!taskHold) return null
+  const find = () => (findTaskIssue ? findTaskIssue(input) : 'issue' in input ? input.issue : null)
+  return taskHoldStartRefusal(find, taskHold)?.message ?? null
+}
+
 /** The Engine check `runTask` makes, re-exported so the `task run` command makes the same one before it prepares. */
 export { engineStartRefusal }
 
@@ -514,6 +534,8 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // Read before the preparation, which already freezes the brief on the Issue or widens its Surface.
   const pause = deps.hostPause?.() ?? null
   if (pause !== null) throw new RunTaskError(`runTask: ${taskLabel} — ${hostPauseRefusalText(pause)}`)
+  const held = runTaskHoldRefusal(input, deps)
+  if (held !== null) throw new RunTaskError(`runTask: ${taskLabel} — ${held}`)
   const issue = await resolveIssueForRunTask(input, deps)
 
   // A task its record says ran on the removed runner cannot be continued: refused before the Issue is assigned or

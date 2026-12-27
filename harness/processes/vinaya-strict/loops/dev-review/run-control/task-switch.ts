@@ -37,6 +37,7 @@ import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loo
 import { engineRunDirectory, type RecordedRunner, readTaskRunner, removedRunnerRefusalText } from './task-run-engine.js'
 import { startBackgroundRun } from './task-run-background.js'
 import { type HostPause, hostPauseFolder, hostPauseRefusalText, readHostPause } from './host-pause.js'
+import { readTaskHold, type TaskHold, taskHoldRefusalText } from './task-hold.js'
 
 /** The checkpoint file and the write-ahead-log siblings that must travel with it. */
 export const CHECKPOINT_FILES = ['checkpoints.sqlite', 'checkpoints.sqlite-wal', 'checkpoints.sqlite-shm'] as const
@@ -74,6 +75,8 @@ export type SwitchTaskDeps = {
   runtimeDir: string
   /** The pause of this computer, read before anything is stopped or moved. */
   hostPause?: () => HostPause | null
+  /** The blocked label of the task's Issue, read before anything is stopped or moved. */
+  taskHold?: (task: number) => TaskHold | null
   readRunner: (task: number) => RecordedRunner
   /** The pid of the live driver holding the task's lock, or null. */
   liveDriverPid: (task: number) => number | null
@@ -165,6 +168,10 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
       kind: 'refused',
       message: `vinaya task switch: ${hostPauseRefusalText(hostPause)} Nothing was changed.`
     }
+  }
+  const held = deps.taskHold?.(task) ?? null
+  if (held !== null) {
+    return { kind: 'refused', message: `vinaya task switch: ${taskHoldRefusalText(task, held)} Nothing was changed.` }
   }
   if (deps.readRunner(task) === REMOVED_RUNNER) {
     return {
@@ -359,6 +366,7 @@ export function liveSwitchDeps(runtimeDir: string, published: SwitchTaskDeps['ha
   return {
     runtimeDir,
     hostPause: () => readHostPause(hostPauseFolder(runtimeDir)),
+    taskHold: (task) => readTaskHold(task),
     readRunner: (task) => readTaskRunner(task, runtimeDir),
     liveDriverPid: (task) => {
       const lock = readDriverLock(runtimeDir, task)
