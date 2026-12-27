@@ -1029,6 +1029,11 @@ describe('refused starts', () => {
     expect(finding?.detail).toContain('batch plan')
   })
 
+  test('every refusal still waiting for its start is a missing time, never more than the count', () => {
+    const [finding] = refusedOf([fact(0, 'issue:41'), fact(2, 'issue:41'), fact(4, 'issue:41')])
+    expect([finding?.count, finding?.loss?.missingTimes]).toEqual([3, 3])
+  })
+
   test('a filter on a model leaves them out, and without starts the result is as before', () => {
     expect(refusedOf([fact(0, 'issue:41')], { model: 'm' })).toEqual([])
     const runs = [run('a'), run('b')]

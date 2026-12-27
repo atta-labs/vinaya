@@ -9,6 +9,10 @@
  */
 
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
+import { randomUUID } from 'node:crypto'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { isGitHubConnectionFailure, isGitHubOutageText, isGitHubRateLimitError } from '../driver/round-assess.js'
 import { HOST_PAUSED_PHRASE } from './host-pause.js'
 import { START_WAITS_PHRASE } from './run-wait.js'
@@ -106,12 +110,55 @@ function targetOf(subject: StartSubject): string {
     .join(' ')
 }
 
+/** Names the file a launched command creates once it has recorded its own start. */
+export const START_MARK_ENV = 'VINAYA_START_RECORD_MARK'
+
+/**
+ * Launches a command that records its own start, and says afterwards whether it did. A command that ended before it
+ * reached a record (it crashed, was killed, or never spawned) left none, so the process that launched it records it.
+ * `launch` must spawn before it returns: the file's name travels in this process's environment only for that long.
+ */
+export function launchWithStartMark<T>(launch: () => T): { child: T; recorded: () => boolean } {
+  const mark = join(tmpdir(), `vinaya-start-${randomUUID()}`)
+  const previous = process.env[START_MARK_ENV]
+  process.env[START_MARK_ENV] = mark
+  let child: T
+  try {
+    child = launch()
+  } finally {
+    if (previous === undefined) delete process.env[START_MARK_ENV]
+    else process.env[START_MARK_ENV] = previous
+  }
+  return {
+    child,
+    recorded: () => {
+      const found = existsSync(mark)
+      rmSync(mark, { force: true })
+      return found
+    }
+  }
+}
+
+/** Tells the process that launched this one, if any waits to hear it, that the start has its record. */
+function leaveStartMark(): void {
+  const mark = process.env[START_MARK_ENV]
+  if (!mark) return
+  // Taken once: a process this one starts later must not answer for it.
+  delete process.env[START_MARK_ENV]
+  try {
+    writeFileSync(mark, '', { flag: 'wx', mode: 0o600 })
+  } catch {
+    // Unwritten, the launcher records the start too: one record too many, never a changed start.
+  }
+}
+
 /** Writes the record of one start. A Log that cannot be written changes nothing about the start. */
 export function recordStart(
   subject: StartSubject,
   refusal: StartRefusalKind | null,
   write: (record: CommandRecord, scope?: RecordScope) => void = writeCommand
 ): void {
+  leaveStartMark()
   try {
     write(
       {

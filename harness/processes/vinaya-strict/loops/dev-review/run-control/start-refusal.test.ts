@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
 import type { CommandRecord, RecordScope } from '@harness/kernel/log/outside-log'
 import {
   dispatchPremiseRefusals,
@@ -9,7 +10,13 @@ import {
 import { liveBatchRefusal } from './batch-background.js'
 import { hostPauseRefusalText } from './host-pause.js'
 import { freshStartReadinessRefusal } from './start-readiness.js'
-import { recordStart, type StartRefusalKind, startRefusalKind } from './start-refusal.js'
+import {
+  launchWithStartMark,
+  recordStart,
+  START_MARK_ENV,
+  type StartRefusalKind,
+  startRefusalKind
+} from './start-refusal.js'
 import { taskHoldStartRefusal } from './task-hold.js'
 import { engineStartRefusal } from './task-run-engine.js'
 import { RunTaskRefusedError } from './task-run.js'
@@ -131,5 +138,21 @@ describe('the record of a start', () => {
         throw new Error('the Log is not writable')
       })
     ).not.toThrow()
+  })
+})
+
+describe('the mark of a launched command', () => {
+  test('is found only when the command recorded its start, and leaves the environment as it was', () => {
+    const run = (child: string) => {
+      const module = JSON.stringify(join(import.meta.dir, 'start-refusal'))
+      const launched = launchWithStartMark(() =>
+        spawnSync(process.execPath, ['-e', child.replace('MODULE', module)], { env: { ...process.env } })
+      )
+      expect(launched.child.status).toBe(0)
+      return launched.recorded()
+    }
+    expect(run("require(MODULE).recordStart({ issue: 1 }, 'other', () => {})")).toBe(true)
+    expect(run('process.exit(0)')).toBe(false)
+    expect(process.env[START_MARK_ENV]).toBeUndefined()
   })
 })

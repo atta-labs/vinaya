@@ -1184,7 +1184,7 @@ const KIND_ORDER: readonly FindingKind[] = [
 ]
 
 /** One refused start and the minutes until its task did start; `null` while it has not, and for a batch. */
-type StartWait = { readonly kind: string; readonly ms: number | null }
+type StartWait = { readonly kind: string; readonly ms: number | null; readonly refusals: number }
 
 /** The records of one start subject that name each other: a tranche and number, an Issue, or both. */
 function startSubjects(starts: readonly StartFact[]): { label: string; facts: StartFact[] }[] {
@@ -1253,12 +1253,12 @@ function refusedStartFindings(
   const unique = [...new Map(starts.map((fact) => [fact.eventId, fact])).values()]
   for (const { label, facts } of startSubjects(unique)) {
     const ordered = [...facts].sort((a, b) => a.at.localeCompare(b.at) || a.eventId.localeCompare(b.eventId))
-    /** The first refusal of each kind still waiting for a start. */
-    const waiting = new Map<string, string>()
+    /** The first refusal of each kind still waiting for a start, and how many of that kind wait with it. */
+    const waiting = new Map<string, { since: string; refusals: number }>()
     for (const fact of ordered) {
       if (fact.result === 'ok') {
-        for (const [kind, since] of waiting) {
-          groupOf(kind).waits.push({ kind, ms: elapsed(timestamp(since), timestamp(fact.at)) })
+        for (const [kind, { since, refusals }] of waiting) {
+          groupOf(kind).waits.push({ kind, ms: elapsed(timestamp(since), timestamp(fact.at)), refusals })
         }
         waiting.clear()
         continue
@@ -1268,9 +1268,11 @@ function refusedStartFindings(
       const group = groupOf(kind)
       ;(fact.action === 'batch_start' ? group.batches : group.tasks).add(label)
       group.times.push(fact.at)
-      if (!waiting.has(kind)) waiting.set(kind, fact.at)
+      const held = waiting.get(kind)
+      if (held) held.refusals += 1
+      else waiting.set(kind, { since: fact.at, refusals: 1 })
     }
-    for (const kind of waiting.keys()) groupOf(kind).waits.push({ kind, ms: null })
+    for (const [kind, { refusals }] of waiting) groupOf(kind).waits.push({ kind, ms: null, refusals })
   }
   const keptRefs = tasksOf(all.runs).tasks
   const refused = [...byKind.values()].flatMap((group) => [...group.tasks])
@@ -1279,7 +1281,8 @@ function refusedStartFindings(
     const tasks = [...group.tasks].sort()
     const times = [...group.times].sort()
     const knownMinutes = sum(group.waits.map(({ ms }) => ms ?? 0)) / MINUTE
-    const missingTimes = group.waits.filter(({ ms }) => ms === null).length
+    // In refusals, as `count` is: every refusal still waiting for its start lacks a time.
+    const missingTimes = sum(group.waits.map(({ ms, refusals }) => (ms === null ? refusals : 0)))
     const named = [...tasks, ...[...group.batches].sort().map((batch) => `batch ${batch}`)]
     const last = times.at(-1) ?? null
     return {

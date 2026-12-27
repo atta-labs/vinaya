@@ -13,7 +13,7 @@ import { type BatchScope, ensureRunDir, runPath } from '@harness/kernel/run-path
 import { getProcessSnapshot, matchesCapturedIdentity, type ProcessSnapshot } from '../dispatch/dispatch'
 import { checkHostSupervisionCapability } from './task-run-background'
 import { launchSelfDetached } from './detached-launch'
-import { markStartRecorded } from './start-refusal'
+import { launchWithStartMark, markStartRecorded } from './start-refusal'
 
 /** The environment key that tells a detached batch process which file its output goes to. Read once and removed. */
 export const BATCH_LOG_FILE_ENV = 'VINAYA_BATCH_LOG_FILE'
@@ -302,15 +302,16 @@ export async function startBatchInBackground(
   process.env[BATCH_LOG_FILE_ENV] = logFile
   if (publishedIssues.length > 0) process.env[BATCH_PUBLISHED_ISSUES_ENV] = publishedIssues.join(',')
   else delete process.env[BATCH_PUBLISHED_ISSUES_ENV]
-  let child: ChildProcess
+  let launched: { child: ChildProcess; recorded: () => boolean }
   try {
-    child = deps.launch(argv, ['ignore', fd, fd])
+    launched = launchWithStartMark(() => deps.launch(argv, ['ignore', fd, fd]))
   } finally {
     if (previous === undefined) delete process.env[BATCH_LOG_FILE_ENV]
     else process.env[BATCH_LOG_FILE_ENV] = previous
     delete process.env[BATCH_PUBLISHED_ISSUES_ENV]
     closeSync(fd)
   }
+  const { child } = launched
   let spawnError: Error | null = null
   let exited = false
   child.on('error', (error) => {
@@ -337,8 +338,8 @@ export async function startBatchInBackground(
       const failure = new Error(
         `The batch ended before it was running${spawnError ? `: ${(spawnError as Error).message}` : ''}${logTail(logFile, offset)}`
       )
-      // A process that ran recorded why it could not start the batch; one that never spawned recorded nothing.
-      throw spawnError === null && pid !== undefined ? markStartRecorded(failure) : failure
+      // Marked only when that process recorded why: one that never spawned, or ended first, recorded nothing.
+      throw launched.recorded() ? markStartRecorded(failure) : failure
     }
     await new Promise((resolve) => setTimeout(resolve, deps.pollMs))
   }

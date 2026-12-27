@@ -454,10 +454,12 @@ export async function runBatch(
     // The log file a detached start passed in, else the one the batch this process takes over from writes to.
     const logFile = inheritedBatchLogFile()
     const scope = { batch: input.tranche, repo }
-    const held = readLiveBatchProcess(runtimeDir, scope)
-    const claim = claimBatchProcess(runtimeDir, scope, record.id, held?.logFile ?? logFile)
-    if (claim.kind === 'live') {
-      const error = new Error(liveBatchRefusal(input.tranche, claim.record))
+    let claim: ReturnType<typeof claimBatchProcess>
+    try {
+      const held = readLiveBatchProcess(runtimeDir, scope)
+      claim = claimBatchProcess(runtimeDir, scope, record.id, held?.logFile ?? logFile)
+      if (claim.kind === 'live') throw new Error(liveBatchRefusal(input.tranche, claim.record))
+    } catch (error) {
       refused(error)
       throw error
     }

@@ -2884,3 +2884,69 @@ describe('batch controller: the record of a start', () => {
     expect(records).toEqual([])
   })
 })
+
+describe('batch controller: the record of a start the tool refused', () => {
+  function looking(extra: Partial<TaskStartDeps>, launch?: TaskStartDeps['launch']) {
+    const records: unknown[] = []
+    const fx = fixture()
+    const startDeps = fx.startDeps
+    fx.startDeps = (delay) => ({
+      ...startDeps(delay),
+      ...extra,
+      ...(launch ? { launch } : {}),
+      recordStart: () => {
+        throw new Error('the tool writes nothing of its own under a batch')
+      }
+    })
+    const batch = makeBatch([{ id: '1' }])
+    const run = { live: false }
+    const make = () =>
+      controllerFor(batch, fx, {
+        readRun: () => (run.live ? { ...NO_RUN, recorded: true, driverLive: true } : NO_RUN),
+        recordStart: (subject, refusal) => void records.push([subject, refusal])
+      })
+    return { make, records, run }
+  }
+  const subject = { tranche, n: '1', issue: ISSUES['1'] }
+
+  test('a task whose start by a person waits for room leaves no record, however many looks', async () => {
+    const { make, records } = looking({
+      waitingStart: () => ({
+        schemaVersion: 1,
+        reason: 'room',
+        since: '2026-12-20T10:00:00.000Z',
+        short: [],
+        pid: 4242,
+        childStartedAt: null,
+        childCommand: null
+      })
+    })
+    const controller = make()
+    await controller.tick()
+    await controller.tick()
+    expect(records).toEqual([])
+  })
+
+  test('a held task leaves one record over many looks and a restart', async () => {
+    const { make, records } = looking({ taskHold: () => ({ kind: 'held', setBy: null, setAt: null }) })
+    const controller = make()
+    await controller.tick()
+    await controller.tick()
+    await make().tick()
+    expect(records).toEqual([[subject, 'task_held']])
+  })
+
+  test('a task refused again after it ran is recorded again', async () => {
+    const { make, records, run } = looking({ taskHold: () => ({ kind: 'held', setBy: null, setAt: null }) })
+    const controller = make()
+    await controller.tick()
+    run.live = true
+    await controller.tick()
+    run.live = false
+    await controller.tick()
+    expect(records).toEqual([
+      [subject, 'task_held'],
+      [subject, 'task_held']
+    ])
+  })
+})

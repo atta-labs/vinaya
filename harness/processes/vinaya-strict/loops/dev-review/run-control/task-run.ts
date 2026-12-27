@@ -67,6 +67,7 @@ import { checkTaskDispatchReadiness as realCheckTaskDispatchReadiness } from '..
 import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
 import {
   recordStart,
+  startAlreadyRecorded,
   type StartRecorder,
   type StartRefusalKind,
   startRefusalKind,
@@ -100,6 +101,16 @@ type OpenPrRef = NonNullable<ReturnType<typeof realFindOpenPrForBranch>>
 export class RunTaskError extends Error {}
 
 /** A refusal that says its own kind for the record of the start (`start-refusal.ts`), rather than leaving it to be read from the sentence. */
+/** The record of a start, re-exported for the `task run` command, which composes it around `runTask`. */
+export {
+  recordStart,
+  startAlreadyRecorded,
+  startRefusalKind,
+  type StartRecorder,
+  type StartRefusalKind,
+  type StartSubject
+}
+
 export class RunTaskRefusedError extends RunTaskError {
   constructor(
     message: string,

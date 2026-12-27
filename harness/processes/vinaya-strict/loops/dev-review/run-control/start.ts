@@ -170,7 +170,8 @@ import {
   recordStart,
   type StartRecorder,
   startRefusalKind,
-  type StartSubject
+  type StartSubject,
+  launchWithStartMark
 } from './start-refusal.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { repoRoot as gitRepoRoot } from '@harness/kernel/connectors/git/diff-evidence.js'
@@ -1293,19 +1294,28 @@ export function defaultLaunch(
   // note where this launch begins, and report only what follows.
   const stderrOffset = capturedStderrSize(stderrPath)
   const stderrFd = openSync(stderrPath, 'a')
-  let child: ChildProcess
+  let launched: { child: ChildProcess; recorded: () => boolean }
   try {
-    child = launchDetached(
-      program,
-      [...lead, ...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)],
-      ['ignore', 'ignore', stderrFd]
+    launched = launchWithStartMark(() =>
+      launchDetached(
+        program,
+        [...lead, ...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)],
+        ['ignore', 'ignore', stderrFd]
+      )
     )
   } finally {
     // Spawn dup's the fd into the child; our own copy is safe to close
     // immediately, whether spawn succeeded or threw synchronously.
     closeSync(stderrFd)
   }
-  return waitForLiveDriver(child, root, target.issue, stderrPath, timeoutMs, START_CONFIRM_POLL_MS, stderrOffset)
+  const { child, recorded } = launched
+  return waitForLiveDriver(child, root, target.issue, stderrPath, timeoutMs, START_CONFIRM_POLL_MS, stderrOffset).then(
+    (outcome) => {
+      // Asked once the race is decided, which also clears the mark of a command that went on.
+      const left = recorded()
+      return outcome.status === 'exited' && !left ? { ...outcome, unrecorded: true as const } : outcome
+    }
+  )
 }
 
 function defaultAgent(): AgentVendor | null {
@@ -1658,8 +1668,8 @@ export function createTaskStartHandler(
           // started run, and releasing its claim is what let a repeat call put
           // a second developer on the same branch.
           deps.store.release(requestId)
-          // A command that ran left its own record. One that never spawned left none.
-          if (outcome.error.message.startsWith('spawn failed:')) record(outcome.error)
+          // A command that recorded its own start needs no second record. One that ended first left none.
+          if (outcome.unrecorded) record(outcome.error)
           return {
             ok: false,
             error: taskToolError(

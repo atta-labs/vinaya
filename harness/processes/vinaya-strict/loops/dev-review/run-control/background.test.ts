@@ -13,6 +13,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { createEffectExecutor } from '@harness/kernel/effects/effects'
 import type { ProcessSnapshot } from '../dispatch/dispatch'
+import { START_MARK_ENV, startAlreadyRecorded } from './start-refusal'
 import { fenceStartedEffectsAsUncertain } from '../driver/pause-resume'
 import {
   BackgroundUnsupportedError,
@@ -567,4 +568,25 @@ describe('a background start of a labelled task', () => {
       expect(spawnedPids).toEqual([first.pid, started.pid])
     })
   }
+})
+
+describe('a background start whose child ends before startup readiness', () => {
+  async function refusalOf(childRecords: boolean): Promise<unknown> {
+    const deps = makeDeps({
+      spawnDetached: (argv, opts) => {
+        if (childRecords) writeFileSync(process.env[START_MARK_ENV] as string, '')
+        return fakeSpawn(argv, opts)
+      },
+      waitForStartup: async () => {
+        liveness.set(5000, false)
+      }
+    })
+    return startBackgroundRun({ issue: 42, agent: 'codex' }, deps).catch((error: unknown) => error)
+  }
+
+  it('is marked recorded only when the child recorded its own start', async () => {
+    expect(startAlreadyRecorded(await refusalOf(true))).toBe(true)
+    expect(startAlreadyRecorded(await refusalOf(false))).toBe(false)
+    expect(process.env[START_MARK_ENV]).toBeUndefined()
+  })
 })

@@ -532,6 +532,22 @@ describe('vinaya task run: the record of a start', () => {
     expect(records).toEqual([])
   })
 
+  it('a preparation that ends the process itself leaves one record', async () => {
+    const before = process.listeners('exit')
+    const { deps, records } = commandDeps(
+      {},
+      {
+        prepareIssueTask: async () => {
+          for (const listener of process.listeners('exit')) if (!before.includes(listener)) listener(1)
+          throw new Error('exited')
+        }
+      }
+    )
+    await run(ARGS, deps)
+    expect(records).toEqual([[{ issue: 41 }, 'other']])
+    expect(process.listeners('exit')).toEqual(before)
+  })
+
   it('a record that cannot be written changes neither the message nor the exit code', async () => {
     const recorded = await run(ARGS, commandDeps().deps)
     const unwritable = commandDeps({

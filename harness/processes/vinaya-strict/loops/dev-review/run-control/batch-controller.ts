@@ -1,12 +1,12 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import { taskToolError, type TaskStartResult, type TaskToolErrorKind } from '@harness/kernel/tools/catalog/task-tools'
-import { runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths'
+import { runtimeDirForThisRepo, tasksExecutionRoot, runPath } from '@harness/kernel/run-paths'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
 import { newestPrincipalRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import {
@@ -505,6 +505,11 @@ export function createLaunchChooser(
   }
 }
 
+/** What the start tool would have recorded for a refusal, handed to the batch to record. */
+type HandedStartRecord = {
+  startRecord?: { subject: Parameters<StartRecorder>[0]; refusal: Parameters<StartRecorder>[1] } | undefined
+}
+
 /**
  * The start handler a batch dispatches through: the shared handler over the shared deps, with the agent and the
  * launch the chooser picks for each task, or the batch's own agent and a launch that passes the batch's model and
@@ -517,11 +522,16 @@ export function createBatchStartHandler(
     defaultLaunch(target, meta, undefined, undefined, options),
   choose?: LaunchChooser
 ) {
-  const handlerFor = (choice: Pick<TaskLaunchChoice, 'agent' | 'launch'>) =>
+  const toolFor = (
+    choice: Pick<TaskLaunchChoice, 'agent'>,
+    launch: TaskStartDeps['launch'],
+    recorder: StartRecorder | undefined
+  ) =>
     createTaskStartHandler({
       ...base,
+      ...(recorder ? { recordStart: recorder } : {}),
       agent: () => choice.agent,
-      launch: launchFor(choice.launch),
+      launch,
       resume: async () => ({
         ok: false as const,
         error: taskToolError(
@@ -530,6 +540,27 @@ export function createBatchStartHandler(
         )
       })
     })
+  // The tool's record of a refusal is not written here but handed to the batch, which writes the same refusal of a
+  // task once, however many times it looks.
+  const handlerFor = (choice: Pick<TaskLaunchChoice, 'agent' | 'launch'>) => {
+    type Handler = ReturnType<typeof createTaskStartHandler>
+    const launch = launchFor(choice.launch)
+    return async (...args: Parameters<Handler>): Promise<Awaited<ReturnType<Handler>> & HandedStartRecord> => {
+      let startRecord: HandedStartRecord['startRecord']
+      const capture: StartRecorder | undefined = base.recordStart
+        ? (subject, refusal) => {
+            startRecord = { subject, refusal }
+          }
+        : undefined
+      try {
+        const result = await toolFor(choice, launch, capture)(...args)
+        return startRecord ? { ...result, startRecord } : result
+      } catch (error) {
+        if (startRecord && typeof error === 'object' && error !== null) Object.assign(error, { startRecord })
+        throw error
+      }
+    }
+  }
   const own = handlerFor({
     agent: batch.agent,
     launch: { model: batch.model, effort: batch.effort }
@@ -1507,14 +1538,29 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     }
   }
 
-  /** Whether the task's kept refusal is this same one. A record that cannot be read is another. */
-  function isKeptRefusal(task: BatchTask, message: string): boolean {
+  /** `<batch directory>/control/start-recorded-<task>`: the kind of the task's last recorded refusal. */
+  const recordedRefusalPath = (task: BatchTask): string =>
+    runPath(deps.runtimeDir, scope, { area: 'control', file: `start-recorded-${task.id}` })
+
+  /** Writes a task's refusal once: the same kind again writes nothing until the task starts, restarts included. */
+  function recordRefusalOnce(task: BatchTask, { subject, refusal }: NonNullable<HandedStartRecord['startRecord']>) {
+    if (!deps.recordStart || refusal === null) return
+    const path = recordedRefusalPath(task)
     try {
-      return readStartRefusal(deps.runtimeDir, scope, task.id)?.message === message
+      if (readFileSync(path, 'utf8') === refusal) return
     } catch {
-      return false
+      // None recorded yet.
+    }
+    deps.recordStart(subject, refusal)
+    try {
+      rmSync(path, { force: true })
+      writeFileSync(path, refusal, { flag: 'wx', mode: 0o600 })
+    } catch {
+      // Unkept, the next look records it again; the start stays refused either way.
     }
   }
+
+  const forgetRecordedRefusal = (task: BatchTask): void => rmSync(recordedRefusalPath(task), { force: true })
 
   const hostPaused = (): boolean => (deps.hostPause?.() ?? null) !== null
 
@@ -1523,8 +1569,22 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     category: TaskToolErrorKind,
     message: string,
     source: StartRefusalSource,
-    thrown?: unknown
+    thrown?: unknown,
+    handed?: HandedStartRecord['startRecord']
   ): Promise<DispatchOutcome> {
+    // The tool hands over what it would have recorded; a refusal that never reached the tool is the batch's to name.
+    // A look at a task whose start by a person waits for room is no refused start: that start already went on.
+    if (!message.includes(START_WAITS_PHRASE)) {
+      const own =
+        handed ??
+        (source !== 'returned' && !startAlreadyRecorded(thrown)
+          ? {
+              subject: { tranche: batch.tranche, n: task.id, issue: task.issue },
+              refusal: startRefusalKind(thrown ?? message)
+            }
+          : undefined)
+      if (own) recordRefusalOnce(task, own)
+    }
     // A start the pause of this computer refused is no refusal to keep: no comment, no question.
     if (hostPaused() || message.includes(HOST_PAUSED_PHRASE)) return { task: task.id, outcome: 'held_by_pause' }
     // Nor is one refused because a start a person made waits for room.
@@ -1539,11 +1599,6 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       })
     }
     const kept = runnerStopLine(message) ?? message
-    // The start tool records what it returns, and marks what it recorded before it threw. The rest is recorded here,
-    // the same refusal of a task once rather than at every look.
-    if (source !== 'returned' && !startAlreadyRecorded(thrown) && !isKeptRefusal(task, kept)) {
-      deps.recordStart?.({ tranche: batch.tranche, n: task.id, issue: task.issue }, startRefusalKind(thrown ?? message))
-    }
     // The sort reads the launch's whole output; only what is kept, posted and compared shrinks to the runner's stop line.
     await keepStartRefusal(task, classifyStartRefusal(source, category, message), kept)
     return { task: task.id, outcome: 'refused', message }
@@ -1598,7 +1653,14 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const madeAt = nowDate().getTime()
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
       if (!result.ok) {
-        const refused = await refuseDispatch(task, result.error.kind, result.error.message, 'returned')
+        const refused = await refuseDispatch(
+          task,
+          result.error.kind,
+          result.error.message,
+          'returned',
+          undefined,
+          (result as HandedStartRecord).startRecord
+        )
         // A start the label or a waiting start refused, or one that could not read the label, leaves no claim behind.
         const byLabel = refused.outcome === 'held_by_label' || result.error.message.includes(TASK_HOLD_UNKNOWN_PHRASE)
         if ((byLabel || refused.outcome === 'waiting_by_hand') && claim.created) {
@@ -1606,6 +1668,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         }
         return refused
       }
+      forgetRecordedRefusal(task)
       const held = readStartRefusal(deps.runtimeDir, scope, task.id)
       releaseStartRefusal(task)
       answerStartRefusal(task, held)
@@ -1626,7 +1689,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         'infrastructure',
         error instanceof Error ? error.message : String(error),
         error instanceof LaunchChoiceRefused ? 'chooser' : 'thrown',
-        error
+        error,
+        (error as HandedStartRecord | null)?.startRecord
       )
     } finally {
       lock.release()
@@ -1778,6 +1842,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         if (['merged', 'cancelled', 'running', 'published', 'paused'].includes(disposition.kind)) {
           const held = readStartRefusal(deps.runtimeDir, scope, task.id)
           releaseStartRefusal(task)
+          // The task got past its start: a later refusal of it is a new one.
+          forgetRecordedRefusal(task)
           if (held?.issueOnly) answerStartRefusal(task, held)
           return []
         }

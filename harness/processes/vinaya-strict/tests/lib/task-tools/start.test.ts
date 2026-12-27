@@ -2153,3 +2153,34 @@ describe('task_start: the record of a start', () => {
     expect([ended.records, wrong.records, resumed.records]).toEqual([[], [], []])
   })
 })
+
+describe('task_start: a launched command that ended before recording', () => {
+  it('is recorded by the tool, once', async () => {
+    const records: unknown[] = []
+    const { handler } = harness({
+      recordStart: (subject, refusal) => void records.push([subject, refusal]),
+      launch: () => ({ status: 'exited', error: new Error('it crashed'), unrecorded: true })
+    })
+    await handler({ issue: ISSUE }, CALLER)
+    expect(records).toEqual([[{ issue: ISSUE }, 'other']])
+  })
+
+  it('is told apart by the real launcher', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'start-unrecorded-')))
+    const previous = process.env[TASK_RUN_COMMAND_ENV]
+    process.env[TASK_RUN_COMMAND_ENV] = '/usr/bin/false'
+    try {
+      const outcome = await defaultLaunch(
+        { ref: { issue: ISSUE }, agent: 'claude', issue: ISSUE },
+        { requestId: 'unrecorded', caller: 'operator-1' },
+        root,
+        20_000
+      )
+      expect(outcome).toMatchObject({ status: 'exited', unrecorded: true })
+    } finally {
+      if (previous === undefined) delete process.env[TASK_RUN_COMMAND_ENV]
+      else process.env[TASK_RUN_COMMAND_ENV] = previous
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
