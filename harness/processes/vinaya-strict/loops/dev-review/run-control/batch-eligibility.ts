@@ -1,4 +1,5 @@
 import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
+import { describeShortages, judgeRoom, type RoomAmount, type RoomReading } from './free-space'
 import type { PauseDisposition } from './start'
 
 /**
@@ -70,6 +71,8 @@ export type BatchSnapshot = {
   capacity: number
   /** Set while this computer is paused: who paused it, when and why. No task starts. */
   hostPause?: string
+  /** This computer's free disk space and memory, and the starts that count as recent. Absent: room is not checked. */
+  room?: { reading: RoomReading; recentStarts: number }
   tasks: readonly BatchTaskSnapshot[]
 }
 
@@ -80,8 +83,11 @@ export type TaskDisposition =
   | { kind: 'waiting_dependency'; unmerged: string[] }
   | { kind: 'waiting_conflict'; siblings: string[] }
   | { kind: 'waiting_capacity'; inUse: number; capacity: number }
-  /** A task that would start or be continued, held by the pause of this computer or by its Issue's blocked label. */
-  | { kind: 'held'; reason: string }
+  /**
+   * A task that would start or be continued, held by the pause of this computer, by its Issue's blocked label, or by
+   * too little room, when `short` names the amounts.
+   */
+  | { kind: 'held'; reason: string; short?: RoomAmount[] }
   | {
       kind: 'paused'
       reason: PauseReason
@@ -168,6 +174,18 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
 }
 
 /**
+ * Why one more start has no room, after `startsTaken` others of this reading, or null when it has. A paused computer
+ * is shown as the pause, never as too little room.
+ */
+export function roomHold(snapshot: BatchSnapshot, startsTaken = 0): TaskDisposition | null {
+  const { room } = snapshot
+  if (!room || snapshot.hostPause !== undefined) return null
+  const short = judgeRoom(room.reading, room.recentStarts + startsTaken)
+  if (short.length === 0) return null
+  return { kind: 'held', reason: `too little room: ${describeShortages(short)}`, short: short.map((s) => s.amount) }
+}
+
+/**
  * Give every task in the snapshot exactly one disposition.
  *
  * A candidate is ready only when every Depends-on task is merged, no
@@ -176,6 +194,8 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
  * A candidate whose Issue carries the blocked label, with no unmet dependency or conflict, is held: it takes no slot
  * and keeps no sibling waiting. A stopped task with the label is held the same way.
  * While this computer is paused a candidate with no unmet dependency or conflict is held instead, and takes no slot.
+ * So is one the computer has no room for, and a stopped run it has no room to continue; each candidate taken in this
+ * reading raises what the next one needs.
  * Candidates are taken in ascending task number, and a candidate that conflicts
  * with one already taken waits on it. The result is in ascending task number.
  */
@@ -207,7 +227,9 @@ export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
       .filter((other) => conflicts(task.id, other.id) && occupiesCollisionDomain(other))
       .filter((other) => !stopped.has(other.id) || continuing.has(other.id))
       .map((other) => other.id)
+    const short = siblings.length > 0 ? null : roomHold(snapshot)
     if (siblings.length > 0) settled.set(task.id, { kind: 'waiting_conflict', siblings })
+    else if (short) settled.set(task.id, short)
     else if (going >= snapshot.capacity) {
       settled.set(task.id, { kind: 'waiting_capacity', inUse: going, capacity: snapshot.capacity })
     } else {
@@ -223,6 +245,7 @@ export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
   }).length
   let free = Math.max(0, snapshot.capacity - inUse)
   const taken: string[] = []
+  let ready = 0
 
   return tasks.map((task): BatchDecision => {
     const disposition = settled.get(task.id)
@@ -251,13 +274,20 @@ export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
       return { id: task.id, disposition: { kind: 'held', reason: snapshot.hostPause } }
     }
 
+    const short = roomHold(snapshot, ready)
+    if (short) {
+      taken.push(task.id)
+      return { id: task.id, disposition: short }
+    }
+
     if (free <= 0) {
       return {
         id: task.id,
-        disposition: { kind: 'waiting_capacity', inUse: inUse + taken.length, capacity: snapshot.capacity }
+        disposition: { kind: 'waiting_capacity', inUse: inUse + ready, capacity: snapshot.capacity }
       }
     }
     free -= 1
+    ready += 1
     taken.push(task.id)
     return { id: task.id, disposition: { kind: 'ready' } }
   })

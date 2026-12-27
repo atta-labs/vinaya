@@ -2,7 +2,17 @@ import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { readRunWait, RUN_WAIT_REWRITE_MS, runWaitPath, runWaitWriter } from './run-wait'
+import {
+  liveRoomWait,
+  readRunWait,
+  type RoomGate,
+  RUN_WAIT_REWRITE_MS,
+  runWaitPath,
+  runWaitWriter,
+  waitForRoomToStart
+} from './run-wait'
+import { readEngineRun } from './task-run-engine'
+import { runWaitNote } from './task-status'
 
 const GIB = 1024 ** 3
 const TASK = 7
@@ -24,7 +34,7 @@ describe('a run that waits', () => {
     writer.note(SHORT)
     at += RUN_WAIT_REWRITE_MS - 1
     writer.note({ ...SHORT, availableBytes: 0 })
-    expect(readRunWait(root, TASK)?.availableBytes).toBe(GIB)
+    expect(readRunWait(root, TASK)).toMatchObject({ availableBytes: GIB })
     at += 1
     writer.note({ ...SHORT, availableBytes: 0 })
     expect(readRunWait(root, TASK)).toMatchObject({ availableBytes: 0, since: '2026-09-01T10:00:00.000Z' })
@@ -66,5 +76,79 @@ describe('a run that waits', () => {
       writeFileSync(runWaitPath(root, TASK), JSON.stringify({ ...record, since }))
       expect(readRunWait(root, TASK)).toBeNull()
     }
+  })
+})
+
+describe('a start that waits for room', () => {
+  const GB = 1_000_000_000
+
+  /** A gate short of one amount until `give` is called; `looked` runs at each sleep. */
+  function gate(short: 'disk' | 'memory', looked: () => void): RoomGate {
+    let enough = false
+    return {
+      say: () => {},
+      readers: () => ({
+        disk: () => ({ free: { bytes: short === 'disk' && !enough ? GB : 100 * GB, folder: '/repo' }, unread: [] }),
+        memory: async () => ({ availableBytes: short === 'memory' && !enough ? GB : 30 * GIB, totalBytes: 36 * GIB })
+      }),
+      sleep: async () => {
+        looked()
+        enough = true
+      }
+    }
+  }
+
+  const paused = { kind: 'paused' as const, reason: 'escalation' as const, round: 1 }
+  // A start and a resume of a paused task wait through the same gate; a start typed at a terminal may read not started.
+  for (const [which, state, short, words] of [
+    ['start', { kind: 'not_started' as const }, 'disk', 'disk space: 1 GB available at /repo, 5 GB needed'],
+    ['start', { kind: 'not_started' as const }, 'memory', 'memory: 1 GB available, 6.1 GB needed'],
+    ['resume', paused, 'disk', 'disk space: 1 GB available at /repo, 5 GB needed'],
+    ['resume', paused, 'memory', 'memory: 1 GB available, 6.1 GB needed']
+  ] as const) {
+    test(`shows a waiting ${which} in status for too little ${short}, with no claim and no lock`, async () => {
+      const root = fixtureDir('room-wait-')
+      let note = ''
+      const waited = await waitForRoomToStart({
+        root,
+        task: TASK,
+        repoRoot: '/repo',
+        gate: gate(short, () => {
+          note = runWaitNote({ state, engine: readEngineRun(TASK, root) })
+        })
+      })
+      expect(waited).toBe(true)
+      expect(note).toContain('waiting for room since ')
+      expect(note).toContain(words)
+      expect(note).toContain(`process ${process.pid}`)
+      expect(existsSync(runWaitPath(root, TASK))).toBe(false)
+    })
+  }
+
+  test('a record whose process is gone, or is another one now, shows nothing', () => {
+    const root = fixtureDir('room-wait-')
+    mkdirSync(dirname(runWaitPath(root, TASK)), { recursive: true })
+    const record = {
+      schemaVersion: 1,
+      reason: 'room',
+      since: '2026-09-01T10:00:00.000Z',
+      short: [{ amount: 'memory', availableBytes: 1, neededBytes: 2 }],
+      childCommand: null
+    }
+    for (const [pid, childStartedAt] of [
+      [999_999_999, null],
+      [process.pid, 'Mon Jan  1 00:00:00 2001']
+    ] as const) {
+      writeFileSync(runWaitPath(root, TASK), JSON.stringify({ ...record, pid, childStartedAt }))
+      expect(liveRoomWait(root, TASK)).toBeNull()
+      expect(readEngineRun(TASK, root).wait).toBeUndefined()
+    }
+  })
+
+  test("leaves the wait of a round's tests as it was: it counts only with the lock", () => {
+    const root = fixtureDir('room-wait-')
+    runWaitWriter({ root, task: TASK }).note(SHORT)
+    expect(readEngineRun(TASK, root).wait).toBeUndefined()
+    expect(liveRoomWait(root, TASK)).toBeNull()
   })
 })

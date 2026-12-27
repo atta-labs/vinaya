@@ -5,7 +5,7 @@ import type { AgentVendor } from '../dispatch/dispatch.js'
 import { isDriverPidAlive, readDriverLock } from '../driver/pause-resume.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
-import { readRunWait, type RunWait } from './run-wait.js'
+import { readRunWait, roomWaitIsLive, type RunWait } from './run-wait.js'
 import type { TaskRunner } from '@harness/workflow/integration/config/compose.js'
 import { engineRunnerName, REMOVED_RUNNER } from '@harness/kernel/config/schema/config-schema.js'
 
@@ -101,9 +101,14 @@ export function readEngineRun(task: number, root: string = runtimeDirForThisRepo
   const runDirectory = engineRunDirectory(task, root)
   const lock = readDriverLock(root, task)
   const wait = readRunWait(root, task)
-  // The run that waits is the lock's holder, or the Engine child a supervisor's lock names beside itself. A record
-  // counts only while that process lives, so one a crashed run left says nothing.
-  const waiting = wait !== null && (wait.pid === lock?.pid || wait.pid === lock?.childPid) && isDriverPidAlive(wait.pid)
+  // A start that waits for room holds no lock: its record counts while the very process it names lives. A run whose
+  // tests wait is the lock's holder, or the Engine child a supervisor's lock names beside itself. A record counts only
+  // while that process lives, so one a crashed run left says nothing.
+  const waiting =
+    wait !== null &&
+    (wait.reason === 'room'
+      ? roomWaitIsLive(wait)
+      : (wait.pid === lock?.pid || wait.pid === lock?.childPid) && isDriverPidAlive(wait.pid))
   return {
     runDirectory,
     checkpoint: existsSync(join(runDirectory, 'checkpoints.sqlite')),

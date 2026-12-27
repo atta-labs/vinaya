@@ -56,7 +56,7 @@ import {
   readTaskRunner,
   removedRunnerRefusalText
 } from './task-run-engine.js'
-import { describeRunWait } from './run-wait.js'
+import { describeRunWait, liveRoomWait } from './run-wait.js'
 import { noPushResumeCommandFor } from '../driver/pause-resume.js'
 import { findOpenPrForBranch } from '../driver/developer-dispatch.js'
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
@@ -1209,7 +1209,8 @@ export function phaseIsCurrentFor(state: TaskLoopState, recordedPhase: string): 
 /** What a running row's run is waiting for, as both the table and the status tool say it; otherwise empty. */
 export function runWaitNote(row: Pick<TaskStatusRow, 'state' | 'engine'>): string {
   const wait = row.engine?.wait
-  return row.state.kind === 'running' && wait ? `, ${describeRunWait(wait)}` : ''
+  // A start that waits for room shows whatever the row reads: it holds no lock yet.
+  return wait && (wait.reason === 'room' || row.state.kind === 'running') ? `, ${describeRunWait(wait)}` : ''
 }
 
 function renderStateText(state: TaskLoopState, disposition: PauseDisposition | null = null): string {
@@ -1817,7 +1818,8 @@ function buildRow(
         prFacts: null,
         // A task whose brief is not frozen yet has no branch on the remote, so
         // no pull request to read and no pause to be waiting on either.
-        pauseDisposition: null
+        pauseDisposition: null,
+        ...(liveRoomWait(root, ref.issue) ? runnerReadingFor(ref.issue, root) : {})
       }
     }
   }

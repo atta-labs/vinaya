@@ -306,3 +306,50 @@ describe('a labelled task', () => {
     expect(read['2']).toEqual({ kind: 'published' })
   })
 })
+
+describe('too little room', () => {
+  const GB = 1_000_000_000
+  const GIB = 1024 ** 3
+  const room = (disk: number, memory = 20 * GIB, recentStarts = 0) => ({
+    reading: {
+      disk: { free: { bytes: disk, folder: '/repo' }, unread: [] },
+      memory: { availableBytes: memory, totalBytes: 36 * GIB }
+    },
+    recentStarts
+  })
+
+  test('too little room holds every ready task, with both amounts when both are short', () => {
+    const result = kinds({ capacity: 2, room: room(GB, GIB), tasks: [task('1'), task('2')] })
+    for (const id of ['1', '2']) {
+      expect(result[id]).toEqual({
+        kind: 'held',
+        reason:
+          'too little room: disk space: 1 GB available at /repo, 5 GB needed; memory: 1 GB available, 6.1 GB needed',
+        short: ['disk', 'memory']
+      })
+    }
+  })
+
+  test('too little room is decided start by start and takes no place', () => {
+    const result = kinds({ capacity: 2, room: room(6 * GB), tasks: [task('1'), task('2'), task('3')] })
+    expect(result['1']).toEqual({ kind: 'ready' })
+    expect(result['2']).toMatchObject({ kind: 'held', short: ['disk'] })
+    expect(result['3']).toMatchObject({ kind: 'held' })
+    expect(kinds({ capacity: 2, room: room(6 * GB, 20 * GIB, 1), tasks: [task('1')] })['1']).toMatchObject({
+      kind: 'held'
+    })
+  })
+
+  test('too little room comes after dependencies and conflicts, and a pause is shown before it', () => {
+    const tasks = [task('1', { pullRequest: 'open' }), task('2', { dependsOn: ['1'] }), task('3')]
+    expect(kinds({ capacity: 2, room: room(GB), tasks })['2']).toMatchObject({ kind: 'waiting_dependency' })
+    const paused = kinds({ capacity: 2, room: room(GB), hostPause: 'this computer is paused', tasks })
+    expect(paused['3']).toEqual({ kind: 'held', reason: 'this computer is paused' })
+  })
+
+  test('too little room holds a stopped run, and the batch does not end', () => {
+    const snapshot = { capacity: 1, room: room(GB), tasks: [task('1', { run: run({ stopped: true }) })] }
+    expect(kinds(snapshot)['1']).toMatchObject({ kind: 'held', short: ['disk'] })
+    expect(classifyEnding(decideBatch(snapshot))).toBeNull()
+  })
+})

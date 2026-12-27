@@ -68,6 +68,7 @@ import {
 } from '@harness/kernel/tools/catalog/task-tools'
 import { type LaunchResult, launchDetached, waitForLiveDriver } from './detached-launch.js'
 import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
+import { liveRoomWait, type RoomRunWait, roomWaitRefusalText } from './run-wait.js'
 import { readTaskHold, type TaskHold, taskHoldRefusalText } from './task-hold.js'
 import { type AgentVendor, isAgentVendor } from '../dispatch/dispatch.js'
 import {
@@ -278,6 +279,8 @@ export type TaskResumeDeps = {
   hostPause?: () => HostPause | null
   /** The blocked label of the task's Issue, read before a ruling is used up. */
   taskHold?: (issue: number) => TaskHold | null
+  /** The task's start that waits for room, which refuses a resume before a ruling is used up. */
+  waitingStart?: (root: string, issue: number) => RoomRunWait | null
   runtimeDir: () => string
   resolveIssueForRef: (ref: TaskToolRef) => number | null
   fetchRulings: (pr: number) => string[]
@@ -315,6 +318,7 @@ export type TaskResumeDeps = {
 export const defaultTaskResumeDeps: TaskResumeDeps = {
   hostPause: () => readHostPause(),
   taskHold: (issue) => readTaskHold(issue),
+  waitingStart: (root, issue) => liveRoomWait(root, issue),
   runtimeDir,
   resolveIssueForRef,
   fetchRulings,
@@ -399,6 +403,11 @@ export function createTaskResumeHandler(
     const target = `task:${issue}`
 
     const root = deps.runtimeDir()
+    const waiting = deps.waitingStart?.(root, issue) ?? null
+    if (waiting !== null) {
+      emitOperationEvent(deps.record, issue, target, 'refused', 'precondition')
+      return fail(taskToolError('precondition', `task_resume: ${roomWaitRefusalText(issue, waiting)}`))
+    }
     // A task its record says ran on the removed runner cannot be continued: refused before anything is read or
     // consumed, and the record is left as it is.
     const removed = removedRunnerRefusal(issue, root)

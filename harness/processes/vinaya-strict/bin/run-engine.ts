@@ -442,6 +442,7 @@ import {
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runPath, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
 import { hostPauseFolder, hostPauseRefusalText, readHostPause } from '../loops/dev-review/run-control/host-pause'
+import { liveRoomGate, type RoomGate, waitForRoomToStart } from '../loops/dev-review/run-control/run-wait'
 import {
   readTaskHold,
   type TaskHold,
@@ -6744,6 +6745,17 @@ export interface EngineHost {
   resumeDeps?: ResumeDeps
   /** Replaces the supervision of a flow version 2 run. */
   supervise?: typeof superviseLive
+  /** What a start by hand reads while it waits for room. Absent: no start waits. */
+  room?: RoomGate
+}
+
+/** The host the runner's real entry runs on: a start by hand waits for room, and a person's signal ends the wait. */
+export function liveEngineHost(): EngineHost {
+  return {
+    env: process.env,
+    platform: process.platform,
+    room: { ...liveRoomGate, onStop: (stop) => onShutdownSignals(stop) }
+  }
 }
 
 export async function main(
@@ -6781,6 +6793,13 @@ export async function main(
     // Read before the resume is claimed and a ruling used up. The child a supervisor launched continues a going run.
     if (!isChild) refuseOnPausedComputer(runtimeDir)
     const resumeDeps = host.resumeDeps ?? liveResumeDeps
+    // Before the claim, so a wait a person stops has used up no ruling. A pull request naming no task is not waited
+    // for: the claim refuses it. The claim reads the task's block itself, after the wait.
+    if (!isChild && host.room) {
+      const task = resumeDeps.taskFromPrBody(resumeDeps.fetchPrBody(args.resume))
+      if (task !== null && (await waitForRoomToStart({ root: runtimeDir, task, repoRoot, gate: host.room })))
+        refuseOnPausedComputer(runtimeDir)
+    }
     const result = await resumeEngine({
       args,
       runtimeDir,
@@ -6839,6 +6858,14 @@ export async function main(
     for (const line of lines) process.stdout.write(`${line}\n`)
     return 0
   }
+  // Before anything is reserved. What was checked before a wait is read again after it.
+  if (!isChild && args.shadow === undefined && host.room) {
+    if (await waitForRoomToStart({ root: runtimeDir, task: args.task, repoRoot, gate: host.room })) {
+      refuseOnPausedComputer(runtimeDir)
+      const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, args.task, false)
+      if (held !== null) throw new Error(`run-engine: ${held}`)
+    }
+  }
   bindTrialRun(runtimeDir, args.task, trialAsked)
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
   if (loaded.flowKey === 'v2' && !isChild)
@@ -6895,7 +6922,7 @@ export function engineRejectionExitCode(error: unknown, env: NodeJS.ProcessEnv):
 if (import.meta.main) {
   // The composition root: kernel code reads configuration through the provider this installs, before the run starts.
   installProcess(vinayaProcessIntegration, ['log', 'config', 'checks'])
-  main(process.argv.slice(2)).then(
+  main(process.argv.slice(2), liveEngineHost()).then(
     (code) => process.exit(code),
     (error) => {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
