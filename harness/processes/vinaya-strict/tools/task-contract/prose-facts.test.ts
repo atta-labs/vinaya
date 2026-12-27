@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { NO_GATE_CUTOVERS } from './gate-cutovers'
 import { DEFAULT_COLLISION_THRESHOLD } from './issue-validation'
 import { validateIssueContent } from './forge/forge-write'
-import { checkConditionWordsNeedPremise, checkProsePathsExist } from './prose-facts'
+import { BACKTICKED_SPAN_RE, checkConditionWordsNeedPremise, checkProsePathsExist, filePathOf } from './prose-facts'
 
 const PINNED = 'apps/demo/src/greeting.ts'
 const TRACKED = [PINNED, 'apps/demo/README.md', 'apps/demo/src/a/util.ts', 'apps/demo/src/b/util.ts', 'package.json']
@@ -174,6 +174,28 @@ describe('a backticked file the tree does not hold', () => {
 
   it('reports nothing with no tracked-file list', () => {
     expect(paths(body({ traps: 'do NOT touch `apps/demo/src/missing.ts`.' }), [])).toEqual([])
+  })
+})
+
+describe('the rule for a file name', () => {
+  const TEXT =
+    'It serves `robots.txt`, ` sitemap.xml `, `./public/app.css` and ``a/b.ts``, not `parse()`, `process.env` or `v1.5`.'
+  const byRule = [...TEXT.matchAll(BACKTICKED_SPAN_RE)].map((m) => filePathOf(m[1] as string)).filter((p) => p !== null)
+
+  it('the rule for a file name returns every name the check reports as a missing file', () => {
+    const reported = paths(body({ traps: TEXT })).map((e) => /names `([^`]+)`/.exec(e)?.[1])
+    expect(reported).toEqual(byRule)
+    expect(byRule).toEqual(['robots.txt', 'sitemap.xml', 'public/app.css', 'a/b.ts'])
+  })
+
+  it('the rule for a file name takes no call, dotted identifier or version for one', () => {
+    expect(['parse()', 'process.env', 'v1.5'].map(filePathOf)).toEqual([null, null, null])
+  })
+
+  it('the rule for a file name still refuses those names in an Issue the command did not compose', () => {
+    const findings = gate(body({ boundary: 'The site serves a `robots.txt` and a `sitemap.xml`.' }))
+    expect(findings.filter((m) => m.includes('`robots.txt`'))).toHaveLength(1)
+    expect(findings.filter((m) => m.includes('`sitemap.xml`'))).toHaveLength(1)
   })
 })
 
