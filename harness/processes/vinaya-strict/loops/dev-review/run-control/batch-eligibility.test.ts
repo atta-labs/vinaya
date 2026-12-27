@@ -7,6 +7,7 @@ import {
   NO_RUN,
   type TaskDisposition
 } from './batch-eligibility'
+import { classifyEnding } from './batch-controller'
 
 function task(id: string, overrides: Partial<BatchTaskSnapshot> = {}): BatchTaskSnapshot {
   return { id, dependsOn: [], conflictsWith: [], pullRequest: 'none', cancelled: false, run: NO_RUN, ...overrides }
@@ -223,5 +224,30 @@ describe('a task answered after its slot was given away', () => {
       tasks: [task('1', { pullRequest: 'merged' }), task('2', { pullRequest: 'merged' }), task('3')]
     })
     expect(bothDone['3']).toEqual({ kind: 'ready' })
+  })
+})
+
+describe('eligibility on a paused computer', () => {
+  test('a paused computer holds each task that would start, after dependencies and conflicts, taking no slot', () => {
+    const result = kinds({
+      capacity: 1,
+      hostPause: 'this computer is paused by ada',
+      tasks: [task('1'), task('2'), task('3', { dependsOn: ['1'] }), task('4', { conflictsWith: ['1'] })]
+    })
+    const held = { kind: 'held' as const, reason: 'this computer is paused by ada' }
+    expect(result['1']).toEqual(held)
+    expect(result['2']).toEqual(held)
+    expect(result['3']).toEqual({ kind: 'waiting_dependency', unmerged: ['1'] })
+    expect(result['4']).toEqual({ kind: 'waiting_conflict', siblings: ['1'] })
+  })
+
+  test('a batch on a paused computer that ends on a cancelled dependency still ends', () => {
+    const decisions = decideBatch({
+      capacity: 1,
+      hostPause: 'this computer is paused by ada',
+      tasks: [task('1', { cancelled: true }), task('2', { dependsOn: ['1'] })]
+    })
+    expect(classifyEnding(decisions)).toBe('cancelled')
+    expect(classifyEnding(decideBatch({ capacity: 1, hostPause: 'p', tasks: [task('1')] }))).toBeNull()
   })
 })

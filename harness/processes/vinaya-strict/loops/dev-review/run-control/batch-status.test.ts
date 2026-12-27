@@ -933,3 +933,21 @@ test('a live paused run shows as paused with its reason and who must answer', as
     .find((text) => text.startsWith('1 '))
   expect(line).toMatch(/paused\s+principal\s+escalation — choose a name/)
 })
+
+test('a paused computer shows each task it would start as held with the pause as the reason', async () => {
+  const w = world([task(1), task(2, { dependsOn: ['#101'] })])
+  const deps: BatchControllerDeps = {
+    ...w.deps,
+    hostPause: () => ({
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    })
+  }
+  const rows = await readBatchRows(w.batch, deps, () => ({ kind: 'waiting', reasons: [] }))
+  expect(rows.map((row) => row.disposition)).toEqual(['held', 'waiting_dependency'])
+  expect(rows[0]?.reason).toContain('this computer is paused by ada since 2026-12-20T10:00:00.000Z')
+  expect(rows[0]?.reason).toContain('disk is full')
+  expect(renderBatchStatus(rows, false)).toContain('held')
+})

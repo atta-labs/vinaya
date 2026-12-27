@@ -80,6 +80,7 @@ describe('router -> COMMANDS coverage', () => {
         'task status',
         'task switch',
         'build',
+        'pause',
         'batch run',
         'batch status',
         'vibe check',

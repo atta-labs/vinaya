@@ -483,6 +483,8 @@ export const EXEMPTIONS: Record<string, string> = {
     'Prints a stored proposal, and a clean machine holds none. Its behaviour is exercised with stored proposals in apps/cli/tests/council-command.test.ts.',
   'council decide':
     'Rewrites a stored proposal under a Git user name, and a clean machine holds neither. Its behaviour is exercised with a stored proposal and an injected Git user in apps/cli/tests/council-command.test.ts.',
+  pause:
+    "`pause` writes the pause record of the whole machine, in the parent of the task runtime folder outside the scratch root, so a real run would stop the invoking user's own work. Writing, keeping, lifting and its refusals are proven in harness/processes/vinaya-strict/loops/dev-review/run-control/host-pause.test.ts.",
   'batch run':
     'Reads the published tranche from the forge. Snapshot validation and durable recording are exercised with a fake forge source in harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.test.ts.',
   'batch status':

@@ -33,6 +33,7 @@ import {
   dispatchClaimPath,
   readDispatchClaim,
   readStartRefusal,
+  readStopContinuations,
   recordBatch,
   recordDispatchClaim
 } from './batch-record'
@@ -2313,5 +2314,100 @@ describe('a batch that waits for the answer', () => {
         'task 1: the batch waits for the answer of the principal to its pause (escalation), and goes on by itself after it'
       )
     )
+  })
+})
+
+describe('a batch on a paused computer', () => {
+  const paused = {
+    kind: 'paused' as const,
+    pausedBy: 'ada',
+    pausedAt: '2026-12-20T10:00:00.000Z',
+    reason: 'disk is full'
+  }
+
+  test('a paused computer holds the ready tasks of a new batch, which does not end and starts them after the lift', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    let pause: typeof paused | null = paused
+    const comments: string[] = []
+    const lines: string[] = []
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      hostPause: () => pause,
+      postIssueComment: (_issue, marker) => {
+        comments.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => comments.push('question'),
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 20) {
+          expect(fx.launches).toEqual([])
+          expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+          expect(fx.store.size).toBe(0)
+          pause = null
+        }
+        // The lift is a change of this computer's records: the next read follows within one tick interval.
+        if (sleeps === 22) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(sleeps).toBe(22)
+    expect(lines.join('\n')).toContain('1: held: this computer is paused by ada')
+    expect(fx.launches).toHaveLength(2)
+    expect(comments).toEqual([])
+  })
+
+  test('a paused computer continues no stopped run and uses up no continuation', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    let pause: typeof paused | null = paused
+    const lines: string[] = []
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      hostPause: () => pause,
+      readRun: () => ({ ...NO_RUN, recorded: true, stopped: true }),
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 100) {
+          expect(fx.launches).toEqual([])
+          expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(0)
+          pause = null
+        }
+        if (sleeps === 102) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(fx.launches).toHaveLength(1)
+    expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(1)
+  })
+
+  test('a paused computer that appears during a start leaves no kept refusal, comment or question', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    let pause: typeof paused | null = null
+    const comments: string[] = []
+    const controller = controllerFor(batch, fx, {
+      hostPause: () => pause,
+      postIssueComment: (_issue, marker) => {
+        comments.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => comments.push('question'),
+      startHandler: async () => {
+        pause = paused
+        return { ok: false, error: { kind: 'precondition', message: 'task_start: this computer is paused' } }
+      }
+    })
+    const { dispatched } = await controller.tick()
+    expect(dispatched).toEqual([{ task: '1', outcome: 'held_by_pause' }])
+    expect(readStartRefusal(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(comments).toEqual([])
+    expect((await controller.tick()).decisions.map(({ disposition }) => disposition.kind)).toEqual(['held'])
   })
 })

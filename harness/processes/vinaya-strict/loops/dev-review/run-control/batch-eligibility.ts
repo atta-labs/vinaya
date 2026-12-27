@@ -66,6 +66,8 @@ export type BatchTaskSnapshot = {
 
 export type BatchSnapshot = {
   capacity: number
+  /** Set while this computer is paused: who paused it, when and why. No task starts. */
+  hostPause?: string
   tasks: readonly BatchTaskSnapshot[]
 }
 
@@ -76,6 +78,8 @@ export type TaskDisposition =
   | { kind: 'waiting_dependency'; unmerged: string[] }
   | { kind: 'waiting_conflict'; siblings: string[] }
   | { kind: 'waiting_capacity'; inUse: number; capacity: number }
+  /** A task that would start, held by the pause of this computer. */
+  | { kind: 'held'; reason: string }
   | {
       kind: 'paused'
       reason: PauseReason
@@ -161,6 +165,7 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
  * A candidate is ready only when every Depends-on task is merged, no
  * Conflicts-with sibling occupies its collision domain, and a capacity slot is
  * free. Only running and stopped tasks hold a slot; paused and published tasks do not.
+ * While this computer is paused a candidate with no unmet dependency or conflict is held instead, and takes no slot.
  * Candidates are taken in ascending task number, and a candidate that conflicts
  * with one already taken waits on it. The result is in ascending task number.
  */
@@ -206,6 +211,11 @@ export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
     const raced = taken.filter((id) => conflicts(task.id, id))
     const siblings = [...new Set([...blocking, ...raced])].sort(compareTaskIds)
     if (siblings.length > 0) return { id: task.id, disposition: { kind: 'waiting_conflict', siblings } }
+
+    if (snapshot.hostPause !== undefined) {
+      taken.push(task.id)
+      return { id: task.id, disposition: { kind: 'held', reason: snapshot.hostPause } }
+    }
 
     if (free <= 0) {
       return {

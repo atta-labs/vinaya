@@ -67,6 +67,7 @@ import {
   type TaskToolRef
 } from '@harness/kernel/tools/catalog/task-tools'
 import { type LaunchResult, launchDetached, waitForLiveDriver } from './detached-launch.js'
+import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
 import { type AgentVendor, isAgentVendor } from '../dispatch/dispatch.js'
 import {
   fetchIssueRulings,
@@ -272,6 +273,8 @@ export function defaultResumeLaunch(
 // --- deps ---------------------------------------------------------------------
 
 export type TaskResumeDeps = {
+  /** The pause of this computer, read before a ruling is used up. */
+  hostPause?: () => HostPause | null
   runtimeDir: () => string
   resolveIssueForRef: (ref: TaskToolRef) => number | null
   fetchRulings: (pr: number) => string[]
@@ -307,6 +310,7 @@ export type TaskResumeDeps = {
 }
 
 export const defaultTaskResumeDeps: TaskResumeDeps = {
+  hostPause: () => readHostPause(),
   runtimeDir,
   resolveIssueForRef,
   fetchRulings,
@@ -372,6 +376,12 @@ export function createTaskResumeHandler(
       )
     }
     const caller = ctx.caller
+
+    // Read before anything else: a paused computer launches no continuation and uses up no ruling.
+    const pause = deps.hostPause?.() ?? null
+    if (pause !== null) {
+      return fail(taskToolError('precondition', `task_resume: ${hostPauseRefusalText(pause)}`))
+    }
 
     const issue = deps.resolveIssueForRef(parsed.data.task)
     if (issue === null) {

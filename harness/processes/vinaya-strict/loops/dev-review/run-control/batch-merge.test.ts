@@ -1358,3 +1358,70 @@ describe('merge after a draft', () => {
     expect(decideMerge(input({}, afterDraft([skipped({ noNewRun: true })])))).toMatchObject({ kind: 'merge' })
   })
 })
+
+describe('the merge step on a paused computer', () => {
+  function world() {
+    const merged: number[] = []
+    let pause: ReturnType<NonNullable<MergeStepDeps['hostPause']>> = null
+    const deps: MergeStepDeps = {
+      repo,
+      hostPause: () => pause,
+      readFactoryMode: () => true,
+      readRequiredCheck: () => null,
+      readPrincipals: () => PRINCIPALS,
+      readReading: () => reading(),
+      readPublishedHead: () => HEAD,
+      isReleasePr: () => false,
+      merge: async (pr) => {
+        merged.push(pr)
+      },
+      recordWrite: () => {}
+    }
+    const set = (next: typeof pause) => {
+      pause = next
+    }
+    return { deps, merged, set }
+  }
+  const paused = {
+    kind: 'paused' as const,
+    pausedBy: 'ada',
+    pausedAt: '2026-12-20T10:00:00.000Z',
+    reason: 'disk is full'
+  }
+
+  test('a paused computer merges nothing, with a batch and without one, and merges after the lift', async () => {
+    for (const [tranche, branch] of [
+      ['plan', undefined],
+      ['', BRANCH]
+    ] as const) {
+      const { deps, merged, set } = world()
+      set(paused)
+      const held = await stepMerge(deps, tranche, { id: '5' }, 77, branch)
+      expect(held).toMatchObject({ kind: 'waiting', work: { kind: 'none' } })
+      expect(describeMergeOutcome(held)).toContain('this computer is paused by ada')
+      expect(merged).toEqual([])
+      set(null)
+      expect(await stepMerge(deps, tranche, { id: '5' }, 77, branch)).toEqual({ kind: 'merged', head: HEAD })
+      expect(merged).toEqual([77])
+    }
+  })
+
+  test('a paused computer whose pause appears after the reading still merges nothing', async () => {
+    const { deps, merged, set } = world()
+    const read = deps.readReading
+    const outcome = await stepMerge(
+      {
+        ...deps,
+        readReading: (...args) => {
+          set(paused)
+          return read(...args)
+        }
+      },
+      'plan',
+      { id: '5' },
+      77
+    )
+    expect(outcome.kind).toBe('waiting')
+    expect(merged).toEqual([])
+  })
+})

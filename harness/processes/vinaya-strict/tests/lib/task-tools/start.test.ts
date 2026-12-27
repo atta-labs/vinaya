@@ -21,6 +21,7 @@ import {
 } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
+import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
 import {
   createTaskStartHandler,
   type PauseDisposition,
@@ -114,6 +115,7 @@ function harness(
     pruneClaims?: () => void
     now?: () => string
     readiness?: StartReadinessDeps
+    hostPause?: () => HostPause | null
   } = {}
 ) {
   const launches: LaunchRecord[] = []
@@ -121,6 +123,7 @@ function harness(
   const { store, map } = memStore()
   const handler = createTaskStartHandler({
     ...(overrides.readiness ? { readiness: overrides.readiness } : {}),
+    ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
     repoRoot: () => overrides.repoRoot ?? REPO_ROOT,
     store,
     agent: () => (overrides.agent === undefined ? 'claude' : overrides.agent),
@@ -1975,5 +1978,50 @@ describe('defaultPauseDisposition: a pause the run finished past', () => {
     withSandbox(['2026-12-21T03:26:00.000Z  # Loop   Resumed'], (root) => {
       expect(defaultPauseDisposition(TASK_ID, root)).toBe('resolved_resume')
     })
+  })
+})
+
+describe('task_start on a paused computer', () => {
+  it('a paused computer refuses the start, claims nothing and hands no ruling on; after the lift it starts', async () => {
+    let pause: HostPause | null = {
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    }
+    let pruned = 0
+    for (const disposition of ['none', 'ruled'] as const) {
+      const { handler, launches, resumes, map } = harness({
+        hostPause: () => pause,
+        pauseDisposition: () => disposition,
+        pruneClaims: () => {
+          pruned += 1
+        }
+      })
+      const refused = await handler({ issue: ISSUE }, CALLER)
+      expect(refused.ok).toBe(false)
+      if (!refused.ok) {
+        for (const part of [
+          'this computer is paused',
+          'by ada',
+          '2026-12-20T10:00:00.000Z',
+          'disk is full',
+          'vinaya pause --lift'
+        ]) {
+          expect(refused.error.message).toContain(part)
+        }
+      }
+      expect({ claims: map.size, launches, resumes, pruned }).toEqual({
+        claims: 0,
+        launches: [],
+        resumes: [],
+        pruned: 0
+      })
+    }
+    pause = null
+    const { handler, launches } = harness({ hostPause: () => pause })
+    const started = await handler({ issue: ISSUE }, CALLER)
+    expect(started.ok).toBe(true)
+    expect(launches).toHaveLength(1)
   })
 })
