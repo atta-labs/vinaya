@@ -115,6 +115,7 @@ export function sent(core: WriterCore, options: AgentSent): SpanParent {
         [A.roundNumber]: options.round ?? core.moment.round
       },
       parent: options.parent ?? core.current.round ?? runSpanRef(core),
+      seat: options.seat,
       spanId: options.spanId,
       key: options.key,
       startTime: options.startTime

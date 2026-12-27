@@ -25,7 +25,8 @@ import type { PauseCause } from '../contract/vocabulary.js'
 export type AttributeValue = string | number | boolean | string[] | number[] | boolean[] | undefined
 export type Attrs = Record<string, AttributeValue>
 
-type OpenSpan = { span: Span; ref: SpanParent }
+/** `seat` is the seat of the agent the span belongs to; absent on a span that belongs to none. */
+type OpenSpan = { span: Span; ref: SpanParent; seat?: string | undefined }
 
 /** The work a run is for; each part is carried on every record once it is named. */
 export type Work = {
@@ -158,8 +159,11 @@ function contextFor(ref: SpanParent | undefined) {
   })
 }
 
-/** What every record carries, filled from the handle's own context and never passed per call. */
-function contextStamps(core: WriterCore): Attrs {
+/**
+ * What every record carries, filled from the handle's own context and never passed per call. `seat` is the one kept
+ * with the record's open span; with none, the seat of the moment.
+ */
+function contextStamps(core: WriterCore, seat: string | undefined): Attrs {
   const { work, inputs, moment } = core
   return {
     [ATTRIBUTE_NAMES.writerId]: core.writerId,
@@ -178,7 +182,7 @@ function contextStamps(core: WriterCore): Attrs {
     [ATTRIBUTE_NAMES.workFolder]: work.folder,
     [ATTRIBUTE_NAMES.workflowName]: core.workflow,
     [ATTRIBUTE_NAMES.round]: moment.round,
-    [ATTRIBUTE_NAMES.seat]: moment.seat,
+    [ATTRIBUTE_NAMES.seat]: seat ?? moment.seat,
     [ATTRIBUTE_NAMES.inputBrief]: inputText(inputs.brief),
     [ATTRIBUTE_NAMES.inputObjectives]: inputText(inputs.objectives),
     [ATTRIBUTE_NAMES.inputRuling]: inputText(inputs.ruling),
@@ -190,9 +194,14 @@ function inputText(value: string | number | undefined): string | undefined {
   return value === undefined ? undefined : String(value)
 }
 
-function stamps(core: WriterCore, seq: number): Attrs {
+function stamps(core: WriterCore, seq: number, seat: string | undefined): Attrs {
   core.lastWrite = core.now()
-  return { [ATTRIBUTE_NAMES.seq]: seq, ...contextStamps(core) }
+  return { [ATTRIBUTE_NAMES.seq]: seq, ...contextStamps(core, seat) }
+}
+
+/** The seat kept with a span this handle holds open. */
+function openSeat(core: WriterCore, ref: SpanParent | undefined): string | undefined {
+  return ref === undefined ? undefined : core.open.get(ref.spanId)?.seat
 }
 
 /** The span a run-level moment belongs to: the run span, whose id every process derives alike. */
@@ -226,7 +235,7 @@ export function emitEvent(
   // A team's own declared event is reported whatever the handle was opened with;
   // every other record keeps the handle's provenance.
   const stamped = sanitize(core, {
-    ...stamps(core, seq),
+    ...stamps(core, seq, openSeat(core, ref)),
     ...(customFields === undefined ? {} : { [ATTRIBUTE_NAMES.provenance]: 'reported' }),
     [ATTRIBUTE_NAMES.eventId]: `${core.writerId}:${seq}`
   })
@@ -250,6 +259,8 @@ export type StartSpanInput = {
   startTime?: TimeInput | undefined
   /** Whether the span's own start also emits its started event. */
   emitStarted?: boolean
+  /** The seat of the agent this span is; with none, the seat of the open span it starts under. */
+  seat?: string | undefined
 }
 
 /** Starts a span through the tracer, the id generator choosing its id, and emits its started event. */
@@ -259,7 +270,8 @@ export function startSpan(core: WriterCore, input: StartSpanInput): SpanParent {
     return { traceId: core.traceId, spanId: spanId ?? '0000000000000000' }
   }
   if (!isSpanName(input.name)) throw new Error(`span "${input.name}" is not in the catalogue`)
-  const attrs = sanitize(core, { ...contextStamps(core), ...input.attrs })
+  const seat = input.seat ?? openSeat(core, input.parent)
+  const attrs = sanitize(core, { ...contextStamps(core, seat), ...input.attrs })
   core.lastWrite = core.now()
   // One start time for the span and its started event. Left to themselves the span takes the tracer's performance
   // clock and the event the wall clock; the two drift apart, and a started event later than its own span's start reads
@@ -279,7 +291,7 @@ export function startSpan(core: WriterCore, input: StartSpanInput): SpanParent {
   }
   const ctx = span.spanContext()
   const ref = { traceId: ctx.traceId, spanId: ctx.spanId }
-  core.open.set(ref.spanId, { span, ref })
+  core.open.set(ref.spanId, { span, ref, seat })
   if (input.emitStarted !== false) {
     emitEvent(
       core,
@@ -310,7 +322,7 @@ export function endSpan(
   core.open.delete(ref.spanId)
   const all = sanitize(core, {
     ...attrs,
-    ...stamps(core, nextSeq(core)),
+    ...stamps(core, nextSeq(core), open.seat),
     [ATTRIBUTE_NAMES.errorType]: errorType
   })
   open.span.setAttributes(all)
