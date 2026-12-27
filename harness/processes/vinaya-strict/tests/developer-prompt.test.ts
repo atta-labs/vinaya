@@ -22,6 +22,7 @@ import {
   developerPromptWithRulings,
   rulingEntries,
   ASSUMPTIONS_NOTE_V2,
+  BESIDE_NOTE_V2,
   testRunRuleV2,
   flowV2Note,
   shellRulesBlock,
@@ -458,6 +459,40 @@ describe('the assumptions instruction, in version 2 only', () => {
     expect(developerPrompt('', FACTS, {})).not.toContain(ASSUMPTIONS_NOTE_V2)
     expect(developerPrompt('x', ROUND2, later, { resumeSessionId: SESSION })).not.toContain(ASSUMPTIONS_NOTE_V2)
     expect(ASSUMPTIONS_NOTE_V2).toContain('Report an empty list when you made none')
+  })
+})
+
+describe('the cases beside the change, in version 2 only', () => {
+  const later = { develop: mech(0), 'build-revision-handoff': mech(0, JSON.stringify(handoff)) }
+  const times = (prompt: string) => prompt.split(BESIDE_NOTE_V2).length - 1
+
+  test('a version 2 first turn and a later one that answers findings hold the text once, after the assumptions text', () => {
+    const first = developerPrompt('', { ...FACTS, flow: 'v2' }, {})
+    const answering = developerPrompt('x', { ...ROUND2, flow: 'v2' }, later, { resumeSessionId: SESSION })
+    expect(answering).toContain('R1-CR-1')
+    for (const prompt of [first, answering]) {
+      expect(times(prompt)).toBe(1)
+      expect(prompt).toContain(`${ASSUMPTIONS_NOTE_V2}\n\n${BESIDE_NOTE_V2}`)
+    }
+  })
+
+  test('a version 1 turn is told nothing of it', () => {
+    expect(times(developerPrompt('', FACTS, {}))).toBe(0)
+    expect(times(developerPrompt('x', ROUND2, later, { resumeSessionId: SESSION }))).toBe(0)
+  })
+
+  test('it names what to look at, what to repair, and what a turn that may only answer does', () => {
+    expect(BESIDE_NOTE_V2).toContain('before you report `completed`')
+    expect(BESIDE_NOTE_V2).toContain('who else reads, writes or starts what you changed')
+    expect(BESIDE_NOTE_V2).toContain('fails, gets no answer, happens twice, or starts again after a restart')
+    expect(BESIDE_NOTE_V2).toContain('repair a case that does not hold and give it a test')
+    expect(BESIDE_NOTE_V2).toContain('a turn which may only answer repairs nothing')
+  })
+
+  test('it asks for at most four `Beside:` entries, or `Beside: none` with how the turn looked', () => {
+    expect(BESIDE_NOTE_V2).toContain('one entry per case and at most four, each starting with `Beside:`')
+    expect(BESIDE_NOTE_V2).toContain('naming the file, the case and the test or line that shows it holds')
+    expect(BESIDE_NOTE_V2).toContain('report one entry `Beside: none` with how you looked')
   })
 })
 

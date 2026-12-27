@@ -12,6 +12,7 @@ import {
   type TaskInput
 } from '@harness/workflow/executing/actions'
 import { tallyRefusals, type RefusalReceipt } from '@harness/workflow/executing/developer/developer-turn-result'
+import { BESIDE_NOTE_V2 } from '@harness/workflow/executing/developer-prompt'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { writeRunLifecycleEvent } from '../driver/driver-lifecycle'
 import { heldVerdictPath } from '../driver/reviewer-dispatch'
@@ -614,6 +615,36 @@ for (const agent of AGENTS) {
       expect(observed.spawns.developer).toBe(2)
       expect(observed.prompts.developer[1]).toContain('assumptions: required')
       expect(observed.prompts['code-reviewer'][0]).toContain('now reported')
+    })
+  })
+}
+
+for (const agent of AGENTS) {
+  describe(`the cases beside the change reach both reviewers (${agent})`, () => {
+    test('the launch carries the text, and the judged round’s entries reach both reviewers without an earlier round’s', async () => {
+      const observed = await runV2(agent, {
+        developer: reporting((attempt) =>
+          confident(90, attempt === 1 ? [] : ['R1-CR-1'], [`Beside: sample.ts, case of turn ${attempt}, line 1`])
+        ),
+        reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.prompts.developer).toHaveLength(2)
+      for (const prompt of observed.prompts.developer) expect(prompt).toContain(BESIDE_NOTE_V2)
+      for (const role of ['code-reviewer', 'security-reviewer'] as const) {
+        expect(observed.prompts[role][0]).toContain('Beside: sample.ts, case of turn 1')
+        expect(observed.prompts[role][1]).toContain('Beside: sample.ts, case of turn 2')
+        expect(observed.prompts[role][1]).not.toContain('case of turn 1')
+      }
+    })
+
+    test('a result without such an entry is accepted', async () => {
+      const observed = await runV2(agent, {
+        developer: reporting(() => confident(90, [], ['an assumption only']))
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(1)
+      expect(observed.prompts.developer[0]).toContain(BESIDE_NOTE_V2)
     })
   })
 }
