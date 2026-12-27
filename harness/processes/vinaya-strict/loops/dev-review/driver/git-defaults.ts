@@ -352,7 +352,8 @@ export function defaultReadDefaultBranchTip(remoteUrl: string | null): string | 
   let remote: string
   try {
     remote = execFileSync('git', ['ls-remote', remoteUrl, 'refs/heads/main'], {
-      cwd: tmpdir(),
+      // A folder no Developer can put a repository in, whose settings git would obey.
+      cwd: '/',
       encoding: 'utf8',
       timeout: 30_000,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -389,7 +390,11 @@ export function treeEntriesAt(
   paths: readonly string[]
 ): Map<string, string> | null {
   const out = gitOk(worktreePath, ['--literal-pathspecs', 'ls-tree', '-r', '-z', '--full-tree', commit, '--', ...paths])
-  if (out === null) return null
+  return out === null ? null : parseTreeListing(out)
+}
+
+/** `ls-tree -z` output as each path's `<mode> <object>`. */
+export function parseTreeListing(out: string): Map<string, string> {
   const entries = new Map<string, string>()
   for (const record of out.split('\0')) {
     const tab = record.indexOf('\t')
@@ -438,7 +443,7 @@ withMonitorProgramOff(process.env)
  * command, never written to the shared configuration or set for the whole process, so the hooks of the controller's
  * commit and publication push still run.
  */
-const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'] as const
+export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'] as const
 
 /**
  * Runs `run` with git hooks and `core.fsmonitor` off for every git command it starts: a read that refreshes the index
@@ -630,7 +635,15 @@ function worktreeEntry(worktreePath: string, path: string): string | null | unde
 export function worktreePathsAsAt(worktreePath: string, commit: string, paths: readonly string[]): string[] {
   if (paths.length === 0) return []
   const entries = treeEntriesAt(worktreePath, commit, paths)
-  if (entries === null) return []
+  return entries === null ? [] : worktreePathsMatching(worktreePath, entries, paths)
+}
+
+/** The paths among `paths` the worktree holds as `entries` records them, absence included, each read as a file. */
+export function worktreePathsMatching(
+  worktreePath: string,
+  entries: ReadonlyMap<string, string>,
+  paths: readonly string[]
+): string[] {
   return paths.filter((path) => worktreeEntry(worktreePath, path) === (entries.get(path) ?? null))
 }
 
@@ -659,13 +672,21 @@ export function defaultClassifyAgainstDefaultTip(
   const atTip = treeEntriesAt(worktreePath, tip, paths)
   const atBase = treeEntriesAt(worktreePath, base, paths)
   if (atHead === null || atTip === null || atBase === null) return null
-  for (const path of paths) {
-    const content = atHead.get(path) ?? null
-    if (content === (atTip.get(path) ?? null)) classified.sameAsTip.push(path)
-    else if (content === (atBase.get(path) ?? null)) classified.mainDrift.push(path)
-    else classified.taskChanged.push(path)
-  }
+  for (const path of paths) sortAgainstTip(classified, path, atHead, atTip, atBase)
   return classified
+}
+
+export function sortAgainstTip(
+  classified: DefaultTipClassification,
+  path: string,
+  atHead: ReadonlyMap<string, string>,
+  atTip: ReadonlyMap<string, string>,
+  atBase: ReadonlyMap<string, string>
+): void {
+  const content = atHead.get(path) ?? null
+  if (content === (atTip.get(path) ?? null)) classified.sameAsTip.push(path)
+  else if (content === (atBase.get(path) ?? null)) classified.mainDrift.push(path)
+  else classified.taskChanged.push(path)
 }
 
 /** The driver's rebase of the task's own commits onto the default branch's tip. */
