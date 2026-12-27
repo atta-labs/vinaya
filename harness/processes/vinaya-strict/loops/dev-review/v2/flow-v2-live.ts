@@ -233,7 +233,7 @@ import {
   type TestRunCache,
   truncateAgentOutput
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
-import { defaultReadDefaultBranchTip } from '../driver/git-defaults'
+import { defaultReadDefaultBranchTip, withMonitorProgramOff } from '../driver/git-defaults'
 import { dependencyInputsDigestOf, readInstalledInputs, recordInstalledInputs } from '../driver/developer-defaults'
 import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
@@ -740,10 +740,11 @@ function runGit(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: Ab
   })
 }
 
-const gitEnvOf = (): NodeJS.ProcessEnv => {
+/** The environment of this flow's git commands: no inherited `GIT_` variable, and no monitor program. */
+export const gitEnvOf = (): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
-  return env
+  return withMonitorProgramOff(env)
 }
 
 /** The worktree's pre-push hook: `core.hooksPath` when set (relative to the worktree), else the git hooks folder. */

@@ -428,7 +428,8 @@ import { hostPauseFolder, hostPauseRefusalText, readHostPause } from '../loops/d
 import {
   defaultGitWorktreeUntrackedPaths,
   defaultPatchIdOf,
-  ownChangesRangeBase
+  ownChangesRangeBase,
+  withMonitorProgramOff
 } from '../loops/dev-review/driver/git-defaults'
 import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer/review-result'
 import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
@@ -5123,7 +5124,7 @@ export function controllerAuthEntriesFromScoped(output: string): string[] {
 }
 
 /** Read authentication from the controller's own Git configuration, never the checkout's. */
-function publicationGitEnv(
+export function publicationGitEnv(
   repoRoot: string,
   protocol: 'https' | 'ssh',
   controller: NodeJS.ProcessEnv
@@ -5154,7 +5155,7 @@ function publicationGitEnv(
     env[`GIT_CONFIG_KEY_${index}`] = delimiter < 0 ? entry : entry.slice(0, delimiter)
     env[`GIT_CONFIG_VALUE_${index}`] = delimiter < 0 ? '' : entry.slice(delimiter + 1)
   }
-  return env
+  return withMonitorProgramOff(env)
 }
 
 function readPublicationAuthority(runtimeDir: string, task: number): { repository: string; origin?: string } | null {

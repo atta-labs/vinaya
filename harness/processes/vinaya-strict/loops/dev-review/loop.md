@@ -222,7 +222,8 @@ equals the tip's is no task change and leaves the push's `touchedPaths`; a path
 whose content equals the merge base of the head and the tip, and differs from
 the tip, is main drift — the default branch moved it, the task never did.
 When every blocking path is main drift, the driver rebases the task's own
-commits onto the tip in the worktree (`rebaseOntoDefaultTip`), re-records the
+commits onto the tip in the worktree (`rebaseOntoDefaultTip`, during which, as
+during its undo, no hook of the worktree runs), re-records the
 head and the base at the tip the way the fast-forward rule does, and pushes
 with `--force-with-lease` against the remote head read before the publish,
 through the Broker's `branch-lease-push` operation (`pushTaskBranchWithLease`);
@@ -285,7 +286,8 @@ then `resolvePublicationBase`). When the tip the remote reports is not an
 ancestor of the worktree head and the worktree has no uncommitted tracked
 change, the driver runs an ordinary `git merge --no-edit --no-ff <tip>` in the
 task worktree (`defaultMergeDefaultTip`) and logs the branch, the tip, and the
-old and new heads. The merged head is then the turn's pre-head, and the base
+old and new heads. No hook of the worktree runs during this merge or its undo,
+whether the hook is committed, changed or untracked. The merged head is then the turn's pre-head, and the base
 descends from the recorded one, so the publication base check accepts it and no
 Developer merges the default branch itself. A merge that conflicts is aborted
 with `git merge --abort`, the branch stays as it was, and the turn's prompt

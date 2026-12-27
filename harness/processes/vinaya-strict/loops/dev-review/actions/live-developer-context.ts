@@ -2268,11 +2268,13 @@ export function openMergeFilesWithMarkers(worktree: string): string[] {
 
 /**
  * The files of the open merge still in conflict: each one that still holds markers, and each one git still counts as
- * unmerged and had no marker to remove (a deleted or binary side). Throws when it cannot tell.
+ * unmerged and had no marker to remove (a deleted or binary side). Throws when it cannot tell. `gitArgs` go before the
+ * one listing that may write the index.
  */
-export function openMergeFilesInConflict(worktree: string): string[] {
+export function openMergeFilesInConflict(worktree: string, gitArgs: readonly string[] = []): string[] {
   const { tree, files } = recomputedMergeConflicts(worktree)
-  const unmergedList = gitRead(worktree, ['diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty'])
+  const listing = [...gitArgs, 'diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty']
+  const unmergedList = gitRead(worktree, listing)
   const unmerged = new Set(unmergedList.split('\0').filter(Boolean))
   return [...new Set([...files, ...unmerged])]
     .filter(

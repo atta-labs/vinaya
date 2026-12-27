@@ -53,6 +53,7 @@ import { resolveParentBranch } from '@harness/workflow/loops/dev-review/driver/g
 import { defaultReadPrView } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import { ownChangesRangeBase } from '@harness/workflow/loops/dev-review/driver/git-defaults'
 import type { LaunchRecord, ParsedLaunch } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
+import { type LeftBehind, leftBehindPrograms } from '../left-behind-programs-fixture'
 
 // task-run-v1 task 15, O1: `developerBranchFor` derives `task/issue-<n>` for
 // a backlog Issue (no `[<tranche>] <n> — …` title, no `vinaya/tranche:*`
@@ -580,6 +581,93 @@ describe('createTaskWorktree (O1)', () => {
     withCwd(repoDir, () => createTaskWorktree(branch))
     const headAfterSecond = execFileSync('git', ['-C', worktreeDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
     expect(headAfterSecond).toBe(headAfterFirst)
+  })
+})
+
+// The controller's own steps on a task worktree start no hook, committed or left behind untracked.
+describe('no hook of the worktree runs', () => {
+  let programs: LeftBehind
+  let base: string
+  const home = process.cwd()
+  beforeEach(() => {
+    programs = leftBehindPrograms()
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-left-behind-worktree-')))
+  })
+  afterEach(() => {
+    process.chdir(home)
+    programs.restore()
+    rmSync(base, { recursive: true, force: true })
+  })
+
+  const BRANCH = 'task/issue-9'
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+  /** A checkout with an `origin`, its hooks armed, the process standing in it. */
+  function setup() {
+    const originDir = join(base, 'origin.git')
+    const repoDir = join(base, 'repo')
+    git(base, 'init', '-q', '--bare', '-b', 'main', originDir)
+    git(base, 'init', '-q', '-b', 'main', repoDir)
+    git(repoDir, 'config', 'user.name', 't')
+    git(repoDir, 'config', 'user.email', 't@t')
+    git(repoDir, 'commit', '-q', '--allow-empty', '-m', 'initial')
+    const arm = programs.commitHook(repoDir)
+    git(repoDir, 'remote', 'add', 'origin', originDir)
+    git(repoDir, 'push', '-q', 'origin', 'main')
+    git(repoDir, 'fetch', '-q', 'origin')
+    arm()
+    process.chdir(repoDir)
+    return { repoDir, originDir, worktreeDir: join(repoDir, '.worktrees', BRANCH) }
+  }
+
+  /** A commit pushed to `ref` from another clone, so the checkout under test starts no hook making it. */
+  function moveRemote(originDir: string, from: string, ref: string): string {
+    const other = join(base, `other-${ref}`.replaceAll('/', '-'))
+    git(base, 'clone', '-q', '-b', from, originDir, other)
+    git(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'moved')
+    git(other, 'push', '-q', 'origin', `HEAD:refs/heads/${ref}`)
+    return git(other, 'rev-parse', 'HEAD')
+  }
+
+  it('on the creation of a worktree and its remote branch', () => {
+    const { worktreeDir } = setup()
+    createTaskWorktree(BRANCH)
+    expect(existsSync(worktreeDir)).toBe(true)
+    expect(programs.written()).toBe('')
+  })
+
+  it('on the creation of a worktree from the branch already on origin, new local branch or not', () => {
+    const { repoDir, originDir, worktreeDir } = setup()
+    const head = moveRemote(originDir, 'main', BRANCH)
+    createTaskWorktree(BRANCH)
+    expect(git(worktreeDir, 'rev-parse', 'HEAD')).toBe(head)
+    expect(programs.written()).toBe('')
+    git(repoDir, '-c', 'core.hooksPath=/dev/null', 'worktree', 'remove', '--force', worktreeDir)
+    createTaskWorktreeFromRemote(BRANCH)
+    expect(git(worktreeDir, 'rev-parse', 'HEAD')).toBe(head)
+    expect(programs.written()).toBe('')
+  })
+
+  it('on the reset of an empty branch to the default tip', () => {
+    const { originDir, worktreeDir } = setup()
+    createTaskWorktree(BRANCH)
+    const tip = moveRemote(originDir, 'main', 'main')
+    programs.clear()
+    createTaskWorktree(BRANCH, { branchHasTaskCommits: false })
+    expect(git(worktreeDir, 'rev-parse', 'HEAD')).toBe(tip)
+    expect(git(originDir, 'rev-parse', BRANCH)).toBe(tip)
+    expect(programs.written()).toBe('')
+  })
+
+  it('on the catch-up of a worktree with its remote branch', () => {
+    const { originDir, worktreeDir } = setup()
+    createTaskWorktree(BRANCH)
+    const head = moveRemote(originDir, BRANCH, BRANCH)
+    programs.clear()
+    createTaskWorktree(BRANCH)
+    expect(git(worktreeDir, 'rev-parse', 'HEAD')).toBe(head)
+    expect(programs.written()).toBe('')
   })
 })
 
