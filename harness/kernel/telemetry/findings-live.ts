@@ -56,6 +56,8 @@ export type FindingsLiveOptions = {
   env: NodeJS.ProcessEnv
   fetch: (input: string, init?: RequestInit) => Promise<Response>
   filter: FindingsFilter
+  /** Use the seven-day period if the caller supplies no dates. */
+  recent?: boolean
 }
 
 export type FindingsLive = {
@@ -188,7 +190,7 @@ export async function readFindings(options: FindingsLiveOptions): Promise<Findin
   }
 
   const thresholds = thresholdsOf(options.config())
-  const result = computeFindings(summaries, options.filter, thresholds)
+  const result = computeFindings(summaries, options.filter, thresholds, options.recent)
   const sources = sourcesOf(place, collected, serverNote).map((source) =>
     source.why === undefined ? source : { ...source, why: withoutValues(source.why, names, env) }
   )
