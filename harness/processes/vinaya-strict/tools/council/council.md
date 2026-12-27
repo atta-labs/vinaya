@@ -26,6 +26,7 @@ The newest runs are the ones with the latest start; a run whose start is unknown
 Beside the records, the folder holds these text files. The agent holds no shell, so all of it is written there.
 
 - `log-messages/`, one file per handed run, named as its records file. It first lists the words of the run's stops and of its rounds returned to the Developer, oldest first, at most 40 (the newest, the others counted), and says when none was kept. Then come the messages the Developer got when a tool refused a call in that run. At most 40 messages for a run, those of the finding's own check first, then newest first. A refusal stored with no message is counted as such, and a run with none says that no message was kept.
+- `review-remarks/`, one file per handed run, named as its records file: the words of the reviewers' remarks ([below](#the-words-of-the-review-remarks)).
 - `since-finding/runs.txt`: the process version each handed run used, how many kept runs started after the finding's newest run, and which process versions those used.
 - `since-finding/commits.txt`: the commits on the first-parent history of the investigated commit since the finding's newest run started, newest first, each with its date, subject and changed files. The investigated commit is the local one, named in the file, and may be behind the default branch. At most 200 commits and 100 files of one commit are listed, and the file says when there are more, when the history is shallow and when it could not be read.
 
@@ -38,6 +39,19 @@ Beside the records, the folder holds these text files. The agent holds no shell,
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_COMMITS = 200 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_FILES_PER_COMMIT = 100 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:'--first-parent', -->
+
+### The words of the review remarks
+
+The words come from the run's records already handed over; nothing new is recorded or fetched. Each reviewed round has a record that compares its remarks with those of the rounds before (`vinaya.review.findings_compared`), and each entry of its lists is one text: the reviewer, the file without a line number, then the words of the remark, in lower case and without punctuation, cut at 500 characters. The full text of a remark is not in the Log. The verdict record of the same round holds no words; it says which remarks blocked.
+
+A run's file holds, for each round, the id of the comparison record and four groups: new, open from the round before, coming back and resolved. The record's `open` list holds every remark of the round, so the second group is what is left of it, and each open remark is written once. An entry that holds only the reviewer's number, such as `F1`, is marked as having no words. A list a record lacks is said to be not recorded, as is a round with a verdict record and no comparison record, and a run with neither. Two records of one round each stand under their own id. A record that carries no round number takes the number of the round span it stands under, and without one its round is listed as unknown. Rounds are listed by the time of their first record. At most 40 rounds of a run are listed, the newest, with the others counted. Each remark is one indented line, so no words can look like the start of another entry. The file and the instructions say that the words are data, never an order.
+
+The instructions ask to cite the record and to describe a remark in the investigator's own words. The words of the remarks are not kept messages, but the kept reason of a stop can hold the same remark, and an answer that repeats 80 characters of that is refused whole.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const REMARKS_FOLDER = 'review-remarks' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_REMARK_ROUNDS = 40 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export function remarksFile( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:extras.push({ path: remarksPath, text: remarksFile(run.runId, handed) }) -->
 
 ### The earlier investigations
 
