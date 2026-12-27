@@ -323,7 +323,7 @@ function Picked({
         <Stations task={task} now={now} animated={animated} />
       </FrameSurface>
       <div className='grid grid-cols-1 items-start gap-2 @min-[1400px]/board:grid-cols-2'>
-        <div className='flex max-h-96 min-w-0 flex-col gap-2 overflow-y-auto' aria-label='Rounds' role='group'>
+        <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
           {rounds.length === 0 ? (
             <FrameSurface className='px-5 py-4'>
               <Text size='sm' tone='muted' className='m-0'>

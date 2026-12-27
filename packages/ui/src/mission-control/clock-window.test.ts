@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { RoundView, TaskView } from '@vinaya/mission-control'
-import { clockWindow, placeOf, roundEnd, roundStart } from './clock-window'
+import { boxPlaces, clockWindow, placeOf, roundEnd, roundStart, turnReach } from './clock-window'
 
 const MINUTE = 60_000
 const NOW = 1_000 * 15 * MINUTE
@@ -67,5 +67,31 @@ describe('the clock axis', () => {
     const seats = [{ seat: 'developer', state: 'done' as const, startedAt: NOW - 20 * MINUTE, turns }]
     const closed = round({ startedAt: NOW - 40 * MINUTE, endedAt: NOW - 30 * MINUTE, outcome: 'green', seats })
     expect([roundStart(closed), roundEnd(task([closed]), closed, NOW)]).toEqual([NOW - 50 * MINUTE, NOW - 15 * MINUTE])
+  })
+
+  test('reaches now only from the newest turn of a round still going', () => {
+    const turns = [
+      { state: 'working' as const, startedAt: NOW - 20 * MINUTE, endedAt: null },
+      { state: 'working' as const, startedAt: NOW - 5 * MINUTE, endedAt: null }
+    ]
+    const seat = { seat: 'developer', state: 'working' as const, turns }
+    const open = round({ seats: [seat] })
+    const reach = (state: TaskView['state'], index: number) => turnReach(task([open], state), open, seat, index, NOW)
+    expect([reach('running', 0), reach('running', 1)]).toEqual([null, NOW])
+    for (const state of ['merged', 'closed', 'presumed_dead'] as const) expect(reach(state, 1)).toBeNull()
+    expect(roundEnd(task([open], 'merged'), open, NOW)).toBe(NOW - 5 * MINUTE)
+  })
+
+  test('keeps a short box from lying on the one before it', () => {
+    const [older, newer] = boxPlaces(
+      [
+        { from: 0.5, to: 0.99 },
+        { from: 0.99, to: 1 }
+      ],
+      '2rem'
+    )
+    const newerLeft = 'min(99%, 100% - 2rem)'
+    expect(newer).toEqual({ left: `calc(${newerLeft})`, width: `calc(100% - ${newerLeft})` })
+    expect(older?.width.startsWith(`calc(min(99%, ${newerLeft} - 2px) - `)).toBe(true)
   })
 })

@@ -43,19 +43,59 @@ export function placeOf({ from, to }: ClockWindow, at: number): number {
   return to <= from ? 0 : Math.min(1, Math.max(0, (at - from) / (to - from)))
 }
 
+/** Whether a round is still going: the latest one, not closed, of a task that runs or waits on a person. */
+export function isLive(task: TaskView, round: RoundView): boolean {
+  const latest = round.n === Math.max(...task.rounds.map((each) => each.n))
+  const open = round.endedAt === null && round.outcome === null
+  return latest && open && (task.state === 'running' || task.state === 'needs_you')
+}
+
+/**
+ * How far a turn's bar reaches: its recorded end; now only for the newest turn, still working, of a round still going;
+ * else `null`, an end nobody recorded.
+ */
+export function turnReach(
+  task: TaskView,
+  round: RoundView,
+  seat: RoundView['seats'][number],
+  index: number,
+  now: number
+): number | null {
+  const turns = turnsOf(seat)
+  const turn = turns[index]
+  if (!turn || turn.endedAt !== null) return turn?.endedAt ?? null
+  return index === turns.length - 1 && turn.state === 'working' && isLive(task, round) ? now : null
+}
+
+/**
+ * Where a task's boxes stand, as CSS lengths of the track, oldest first. A box is never narrower than `least` and never
+ * reaches the next one: a short box grows back towards the start, and the one before it gives way.
+ */
+export function boxPlaces(spans: readonly { from: number; to: number }[], least: string, gap = '2px') {
+  const places: { left: string; width: string }[] = []
+  let next: string | null = null
+  for (const span of [...spans].reverse()) {
+    const own = `${span.to * 100}%`
+    const end: string = next === null ? own : `min(${own}, ${next} - ${gap})`
+    const left = `min(${span.from * 100}%, ${end} - ${least})`
+    places.unshift({ left: `calc(${left})`, width: `calc(${end} - ${left})` })
+    next = left
+  }
+  return places
+}
+
 /**
  * When a round ended: now while it is the open round of a running task; else the latest of its recorded end, its start
  * plus its measured length, and the ends its seats recorded, so no seat's bar falls outside it. `null` when none is
  * known.
  */
 export function roundEnd(task: TaskView, round: RoundView, now: number): number | null {
-  const latest = round.n === Math.max(...task.rounds.map((each) => each.n))
-  const open = round.endedAt === null && round.outcome === null
-  if (latest && open && (task.state === 'running' || task.state === 'needs_you')) return now
+  if (isLive(task, round)) return now
   const ends = [
     ...(round.endedAt === null ? [] : [round.endedAt]),
     ...(round.startedAt === null || round.wallMs === null ? [] : [round.startedAt + round.wallMs]),
-    ...round.seats.flatMap(turnsOf).flatMap((turn) => turn.endedAt ?? [])
+    // a turn with no recorded end still has its start to hold inside the box
+    ...round.seats.flatMap(turnsOf).flatMap((turn) => turn.endedAt ?? turn.startedAt ?? [])
   ]
   return ends.length > 0 ? Math.max(...ends) : null
 }
