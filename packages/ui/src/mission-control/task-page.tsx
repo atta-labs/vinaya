@@ -219,7 +219,14 @@ function SidePanels({ repository, task, now }: { repository: string; task: TaskV
   const picture = useContext(PictureContext)
   return (
     <Frame className='min-w-0'>
-      <Flex role='complementary' aria-label='Task details' direction='column' gap={2}>
+      <Flex
+        role='complementary'
+        aria-label='Task details'
+        direction='column'
+        gap={2}
+        // beside a taller column the last panel reaches its foot, so both end on one line
+        className='h-full *:last:flex *:last:flex-1 *:last:flex-col *:last:*:flex-1'
+      >
         <Panel picture={picture} title='What ran'>
           <Details rows={whatRan(task)} />
         </Panel>
@@ -323,61 +330,74 @@ function TaskPageBody({
   const [scrollToTurn, setScrollToTurn] = useState<TerminalTurn>()
   const { paused } = useMotion()
   const reconnect = useReconnect(status, onRetry)
+  // a picture is cropped by the page round it, so its terminal keeps a height of its own
+  const fills = task !== undefined && !picture
   return (
     <KeepPlace pending={reconnect.retrying} role='group' aria-label={`Task ${taskNumber}`} className='flex-initial'>
       <div data-unlit='' className='flex flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:pt-5 sm:pb-7'>
-        <Frame>
-          <FrameSurface className='flex flex-col gap-2.5 px-5 py-4'>
-            <Text as='div' size='sm' family='mono'>
-              <Breadcrumb>
-                <BreadcrumbList>
-                  <BreadcrumbItem>
-                    <BreadcrumbLink asChild>
-                      <NextLink href={backHref} variant='nav' className='inline-flex items-center gap-1.5'>
-                        <ArrowLeft aria-hidden className='size-3.5' />
-                        Mission Control
-                      </NextLink>
-                    </BreadcrumbLink>
-                  </BreadcrumbItem>
-                  <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
-                  <BreadcrumbItem>{repository}</BreadcrumbItem>
-                  <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
-                  <BreadcrumbItem>
-                    <BreadcrumbPage>{taskNumber}</BreadcrumbPage>
-                  </BreadcrumbItem>
-                </BreadcrumbList>
-              </Breadcrumb>
-            </Text>
-            <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
-              <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
-                {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
-              </PageHeading>
-              {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
-            </div>
-            {task && <TaskFactsLine repository={repository} task={task} now={now} />}
-          </FrameSurface>
-        </Frame>
+        {/* On a wide page the task stays in sight while the rest scrolls, on the page's own ground so nothing shows round it. */}
+        <div
+          className={cn(
+            !picture &&
+              'lg:sticky lg:-top-3 lg:z-10 lg:-mx-7 lg:-mt-5 lg:-mb-4 lg:bg-background lg:px-7 lg:pt-5 lg:pb-4'
+          )}
+          data-task-head=''
+        >
+          <Frame>
+            <FrameSurface className='flex flex-col gap-2.5 px-5 py-4'>
+              <Text as='div' size='sm' family='mono'>
+                <Breadcrumb>
+                  <BreadcrumbList>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink asChild>
+                        <NextLink href={backHref} variant='nav' className='inline-flex items-center gap-1.5'>
+                          <ArrowLeft aria-hidden className='size-3.5' />
+                          Mission Control
+                        </NextLink>
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
+                    <BreadcrumbItem>{repository}</BreadcrumbItem>
+                    <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>{taskNumber}</BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </BreadcrumbList>
+                </Breadcrumb>
+              </Text>
+              <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
+                <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
+                  {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
+                </PageHeading>
+                {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
+              </div>
+              {task && <TaskFactsLine repository={repository} task={task} now={now} />}
+            </FrameSurface>
+          </Frame>
+        </div>
         {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
         {status && task ? <ConnectionNotice status={status} reconnect={reconnect} /> : null}
         {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
         {task && PERSON_NEEDED_STATES.includes(task.state) && (
           <WaitingNotice level={picture ? undefined : 2} repository={repository} task={task} now={now} />
         )}
-        <div className={cn('grid items-start gap-2 sm:gap-4', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}>
+        <div className={cn('grid gap-2 sm:gap-4', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}>
           <div className='flex min-w-0 flex-col gap-2 sm:gap-4'>
             {task && <Rounds task={task} now={now} onChoose={read ? setScrollToTurn : undefined} />}
             {read ? (
-              <section aria-label='Terminal'>
-                <Frame className='flex flex-col'>
+              // on a wide page it ends level with the panels beside it: the box takes the height left, its lines scroll in it
+              <section aria-label='Terminal' className={cn(fills && 'lg:relative lg:min-h-120 lg:flex-1')}>
+                <Frame className={cn('flex flex-col', fills && 'lg:absolute lg:inset-0')}>
                   <div className='px-4 pt-2.5 pb-1'>
                     <SectionHeading>Terminal</SectionHeading>
                   </div>
-                  <FrameSurface className='min-w-0 p-3'>
+                  <FrameSurface className='flex min-w-0 flex-col p-3 lg:min-h-0 lg:flex-1'>
                     <TaskTerminal
                       repository={repository}
                       task={taskNumber}
                       read={read}
                       embedded
+                      fill={fills}
                       picture={picture}
                       scrollToTurn={scrollToTurn}
                       timeZone={task?.timeZone}

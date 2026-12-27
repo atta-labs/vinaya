@@ -295,7 +295,7 @@ function Picked({
   )
   return (
     <div className='flex min-w-0 flex-col gap-2' data-console-task={task.task}>
-      <FrameSurface className={cn('flex flex-col gap-4 px-5 py-4', ROW_EDGES[task.state])}>
+      <FrameSurface className={cn('flex flex-col gap-4 px-3.5 py-4', ROW_EDGES[task.state])}>
         <div className='flex flex-wrap items-start justify-between gap-3'>
           <Heading level={3} size='xl' weight='semibold' tone='foreground' className='m-0 min-w-0 flex-1 wrap-anywhere'>
             {taskSentence(task.title)}
@@ -322,37 +322,33 @@ function Picked({
           <span className={lastSignClass(task)}>{lastSignText(now, task)}</span>
         </Text>
         <Stations task={task} now={now} animated={animated} />
+        <DescriptionList className='grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-4 @min-[720px]/picked:grid-cols-4'>
+          {facts(row, now).map(([term, value]) => (
+            <DescriptionItem key={term} term={term} termTone='muted' stacked>
+              {value}
+            </DescriptionItem>
+          ))}
+        </DescriptionList>
       </FrameSurface>
-      <div className='grid grid-cols-1 items-start gap-2 @min-[720px]/picked:grid-cols-2'>
-        <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
-          {rounds.length === 0 ? (
-            <FrameSurface className='px-5 py-4'>
-              <Text size='sm' tone='muted' className='m-0'>
-                No rounds recorded.
-              </Text>
-            </FrameSurface>
-          ) : (
-            rounds.map((round) => (
-              <RoundCard
-                key={round.n}
-                className='shrink-0'
-                round={round}
-                lasted={roundLasted(task, round, now)}
-                runStartedAt={task.startedAt}
-                timeZone={task.timeZone}
-              />
-            ))
-          )}
-        </div>
-        <FrameSurface className='px-5 py-4'>
-          <DescriptionList>
-            {facts(row, now).map(([term, value]) => (
-              <DescriptionItem key={term} term={term} termTone='muted'>
-                {value}
-              </DescriptionItem>
-            ))}
-          </DescriptionList>
-        </FrameSurface>
+      <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
+        {rounds.length === 0 ? (
+          <FrameSurface className='px-5 py-4'>
+            <Text size='sm' tone='muted' className='m-0'>
+              No rounds recorded.
+            </Text>
+          </FrameSurface>
+        ) : (
+          rounds.map((round) => (
+            <RoundCard
+              key={round.n}
+              wide
+              round={round}
+              lasted={roundLasted(task, round, now)}
+              runStartedAt={task.startedAt}
+              timeZone={task.timeZone}
+            />
+          ))
+        )}
       </div>
       {read ? (
         <FrameSurface className='min-w-0 p-3'>

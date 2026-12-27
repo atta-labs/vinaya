@@ -448,6 +448,32 @@ test('choosing a reviewer jumps to its first visible line when the start times a
   expect(jumped).toEqual(['5'])
 })
 
+test('choosing a seat finds its turn by its times when its lines carry no round', async () => {
+  const unnumbered = [START, START + 3 * MIN].map((at, index) => ({
+    ...line(index + 1, 'Developer', 1, at),
+    round: null
+  }))
+  const container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+  const seats = [{ seat: 'developer', state: 'done' as const, startedAt: START + 2 * MIN, endedAt: START + 4 * MIN }]
+  const task: TaskView = { ...waitingTask, rounds: [{ ...firstRound, seats }] }
+  const readThem: TerminalFetch = async (after) => ({
+    lines: after === 0 ? unnumbered : [],
+    next: 2,
+    more: false,
+    leftOut: 0
+  })
+  await act(async () =>
+    root.render(<TaskPageView repository={REPOSITORY} taskNumber={task.task} task={task} now={NOW} read={readThem} />)
+  )
+  const developer = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Show Developer in round 1 in the terminal (done)"]'
+  )
+  if (!developer) throw new Error('Missing Developer control')
+  await act(async () => developer.click())
+  expect(jumped).toEqual(['2'])
+})
+
 test('choosing the security seat jumps to a line recorded under its old title', async () => {
   const oldLines = [line(1, 'Developer', 1, START), line(2, 'Security', 1, START + MIN)]
   const readOld: TerminalFetch = async (after) => ({

@@ -61,6 +61,8 @@ type TerminalPresentation = {
   embedded?: boolean
   /** The lines run down with the box around the terminal, marked `data-scroll-box`, and have no scroll of their own. */
   flow?: boolean
+  /** On a wide page the lines take the height left in the column the terminal stands in; narrower, a share of the window. */
+  fill?: boolean
   /** Draw the page's title as plain text, so a picture inside a page adds no heading to its outline. */
   picture?: boolean
   /** A new request jumps to the first visible line for this seat and round within the recorded turn bounds. */
@@ -153,6 +155,7 @@ export function TerminalView({
   received = lines.length,
   embedded = false,
   flow = false,
+  fill = false,
   picture = false,
   scrollToTurn,
   timeZone
@@ -208,7 +211,8 @@ export function TerminalView({
     const line = visible.find(
       (line) =>
         currentSeatTitle(line.seat) === currentSeatTitle(seat) &&
-        line.round === round &&
+        // many lines are recorded with no round: the turn's own times then say they are its lines
+        (line.round === round || (line.round === null && startedAt !== null)) &&
         (startedAt === null || line.at >= startedAt) &&
         (endedAt === null || line.at <= endedAt)
     )
@@ -261,7 +265,7 @@ export function TerminalView({
     <Flex
       direction='column'
       gap={3}
-      className={cn('min-w-0', placement === 'drawer' && 'min-h-0 flex-1')}
+      className={cn('min-w-0', placement === 'drawer' && 'min-h-0 flex-1', fill && 'lg:min-h-0 lg:flex-1')}
       data-task-terminal
     >
       {placement === 'page' && !embedded && (
@@ -339,7 +343,7 @@ export function TerminalView({
       ) : null}
       {/* Over the lines it is about; with no line, it takes their place. */}
       {lines.length > 0 ? note : null}
-      <div className={cn('relative flex min-h-0 flex-col', placement === 'drawer' && 'flex-1')}>
+      <div className={cn('relative flex min-h-0 flex-col', placement === 'drawer' && 'flex-1', fill && 'lg:flex-1')}>
         <LogLines
           empty={
             lines.length === 0 ? note : <StatePanel size='line' state='empty' title='No lines match these filters.' />
@@ -356,7 +360,7 @@ export function TerminalView({
             const atTop = atNewest(el)
             setPausedAt((previous) => (atTop ? null : (previous ?? received)))
           }}
-          className={placement === 'drawer' || flow ? undefined : 'max-h-[65vh]'}
+          className={placement === 'drawer' || flow ? undefined : cn('max-h-[65vh]', fill && 'lg:max-h-none')}
           gutter={false}
           attributes={{ 'data-terminal-lines': '' }}
           lines={newestFirst.map((line) => {
@@ -456,6 +460,7 @@ function LiveTerminal({
   placement = 'page',
   embedded,
   flow,
+  fill,
   picture,
   scrollToTurn,
   timeZone
@@ -512,6 +517,7 @@ function LiveTerminal({
       received={received}
       embedded={embedded}
       flow={flow}
+      fill={fill}
       picture={picture}
       scrollToTurn={scrollToTurn}
       timeZone={timeZone}

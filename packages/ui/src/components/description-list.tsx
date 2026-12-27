@@ -20,6 +20,8 @@ export type DescriptionItemProps = Omit<React.HTMLAttributes<HTMLDivElement>, 'c
   /** The name's colour: `muted` where the values are what is read. */
   termTone?: TypeTone
   size?: 'xs' | 'sm' | 'md'
+  /** The value stands under its name, for facts laid out in columns. */
+  stacked?: boolean
 }
 
 /** One fact: its name at the left, its value at the right, on a line of its own where the two do not fit. */
@@ -29,13 +31,18 @@ export function DescriptionItem({
   tone,
   termTone = 'foreground',
   size = 'sm',
+  stacked = false,
   className,
   ...props
 }: DescriptionItemProps) {
   return (
     <div
       data-slot='description-item'
-      className={cn('flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1', className)}
+      className={cn(
+        'flex gap-y-1',
+        stacked ? 'min-w-0 flex-col' : 'flex-wrap items-baseline justify-between gap-x-3',
+        className
+      )}
       {...props}
     >
       <Text as='dt' size={size} tone={termTone}>

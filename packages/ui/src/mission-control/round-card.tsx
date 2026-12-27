@@ -51,6 +51,7 @@ export function RoundCard({
   timeZone,
   onChoose,
   picture = false,
+  wide = false,
   className
 }: {
   round: RoundView
@@ -60,6 +61,8 @@ export function RoundCard({
   timeZone: TaskView['timeZone']
   onChoose?: (turn: TerminalTurn) => void
   picture?: boolean
+  /** The seats stand side by side where the `picked` container has the room; otherwise one under the other. */
+  wide?: boolean
   className?: string
 }) {
   const { paused } = useMotion()
@@ -77,74 +80,90 @@ export function RoundCard({
           {lasted === null ? null : ` · ${durationText(lasted)}`}
         </Text>
       </div>
-      {round.seats.map(({ seat, state, startedAt, endedAt }) => {
-        const title = seatTitle(seat)
-        const reviewer = round.reviewers.find((reviewer) => reviewer.role === seat)
-        const counts = reviewer ? verdictCounts(reviewer) : null
-        const facts = (
-          <>
-            <span className='row-span-3 self-start'>
-              <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} animated={!paused} />
-            </span>
-            <Text as='span' size='sm' className='truncate'>
-              {title}
-            </Text>
-            {reviewer ? (
-              <StatusMark
-                kind='verdict'
-                state={reviewer.outcome}
-                size='sm'
-                className='font-mono whitespace-nowrap'
-                data-verdict={reviewer.outcome}
-              />
-            ) : (
-              <span />
-            )}
-            <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
-              {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
-              {durationText(elapsedBetween(startedAt, endedAt))}
-            </Text>
-            <Text
-              as='span'
-              size='xs'
-              family='mono'
-              tone='muted'
-              className='col-span-2 min-h-lh truncate'
-              data-seat-detail
-              {...(reviewer ? { 'data-verdict-counts': '' } : {})}
-            >
-              {seat === 'developer' ? `confidence ${confidenceText(round)}` : (counts ?? '')}
-            </Text>
-          </>
-        )
-        // Every seat row is one fixed grid of three lines: the name and the verdict, the times at the row's full width,
-        // and the seat's detail (the developer's confidence, a reviewer's counts), kept even when empty, so every row has
-        // one height and the rows of every round card line up with each other.
-        return (
-          <div key={seat} className='border-b border-border px-1.5 py-1 last:border-b-0' data-seat-row={seat}>
-            {onChoose ? (
-              <Button
-                variant='ghost'
-                size='block'
-                className={SEAT_ROW}
-                aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
-                onClick={() => {
-                  onChoose({
-                    seat: title,
-                    round: round.n,
-                    startedAt: startedAt ?? runStartedAt ?? null,
-                    endedAt: endedAt ?? null
-                  })
-                }}
+      <div
+        className={cn(
+          wide && '@min-[900px]/picked:grid @min-[900px]/picked:auto-cols-fr @min-[900px]/picked:grid-flow-col'
+        )}
+      >
+        {round.seats.map(({ seat, state, startedAt, endedAt }) => {
+          const title = seatTitle(seat)
+          const reviewer = round.reviewers.find((reviewer) => reviewer.role === seat)
+          const counts = reviewer ? verdictCounts(reviewer) : null
+          const facts = (
+            <>
+              <span className='row-span-3 self-start'>
+                <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} animated={!paused} />
+              </span>
+              <Text as='span' size='sm' className='truncate'>
+                {title}
+              </Text>
+              {reviewer ? (
+                <StatusMark
+                  kind='verdict'
+                  state={reviewer.outcome}
+                  size='sm'
+                  className='self-center font-mono whitespace-nowrap'
+                  data-verdict={reviewer.outcome}
+                />
+              ) : (
+                <span />
+              )}
+              <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
+                {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
+                {durationText(elapsedBetween(startedAt, endedAt))}
+              </Text>
+              <Text
+                as='span'
+                size='xs'
+                family='mono'
+                tone='muted'
+                className={cn('col-span-2 min-h-lh', !wide && 'truncate')}
+                title={wide ? undefined : (counts ?? undefined)}
+                data-seat-detail
+                {...(reviewer ? { 'data-verdict-counts': '' } : {})}
               >
-                {facts}
-              </Button>
-            ) : (
-              <div className={SEAT_ROW}>{facts}</div>
-            )}
-          </div>
-        )
-      })}
+                {seat === 'developer' ? `confidence ${confidenceText(round)}` : (counts ?? '')}
+              </Text>
+            </>
+          )
+          // Every seat row is one fixed grid of three lines: the name and the verdict, the times at the row's full width,
+          // and the seat's detail (the developer's confidence, a reviewer's counts), kept even when empty, so every row has
+          // one height and the rows of every round card line up with each other.
+          return (
+            <div
+              key={seat}
+              className={cn(
+                'min-w-0 border-border px-1.5 py-1',
+                'border-b last:border-b-0',
+                wide &&
+                  '@min-[900px]/picked:border-r @min-[900px]/picked:border-b-0 @min-[900px]/picked:last:border-r-0'
+              )}
+              data-seat-row={seat}
+            >
+              {onChoose ? (
+                <Button
+                  variant='ghost'
+                  size='block'
+                  className={SEAT_ROW}
+                  aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
+                  onClick={() => {
+                    onChoose({
+                      seat: title,
+                      round: round.n,
+                      startedAt: startedAt ?? runStartedAt ?? null,
+                      endedAt: endedAt ?? null
+                    })
+                  }}
+                >
+                  {facts}
+                </Button>
+              ) : (
+                <div className={SEAT_ROW}>{facts}</div>
+              )}
+            </div>
+          )
+        })}
+      </div>
     </FrameSurface>
   )
 }
