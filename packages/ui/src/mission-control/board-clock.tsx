@@ -63,7 +63,11 @@ function boxOf(task: TaskView, round: TaskView['rounds'][number], latest: boolea
 }
 
 const COLUMNS =
-  '@min-[1100px]/board:grid-cols-[minmax(0,320px)_minmax(0,1fr)_minmax(0,240px)] @min-[1100px]/board:gap-x-4'
+  '@min-[1100px]/board:grid-cols-[minmax(0,320px)_minmax(0,1fr)_minmax(0,240px)] @min-[1100px]/board:items-center @min-[1100px]/board:gap-x-4 @min-[1100px]/board:gap-y-0'
+
+/** A seat's lane, as high as its mark: the marks beside the track and the bars in its boxes stand on the same lines. */
+const LANES = 'flex flex-col justify-center gap-0.5'
+const LANE = 'h-7 shrink-0'
 
 // a share of the track, never rounded: a whole percent is several pixels, which spaces the hours unevenly
 const exactPercent = (share: number) => `${(share * 100).toFixed(3)}%`
@@ -77,6 +81,12 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
   const { task } = row
   const rounds = [...task.rounds].sort((a, b) => a.n - b.n)
   const latest = rounds.at(-1)?.n
+  // every round's seats on the lanes of the newest round's, whose marks stand beside the track
+  const order = rounds.at(-1)?.seats.map(({ seat }) => seat) ?? []
+  const lanesOf = (seats: Seat[]) => [
+    ...order.map((name) => ({ name, seat: seats.find(({ seat }) => seat === name) })),
+    ...seats.filter(({ seat }) => !order.includes(seat)).map((seat) => ({ name: seat.seat, seat }))
+  ]
   const timed = rounds.flatMap((round) => {
     const start = roundStart(round)
     const end = roundEnd(task, round, now)
@@ -96,123 +106,125 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
           ? 'Its rounds ended before this stretch'
           : null
   return (
-    <div className='flex min-w-0 flex-col self-stretch' data-cell='track'>
-      <div className='relative min-h-22 flex-1'>
-        {window.ticks.map((tick) => (
-          <span
-            key={tick}
-            aria-hidden
-            className='absolute inset-y-0 w-px bg-border'
-            style={{ left: at(window, tick) }}
-          />
-        ))}
-        <span aria-hidden className='absolute inset-y-0 right-0 w-px bg-ring' />
-        {note ? (
-          <Text as='span' size='xs' tone='muted' className='absolute inset-y-0 left-2 flex items-center'>
-            {note}
-          </Text>
-        ) : null}
-        <ul aria-label={`Rounds of task ${task.task}`} className='m-0 list-none p-0'>
-          {shown.map(({ round, start, end }, place) => {
-            const status = roundStatus(task, round, round.n === latest)
-            const from = Math.max(start, window.from)
-            const box = boxOf(task, round, round.n === latest, status.word)
-            return (
-              <li
-                key={round.n}
-                className={cn(
-                  'absolute inset-y-1 flex flex-col gap-1 overflow-hidden rounded-md border px-1 py-1',
-                  box.tint
-                )}
-                style={places[place]}
-                title={`Round ${round.n}: ${status.word}`}
-                data-clock-round={round.n}
+    <div className='relative min-h-30 min-w-0 self-stretch' data-cell='track'>
+      {window.ticks.map((tick) => (
+        <span key={tick} aria-hidden className='absolute inset-y-0 w-px bg-border' style={{ left: at(window, tick) }} />
+      ))}
+      <span aria-hidden className='absolute inset-y-0 right-0 w-px bg-ring' />
+      {note ? (
+        <Text as='span' size='xs' tone='muted' className='absolute inset-y-0 left-2 flex items-center'>
+          {note}
+        </Text>
+      ) : null}
+      <ul aria-label={`Rounds of task ${task.task}`} className='m-0 list-none p-0'>
+        {shown.map(({ round, start, end }, place) => {
+          const status = roundStatus(task, round, round.n === latest)
+          const from = Math.max(start, window.from)
+          const box = boxOf(task, round, round.n === latest, status.word)
+          return (
+            <li
+              key={round.n}
+              className={cn('absolute inset-y-1 overflow-hidden rounded-md border px-1', box.tint)}
+              style={places[place]}
+              title={`Round ${round.n}: ${status.word}`}
+              data-clock-round={round.n}
+            >
+              {/* one line high: a word that does not fit wraps below it and is cut whole, never in half */}
+              <Text
+                as='span'
+                aria-hidden
+                size='xs'
+                weight='semibold'
+                tone='foreground'
+                className='absolute inset-x-1 top-1 flex h-4 flex-wrap gap-x-1 overflow-hidden'
               >
-                {/* one line high: a word that does not fit wraps below it and is cut whole, never in half */}
-                <Text
-                  as='span'
-                  aria-hidden
-                  size='xs'
-                  weight='semibold'
-                  tone='foreground'
-                  className='flex h-4 shrink-0 flex-wrap gap-x-1 overflow-hidden'
-                >
-                  <span>R{round.n}</span>
-                  <span className='whitespace-nowrap font-normal'>{box.short}</span>
-                </Text>
-                <span className='sr-only'>
-                  Round {round.n}: {status.word}
-                </span>
-                {round.seats.map((seat) => {
-                  const turns = turnsOf(seat)
+                <span>R{round.n}</span>
+                <span className='whitespace-nowrap font-normal'>{box.short}</span>
+              </Text>
+              <span className='sr-only'>
+                Round {round.n}: {status.word}
+              </span>
+              <span className={cn('h-full', LANES)}>
+                {lanesOf(round.seats).map(({ name, seat }) => {
+                  const turns = seat ? turnsOf(seat) : []
                   return (
-                    <span key={seat.seat} className='relative h-2 shrink-0'>
-                      {turns.map((turn, index) => {
-                        const began = turn.startedAt
-                        const ended = turnReach(task, round, seat, index, now)
-                        const which = turns.length > 1 ? `, turn ${index + 1} of ${turns.length}` : ''
-                        const words = `${seatTitle(seat.seat)}${which}: ${ACTIVITY_GLYPH_STATE_LABELS[turn.state]}, ${clockText(began, task.timeZone)} to ${turn.endedAt === null ? (ended === null ? 'end unknown' : 'now') : clockText(turn.endedAt, task.timeZone)}`
-                        const left = began === null ? null : Math.max(began, from)
-                        const drawn = left !== null && ended !== null && ended > from && end > from
-                        // a start whose end nobody recorded is an open mark, never a bar
-                        const unended = ended === null && began !== null && began >= from && end > from
-                        return (
-                          <Fragment key={`${began}-${turn.endedAt}-${turn.state}`}>
-                            <span className='sr-only'>{words}</span>
-                            {drawn ? (
-                              <span
-                                aria-hidden
-                                title={words}
-                                className={cn(
-                                  'absolute inset-y-0 min-w-2 overflow-hidden rounded-full',
-                                  BAR_FILL[turn.state]
-                                )}
-                                style={{
-                                  left: exactPercent((left - from) / (end - from)),
-                                  width: exactPercent(Math.max(0, Math.min(ended, end) - left) / (end - from))
-                                }}
-                              >
-                                {animated && turn.state === 'working' ? <RunningLight seconds={LIGHT_SECONDS} /> : null}
-                              </span>
-                            ) : null}
-                            {unended ? (
-                              <span
-                                aria-hidden
-                                title={words}
-                                className='absolute inset-y-0 w-1.5 rounded-l-full border-y border-l border-foreground'
-                                style={{
-                                  left: `min(${exactPercent((began - from) / (end - from))}, 100% - var(--spacing) * 1.5)`
-                                }}
-                                data-turn-end='unknown'
-                              />
-                            ) : null}
-                          </Fragment>
-                        )
-                      })}
+                    <span key={name} className={cn('flex items-center', LANE)}>
+                      <span className='relative h-2 flex-1'>
+                        {seat
+                          ? turns.map((turn, index) => {
+                              const began = turn.startedAt
+                              const ended = turnReach(task, round, seat, index, now)
+                              const which = turns.length > 1 ? `, turn ${index + 1} of ${turns.length}` : ''
+                              const words = `${seatTitle(seat.seat)}${which}: ${ACTIVITY_GLYPH_STATE_LABELS[turn.state]}, ${clockText(began, task.timeZone)} to ${turn.endedAt === null ? (ended === null ? 'end unknown' : 'now') : clockText(turn.endedAt, task.timeZone)}`
+                              const left = began === null ? null : Math.max(began, from)
+                              const drawn = left !== null && ended !== null && ended > from && end > from
+                              // a start whose end nobody recorded is an open mark, never a bar
+                              const unended = ended === null && began !== null && began >= from && end > from
+                              return (
+                                <Fragment key={`${began}-${turn.endedAt}-${turn.state}`}>
+                                  <span className='sr-only'>{words}</span>
+                                  {drawn ? (
+                                    <span
+                                      aria-hidden
+                                      title={words}
+                                      className={cn(
+                                        'absolute inset-y-0 min-w-2 overflow-hidden rounded-full',
+                                        BAR_FILL[turn.state]
+                                      )}
+                                      style={{
+                                        left: exactPercent((left - from) / (end - from)),
+                                        width: exactPercent(Math.max(0, Math.min(ended, end) - left) / (end - from))
+                                      }}
+                                    >
+                                      {animated && turn.state === 'working' ? (
+                                        <RunningLight seconds={LIGHT_SECONDS} />
+                                      ) : null}
+                                    </span>
+                                  ) : null}
+                                  {unended ? (
+                                    <span
+                                      aria-hidden
+                                      title={words}
+                                      className='absolute inset-y-0 w-1.5 rounded-l-full border-y border-l border-foreground'
+                                      style={{
+                                        left: `min(${exactPercent((began - from) / (end - from))}, 100% - var(--spacing) * 1.5)`
+                                      }}
+                                      data-turn-end='unknown'
+                                    />
+                                  ) : null}
+                                </Fragment>
+                              )
+                            })
+                          : null}
+                      </span>
                     </span>
                   )
                 })}
-              </li>
-            )
-          })}
-        </ul>
-      </div>
-      {task.prState === 'merged' && task.prStateSince !== null && task.prStateSince > window.from ? (
-        // a line of its own under the boxes, so it never covers one
-        <div className='relative h-6 shrink-0'>
-          <span
-            className='absolute flex items-center gap-1 whitespace-nowrap'
-            // held inside the axis: near its end the marker stands against the right edge
-            style={placeOf(window, task.prStateSince) > 0.8 ? { right: 0 } : { left: at(window, task.prStateSince) }}
-            data-clock-part='merged'
-          >
-            <PullRequestIcon state='merged' className='border-transparent' />
-            <Text as='span' size='xs' family='mono' tone='muted'>
-              PR {task.pr}
-            </Text>
-          </span>
-        </div>
-      ) : null}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+/** Where a merged task's pull request was merged, on a line of its own under the boxes, so it never covers one. */
+function MergedAt({ task, window }: { task: TaskView; window: ClockWindow }) {
+  if (task.prState !== 'merged' || task.prStateSince === null || task.prStateSince <= window.from) return null
+  return (
+    <div className='relative h-6 min-w-0 @min-[1100px]/board:col-start-2 @min-[1100px]/board:row-start-2'>
+      <span
+        className='absolute flex items-center gap-1 whitespace-nowrap'
+        // held inside the axis: near its end the marker stands against the right edge
+        style={placeOf(window, task.prStateSince) > 0.8 ? { right: 0 } : { left: at(window, task.prStateSince) }}
+        data-clock-part='merged'
+      >
+        <PullRequestIcon state='merged' className='border-transparent' />
+        <Text as='span' size='xs' family='mono' tone='muted'>
+          PR {task.pr}
+        </Text>
+      </span>
     </div>
   )
 }
@@ -224,7 +236,7 @@ function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; on
   const sources = task.sources ?? []
   const seats = [...task.rounds].sort((a, b) => a.n - b.n).at(-1)?.seats ?? []
   return (
-    <div className='grid min-w-0 grid-cols-[2rem_minmax(0,1fr)_auto] content-start gap-x-3'>
+    <div className='grid min-w-0 grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3'>
       <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={animated} />
       <div className='flex min-w-0 flex-col gap-1'>
         <Button
@@ -253,15 +265,11 @@ function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; on
           ) : null}
         </Text>
       </div>
-      <span className='flex flex-col items-center gap-0.5' data-cell='seats'>
+      <span className={LANES} data-cell='seats'>
         {seats.map((seat) => (
-          <ActivityGlyph
-            key={seat.seat}
-            mark={seatMark(seat.seat)}
-            state={seat.state}
-            seat={seat.seat}
-            animated={animated}
-          />
+          <span key={seat.seat} className={cn('flex items-center justify-center', LANE)}>
+            <ActivityGlyph mark={seatMark(seat.seat)} state={seat.state} seat={seat.seat} animated={animated} />
+          </span>
         ))}
       </span>
     </div>
@@ -273,7 +281,7 @@ function Now({ row, now, onOpen }: { row: BoardRow; now: number; onOpen: Open })
   const { task, repositoryId } = row
   const last = Math.max(0, ...task.rounds.map((round) => round.n))
   return (
-    <div className='flex min-w-0 flex-col gap-1'>
+    <div className='flex min-w-0 flex-col gap-1 @min-[1100px]/board:col-start-3 @min-[1100px]/board:row-start-1'>
       <Text as='p' size='sm' leading='snug' className={cn('m-0', nowClass(task))}>
         {task.nowLine || UNKNOWN}
       </Text>
@@ -324,7 +332,7 @@ export function ClockView({
         <Text as='span' size='sm' tone='muted' className='hidden @min-[1100px]/board:block'>
           Task
         </Text>
-        <div aria-hidden className='relative min-h-6'>
+        <div aria-hidden className='relative flex min-h-6 items-center'>
           {window.ticks.map((tick) => (
             <Text
               key={tick}
@@ -358,6 +366,7 @@ export function ClockView({
             <FrameSurface className={cn('grid grid-cols-1 gap-3 px-4 py-3', COLUMNS, ROW_EDGES[row.task.state])}>
               <Facts row={row} animated={animated} onOpen={onOpen} />
               <Track row={row} window={window} now={now} animated={animated} />
+              <MergedAt task={row.task} window={window} />
               <Now row={row} now={now} onOpen={onOpen} />
             </FrameSurface>
           </li>
