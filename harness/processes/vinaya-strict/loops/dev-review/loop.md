@@ -470,7 +470,7 @@ configured directory, laid out by task and by round:
 
 The `findings` key of `vinaya.config.json` sets the thresholds `vinaya findings` reads; the loop itself never reads it.
 
-The `council` key of `vinaya.config.json` sets how many runs `vinaya council investigate` reads; the loop itself never reads it either.
+The `council` key of `vinaya.config.json` sets how many runs one investigation reads, and its `automatic` field turns on `vinaya council next`; the loop itself never reads it either.
 <!-- VINAYA:CLAIM: harness/kernel/config/schema/config-schema.ts contains:council: councilSchema() -->
 
 The `planning.reviewRoundLimit` key of `vinaya.config.json` sets how many plan review rounds in a row may bring no progress before plan review stops; the loop itself never reads it.
