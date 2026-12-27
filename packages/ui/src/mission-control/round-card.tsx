@@ -46,6 +46,7 @@ const SEAT_ROW = 'grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-baseline
 
 export function RoundCard({
   round,
+  lasted,
   runStartedAt,
   timeZone,
   onChoose,
@@ -53,6 +54,8 @@ export function RoundCard({
   className
 }: {
   round: RoundView
+  /** The round's length so far (`roundLasted`); `null` when there is none to give. */
+  lasted: number | null
   runStartedAt: TaskView['startedAt']
   timeZone: TaskView['timeZone']
   onChoose?: (turn: TerminalTurn) => void
@@ -67,16 +70,11 @@ export function RoundCard({
           <Heading level={3} plain={picture} size='lg' weight='semibold' tone='foreground' className='m-0'>
             Round {round.n}
           </Heading>
-          {round.outcome ? (
-            <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0' />
-          ) : (
-            <Text as='span' size='xs' tone='muted'>
-              {UNKNOWN}
-            </Text>
-          )}
+          {round.outcome ? <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0' /> : null}
         </div>
         <Text as='span' size='xs' tone='muted'>
-          started {updateTimeText(round.startedAt, timeZone)} · {durationText(round.wallMs)}
+          started {updateTimeText(round.startedAt, timeZone)}
+          {lasted === null ? null : ` · ${durationText(lasted)}`}
         </Text>
       </div>
       {round.seats.map(({ seat, state, startedAt, endedAt }) => {

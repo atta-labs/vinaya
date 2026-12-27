@@ -131,9 +131,12 @@ export function createLiveReading({
       // waits for those, or it would show a task as it stood before them.
       for (let read = 0; read < SETTLING_READS && heldBack(reading) > 0; read += 1) await reading.service.poll()
     }
-    reading.service.tick()
     const live = snapshotOf(reading)?.status.live === true
-    if (live) reading.readAt = clock()
+    // Silence is only judged on a Log that was read: unread, a working task must not turn quiet or dead.
+    if (live) {
+      reading.service.tick()
+      reading.readAt = clock()
+    }
     return live
   }
 

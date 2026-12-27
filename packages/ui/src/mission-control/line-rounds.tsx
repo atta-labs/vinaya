@@ -20,6 +20,7 @@ import {
 } from '../components'
 import { type AgeDetail, durationText } from '../lib/format'
 import { cn } from '../lib/utils'
+import { roundLasted } from './task-facts'
 import { PULL_REQUEST_WORDS, roundBudget, roundStatus, type Seat, seatMark, stationOf } from './task-words'
 
 /** The page's clock and how its ages read: only what shows a time reads it, so a tick never redraws a row. */
@@ -77,12 +78,10 @@ function RoundWire({ done, lit, tight }: { done: boolean; lit: boolean; tight: b
   )
 }
 
-/** How long a round took, or has taken so far while it is the open one of a running task. */
-function RoundDuration({ round, open }: { round: RoundView; open: boolean }) {
+/** A round's length; one with none to give, such as one waiting on a person, says only its number and state. */
+function RoundDuration({ task, round }: { task: TaskView; round: RoundView }) {
   const { now } = useContext(ClockContext)
-  const sofar = open && round.startedAt !== null ? now - round.startedAt : null
-  const lasted = round.wallMs ?? sofar
-  // A round with no length to give, such as one waiting on a person, says only its number and state.
+  const lasted = roundLasted(task, round, now)
   return lasted === null ? null : durationText(lasted)
 }
 
@@ -143,7 +142,7 @@ function Round({
             Round {round.n}
           </Text>
           <Text as='span' size='xs' family='mono' tone='muted'>
-            <RoundDuration round={round} open={latest && task.state === 'running' && round.outcome === null} />
+            <RoundDuration task={task} round={round} />
           </Text>
         </span>
         <Text as='span' size='xs' className={status.ink}>
@@ -157,6 +156,7 @@ function Round({
 /** The rounds, newest in view: side by side they scroll sideways when they outgrow their room, stacked they do not. */
 export function Rounds({ task, animated }: { task: TaskView; animated: boolean }) {
   const strip = useRef<HTMLDivElement>(null)
+  const atNewest = useRef(true)
   const [edges, setEdges] = useState({ earlier: false, later: false })
   const rounds = [...task.rounds].sort((a, b) => a.n - b.n)
   const measure = useCallback(() => {
@@ -164,19 +164,21 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
     if (!el) return
     const earlier = el.scrollLeft > 1
     const later = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+    atNewest.current = !later
     setEdges((prev) => (prev.earlier === earlier && prev.later === later ? prev : { earlier, later }))
   }, [])
   const count = rounds.length
   useEffect(() => {
     const el = strip.current
     if (!el || count === 0) return
-    const toNewest = () => {
-      el.scrollLeft = el.scrollWidth
+    // the newest stays in view until the reader goes back to an earlier one
+    const settle = () => {
+      if (atNewest.current) el.scrollLeft = el.scrollWidth
       measure()
     }
-    toNewest()
+    settle()
     if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(toNewest)
+    const observer = new ResizeObserver(settle)
     observer.observe(el)
     return () => observer.disconnect()
   }, [count, measure])
@@ -192,10 +194,19 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
       </div>
     )
   const tight = count > 2
+  // both arrows stand while there is anywhere to go, so a step never changes the strip's width under the reader
+  const scrolls = edges.earlier || edges.later
   return (
     <div className={place}>
-      {edges.earlier ? (
-        <Button variant='ghost' size='icon-xs' className='mt-3.5' aria-label='Earlier rounds' onClick={() => step(-1)}>
+      {scrolls ? (
+        <Button
+          variant='ghost'
+          size='icon-xs'
+          className='mt-3.5'
+          aria-label='Earlier rounds'
+          disabled={!edges.earlier}
+          onClick={() => step(-1)}
+        >
           <ChevronLeft aria-hidden />
         </Button>
       ) : null}
@@ -220,8 +231,15 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
           )
         })}
       </div>
-      {edges.later ? (
-        <Button variant='ghost' size='icon-xs' className='mt-3.5' aria-label='Later rounds' onClick={() => step(1)}>
+      {scrolls ? (
+        <Button
+          variant='ghost'
+          size='icon-xs'
+          className='mt-3.5'
+          aria-label='Later rounds'
+          disabled={!edges.later}
+          onClick={() => step(1)}
+        >
           <ChevronRight aria-hidden />
         </Button>
       ) : null}

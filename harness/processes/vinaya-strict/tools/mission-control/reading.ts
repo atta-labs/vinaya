@@ -1434,8 +1434,11 @@ function addTerminal(task: TaskPicture, { record, position, receivedAt }: Record
   if (line == null) return next
   const open = next.terminalStage
   if (open && open.reported > (open.sealed ?? 0)) {
-    next = sealStageSteps(next, open, open.reported)
-    next.terminalStage = { ...open, sealed: open.reported }
+    // The clock ran ahead of the Log: a record written earlier keeps only the lines up to its own time.
+    const upTo = stageSteps(open, nanosToMs(record.time) ?? receivedAt, committedTerminalEnd(next))
+    if (upTo < open.reported) next.terminalRevision = (next.terminalRevision ?? 0) + 1
+    next = sealStageSteps(next, open, upTo)
+    next.terminalStage = { ...open, reported: upTo, sealed: upTo }
   }
   const n = committedTerminalEnd(next) + 1
   if (n > TERMINAL_CURSOR_MAX) return next

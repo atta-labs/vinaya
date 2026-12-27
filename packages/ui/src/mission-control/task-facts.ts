@@ -24,6 +24,13 @@ export function runningMs(task: TaskView, now: number): number | null {
   return ended ? null : elapsedSince(now, task.startedAt)
 }
 
+/** How long a round took, or has taken so far while it is the open one of a running task; `null` when not known. */
+export function roundLasted(task: TaskView, round: RoundView, now: number): number | null {
+  if (round.wallMs !== null) return round.wallMs
+  const open = round.outcome === null && task.state === 'running' && task.rounds.every((other) => other.n <= round.n)
+  return open && round.startedAt !== null ? elapsedSince(now, round.startedAt) : null
+}
+
 /** How long the task has waited on a person: its finished waits and the one it is in. */
 export function waitedMs(task: TaskView, now: number): number | null {
   const waiting = task.state !== 'running' && task.state !== 'merged' && task.state !== 'closed'

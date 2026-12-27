@@ -41,8 +41,9 @@ import type { ReviewerView, StoryEntryView, TaskStateName, TaskView } from '@vin
 import { isPullRequestUrl, type MissionControlLinks } from '@vinaya/mission-control'
 import { taskSentence } from './live-list'
 import { useMotion } from './motion'
-import { runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
+import { roundLasted, runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
+import { waitingHead } from './task-words'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
 
@@ -147,7 +148,7 @@ function ReviewerResult({ reviewer }: { reviewer: ReviewerView | undefined }) {
   )
 }
 
-function Rounds({ task }: { task: TaskView }) {
+function Rounds({ task, now }: { task: TaskView; now: number }) {
   if (task.rounds.length === 0) return <StatePanel size='line' state='empty' title='No rounds recorded.' />
 
   const roles = new Set(task.reviewerRoles)
@@ -177,7 +178,7 @@ function Rounds({ task }: { task: TaskView }) {
           <TableRow key={round.n}>
             <TableHead scope='row'>R{round.n}</TableHead>
             <TableCell title={`started ${updateTimeText(round.startedAt, task.timeZone)}`}>
-              {durationText(round.wallMs)}
+              {durationText(roundLasted(task, round, now))}
             </TableCell>
             <TableCell>
               {round.confidence == null ? (
@@ -340,23 +341,27 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
               emphasis='strong'
               className='mx-6 mt-4.5'
             >
-              <AlertTitle>NEEDS YOU · WAITING {waitText(now, task.attentionSince)}</AlertTitle>
-              <Text size='md' leading='normal' className='wrap-anywhere'>
-                {task.reason ?? 'unknown'}
-              </Text>
-              <AlertAction>
-                {task.command ? (
-                  <TerminalCommand size='sm' command={task.command} />
-                ) : (
-                  <Text size='sm' family='mono' tone='muted'>
-                    unknown
-                  </Text>
-                )}
-              </AlertAction>
-              <AlertDescription>
-                Vinaya Brain only reads. Run it from a checkout of {repository}; the row moves on when the loop picks it
-                up.
-              </AlertDescription>
+              <AlertTitle>
+                {task.state === 'needs_you'
+                  ? `NEEDS YOU · WAITING ${waitText(now, task.attentionSince)}`
+                  : waitingHead(task, now)}
+              </AlertTitle>
+              {task.reason ? (
+                <Text size='md' leading='normal' className='wrap-anywhere'>
+                  {task.reason}
+                </Text>
+              ) : null}
+              {task.command ? (
+                <>
+                  <AlertAction>
+                    <TerminalCommand size='sm' command={task.command} />
+                  </AlertAction>
+                  <AlertDescription>
+                    Vinaya Brain only reads. Run it from a checkout of {repository}; the row moves on when the loop
+                    picks it up.
+                  </AlertDescription>
+                </>
+              ) : null}
             </Alert>
           ) : null}
           <Tabs defaultValue='story' change='swap' className='flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4.5 pb-4'>
@@ -371,11 +376,11 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
               <Text as='span' variant='eyebrow' size='xs' tone='muted' className='pt-1.5'>
                 Rounds
               </Text>
-              <Rounds task={task} />
+              <Rounds task={task} now={now} />
               <Usage task={task} now={now} />
             </TabsContent>
             <TabsContent value='rounds' className='mt-4'>
-              <Rounds task={task} />
+              <Rounds task={task} now={now} />
             </TabsContent>
             <TabsContent value='usage' className='mt-4'>
               <Usage task={task} now={now} />

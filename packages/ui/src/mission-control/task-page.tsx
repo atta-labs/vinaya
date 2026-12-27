@@ -54,7 +54,8 @@ import { type BoardStatus, ConnectionNotice, seatMark, taskSentence } from './li
 import { useMotion } from './motion'
 import { confidenceText, RoundCard } from './round-card'
 import { PERSON_NEEDED_STATES } from './task-drawer'
-import { roundTokens, runningMs, taskTokens, type TokenCount, trackerHref, waitedMs } from './task-facts'
+import { roundLasted, roundTokens, runningMs, taskTokens, type TokenCount, trackerHref, waitedMs } from './task-facts'
+import { waitingHead } from './task-words'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
 import { type Reconnect, useReconnect } from './use-reconnect'
 
@@ -158,26 +159,43 @@ function WaitingNotice({ repository, task, now }: { repository: string; task: Ta
       emphasis='strong'
     >
       <AlertTitle level={picture ? undefined : 2}>
-        WAITING ON YOU · {durationText(elapsedSince(now, task.attentionSince))} · SINCE{' '}
-        {updateTimeText(task.attentionSince, task.timeZone)}
+        {task.state === 'needs_you'
+          ? `WAITING ON YOU · ${durationText(elapsedSince(now, task.attentionSince))}`
+          : waitingHead(task, now)}
+        {task.state !== 'needs_you' && task.attentionSince === null
+          ? null
+          : ` · SINCE ${updateTimeText(task.attentionSince, task.timeZone)}`}
       </AlertTitle>
-      <Text size='md' leading='normal' tone='foreground' className='wrap-anywhere'>
-        {task.reason ?? UNKNOWN}
-      </Text>
-      {task.command && (
-        <AlertAction>
-          <TerminalCommand size='sm' command={task.command} />
-        </AlertAction>
-      )}
-      <AlertDescription>
-        Vinaya Brain only reads. Run it from a checkout of {repository}; this page moves on when the loop picks it up.
-      </AlertDescription>
+      {task.reason ? (
+        <Text size='md' leading='normal' tone='foreground' className='wrap-anywhere'>
+          {task.reason}
+        </Text>
+      ) : null}
+      {task.command ? (
+        <>
+          <AlertAction>
+            <TerminalCommand size='sm' command={task.command} />
+          </AlertAction>
+          <AlertDescription>
+            Vinaya Brain only reads. Run it from a checkout of {repository}; this page moves on when the loop picks it
+            up.
+          </AlertDescription>
+        </>
+      ) : null}
     </Alert>
   )
 }
 
-/** The run's rounds: drawn again when the task changes, not when the clock ticks. */
-const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoose?: (turn: TerminalTurn) => void }) {
+/** The run's rounds; the clock reaches them for the open round's length. */
+const Rounds = memo(function Rounds({
+  task,
+  now,
+  onChoose
+}: {
+  task: TaskView
+  now: number
+  onChoose?: (turn: TerminalTurn) => void
+}) {
   const picture = useContext(PictureContext)
   const latest = task.rounds.at(-1)?.n ?? 0
   const unreached = Math.max(0, (task.roundLimit ?? latest) - latest)
@@ -201,6 +219,7 @@ const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoo
               picture={picture}
               className='w-75 shrink-0 sm:w-90'
               round={round}
+              lasted={roundLasted(task, round, now)}
               runStartedAt={task.startedAt}
               timeZone={task.timeZone}
               onChoose={onChoose}
@@ -457,7 +476,7 @@ function TaskPageBody({
         )}
         <div className={cn('grid items-start gap-2 sm:gap-4', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}>
           <div className='flex min-w-0 flex-col gap-2 sm:gap-4'>
-            {task && <Rounds task={task} onChoose={read ? setScrollToTurn : undefined} />}
+            {task && <Rounds task={task} now={now} onChoose={read ? setScrollToTurn : undefined} />}
             {read ? (
               <section aria-label='Terminal'>
                 <Frame className='flex flex-col'>

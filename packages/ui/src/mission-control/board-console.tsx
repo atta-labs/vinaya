@@ -6,7 +6,7 @@
  */
 import { type MissionControlLinks, TASK_STATE_NAMES, type TaskStateName, type TaskView } from '@vinaya/mission-control'
 import { ArrowUpRight, ListChecks } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import {
   ActivityGlyph,
   Button,
@@ -27,7 +27,7 @@ import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 import type { BoardRow } from './board-clock'
 import { RoundCard } from './round-card'
-import { runningMs, taskTokens, waitedMs } from './task-facts'
+import { roundLasted, runningMs, taskTokens, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
 import {
   lastSignClass,
@@ -336,6 +336,7 @@ function Picked({
                 key={round.n}
                 className='shrink-0'
                 round={round}
+                lasted={roundLasted(task, round, now)}
                 runStartedAt={task.startedAt}
                 timeZone={task.timeZone}
               />
@@ -381,16 +382,6 @@ export function ConsoleView({
 }) {
   const [pick, setPick] = useState<string | null>(null)
   const row = rows.find((each) => keyOf(each) === pick) ?? rows[0]
-  const picked = useRef<HTMLDivElement>(null)
-  // On a narrow board the picked task stands under the whole list: a pick brings it into view.
-  useEffect(() => {
-    const element = picked.current
-    if (pick === null || !element?.scrollIntoView) return
-    const { top } = element.getBoundingClientRect()
-    if (top >= 0 && top <= window.innerHeight * 0.6) return
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    element.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' })
-  }, [pick])
   if (!row) return null
   return (
     <div
@@ -398,7 +389,7 @@ export function ConsoleView({
       data-board-part='console'
     >
       <TaskList rows={rows} zeroStates={zeroStates} picked={keyOf(row)} now={now} onPick={setPick} />
-      <div ref={picked} className='min-w-0 scroll-mt-20'>
+      <div className='min-w-0'>
         <Picked key={keyOf(row)} row={row} now={now} links={links} animated={animated} onOpen={onOpen} />
       </div>
       <FrameSurface className='hidden h-screen min-w-0 flex-col overflow-hidden @min-[1280px]/board:flex [&_[data-feed-part=head]]:tracking-normal'>

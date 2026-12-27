@@ -1882,7 +1882,10 @@ describe('the record reading — a pause for a GitHub limit', () => {
   it('a pause like the one for a GitHub limit with another cause still waits for a person', async () => {
     const events = await limitPaused(504, 'forge-timeout')
     const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + MIN).picture)
-    expect(task).toMatchObject({ state: 'needs_you', reason: 'paused: a role or file the round needed was missing' })
+    expect(task).toMatchObject({
+      state: 'needs_you',
+      reason: 'paused: a role or file the round needed was missing'
+    })
 
     const decided = await limitPaused(505, 'forge-timeout', true)
     const stopped = only(reduceAllRecords(emptyPicture(), decided))

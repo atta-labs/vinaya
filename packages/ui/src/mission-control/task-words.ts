@@ -79,6 +79,12 @@ export function lastSignText(now: number, task: TaskView, detail?: AgeDetail): s
 }
 
 /** Amber when the server says the task has been quiet too long, red when it presumes the loop dead; never counted here. */
+/** The head of the notice over a task that is not waiting on a ruling: its own state, and for how long when known. */
+export function waitingHead(task: TaskView, now: number): string {
+  const word = task.state === 'presumed_dead' ? 'PRESUMED DEAD' : 'STOPPED ITSELF'
+  return task.attentionSince === null ? word : `${word} · ${waitText(now, task.attentionSince)}`
+}
+
 export function lastSignTone(task: TaskView): 'amber' | 'red' | 'none' {
   if (task.state === 'presumed_dead') return 'red'
   return task.amber ? 'amber' : 'none'

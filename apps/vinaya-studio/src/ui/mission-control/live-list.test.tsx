@@ -1100,7 +1100,7 @@ describe('the connected list', () => {
       container.querySelector(`[data-count="${name}"] [data-slot="stat-value"]`)?.textContent
     expect(value('presumed_dead')).toBe('1')
     expect(value('running')).toBe('0')
-    expect(drawer?.textContent).toContain('NEEDS YOU · WAITING unknown')
+    expect(drawer?.textContent).toContain('PRESUMED DEAD')
     expect(title?.getAttribute('aria-expanded')).toBe('true')
 
     await act(async () => {

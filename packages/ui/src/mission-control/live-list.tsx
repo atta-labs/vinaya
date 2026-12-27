@@ -123,16 +123,18 @@ function describe(kind: BoardStatusKind, repos: RepositoryState[]): BoardStatus 
       return { kind, label: 'Catching up', detail: 'Reading the Log; the list below is not complete yet.' }
     case 'live':
       return { kind, label: 'Live', detail: 'Following the Log.' }
-    case 'disconnected':
+    case 'disconnected': {
+      const lost = repos.find((r) => standingOf(r) === kind && r.status.reason !== null)?.status.reason ?? null
       // With no task held there is no picture to call old: the reason stands alone.
       return {
         kind,
         label: 'Disconnected',
         detail:
-          reasons[0] && repos.every((r) => Object.keys(r.tasks).length === 0)
-            ? reasons[0]
-            : `The picture below may be out of date.${why}`
+          lost && repos.every((r) => Object.keys(r.tasks).length === 0)
+            ? lost
+            : `The picture below may be out of date.${lost ? ` ${lost}` : ''}`
       }
+    }
     case 'source-limited': {
       const limits = [...new Set(repos.flatMap((r) => r.coverage.limits.map((l) => l.detail)))]
       return {
@@ -651,18 +653,18 @@ function useBoardView(keep: boolean): [BoardView, (view: BoardView) => void] {
   return [view, pick]
 }
 
-/** Whether the window is a phone's, where the Clock's axis has no room. */
-function usePhone(): boolean {
-  const [phone, setPhone] = useState(false)
+/** Whether the window is too narrow for the Clock's axis and the Console's columns: a phone's or an upright tablet's. */
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(false)
   useEffect(() => {
-    const query = window.matchMedia?.('(max-width: 767px)')
+    const query = window.matchMedia?.('(max-width: 1023px)')
     if (!query) return
-    const read = () => setPhone(query.matches)
+    const read = () => setNarrow(query.matches)
     read()
     query.addEventListener('change', read)
     return () => query.removeEventListener('change', read)
   }, [])
-  return phone
+  return narrow
 }
 
 /** How many task rows stand as placeholders before the first read. */
@@ -702,9 +704,9 @@ export function LiveList({
   keepView = false
 }: LiveListProps) {
   const [kept, setView] = useBoardView(keepView)
-  const phone = usePhone()
-  // a phone has no Clock: it shows Line, and the kept pick stands for a wider screen
-  const view = phone && kept === 'clock' ? 'line' : kept
+  const narrow = useNarrow()
+  // a narrow screen shows Line alone, where a task opens over the list; the kept pick stands for a wider screen
+  const view = narrow ? 'line' : kept
   const [feedOpen, setFeedOpen] = useState(false)
   const status = boardStatus(full)
   const reconnect = useReconnect(status, full.phase === 'failed' ? onRetry : undefined)
@@ -836,22 +838,22 @@ export function LiveList({
               Tasks
             </Heading>
             <span className='flex w-full flex-wrap items-center gap-2 @min-[700px]/board:w-auto'>
-              <ToggleGroup
-                type='single'
-                variant='outline'
-                size='sm'
-                aria-label='Board view'
-                value={view}
-                onValueChange={(next) => setView(next as BoardView)}
-              >
-                {(Object.keys(BOARD_VIEWS) as BoardView[])
-                  .filter((name) => !(phone && name === 'clock'))
-                  .map((name) => (
+              {narrow ? null : (
+                <ToggleGroup
+                  type='single'
+                  variant='outline'
+                  size='sm'
+                  aria-label='Board view'
+                  value={view}
+                  onValueChange={(next) => setView(next as BoardView)}
+                >
+                  {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => (
                     <ToggleGroupItem key={name} value={name}>
                       {BOARD_VIEWS[name]}
                     </ToggleGroupItem>
                   ))}
-              </ToggleGroup>
+                </ToggleGroup>
+              )}
               <Toggle
                 variant='outline'
                 pressed={feedOpen}
