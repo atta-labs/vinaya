@@ -401,7 +401,16 @@ export function writeRunLifecycleEvent(
         open: listOf(e.open),
         resolved: listOf(e.resolved),
         new: listOf(e.new),
-        recurring: listOf(e.recurring)
+        recurring: listOf(e.recurring),
+        ...(Array.isArray(e.open_ids)
+          ? {
+              openIds: listOf(e.open_ids),
+              carriedIds: listOf(e.carried_ids),
+              newIds: listOf(e.new_ids),
+              resolvedIds: listOf(e.resolved_ids),
+              reopenedIds: listOf(e.reopened_ids)
+            }
+          : {})
       })
       break
     case 'storage_push':

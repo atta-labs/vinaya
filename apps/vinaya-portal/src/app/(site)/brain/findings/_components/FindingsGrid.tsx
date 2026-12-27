@@ -27,7 +27,7 @@ export function FindingsGrid() {
       <ShowcaseHead
         eyebrow='Learn'
         context='Vinaya Brain'
-        badge={<PartBadge status='command' />}
+        badge={<PartBadge />}
         docs={LEARN.docs}
         titleId='findings-title'
         title='Findings'

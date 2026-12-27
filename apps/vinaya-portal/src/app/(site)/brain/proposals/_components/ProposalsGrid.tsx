@@ -27,7 +27,7 @@ export function ProposalsGrid() {
       <ShowcaseHead
         eyebrow='Improve'
         context='Vinaya Brain'
-        badge={<PartBadge status='command' />}
+        badge={<PartBadge />}
         docs={IMPROVE.docs}
         titleId='proposals-title'
         title='Proposals'
@@ -43,11 +43,12 @@ export function ProposalsGrid() {
         title='What changes, and why'
         line='Shown as an example: each proposal names one change and the finding behind it. Nothing applies itself: a named person approves.'
       >
-        <ShowcasePanel height='h-190 md:h-160' light='top-right' mark={PROPOSALS_ENGRAVING} flip>
+        <ShowcasePanel height='h-190' light='top-right' mark={PROPOSALS_ENGRAVING} flip>
           <ShowcasePiece height='md:h-140'>
             <ProposalShot />
           </ShowcasePiece>
-          <ShowcasePiece front height='md:h-100'>
+          {/* low in the corner, inside the panel, under what the proposal behind says (the panel is flipped: `right` is its left) */}
+          <ShowcasePiece front height='md:h-70' at='md:right-[2%] md:top-118 md:w-[34%]'>
             <div className='h-full overflow-hidden [&>*]:mt-0'>
               <ApproveShot />
             </div>

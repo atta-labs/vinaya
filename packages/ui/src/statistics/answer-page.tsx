@@ -10,7 +10,7 @@ import type {
 } from '@vinaya/statistics'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { useState } from 'react'
-import { Button, Heading, StatePanel, StatusMark, Text } from '../components'
+import { Button, Frame, FrameSurface, Heading, StatePanel, StatusMark, Text } from '../components'
 import { countText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
@@ -18,7 +18,7 @@ import { STATISTICS_TONE_INK, StatisticsCountStrip } from './parts'
 import { StatisticsGapNotice } from './states'
 
 /** Each column kind's width on a wide screen; the key column comes first. */
-const KEY_WIDTH = '10rem'
+const KEY_WIDTH = '12rem'
 const COLUMN_WIDTH: Record<StatisticsColumn['kind'], string> = {
   value: '5.75rem',
   wide: 'minmax(0,1fr)',
@@ -36,9 +36,8 @@ function ColumnLabel({ label, drawn }: { label: string; drawn: boolean }) {
     <>
       <Text
         as='span'
-        size='2xs'
+        size='sm'
         tone='muted'
-        tracking='widest'
         className={cn('sr-only', drawn && '@max-[700px]:not-sr-only @max-[700px]:mb-0.5 @max-[700px]:block')}
       >
         {label}
@@ -47,8 +46,14 @@ function ColumnLabel({ label, drawn }: { label: string; drawn: boolean }) {
   )
 }
 
+/** The columns' widths. They always fill the row: with no wide column to take the room left, the values share it. */
 function templateOf(columns: readonly StatisticsColumn[]): string {
-  return [KEY_WIDTH, ...columns.map((column) => COLUMN_WIDTH[column.kind])].join(' ')
+  if (columns.length === 1) return 'minmax(0,1fr) minmax(0,1fr)'
+  const filled = columns.some((column) => column.kind === 'wide')
+  return [
+    KEY_WIDTH,
+    ...columns.map(({ kind }) => (kind === 'value' && !filled ? 'minmax(5.75rem,1fr)' : COLUMN_WIDTH[kind]))
+  ].join(' ')
 }
 
 /** The rounds a key went green in, as three bars and their counts, as long as the key's share of the longest row. */
@@ -82,8 +87,8 @@ function RoundsCell({ counts, most }: { counts: readonly [number, number, number
           )}
         </span>
       ) : null}
-      <Text as='span' aria-hidden size='xs' tone='muted' className='flex-none tabular-nums'>
-        {first} · {second} · {later}
+      <Text as='span' aria-hidden size='sm' tone='muted' className='flex-none tabular-nums'>
+        {first}, {second}, {later}
       </Text>
     </span>
   )
@@ -101,11 +106,7 @@ function Cell({
   most: number
 }) {
   const align =
-    column.kind === 'end'
-      ? cn('text-right', !single && '@max-[700px]:text-left')
-      : single
-        ? 'text-left @max-[700px]:text-right'
-        : 'text-left'
+    column.kind === 'end' ? cn('text-right', !single && '@max-[700px]:text-left') : single ? 'text-right' : 'text-left'
   const wide = column.kind === 'wide' && !single ? '@max-[700px]:col-span-full' : ''
   const label = <ColumnLabel label={column.label} drawn={!single} />
   if (cell.kind === 'rounds') {
@@ -147,22 +148,20 @@ function KeyTable({
     )
   )
   return (
-    <div role='group' aria-label={detail.tableLabel} className='overflow-x-auto px-4 pt-2 @min-[640px]:px-6'>
+    <div role='group' aria-label={detail.tableLabel} className='overflow-x-auto px-3 py-2'>
       <div className='min-w-0 @min-[701px]:min-w-[56rem]'>
         <div
           aria-hidden
-          className='grid gap-4 border-b border-border px-3 py-3.5 @max-[700px]:hidden'
+          className='grid gap-3 border-b border-border px-3 py-3.5 @max-[700px]:hidden'
           style={{ gridTemplateColumns: template }}
         >
-          {[{ label: detail.keyLabel, kind: 'value' as const }, ...detail.columns].map((column) => (
+          {[{ label: detail.keyLabel, kind: 'value' as const }, ...detail.columns].map((column, at) => (
             <Text
               key={column.label}
               as='span'
-              size='2xs'
-              family='mono'
+              size='sm'
               tone='muted'
-              tracking='widest'
-              className={column.kind === 'end' ? 'text-right' : undefined}
+              className={column.kind === 'end' || (single && at === 1) ? 'text-right' : undefined}
             >
               {column.label}
             </Text>
@@ -177,13 +176,18 @@ function KeyTable({
             onClick={() => onPick(row.key)}
             className={cn(
               // the list cuts at its edges, so the focus line stands inside the row
-              'grid w-full items-center gap-4 rounded-none border-b border-border px-3 py-3.5 font-mono text-foreground -outline-offset-2',
+              'grid w-full items-center gap-3 rounded-none border-b border-border px-3 py-3.5 font-mono text-foreground -outline-offset-2',
               picked === row.key && 'bg-primary/5',
               single ? NARROW_SINGLE_ROW : NARROW_ROW
             )}
             style={{ gridTemplateColumns: template }}
           >
-            <Text as='span' size='sm' weight='semibold' className={single ? undefined : '@max-[700px]:col-span-full'}>
+            <Text
+              as='span'
+              size='md'
+              weight='semibold'
+              className={cn('wrap-anywhere', !single && '@max-[700px]:col-span-full')}
+            >
               {row.key}
             </Text>
             {row.cells.map((cell, index) => {
@@ -197,6 +201,25 @@ function KeyTable({
   )
 }
 
+/** Whether every row says only what a bar of the answer already says beside it. */
+function repeatsBars({ answer, columns, rows }: StatisticsAnswerDetail): boolean {
+  if (columns.length !== 1) return false
+  return rows.every(({ key, cells: [cell] }) =>
+    answer.bars.some(({ label, value }) => label === key && cell?.kind !== 'rounds' && cell?.text === value)
+  )
+}
+
+/** The picked answer's per-key table on its own surface; none when the bars above it say the same. */
+export function StatisticsAnswerTable({ detail }: { detail: StatisticsAnswerDetail }) {
+  const [picked, setPicked] = useState<string | null>(detail.rows[0]?.key ?? null)
+  if (repeatsBars(detail)) return null
+  return (
+    <FrameSurface className='@container'>
+      <KeyTable detail={detail} picked={picked} onPick={setPicked} />
+    </FrameSurface>
+  )
+}
+
 /**
  * One run behind a figure: its state, title, repository and work, process, rounds, time, and its task page. Its six
  * columns need about 1000px; in a narrower frame (a showcase panel, a side pane) the run's words take the first line
@@ -207,33 +230,33 @@ function StatisticsRunRow({ run, href }: { run: StatisticsRun; href: string | nu
     <div
       data-slot='statistics-run'
       data-state={run.state}
-      className='grid grid-cols-[1.75rem_minmax(0,1fr)_10.5rem_7rem_7rem_9.5rem] items-center gap-3.5 border-b border-border px-5 py-3 last:border-b-0 @max-[1000px]:grid-cols-[1.75rem_auto_auto_auto_minmax(0,1fr)] @max-[1000px]:gap-x-5 @max-[1000px]:gap-y-1.5 @max-[1000px]:[&>:nth-child(1)]:col-start-1 @max-[1000px]:[&>:nth-child(1)]:row-start-1 @max-[1000px]:[&>:nth-child(1)]:row-span-2 @max-[1000px]:[&>:nth-child(1)]:self-start @max-[1000px]:[&>:nth-child(2)]:col-start-2 @max-[1000px]:[&>:nth-child(2)]:col-span-4 @max-[1000px]:[&>:nth-child(2)]:row-start-1 @max-[1000px]:[&>:nth-child(n+3)]:row-start-2 @max-[1000px]:[&>:nth-child(3)]:col-start-2 @max-[1000px]:[&>:nth-child(4)]:col-start-3 @max-[1000px]:[&>:nth-child(5)]:col-start-4 @max-[1000px]:[&>:nth-child(6)]:col-start-5'
+      className='grid grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,max-content)_6rem_6rem_9.5rem] items-center gap-3.5 border-b border-border px-5 py-3 last:border-b-0 @max-[1000px]:grid-cols-[1.75rem_auto_auto_auto_minmax(0,1fr)] @max-[1000px]:gap-x-5 @max-[1000px]:gap-y-1.5 @max-[1000px]:[&>:nth-child(1)]:col-start-1 @max-[1000px]:[&>:nth-child(1)]:row-start-1 @max-[1000px]:[&>:nth-child(1)]:row-span-2 @max-[1000px]:[&>:nth-child(1)]:self-start @max-[1000px]:[&>:nth-child(2)]:col-start-2 @max-[1000px]:[&>:nth-child(2)]:col-span-4 @max-[1000px]:[&>:nth-child(2)]:row-start-1 @max-[1000px]:[&>:nth-child(n+3)]:row-start-2 @max-[1000px]:[&>:nth-child(3)]:col-start-2 @max-[1000px]:[&>:nth-child(4)]:col-start-3 @max-[1000px]:[&>:nth-child(5)]:col-start-4 @max-[1000px]:[&>:nth-child(6)]:col-start-5'
     >
       <StatusMark kind='run' state={run.state} iconOnly />
       <span className='flex min-w-0 flex-col gap-0.5'>
         <Text as='span' size='md' weight='medium' tone='foreground' className='truncate'>
           {run.title}
         </Text>
-        <Text as='span' size='xs' family='mono' tone='muted'>
+        <Text as='span' size='sm' family='mono' tone='muted'>
           <span className='text-foreground'>{run.repository}</span> · {run.reference}
           {run.sweptBecause === undefined ? null : (
             <span data-slot='statistics-run-swept'> · ended by the sweep: {run.sweptBecause}</span>
           )}
         </Text>
       </span>
-      <Text as='span' size='xs' family='mono' tone='muted'>
+      <Text as='span' size='sm' family='mono' tone='muted'>
         {run.process}
       </Text>
-      <Text as='span' size='sm' family='mono'>
+      <Text as='span' size='md' family='mono'>
         {run.rounds}
       </Text>
-      <Text as='span' size='sm' family='mono' tone='muted'>
+      <Text as='span' size='md' family='mono' tone='muted'>
         {run.time}
       </Text>
       {href ? (
         <Button asChild variant='inline' className='min-h-6 justify-end gap-1.5 text-foreground'>
           <NextLink href={href} variant='unstyled'>
-            <Text as='span' size='xs' family='mono'>
+            <Text as='span' size='sm' family='mono'>
               Mission Control
             </Text>
             <ArrowUpRight aria-hidden className='size-3.5' />
@@ -249,17 +272,13 @@ function StatisticsRunRow({ run, href }: { run: StatisticsRun; href: string | nu
 /** The runs behind the picked key. */
 function RunsBehind({ row, links }: { row: StatisticsRow; links: StatisticsLinks }) {
   return (
-    <section
-      aria-label='Runs behind this figure'
-      data-slot='statistics-runs'
-      className='m-4 flex flex-col rounded-lg border border-border bg-background @min-[701px]:m-6'
-    >
-      <div className='flex flex-wrap items-center gap-3 border-b border-border px-5 py-3.5'>
-        <Text as='span' variant='eyebrow' size='sm'>
-          Runs behind · {row.key}
+    <section aria-label='Runs behind this figure' data-slot='statistics-runs' className='flex flex-col'>
+      <div className='flex flex-wrap items-baseline gap-3 border-b border-border px-5 py-3.5'>
+        <Text as='span' size='md' weight='semibold' tone='foreground'>
+          Runs behind {row.key}
         </Text>
-        <Text as='span' size='sm' family='mono' tone='muted'>
-          {countText(row.runCount)} runs · showing {countText(row.runs.length)}
+        <Text as='span' size='md' tone='muted'>
+          {countText(row.runCount)} runs, showing {countText(row.runs.length)}
         </Text>
       </div>
       {row.runs.length > 0 ? (
@@ -280,7 +299,7 @@ const BACK = 'min-h-6 w-fit gap-1.5 text-muted-foreground'
 const BACK_LABEL = (
   <>
     <ArrowLeft aria-hidden className='size-3.5' />
-    <Text as='span' size='xs' family='mono'>
+    <Text as='span' size='md'>
       All answers
     </Text>
   </>
@@ -295,6 +314,7 @@ const BACK_LABEL = (
 export function StatisticsAnswerPage({
   detail,
   links,
+  period,
   onBack,
   back = true,
   onRetry,
@@ -303,6 +323,8 @@ export function StatisticsAnswerPage({
 }: {
   detail: StatisticsAnswerDetail
   links: StatisticsLinks
+  /** The period the answer covers, in words, for a page that fixes one. */
+  period?: string
   onBack?: () => void
   back?: boolean
   /** Reads the Log again; offered where a source of the answer was not read. */
@@ -316,48 +338,59 @@ export function StatisticsAnswerPage({
   const row = detail.rows.find((r) => r.key === picked) ?? null
   return (
     <div data-slot='statistics-answer-page' data-answer={detail.answer.id} className='@container flex flex-1 flex-col'>
-      <section className='flex flex-col gap-2.5 border-b border-border px-4 pt-5.5 pb-5 @min-[640px]:px-6'>
-        {!back ? null : onBack ? (
-          <Button variant='inline' onClick={onBack} className={BACK}>
-            {BACK_LABEL}
-          </Button>
-        ) : (
-          <Button asChild variant='inline' className={BACK}>
-            <NextLink href={links.boardHref} variant='unstyled'>
+      <div className='flex flex-col gap-2 p-2 @min-[701px]:gap-4 @min-[701px]:px-7 @min-[701px]:pt-5'>
+        <section className='flex flex-col gap-2.5 px-4 pt-1'>
+          {!back ? null : onBack ? (
+            <Button variant='inline' onClick={onBack} className={BACK}>
               {BACK_LABEL}
-            </NextLink>
-          </Button>
-        )}
-        <div className='flex flex-wrap items-baseline gap-3.5'>
-          <Text as='span' size='xs' family='mono' tone='muted' tracking='widest'>
-            {detail.answer.number}
+            </Button>
+          ) : (
+            <Button asChild variant='inline' className={BACK}>
+              <NextLink href={links.boardHref} variant='unstyled'>
+                {BACK_LABEL}
+              </NextLink>
+            </Button>
+          )}
+          <div className='flex flex-wrap items-baseline gap-3.5'>
+            <Text as='span' size='sm' family='mono' tone='muted' tracking='widest'>
+              {detail.answer.number}
+            </Text>
+            <Heading
+              level={1}
+              plain={picture}
+              variant='title'
+              weight='semibold'
+              tracking='normal'
+              tone='foreground'
+              className='m-0'
+            >
+              {detail.answer.question}
+            </Heading>
+          </div>
+          <Text size='md' tone='muted' leading='normal' className='m-0 max-w-3xl'>
+            {detail.summary}
           </Text>
-          <Heading
-            level={1}
-            plain={picture}
-            variant='title'
-            weight='semibold'
-            tracking='normal'
-            tone='foreground'
-            className='m-0'
-          >
-            {detail.answer.question}
-          </Heading>
-        </div>
-        <Text size='sm' tone='muted' leading='normal' className='m-0 max-w-3xl'>
-          {detail.summary}
-        </Text>
-      </section>
-      {detail.gap ? (
-        <div className='border-b border-border px-4 py-4 @min-[640px]:px-6'>
-          <StatisticsGapNotice gap={detail.gap} onRetry={onRetry} retrying={retrying} />
-        </div>
-      ) : null}
-      <StatisticsCountStrip counts={detail.coverage} label='Coverage' />
-      <KeyTable detail={detail} picked={picked} onPick={setPicked} />
-      {row ? <RunsBehind row={row} links={links} /> : null}
-      <footer className='mt-auto px-4 pt-1 pb-5.5 @min-[640px]:px-6'>
-        <Text size='sm' tone='muted' className='m-0'>
+          {period ? (
+            <Text size='sm' family='mono' tone='muted' className='m-0'>
+              {period}
+            </Text>
+          ) : null}
+        </section>
+        {detail.gap ? <StatisticsGapNotice gap={detail.gap} onRetry={onRetry} retrying={retrying} /> : null}
+        <StatisticsCountStrip counts={detail.coverage} label='Coverage' />
+        <Frame className='flex flex-col'>
+          <FrameSurface>
+            <KeyTable detail={detail} picked={picked} onPick={setPicked} />
+          </FrameSurface>
+          {row ? (
+            <FrameSurface>
+              <RunsBehind row={row} links={links} />
+            </FrameSurface>
+          ) : null}
+        </Frame>
+      </div>
+      <footer className='mt-auto px-4 pt-2 pb-5.5 @min-[701px]:px-11'>
+        <Text size='md' tone='muted' className='m-0'>
           {detail.footnote}
         </Text>
       </footer>

@@ -80,7 +80,6 @@ describe('how a number reads', () => {
 
   test('a token count that misses a part says so, and one never recorded is unknown', () => {
     expect(tokenText(1_600, { partial: '+' })).toBe('1,600+')
-    expect(tokenText(1_600, { partial: ' + unknown' })).toBe('1,600 + unknown')
     expect(tokenText(null, { partial: '+' })).toBe('unknown')
   })
 

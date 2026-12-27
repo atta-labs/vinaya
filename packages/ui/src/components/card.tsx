@@ -108,7 +108,7 @@ function CardTitle({
 }
 
 function CardDescription({ className, ...props }: CardProps) {
-  return <p data-slot='card-description' className={cn('text-sm text-muted-foreground', className)} {...props} />
+  return <p data-slot='card-description' className={cn('text-base text-muted-foreground', className)} {...props} />
 }
 
 // `pt-6` comes before the caller's className, so an explicit `pt-*` still wins.

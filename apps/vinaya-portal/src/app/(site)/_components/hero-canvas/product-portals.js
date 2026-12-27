@@ -8,6 +8,7 @@
    portals keep intelligence.js's own (--foreground and --ring). Everything repaints when <html>'s data-theme flips. */
 import * as THREE from 'three'
 import { clamp01, easeInOutCubic, tokenHex } from '@vinaya/ui'
+import { buildFactory } from './factory-model'
 import { buildHarness } from './harness-model'
 import { buildIntelligence } from './intelligence'
 
@@ -24,8 +25,8 @@ const DOOR = 0.45
 /* depth: each tunnel is a channel running back (deep), a share of its points gathered into rings across it (RIBS), and
    at its end a land (vista), so the door's film and what lies beyond it read as two things */
 const RIBS = 0.45
-/* what each land shows (intelligence.js's show), in ProductPortals.tsx's door order: the harness's loop, a log's
-   falling lines behind the Factory's, the Brain's folds lit by firing */
+/* what each land shows (intelligence.js's show), in ProductPortals.tsx's door order: the harness, the factory, the
+   Brain's folds lit by firing */
 const SHOWS = [2, 1, 3]
 /* the harness behind its door: how small (world units per metre of the model), how far up its land, its tilt toward
    the camera, radians, and how fast it turns, radians a second (very slow: a lap in about two minutes) */
@@ -33,6 +34,17 @@ const HARNESS_SCALE = 0.17
 const HARNESS_UP = 0.05
 const HARNESS_TILT = Math.PI / 2
 const HARNESS_ORBIT = 0.05
+/* the factory behind its door: how small (ring units per pixel of the unit), how far down its land, the turn it
+   starts from, one of its sides square to the camera, and the hair it leans back, radians, as the camera is a little over its
+   face: it is seen in profile, dead level. It floats: how far up and down, in ring units, and how fast, and how fast it
+   turns, as if in orbit, radians a second (a lap in about two minutes) */
+const FACTORY_SCALE = 0.0014
+const FACTORY_UP = -0.2
+const FACTORY_TURN = -Math.PI / 6
+const FACTORY_LEVEL = -0.02
+const FACTORY_FLOAT = 0.022
+const FACTORY_BOB = 0.55
+const FACTORY_ORBIT = 0.05
 /* how far the camera stands from the portals, in radii: the hero's own (RING_FAR in hero-scene.js), so each portal and
    its tunnel look exactly as the hero's did; the view widens instead to fit all three */
 const CAMERA_FAR = 8
@@ -175,6 +187,26 @@ export function startProductPortals(canvas, { slots, onFlight, reduced, sky = fa
     })
   }
 
+  /* behind the Factory's, the hero's own factory (factory-model.js), far off on its land and at work: the current runs
+     round it and the energy rises out of its stacks. Drawn over its land and under the tunnel it is seen down */
+  const factoryAt = SHOWS.indexOf(1)
+  const { ring: factoryRing, land: factoryLand, energy } = portals[factoryAt]
+  const factory = buildFactory(canvas, energy.children[0])
+  factory.group.position.set(0, FACTORY_UP, factoryLand.position.z + 0.3)
+  factory.group.scale.setScalar(FACTORY_SCALE)
+  factory.group.rotation.set(FACTORY_LEVEL, FACTORY_TURN, 0)
+  factoryRing.add(factory.group)
+  scene.add(factory.streams)
+  factoryLand.renderOrder = -2
+  for (const [order, part] of [
+    [-1, factory.group],
+    [-0.5, factory.streams]
+  ])
+    part.traverse((object) => {
+      object.renderOrder = order
+      object.layers.enable(factoryAt + 1)
+    })
+
   const retheme = () => {
     bg.setHex(tokenHex('--background'), THREE.SRGBColorSpace)
     renderer.setClearColor(bg, sky ? 0 : 1)
@@ -260,11 +292,17 @@ export function startProductPortals(canvas, { slots, onFlight, reduced, sky = fa
     camera.position.copy(at)
     camera.lookAt(look)
 
+    const { position: mouth } = factoryRing
+    factory.group.position.y = FACTORY_UP + FACTORY_FLOAT * Math.sin(t * FACTORY_BOB)
+    factory.group.rotation.y = FACTORY_TURN + t * FACTORY_ORBIT
+    factory.update(t, fly >= 0 ? at : look.set(mouth.x, mouth.y, CAMERA_FAR))
+
     stars.update(t, dpr)
     renderer.setScissorTest(false)
     renderer.setViewport(0, 0, canvasSize.x, canvasSize.y)
     renderer.clear()
     if (fly >= 0) {
+      factory.seenBy(camera, 0, canvasSize.y * dpr)
       renderer.render(scene, camera)
       return
     }
@@ -290,6 +328,7 @@ export function startProductPortals(canvas, { slots, onFlight, reduced, sky = fa
         viewport.z,
         viewport.w
       )
+      if (i === factoryAt) factory.seenBy(slotCamera, viewport.y * dpr, viewport.w * dpr)
       renderer.setViewport(viewport)
       renderer.setScissor(viewport)
       renderer.render(scene, slotCamera)
@@ -331,6 +370,7 @@ export function startProductPortals(canvas, { slots, onFlight, reduced, sky = fa
       sizeWatch.disconnect()
       stars.dispose()
       harnessGone = true
+      factory.dispose()
       for (const p of portals) p.dispose()
       renderer.dispose()
     }

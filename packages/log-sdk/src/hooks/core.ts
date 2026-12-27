@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync
 } from 'node:fs'
@@ -331,6 +332,49 @@ export async function markSessionRun(
   }
 }
 
+/**
+ * Takes the mark off a session's run, under the hook lock the hooks take: the records its hooks write from then on
+ * carry no work reference and no workflow, as in a run never marked. Only the mark given is taken off, so a session
+ * marked with other work meanwhile keeps the new mark. The run need not be open: a Codex session's is closed between
+ * turns. `false` when the run no longer holds that mark.
+ */
+export async function clearSessionMark(folder: string, runId: string, mark: SessionMark): Promise<boolean> {
+  if (!HOOK_RUN_ID.test(runId)) return false
+  const directory = join(folder, '.hook-state')
+  const path = join(directory, `${runId}.json`)
+  const release = await acquireHookLock(join(directory, `${runId}.locks`), 1500)
+  try {
+    const state = load(path)
+    if (state.mark?.workRef !== mark.workRef || state.mark.workflow !== mark.workflow) return false
+    delete state.mark
+    save(path, JSON.stringify(state))
+    return true
+  } finally {
+    release()
+  }
+}
+
+/** How long after a marked session's forge sync was last started by its mark the mark starts the next one. */
+export const MARK_CHECK_MS = 5 * 60 * 1000
+
+/**
+ * Whether the forge is due to be asked if a marked run's work ended, and notes that it is being asked: one empty file
+ * whose time says when. Reads no forge and never throws: it costs a hook one look at
+ * that file, and one small write when due.
+ */
+function markCheckDue(directory: string, runId: string): boolean {
+  const path = join(directory, `${runId}.mark-checked`)
+  try {
+    if (Math.abs(Date.now() - statSync(path).mtimeMs) < MARK_CHECK_MS) return false
+  } catch {}
+  try {
+    save(path, '')
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function withHookSession(
   runId: string,
   location: Location,
@@ -459,7 +503,8 @@ export async function withHookSession(
               () => {
                 if (failed) throw new Error('hook record could not be written')
               },
-              openLog
+              openLog,
+              () => state.mark !== undefined && markCheckDue(directory, runId)
             ),
             usage,
             result !== undefined && sameProgress ? result.model : undefined
@@ -509,7 +554,8 @@ class HookSession {
     private readonly state: State,
     private readonly host: HookHost,
     private readonly checkWrite: () => void,
-    private readonly openLog: (runId: string, work: Work, workflow: string) => LogHandle
+    private readonly openLog: (runId: string, work: Work, workflow: string) => LogHandle,
+    private readonly markDue: () => boolean
   ) {}
 
   private readonly taskLogs = new Map<number, LogHandle>()
@@ -1090,6 +1136,11 @@ class HookSession {
   /** The branch this run last recorded, if any. */
   get branch(): string | undefined {
     return this.state.branch
+  }
+
+  /** Whether this run is marked and the forge is due to be asked if its work ended; asked for, it is not due again for a while. */
+  markCheckDue(): boolean {
+    return this.markDue()
   }
 
   endRun(usage: UsageRecorded, model?: string): void {

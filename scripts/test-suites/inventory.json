@@ -25,7 +25,7 @@
       "kind": "workspace",
       "dir": "apps/vinaya-portal",
       "runner": "bun",
-      "preload": null
+      "preload": "scripts/test-no-log-token.ts"
     },
     {
       "id": "studio",
@@ -33,7 +33,7 @@
       "kind": "workspace",
       "dir": "apps/vinaya-studio",
       "runner": "bun",
-      "preload": null
+      "preload": "scripts/test-no-log-token.ts"
     },
     {
       "id": "cms",
@@ -41,7 +41,7 @@
       "kind": "workspace",
       "dir": "packages/cms",
       "runner": "bun",
-      "preload": null
+      "preload": "scripts/test-no-log-token.ts"
     },
     {
       "id": "ui",
@@ -49,7 +49,23 @@
       "kind": "workspace",
       "dir": "packages/ui",
       "runner": "bun",
-      "preload": null
+      "preload": "scripts/test-no-log-token.ts"
+    },
+    {
+      "id": "mission-control-reading",
+      "owner": "@vinaya/mission-control-reading",
+      "kind": "workspace",
+      "dir": "packages/mission-control-reading",
+      "runner": "bun",
+      "preload": "scripts/test-no-log-token.ts"
+    },
+    {
+      "id": "statistics-reading",
+      "owner": "@vinaya/statistics-reading",
+      "kind": "workspace",
+      "dir": "packages/statistics-reading",
+      "runner": "bun",
+      "preload": "scripts/test-no-log-token.ts"
     },
     {
       "id": "test-selection",
@@ -57,7 +73,7 @@
       "kind": "workspace",
       "dir": "packages/test-selection",
       "runner": "bun",
-      "preload": null
+      "preload": "scripts/test-no-log-token.ts"
     },
     {
       "id": "log-sdk",
@@ -65,7 +81,7 @@
       "kind": "workspace",
       "dir": "packages/log-sdk",
       "runner": "bun",
-      "preload": null
+      "preload": "scripts/test-no-log-token.ts"
     },
     {
       "id": "vinaya-engine",
@@ -73,7 +89,7 @@
       "kind": "workspace",
       "dir": "packages/vinaya-engine",
       "runner": "bun",
-      "preload": null
+      "preload": "scripts/test-no-log-token.ts"
     },
     {
       "id": "kernel",
@@ -192,6 +208,8 @@
             "studio",
             "cms",
             "ui",
+            "mission-control-reading",
+            "statistics-reading",
             "test-selection",
             "log-sdk",
             "vinaya-engine",

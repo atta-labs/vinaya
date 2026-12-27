@@ -96,7 +96,7 @@ export function RuleStrip({ items, numbered, level = 3 }: RuleStripProps) {
                       </>
                     )}
                   </Heading>
-                  <Text size='sm' tone='muted' className='m-0 mt-4 text-balance'>
+                  <Text size='md' tone='muted' className='m-0 mt-4 text-balance'>
                     {text}
                   </Text>
                 </li>
@@ -169,7 +169,7 @@ export function PairedLists({ lists, note, level = 3 }: PairedListsProps) {
                   className='flex min-h-12 items-center gap-3 border-t border-border py-3 first:border-t-0'
                 >
                   <Mark className='[&>svg]:size-4'>{mark}</Mark>
-                  <Text as='span' size='sm' className='min-w-0 grow'>
+                  <Text as='span' size='md' className='min-w-0 grow'>
                     {label}
                   </Text>
                   {chip && <Code className='shrink-0 px-2 text-xs whitespace-nowrap'>{chip}</Code>}
@@ -184,7 +184,7 @@ export function PairedLists({ lists, note, level = 3 }: PairedListsProps) {
           <Mark className='mt-0.5 text-muted-foreground [&>svg]:size-4'>
             <Info />
           </Mark>
-          <Text size='sm' tone='muted' className='m-0'>
+          <Text size='md' tone='muted' className='m-0'>
             {note}
           </Text>
         </div>

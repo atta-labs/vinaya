@@ -513,3 +513,15 @@ export function DeliveryIcon({ className, size, weight, align, still = false }: 
     </Glyph>
   )
 }
+
+/* ── Shipping: a ship head on, its hull a hexagon's lower half, on water cut at the hexagon's angles ── */
+export function ShippingIcon({ className, size, weight, align }: IconProps) {
+  return (
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2 1.5 20 21'>
+      <path {...LINE} d='M12 7.5L18.93 11.5L15.18 18H8.82L5.07 11.5Z' />
+      <path {...LINE} d='M8.5 9.5V5.5H15.5V9.5M12 5.5V2.5' />
+      <path {...MARK} d='M12 10.5V15.5' />
+      <path {...LINE} d='M3 21.5L6 19.8L9 21.5L12 19.8L15 21.5L18 19.8L21 21.5' />
+    </Glyph>
+  )
+}

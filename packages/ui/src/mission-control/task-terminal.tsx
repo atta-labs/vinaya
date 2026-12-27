@@ -1,6 +1,6 @@
 'use client'
 
-import { atNewest, LogLines } from './log-lines'
+import { atNewest, LOG_TOP_SLACK_PX, LogLines } from './log-lines'
 import {
   Button,
   Code,
@@ -55,10 +55,21 @@ const MARKS: Record<TerminalMarkName, { Icon: LucideIcon; name: string; ink: str
 
 export type TerminalReading = 'loading' | 'open' | 'not-found' | 'failed'
 type TerminalPlacement = 'page' | 'drawer'
-export type TerminalTurn = { seat: string; round: number; startedAt: number | null; endedAt: number | null }
+export type TerminalTurn = {
+  seat: string
+  round: number
+  startedAt: number | null
+  endedAt: number | null
+  /** `startedAt` is the turn's own start, not the run's standing in for it. */
+  timed: boolean
+}
 
 type TerminalPresentation = {
   embedded?: boolean
+  /** The lines run down with the box around the terminal, marked `data-scroll-box`, and have no scroll of their own. */
+  flow?: boolean
+  /** On a wide page the lines take the height left in the column the terminal stands in; narrower, a share of the window. */
+  fill?: boolean
   /** Draw the page's title as plain text, so a picture inside a page adds no heading to its outline. */
   picture?: boolean
   /** A new request jumps to the first visible line for this seat and round within the recorded turn bounds. */
@@ -126,6 +137,21 @@ function RecordDetails({ line }: { line: TerminalLineView }) {
   )
 }
 
+/**
+ * `lines` by their own time, oldest first. They arrive in the order the server read them, and a line about an earlier
+ * moment can arrive late. Lines of one moment, and a line with no readable time, keep the place they arrived in.
+ */
+function byTime(lines: readonly TerminalLineView[]): TerminalLineView[] {
+  let last = 0
+  return lines
+    .map((line) => {
+      if (line.at > 0) last = line.at
+      return { line, at: last }
+    })
+    .sort((a, b) => a.at - b.at)
+    .map(({ line }) => line)
+}
+
 export function TerminalView({
   repository,
   task,
@@ -135,6 +161,8 @@ export function TerminalView({
   placement = 'page',
   received = lines.length,
   embedded = false,
+  flow = false,
+  fill = false,
   picture = false,
   scrollToTurn,
   timeZone
@@ -147,6 +175,8 @@ export function TerminalView({
   const [record, setRecord] = useState<TerminalLineView | null>(null)
   const [recordOpen, setRecordOpen] = useState(false)
   const viewport = useRef<HTMLDivElement>(null)
+  const count = useRef(received)
+  count.current = received
   const lastScrollTop = useRef(0)
   const listChanging = useRef(false)
   const handledTurn = useRef<TerminalTurn | undefined>(undefined)
@@ -169,7 +199,7 @@ export function TerminalView({
     })
     return { rounds: [...rounds].sort((a, b) => a - b), failures, visible }
   }, [lines, seats, round, failuresOnly, needle])
-  const newestFirst = useMemo(() => visible.slice().reverse(), [visible])
+  const newestFirst = useMemo(() => byTime(visible).reverse(), [visible])
 
   useLayoutEffect(() => {
     const el = viewport.current
@@ -183,12 +213,13 @@ export function TerminalView({
     if (handledTurn.current === scrollToTurn) return
     handledTurn.current = scrollToTurn
     if (!scrollToTurn) return
-    const { seat, round, startedAt, endedAt } = scrollToTurn
+    const { seat, round, startedAt, endedAt, timed } = scrollToTurn
     // The turn's first line, set at the foot of the view: newest first, the rest of the turn reads on above it.
     const line = visible.find(
       (line) =>
         currentSeatTitle(line.seat) === currentSeatTitle(seat) &&
-        line.round === round &&
+        // a turn's own times say which lines are its: many are recorded with no round, or with a resumed run's first
+        (timed || line.round === round) &&
         (startedAt === null || line.at >= startedAt) &&
         (endedAt === null || line.at <= endedAt)
     )
@@ -199,6 +230,27 @@ export function TerminalView({
     lastScrollTop.current = el.scrollTop
     if (!atNewest(el)) setPausedAt((previous) => previous ?? received)
   }, [scrollToTurn, visible, received])
+
+  // With no scroll of its own, the reader has left the newest line once the log's top is above the box around it.
+  useEffect(() => {
+    const log = viewport.current
+    const box = flow ? log?.closest('[data-scroll-box]') : null
+    if (!log || !box) return
+    const follow = () => {
+      const past = box.getBoundingClientRect().top - log.getBoundingClientRect().top > LOG_TOP_SLACK_PX
+      setPausedAt((previous) => (past ? (previous ?? count.current) : null))
+    }
+    box.addEventListener('scroll', follow, { passive: true })
+    return () => box.removeEventListener('scroll', follow)
+  }, [flow])
+
+  const backToLive = () => {
+    const log = viewport.current
+    const box = flow ? log?.closest('[data-scroll-box]') : null
+    log?.focus({ preventScroll: true })
+    if (log && box) box.scrollTop += log.getBoundingClientRect().top - box.getBoundingClientRect().top
+    setPausedAt(null)
+  }
 
   // A filter changing the list makes the browser clamp the scroll position and dispatch a scroll event on the
   // next frame; that event is the list changing, never the reader returning to the end.
@@ -220,7 +272,7 @@ export function TerminalView({
     <Flex
       direction='column'
       gap={3}
-      className={cn('min-w-0', placement === 'drawer' && 'min-h-0 flex-1')}
+      className={cn('min-w-0', placement === 'drawer' && 'min-h-0 flex-1', fill && 'lg:min-h-0 lg:flex-1')}
       data-task-terminal
     >
       {placement === 'page' && !embedded && (
@@ -234,7 +286,13 @@ export function TerminalView({
         </>
       )}
       {/* One row, every control the library's default height: two menus (seats, round), the failures toggle and the find box. */}
-      <div role='toolbar' aria-label='Terminal filters' className='flex flex-wrap items-center gap-2'>
+      <div
+        role='toolbar'
+        aria-label='Terminal filters'
+        // nothing to filter before the first lines are read
+        hidden={reading === 'loading' && lines.length === 0}
+        className='flex flex-wrap items-center gap-2'
+      >
         <Select<string[]> value={[...seats]} onValueChange={(next) => filter(() => setSeats(next))}>
           <SelectTrigger variant='code' chosen={seats.length > 0} aria-label='Seats' data-terminal-filter='seats'>
             <SelectValue>
@@ -292,7 +350,7 @@ export function TerminalView({
       ) : null}
       {/* Over the lines it is about; with no line, it takes their place. */}
       {lines.length > 0 ? note : null}
-      <div className={cn('relative flex min-h-0 flex-col', placement === 'drawer' && 'flex-1')}>
+      <div className={cn('relative flex min-h-0 flex-col', placement === 'drawer' && 'flex-1', fill && 'lg:flex-1')}>
         <LogLines
           empty={
             lines.length === 0 ? note : <StatePanel size='line' state='empty' title='No lines match these filters.' />
@@ -309,7 +367,7 @@ export function TerminalView({
             const atTop = atNewest(el)
             setPausedAt((previous) => (atTop ? null : (previous ?? received)))
           }}
-          className={placement === 'drawer' ? undefined : 'max-h-[65vh]'}
+          className={placement === 'drawer' || flow ? undefined : cn('max-h-[65vh]', fill && 'lg:max-h-none')}
           gutter={false}
           attributes={{ 'data-terminal-lines': '' }}
           lines={newestFirst.map((line) => {
@@ -355,15 +413,15 @@ export function TerminalView({
         />
         {pausedAt !== null && (
           // Centred by its row, not by a transform: the button's own hover and tap motion owns its transform.
-          <div className='pointer-events-none absolute inset-x-0 top-3 flex justify-center'>
+          // In a flowing log the top is out of sight once left, so the way back stays at the foot of the view.
+          <div
+            className={cn(
+              'pointer-events-none flex justify-center',
+              flow ? 'sticky bottom-3' : 'absolute inset-x-0 top-3'
+            )}
+          >
             <div className='pointer-events-auto rounded-md'>
-              <Button
-                size='sm'
-                onClick={() => {
-                  viewport.current?.focus({ preventScroll: true })
-                  setPausedAt(null)
-                }}
-              >
+              <Button size='sm' onClick={backToLive}>
                 <ArrowUp aria-hidden />
                 {newLines === 0
                   ? 'Back to live'
@@ -408,6 +466,8 @@ function LiveTerminal({
   pollMs = TERMINAL_POLL_MS,
   placement = 'page',
   embedded,
+  flow,
+  fill,
   picture,
   scrollToTurn,
   timeZone
@@ -463,6 +523,8 @@ function LiveTerminal({
       placement={placement}
       received={received}
       embedded={embedded}
+      flow={flow}
+      fill={fill}
       picture={picture}
       scrollToTurn={scrollToTurn}
       timeZone={timeZone}

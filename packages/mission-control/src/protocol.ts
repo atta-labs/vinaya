@@ -54,7 +54,15 @@ export const TASK_STATE_NAMES = [
 export type TaskStateName = (typeof TASK_STATE_NAMES)[number]
 
 /** What a seat of a round is doing, as the board's glyphs show it. */
-export const SEAT_STATE_NAMES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+export const SEAT_STATE_NAMES = [
+  'not_started',
+  'working',
+  'done',
+  'changes_requested',
+  'needs_you',
+  'no_word',
+  'no_verdict'
+] as const
 export type SeatStateName = (typeof SEAT_STATE_NAMES)[number]
 
 /** Where a task's pull request stands: in review, approved by every reviewer, merged, or closed without merging. */
@@ -63,6 +71,8 @@ export type PullRequestStateName = (typeof PULL_REQUEST_STATE_NAMES)[number]
 
 /** The most seats one round sends. */
 export const SEATS_PER_ROUND_MAX = 16
+/** The most turns one seat of one round sends. */
+export const TURNS_PER_SEAT_MAX = 20
 
 /** The most roles one round sends tokens for, and the largest round limit a run may name. */
 export const ROLES_PER_ROUND_MAX = 16
@@ -107,6 +117,17 @@ export type StoryEntryView = {
   lengthMs?: number | null
 }
 
+export type SeatTurnView = { state: SeatStateName; startedAt: number | null; endedAt: number | null }
+
+export type SeatView = {
+  seat: string
+  state: SeatStateName
+  startedAt?: number | null
+  endedAt?: number | null
+  /** Every turn the seat took in the round, oldest first; absent on a source that keeps only the last. */
+  turns?: SeatTurnView[]
+}
+
 export type RoundView = {
   n: number
   startedAt: number | null
@@ -116,7 +137,7 @@ export type RoundView = {
   checksGreen: boolean | null
   agents: Record<string, 'working' | 'done' | 'escalated' | 'failed'>
   /** The round's seats by their recorded names, each with its state; empty when the source records no seats. */
-  seats: { seat: string; state: SeatStateName; startedAt?: number | null; endedAt?: number | null }[]
+  seats: SeatView[]
   confidence: number | null
   reviewers: ReviewerView[]
   findings: FindingCountsView | null
@@ -128,6 +149,18 @@ export type RoundView = {
  * One task, as the page may see it: presentation fields only. Never a gate read, a finding's text, a feed line or a
  * terminal line: a step's file or command is served only by the terminal endpoint below.
  */
+/** What ran a task, each as its Log recorded it; `null` for one that was not recorded. */
+export type RanView = {
+  /** The Vinaya release that started the run. */
+  release: string | null
+  /** The engine that drove it, its name and version. */
+  engine: string | null
+  /** The loop's id, which carries its own version. */
+  loop: string | null
+  /** The version of the rules the loop followed. */
+  rules: string | null
+}
+
 export type TaskView = {
   task: number
   title: string | null
@@ -141,6 +174,8 @@ export type TaskView = {
   startedAt?: number | null
   /** The round limit the current run recorded; `null` when it recorded none. */
   roundLimit?: number | null
+  /** What ran the current run; `null` or absent when its start is unknown. */
+  ran?: RanView | null
   /** When the task first ended ready in the current run; `null` while it is not ready. */
   readyAt?: number | null
   /** Total ms waited on a person over the waits that have ended in the current run; the open wait is not in it. */
@@ -266,7 +301,18 @@ function isSeat(v: unknown): boolean {
     typeof v.state === 'string' &&
     (SEAT_STATE_NAMES as readonly string[]).includes(v.state) &&
     isOptionalTime(v.startedAt) &&
-    isOptionalTime(v.endedAt)
+    isOptionalTime(v.endedAt) &&
+    (v.turns === undefined || (Array.isArray(v.turns) && v.turns.length <= TURNS_PER_SEAT_MAX && v.turns.every(isTurn)))
+  )
+}
+
+function isTurn(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    typeof v.state === 'string' &&
+    (SEAT_STATE_NAMES as readonly string[]).includes(v.state) &&
+    isNullableTime(v.startedAt) &&
+    isNullableTime(v.endedAt)
   )
 }
 
@@ -344,6 +390,10 @@ function isTimeZone(v: unknown): v is string {
   }
 }
 
+function isRan(v: unknown): v is RanView {
+  return isRecord(v) && [v.release, v.engine, v.loop, v.rules].every(isNullableText)
+}
+
 function isTask(v: unknown): v is TaskView {
   return (
     isRecord(v) &&
@@ -359,6 +409,7 @@ function isTask(v: unknown): v is TaskView {
     (v.roundLimit === undefined ||
       v.roundLimit === null ||
       (isInt(v.roundLimit) && v.roundLimit >= 1 && v.roundLimit <= ROUND_LIMIT_MAX)) &&
+    (v.ran === undefined || v.ran === null || isRan(v.ran)) &&
     isOptionalTime(v.readyAt) &&
     (v.waitedMs === undefined || (typeof v.waitedMs === 'number' && Number.isFinite(v.waitedMs) && v.waitedMs >= 0)) &&
     typeof v.state === 'string' &&

@@ -6,3 +6,6 @@ export const LAYER = {
   /** Everything that opens over the page: a dialog, a sheet, a menu, a list, a tooltip. */
   popup: 'z-50'
 } as const
+
+/** How far the page behind something open over it is blurred, its colours unchanged: menus, dialogs and sheets alike. */
+export const BACKDROP_BLUR = 'backdrop-blur-[3px]'

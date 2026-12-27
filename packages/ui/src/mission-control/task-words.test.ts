@@ -1,0 +1,49 @@
+import { describe, expect, test } from 'bun:test'
+import type { RanView, TaskView } from '@vinaya/mission-control'
+import { latestRan, roundBudget, stationOf, taskSentence } from './task-words'
+
+const ran = (loop: string): RanView => ({ release: '1.0.0', engine: null, loop, rules: null })
+const task = (fields: Partial<TaskView>) =>
+  ({ state: 'running', rounds: [], startedAt: null, ran: null, ...fields }) as TaskView
+
+describe('what ran, as About names it', () => {
+  const loop = task({ startedAt: 1, ran: ran('vinaya-dev-review-v2') })
+  const vibe = task({ startedAt: 2, ran: ran('vibe') })
+
+  test('passes over a newer vibe review for the newest loop run', () => {
+    expect(latestRan([loop, vibe], 'vinaya-strict')?.loop).toBe('vinaya-dev-review-v2')
+  })
+
+  test('is unknown when only vibe reviews ran', () => {
+    expect(latestRan([vibe], 'vinaya-strict')).toBeNull()
+  })
+})
+
+describe('a task title', () => {
+  test('drops the group, number and change type before the sentence', () => {
+    expect(taskSentence('[log-v1] 3 — feat(log): The server retries')).toBe('The server retries')
+    expect(taskSentence(null)).toBe('Task')
+  })
+})
+
+describe('the reviewers’ one tile', () => {
+  const seats = (...states: string[]) => states.map((state, i) => ({ seat: `seat-${i}`, state })) as never
+
+  test('shows what most needs a look, and done only when all are', () => {
+    expect(stationOf(seats('done', 'changes_requested'))).toBe('back')
+    expect(stationOf(seats('working', 'needs_you'))).toBe('waiting')
+    expect(stationOf(seats('done', 'done'))).toBe('done')
+    expect(stationOf(seats('done', 'not_started'))).toBe('idle')
+  })
+})
+
+describe('the rounds left', () => {
+  const rounds = [{ n: 2 }] as TaskView['rounds']
+
+  test('counts down to the limit, and says when it is unknown', () => {
+    expect(roundBudget(task({ rounds, roundLimit: 3 }))?.left).toBe('1 round left')
+    expect(roundBudget(task({ rounds, roundLimit: 2 }))?.left).toBe('no rounds left')
+    expect(roundBudget(task({ rounds }))?.left).toBe('round limit unknown')
+    expect(roundBudget(task({ rounds, state: 'merged' }))).toBeNull()
+  })
+})

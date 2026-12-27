@@ -9,7 +9,27 @@ import {
   LOCAL_CONFIG_FILENAME,
   VinayaConfigSchema
 } from '../../../../harness/processes/vinaya-strict/integration/config/compose.ts'
+import {
+  credentialVarNames,
+  type LaunchRepository,
+  type LogSourceSpec,
+  type RemoteIdentity,
+  type RepositorySource,
+  type SourceFailureCode,
+  type StudioRepository
+} from '@vinaya/mission-control-reading'
 import { isWellFormedHostName } from './session.ts'
+
+export {
+  credentialVarNames,
+  type LaunchRepository,
+  type LogSourceSpec,
+  type RemoteIdentity,
+  type RepositorySource,
+  resolveReadHeaders,
+  type SourceFailureCode,
+  type StudioRepository
+} from '@vinaya/mission-control-reading'
 
 /**
  * The repositories one Studio launch observes. The launcher names each checkout explicitly; this module turns every one
@@ -17,8 +37,6 @@ import { isWellFormedHostName } from './session.ts'
  * under its own root. Nothing here scans the
  * machine, changes the working directory, runs git, or reads the forge. This file runs under Node as shipped.
  */
-
-export type RemoteIdentity = { owner: string; repo: string }
 
 /**
  * The name a repository has on the wire and in a task page's address: `<owner>/<repo>`. A repository with no remote has
@@ -28,9 +46,6 @@ export function repositoryWireId(repository: { remote: RemoteIdentity | null }):
   return repository.remote ? `${repository.remote.owner}/${repository.remote.repo}` : null
 }
 
-/** What the launcher resolved, from local git only, for one checkout. */
-export type LaunchRepository = { root: string; remote: RemoteIdentity | null }
-
 /** The server-only startup context the launcher writes to the server's standard input. */
 export type LaunchContext = { secret: string; repositories: LaunchRepository[] }
 
@@ -39,26 +54,6 @@ export type LaunchContext = { secret: string; repositories: LaunchRepository[] }
  * with an optional port, and no secret, because the proxy holds the login.
  */
 export type TeamLaunchContext = { mode: 'team'; hostNames: string[]; repositories: LaunchRepository[] }
-
-/** Why a repository has no usable Log source. A failure is reported; no other source is ever chosen instead. */
-export type SourceFailureCode = 'invalid_config' | 'missing_read_credential' | 'logs_disabled'
-
-export type LogSourceSpec =
-  /** The repository's Log folder: `repoDir` holds each run's local copy, `<run>~<writer>~<index>.<signal>.jsonl`. */
-  | { kind: 'folder'; folderRoot: string; repoDir: string }
-  | {
-      kind: 'server'
-      /** `logs.otlp.url`: the repository's OpenTelemetry routes on its Log server; the records route is `<url>/records`. */
-      url: string
-      /** Raw `logs.readHeaders`, `${VAR}` references intact. Resolved only on the server to read; never sent to a browser. */
-      readHeaders: Record<string, string>
-    }
-
-export type RepositorySource =
-  | { ok: true; spec: LogSourceSpec }
-  | { ok: false; code: SourceFailureCode; message: string }
-
-export type StudioRepository = LaunchRepository & { source: RepositorySource }
 
 /** What a browser may see of one repository: never a header, a value, or a credential name's value. */
 export type RepositoryView = {
@@ -164,40 +159,8 @@ function repoFolderName(remote: RemoteIdentity | null): string {
   return remote ? `${remote.owner}-${remote.repo}` : 'unresolved'
 }
 
-const VAR_REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g
-
-/** The `${VAR}` names a header template references, sorted — never a value. */
-export function credentialVarNames(headers: Record<string, string>): string[] {
-  const names = new Set<string>()
-  for (const value of Object.values(headers)) {
-    for (const match of value.matchAll(VAR_REFERENCE)) names.add(match[1] as string)
-  }
-  return [...names].sort()
-}
-
 function credentialMissing(headers: Record<string, string>, env: Record<string, string | undefined>): boolean {
   return credentialVarNames(headers).some((name) => !env[name])
-}
-
-/**
- * The read headers with every `${VAR}` replaced by its value in `env`, for one request made on the server. Throws,
- * naming the variables and never a value, when one has no value.
- */
-export function resolveReadHeaders(
-  headers: Record<string, string>,
-  env: Record<string, string | undefined>
-): Record<string, string> {
-  const missing = credentialVarNames(headers).filter((name) => !env[name])
-  if (missing.length > 0) {
-    throw new Error(
-      `the read credential is missing — set ${missing.join(', ')} in the environment Studio is launched from (the value is never shown).`
-    )
-  }
-  const resolved: Record<string, string> = {}
-  for (const [key, value] of Object.entries(headers)) {
-    resolved[key] = value.replace(VAR_REFERENCE, (_match, name: string) => env[name] ?? '')
-  }
-  return resolved
 }
 
 function resolveSource(repository: LaunchRepository, deps: ResolveDeps): RepositorySource {

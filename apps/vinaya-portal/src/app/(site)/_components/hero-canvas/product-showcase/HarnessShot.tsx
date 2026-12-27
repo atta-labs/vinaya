@@ -1,7 +1,7 @@
 'use client'
 
 import { FileText, GitPullRequest } from 'lucide-react'
-import { type IconProps, cn } from '@vinaya/ui'
+import { type IconProps, type StationAt, StationTile, cn } from '@vinaya/ui'
 import type { ComponentType } from 'react'
 import { iconForName } from '../../icons/registry'
 
@@ -11,7 +11,7 @@ import { iconForName } from '../../icons/registry'
    ways back (the plan revised, changes requested) join the stations they span. */
 
 /** A station's state: not reached, working, done, or sent back. */
-export type At = 'idle' | 'working' | 'done' | 'back'
+export type At = Extract<StationAt, 'idle' | 'working' | 'done' | 'back'>
 
 export type Station = {
   key: string
@@ -64,19 +64,8 @@ export const WHY: readonly { title: string; line: string }[] = [
   }
 ]
 
-/** A station's tile and ink in each state: dim, full ink and pulsing, green, red and dashed. */
-export const TILE: Record<At, string> = {
-  idle: 'border-border text-muted-foreground/45',
-  working: 'border-foreground/45 text-foreground',
-  done: 'border-success/45 text-success',
-  back: 'border-dashed border-destructive/60 text-destructive'
-}
-
-/** The drawing's accent lines and dots take the state's one ink, as a seat's glyph does on the board. */
-export const ONE_INK = '[&_.stroke-ring]:stroke-current [&_.fill-ring]:fill-current'
-
-/** A station's square tile, its drawing inside in the state's ink. */
-export function StationTile({
+/** An agent of the team in its station tile: its drawings, or the document and the pull request of the line's ends. */
+export function AgentStation({
   station,
   at,
   size,
@@ -85,49 +74,24 @@ export function StationTile({
   station: Station
   at: At
   size: 'lg' | 'sm'
-  /** drawn faint, outside the stage on show: only the drawing fades, the tile's fill stays solid over the line */
   dim?: boolean
 }) {
   const lg = size === 'lg'
   const icons = station.icons.filter((icon) => icon !== undefined)
-  // two drawings stand one over the other in a taller tile, growing upward from the same foot as a single one
-  const tall = icons.length > 1
+  const double = icons.length > 1
   return (
-    <span
-      aria-hidden
-      className={cn(
-        'relative z-1 inline-flex shrink-0 items-center justify-center border bg-card transition-colors duration-500',
-        lg
-          ? tall
-            ? '-mt-12 h-28 w-16 rounded-xl'
-            : 'size-16 rounded-xl'
-          : tall
-            ? '-mt-10 h-22 w-12 rounded-xl'
-            : 'size-12 rounded-xl',
-        TILE[at],
-        ONE_INK
+    <StationTile at={at} size={size} double={double} dim={dim} aria-hidden>
+      {station.key === 'definition' ? (
+        <FileText className={lg ? 'size-7' : 'size-5'} strokeWidth={1.25} />
+      ) : station.key === 'pr' ? (
+        <GitPullRequest className={lg ? 'size-7' : 'size-5'} strokeWidth={1.25} />
+      ) : (
+        icons.map((Icon, i) => (
+          <span key={i} className={cn('inline-flex', double ? (lg ? 'size-10' : 'size-8') : lg ? 'size-11' : 'size-9')}>
+            <Icon size='fill' still />
+          </span>
+        ))
       )}
-    >
-      <span
-        className={cn(
-          'flex items-center transition-opacity duration-500',
-          tall && 'flex-col gap-1',
-          dim && 'opacity-45',
-          at === 'working' && 'motion-safe:animate-pulse'
-        )}
-      >
-        {station.key === 'definition' ? (
-          <FileText className={lg ? 'size-7' : 'size-5'} strokeWidth={1.25} />
-        ) : station.key === 'pr' ? (
-          <GitPullRequest className={lg ? 'size-7' : 'size-5'} strokeWidth={1.25} />
-        ) : (
-          icons.map((Icon, i) => (
-            <span key={i} className={cn('inline-flex', tall ? (lg ? 'size-10' : 'size-8') : lg ? 'size-11' : 'size-9')}>
-              <Icon size='fill' still />
-            </span>
-          ))
-        )}
-      </span>
-    </span>
+    </StationTile>
   )
 }

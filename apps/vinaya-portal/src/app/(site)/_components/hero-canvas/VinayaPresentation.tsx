@@ -1,5 +1,6 @@
 'use client'
 
+import { SeeLive } from '@/app/(site)/_components/SeeLive'
 import { AuraGlow } from '../AuraGlow'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
@@ -51,6 +52,8 @@ interface Section {
   points: Point[]
   more: Link
   command?: string
+  /** It presents what runs now, so it offers the way to the live screen. */
+  live?: boolean
 }
 
 const SECTIONS: Section[] = [
@@ -118,7 +121,8 @@ const SECTIONS: Section[] = [
       { title: 'Learn', line: 'What keeps costing you, found across your runs.' },
       { title: 'Improve', line: 'Each finding becomes a proposal you approve before it ships.' }
     ],
-    more: { label: 'Mission Control', href: brainPartHref(BRAIN_PARTS[0]) }
+    more: { label: 'Mission Control', href: brainPartHref(BRAIN_PARTS[0]) },
+    live: true
   },
   {
     id: 'start',
@@ -265,6 +269,7 @@ function PresentationSection({ section, index }: { section: Section; index: numb
           </div>
         ) : null}
         <MoreLink {...section.more} />
+        {section.live ? <SeeLive size='sm' /> : null}
       </ShowcaseHeading>
       <div aria-hidden data-section-visual={section.id} className='hidden h-full lg:block' />
     </section>
@@ -306,7 +311,12 @@ function useWide() {
    phone the points are tabs along the panel's top edge instead (ShowcasePanelTabs), the caption under the frame. */
 function ShowcaseStory({ section, index, stage }: { section: Section; index: number; stage: SectionStage }) {
   const wide = useWide()
-  const more = <MoreLink {...section.more} />
+  const more = (
+    <>
+      <MoreLink {...section.more} />
+      {section.live ? <SeeLive size='sm' /> : null}
+    </>
+  )
   return (
     <div id={section.id} className='relative px-4 pt-20 lg:px-10 lg:pt-32'>
       <LandingAura index={index} />

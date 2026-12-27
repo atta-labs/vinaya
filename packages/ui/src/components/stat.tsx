@@ -71,7 +71,7 @@ export function Stat({
           {label}
         </Text>
       ) : large ? (
-        <Text as='span' size='sm' tone='muted' leading='snug' data-slot='stat-label'>
+        <Text as='span' size='md' tone={emphasis ? undefined : 'muted'} leading='snug' data-slot='stat-label'>
           {label}
         </Text>
       ) : (
@@ -93,7 +93,7 @@ export function Stat({
           <Text
             key={at}
             as='span'
-            size={body ? 'md' : 'xs'}
+            size={body ? 'md' : 'sm'}
             weight={body ? 'normal' : undefined}
             tone='muted'
             data-slot='stat-note'

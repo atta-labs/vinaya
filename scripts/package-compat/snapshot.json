@@ -718,7 +718,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:cf1b18be59ffef54628854b6f3576e3562765525b954b0ac69d020f32efd3a3a"],
+            "ATTRIBUTE_NAMES": ["sha256:aa533f0798782c9ce2912cc10ea0b4dc2db030971f03a5184b0858d57b4bb96b"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -819,7 +819,7 @@
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:0b19fae34e78db3c7aa1d4e1451528b558e6f552b112bdbeb587da460e2b1f0f"],
+            "DevReviewLoopEventSchema": ["sha256:bd2730af03570e7e800a6967e9d10724826e2883b3812475e4a64b38031cb92c"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:8b738b15abd6b183e3089c5401bc0706ab6f2be48a03099275be37faeb508a23"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -847,7 +847,7 @@
             "FORBIDDEN_CONTENT_ATTRIBUTES": ["const FORBIDDEN_CONTENT_ATTRIBUTES: readonly string[]"],
             "FindingCategory": ["type FindingCategory = (typeof FINDING_CATEGORIES)[number];"],
             "FindingsCompared": [
-              "type FindingsCompared = { open: readonly string[]; resolved: readonly string[]; new: readonly string[]; recurring: readonly string[]; };"
+              "type FindingsCompared = { open: readonly string[]; resolved: readonly string[]; new: readonly string[]; recurring: readonly string[]; /** Durable finding identities; left out, all of them, by a writer that keeps none. Never an empty stand-in. */ openIds?: readonly string[]; carriedIds?: readonly string[]; newIds?: readonly string[]; resolvedIds?: readonly string[]; reopenedIds?: readonly string[]; };"
             ],
             "FixtureStoreOptions": [
               "type FixtureStoreOptions = { /** * Maximum records held before an append overflows the oldest. Omit for an * unbounded store. A capacity of `0` or less is treated as unbounded. */ capacity?: number; /** Home directory passed to `redact()` for absolute-path rewriting; defaults to `''` (no path rewriting, secret patterns still apply). */ home?: string; };"
@@ -924,7 +924,7 @@
               "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:abb5202e00d98f84a1a3315aa0249f83b4a737958c237a50937a8bbd01efa7b8"],
+            "LogEventSchema": ["sha256:bb6ca13e18ea9098db319d5919066916e29422cfbc3713a43abeb2b835d452c7"],
             "LogHandle": ["sha256:a85b03bb35997ef3c3b89a6173b3f51efc4ac8e7e38d1880a513fda1bbc420ac"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
@@ -1249,7 +1249,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:cf1b18be59ffef54628854b6f3576e3562765525b954b0ac69d020f32efd3a3a"],
+            "ATTRIBUTE_NAMES": ["sha256:aa533f0798782c9ce2912cc10ea0b4dc2db030971f03a5184b0858d57b4bb96b"],
             "AttributeName": ["type AttributeName = (typeof ATTRIBUTE_NAMES)[keyof typeof ATTRIBUTE_NAMES];"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
@@ -1492,7 +1492,7 @@
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:0b19fae34e78db3c7aa1d4e1451528b558e6f552b112bdbeb587da460e2b1f0f"],
+            "DevReviewLoopEventSchema": ["sha256:bd2730af03570e7e800a6967e9d10724826e2883b3812475e4a64b38031cb92c"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:8b738b15abd6b183e3089c5401bc0706ab6f2be48a03099275be37faeb508a23"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -1550,7 +1550,7 @@
               "const LineageSchema: z.ZodObject<{ run: z.ZodNullable<z.ZodString>; attempt: z.ZodNullable<z.ZodNumber>; parent: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { run: string | null; attempt: number | null; parent: string | null; }, { run: string | null; attempt: number | null; parent: string | null; }>"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:abb5202e00d98f84a1a3315aa0249f83b4a737958c237a50937a8bbd01efa7b8"],
+            "LogEventSchema": ["sha256:bb6ca13e18ea9098db319d5919066916e29422cfbc3713a43abeb2b835d452c7"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -2085,7 +2085,7 @@
             ],
             "ExitKind": ["type ExitKind = 'finished' | 'paused' | 'restarted' | 'error' | 'signal';"],
             "FindingsCompared": [
-              "type FindingsCompared = { open: readonly string[]; resolved: readonly string[]; new: readonly string[]; recurring: readonly string[]; };"
+              "type FindingsCompared = { open: readonly string[]; resolved: readonly string[]; new: readonly string[]; recurring: readonly string[]; /** Durable finding identities; left out, all of them, by a writer that keeps none. Never an empty stand-in. */ openIds?: readonly string[]; carriedIds?: readonly string[]; newIds?: readonly string[]; resolvedIds?: readonly string[]; reopenedIds?: readonly string[]; };"
             ],
             "ForgeRefusal": ["type ForgeRefusal = ForgeWrite & { why: string; };"],
             "ForgeWrite": ["type ForgeWrite = { action: string; target: string; };"],

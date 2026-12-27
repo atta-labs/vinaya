@@ -1,10 +1,10 @@
 /** Vinaya Brain's screens, in the order the header shows them; Brain opens on Mission Control. */
-export const STUDIO_SCREENS = [
+export const STUDIO_SCREENS: readonly { label: string; href: string; soon?: boolean }[] = [
   { label: 'Mission Control', href: '/mission-control' },
   { label: 'Statistics', href: '/statistics' },
-  { label: 'Findings', href: '/findings' },
-  { label: 'Proposals', href: '/proposals' }
-] as const
+  { label: 'Findings', href: '/findings', soon: true },
+  { label: 'Proposals', href: '/proposals', soon: true }
+]
 
 /** The page-address search parameter that keeps the repository filter's choice. */
 export const REPOSITORY_PARAM = 'repository'
@@ -31,7 +31,7 @@ export function isOnScreen(pathname: string | null, href: string): boolean {
   return path === href || path.startsWith(`${href}/`)
 }
 
-/** The page-address search parameter that keeps the scope menu's workflow; Vinaya strict is left out. */
+/** The page-address search parameter that keeps the About's workflow choice; Vinaya strict is left out. */
 export const WORKFLOW_PARAM = 'process'
 
 /** `href` carrying the chosen repository and workflow, so the choice survives moving between screens. */

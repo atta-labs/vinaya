@@ -216,6 +216,17 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
   },
   { test: 'packages/ui/src/focus.test.ts', roots: ['packages/ui/src/'], trigger: 'content' },
   {
+    test: 'apps/vinaya-portal/src/app/design-system/brain-samples.test.ts',
+    roots: ['apps/vinaya-portal/src/app/design-system/_components/product/brain/'],
+    trigger: 'content'
+  },
+  // Runs the Log's command line in a scratch folder; the only repository file it names is that entry.
+  {
+    test: 'packages/log-sdk/tests/hooks-mark.test.ts',
+    roots: ['packages/log-sdk/src/bin/vinaya-log.ts'],
+    trigger: 'listed-files'
+  },
+  {
     test: 'harness/processes/vinaya-strict/checks/docs/docs-coherence.test.ts',
     roots: ['harness/processes/vinaya-strict/checks/docs/fixtures/docs-coherence/'],
     trigger: 'content'

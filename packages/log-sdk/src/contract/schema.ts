@@ -513,7 +513,14 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       open: z.array(z.string()),
       resolved: z.array(z.string()),
       new: z.array(z.string()),
-      recurring: z.array(z.string())
+      recurring: z.array(z.string()),
+      // Durable finding identities, present together and only for a run that keeps a finding ledger. The four lists
+      // above match by wording; these do not.
+      open_ids: z.array(z.string()).optional(),
+      carried_ids: z.array(z.string()).optional(),
+      new_ids: z.array(z.string()).optional(),
+      resolved_ids: z.array(z.string()).optional(),
+      reopened_ids: z.array(z.string()).optional()
     })
     .strict(),
   z

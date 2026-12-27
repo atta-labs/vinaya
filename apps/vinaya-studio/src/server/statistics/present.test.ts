@@ -34,7 +34,8 @@ function seat(name: string, extra: Partial<SeatSummary> = {}): SeatSummary {
     agentTimeMs: known(1000),
     intervals: [],
     unfinishedSpans: 0,
-    inputTokens: known(100),
+    // The input includes its cache reads.
+    inputTokens: known(800),
     outputTokens: known(200),
     cacheReadTokens: known(700),
     cost: U('no cost recorded'),
@@ -130,6 +131,21 @@ describe('the filters', () => {
   })
 })
 
+describe('what ran', () => {
+  test('names each version the runs recorded, the first and last of many, and how many recorded none', () => {
+    const runs = ['0.5.9', '0.5.10', '0.5.8', '0.5.11'].map((rules, at) =>
+      run(`v${at}`, { processVersion: known(rules), ...(at < 2 ? { cliVersion: known(`1.${at}`) } : {}) })
+    )
+    const picture = presentStatisticsPicture(runs, ALL, NOW, { repositoryOf: () => null, sources: [] })
+    expect(picture.kind === 'answers' ? picture.ran : null).toEqual([
+      { what: 'Vinaya', value: '1.0, 1.1', notRecorded: 2 },
+      { what: 'Engine', value: null, notRecorded: 4 },
+      { what: 'Loop', value: null, notRecorded: 4 },
+      { what: 'Loop rules', value: '0.5.8 to 0.5.11 · 4 versions', notRecorded: 0 }
+    ])
+  })
+})
+
 describe('the project filter', () => {
   const REGISTRY = parseProjectRegistry(
     [
@@ -211,7 +227,7 @@ describe('the picture', () => {
       'Q10',
       'Q11'
     ])
-    expect(picture.coverage).toEqual({ read: 4, used: 2, unfinished: 1, noWorkReference: 1 })
+    expect(picture.coverage).toEqual({ read: 4, used: 2, unfinished: 1, noWorkReference: 1, vibe: 0, tests: 0 })
     expect(picture.gap).toBeNull()
     const q1 = picture.answers[0]
     expect(q1?.figure).toBe('1/2')
@@ -223,10 +239,10 @@ describe('the picture', () => {
     if (picture.kind !== 'answers') throw new Error(picture.kind)
     const byId = Object.fromEntries(picture.answers.map((a) => [a.id, a]))
     expect(byId.q7?.figure).toBeNull()
-    expect(byId.q7?.unknowns[0]?.what).toBe('Determinism')
+    expect(byId.q7?.unknowns[0]?.what).toBe('Changed CI results')
     expect(byId.q3?.unknowns[0]).toEqual({
       what: 'Cost in money for 2 seats',
-      why: 'their agents report tokens, not price'
+      why: 'some of their turns recorded no price'
     })
     expect(byId.q5?.bars.find((b) => b.label === 'escapes: reverts')?.state).toBe('unknown')
     expect(picture.counts.find((c) => c.label === 'ESCAPES')?.value).toBe('?')
@@ -241,8 +257,47 @@ describe('the picture', () => {
     if (picture.kind !== 'answers') throw new Error(picture.kind)
     const q5 = picture.answers.find((a) => a.id === 'q5')
     expect(q5?.figure).toBe('1')
-    expect(q5?.figureLabel).toBe('check failures; findings resolved unknown')
-    expect(q5?.bars.find((b) => b.label === 'findings resolved')?.state).toBe('unknown')
+    expect(q5?.figureLabel).toBe('failed checks; findings gone a round later unknown')
+    expect(q5?.bars.find((b) => b.label === 'findings gone a round later')?.state).toBe('unknown')
+  })
+
+  test('a check that was cancelled or timed out is told apart from one that failed', () => {
+    const of = (name: string, result: string) => ({ name, version: '1', result, round: 1 })
+    const mixed = run('a', {
+      failedNames: known(['lint', 'slow']),
+      notPassed: [of('lint', 'fail'), of('lint', 'timeout'), of('ci', 'failure'), of('slow', 'cancelled')]
+    })
+    const picture = presentStatisticsPicture([mixed], ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    const q5 = picture.answers.find((a) => a.id === 'q5')
+    expect(q5?.figure).toBe('2')
+    expect(q5?.note?.lead).toBe('2 more')
+    const q6 = picture.answers.find((a) => a.id === 'q6')
+    expect(q6?.bars.map((b) => `${b.label} ${b.value}`)).toEqual(['lint 1 failure', 'ci 1 failure'])
+    expect(q6?.figureLabel).toBe('1 of 2 check failures')
+    expect(q6?.note?.lead).toBe('2 more')
+  })
+
+  test('a run a test file wrote stands behind no figure and is counted beside them', () => {
+    const picture = presentStatisticsPicture([run('a'), run('t', { testFile: 'engine.test.ts' })], ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    expect(picture.coverage).toMatchObject({ read: 1, used: 1, tests: 1 })
+    expect(picture.answers.find((a) => a.id === 'q1')?.figure).toBe('1/1')
+  })
+
+  test('versions are drawn most runs first, and a run or a green round with no figure is named', () => {
+    const runs = [
+      run('a', { processVersion: known('0.1') }),
+      run('b', { processVersion: known('0.2') }),
+      run('c', { processVersion: known('0.2') }),
+      run('d', { processVersion: U(), roundSummaries: [round(1, { filesChanged: U() })] })
+    ]
+    const picture = presentStatisticsPicture(runs, ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    const q9 = picture.answers.find((a) => a.id === 'q9')
+    expect(q9?.bars.map((b) => b.label)).toEqual(['0.2', '0.1'])
+    expect(q9?.unknowns.map((u) => u.what)).toContain('Version of 1 run')
+    expect(picture.answers.find((a) => a.id === 'q10')?.unknowns[0]?.what).toBe('Size of 1 green run')
   })
 
   test('a seat bar adds only the tasks the seat recorded in full, and names the ones it left out', () => {
@@ -266,19 +321,121 @@ describe('the picture', () => {
     expect(q3?.unknowns[0]?.what).toBe('Tokens of 2 seats on tasks')
   })
 
-  test('tokens count input, output and cache reads; time is the median run', () => {
+  test('tokens count input, output and cache reads; time is the median run, start to end', () => {
     const picture = presentStatisticsPicture([run('a'), run('b', { workRef: known('2536') })], ALL, NOW, READ)
     if (picture.kind !== 'answers') throw new Error(picture.kind)
     const q3 = picture.answers.find((a) => a.id === 'q3')
     expect(q3?.figure).toBe('2K')
     expect(q3?.coverage).toBe('2 runs · 2 of 2 tasks recorded every seat')
     const q4 = picture.answers.find((a) => a.id === 'q4')
-    expect(q4?.figure).toBe('10m 00s')
+    // The run's own start and end count, never its recorded total, which may leave its pauses out.
+    expect(q4?.figure).toBe('1m 00s')
     expect(q4?.bars.map((b) => `${b.label} ${b.value}`)).toEqual([
       'agents working 5m 00s',
       'checks 2m 00s',
-      'waiting 0s'
+      'paused unknown'
     ])
+  })
+
+  test('pauses are read over the runs that paused, and a run the sweep closed has no length of its own', () => {
+    const swept = run('c', { endedAt: known(new Date(NOW).toISOString()), sweptBecause: 'pull request merged' })
+    const paused = run('b', { pauses: 1, waitedMs: known(30_000) })
+    const picture = presentStatisticsPicture([run('a'), paused, swept], ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    const q4 = picture.answers.find((a) => a.id === 'q4')
+    expect(q4?.figure).toBe('1m 00s')
+    expect(q4?.bars.at(-1)?.value).toBe('30s · 1 of 3 runs paused')
+  })
+
+  describe('vibe issues', () => {
+    const review = (id: string, issue: string, day: number, extra: Partial<RunSummary> = {}) =>
+      run(id, {
+        processName: known('vibe'),
+        workRef: known(`acme/widgets#${issue}`),
+        startedAt: known(new Date(NOW - day * DAY).toISOString()),
+        outcome: known('ready'),
+        totalMs: known(120_000),
+        seats: [seat('code-reviewer', { models: ['fable'] }), seat('security', { models: ['fable'] })],
+        ...extra
+      })
+    const stopped = (error: string) => ({ outcome: known('stopped'), exitError: error })
+    const reviews = [
+      review('r1', '10', 3, stopped('review_failed')),
+      review('r2', '10', 2.5, stopped('review_refused')),
+      review('r3', '10', 2),
+      review('r4', '11', 5),
+      review('r5', '12', 40)
+    ]
+    const merges = [
+      { workRef: '10', atMs: NOW - DAY },
+      { workRef: '99', atMs: NOW }
+    ]
+    const vibeOf = (filters: StatisticsFilters, read: Parameters<typeof presentStatisticsPicture>[3] = READ) => {
+      const picture = presentStatisticsPicture([run('a'), ...reviews], filters, NOW, read)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      return picture
+    }
+    const card = (picture: ReturnType<typeof vibeOf>, number: string) => {
+      const found = picture.vibe?.cards.find((c) => c.number === number)
+      if (!found) throw new Error(`no card ${number}`)
+      return found
+    }
+    const values = (c: ReturnType<typeof card>) => c.bars.map((b) => `${b.label}: ${b.value}`)
+
+    test('are measured by the issue, apart from every answer', () => {
+      const picture = vibeOf(ALL, { ...READ, merges })
+      const alone = presentStatisticsPicture([run('a')], ALL, NOW, READ)
+      expect(picture.answers).toEqual(alone.kind === 'answers' ? alone.answers : [])
+      expect(card(picture, 'V1').figure).toBe('3/3')
+      expect(values(card(picture, 'V2'))).toEqual(['1 review: 2 issues', '2 reviews: 0 issues', '3 or more: 1 issue'])
+      expect(values(card(picture, 'V3'))).toEqual([
+        'both approved: 3',
+        'a reviewer did not approve or finish: 1',
+        'the review itself stopped: 1'
+      ])
+      expect(values(card(picture, 'V6'))).toEqual(['fable: 5 of 5 reviews'])
+      expect(picture.vibe?.notRecorded.length).toBeGreaterThan(0)
+    })
+
+    test('join a merge to its issue by number, and say which merges are not recorded', () => {
+      const time = card(vibeOf(ALL, { ...READ, merges }), 'V4')
+      expect(time.figure).toBe('48h 00m')
+      expect(time.unknowns[0]?.what).toBe('Merge of 2 issues')
+      const unread = card(vibeOf(ALL), 'V4')
+      expect(unread.figure).toBeNull()
+      expect(unread.unknowns[0]?.what).toBe('Merges')
+    })
+
+    test('leave an issue out of the tokens when one of its reviews has no count', () => {
+      const partial = review('r6', '11', 4, { seats: [seat('security', { inputTokens: U() })] })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, partial], ALL, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(card(picture, 'V5').unknowns[0]?.what).toBe('Tokens of 1 issue')
+    })
+
+    test('belong to the period of their first review, and to no project and no other process', () => {
+      expect(card(vibeOf({ ...ALL, period: '30d' }), 'V1').figure).toBe('2/2')
+      const none = presentStatisticsPicture([run('a')], ALL, NOW, READ)
+      expect(none.kind === 'answers' && 'vibe' in none).toBe(false)
+      const inProject = presentStatisticsPicture(
+        [run('a', { projects: known(['Portal']) }), ...reviews],
+        { ...ALL, project: 'Portal' },
+        NOW,
+        READ
+      )
+      expect(inProject.kind === 'answers' && 'vibe' in inProject).toBe(false)
+    })
+  })
+
+  test('paired work is counted beside the runs, and a run another took over is not called a failure', () => {
+    const vibe = run('v', { processName: known('vibe'), workflow: 'vibe' })
+    const takenOver = run('b', { stopRule: U(), sweptBecause: 'continued as run a' })
+    const picture = presentStatisticsPicture([run('a'), takenOver, vibe], ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    expect(picture.coverage).toMatchObject({ read: 2, used: 2, vibe: 1 })
+    const q1 = picture.answers.find((a) => a.id === 'q1')
+    expect(q1?.figure).toBe('1/2')
+    expect(q1?.note?.lead).toBe('1 of the 1 not green')
   })
 
   test('a change-size band of fewer than five runs shows its count, hatched, and the card says why', () => {
@@ -296,7 +453,7 @@ describe('one answer opened', () => {
   test('Q1 lists each model with its rounds and the runs behind it', () => {
     const runs = [run('a'), run('b', { rounds: known(2), workRef: known('Task 1') })]
     const detail = presentStatisticsDetail('q1', runs, ALL, NOW, READ)
-    expect(detail?.keyLabel).toBe('MODEL')
+    expect(detail?.keyLabel).toBe('Model')
     const row = detail?.rows[0]
     expect(row?.key).toBe('sonnet')
     expect(row?.runCount).toBe(2)

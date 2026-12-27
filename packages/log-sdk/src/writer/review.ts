@@ -23,6 +23,12 @@ export type FindingsCompared = {
   resolved: readonly string[]
   new: readonly string[]
   recurring: readonly string[]
+  /** Durable finding identities; left out, all of them, by a writer that keeps none. Never an empty stand-in. */
+  openIds?: readonly string[]
+  carriedIds?: readonly string[]
+  newIds?: readonly string[]
+  resolvedIds?: readonly string[]
+  reopenedIds?: readonly string[]
 }
 
 const isCategory = (value: string | undefined): value is string =>
@@ -61,7 +67,12 @@ export function findingsCompared(core: WriterCore, detail: FindingsCompared): vo
       [A.findingsOpen]: [...detail.open],
       [A.findingsResolved]: [...detail.resolved],
       [A.findingsNew]: [...detail.new],
-      [A.findingsRecurring]: [...detail.recurring]
+      [A.findingsRecurring]: [...detail.recurring],
+      [A.findingsOpenIds]: detail.openIds && [...detail.openIds],
+      [A.findingsCarriedIds]: detail.carriedIds && [...detail.carriedIds],
+      [A.findingsNewIds]: detail.newIds && [...detail.newIds],
+      [A.findingsResolvedIds]: detail.resolvedIds && [...detail.resolvedIds],
+      [A.findingsReopenedIds]: detail.reopenedIds && [...detail.reopenedIds]
     },
     core.current.round ?? runSpanRef(core)
   )

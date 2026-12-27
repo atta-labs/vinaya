@@ -1,18 +1,25 @@
 'use client'
 
 import type { CMSTheme } from '@vinaya/cms'
-import { MOCK_LOOP, mockMissionControl, mockTerminalLines, type TerminalLineView } from '@vinaya/mission-control'
+import {
+  MOCK_LOOP,
+  MOCK_REPOSITORY,
+  mockMissionControl,
+  mockTerminalLines,
+  type TerminalLineView
+} from '@vinaya/mission-control'
 import { DEFAULT_STATISTICS_FILTERS, statisticsPageLinks } from '@vinaya/statistics'
 import { demoStatisticsPicture } from '@vinaya/statistics/demo'
 import {
+  BrainHeader,
   LiveList,
   MOCK_LINKS,
   MotionProvider,
   StatisticsBoard,
+  TaskSummary,
   TerminalView,
   Text,
   ThemeSwitch,
-  VinayaBrainIcon,
   cn,
   useNearBuild
 } from '@vinaya/ui'
@@ -32,6 +39,7 @@ const BOARD_STATE = mockMissionControl(BOARD_AT)
    show has time to write */
 const SHOW_TASK = 2592
 const SHOWN_LINES = 28
+const SHOW_ROW = BOARD_STATE.repositories.mock?.tasks[SHOW_TASK]
 const SHOW_LINES: readonly TerminalLineView[] = (() => {
   let most: TerminalLineView[] = []
   for (let after = 0; after < MOCK_LOOP * 1_000; after += 5_000) {
@@ -44,7 +52,13 @@ const STATS_PICTURE = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
 const STATS_LINKS = statisticsPageLinks('/brain/statistics', null)
 
 /* Brain's screens, as its header names them */
-const TABS = ['Mission Control', 'Statistics', 'Findings', 'Proposals'] as const
+const SCREENS = [
+  { label: 'Mission Control', href: '/brain/mission-control' },
+  { label: 'Statistics', href: '/brain/statistics' },
+  { label: 'Findings' },
+  { label: 'Proposals' }
+]
+const nothing = () => {}
 
 /* the show, in beats of BEAT ms: the board; the pointer opens a task, whose terminal comes up beside the board and
    writes its lines; the pointer opens Statistics, which scrolls down its answers; the pointer goes back to Mission
@@ -105,7 +119,7 @@ const StillBoard = memo(function StillBoard({ seconds }: { seconds: number }) {
 const StillTerminal = memo(function StillTerminal() {
   return (
     <TerminalView
-      repository='atta-labs/vinaya'
+      repository={MOCK_REPOSITORY}
       task={SHOW_TASK}
       lines={SHOW_LINES}
       leftOut={0}
@@ -122,26 +136,21 @@ const StillStatistics = memo(function StillStatistics() {
   return <StatisticsBoard picture={STATS_PICTURE} links={STATS_LINKS} processChips={false} asPicture />
 })
 
-/** Brain's header: its mark, its name and its screens, the open one lit. */
+/** The Brain's own header over the screen, the open screen lit. */
 function StudioBar({ on }: { on: 'Mission Control' | 'Statistics' }) {
   return (
-    <div className='flex h-14 flex-none items-center gap-6 overflow-hidden border-b border-border px-5 whitespace-nowrap'>
-      <span className='flex items-center gap-2'>
-        <VinayaBrainIcon className='size-6' />
-        <Text as='span' size='sm' weight='medium'>
-          Vinaya Brain
-        </Text>
-      </span>
-      <span className='flex items-center gap-1'>
-        {TABS.map((tab) => (
-          <span key={tab} data-tab={tab} className={cn('rounded-md px-3 py-1.5', tab === on && 'bg-accent')}>
-            <Text as='span' size='sm' tone={tab === on ? undefined : 'muted'}>
-              {tab}
-            </Text>
-          </span>
-        ))}
-      </span>
-    </div>
+    <BrainHeader
+      homeHref='/brain/mission-control'
+      screens={SCREENS.map((screen) => ({ ...screen, active: screen.label === on }))}
+      pulse={{ tone: 'live', text: 'live' }}
+      repositories={[{ name: MOCK_REPOSITORY, tasks: Object.keys(BOARD_STATE.repositories.mock?.tasks ?? {}).length }]}
+      chosen={MOCK_REPOSITORY}
+      onChoose={nothing}
+      workflow='vinaya-strict'
+      onChooseWorkflow={nothing}
+      lastUpdate='12:00:00 UTC'
+      website='/'
+    />
   )
 }
 
@@ -209,8 +218,8 @@ function Board({ still, off, opens = 'mission' }: { still: boolean; off: boolean
       rest: { x: frame.width * 0.62, y: frame.height * 0.7 },
       drawer: { x: frame.width * 0.78, y: frame.height * 0.55 },
       row: at(`[data-task-row][data-task="${SHOW_TASK}"]`, 0.3) ?? at('[data-task-row]', 0.3),
-      stats: at('[data-tab="Statistics"]', 0.4, 0.6),
-      mission: at('[data-tab="Mission Control"]', 0.4, 0.6)
+      stats: at('a[href="/brain/statistics"]', 0.4, 0.6),
+      mission: at('a[href="/brain/mission-control"]:not([aria-label])', 0.4, 0.6)
     })
   }, [inView, built])
   const { onStats, drawer, pressed } = scene
@@ -241,13 +250,18 @@ function Board({ still, off, opens = 'mission' }: { still: boolean; off: boolean
                 animate={{ x: drawer ? '0%' : '102%' }}
                 transition={{ duration: 0.35, ease: [0.32, 0.72, 0, 1] }}
               >
-                <div className='flex flex-col gap-1 border-b border-border px-5 py-3'>
-                  <Text as='span' size='xs' family='mono' tone='muted'>
-                    atta-labs/vinaya · #{SHOW_TASK}
-                  </Text>
-                  <Text as='span' size='sm' weight='medium'>
-                    {BOARD_STATE.repositories.mock?.tasks[SHOW_TASK]?.title}
-                  </Text>
+                <div className='flex border-b border-border px-6 py-4'>
+                  {SHOW_ROW && (
+                    <TaskSummary
+                      repository={MOCK_REPOSITORY}
+                      task={SHOW_ROW}
+                      title={
+                        <Text as='span' size='xl' weight='medium' leading='snug'>
+                          {SHOW_ROW.title}
+                        </Text>
+                      }
+                    />
+                  )}
                 </div>
                 <div ref={terminal} className='flex min-h-0 flex-1 flex-col p-3'>
                   {whole && built > 1 && <StillTerminal />}

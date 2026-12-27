@@ -21,6 +21,8 @@ export type MockRound = {
   readonly fails?: readonly [check: string, words: string]
   readonly code?: readonly MockFinding[]
   readonly security?: readonly MockFinding[]
+  /** The seat whose turn records no token count, so the screens show one as unknown. */
+  readonly uncounted?: MockSeat
   /** Ends the round waiting on a person: who asked, the question, the decision, and how long the answer took (s). */
   readonly ruling?: {
     readonly by: MockReviewer
@@ -852,7 +854,11 @@ const RUNS = {
           ]
         ]
       },
-      { files: ['apps/log-server/src/migrations/run.ts', 'docs/runbooks/migrations.md'], confidence: 96 }
+      {
+        files: ['apps/log-server/src/migrations/run.ts', 'docs/runbooks/migrations.md'],
+        confidence: 96,
+        uncounted: 'security'
+      }
     ]
   },
   2637: {

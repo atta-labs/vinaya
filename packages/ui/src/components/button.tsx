@@ -18,6 +18,8 @@ const buttonVariants = cva(
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
         ghost: 'hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50',
         link: 'text-primary underline-offset-4 hover:underline',
+        // a way to something that is running now: the soft success fill, in plain ink
+        live: 'border border-success/40 bg-success/12 text-foreground hover:bg-success/20',
         // an outline button at regular weight, for quiet controls
         subtle:
           'border bg-background font-normal hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50',
@@ -55,6 +57,8 @@ type ButtonProps = React.ComponentProps<'button'> &
      * keeps its width, its name and the keyboard's focus. A link (`asChild`) has no such state.
      */
     loading?: boolean
+    /** A disabled button that keeps the keyboard's focus: said to be disabled, and faded as one. */
+    accessibleWhenDisabled?: boolean
   }
 
 /** While it works: its words and signs unseen, not gone, so it keeps its width and its name. */
@@ -68,10 +72,16 @@ function Button({
   asChild = false,
   loading = false,
   disabled,
+  accessibleWhenDisabled,
   children,
   ...props
 }: ButtonProps) {
-  const classes = cn(buttonVariants({ variant, size }), loading && !asChild && LOADING, className)
+  const classes = cn(
+    buttonVariants({ variant, size }),
+    loading && !asChild && LOADING,
+    accessibleWhenDisabled && disabled && !loading && 'cursor-not-allowed opacity-50',
+    className
+  )
   const data = { 'data-slot': 'button', 'data-variant': variant, 'data-size': size }
 
   // A link (or any element) passed with asChild keeps its own role: Ariakit's
@@ -99,7 +109,7 @@ function Button({
       aria-busy={loading || props['aria-busy']}
       // a button that turns `disabled` while it has the focus drops it, so a working one is only said to be
       disabled={loading || disabled}
-      accessibleWhenDisabled={loading && !disabled ? true : undefined}
+      accessibleWhenDisabled={loading && !disabled ? true : accessibleWhenDisabled}
     >
       {children}
       {loading ? (

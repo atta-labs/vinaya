@@ -93,6 +93,9 @@ const board = (props: {
     )
   )
 const html = (state: MissionControlState) => board({ state, now: NOW })
+/** A row's recorded facts as markup: repository, number, model and machine, each its own word. */
+const facts = (repository: string, n: number, model: string, machine: string) =>
+  `${repository}</span><span>#${n}</span><span>${model}</span><span>${machine}</span>`
 
 describe('the connected list scope', () => {
   const two = stateOf([repo('widgets', [task(7)]), repo('gadgets', [task(8)])])
@@ -138,12 +141,22 @@ describe('the live list rows', () => {
     const untitled = out.split('data-task="2"')[1] ?? ''
     expect(untitled).toContain('data-cell="title"')
     expect(untitled).toContain('>Task</span>')
-    expect(untitled).toContain('acme/widgets · #2 · opus · machine unknown')
+    expect(untitled).toContain(facts('acme/widgets', 2, 'opus', 'machine unknown'))
   })
 
   it('lays the row out left to right: state icon, title and label, rounds, pull request, now-line, last sign', () => {
     const out = html(
-      stateOf([repo('widgets', [task(3, { state: 'ready_to_merge', pr: 42, prState: 'approved', model: 'opus' })])])
+      stateOf([
+        repo('widgets', [
+          task(3, {
+            state: 'ready_to_merge',
+            pr: 42,
+            prState: 'approved',
+            model: 'opus',
+            rounds: [round(1, [{ seat: 'developer', state: 'done' }])]
+          })
+        ])
+      ])
     )
     const row = out.split('data-task-row')[1] ?? ''
     const at = (needle: string) => row.indexOf(needle)
@@ -160,7 +173,7 @@ describe('the live list rows', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
     // the state is named on hover and to assistive technology, with no word beside the icon
     expect(row).toContain('title="Ready to merge"')
-    expect(row).toContain('acme/widgets · #3 · opus · machine unknown')
+    expect(row).toContain(facts('acme/widgets', 3, 'opus', 'machine unknown'))
     expect(row).toContain('Round 1 under way')
     expect(row).toContain('ready unknown')
     expect(row).not.toContain('confidence')
@@ -213,8 +226,16 @@ describe('seat glyphs', () => {
     expect(out).toContain('>accessibility</span>')
   })
 
-  it('tells all six states apart by tint, line and wash, and by a text equivalent', () => {
-    const states = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+  it('tells all seven states apart by tint, line and wash, and by a text equivalent', () => {
+    const states = [
+      'not_started',
+      'working',
+      'done',
+      'changes_requested',
+      'needs_you',
+      'no_word',
+      'no_verdict'
+    ] as const
     const out = html(
       stateOf([
         repo('widgets', [
@@ -230,45 +251,68 @@ describe('seat glyphs', () => {
       ])
     )
     const glyphs = out.match(/<span[^>]*data-glyph=""[^>]*>/g) ?? []
-    expect(glyphs).toHaveLength(6)
+    expect(glyphs).toHaveLength(7)
     // no ring around the agent icon: the state is its tint, its line and its wash, and the words on hover
     expect(out).not.toContain('data-ring')
     const signature = glyphs.map((g) => g.match(/class="([^"]*)"/)?.[1] ?? '')
-    expect(new Set(signature).size).toBe(6)
-    for (const label of ['not started', 'working', 'done', 'changes requested', 'needs a person', 'no word back']) {
+    expect(new Set(signature).size).toBe(7)
+    for (const label of [
+      'not started',
+      'working',
+      'done',
+      'changes requested',
+      'needs a person',
+      'no word back',
+      'finished, no verdict recorded'
+    ]) {
       expect(out).toContain(`aria-label="developer: ${label}"`)
     }
   })
 
-  it('heads the rounds R1, R2 and on, three columns at least, one per round past that, in a window three rounds wide', () => {
-    const rounds = [1, 2, 3, 4, 5].map((n) => round(n, [{ seat: 'developer', state: 'done' }]))
-    const out = html(stateOf([repo('widgets', [task(1, { rounds })])]))
-    expect(out).toContain('>R1<')
-    expect(out).toContain('>R5<')
-    expect(out).toContain('data-round-columns="5"')
-    expect(out).toContain('minmax(320px,1fr)')
-    expect(out).toContain('overflow-x-auto')
-    const few = html(stateOf([repo('widgets', [task(1, { rounds: rounds.slice(0, 1) })])]))
-    expect(few).toContain('data-round-columns="3"')
-    expect(few).toContain('>R3<')
+  it('draws each recorded round in order, numbered, with its time and outcome, and the rounds the limit still allows', () => {
+    const rounds = [2, 1].map((n) => ({
+      ...round(n, [{ seat: 'developer', state: 'done' as const }]),
+      wallMs: n * MIN,
+      outcome: n === 1 ? ('changes_requested' as const) : ('green' as const)
+    }))
+    const out = html(stateOf([repo('widgets', [task(1, { rounds, roundLimit: 6 })])]))
+    expect([...out.matchAll(/data-round-label="(\d+)"/g)].map((m) => m[1])).toEqual(['1', '2'])
+    expect(out).toContain('1m 00s')
+    expect(out).toContain('Changes requested')
+    expect(out).toContain('Green')
+    expect(out).toContain('4 rounds left')
+    expect(out).toContain('Round 2 of 6,')
+    expect(html(stateOf([repo('widgets', [task(1, { rounds })])]))).toContain('round limit unknown')
+    expect(html(stateOf([repo('widgets', [task(1)])]))).toContain('No round yet')
+    const merged = task(1, { rounds, roundLimit: 6, state: 'merged', prState: 'merged', prStateSince: NOW })
+    expect(html(stateOf([repo('widgets', [merged])]))).not.toContain('rounds left')
     // identity (state icon, title) comes before the rounds
     const row = out.slice(out.indexOf('data-task-row'))
     expect(row.indexOf('data-state-icon')).toBeLessThan(row.indexOf('data-round-cell'))
     expect(row.indexOf('data-cell="title"')).toBeLessThan(row.indexOf('data-round-cell'))
   })
 
-  it('bounds the title column, keeps the now-line narrow, and offers the full title on hover', () => {
+  it('keeps a round with no seat recorded as an empty station, and offers the decision only to a waiting task', () => {
+    const waiting = task(1, { state: 'needs_you', rounds: [round(1, [])] })
+    const out = html(stateOf([repo('widgets', [waiting])]))
+    expect(out).toContain('data-round-cell=""')
+    expect(out).toContain('data-slot="station-tile"')
+    expect(out).toContain('Waiting on you')
+    expect(out).toContain('See the decision')
+    expect(html(stateOf([repo('widgets', [task(1)])]))).not.toContain('See the decision')
+  })
+
+  it('shows the whole of a long title, never cut, and offers the recorded one on hover', () => {
     const long = 'A'.repeat(90)
-    const out = html(stateOf([repo('widgets', [task(1, { title: long }), task(2, { title: 'Short' })])]))
-    expect(out).toContain('fit-content(420px)')
-    expect(out).toContain('max-w-60')
+    const out = html(stateOf([repo('widgets', [task(1, { title: long })])]))
     expect(out).toContain(`title="${long}"`)
-    expect(out).toContain('truncate')
+    expect(out).toContain(`>${long}</span>`)
+    expect(out.slice(out.indexOf('data-cell="title"'), out.indexOf(long))).not.toContain('truncate')
   })
 })
 
 describe('pull request icon and leaving rows', () => {
-  it('is dashed with none, dim in review, green when approved, washed purple when merged, grey when closed', () => {
+  it('is dashed with none, grey in review, green when approved, purple when merged, grey when closed', () => {
     const out = html(
       stateOf([
         repo('widgets', [
@@ -279,9 +323,14 @@ describe('pull request icon and leaving rows', () => {
         ])
       ])
     )
-    for (const s of ['in_review', 'approved', 'merged', 'closed']) expect(out).toContain(`data-pr-icon="${s}"`)
-    expect(out).toContain('border-muted-foreground/30')
-    expect(out).toContain('border-chart-5/40')
+    const inks = {
+      in_review: 'text-muted-foreground',
+      approved: 'text-success',
+      merged: 'text-chart-5',
+      closed: 'text-muted-foreground'
+    }
+    for (const [state, ink] of Object.entries(inks))
+      expect(out).toMatch(new RegExp(`data-pr-icon="${state}" class="[^"]*${ink}`))
     expect(html(stateOf([repo('widgets', [task(1, { pr: null, prState: null })])]))).toContain('border-dashed')
   })
 
@@ -319,7 +368,7 @@ describe('last sign and motion', () => {
   })
 
   it('moves only the working glyph and the running dots, and the pause switch stops both', async () => {
-    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
     const g = globalThis as Record<string, unknown>
     const saved = {
       window: g.window,
@@ -329,7 +378,10 @@ describe('last sign and motion', () => {
       ResizeObserver: g.ResizeObserver,
       requestAnimationFrame: g.requestAnimationFrame,
       cancelAnimationFrame: g.cancelAnimationFrame,
-      getComputedStyle: g.getComputedStyle
+      getComputedStyle: g.getComputedStyle,
+      HTMLElement: g.HTMLElement,
+      Node: g.Node,
+      Element: g.Element
     }
     // The header's colour switch draws on a canvas; the test only needs it not to throw.
     const noop = new Proxy({}, { get: () => () => {} })
@@ -345,6 +397,9 @@ describe('last sign and motion', () => {
     g.requestAnimationFrame = () => 0
     g.cancelAnimationFrame = () => {}
     g.getComputedStyle = dom.window.getComputedStyle.bind(dom.window)
+    g.HTMLElement = dom.window.HTMLElement
+    g.Node = dom.window.Node
+    g.Element = dom.window.Element
     g.IS_REACT_ACT_ENVIRONMENT = true
     try {
       const container = dom.window.document.getElementById('root') as HTMLElement
@@ -384,13 +439,19 @@ describe('last sign and motion', () => {
       await act(async () => root.render(createElement(MotionProvider, null, createElement(Board))))
       // the working glyph pulses and the running state icon's heartbeat moves; the pause switch stops both
       expect(container.querySelectorAll('[data-glyph][data-pulse]')).toHaveLength(1)
-      expect(container.querySelector('[data-state-icon="running"]')?.getAttribute('data-state-motion')).toBe('moving')
+      expect(
+        container.querySelector('[data-task-row] [data-state-icon="running"]')?.getAttribute('data-state-motion')
+      ).toBe('moving')
       expect(container.innerHTML.match(/motion-safe:animate-pulse/g)).toHaveLength(1)
-      const toggle = container.querySelector('[data-board-control="pause-motion"]') as HTMLElement
+      const about = container.querySelector('[data-header-control="settings"]') as HTMLElement
+      await act(async () => about.click())
+      const toggle = dom.window.document.querySelector('[data-board-control="motion"]') as HTMLElement
       await act(async () => toggle.click())
       expect(container.querySelector('[data-board-status]')?.getAttribute('data-motion')).toBe('paused')
       expect(container.querySelectorAll('[data-glyph][data-pulse]')).toHaveLength(0)
-      expect(container.querySelector('[data-state-icon="running"]')?.getAttribute('data-state-motion')).toBe('still')
+      expect(
+        container.querySelector('[data-task-row] [data-state-icon="running"]')?.getAttribute('data-state-motion')
+      ).toBe('still')
       expect(container.innerHTML).not.toContain('motion-safe:animate-pulse')
       await act(async () => root.unmount())
     } finally {
@@ -401,6 +462,9 @@ describe('last sign and motion', () => {
       g.requestAnimationFrame = saved.requestAnimationFrame
       g.cancelAnimationFrame = saved.cancelAnimationFrame
       g.getComputedStyle = saved.getComputedStyle
+      g.HTMLElement = saved.HTMLElement
+      g.Node = saved.Node
+      g.Element = saved.Element
       g.IS_REACT_ACT_ENVIRONMENT = saved.IS
     }
   })
@@ -422,8 +486,8 @@ describe('last sign and motion', () => {
     const out = html(stateOf([repo('widgets', [task(1)])]))
     expect(out).not.toContain('data-board-field="branch"')
     expect(out).not.toContain('<h1')
-    // the pause switch lives in the header, beside the live dot
-    expect(out).not.toContain('data-board-control="pause-motion"')
+    // the motion switch lives in the top bar's About, never on the board
+    expect(out).not.toContain('data-board-control="motion"')
   })
 })
 
@@ -431,7 +495,7 @@ const countsOf = (out: string) =>
   [...out.matchAll(/data-count="(\w+)"[^>]*>.*?data-slot="stat-value"[^>]*>(\d+)</g)].map((m) => `${m[1]}:${m[2]}`)
 
 describe('the counts bar', () => {
-  it('shows six counts in the product order, with no count for merged or closed', () => {
+  it('shows six counts, those with something first, with no count for merged or closed', () => {
     const out = html(
       stateOf([
         repo('widgets', [
@@ -448,10 +512,10 @@ describe('the counts bar', () => {
     expect(countsOf(out)).toEqual([
       'needs_you:1',
       'running:2',
-      'stopped_itself:0',
-      'presumed_dead:0',
       'needs_a_look:1',
-      'ready_to_merge:1'
+      'ready_to_merge:1',
+      'stopped_itself:0',
+      'presumed_dead:0'
     ])
     expect(out).not.toContain('data-count="merged"')
     expect(out.indexOf('needs you')).toBeLessThan(out.indexOf('ready to merge'))
@@ -463,7 +527,7 @@ describe('the counts bar', () => {
     expect(some).toMatch(/data-count="needs_you" data-bright=""/)
     const none = html(stateOf([repo('widgets', [task(1)])]))
     expect(none).not.toContain('data-bright')
-    expect(countsOf(none)[0]).toBe('needs_you:0')
+    expect(countsOf(none)).toContain('needs_you:0')
     expect(none).not.toMatch(/data-count="needs_you"[^>]*bg-warning/)
   })
 })
@@ -471,8 +535,13 @@ describe('the counts bar', () => {
 describe('choosing a count', () => {
   it("shows only that state's rows, every row again when pressed twice, and never a count of zero", async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>')
-    const saved = { window: globalThis.window, document: globalThis.document }
-    Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+    const saved = { window: globalThis.window, Node: globalThis.Node, document: globalThis.document }
+    Object.assign(globalThis, {
+      window: dom.window,
+      Node: dom.window.Node,
+      document: dom.window.document,
+      IS_REACT_ACT_ENVIRONMENT: true
+    })
     try {
       const container = dom.window.document.getElementById('root') as HTMLElement
       const root = createRoot(container)
@@ -541,23 +610,24 @@ const head = (state: MissionControlState, over: { chosen?: string | null; pathna
   )
 
 describe('the header', () => {
-  it('shows the Vinaya Brain mark with the four screens in order, the filter and the live dot with the update time', () => {
+  it('shows the Vinaya Brain mark, the four screens in order with the unbuilt two not links, and the live state', () => {
     const out = head(stateOf([repo('widgets', [task(1)])], { lastUpdateAt: NOW - 30_000 }))
     expect(out).toContain('aria-label="Vinaya Brain"')
     const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals'].map((l) => out.indexOf(`>${l}<`))
     expect(labels.every((i) => i > 0)).toBe(true)
     expect(labels).toEqual([...labels].sort((x, y) => x - y))
+    expect(out).toContain('data-screen-soon')
+    expect(out).not.toContain('href="/findings')
+    expect(out).not.toContain('href="/proposals')
     expect(out).not.toContain('Milestones')
-    expect(out).toContain('data-header-field="repository-filter">No repository yet')
     expect(out).not.toMatch(/All\s+repositories/)
-    expect(out).toContain('data-board-dot="live"')
+    expect(out).toContain('data-pulse="live"')
     expect(out).toContain('live · 10:29:30 UTC')
-    expect(out).not.toContain('branch')
+    expect(out).not.toContain('data-header-control="repository-filter"')
   })
 
-  it('reads the chosen repository on the closed filter and keeps it in every screen link', () => {
+  it('keeps the chosen repository in every screen link', () => {
     const out = head(stateOf([repo('widgets', [task(1)])]), { chosen: 'acme/widgets' })
-    expect(out).toContain('data-header-field="repository-filter">acme/widgets')
     expect(out).toContain('href="/statistics?repository=acme%2Fwidgets"')
     expect(out).toContain('href="/?repository=acme%2Fwidgets"')
   })
@@ -570,7 +640,7 @@ describe('the header', () => {
     })
     const out = head(state)
     expect(out).toContain('reconnecting · 10:28:30 UTC')
-    expect(out).toContain('data-board-dot="down"')
+    expect(out).toContain('data-pulse="down"')
     expect(html(state)).toContain('data-task-row')
     expect(html(state)).toContain('data-task="1"')
   })
@@ -587,9 +657,9 @@ describe('the header', () => {
     const out = head(
       stateOf([repo('widgets', [], { status: { live: false, connection: 'catching-up', reason: null } })])
     )
-    expect(out).not.toContain('data-board-dot="live"')
+    expect(out).not.toContain('data-pulse="live"')
     expect(out).toContain('catching up')
-    expect(head(stateOf([], { phase: 'connecting', lastUpdateAt: null }))).toContain('data-board-dot="idle"')
+    expect(head(stateOf([], { phase: 'connecting', lastUpdateAt: null }))).toContain('data-pulse="idle"')
   })
 
   it('says the update time is unknown before any update', () => {
@@ -648,12 +718,14 @@ describe('what the page says about its connection', () => {
     const { requestAnimationFrame, cancelAnimationFrame } = globalThis
     const saved = {
       window: globalThis.window,
+      Node: globalThis.Node,
       document: globalThis.document,
       requestAnimationFrame,
       cancelAnimationFrame
     }
     Object.assign(globalThis, {
       window: dom.window,
+      Node: dom.window.Node,
       document: dom.window.document,
       // a press that moves the focus asks for a frame; this test needs none drawn
       requestAnimationFrame: () => 0,
@@ -703,8 +775,20 @@ describe('what the page says about its connection', () => {
     ])
     expect(kind(limited)).toBe('source-limited')
     const out = html(limited)
-    expect(out).toContain('started at 5000')
+    expect(out).toContain('No recent task on the board')
     expect(out).not.toContain('No task is on the board')
+  })
+
+  it('shows no notice and a live dot when only older records were left out, and no live dot when it is not followed', () => {
+    const coverage = { complete: false, limits: [{ kind: 'opening-limited' as const, detail: 'started at 5000' }] }
+    const limited = stateOf([repo('widgets', [task(1)], { coverage })])
+    expect(html(limited)).not.toContain('started at 5000')
+    expect(html(limited)).not.toContain('data-board-part="status"')
+    expect(pulseOf(limited, boardStatus(limited)).tone).toBe('live')
+    const behind = stateOf([
+      repo('widgets', [task(1)], { coverage, status: { live: false, connection: 'live', reason: null } })
+    ])
+    expect(pulseOf(behind, boardStatus(behind)).tone).toBe('working')
   })
 
   it('names a refused credential apart from an unreachable source', () => {
@@ -786,7 +870,7 @@ describe('the connected list', () => {
   let dom: JSDOM
 
   beforeAll(() => {
-    dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true })
+    dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true, url: 'http://localhost/' })
     for (const key of globals) saved.set(key, (globalThis as Record<string, unknown>)[key])
     Object.assign(globalThis, {
       window: dom.window,
@@ -820,6 +904,99 @@ describe('the connected list', () => {
     dom.window.close()
   })
 
+  it('keeps the rounds strip where the reader left it when it is resized', async () => {
+    const g = globalThis as Record<string, unknown>
+    const still = g.ResizeObserver
+    const resizes: Array<() => void> = []
+    g.ResizeObserver = class {
+      constructor(callback: () => void) {
+        resizes.push(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    // jsdom lays nothing out: a strip 200 wide holding 600 of rounds
+    const proto = window.HTMLElement.prototype
+    Object.defineProperty(proto, 'clientWidth', { configurable: true, get: () => 200 })
+    Object.defineProperty(proto, 'scrollWidth', { configurable: true, get: () => 600 })
+    try {
+      const rounds = [1, 2, 3].map((n) => round(n, [{ seat: 'developer', state: 'done' }]))
+      const state = stateOf([repo('widgets', [task(1, { rounds })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
+      const strip = container.querySelector('[data-round-strip]') as HTMLElement
+      const resize = () =>
+        act(async () => {
+          for (const run of resizes) run()
+        })
+      // at the newest: a resize keeps it in view
+      strip.scrollLeft = 400
+      await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
+      await resize()
+      expect(strip.scrollLeft).toBe(600)
+      // back on an earlier round: a resize leaves it there
+      strip.scrollLeft = 100
+      await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
+      await resize()
+      expect(strip.scrollLeft).toBe(100)
+      const earlier = container.querySelector('[aria-label="Earlier rounds"]') as HTMLElement
+      strip.scrollLeft = 0
+      await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
+      // the arrow with nowhere to go says so and can still hold the focus
+      expect(earlier.getAttribute('aria-disabled')).toBe('true')
+      expect(earlier.hasAttribute('disabled')).toBe(false)
+    } finally {
+      await act(async () => root.unmount())
+      delete (proto as unknown as Record<string, unknown>).clientWidth
+      delete (proto as unknown as Record<string, unknown>).scrollWidth
+      g.ResizeObserver = still
+    }
+  })
+
+  it('draws Console as two columns that scroll each on their own, with no live feed beside them', async () => {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', 'console')
+    try {
+      const state = stateOf([repo('widgets', [task(1, { story: [line(1)] })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
+      const console = container.querySelector('[data-board-part="console"]') as HTMLElement
+      expect([...console.children].map((column) => column.getAttribute('aria-label'))).toEqual([
+        'Task list',
+        'Picked task'
+      ])
+      expect(container.querySelector('[data-board-part="feed"]')).toBeNull()
+      expect(container.querySelector('[aria-label="Open the live feed"]')).not.toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      window.localStorage.clear()
+    }
+  })
+
+  it('shows Line alone, with no view switch, in a narrow window that kept Console', async () => {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', 'console')
+    const before = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(max-width: 1023px)',
+      addEventListener: () => {},
+      removeEventListener: () => {}
+    })) as never
+    try {
+      const state = stateOf([repo('widgets', [task(1)])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
+      expect(container.querySelector('[aria-label="Board view"]')).toBeNull()
+      expect(container.querySelector('[data-task-row]')).not.toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      window.matchMedia = before
+      window.localStorage.clear()
+    }
+  })
+
   it('opens the live feed in a drawer from the terminal button at the end of the counts bar, and closes it', async () => {
     const closed = renderToStaticMarkup(
       createElement(LiveList, { state: stateOf([repo('widgets', [task(1)])]), now: NOW })
@@ -848,7 +1025,7 @@ describe('the connected list', () => {
     }
   })
 
-  it('lists each repository with its task count, then each workflow, the chosen ones marked, and no "all" choice', async () => {
+  it('chooses the repository and the workflow inside About, the chosen ones shown, and no "all" choice', async () => {
     const chosenSeen: (string | null)[] = []
     const workflowSeen: string[] = []
     const container = document.getElementById('root') as HTMLElement
@@ -866,32 +1043,26 @@ describe('the connected list', () => {
         })
       )
     )
-    const trigger = container.querySelector('[data-header-control="repository-filter"]') as HTMLElement
-    await act(async () => trigger.click())
-    const items = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
-    expect(items.map((item) => item.textContent)).toEqual([
-      'acme/gadgets (1)',
-      'acme/widgets (2)',
-      'Vinaya strict',
-      'Superpowers',
-      'GSD'
-    ])
-    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'true', 'false', 'false'])
-    const labels = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-label"]')).map((l) => l.textContent)
-    expect(labels).toEqual(['Repository', 'Workflow'])
-    await act(async () => (items[1] as HTMLElement).click())
-    expect(chosenSeen).toEqual(['acme/widgets'])
-    // A radio choice leaves the menu open, so the next choice is made in the same menu, once its items are there.
-    const radios = () => document.querySelectorAll('[role="menuitemradio"]')
-    for (let i = 0; i < 50 && radios().length !== 5; i++)
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
-    expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    const again = Array.from(radios())
-    await act(async () => (again[3] as HTMLElement).click())
-    expect(workflowSeen).toEqual(['superpowers'])
-    await act(async () => root.unmount())
+    try {
+      await act(async () => (container.querySelector('[data-header-control="settings"]') as HTMLElement).click())
+      const choose = async (name: 'repository' | 'workflow', expected: string[], pick: number) => {
+        const trigger = document.querySelector(`[data-about-choice="${name}"]`) as HTMLElement
+        await act(async () => trigger.click())
+        const options = () => Array.from(document.querySelectorAll('[role="option"]')) as HTMLElement[]
+        for (let i = 0; i < 50 && options().length !== expected.length; i++)
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+          })
+        expect(options().map((item) => item.textContent)).toEqual(expected)
+        await act(async () => (options()[pick] as HTMLElement).click())
+      }
+      await choose('repository', ['acme/gadgets (1)', 'acme/widgets (2)'], 1)
+      expect(chosenSeen).toEqual(['acme/widgets'])
+      await choose('workflow', ['Vinaya strict', 'Superpowers', 'GSD'], 1)
+      expect(workflowSeen).toEqual(['superpowers'])
+    } finally {
+      await act(async () => root.unmount())
+    }
   })
 
   it('moves the recorded tracker link into the drawer and keeps the source list on the row', async () => {
@@ -941,12 +1112,14 @@ describe('the connected list', () => {
       expect(plain?.textContent).toBe('Task 2')
       expect(plain?.querySelector('a')).toBeNull()
       expect(row?.textContent).not.toContain("As recorded at the run's start")
-      expect(row?.querySelector('[data-cell="start"]')?.textContent).toBe('Board · Studio · Sources (2)')
+      expect(Array.from(row?.querySelectorAll('[data-cell="start"] > span') ?? [], (part) => part.textContent)).toEqual(
+        ['Board', 'Studio', '2 sources']
+      )
       expect(row?.textContent).not.toContain('docs/What changed?.md')
 
       // the sources show on hover; the row never opens inline
       const sources = row?.querySelector('[data-cell="sources"]')
-      expect(sources?.textContent).toBe('Sources (2)')
+      expect(sources?.textContent).toBe('2 sources')
       expect(sources?.getAttribute('title')).toBe('docs/What changed?.md\nrelease:notes.md')
       expect(row?.querySelector('[data-slot="collapsible-trigger"]')).toBeNull()
 
@@ -1025,7 +1198,7 @@ describe('the connected list', () => {
       container.querySelector(`[data-count="${name}"] [data-slot="stat-value"]`)?.textContent
     expect(value('presumed_dead')).toBe('1')
     expect(value('running')).toBe('0')
-    expect(drawer?.textContent).toContain('NEEDS YOU · WAITING unknown')
+    expect(drawer?.textContent).toContain('PRESUMED DEAD')
     expect(title?.getAttribute('aria-expanded')).toBe('true')
 
     await act(async () => {
@@ -1323,7 +1496,7 @@ describe('every task named with its repository, and the last sign worded by stat
 
   it('names every task with owner/repo and its machine; the feed names a lone repository once in its head', () => {
     const one = html(stateOf([repo('widgets', [task(1, { machine: 'vps-1', story: [line(1)] })])]))
-    expect(one).toContain('acme/widgets · #1 · opus · vps-1')
+    expect(one).toContain(facts('acme/widgets', 1, 'opus', 'vps-1'))
     expect([...one.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual(['#1'])
     expect(one).toMatch(/data-feed-part="head">LIVE · (<!-- -->)?acme\/widgets · /)
     const waiting = { state: 'needs_you', attentionSince: NOW - MIN } as const
@@ -1333,8 +1506,8 @@ describe('every task named with its repository, and the last sign worded by stat
         repo('gadgets', [task(2, { ...waiting, story: [line(2)] })])
       ])
     )
-    expect(two).toContain('acme/widgets · #1 · opus · machine unknown')
-    expect(two).toContain('acme/gadgets · #2 · opus · machine unknown')
+    expect(two).toContain(facts('acme/widgets', 1, 'opus', 'machine unknown'))
+    expect(two).toContain(facts('acme/gadgets', 2, 'opus', 'machine unknown'))
     expect([...two.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual([
       'acme/gadgets #2',
       'acme/widgets #1'
@@ -1378,7 +1551,7 @@ describe('the mock engine', () => {
     expect(at(0)).toEqual(before)
   })
 
-  it('plays every state the board shows over an hour, with valid story ids', () => {
+  it('plays every state its made-up runs reach over an hour, with valid story ids', () => {
     const seen = new Set<string>()
     for (let t = AT; t < AT + 60 * MIN; t += 10_000) {
       for (const task of Object.values(mockMissionControl(t).repositories.mock?.tasks ?? {})) {
@@ -1388,7 +1561,6 @@ describe('the mock engine', () => {
     }
     expect([...seen].sort()).toEqual([
       'merged',
-      'needs_a_look',
       'needs_you',
       'presumed_dead',
       'ready_to_merge',

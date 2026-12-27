@@ -76,7 +76,17 @@ type RoundPlan = {
   pause: { why: string; ms: number; person: boolean } | null
   reviewers: (Turn & { verdict: string })[]
   findings: Finding[]
-  compared: { open: string[]; resolved: string[]; new: string[]; recurring: string[] } | null
+  compared: {
+    open: string[]
+    resolved: string[]
+    new: string[]
+    recurring: string[]
+    openIds: string[]
+    carriedIds: string[]
+    newIds: string[]
+    resolvedIds: string[]
+    reopenedIds: string[]
+  } | null
   files: number | null
   linesAdded: number | null
   linesRemoved: number | null
@@ -249,7 +259,12 @@ function planVinaya(shape: VinayaShape, runId: string, rng: Rng): RunPlan {
               open: findings.filter((f) => f.blocking).map((f) => f.id),
               resolved: open.filter((f) => !recurring.includes(f)).map((f) => f.id),
               new: fresh.map((f) => f.id),
-              recurring: recurring.map((f) => f.id)
+              recurring: recurring.map((f) => f.id),
+              openIds: findings.filter((f) => f.blocking).map((f) => f.id),
+              carriedIds: recurring.filter((f) => f.blocking).map((f) => f.id),
+              newIds: fresh.filter((f) => f.blocking).map((f) => f.id),
+              resolvedIds: open.filter((f) => f.blocking && !recurring.includes(f)).map((f) => f.id),
+              reopenedIds: []
             },
       files,
       linesAdded: files * between(rng, 8, 40),
@@ -581,7 +596,16 @@ function beatsOf(plan: RunPlan, live = false): Beat[] {
     beat(4 * MINUTE, (log, now) => {
       ciStart = now
       log.run.stageChanged({ to: 'pr_opened', round: rounds })
-      log.change.opened({ change: String(pr), link: `https://github.com/${DEMO_REPOSITORY}/pull/${pr}` })
+      log.change.opened({
+        change: String(pr),
+        commit: commitOf(plan.runId),
+        link: `https://github.com/${DEMO_REPOSITORY}/pull/${pr}`
+      })
+      // Now and then a CI check fails and then passes on the same commit, with nothing pushed in between.
+      if (pr % 4 === 0) {
+        log.checks.ci({ result: 'red', failing: ['Build, lint & typecheck'] })
+        log.checks.notPassed({ name: 'Build, lint & typecheck', result: 'failed' })
+      }
       log.run.stageChanged({ to: 'required_ci', round: rounds })
     })
     beat(5_000, (log, now) => {

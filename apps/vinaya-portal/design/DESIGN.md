@@ -26,14 +26,16 @@ If you cannot open the live site, say so in your report. A description is not a 
 2. **A quiet, near-empty page.** The page is the theme's `background`. Sections stand far apart in one centred column, one idea to a section, few words.
 3. **One section shape, nearly everywhere.** A big centred sans headline, semibold and tightly tracked, one muted line under it, then one panel or one grid of tiles.
 4. **Panels, not boxes.** Content sits on wide rounded panels (`rounded-3xl`) and tiles (`rounded-xl`), each set off by a thin border or hairline. Windows of the app inside them are smaller (`rounded-lg`), with a border and no shadow of their own. A soft shadow lifts only a showcase panel, the pieces laid on it and a few pictures.
-5. **Every container is titanium by default**: a fine, even grain with one soft light from the top left, over the page's own colour. It has no lines. Brushed aluminium (fine lines) and flat appear only when a visitor picks them, in the footer's switch or, on the design system's pages, in the switch of their own bar, and the pick stays in that browser. The material looks the same on every component.
+5. **Every container is titanium by default**: a fine, even grain with one soft light from the top left, over the page's own colour. It has no lines. Brushed aluminium (fine lines) and flat appear only when a visitor picks them, in the footer's switch or, on the design system's pages, in the switch of their own bar, and the pick stays in that browser. The material looks the same on every component. One exception: Mission Control's board and task page, read for their data, keep the grain and take no light (`data-unlit`).
 6. **Lit, machined metal is for heroes.** The landing's hexagon, in real 3D, and the metal tiles on `/harness`, `/brain` and `/factory`, flat plates drawn on a 2D canvas, are the only ones. Page bodies are drawn in two dimensions, apart from the other places listed under [Where 3D runs](#where-3d-runs).
 7. **Sans for words, mono for facts.** Headlines and sentences are in the theme's sans. Commands, events, file names, counters and times are in its mono, small. Sentence case everywhere. A hero headline that is a full sentence ends with its full stop; section titles take none.
 8. **Small mono eyebrows.** 12px, bold, capitals, widest tracking. A page's name is in the accent colour. A step in a sequence is muted and numbered, `01 · Build`: pass `eyebrowTone='muted'`, because the default is the accent. `tone='accent'` is darkened in light so it reads small. Still keep small accent words to the page's own eyebrow. Never write `text-ring` for words.
 9. **One accent.** The accent is the theme's `ring`: page eyebrows, the current step, a spark on a wire, a decision that is a person's. The main button is `primary`. Green, amber and red mean passed, waiting and failed, never decoration.
 10. **A process is drawn as icon tiles on one thin wire**: square tiles with a thin border and one outlined icon, the name under each, dashed lines for the ways back, one tile lit at a time, one short caption.
 
-### Shared lines
+#**Mission Control and Statistics are never drawn twice.** Anything on the site or the design system that shows either, a whole screen or one small part of it, is the `@vinaya/ui` component the app uses, over data the app's own reading works out; only the Log records are made up (`@vinaya/mission-control`'s demo board, `@vinaya/statistics/demo`). Where one part of a screen is needed and is not a component of its own, take it out and use it in both. A new part of a screen gets its sample on `/design-system/product`. The building blocks' samples (notice, figure, fact list) say nothing the Brain says. Screens that are not built yet, and drawings that explain rather than picture a screen, are exempt.
+
+## Shared lines
 
 In a row of cards, the same things sit on the same lines: icon beside icon, title beside title, text beside text. No card is stretched past its content unless something is pinned to its foot. Four shapes in `ui/shared-lines.tsx` do this and bring their own spacing: `RuleStrip` for short equal items, `PairedLists` for lists side by side, `RowPanel` for texts of very different length, `FootedCards` for separate cards. Never hand-build a card grid.
 
@@ -48,7 +50,7 @@ The landing's hero is the only one drawn by a 3D engine. The heroes of `/harness
 | `/design-system/look`, under "Lit metal" | The Harness page's four metal tiles, the same drawing | `site/_components/hero-tiles/tiles-scene.js` |
 | `/factory`, hero | Three flat metal plates, the Factory between Harness and Brain. One flat pipe on each side leaves the Factory, runs once round its product and goes back in, with a light running in it. Drawn on a flat canvas; no 3D engine. It keeps drawing while it is seen | `site/_components/hero-factory/deploy-scene.js` |
 | Landing, `/factory`, the two review loop pages and the Engine page, behind everything | A slow sky of points | `site/_components/hero-canvas/sky-scene.js` |
-| Landing, near the end | Three hexagon portals to the Harness, the Log and the Brain | `site/_components/hero-canvas/product-portals.js` |
+| Landing, near the end | Three hexagon portals to the Harness, the Factory and the Brain. Behind the Factory’s stands the hero’s own factory, far off, its energy rising (`factory-model.js`) | `site/_components/hero-canvas/product-portals.js` |
 | `/harness`, its three stages | The fabric walls the line crosses, between the panels | `site/vinaya-process/_components/fabric-wall.js` |
 | `/brain`, where the Brain runs | The sky, the fabric and the particle Brain behind the drawing | `site/brain/_components/brain-sky.js` |
 
@@ -95,6 +97,7 @@ Some names mislead. `hero-canvas/product-showcase/` holds pictures for page bodi
 | You need | Pattern | Component and file | On the site | Status |
 | --- | --- | --- | --- | --- |
 | A page's opening words | Page head | `ShowcaseHead`, `ui/showcase.tsx` | `/factory`, `/harness`, `/brain`, loop and Engine pages, `/evals` (centred); Brain part pages (left) | live |
+| The way to the live screen | A button with the live hexagon, green only while the Log is sending: “See live now” | `SeeLive`, `_components/SeeLive.tsx` (`Button variant='live'`) | `/brain` hero, the Mission Control and Statistics pages, the home page’s Brain sections, the docs on running the Brain | live |
 | A section's words over its picture | Headline and grey line | `ShowcaseHeading`, `ui/showcase.tsx` | Every page but the docs | live |
 | The column and the gaps of a page | Page column | `ShowcasePage`, `ui/showcase.tsx` | `/harness`, `/brain`, Brain part pages | live |
 | The end of a page | Close: last title, line, actions | `ShowcaseClose`, `ui/showcase.tsx` | `/harness`, Brain part pages | live |
@@ -109,9 +112,9 @@ Some names mislead. `hero-canvas/product-showcase/` holds pictures for page bodi
 | You need | Pattern | Component and file | On the site | Status |
 | --- | --- | --- | --- | --- |
 | A whole process with its ways back | Stations on a wire, dashed loop-backs, one caption, driven by the scroll | `ShippingDetail`, `site/_components/hero-canvas/product-showcase/ShippingDetail.tsx` | `/harness`, its three stages | live |
-| One step of a process | Station tile and its states: idle, working, done, back | `StationTile`, `site/_components/hero-canvas/product-showcase/HarnessShot.tsx` | Inside the lines above and below | live |
+| One step of a process | Station tile and its states: idle, working, done, back, waiting, quiet, finished | `StationTile`, `ui/station-tile.tsx`; the site's agents in it are `AgentStation`, `site/_components/hero-canvas/product-showcase/HarnessShot.tsx` | Inside the lines above and below, and Mission Control's rounds | live |
 | A line with stations where a person or Vinaya acts | Stages on a wire with switches between them, dashed loop-back, one caption; across on a wide screen, down on a narrow one | `FactoryLine`, `site/factory/_components/FactoryLine.tsx` | `/factory` | live |
-| The wire, a way back and the caption of any such line | Shared line parts | `Wire`, `WireLight`, `LoopArc`, `LoopWords`, `LineWords`, `site/_components/hero-canvas/product-showcase/line-parts.tsx` | `/harness` stages, `/factory` | live |
+| The wire, a way back and the caption of any such line | Shared line parts | `Wire`, `WireLight`, `ui/station-wire.tsx`; `LoopArc`, `LoopWords`, `LineWords`, `site/_components/hero-canvas/product-showcase/line-parts.tsx` | `/harness` stages, `/factory`, Mission Control | live |
 | A process in a few numbered steps | Step bar over a window of stations | `HarnessSteps`, `site/vinaya-process/_components/HarnessSteps.tsx` | Landing, Vinaya Harness | live |
 | Two worlds and the hand-over between them | Pinned sideways track, the line drawn by the scroll | `TwoWorlds`, `site/vinaya-process/_components/ProcessLanding.tsx` | `/harness`, its three stages | live |
 | The line that crosses between two panels | Loose strands that become one beam | `EnergyCrossing`, `site/vinaya-process/_components/EnergyCrossing.tsx` | `/harness`, its three stages | live |
@@ -149,8 +152,13 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | A file | Its name in a bar over its code, with a copy button; several files take a tab each | `CodeWindow`, `ui/code-window.tsx` | Docs, `/factory`, landing | live |
 | A code editor | A `CodeWindow` with file tabs, line numbers and coloured keys | `EngineEditor`, `site/_components/hero-canvas/product-showcase/EngineEditor.tsx` | Landing, Vinaya Engine | live |
 | The config file beside its switch | Window with a file whose lit line follows a switch | `ConfigWindow`, `site/factory/_components/FactoryWindows.tsx` | `/factory` | live |
-| Mission Control: board, task, feed | The real board on a mock clock | `BoardPanel`, `TaskPanel`, `FeedPanel`, `site/brain/mission-control/_components/MissionControlShowcase.tsx` | `/brain/mission-control` | live |
-| Statistics: questions, board, one answer | The real board on demo data | `StatisticsBoardPanel`, `StatisticsQuestionsPanel`, `StatisticsPeek`, `site/brain/statistics/_components/StatisticsShowcase.tsx` | `/brain/statistics`, landing, `/brain` | live |
+| Mission Control: board, task, feed | The real board on a mock clock | `BoardPanel`, `TaskPanel`, `FeedPanel`, `BoardPicture`, `site/brain/mission-control/_components/MissionControlShowcase.tsx` | `/brain/mission-control`; the board and feed on the landing | live |
+| Vinaya Brain’s top bar and its Settings | Mark, screens (“Soon” for one not there), live hexagon, Settings (look, motion, this Brain) | `BrainHeader`, `BrainAbout`, `brain/brain-about.tsx` and `brain/brain-header.tsx` | `/live` and Studio | live |
+| One task on the board | State, title and run facts; rounds as stations on one wire; rounds left; pull request; what happens now | `LineRow`, `mission-control/line-row.tsx` | Mission Control’s Line view | live |
+| Every task on one time axis | A round as a box, each seat’s turn as a bar at its recorded time, the facts and what happens now beside it | `ClockView`, `mission-control/board-clock.tsx` | Mission Control’s Clock view | live |
+| Tasks by state beside one task in full | Two columns that scroll each on its own: the list, and the picked task’s four steps, rounds, facts and terminal | `ConsoleView`, `mission-control/board-console.tsx` | Mission Control’s Console view | live |
+| Every question beside the picked answer | Two columns that scroll each on its own: the questions, and the picked answer with its table | `StatisticsList`, `statistics/views.tsx` | Statistics’ List view | live |
+| Statistics: questions, board, one answer | The real board on demo data | `StatisticsBoardPanel`, `StatisticsQuestionsPanel`, `StatisticsPeek`, `site/brain/statistics/_components/StatisticsShowcase.tsx` | `/brain/statistics`, `/brain` | live |
 | A finding and its evidence | Cropped windows, run lists, bars | `site/brain/findings/_components/shots.tsx` | `/brain/findings`, `/brain` | live |
 | A proposal and its approval | Cropped windows, icon rows, versions | `site/brain/proposals/_components/shots.tsx` | `/brain/proposals`, `/brain` | live |
 | Details of a running task | Crops: waiting, silence, rounds, tokens, connection | `site/brain/mission-control/_components/shots.tsx` | `/brain/mission-control`, `/brain` | live |
@@ -179,6 +187,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | One command under a title that names it | `TerminalCommand` alone | `TerminalCommand`, `ui/terminal-command.tsx` | `/harness`, the docs' command reference | live |
 | A copy control | Copy sign, or words beside it, that says whether it worked | `CopyButton`, `ui/copy-button.tsx` | Docs, inside every `CodeWindow` that offers a copy | live |
 | A choice between two sides | Two short words, the picked one filled | `Switch`, `ui/switch.tsx` | `/factory` | live |
+| Whether Vinaya's own Log is sending | A small hexagon beside the word: green, breathing slowly, while it is; an outline otherwise | `LiveMark`, `ui/live-mark.tsx`; the site's link is `LiveLabel`, `site/_components/LiveMark.tsx` | The top bar's "Live" link and Vinaya Brain's bar | live |
 | A quiet link to another page | Words and an arrow | `ArrowLink`, `site/_components/ArrowLink.tsx` | Landing, `/harness`, `/brain`, `/factory` | live |
 | A milestone report, a list of proposals | Report and list | `MilestoneReport`, `ImproverProposals`, `site/_components/landing/FeatureSections.tsx` | The presentation behind the landing's older openings | by address |
 

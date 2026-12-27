@@ -961,15 +961,89 @@ function HexOption({
 }
 
 /**
- * The switch for a bar, an Ariakit hovercard whose anchor is also a button: pointing at the button opens the panel, a tap
- * or Enter opens and closes it, and only the keyboard moves the focus inside. Escape closes it and gives the focus back.
+ * The theme, surface and scheme rows, each a line of hexagons under its name and what is picked: what the compact
+ * switch's panel holds, and what any other place that offers the look draws. Without the themes to offer, or with
+ * only one, there is no theme row.
  */
-function CompactSwitch({ themes }: { themes: CMSTheme[] }) {
+export function AppearanceRows({
+  themes = [],
+  onSurfacePick
+}: {
+  themes?: CMSTheme[]
+  /** Told before a picked surface fades in. */
+  onSurfacePick?: () => void
+}) {
   const { theme } = useTheme()
   const scheme = useScheme()
   const setScheme = useSetColorScheme()
   const radio = useThemeRadio(themes)
   const surface = useSurface()
+  return (
+    <>
+      {themes.length > 1 && theme ? (
+        <Choice name='Theme' now={theme.name} {...radio}>
+          {themes.map((each) => {
+            const picked = each._id === theme._id
+            return (
+              <HexOption key={each._id} value={each._id} name={each.name} picked={picked} edge='stroke-none'>
+                {(hot) => (
+                  <Swatch theme={each} scheme={scheme} active={picked || hot} turns={0} className='block size-full' />
+                )}
+              </HexOption>
+            )
+          })}
+        </Choice>
+      ) : null}
+      <Choice
+        name='Surface'
+        now={SURFACES.find(({ id }) => id === surface.picked)?.name}
+        value={surface.picked}
+        onValueChange={(id) => {
+          onSurfacePick?.()
+          surface.pick(id)
+        }}
+      >
+        {SURFACES.map(({ id, name }) => (
+          <HexOption key={id} value={id} name={name} picked={id === surface.picked}>
+            {/* `clip-hexagon` fills its box; at this scale it is the hexagon the edge is drawn around */}
+            {() => <SurfaceSwatch id={id} className='size-full scale-88 clip-hexagon' />}
+          </HexOption>
+        ))}
+      </Choice>
+      <Choice
+        name='Scheme'
+        now={SCHEMES.find(({ id }) => id === scheme)?.name}
+        value={scheme}
+        onValueChange={(id) => setScheme(id === 'light' ? 'light' : 'dark')}
+      >
+        {SCHEMES.map(({ id, name, Icon }) => (
+          <HexOption key={id} value={id} name={name} picked={id === scheme}>
+            {/* each in the theme's own page and ink for that scheme */}
+            {() => (
+              <svg viewBox='0 0 24 24' className='block size-full'>
+                <polygon points={OUTER} fill={theme ? themeColor(theme, id, 'background') : 'transparent'} />
+                <Icon
+                  x={6.5}
+                  y={6.5}
+                  width={11}
+                  height={11}
+                  color={theme ? themeColor(theme, id, 'foreground') : 'currentColor'}
+                />
+              </svg>
+            )}
+          </HexOption>
+        ))}
+      </Choice>
+    </>
+  )
+}
+
+/**
+ * The switch for a bar, an Ariakit hovercard whose anchor is also a button: pointing at the button opens the panel, a tap
+ * or Enter opens and closes it, and only the keyboard moves the focus inside. Escape closes it and gives the focus back.
+ */
+function CompactSwitch({ themes }: { themes: CMSTheme[] }) {
+  const { theme } = useTheme()
   const store = Ariakit.useHovercardStore({
     placement: 'bottom-end',
     showTimeout: COMPACT_OPEN_MS,
@@ -1026,54 +1100,12 @@ function CompactSwitch({ themes }: { themes: CMSTheme[] }) {
           'transition-[scale,translate] motion-reduce:transition-none'
         )}
       >
-        {themes.length > 1 && (
-          <Choice name='Theme' now={theme.name} {...radio}>
-            {themes.map((each) => {
-              const picked = each._id === theme._id
-              return (
-                <HexOption key={each._id} value={each._id} name={each.name} picked={picked} edge='stroke-none'>
-                  {(hot) => (
-                    <Swatch theme={each} scheme={scheme} active={picked || hot} turns={0} className='block size-full' />
-                  )}
-                </HexOption>
-              )
-            })}
-          </Choice>
-        )}
-        <Choice
-          name='Surface'
-          now={SURFACES.find(({ id }) => id === surface.picked)?.name}
-          value={surface.picked}
-          onValueChange={(id) => {
+        <AppearanceRows
+          themes={themes}
+          onSurfacePick={() => {
             fadingUntil.current = performance.now() + SURFACE_FADE_MS
-            surface.pick(id)
           }}
-        >
-          {SURFACES.map(({ id, name }) => (
-            <HexOption key={id} value={id} name={name} picked={id === surface.picked}>
-              {/* `clip-hexagon` fills its box; at this scale it is the hexagon the edge is drawn around */}
-              {() => <SurfaceSwatch id={id} className='size-full scale-88 clip-hexagon' />}
-            </HexOption>
-          ))}
-        </Choice>
-        <Choice
-          name='Scheme'
-          now={SCHEMES.find(({ id }) => id === scheme)?.name}
-          value={scheme}
-          onValueChange={(id) => setScheme(id === 'light' ? 'light' : 'dark')}
-        >
-          {SCHEMES.map(({ id, name, Icon }) => (
-            <HexOption key={id} value={id} name={name} picked={id === scheme}>
-              {/* each in the theme's own page and ink for that scheme */}
-              {() => (
-                <svg viewBox='0 0 24 24' className='block size-full'>
-                  <polygon points={OUTER} fill={themeColor(theme, id, 'background')} />
-                  <Icon x={6.5} y={6.5} width={11} height={11} color={themeColor(theme, id, 'foreground')} />
-                </svg>
-              )}
-            </HexOption>
-          ))}
-        </Choice>
+        />
       </Ariakit.Hovercard>
     </>
   )

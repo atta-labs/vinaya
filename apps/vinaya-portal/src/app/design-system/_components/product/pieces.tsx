@@ -3,6 +3,7 @@ import type { PieceId } from '../../_data/product'
 import { Alerts } from './brain/Alerts'
 import { AnswerCards, Questions } from './brain/Answers'
 import { Board } from './brain/Board'
+import { BrainBar } from './brain/BrainBar'
 import { Descriptions } from './brain/Descriptions'
 import { Drawer } from './brain/Drawer'
 import { Feed } from './brain/Feed'
@@ -10,6 +11,9 @@ import { Figures } from './brain/Figures'
 import { ScreenStates } from './brain/ScreenStates'
 import { Stats } from './brain/Stats'
 import { StatusMarks } from './brain/StatusMarks'
+import { StateCountsSample } from './brain/StateCountsSample'
+import { Rounds, TaskHead, Tokens, Waiting } from './brain/TaskParts'
+import { TaskRows } from './brain/TaskRows'
 import { Terminal } from './brain/Terminal'
 import { Comparison } from './data/Comparison'
 import { OpeningRows } from './data/OpeningRows'
@@ -23,6 +27,7 @@ import { Engraved, HexagonTile } from './harness/Marks'
 import { SmallPicture } from './harness/SmallPicture'
 import { StationLine } from './harness/StationLine'
 import { StationStates } from './harness/StationStates'
+import { LiveHexagon, StationWire } from './harness/Wires'
 import { Bento } from './page/Bento'
 import { PageHeads, SectionHeading } from './page/Heads'
 import { Band, BigFigures, NumberedLines, Panel } from './page/Panels'
@@ -43,6 +48,8 @@ export const PIECES: Record<PieceId, ComponentType> = {
   'numbered-lines': NumberedLines,
   'big-figures': BigFigures,
   'station-tile': StationStates,
+  'station-wire': StationWire,
+  'live-hexagon': LiveHexagon,
   'station-line': StationLine,
   'flow-link': Flow,
   'small-picture': SmallPicture,
@@ -56,9 +63,16 @@ export const PIECES: Record<PieceId, ComponentType> = {
   'description-list': Descriptions,
   alert: Alerts,
   'figure-strip': Figures,
+  'brain-bar': BrainBar,
+  'task-row': TaskRows,
   board: Board,
   'live-feed': Feed,
   'task-drawer': Drawer,
+  'task-head': TaskHead,
+  'waiting-notice': Waiting,
+  'round-card': Rounds,
+  'task-tokens': Tokens,
+  'state-counts': StateCountsSample,
   terminal: Terminal,
   'answer-card': AnswerCards,
   'question-list': Questions,

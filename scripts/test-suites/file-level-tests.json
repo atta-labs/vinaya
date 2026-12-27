@@ -100,6 +100,8 @@
     "harness/processes/vinaya-strict/integration/log/client/cli-operation-log.test.ts": "holds every command line operation to a log entry"
   },
   "review-round-left-out": {
+    "apps/vinaya-portal/src/app/design-system/brain-samples.test.ts": "Judges one folder of design-system samples; the required check runs it.",
+    "packages/log-sdk/tests/hooks-mark.test.ts": "Runs the Log command line with real processes; the required check runs it.",
     "harness/processes/vinaya-strict/tests/run-engine.test.ts": "takes two minutes and mostly tests behaviour; the required check runs it"
   }
 }

@@ -242,7 +242,8 @@ describe('the factory in the site’s menus', () => {
   })
 
   it('has the evals apart from the bar’s links, in no menu, and marks them alone on their page', () => {
-    expect(SITE_ACTIONS).toEqual([{ label: 'Evals', href: '/evals' }])
+    expect(SITE_ACTIONS.map((action) => action.href)).toEqual(['/evals', '/live'])
+    expect(SITE_ACTIONS[0]?.label).toBe('Evals')
     const rows = SITE_MENUS.flatMap(({ sections }) => sections.flatMap(({ items }) => items.map(({ href }) => href)))
     expect(rows).not.toContain('/evals')
     const page = bar('/evals')
@@ -252,7 +253,7 @@ describe('the factory in the site’s menus', () => {
     expect(lit).toHaveLength(0)
   })
 
-  it('lists the evals first in the phone’s menu', () => {
+  it('lists the evals, then the live page, first in the phone’s menu', () => {
     // a page of its own: a dialog needs a whole browser round it, which no other test here should find
     const child = Bun.spawnSync(
       [
@@ -290,7 +291,7 @@ describe('the factory in the site’s menus', () => {
     if (child.exitCode !== 0) throw new Error(child.stderr.toString())
     expect(JSON.parse(child.stdout.toString())).toEqual([
       ['Evals', '/evals'],
-      ['Overview', '/harness']
+      ['Live, not receiving from the Log', '/live']
     ])
   }, 15_000)
 

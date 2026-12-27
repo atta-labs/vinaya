@@ -1,10 +1,6 @@
 'use client'
 
 import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
   Button,
   Card,
   DialogBody,
@@ -28,19 +24,20 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  TerminalCommand,
   Text,
   toneClasses
 } from '../components'
-import { clockText, countText, durationText, percentText, tokenText, updateTimeText, waitText } from '../lib/format'
+import { clockText, countText, durationText, percentText, tokenText, updateTimeText } from '../lib/format'
 import { cn } from '../lib/utils'
 import { NextLink } from '../lib/next-link'
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
-import { type RefObject, useMemo } from 'react'
+import { type RefObject, useMemo, type ReactNode } from 'react'
 import type { ReviewerView, StoryEntryView, TaskStateName, TaskView } from '@vinaya/mission-control'
 import { isPullRequestUrl, type MissionControlLinks } from '@vinaya/mission-control'
+import { taskSentence } from './live-list'
 import { useMotion } from './motion'
-import { runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
+import { WaitingNotice } from './waiting-notice'
+import { roundLasted, runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
@@ -88,12 +85,17 @@ const STORY_INK: Record<FeedMarkName, string> = {
   person: toneClasses.warning
 }
 
+/**
+ * The task's story, newest entry first, like the board's feed and the terminal. Entries arrive oldest first and only
+ * the drawing turns them round; each length belongs to its own entry, so it stays on that entry's line.
+ */
 function Story({ entries, timeZone }: { entries: StoryEntryView[]; timeZone?: string | null }) {
   if (entries.length === 0) return <StatePanel size='line' state='empty' title='No story entries recorded.' />
+  const newestFirst = entries.slice().reverse()
 
   return (
     <div className='flex flex-col font-mono text-sm' data-story=''>
-      {entries.map((entry) => {
+      {newestFirst.map((entry) => {
         const mark = feedMarkOf(entry)
         return (
           <div
@@ -141,7 +143,7 @@ function ReviewerResult({ reviewer }: { reviewer: ReviewerView | undefined }) {
   )
 }
 
-function Rounds({ task }: { task: TaskView }) {
+function Rounds({ task, now }: { task: TaskView; now: number }) {
   if (task.rounds.length === 0) return <StatePanel size='line' state='empty' title='No rounds recorded.' />
 
   const roles = new Set(task.reviewerRoles)
@@ -171,7 +173,7 @@ function Rounds({ task }: { task: TaskView }) {
           <TableRow key={round.n}>
             <TableHead scope='row'>R{round.n}</TableHead>
             <TableCell title={`started ${updateTimeText(round.startedAt, task.timeZone)}`}>
-              {durationText(round.wallMs)}
+              {durationText(roundLasted(task, round, now))}
             </TableCell>
             <TableCell>
               {round.confidence == null ? (
@@ -219,7 +221,7 @@ function Standing({ task }: { task: TaskView }) {
   const prHref = isPullRequestUrl(task.prUrl) ? task.prUrl : null
   return (
     <div role='group' aria-label='Where it stands' className='flex flex-wrap items-center gap-x-5 gap-y-2 pt-0.5'>
-      <StatusMark kind='task' state={task.state} animated={!paused} />
+      <StatusMark kind='task' state={task.state} animated={!paused} whole />
       <span className='flex items-center gap-2'>
         {/* a number recorded with no state is a pull request all the same: only its state is not known */}
         {task.prState !== null || task.pr === null ? (
@@ -257,8 +259,46 @@ type TaskDrawerProps = {
   links?: MissionControlLinks
 }
 
+/** What a task is, at the head of its drawer: its repository and number, model, title and where it stands. */
+export function TaskSummary({
+  repository,
+  task,
+  title
+}: {
+  repository: string
+  task: TaskView
+  /** The title, drawn by whoever holds the summary: a dialog names itself with it. */
+  title: ReactNode
+}) {
+  const href = trackerHrefOf(task.trackerUrl)
+  return (
+    <div className='flex min-w-0 flex-1 flex-col gap-2 pt-1.5'>
+      <span className='min-w-0 truncate font-mono text-xs text-muted-foreground'>
+        <span className='text-foreground'>{repository}</span> ·{' '}
+        {href ? (
+          <NextLink
+            href={href}
+            variant='link'
+            target='_blank'
+            rel='noopener noreferrer'
+            prefetch={false}
+            title={`Open task ${task.task} in the tracker`}
+            className='inline-flex items-center gap-0.5'
+          >
+            #{task.task} <ArrowUpRight aria-hidden className='size-3' />
+          </NextLink>
+        ) : (
+          <span>#{task.task}</span>
+        )}{' '}
+        · {task.model ?? 'model unknown'}
+      </span>
+      {title}
+      <Standing task={task} />
+    </div>
+  )
+}
+
 export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, links }: TaskDrawerProps) {
-  const trackerHref = trackerHrefOf(task.trackerUrl)
   const taskHref = links?.taskHref?.(repository, task.task) ?? null
   const readFor = links?.readTerminal
   const taskNumber = task.task
@@ -280,31 +320,15 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
         <SheetHeader className='shrink-0 gap-2 border-b border-border px-6 pt-4 pb-4'>
           {/* Left, what the task is; right, the way to its page and the way out, side by side. */}
           <div className='flex items-start gap-3'>
-            <div className='flex min-w-0 flex-1 flex-col gap-2 pt-1.5'>
-              <span className='min-w-0 truncate font-mono text-xs text-muted-foreground'>
-                <span className='text-foreground'>{repository}</span> ·{' '}
-                {trackerHref ? (
-                  <NextLink
-                    href={trackerHref}
-                    variant='link'
-                    target='_blank'
-                    rel='noopener noreferrer'
-                    prefetch={false}
-                    title={`Open task ${task.task} in the tracker`}
-                    className='inline-flex items-center gap-0.5'
-                  >
-                    #{task.task} <ArrowUpRight aria-hidden className='size-3' />
-                  </NextLink>
-                ) : (
-                  <span>#{task.task}</span>
-                )}{' '}
-                · {task.model ?? 'model unknown'}
-              </span>
-              <SheetTitle className='wrap-anywhere font-sans text-xl font-medium leading-snug'>
-                {task.title ?? 'Task'}
-              </SheetTitle>
-              <Standing task={task} />
-            </div>
+            <TaskSummary
+              repository={repository}
+              task={task}
+              title={
+                <SheetTitle className='wrap-anywhere font-sans text-xl font-medium leading-snug'>
+                  {taskSentence(task.title)}
+                </SheetTitle>
+              }
+            />
             <div className='flex shrink-0 items-center gap-2'>
               {taskHref ? (
                 <Button asChild variant='outline' size='sm'>
@@ -326,32 +350,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
         {/* the header stays; all under it scrolls, edge to edge */}
         <DialogBody className='m-0 flex flex-1 flex-col p-0'>
           {PERSON_NEEDED_STATES.includes(task.state) ? (
-            // its clock runs, so it is a named place, not something spoken again every second
-            <Alert
-              role='region'
-              aria-label='Needs you'
-              variant={task.state === 'needs_you' ? 'warning' : 'destructive'}
-              emphasis='strong'
-              className='mx-6 mt-4.5'
-            >
-              <AlertTitle>NEEDS YOU · WAITING {waitText(now, task.attentionSince)}</AlertTitle>
-              <Text size='md' leading='normal' className='wrap-anywhere'>
-                {task.reason ?? 'unknown'}
-              </Text>
-              <AlertAction>
-                {task.command ? (
-                  <TerminalCommand size='sm' command={task.command} />
-                ) : (
-                  <Text size='sm' family='mono' tone='muted'>
-                    unknown
-                  </Text>
-                )}
-              </AlertAction>
-              <AlertDescription>
-                Vinaya Brain only reads. Run it from a checkout of {repository}; the row moves on when the loop picks it
-                up.
-              </AlertDescription>
-            </Alert>
+            <WaitingNotice repository={repository} task={task} now={now} className='mx-6 mt-4.5' />
           ) : null}
           <Tabs defaultValue='story' change='swap' className='flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4.5 pb-4'>
             <TabsList aria-label='Task details' className='overflow-x-auto'>
@@ -365,11 +364,11 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
               <Text as='span' variant='eyebrow' size='xs' tone='muted' className='pt-1.5'>
                 Rounds
               </Text>
-              <Rounds task={task} />
+              <Rounds task={task} now={now} />
               <Usage task={task} now={now} />
             </TabsContent>
             <TabsContent value='rounds' className='mt-4'>
-              <Rounds task={task} />
+              <Rounds task={task} now={now} />
             </TabsContent>
             <TabsContent value='usage' className='mt-4'>
               <Usage task={task} now={now} />

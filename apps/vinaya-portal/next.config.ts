@@ -16,11 +16,24 @@ const config: NextConfig = {
   transpilePackages: [
     '@attalabs/process-vinaya',
     '@attalabs/harness',
+    '@attalabs/vinaya-log-sdk',
     '@vinaya/cms',
     '@vinaya/mission-control',
+    '@vinaya/mission-control-reading',
     '@vinaya/statistics',
+    '@vinaya/statistics-reading',
     '@vinaya/ui'
   ],
+  // The live page's server code reads the Log through the Log SDK's sources, so no build of the SDK has to exist first.
+  turbopack: {
+    rules: {
+      '*.ts': {
+        condition: { path: /packages\/log-sdk\/src\// },
+        loaders: ['./scripts/typescript-sources-loader.cjs'],
+        as: '*.ts'
+      }
+    }
+  },
   // The docs read their Markdown, and the evals their data, from disk with a computed path, which tracing cannot see.
   outputFileTracingIncludes: {
     '/docs/**': ['./src/content/docs-tree/**'],

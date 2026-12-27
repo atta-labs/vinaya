@@ -86,7 +86,7 @@ export function AlertDescription({ className, ...props }: React.HTMLAttributes<H
   return (
     <Text
       as='div'
-      size='sm'
+      size='md'
       tone='muted'
       leading='normal'
       data-slot='alert-description'

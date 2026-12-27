@@ -54,6 +54,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  Stat,
   Text,
   ThemeSwitchRow,
   Toggle,
@@ -76,7 +77,7 @@ export interface SpecimenNeeds {
 
 /** The looks with an edge: only an edge can turn red, so only these show that they are invalid. */
 const EDGED: readonly string[] = ['outline', 'subtle']
-const BUTTON_LOOKS = ['default', 'outline', 'subtle', 'secondary', 'ghost', 'link'] as const
+const BUTTON_LOOKS = ['default', 'outline', 'subtle', 'secondary', 'ghost', 'link', 'live'] as const
 const BUTTON_SIZES = ['lg', 'default', 'sm', 'xs'] as const
 const ICON_SIZES = ['icon-lg', 'icon', 'icon-sm', 'icon-xs'] as const
 
@@ -212,14 +213,9 @@ function Toggles() {
           ))}
         </div>
       </Row>
-      <Row name='stat'>
-        <Toggle variant='stat' className='gap-2.5 px-4 py-2'>
-          <Text as='span' size='xl' leading='none'>
-            10
-          </Text>
-          <Text as='span' size='xs' tone='muted' tracking='widest' caps>
-            Running
-          </Text>
+      <Row name='tile'>
+        <Toggle variant='tile' className='h-15 px-4'>
+          <Stat layout='row' size='md' emphasis value={10} label='running' />
         </Toggle>
       </Row>
       <Row name='default'>

@@ -31,15 +31,16 @@ const LINES = 'bg-foreground/4 dark:bg-foreground/8 texture-aluminium-sample'
 
 /** Left to right: default first, flat last. */
 const MATERIALS = [
-  { id: 'titanium', name: 'Titanium', swatch: textureClass('titanium', PLATE_TONE), light: GLOW },
+  { id: 'titanium', name: 'Titanium', short: 'Titanium', swatch: textureClass('titanium', PLATE_TONE), light: GLOW },
   {
     id: 'aluminium',
     name: 'Brushed aluminium',
+    short: 'Brushed',
     swatch: textureClass('aluminium', PLATE_TONE),
     light: LINES
   },
-  { id: 'flat', name: 'Flat', swatch: 'bg-secondary', light: undefined }
-] as const satisfies readonly { id: PageMaterial; name: string; swatch?: string; light?: string }[]
+  { id: 'flat', name: 'Flat', short: 'Flat', swatch: 'bg-secondary', light: undefined }
+] as const satisfies readonly { id: PageMaterial; name: string; short: string; swatch?: string; light?: string }[]
 
 /** How long a pick's fade can take the page away from the pointer, in ms: the fade itself, timed at the end of
  * `globals.css`, and the browser getting ready for it. */
@@ -108,8 +109,8 @@ function Sample({ material, picked, hot }: { material: (typeof MATERIALS)[number
   )
 }
 
-/** The surfaces a visitor can pick, by name, in the order they are shown. */
-export const SURFACES: readonly { id: PageMaterial; name: string }[] = MATERIALS
+/** The surfaces a visitor can pick, in the order they are shown: `short` is the name where room is tight. */
+export const SURFACES: readonly { id: PageMaterial; name: string; short: string }[] = MATERIALS
 
 /** One surface's material and nothing else, filling its box: for a swatch too small to engrave. */
 export function SurfaceSwatch({ id, className }: { id: PageMaterial; className?: string }) {

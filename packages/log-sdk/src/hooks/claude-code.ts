@@ -145,7 +145,8 @@ type Location = { repoRoot: string; repository?: string; folder?: string }
 
 /**
  * What a hook leaves for the caller at the end of the session's own turn, for the forge sync: the run whose turn ended,
- * and whether it recorded a branch. A subagent's turn leaves nothing.
+ * and whether to start it for that run, because it recorded a branch or is marked with work and the forge is due to
+ * be asked if that work ended. A subagent's turn leaves nothing.
  */
 export type HookOutcome = { turnEnded: string; onBranch: boolean } | undefined
 
@@ -231,7 +232,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
   }
   if (event === 'Stop' || event === 'StopFailure') {
     const checked = agentId === undefined ? checkedOut(directory.repoRoot) : undefined
-    let branch: string | undefined
+    let sync = false
     await withHookSession(
       runId,
       directory,
@@ -241,11 +242,11 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         if (agentId !== undefined) return
         session.gsdScan(directory.repoRoot)
         session.noteBranch(checked)
-        branch = session.branch
+        sync = session.markCheckDue() || session.branch !== undefined
       },
       { agentId, ...transcript, ...(agentId === undefined ? { live: true } : {}) }
     )
-    return agentId === undefined ? { turnEnded: runId, onBranch: branch !== undefined } : undefined
+    return agentId === undefined ? { turnEnded: runId, onBranch: sync } : undefined
   }
   if (event === 'PostToolBatch') {
     if (!Array.isArray(hook.tool_calls)) return
@@ -265,6 +266,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
   const callId = name(hook.tool_use_id)
   const toolInput = object(hook.tool_input)
   if (tool === undefined || callId === undefined || toolInput === undefined) return
+  let sync = false
   await withHookSession(
     runId,
     directory,
@@ -294,7 +296,9 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
           duration !== undefined && duration >= 0 ? duration : undefined
         )
       }
+      sync = session.markCheckDue()
     },
     { agentId, ...transcript }
   )
+  return sync ? { turnEnded: runId, onBranch: true } : undefined
 }

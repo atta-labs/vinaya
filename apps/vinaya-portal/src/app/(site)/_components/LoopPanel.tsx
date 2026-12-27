@@ -532,7 +532,8 @@ function LoopFlow({
           : forever
             ? // already a round in when it is first shown, so all three packets are on the loop
               Math.max(0, since) * SOLO_PACE * FOREVER_PACE + FLOW.enter + 1 / FLOW.startSpeed
-            : Math.max(0, since) * SOLO_PACE - CYCLE.lead
+            : // alone there is no input particle to wait for: it starts where the packet reaches the loop
+              Math.max(0, since) * SOLO_PACE + FLOW.enter
         // a built loop with a life dissipates when it is over: its line breaks into dust, which drifts off and goes out
         const gone = build && life !== undefined ? Math.max(0, (since - life) / DISSIPATE) : 0
         ctx.globalAlpha = Math.max(0, 1 - gone / DUST.line)

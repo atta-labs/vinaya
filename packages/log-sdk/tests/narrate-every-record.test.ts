@@ -230,6 +230,20 @@ test('the six examples of the narration section read word for word', () => {
   )
 })
 
+test('a blocking count kept for the whole round is said once, never as a zero beside a reviewer', () => {
+  const read = (blocking: number) =>
+    narrate(
+      record(E.reviewVerdicts, {
+        [A.roundNumber]: 1,
+        [A.seats]: ['code-reviewer', 'security'],
+        [A.verdicts]: ['changes_requested', 'approve'],
+        [A.blockingCount]: blocking
+      })
+    )?.text
+  expect(read(2)).toMatch(/^Round 1 verdicts: .+ asked for changes; .+ approved; 2 blocking in all\.$/)
+  expect(read(0)).toMatch(/^Round 1 verdicts: .+ asked for changes; .+ approved\.$/)
+})
+
 test('a code the wording does not know reads as its code', () => {
   expect(narrate(record(E.pauseStarted, { [A.pauseWhy]: 'odd_why' }))?.text).toBe('Paused: odd_why.')
   expect(narrate(record(E.stopRuleMet, { [A.rule]: 'odd_rule' }))?.text).toBe('Stopped: odd_rule.')

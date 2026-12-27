@@ -7,3 +7,4 @@
 export * from './filters'
 export * from './links'
 export * from './picture'
+export * from './shown'
