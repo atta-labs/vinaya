@@ -94,7 +94,7 @@ import {
   isDriverPidAlive,
   isHostRepairPause,
   missingEscalationNextStep,
-  askAboutSpentPause,
+  askAboutUnretriedPause,
   ReplayedResolutionError,
   readDriverLock,
   readEscalationRecord,
@@ -628,8 +628,8 @@ export interface ResumeDeps {
   readEscalationRecord: (task: number, escalationId: string) => EscalationRecord | null
   readResolution: (task: number, escalationId: string) => ResolutionRecord | null
   resolveEscalation: typeof resolveEscalation
-  /** Records the question of a pause that asked nobody, once no automatic retry is left; absent, none is recorded. */
-  askAboutSpentPause?: typeof askAboutSpentPause
+  /** Records the question of a pause that asked nobody, once nothing will retry it; absent, none is recorded. */
+  askAboutUnretriedPause?: typeof askAboutUnretriedPause
   bindPauseToPullRequest: typeof bindPauseToPullRequest
   fetchPrBody: (pr: number) => string
   taskFromPrBody: (body: string) => number | null
@@ -663,7 +663,7 @@ export const liveResumeDeps: ResumeDeps = {
   readEscalationRecord: (task, escalationId) => readEscalationRecord(task, escalationId),
   readResolution: readResolutionRecord,
   resolveEscalation,
-  askAboutSpentPause,
+  askAboutUnretriedPause,
   bindPauseToPullRequest,
   fetchPrBody,
   taskFromPrBody,
@@ -1176,8 +1176,9 @@ export async function watchForRuling(
       narrate(
         `the task's ${MAX_INFRASTRUCTURE_RETRIES} automatic infrastructure retries are spent (${spent} of ${MAX_INFRASTRUCTURE_RETRIES}); the pause now waits for a Principal ruling`
       )
+      // A pause with no id of its own has no record to read here: the writer below records it, and asks then.
       try {
-        deps.askAboutSpentPause?.(task, escalationId)
+        if (held.escalationId !== undefined) deps.askAboutUnretriedPause?.(task, held.escalationId)
       } catch (error) {
         narrate(
           `the question for this pause could not be recorded: ${error instanceof Error ? error.message : String(error)}`

@@ -233,6 +233,8 @@ export type PauseInvocation = {
   task?: number
   branch?: string
   resumeCommand?: string
+  /** True when nothing will retry this pause, so its comment promises no retry. */
+  notRetried?: boolean
 }
 
 /**
@@ -274,7 +276,7 @@ export function renderPauseComment(
           ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
           : signedOut !== null
             ? `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; resume with this command only when that process has stopped:`
-            : reason === 'infrastructure'
+            : reason === 'infrastructure' && !invocation?.notRetried
               ? `${INFRASTRUCTURE_RETRIES_SENTENCE} A loop process still running then picks up a posted ruling by itself; use this command only when that process has stopped:`
               : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
     '',
@@ -464,7 +466,7 @@ export function renderNoPushStopComment(
     '',
     'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
     `${
-      reason === 'infrastructure'
+      reason === 'infrastructure' && !invocation?.notRetried
         ? `${INFRASTRUCTURE_RETRIES_SENTENCE} Post that ruling`
         : 'A Principal ruling is needed before this can continue. Post it'
     } as a comment on this Issue whose FIRST line is exactly this marker — the second number is the ordinal, and it must exceed the one this pause recorded:`,
@@ -1406,20 +1408,22 @@ function askPerson(record: EscalationRecord, reason: PauseReason, at: Date): voi
 }
 
 /**
- * Asks about a held pause that asked nobody when it was raised and now has no retry left to go on by: a restart of
- * the run's process can spend the last one while the pause waits. Does nothing for any other pause.
+ * Asks about a held pause that asked nobody when it was raised and that no automatic retry will now go on from: a
+ * restart of the run's process spent the last one while the pause waited, or the run is ending with nothing watching
+ * it. Does nothing for any other pause, or for one already resolved.
  */
-export function askAboutSpentPause(
+export function askAboutUnretriedPause(
   task: number,
   escalationId: string,
   deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
 ): void {
   const held = readEscalation(deps, task, escalationId)
   if (held.status !== 'ok' || held.value.requestedDecision !== RETRIES_BY_ITSELF_DECISION) return
+  if (readResolution(deps, task, escalationId).status !== 'absent') return
   const acquired = acquireOwnership(deps, task, `dev-review-loop:${task}:escalation:${escalationId}`)
   if (!acquired.acquired) {
     throw new Error(
-      `askAboutSpentPause: could not acquire a control-store epoch for task ${task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
+      `askAboutUnretriedPause: could not acquire a control-store epoch for task ${task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
     )
   }
   const reason = held.value.reason as PauseReason

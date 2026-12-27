@@ -151,6 +151,7 @@ import {
   readEscalationRecord,
   readResolutionRecord,
   renderPauseComment,
+  renderNoPushStopComment,
   StaleEscalationError,
   resolveEscalation,
   clearDriverLock,
@@ -934,6 +935,43 @@ describe('a stub run on the Engine path', () => {
     expect(calls.filter((call) => call.startsWith('spawn:'))).toEqual([])
     expect(calls.filter((call) => call === 'drain')).toHaveLength(1)
     expect(readTrace(result.tracePath).error).toBe('no socket')
+  })
+
+  test('a pause no watch goes on to retry records its question and promises no retry', async () => {
+    const { options, runtimeDir, handoff } = stubRun({ hostFails: true })
+    const store = defaultControlStoreDeps(() => runtimeDir)
+    handoff.deps.writeEscalationRecord = (facts) => writeEscalationRecord(facts, store)
+    const comments: string[] = []
+    handoff.deps.postIssuePauseComment = (task, branch, _round, reason, detail, invocation, ordinal) => {
+      comments.push(renderNoPushStopComment(task, branch, reason, detail, invocation, ordinal))
+      return { attempts: 1, posted: true }
+    }
+    expect((await runEngine(options)).exitCode).toBe(2)
+    const id = readPauseState(runtimeDir, 7)?.escalationId ?? ''
+    expect(readEscalationRecord(7, id, store)?.requestedDecision).not.toBe('wait for the run to retry by itself')
+    expect(comments).toHaveLength(1)
+    expect(comments[0]).toContain('A Principal ruling is needed before this can continue')
+    expect(comments[0]).not.toContain('tries again by itself')
+  })
+
+  test('an error that ends the run after its leg paused asks about that pause', async () => {
+    const { options } = stubRun({ failAt: 'run-mechanical-gates' })
+    const asked: string[] = []
+    options.lifecycle = {
+      watch: {
+        deps: {
+          ...liveResumeDeps,
+          readPauseState: () => {
+            throw new Error('the watch broke')
+          },
+          askAboutUnretriedPause: (_task, escalationId) => void asked.push(escalationId)
+        },
+        pollMs: 1,
+        sleep: async () => {}
+      }
+    }
+    await runEngine(options)
+    expect(asked).toEqual([readPauseState(options.runtimeDir, 7)?.escalationId ?? 'no pause was held'])
   })
 })
 

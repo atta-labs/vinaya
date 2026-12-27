@@ -11,8 +11,10 @@ import {
   escalationPrOf,
   pauseGrantsBareResume,
   readPauseState,
+  askAboutUnretriedPause,
   resolveEscalation,
   writeEscalationRecord,
+  writePauseState,
   type PauseState
 } from '../loops/dev-review/driver/pause-resume'
 import {
@@ -717,6 +719,30 @@ describe('a retried pause asks nobody', () => {
       expect(askedIn(world)).toHaveLength(1)
       ruled(world, fourth)
       expect(personRecordsOf(world).spans()).toHaveLength(1)
+    })
+  })
+
+  test('a retried pause asks nobody: a spent wait never asks about an earlier, answered pause at the head', async () => {
+    const world = makeWorld()
+    await withWorldEnv(world, async () => {
+      runRecorder().bind({})
+      resumedByTheRun(world, pauseOf(world, failed))
+      // A pause raised while the code host was down holds no escalation id of its own.
+      const { escalationId: _none, ...held } = readPauseState(world.runtimeDir, world.task)!
+      writePauseState(world.runtimeDir, { ...held, infrastructureRetries: MAX_INFRASTRUCTURE_RETRIES })
+      const stop = new AbortController()
+      await watchForRuling(
+        world.runtimeDir,
+        world.task,
+        {
+          deps: { ...liveResumeDeps, fetchPrState: () => 'OPEN', fetchNewestRulingOrdinal: () => 0 },
+          pollMs: 1,
+          sleep: async () => stop.abort()
+        },
+        stop.signal
+      )
+      askAboutUnretriedPause(world.task, `${world.task}-1-${world.head}`)
+      expect(askedIn(world)).toHaveLength(0)
     })
   })
 
