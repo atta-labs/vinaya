@@ -14,6 +14,7 @@ import {
   runBatch,
   runBuild,
   runCouncil,
+  runPause,
   runVibeCheck,
   runVibeReview,
   runVibeShip
@@ -197,6 +198,10 @@ try {
     }
     case 'build': {
       await (await import('./commands/build.js')).buildCommand(args, runBuild)
+      break
+    }
+    case 'pause': {
+      await (await import('./commands/pause.js')).pauseCommand(args, runPause)
       break
     }
     case 'batch': {

@@ -52,7 +52,7 @@ function parseArgs(args: string[]): ParsedArgs {
 }
 
 function runList(json: boolean): void {
-  const { rows, table } = gatherTaskStatusList()
+  const { rows, table, pauseLines } = gatherTaskStatusList()
 
   if (json) {
     printJson({ tasks: rows })
@@ -60,6 +60,7 @@ function runList(json: boolean): void {
   }
   if (rows.length === 0) {
     process.stdout.write('No open task carries a frozen brief.\n')
+    for (const line of pauseLines) process.stdout.write(`${line}\n`)
     return
   }
   for (const line of table) process.stdout.write(`${line}\n`)

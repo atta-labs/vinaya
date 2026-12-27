@@ -1,3 +1,4 @@
+import { followPullRequest } from '@attalabs/vinaya-log-sdk/forge'
 import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -163,6 +164,8 @@ type VibeReviewDeps = {
   resolveModels: (agent: 'claude' | 'codex', brief: string) => Partial<Record<ReviewerSeat, string>>
   /** The Log handle the review's run is recorded on; `undefined` when nothing is recorded. */
   openRun: (input: { runId: string; repository: string; workRef: string }) => ReviewRunLog | undefined
+  /** Hands the pull request over, to be followed in the Log until it is merged or closed. */
+  follow: (input: { runId: string; repository: string; pr: number; workRef: string; workflow: string }) => Promise<void>
   readBrief: typeof fetchFrozenBrief
   readGate: typeof assembleReviewGateInput
   readObjectives: typeof resolveIssueObjectives
@@ -437,6 +440,9 @@ const LIVE: VibeReviewDeps = {
     const log = recorder.handle(runId, repository, workRef)
     return log === undefined ? undefined : { run: log.run, review: log.review, flush: () => recorder.drain() }
   },
+  follow: async (input) => {
+    await followPullRequest({ repoRoot: shell('git', ['rev-parse', '--show-toplevel']).trim(), ...input })
+  },
   readBrief: fetchFrozenBrief,
   readGate: assembleReviewGateInput,
   readObjectives: resolveIssueObjectives,
@@ -616,6 +622,16 @@ function reviewRun(
     })
   })
   return {
+    /** Hands the pull request over while the run is open; a failure changes nothing of the review. */
+    async follow(pr: number): Promise<void> {
+      if (!open) return
+      const { runId, repository, workRef } = input
+      try {
+        await deps.follow({ runId, repository, pr, workRef, workflow: 'vibe' })
+      } catch {
+        // Observation only.
+      }
+    },
     /** Records what both seats decided and found: once both reviewers ended, before the review is judged. */
     verdicts(results: Awaited<ReturnType<typeof runReviewers>>): void {
       if (!open || log === undefined) return
@@ -822,6 +838,7 @@ export async function runVibeReview(
           ...(models[seat] === undefined ? {} : { model: models[seat] })
         }))
       })
+      await recording.follow(pr)
     }
     const gate = gateInput(deps, pr)
     const policy = gate.policy

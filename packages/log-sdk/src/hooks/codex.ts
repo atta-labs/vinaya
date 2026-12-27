@@ -154,7 +154,7 @@ export async function recordCodexHook(input: string, location: () => Location): 
       },
       { end: true, live: false }
     )
-    return branch === undefined ? undefined : { turnEnded: runId }
+    return { turnEnded: runId, onBranch: branch !== undefined }
   }
   if (event === 'PostModelRequest') {
     await withHookSession(

@@ -97,6 +97,7 @@
  * `harness/processes/vinaya-strict/loops/dev-review/loop.md`).
  */
 
+import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
 import type { ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -225,6 +226,8 @@ export type StartReadinessDeps = {
 }
 
 export type TaskStartDeps = {
+  /** The pause of this computer, read before a start is claimed. */
+  hostPause?: () => HostPause | null
   /** The fresh-start readiness check. Absent, a start is never checked here. */
   readiness?: StartReadinessDeps
   /** The local checkout's stable identity for the request-identity computation — never network-resolved, see this file's own header. */
@@ -1301,6 +1304,7 @@ function claimAddressFor(ref: TaskToolRef): TaskAddress {
 }
 
 export const defaultTaskStartDeps: TaskStartDeps = {
+  hostPause: () => readHostPause(),
   readiness: {
     branchFor: (issue) => developerBranchFor(issue),
     openPullRequest: (branch) => findOpenPrForBranch(branch) !== null,
@@ -1393,6 +1397,12 @@ export function createTaskStartHandler(
           'task_start requires an authenticated caller from the invocation context; none was present. MCP is a transport, not authorization — attended mode expects the operator to authenticate the session.'
         )
       }
+    }
+
+    // Read before anything is claimed or pruned: a paused computer refuses every start, also of a run already going.
+    const pause = deps.hostPause?.() ?? null
+    if (pause !== null) {
+      return { ok: false, error: taskToolError('precondition', `task_start: ${hostPauseRefusalText(pause)}`) }
     }
 
     const agent = deps.agent()

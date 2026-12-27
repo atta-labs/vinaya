@@ -36,6 +36,7 @@ import { runtimeDir as thisRepoRuntimeDir } from '../driver/reviewer-dispatch.js
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { engineRunDirectory, type RecordedRunner, readTaskRunner, removedRunnerRefusalText } from './task-run-engine.js'
 import { startBackgroundRun } from './task-run-background.js'
+import { type HostPause, hostPauseFolder, hostPauseRefusalText, readHostPause } from './host-pause.js'
 
 /** The checkpoint file and the write-ahead-log siblings that must travel with it. */
 export const CHECKPOINT_FILES = ['checkpoints.sqlite', 'checkpoints.sqlite-wal', 'checkpoints.sqlite-shm'] as const
@@ -71,6 +72,8 @@ function addressIsRunnable(address: TaskAddress): boolean {
 
 export type SwitchTaskDeps = {
   runtimeDir: string
+  /** The pause of this computer, read before anything is stopped or moved. */
+  hostPause?: () => HostPause | null
   readRunner: (task: number) => RecordedRunner
   /** The pid of the live driver holding the task's lock, or null. */
   liveDriverPid: (task: number) => number | null
@@ -153,6 +156,14 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
     return {
       kind: 'refused',
       message: `vinaya task switch: task ${task}'s address (${addressWords(address)}) is not one a run accepts; nothing was changed.`
+    }
+  }
+  // Read before a waiting run is stopped or a checkpoint moved: the switch ends by starting the run.
+  const hostPause = deps.hostPause?.() ?? null
+  if (hostPause !== null) {
+    return {
+      kind: 'refused',
+      message: `vinaya task switch: ${hostPauseRefusalText(hostPause)} Nothing was changed.`
     }
   }
   if (deps.readRunner(task) === REMOVED_RUNNER) {
@@ -347,6 +358,7 @@ function readPauseAnswer(
 export function liveSwitchDeps(runtimeDir: string, published: SwitchTaskDeps['hasPublishedWork']): SwitchTaskDeps {
   return {
     runtimeDir,
+    hostPause: () => readHostPause(hostPauseFolder(runtimeDir)),
     readRunner: (task) => readTaskRunner(task, runtimeDir),
     liveDriverPid: (task) => {
       const lock = readDriverLock(runtimeDir, task)

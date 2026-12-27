@@ -27,6 +27,7 @@ import { PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME } from '../principal-test-plan-
 import { evaluateTestPlanGate } from '@harness/workflow/checks/test-plan-gate'
 import { readLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import type { BatchTask } from './batch-record'
+import { describeHostPause, type HostPause, readHostPause } from './host-pause'
 import {
   FAILED_WORKFLOW_CONCLUSIONS,
   isSkippedForDraft,
@@ -818,6 +819,8 @@ export type MergeStepOutcome =
 
 export type MergeStepDeps = {
   repo: BatchScope['repo']
+  /** The pause of this computer, read right before the merge call. */
+  hostPause?: () => HostPause | null
   /** Factory mode from the default branch's configuration. Off when the read fails. */
   readFactoryMode: () => boolean
   /** The required check the default branch's configuration names, or `null`. Throws when it cannot be read. */
@@ -864,6 +867,7 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
     isReleasePr: (branch, author) =>
       branch === CHANGESET_RELEASE_BRANCH &&
       isChangesetsReleasePr(branch, author, resolveReleaseActor(loadTrustAnchorConfig(trustAnchor))),
+    hostPause: () => readHostPause(),
     merge: (pr, head) => mergePullRequest(repo, pr, head),
     recordWrite: recordForgeWritten
   }
@@ -932,6 +936,17 @@ export async function stepMerge(
     const decision = inspectMerge(deps, tranche, task, pr, deps.readFactoryMode(), expectedHeadBranch)
     if (decision.kind !== 'merge') return decision
     const carried = decision.warnings === undefined ? {} : { warnings: decision.warnings }
+    // Read after the pull request and right before the merge call, so nothing slips in between.
+    const pause = deps.hostPause?.() ?? null
+    if (pause !== null) {
+      return {
+        kind: 'waiting',
+        reasons: [describeHostPause(pause)],
+        checksGreen: true,
+        work: { kind: 'none' },
+        ...carried
+      }
+    }
     await deps.merge(pr, decision.head)
     // The merge has landed: a failure to record it never turns the outcome back into a refusal.
     try {

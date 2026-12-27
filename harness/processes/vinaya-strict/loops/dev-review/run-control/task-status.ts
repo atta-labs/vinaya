@@ -22,6 +22,7 @@
  * carries it; none of them is ever estimated.
  */
 
+import { describeHostPause, type HostPause, readHostPause } from './host-pause.js'
 import { isPublishedSummaryComment } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
 import { parseSummaryConfidenceRows } from '@harness/workflow/tools/dev-review-policy/render-summary'
 import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
@@ -1519,9 +1520,13 @@ export function renderTaskStatusFooter(rowCount: number, at: Date, host: string)
 }
 
 /** What the renderer needs that is not a row — injectable so a test asserts a fixed footer rather than the wall clock and this machine's own name. */
-export type TaskStatusTableDeps = { now: () => Date; host: () => string }
+export type TaskStatusTableDeps = { now: () => Date; host: () => string; hostPause?: () => HostPause | null }
 
-export const defaultTaskStatusTableDeps: TaskStatusTableDeps = { now: () => new Date(), host: () => hostname() }
+export const defaultTaskStatusTableDeps: TaskStatusTableDeps = {
+  now: () => new Date(),
+  host: () => hostname(),
+  hostPause: () => readHostPause()
+}
 
 /**
  * The most one cell may say. The longest phrase this table renders is a start
@@ -1578,6 +1583,13 @@ function cellSafe(value: string): string {
     .replaceAll(/[\r\n]+/g, ' ')
 }
 
+/** The lines the table carries while this computer is paused, the record's texts cleaned like cells; none otherwise. */
+export function hostPauseTableLines(pause: HostPause | null = readHostPause()): string[] {
+  if (pause === null) return []
+  const said = describeHostPause(pause, cellSafe)
+  return ['', `${said.charAt(0).toUpperCase()}${said.slice(1)}.`]
+}
+
 /** The table as lines: a header row, a markdown separator, then one row per task, every column padded to its widest cell, and one footer line last. */
 export function renderTaskStatusTable(
   rows: readonly TaskStatusRow[],
@@ -1594,6 +1606,7 @@ export function renderTaskStatusTable(
   const separator = `| ${widths.map((width) => '-'.repeat(Math.max(3, width))).join(' | ')} |`
   const lines = [renderCells(TABLE_HEADERS), separator, ...body.map(renderCells)]
   if (rows.some((row) => row.phaseHistory !== null)) lines.push('', renderTaskStatusHistoryNote())
+  lines.push(...hostPauseTableLines(deps.hostPause?.() ?? null))
   lines.push('', renderTaskStatusFooter(rows.length, deps.now(), deps.host()))
   return lines
 }
@@ -1896,6 +1909,8 @@ export function taskStatusIdentityMatches(selector: NonNullable<TaskStatusSelect
 export type TaskStatusListView = {
   rows: TaskStatusRow[]
   table: string[]
+  /** The paused-computer lines on their own, for a listing with no row to print a table for; empty without a pause. */
+  pauseLines: string[]
   /**
    * The Issues whose brief `task run`'s own preparation has already frozen.
    *
@@ -1975,7 +1990,7 @@ export function gatherTaskStatusList(
     rows.push(built.row)
     if (built.briefFrozen) briefFrozenIssues.add(built.row.issue)
   }
-  return { rows, table: renderTaskStatusTable(rows), briefFrozenIssues }
+  return { rows, table: renderTaskStatusTable(rows), pauseLines: hostPauseTableLines(), briefFrozenIssues }
 }
 
 export type SingleTaskStatus =

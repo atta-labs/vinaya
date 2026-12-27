@@ -13,6 +13,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { AgentVendor } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
+import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
 import {
   createTaskResumeHandler,
   defaultResumeLaunch,
@@ -199,6 +200,7 @@ function harness(
     now?: () => string
     /** Replaces the capturing writer, so a test can write through the run's own handle. */
     record?: (record: CommandRecord, scope: RecordScope) => void
+    hostPause?: () => HostPause | null
   } = {}
 ) {
   const launches: Array<{ pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string }> = []
@@ -206,6 +208,7 @@ function harness(
   const events: Array<{ operation: string; target: string; result: string; error_class: string | null }> = []
   const { store, map } = memClaimStore()
   const handler = createTaskResumeHandler({
+    ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
     runtimeDir: () => outbox,
     resolveIssueForRef: (overrides.resolveIssue as never) ?? (() => ISSUE),
     fetchRulings: (pr) => {
@@ -1125,5 +1128,45 @@ describe('task_resume handler — a widen-surface escalation is the Planner’s'
     expect(readEscalationPacket(outbox, ISSUE)?.permittedNextActions.some((a) => a.includes('--widen-surface'))).toBe(
       false
     )
+  })
+})
+
+describe('task_resume on a paused computer', () => {
+  it('a paused computer refuses the resume and uses up no ruling; after the lift it resumes', async () => {
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    let pause: HostPause | null = {
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    }
+    const { handler, launches, map } = harness({
+      hostPause: () => pause,
+      issueRulings: ['resume'],
+      newestIssueRulingOrdinal: 1
+    })
+    const refused = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      for (const part of [
+        'this computer is paused',
+        'by ada',
+        '2026-12-20T10:00:00.000Z',
+        'disk is full',
+        'vinaya pause --lift'
+      ]) {
+        expect(refused.error.message).toContain(part)
+      }
+    }
+    expect(launches).toEqual([])
+    expect(map.size).toBe(0)
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('absent')
+
+    pause = null
+    const resumed = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(resumed.ok).toBe(true)
+    expect(launches).toHaveLength(1)
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('ok')
   })
 })

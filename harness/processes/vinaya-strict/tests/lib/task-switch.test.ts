@@ -732,3 +732,54 @@ describe('realHasPublishedWork', () => {
     )
   })
 })
+
+describe('a switch on a paused computer', () => {
+  it('a paused computer refuses the switch: no waiting run is stopped, no checkpoint moved; after the lift it goes through', async () => {
+    seedCheckpoint(7)
+    let pause: ReturnType<NonNullable<SwitchTaskDeps['hostPause']>> = {
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    }
+    let alive = true
+    const stopped: number[] = []
+    const started: string[] = []
+    const wired = deps({
+      ...ended,
+      hostPause: () => pause,
+      liveDriverPid: () => (alive ? 4242 : null),
+      holdsPause: () => true,
+      stopDriver: (pid) => {
+        stopped.push(pid)
+        alive = false
+      },
+      rewritePauseAgent: () => {
+        throw new Error('pause rewritten')
+      },
+      startBackground: async () => {
+        started.push('start')
+        return 'acknowledged'
+      }
+    })
+    const refused = await switchTask({ task: 7, agent: 'claude' }, wired)
+    expect(refused.kind).toBe('refused')
+    for (const part of [
+      'this computer is paused',
+      'by ada',
+      '2026-12-20T10:00:00.000Z',
+      'disk is full',
+      'vinaya pause --lift'
+    ]) {
+      expect(refused.message).toContain(part)
+    }
+    expect({ stopped, started, lines }).toEqual({ stopped: [], started: [], lines: [] })
+    for (const name of CHECKPOINT_FILES) expect(existsSync(join(runDir(7), name))).toBe(true)
+
+    pause = null
+    const switched = await switchTask({ task: 7, agent: 'claude' }, { ...wired, rewritePauseAgent: () => false })
+    expect(switched.kind).toBe('switched')
+    expect(stopped).toEqual([4242])
+    expect(started).toEqual(['start'])
+  })
+})

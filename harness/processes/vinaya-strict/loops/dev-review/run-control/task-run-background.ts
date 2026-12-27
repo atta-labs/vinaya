@@ -46,6 +46,7 @@ import {
   writeRun
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { launchSelfDetached } from './detached-launch.js'
+import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
 import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
 import { markProcessUnattended, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import {
@@ -306,6 +307,8 @@ function defaultSpawnDetached(argv: string[], opts: { stdioFd: number }): Spawne
 }
 
 export type StartBackgroundRunDeps = {
+  /** The pause of this computer, read before the task is prepared. */
+  hostPause?: () => HostPause | null
   resolveIssue: (input: RunTaskInput) => Promise<number>
   controlStore: ControlStoreDeps
   isPidAlive: (pid: number) => boolean
@@ -328,6 +331,7 @@ export type StartBackgroundRunDeps = {
 function defaultStartBackgroundRunDeps(): StartBackgroundRunDeps {
   const controlStore = defaultControlStoreDeps(controlStoreRoot)
   return {
+    hostPause: () => readHostPause(),
     resolveIssue: (input) => resolveIssueForRunTask(input, defaultRunTaskDeps),
     controlStore,
     isPidAlive: defaultIsPidAlive,
@@ -379,6 +383,10 @@ export async function startBackgroundRun(
   if (!capability.supported) {
     throw new BackgroundUnsupportedError(`vinaya task run --background: ${capability.reason}`)
   }
+
+  // Read before the preparation: this process also fences effects, takes an epoch and records the run.
+  const pause = deps.hostPause?.() ?? null
+  if (pause !== null) throw new Error(`vinaya task run --background: ${hostPauseRefusalText(pause)}`)
 
   const task = await deps.resolveIssue(input)
   const logPath = await deps.resolveLoopLogPath(task)

@@ -418,6 +418,7 @@
             "Flow",
             "FlowSchema",
             "FolderSourceOptions",
+            "FollowOptions",
             "ForgeOp",
             "ForgeOpSchema",
             "ForgeRefusal",
@@ -562,6 +563,7 @@
             "createRunIdGenerator",
             "defaultRuntimeDir",
             "describeContractFailure",
+            "followPullRequest",
             "identityOf",
             "inspectCommandHook",
             "isSpanName",
@@ -675,6 +677,7 @@
             "createRunIdGenerator",
             "defaultRuntimeDir",
             "describeContractFailure",
+            "followPullRequest",
             "identityOf",
             "inspectCommandHook",
             "isSpanName",
@@ -844,6 +847,9 @@
             ],
             "FolderSourceOptions": [
               "type FolderSourceOptions = { /** The Log folder holding the local copy's files. */ folder: string; /** The run whose files are read. */ runId: string; name?: string; /** Defaults to `false`: the local copy is the SDK's own. */ foreign?: boolean; home?: string; /** Runs after the folder is listed and before any file is opened; a test's way to let a writer move in between. */ afterListing?: () => void | Promise<void>; /** * Runs after each file the first pass reads and before the next is opened, never in the second look; a test's way to * let a writer move between two files. */ afterFile?: (file: string) => void | Promise<void>; /** The caller already resolved the folder and expects it to remain at this path. */ canonicalFolder?: boolean; };"
+            ],
+            "FollowOptions": [
+              "type FollowOptions = { repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is followed. */ repository?: string; /** The run that records the pull request, unless a run's sync already holds its records. */ runId: string; /** The pull request's number. */ pr: number; /** The Issue its records are written under, `owner/repo#N`; its head branch must be `task/issue-N`. */ workRef: string; /** The workflow its records carry, such as `vibe`. */ workflow: string; /** The local copy's folder for this repository; by default the one the settings of `repoRoot` give. */ folder?: string; gh?: Gh; now?: () => number; /** Opens the handle the forge records are written through; the SDK's `connect` by default. */ open?: SyncOptions['open']; };"
             ],
             "ForgeOp": ["type ForgeOp = z.infer<typeof ForgeOpSchema>;"],
             "ForgeOpSchema": [
@@ -1066,7 +1072,7 @@
               "type SweptRun = { /** The run's records, read from wherever the sweep found them: the Log server or the local copy. */ records: readonly OtelRecord[]; outcome: 'ready' | 'stopped'; /** The rule that closed it, in words: carried as `vinaya.reason`. */ rule: string; endTime: TimeInput; };"
             ],
             "SyncOptions": [
-              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
+              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** * Sync this run only, and the open followed pull requests not asked about in the last ten minutes; by default every * run in the folder that recorded a branch, and every followed pull request that may still have a fact to write. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
             ],
             "Timers": [
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
@@ -1123,6 +1129,7 @@
               "function defaultRuntimeDir(repository: string | undefined, vinayaHome?: string): string;"
             ],
             "describeContractFailure": ["function describeContractFailure(failure: ContractFailure): string;"],
+            "followPullRequest": ["function followPullRequest(options: FollowOptions): Promise<RunSync | undefined>;"],
             "identityOf": ["function identityOf(record: OtelRecord): string;"],
             "inspectCommandHook": [
               "function inspectCommandHook(text: string, hook: CommandHook, label: string): { ok: true; events: HookEventState[]; } | { ok: false; message: string; };"
@@ -1646,14 +1653,18 @@
           }
         },
         "./forge": {
-          "symbols": ["Gh", "RunSync", "SyncOptions", "syncForge"],
-          "runtimeExports": ["syncForge"],
+          "symbols": ["FollowOptions", "Gh", "RunSync", "SyncOptions", "followPullRequest", "syncForge"],
+          "runtimeExports": ["followPullRequest", "syncForge"],
           "declarations": {
+            "FollowOptions": [
+              "type FollowOptions = { repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is followed. */ repository?: string; /** The run that records the pull request, unless a run's sync already holds its records. */ runId: string; /** The pull request's number. */ pr: number; /** The Issue its records are written under, `owner/repo#N`; its head branch must be `task/issue-N`. */ workRef: string; /** The workflow its records carry, such as `vibe`. */ workflow: string; /** The local copy's folder for this repository; by default the one the settings of `repoRoot` give. */ folder?: string; gh?: Gh; now?: () => number; /** Opens the handle the forge records are written through; the SDK's `connect` by default. */ open?: SyncOptions['open']; };"
+            ],
             "Gh": ["type Gh = (args: readonly string[]) => string | undefined;"],
             "RunSync": ["type RunSync = { runId: string; pr?: number; wrote: string[]; };"],
             "SyncOptions": [
-              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
+              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** * Sync this run only, and the open followed pull requests not asked about in the last ten minutes; by default every * run in the folder that recorded a branch, and every followed pull request that may still have a fact to write. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
             ],
+            "followPullRequest": ["function followPullRequest(options: FollowOptions): Promise<RunSync | undefined>;"],
             "syncForge": ["function syncForge(options: SyncOptions): Promise<RunSync[]>;"]
           }
         },
