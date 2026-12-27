@@ -24,17 +24,20 @@ export function roundStart(round: RoundView): number | null {
   return starts.length > 0 ? Math.min(...starts) : null
 }
 
-/** From the earliest round on show to now, never under one hour or over three, starting on a quarter hour. */
+/**
+ * From the earliest round on show to now, never under one hour or over three. The stretch is a whole number of half
+ * hours, so the axis slides with now at one speed instead of jumping each time it takes in a little more.
+ */
 export function clockWindow(tasks: readonly TaskView[], now: number): ClockWindow {
   const starts = tasks.flatMap((task) => task.rounds.flatMap((round) => roundStart(round) ?? []))
   const reach = starts.length > 0 ? now - Math.min(...starts) : SHORTEST
-  const span = Math.min(LONGEST, Math.max(SHORTEST, reach))
   const quarter = 15 * MINUTE
-  const from = Math.floor((now - span) / quarter) * quarter
+  const span = Math.min(LONGEST, Math.max(SHORTEST, Math.ceil(reach / (2 * quarter)) * 2 * quarter))
+  const from = now - span
   const step = span > 120 * MINUTE ? 2 * quarter : quarter
   const ticks: number[] = []
-  // a tick close to now would run into the clock's own reading
-  for (let at = from + step; at < now - step / 2; at += step) ticks.push(at)
+  // an hour's name is centred on its line: too close to the start it leaves the axis, too close to now it meets the clock
+  for (let at = Math.ceil((from + span / 40) / step) * step; at < now - step / 2; at += step) ticks.push(at)
   return { from, to: now, ticks }
 }
 

@@ -28,6 +28,14 @@ describe('the clock axis', () => {
     expect(NOW - old.from).toBe(180 * MINUTE)
   })
 
+  test('slides with now: a second later every time stands one second nearer the start', () => {
+    const tasks = [task([round({ startedAt: NOW - 130 * MINUTE })])]
+    const [before, after] = [clockWindow(tasks, NOW), clockWindow(tasks, NOW + 1_000)]
+    expect(before.to - before.from).toBe(150 * MINUTE)
+    expect(after.from - before.from).toBe(1_000)
+    expect(after.ticks).toEqual(before.ticks)
+  })
+
   test('holds a time outside it at its ends', () => {
     const window = clockWindow([], NOW)
     expect(placeOf(window, window.from - MINUTE)).toBe(0)

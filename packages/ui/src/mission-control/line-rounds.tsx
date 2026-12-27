@@ -4,23 +4,13 @@
  * A task's line: its rounds as stations on one wire (the Developer, then the reviewers), scrolling to the newest, then
  * the rounds left and the pull request at its end.
  */
-import { useStillPreference } from '../lib/reduced-motion'
 import type { RoundView, TaskView } from '@vinaya/mission-control'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import {
-  ActivityGlyph,
-  Button,
-  PullRequestIcon,
-  type StationAt,
-  StationTile,
-  Text,
-  Wire,
-  WireLight
-} from '../components'
+import { ActivityGlyph, Button, PullRequestIcon, type StationAt, StationTile, Text, Wire } from '../components'
 import { type AgeDetail, durationText } from '../lib/format'
 import { cn } from '../lib/utils'
+import { RunningLight } from './running-light'
 import { roundLasted } from './task-facts'
 import { PULL_REQUEST_WORDS, roundBudget, roundStatus, type Seat, seatMark, stationOf } from './task-words'
 
@@ -62,19 +52,9 @@ function Station({ seats, animated, tight }: { seats: Seat[]; animated: boolean;
 
 /** The wire from the Developer to the reviewers. While a seat of the round works, a light runs along it. */
 function RoundWire({ done, lit, tight }: { done: boolean; lit: boolean; tight: boolean }) {
-  const still = useStillPreference()
   return (
     <Wire done={done} className={cn('shrink-0', tight ? 'w-3' : 'w-7')}>
-      {lit && !still ? (
-        <motion.span
-          className='absolute top-0'
-          initial={{ left: '0%' }}
-          animate={{ left: '100%' }}
-          transition={{ duration: 1.6, ease: 'linear', repeat: Number.POSITIVE_INFINITY }}
-        >
-          <WireLight className='top-0 left-0' />
-        </motion.span>
-      ) : null}
+      {lit ? <RunningLight /> : null}
     </Wire>
   )
 }

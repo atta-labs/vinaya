@@ -27,6 +27,7 @@ import {
   turnReach,
   turnsOf
 } from './clock-window'
+import { RunningLight } from './running-light'
 import {
   lastSignClass,
   lastSignText,
@@ -68,8 +69,11 @@ const COLUMNS =
 const exactPercent = (share: number) => `${(share * 100).toFixed(3)}%`
 const at = (window: ClockWindow, time: number) => exactPercent(placeOf(window, time))
 
+/** How long the light takes along a bar: slower than on a wire, since a bar can be most of the track. */
+const LIGHT_SECONDS = 2.6
+
 /** One task's rounds on the axis. */
-function Track({ row, window, now }: { row: BoardRow; window: ClockWindow; now: number }) {
+function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWindow; now: number; animated: boolean }) {
   const { task } = row
   const rounds = [...task.rounds].sort((a, b) => a.n - b.n)
   const latest = rounds.at(-1)?.n
@@ -159,12 +163,17 @@ function Track({ row, window, now }: { row: BoardRow; window: ClockWindow; now: 
                               <span
                                 aria-hidden
                                 title={words}
-                                className={cn('absolute inset-y-0 min-w-2 rounded-full', BAR_FILL[turn.state])}
+                                className={cn(
+                                  'absolute inset-y-0 min-w-2 overflow-hidden rounded-full',
+                                  BAR_FILL[turn.state]
+                                )}
                                 style={{
                                   left: exactPercent((left - from) / (end - from)),
                                   width: exactPercent(Math.max(0, Math.min(ended, end) - left) / (end - from))
                                 }}
-                              />
+                              >
+                                {animated && turn.state === 'working' ? <RunningLight seconds={LIGHT_SECONDS} /> : null}
+                              </span>
                             ) : null}
                             {unended ? (
                               <span
@@ -209,14 +218,14 @@ function Track({ row, window, now }: { row: BoardRow; window: ClockWindow; now: 
 }
 
 /** The facts of one task beside its track: what the Line view's row says. */
-function Facts({ row, onOpen }: { row: BoardRow; onOpen: Open }) {
+function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; onOpen: Open }) {
   const { task, repository, repositoryId } = row
   const title = taskSentence(task.title)
   const sources = task.sources ?? []
   const seats = [...task.rounds].sort((a, b) => a.n - b.n).at(-1)?.seats ?? []
   return (
     <div className='grid min-w-0 grid-cols-[2rem_minmax(0,1fr)_auto] content-start gap-x-3'>
-      <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={false} />
+      <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={animated} />
       <div className='flex min-w-0 flex-col gap-1'>
         <Button
           variant='link'
@@ -251,7 +260,7 @@ function Facts({ row, onOpen }: { row: BoardRow; onOpen: Open }) {
             mark={seatMark(seat.seat)}
             state={seat.state}
             seat={seat.seat}
-            animated={false}
+            animated={animated}
           />
         ))}
       </span>
@@ -291,7 +300,18 @@ function Now({ row, now, onOpen }: { row: BoardRow; now: number; onOpen: Open })
 
 type Open = (repository: string, task: number, button: HTMLButtonElement) => void
 
-export function ClockView({ rows, now, onOpen }: { rows: BoardRow[]; now: number; onOpen: Open }) {
+/** `animated` false holds the light and the icons still; the clock and the axis go on, since they are the time itself. */
+export function ClockView({
+  rows,
+  now,
+  animated,
+  onOpen
+}: {
+  rows: BoardRow[]
+  now: number
+  animated: boolean
+  onOpen: Open
+}) {
   const window = clockWindow(
     rows.map((row) => row.task),
     now
@@ -319,7 +339,7 @@ export function ClockView({ rows, now, onOpen }: { rows: BoardRow[]; now: number
             </Text>
           ))}
           <Text as='span' size='xs' family='mono' weight='bold' tone='accent' className='absolute right-0'>
-            {time(now)}
+            {clockText(now, zone)}
           </Text>
         </div>
         <Text as='span' size='sm' tone='muted' className='hidden @min-[1100px]/board:block'>
@@ -336,8 +356,8 @@ export function ClockView({ rows, now, onOpen }: { rows: BoardRow[]; now: number
             className='flex flex-col'
           >
             <FrameSurface className={cn('grid grid-cols-1 gap-3 px-4 py-3', COLUMNS, ROW_EDGES[row.task.state])}>
-              <Facts row={row} onOpen={onOpen} />
-              <Track row={row} window={window} now={now} />
+              <Facts row={row} animated={animated} onOpen={onOpen} />
+              <Track row={row} window={window} now={now} animated={animated} />
               <Now row={row} now={now} onOpen={onOpen} />
             </FrameSurface>
           </li>

@@ -903,6 +903,7 @@ export function LiveList({
                     task
                   }))}
                   now={now}
+                  animated={!motionPaused}
                   onOpen={open}
                 />
               ) : view === 'console' ? (
