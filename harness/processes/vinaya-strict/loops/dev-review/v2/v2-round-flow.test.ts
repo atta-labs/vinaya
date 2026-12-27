@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { initialLoopState } from '@harness/workflow/tools/dev-review-policy/types'
 import {
@@ -12,8 +12,11 @@ import {
   type TaskInput
 } from '@harness/workflow/executing/actions'
 import { tallyRefusals, type RefusalReceipt } from '@harness/workflow/executing/developer/developer-turn-result'
+import { BESIDE_NOTE_V2 } from '@harness/workflow/executing/developer-prompt'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { writeRunLifecycleEvent } from '../driver/driver-lifecycle'
+import { heldVerdictPath } from '../driver/reviewer-dispatch'
+import { reviewerCandidateDir } from '../driver/reviewer-isolation'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from '@harness/workflow/tests/run-lifecycle-world'
 import { observeGitReads, setGitReadMemoEnabled, type GitReadEvent } from './git-read-memo'
 import {
@@ -617,6 +620,36 @@ for (const agent of AGENTS) {
 }
 
 for (const agent of AGENTS) {
+  describe(`the cases beside the change reach both reviewers (${agent})`, () => {
+    test('the launch carries the text, and the judged round’s entries reach both reviewers without an earlier round’s', async () => {
+      const observed = await runV2(agent, {
+        developer: reporting((attempt) =>
+          confident(90, attempt === 1 ? [] : ['R1-CR-1'], [`Beside: sample.ts, case of turn ${attempt}, line 1`])
+        ),
+        reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.prompts.developer).toHaveLength(2)
+      for (const prompt of observed.prompts.developer) expect(prompt).toContain(BESIDE_NOTE_V2)
+      for (const role of ['code-reviewer', 'security-reviewer'] as const) {
+        expect(observed.prompts[role][0]).toContain('Beside: sample.ts, case of turn 1')
+        expect(observed.prompts[role][1]).toContain('Beside: sample.ts, case of turn 2')
+        expect(observed.prompts[role][1]).not.toContain('case of turn 1')
+      }
+    })
+
+    test('a result without such an entry is accepted', async () => {
+      const observed = await runV2(agent, {
+        developer: reporting(() => confident(90, [], ['an assumption only']))
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(1)
+      expect(observed.prompts.developer[0]).toContain(BESIDE_NOTE_V2)
+    })
+  })
+}
+
+for (const agent of AGENTS) {
   describe(`a round beside an inner repository of the default branch (${agent})`, () => {
     test('a whole round ends approved and the controller starts its program at no point', async () => {
       const hold = fixtureDir('v2-inner-repository-')
@@ -650,3 +683,95 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+/** Every round copy of the code on the disk now, as `<round>/<name>`. */
+function roundCopies(world: World): string[] {
+  const rounds = dirname(dirname(reviewerCandidateDir(world.runtimeDir, TASK, 1)))
+  if (!existsSync(rounds)) return []
+  return readdirSync(rounds)
+    .flatMap((round) =>
+      readdirSync(join(rounds, round))
+        .filter((name) => name === 'candidate' || /-scratch(-retry\d+)?$/.test(name))
+        .map((name) => `${round}/${name}`)
+    )
+    .sort()
+}
+
+const heldVerdicts = (world: World, round: number) =>
+  (['reviewer', 'security'] as const).map((role) => existsSync(heldVerdictPath(world.runtimeDir, TASK, round, role)))
+
+for (const agent of AGENTS) {
+  describe(`a round's copies are removed when its reviews end (${agent})`, () => {
+    test("a round's copies are removed when its reviews end: sent back, then approved", async () => {
+      const atReview: string[][] = []
+      const observed = await runV2(agent, {
+        reviewer: (role, attempt, world) => {
+          if (role === 'code-reviewer') atReview.push(roundCopies(world))
+          return role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve'
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(atReview).toHaveLength(2)
+      expect(atReview[0]).toContain('1/candidate')
+      expect(atReview[1]).toContain('2/candidate')
+      expect(atReview[1]!.filter((copy) => copy.startsWith('1/'))).toEqual([])
+      expect(roundCopies(observed.world)).toEqual([])
+      for (const round of [1, 2]) expect(heldVerdicts(observed.world, round)).toEqual([true, true])
+    })
+
+    test("a round's copies are removed when its reviews end: kept while a reviewer is tried again", async () => {
+      const atReview: Array<{ copies: string[]; candidate: string }> = []
+      const observed = await runV2(agent, {
+        reviewer: (role, attempt, world) => {
+          if (role !== 'code-reviewer') return 'approve'
+          const { ino, birthtimeMs } = statSync(reviewerCandidateDir(world.runtimeDir, TASK, 1))
+          atReview.push({ copies: roundCopies(world), candidate: `${ino}:${birthtimeMs}` })
+          return attempt === 1 ? { output: { nothing: 'usable' } } : 'approve'
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(atReview).toHaveLength(2)
+      expect(atReview[1]!.candidate).toBe(atReview[0]!.candidate)
+      for (const copy of atReview[0]!.copies) expect(atReview[1]!.copies).toContain(copy)
+      expect(roundCopies(observed.world)).toEqual([])
+      expect(heldVerdicts(observed.world, 1)).toEqual([true, true])
+    })
+  })
+}
+
+describe('a round reviewed again gets fresh copies', () => {
+  test('a round reviewed again gets fresh copies: only the base moved while the head stayed', async () => {
+    let earlier = ''
+    let head = ''
+    const starts: Array<{ work: string | null; head: string }> = []
+    const observed = await runV2('claude', {
+      developer: (_attempt, world) => ({
+        output: confident(90),
+        act: () => {
+          earlier = world.commitFiles({ 'earlier.ts': 'export const earlier = 1\n' }, false)
+          head = world.commitFiles({ 'work.ts': 'export const work = 1\n' }, true)
+          world.staged = { title: 'Feat(sample): Do the thing', body: `Closes #${TASK}` }
+          world.remoteAfterTurn.push(world.remote)
+        }
+      }),
+      reviewer: (role, attempt, world, prompt) => {
+        const dir = /(\/[^\s`'"]*\/(?:reviewer|security)-scratch[^/\s`'"]*)\//.exec(prompt)?.[1]
+        const file = dir === undefined ? undefined : join(dir, 'work.ts')
+        starts.push({
+          work: file !== undefined && existsSync(file) ? readFileSync(file, 'utf8') : null,
+          head: /headSha (\S+), and manifestDigest/.exec(prompt)?.[1] ?? ''
+        })
+        // The default branch takes the branch's first commit: the merge base moves, the judged head does not.
+        if (role === 'code-reviewer' && attempt === 1) world.git('update-ref', 'refs/remotes/origin/main', earlier)
+        return 'approve'
+      }
+    })
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns['code-reviewer']).toBe(2)
+    expect(observed.spawns['security-reviewer']).toBe(2)
+    expect(observed.spawns.developer).toBe(1)
+    expect(starts).toHaveLength(4)
+    for (const start of starts) expect(start).toEqual({ work: 'export const work = 1\n', head })
+    expect(roundCopies(observed.world)).toEqual([])
+  })
+})

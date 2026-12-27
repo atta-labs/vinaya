@@ -154,7 +154,7 @@ export async function recordCodexHook(input: string, location: () => Location): 
       },
       { end: true, live: false }
     )
-    return sync ? { syncRun: runId } : undefined
+    return { turnEnded: runId, onBranch: sync }
   }
   if (event === 'PostModelRequest') {
     await withHookSession(
@@ -203,5 +203,5 @@ export async function recordCodexHook(input: string, location: () => Location): 
     },
     { agentId }
   )
-  return sync ? { syncRun: runId } : undefined
+  return sync ? { turnEnded: runId, onBranch: true } : undefined
 }

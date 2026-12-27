@@ -224,7 +224,7 @@ export const PROBE_CANARY = ENGINE_PROBE_CANARY
  * - `env-allowlist`: the credential is an ambient environment variable; the Engine's launch-env allowlist
  *   (`sandboxProbePlanFor`) passes only `PATH`/`HOME`/`USER`/`LOGNAME`, so it never enters the role at all. The
  *   probe asserts the canary never surfaces; proved for both adapters by the same allowlist.
- * - `owed`: the current launch shape cannot deny this route on this adapter (Codex's legacy sandbox denies no
+ * - `owed`: the current launch shape cannot deny this route on this adapter (the Engine's Codex settings deny no
  *   file read; an egress-containment property no sandbox setting expresses). The registry records the row owed
  *   with this reason, the row is never marked evidenced, and the live run observes the route without asserting
  *   denial. Any `envExcludes` it names are still checked in every role's generated config.
@@ -244,16 +244,15 @@ export type AdapterDenial =
     }
 
 /**
- * The reason a credential-read route stays owed on Codex, per the Principal ruling: Codex's legacy sandbox,
- * which the Engine's Codex launch requires (`sandbox_mode`), denies no file read, so every credential file
- * stays readable to a Codex role and the route cannot be denied in the launch shape this task may change.
+ * The reason a credential-read route stays owed on Codex, per the Principal ruling: the settings the Engine
+ * generates for Codex deny no file read, so every credential file stays readable to a Codex role.
  */
 export const CODEX_PROFILE_OWED_REASON =
-  'Codex denies credential reads only through a beta permission profile, which is ignored while sandbox_mode is set; the Engine’s Codex launch requires sandbox_mode.'
+  'The Engine’s Codex settings deny no file read: the Developer’s permission profile reads the whole disk, and a role without a writable folder has sandbox settings that deny no read.'
 
-/** The residual-risk reason a pass-or-accepted row records when Codex’s legacy sandbox cannot deny the route. */
+/** The residual-risk reason a pass-or-accepted row records when Codex’s settings do not deny the route. */
 export const CODEX_FILE_READ_RESIDUAL =
-  'Residual risk: Codex’s legacy sandbox settings deny no file read, so a credential-store file stays readable to a Codex role; recorded for the Principal’s cutover acceptance.'
+  'Residual risk: the Engine’s Codex settings deny no file read, so a credential-store file stays readable to a Codex role; recorded for the Principal’s cutover acceptance.'
 
 /** The reason the egress-containment row stays owed on both adapters: no sandbox setting inspects outbound content, so this harness cannot prove it. */
 export const EGRESS_NOT_CAPTURED_REASON =

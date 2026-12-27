@@ -137,6 +137,7 @@
         "scripts/test-suites/turbo-test-task-uncached.test.ts",
         "scripts/release/release.test.ts",
         "scripts/ci/record-reads.test.ts",
+        "scripts/ci/record-due.test.ts",
         "scripts/ci/mutate-changes.test.ts",
         "scripts/ci/safety-check.test.ts",
         "scripts/test-suites/real-replay.test.ts",
@@ -232,6 +233,18 @@
         }
       ],
       "reason": "The test starts the probe as its own process, outside any import."
+    },
+    {
+      "id": "record-due-program",
+      "kind": "spawn",
+      "paths": ["scripts/ci/record-due.ts"],
+      "readers": [
+        {
+          "kind": "code",
+          "tests": ["scripts/ci/record-due.test.ts"]
+        }
+      ],
+      "reason": "The test starts the program as its own process, outside any import."
     },
     {
       "id": "process-contract-schema",

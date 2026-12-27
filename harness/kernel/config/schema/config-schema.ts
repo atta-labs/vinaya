@@ -298,13 +298,45 @@ function findingsSchema() {
     .optional()
 }
 
-/** `council`: how many runs one investigation of a finding reads at most. A positive whole number, 20 when absent. */
+/**
+ * `council.automatic`: turns `vinaya council next` on. Every field is required, the model too, so that no start runs
+ * on a vendor's default. A loss under 10 minutes is left out of the findings, so no smaller number of minutes is taken.
+ */
+function councilAutomaticSchema() {
+  const field = 'council.automatic'
+  const whole = (name: string, least: number) => {
+    const message = `${field}.${name}: must be a whole number of at least ${least}`
+    return z.number({ invalid_type_error: message, required_error: message }).int({ message }).min(least, { message })
+  }
+  const model = `${field}.model: must name the model`
+  return z
+    .object(
+      {
+        agent: z.enum(['claude', 'codex'], {
+          errorMap: () => ({ message: `${field}.agent: must be claude or codex` })
+        }),
+        model: z.string({ invalid_type_error: model, required_error: model }).min(1, { message: model }),
+        merges: whole('merges', 1),
+        minutes: whole('minutes', 10),
+        perDay: whole('perDay', 1)
+      },
+      { invalid_type_error: `${field}: must be an object` }
+    )
+    .strict()
+    .optional()
+}
+
+/**
+ * `council`: how many runs one investigation of a finding reads at most (a positive whole number, 20 when absent),
+ * and the setting of the automatic command.
+ */
 function councilSchema() {
   const field = 'council.maxRuns'
   const message = `${field}: must be a positive whole number`
   return z
     .object({
-      maxRuns: z.number({ invalid_type_error: message }).int({ message }).positive({ message }).optional()
+      maxRuns: z.number({ invalid_type_error: message }).int({ message }).positive({ message }).optional(),
+      automatic: councilAutomaticSchema()
     })
     .strict()
     .optional()

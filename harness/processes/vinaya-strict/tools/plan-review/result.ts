@@ -89,9 +89,14 @@ const FindingSchema = z
     kind: z.enum(FINDING_KINDS),
     evidence: z.array(EvidenceSchema),
     /** What would resolve it. */
-    resolution: z.string().min(1)
+    resolution: z.string().min(1),
+    /** Resolving it takes a product decision the agreed scope does not make, so only a person can. */
+    needsPerson: z.boolean()
   })
   .strict()
+
+/** A finding as a stored round holds it: a round stored before findings carried the marker has none. */
+const StoredRoundFindingSchema = FindingSchema.extend({ needsPerson: z.boolean().optional() })
 
 /**
  * The seat's confirmation of one finding an earlier round left open: resolved or still open, with evidence.
@@ -117,6 +122,11 @@ export const PlanReviewSchema = z
     /** One per finding still open from an earlier round; empty in the first round. */
     confirmations: z.array(ConfirmationSchema)
   })
+  .strict()
+
+/** A stored round's answer: `PlanReviewSchema`, with the marker of a finding optional. */
+export const StoredPlanReviewSchema = z
+  .object({ ...PlanReviewSchema.shape, findings: z.array(StoredRoundFindingSchema) })
   .strict()
 
 /** The structured output the provider is asked for: the answer under one root key. */

@@ -43,6 +43,8 @@ const DEV_REVIEW_LOOP_REVIEWER_DISPATCH_PATH =
 const DEV_REVIEW_LOOP_PUBLICATION_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts'
 const DEV_REVIEW_BATCH_CONTROLLER_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts'
+const DEV_REVIEW_MERGE_WAIT_NOTICE_PATH =
+  'harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts'
 const DEV_REVIEW_LOOP_PAUSE_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts'
 const DEV_REVIEW_LOOP_JOURNAL_HISTORY_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts'
@@ -1044,7 +1046,11 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   round: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
   // A round's review, its gate read and its stated confidence; the earlier `verdicts_read`, `findings_compared` and
   // `gate_result_read` lines are never written for them.
-  review: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  // The vibe review writes the same verdicts record for its own run, which has no round.
+  review: [
+    DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH,
+    'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts'
+  ],
   // The change: saved, pushed, opened, conflicted, recovered, and the merge or close from the run's own watch of its
   // pull request; the earlier `storage_push`, `ready_push`, `pr_opened`, `conflict_reentry` and
   // `unpushed_work_resume` lines are never written for them. The archivist's post-merge program writes the merge of
@@ -1081,7 +1087,13 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   // A person asked and their answer: the escalation record writer's `log.person.asked` and the escalation resolver's
   // `log.person.answered`, through the outside-log writer; the earlier `handoff` lines are never written for them.
   // The batch controller asks a person about a start it holds for a change and records the answer when the task starts.
-  person: [OUTSIDE_LOG_PATH, DEV_REVIEW_LOOP_PAUSE_RESUME_PATH, DEV_REVIEW_BATCH_CONTROLLER_PATH]
+  // The merge wait notice asks about an approved change that does not merge and records the answer when that ends.
+  person: [
+    OUTSIDE_LOG_PATH,
+    DEV_REVIEW_LOOP_PAUSE_RESUME_PATH,
+    DEV_REVIEW_BATCH_CONTROLLER_PATH,
+    DEV_REVIEW_MERGE_WAIT_NOTICE_PATH
+  ]
 }
 
 /** The writer functions of the outside-log module, by the subject each writes; naming one anywhere but its import is a write of that subject. */
@@ -1363,7 +1375,8 @@ describe('log-callers — agents and usage are written through the run handle, o
     expect(SUBJECT_OWNERS.person).toEqual([
       OUTSIDE_LOG_PATH,
       DEV_REVIEW_LOOP_PAUSE_RESUME_PATH,
-      DEV_REVIEW_BATCH_CONTROLLER_PATH
+      DEV_REVIEW_BATCH_CONTROLLER_PATH,
+      DEV_REVIEW_MERGE_WAIT_NOTICE_PATH
     ])
   })
 
@@ -1380,9 +1393,12 @@ describe('log-callers — agents and usage are written through the run handle, o
     expect(SUBJECT_OWNERS.checks).toEqual([RUNNER_PATH, DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH])
   })
 
-  it('names the owner of the round, review and change subjects', () => {
-    for (const subject of ['round', 'review'])
-      expect(SUBJECT_OWNERS[subject]).toEqual([DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH])
+  it('names the owners of the round and review subjects', () => {
+    expect(SUBJECT_OWNERS.round).toEqual([DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH])
+    expect(SUBJECT_OWNERS.review).toEqual([
+      DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH,
+      'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts'
+    ])
   })
 
   it('names the driver lifecycle module and the archivist post-merge program as the owners of the change subject', () => {

@@ -21,6 +21,7 @@ import type { Readable, Writable } from 'node:stream'
 import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
 import type { DeveloperToolContext } from '../actions/developer-dev-tools-context.js'
 import { forgeOutageRefusal } from '../actions/developer-dev-tools-context'
+import { credentialRefusal } from '../actions/live-developer-context'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { repairPlan, repairPreservesScope } from '@harness/workflow/tools/task-contract/plan-repair'
@@ -205,6 +206,7 @@ import {
 } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import {
   BUDGET_KILL_ERROR,
+  classifyReviewRoundTestFailure,
   classifyRoundTestFailure,
   isPlainDirectory,
   ROUND_TEST_FILE_BUDGET_MS,
@@ -232,10 +234,11 @@ import {
   type TestRunCache,
   truncateAgentOutput
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
-import { defaultReadDefaultBranchTip } from '../driver/git-defaults'
+import { defaultReadDefaultBranchTip, withMonitorProgramOff } from '../driver/git-defaults'
 import { dependencyInputsDigestOf, readInstalledInputs, recordInstalledInputs } from '../driver/developer-defaults'
 import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
+import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
 import {
   type ExplicitCommandsResult,
   explicitTestPlanCommands,
@@ -254,6 +257,9 @@ import {
 } from './v2-actions'
 import { checkReadyBaseline } from './ready-baseline'
 import { readRequiredCiLive } from './ci-recovery'
+import { readHeadWorkflows } from './early-draft'
+import { findOpenDraftPrForBranch } from '../driver/developer-dispatch'
+import { awaitsRunAfterDraft } from '../driver/gate-reading'
 import { CONTROL_FD, parseSupervisedCommandResult, RESULT_FD } from './supervised-command'
 import { carriedPass, carryKey } from './test-plan-carry'
 import { acquireRoundTestLock, type RoundTestLockOptions } from './round-test-lock'
@@ -451,11 +457,25 @@ export function endReadyDeferral(worktreePath: string): void {
   if (path) rmSync(path, { force: true })
 }
 
+/** The refusal of a title or body that may not be saved, so the Developer sees it in their own turn. */
+const stagedCredentialRefusal = (reason: string) => ({
+  ok: false as const,
+  error: devToolError(
+    'policy_refusal',
+    'same_attempt',
+    'not_started',
+    'credential-scan',
+    reason,
+    'Remove the value and call the tool again; nothing was saved.'
+  )
+})
+
 /**
  * The Developer's driver tools in version 2. While no pull request is open, `publish_changes` is a storage push
  * (the worktree is marked before it pushes, and each push that lands is reported), `open_pull_request` saves the
- * title and body instead of opening, and `update_pull_request_body` replaces the saved body. Once a pull request is
- * open, every tool is the version 1 one.
+ * title and body instead of opening, and `update_pull_request_body` replaces the saved body; both save a body with
+ * an Evidence section, adding the placeholder one to a body sent without it. Once a pull request is open, every tool
+ * is the version 1 one.
  */
 export function withV2DevTools(
   base: DeveloperToolContext,
@@ -617,7 +637,11 @@ export function withV2DevTools(
     },
     openPullRequest: async (title, body) => {
       if (openPr() !== null) return base.openPullRequest(title, body)
-      const validated = options.validateBody ? await options.validateBody(title, body) : { ok: true as const }
+      const credentials = credentialRefusal(title, body)
+      if (credentials !== null) return stagedCredentialRefusal(credentials)
+      // The saved text is the one the draft and the final pull request get, so it is completed before it is checked.
+      const text = addEvidenceSection(body)
+      const validated = options.validateBody ? await options.validateBody(title, text) : { ok: true as const }
       if (!validated.ok && validated.outage === true)
         return forgeOutageRefusal(
           'pr-body',
@@ -638,7 +662,7 @@ export function withV2DevTools(
           )
         }
       }
-      options.store.write({ title, body })
+      options.store.write({ title, body: text })
       return {
         ok: true,
         result: {
@@ -661,8 +685,10 @@ export function withV2DevTools(
     },
     updatePullRequestBody: async (body) => {
       if (openPr() !== null) return base.updatePullRequestBody(body)
+      const credentials = credentialRefusal(null, body)
+      if (credentials !== null) return stagedCredentialRefusal(credentials)
       const staged = options.store.read()
-      options.store.write({ title: staged?.title ?? '', body })
+      options.store.write({ title: staged?.title ?? '', body: addEvidenceSection(body) })
       return {
         ok: true,
         result: {
@@ -719,10 +745,11 @@ function runGit(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: Ab
   })
 }
 
-const gitEnvOf = (): NodeJS.ProcessEnv => {
+/** The environment of this flow's git commands: no inherited `GIT_` variable, and no monitor program. */
+export const gitEnvOf = (): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
-  return env
+  return withMonitorProgramOff(env)
 }
 
 /** The worktree's pre-push hook: `core.hooksPath` when set (relative to the worktree), else the git hooks folder. */
@@ -1074,7 +1101,14 @@ export async function runReadyGateLive(input: {
   const drift = await worktreeDrift(input.worktreePath, input.head, input.signal)
   if (drift !== null) {
     log(`ready push failed: all; refused before the hook ran: ${drift.split('\n')[0]}`)
-    return { passed: false, output: `ready push refused: ${drift}`, selection: null, failed: 'all', wallMs: 0 }
+    return {
+      passed: false,
+      output: `ready push refused: ${drift}`,
+      selection: null,
+      failed: 'all',
+      wallMs: 0,
+      refusedBeforeHook: true
+    }
   }
   const hook = input.publicationHook ?? (await prePushHookPath(input.worktreePath, input.signal))
   const hasNativeRunner = existsSync(join(input.worktreePath, REPOSITORY_LOCAL_RUN))
@@ -1085,7 +1119,8 @@ export async function runReadyGateLive(input: {
         output: 'no pre-push hook to prove the native ready tests',
         selection: null,
         failed: 'all',
-        wallMs: 0
+        wallMs: 0,
+        refusedBeforeHook: true
       }
     log(`ready push: ${NO_LOCAL_TESTS_MARKER} (the repository has no pre-push hook)`)
     return {
@@ -1564,6 +1599,8 @@ export async function runRoundTestsLive(input: {
   progress?: ProgressContext | null
   /** The install command a round install and a base install run, for a test; `bun install --frozen-lockfile --ignore-scripts` when absent. */
   installArgv?: string[]
+  /** Asks the adapter for a review round's smaller plan, naming these test files to it; absent for the whole one. */
+  reviewRound?: { named: readonly string[] }
 }): Promise<RoundTestsResult> {
   const now = input.now ?? (() => Date.now())
   const log = input.log ?? (() => {})
@@ -1656,6 +1693,11 @@ export async function runRoundTestsLive(input: {
       ...(cancelled ? { stoppedBy: 'cancel' as const } : {})
     })
   }
+}
+
+/** What a round's result says of a smaller plan: the test files run (or only planned), those left out, and who runs all. */
+export function smallRoundWords(files: number, leftOut: number, ran: boolean): string {
+  return `a review round's smaller plan: ${files} test file(s) ${ran ? 'ran' : 'planned'}, ${leftOut} left out; the required check runs every test`
 }
 
 /** The install a round test run and a base run make: the installer's own command, run by the round's own bun. */
@@ -1807,12 +1849,15 @@ async function runRoundTestsLocked(
       }
     }
     // The adapter's plan: one selected file per line on stdout, a refusal otherwise.
-    const select = await child([process.execPath, REPOSITORY_LOCAL_RUN, 'select'], 'round-tests select')
+    const roundNamed = input.reviewRound?.named ?? []
+    const roundArgs = input.reviewRound ? ['--review-round', ...roundNamed.flatMap((file) => ['--named', file])] : []
+    const select = await child([process.execPath, REPOSITORY_LOCAL_RUN, 'select', ...roundArgs], 'round-tests select')
     const selectStop = stopped(select)
     if (selectStop) return selectStop
     if (select.status !== 0)
       return done('unavailable', {
-        detail: `the adapter planned no tests (${select.signal ?? `exit ${select.status}`}): ${(select.stderr || select.stdout || select.error?.message || 'no output').trim().split('\n')[0]}`
+        detail: `the adapter planned no tests (${select.signal ?? `exit ${select.status}`}): ${(select.stderr || select.stdout || select.error?.message || 'no output').trim().split('\n')[0]}`,
+        ...(roundNamed.length > 0 ? { namedRefused: true } : {})
       })
     const selectedCount = select.stdout.split('\n').filter((line) => line.trim() !== '').length
     // The adapter reads the capture file back to record the run, so its output goes to the file, as the hook does.
@@ -1874,20 +1919,29 @@ async function runRoundTestsLocked(
       record.mode === 'ready' &&
       Date.parse(record.recordedAt) >= startedAt - 1000
     if (!recorded) return done('unavailable', { detail: 'the run recorded no result for this head' })
+    // What the run recorded, never what was asked: an older adapter ignores the option and runs the whole selection.
+    const small = record.selection?.reviewRound
+    const conclude: typeof done = (outcome, extra = {}) => {
+      if (!small) return done(outcome, extra)
+      // First in the detail: the reviewers' section cuts it.
+      const words = smallRoundWords(record.selection?.selected.length ?? 0, small.leftOut, outcome !== 'unavailable')
+      return done(outcome, { ...extra, detail: extra.detail ? `${words}; ${extra.detail}` : words })
+    }
     // One count for both outcome lines: the selection the run recorded, the plan's own lines when it recorded none.
     const fileCount = record.selection?.selected.length ?? selectedCount
     if (record.outcome === 'passed') {
       if (!(record.selection?.native && record.native?.completed === true))
-        return done('unavailable', { detail: 'the run recorded a pass, but no complete native test result' })
-      if (record.selection.selected.length === 0) return done('none', { detail: 'the plan selected no tests' })
-      const passed = done('passed')
+        return conclude('unavailable', { detail: 'the run recorded a pass, but no complete native test result' })
+      if (record.selection.selected.length === 0) return conclude('none', { detail: 'the plan selected no tests' })
+      const passed = conclude('passed')
       ctx.log(`round tests passed: ${fileCount} selected test file(s); wall time ${passed.wallMs} ms`)
       return passed
     }
     const unreported = new Set(record.unreported ?? [])
     const named = record.failed === 'all' ? [] : record.failed.filter((file) => !unreported.has(file))
     const first = named[0]
-    if (first === undefined) return done('unavailable', { detail: 'a runner failed without naming its failing tests' })
+    if (first === undefined)
+      return conclude('unavailable', { detail: 'a runner failed without naming its failing tests' })
     let output = ''
     try {
       output = readFileSync(capture, 'utf8').slice(-ROUND_TEST_CAPTURE_CHARS)
@@ -1955,12 +2009,15 @@ async function runRoundTestsLocked(
     const withBase = (failure: RoundTestFailure): RoundTestFailure => {
       const run = reruns.get(failure.test)
       if (run === undefined) return failure
-      // A file whose capture named no failing case takes the cases of its first failed head attempt, never invented.
-      const headCases = run.atHead?.attempts.find((attempt) => attempt.outcome === 'failed')?.failedNames
+      // Only a completed failed attempt can supply missing cases for comparison with the base.
+      const headCases =
+        run.atHead?.timedOut === true
+          ? undefined
+          : run.atHead?.attempts.find((attempt) => attempt.outcome === 'failed')?.failedNames
       const names = (failure.names ?? []).length === 0 && headCases !== undefined ? headCases : failure.names
       return { ...failure, ...run, ...(names !== undefined ? { names } : {}) }
     }
-    const failedResult = done('failed', {
+    const failedResult = conclude('failed', {
       ...(otherFailures.length > 0 ? { otherFailures: otherFailures.map(withBase) } : {}),
       ...(otherFailuresOmitted > 0 ? { otherFailuresOmitted } : {}),
       firstFailure: withBase(firstFailure),
@@ -1969,15 +2026,27 @@ async function runRoundTestsLocked(
     const classified = [failedResult.firstFailure, ...(failedResult.otherFailures ?? [])].flatMap((failure) =>
       failure === undefined || baseCommit === null
         ? []
-        : [{ test: failure.test, ...classifyRoundTestFailure(failure, baseCommit, { environment: true }) }]
+        : [
+            {
+              test: failure.test,
+              passes: failure.atHead?.attempts.length ?? 0,
+              ...classifyReviewRoundTestFailure(failure, baseCommit)
+            }
+          ]
     )
-    const classifiedLine = (classification: 'flaky' | 'pre-existing' | 'environment', label: string) => {
+    const classifiedLine = (classification: 'pre-existing' | 'environment', label: string) => {
       const files = classified.filter((entry) => entry.classification === classification)
       return files.length > 0 ? `; ${label}: ${files.map((entry) => entry.test).join(', ')}` : ''
     }
     const baseLabel = baseCommit === null ? '' : baseCommit.slice(0, 12)
+    const flaky = classified
+      .filter((entry) => entry.classification === 'flaky')
+      .map(
+        ({ test, passes }) => `; flaky, passing ${passes} isolated head attempts and the base ${baseLabel} run: ${test}`
+      )
+      .join('')
     ctx.log(
-      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${classifiedLine('pre-existing', `failing at the base ${baseLabel} too (pre-existing)`)}${classifiedLine('flaky', `flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated head attempts and the base ${baseLabel} run`)}${classifiedLine('environment', 'environment, every failing case only outran a subprocess budget in a file the task did not change')}`
+      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${classifiedLine('pre-existing', `failing at the base ${baseLabel} too (pre-existing)`)}${flaky}${classifiedLine('environment', 'environment, every failing case only outran a subprocess budget in a file the task did not change')}`
     )
     return failedResult
   } finally {
@@ -2340,11 +2409,16 @@ async function rerunFailures(input: {
       const file = directory === '.' ? failure.test : failure.test.slice(directory.length + 1)
       const fileDeadline = Math.min(input.deadlineAt, input.now() + ROUND_TEST_FILE_BUDGET_MS)
       const attempts: RoundTestAttempt[] = []
-      let detail: string | undefined
+      let timeLimit: Pick<RoundTestHeadRuns, 'timedOut' | 'detail'> = {}
       for (let attempt = 1; attempt <= ROUND_TEST_HEAD_ATTEMPTS; attempt++) {
         const remaining = fileDeadline - input.now()
         if (remaining <= 0) {
-          detail = 'no time was left for further attempts'
+          if (input.signal?.aborted) {
+            everyRemaining('cancelled')
+            rerunsOf(failure.test).atHead = { attempts, detail: 'cancelled' }
+            return verdicts
+          }
+          timeLimit = { timedOut: true, detail: 'no time was left for further attempts' }
           break
         }
         const run = await superviseChild({
@@ -2359,20 +2433,22 @@ async function rerunFailures(input: {
           deadlineMs: Math.max(1, remaining),
           ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
         })
-        if (run.interrupted === 'cancel') {
+        if (run.interrupted === 'cancel' || input.signal?.aborted) {
           everyRemaining('cancelled')
           rerunsOf(failure.test).atHead = { attempts, detail: 'cancelled' }
           return verdicts
         }
         if (run.interrupted === 'deadline') {
-          detail = "timed out at the file's time limit"
+          const failedNames = failedCaseNames(`${run.stdout}\n${run.stderr}`)
+          if (failedNames.length > 0) attempts.push({ outcome: 'failed', failedNames })
+          timeLimit = { timedOut: true, detail: "timed out at the file's time limit" }
           break
         }
         const result = attemptOf(run, 'head attempt')
         attempts.push(result)
         if (result.outcome !== 'passed') break
       }
-      rerunsOf(failure.test).atHead = { attempts, ...(detail !== undefined ? { detail } : {}) }
+      rerunsOf(failure.test).atHead = { attempts, ...timeLimit }
     }
     const lockfiles = await runGit(
       ['diff', '--quiet', base, input.head, '--', ...DEPENDENCY_LOCKFILES],
@@ -2755,6 +2831,27 @@ export async function sweepReadyGateRuns(): Promise<void> {
   if (report.failed.length) throw new Error(`ready gate recovery cleanup failed: ${JSON.stringify(report.failed)}`)
 }
 
+/** The live functions of the draft beside the reviewers. */
+function draftFunctions(
+  drafts: NonNullable<Parameters<typeof liveV2Functions>[0]['drafts']>,
+  input: { worktreePath: string; branch: string; remoteUrl?: string | null }
+): Pick<
+  V2Functions,
+  'readHeadWorkflows' | 'findDraftPullRequest' | 'openDraftPullRequest' | 'writeDraftBody' | 'markPullRequestReady'
+> {
+  return {
+    // Judged against the default branch's tip as the remote reports it now; with none read, nothing is judged.
+    readHeadWorkflows: (head) => {
+      const tip = readFetchedMainTip(input.worktreePath, input.remoteUrl ?? null)
+      return tip === null ? null : readHeadWorkflows(input.worktreePath, head, tip)
+    },
+    findDraftPullRequest: () => findOpenDraftPrForBranch(input.branch),
+    openDraftPullRequest: (staged) => drafts.open(staged.title, staged.body),
+    writeDraftBody: (pr, body, title) => drafts.writeBody(pr, body, title),
+    markPullRequestReady: (pr) => drafts.markReady(pr)
+  }
+}
+
 /** Version 2's live functions for one task. */
 export function liveV2Functions(input: {
   worktreePath: string
@@ -2772,6 +2869,12 @@ export function liveV2Functions(input: {
   retryRead?: <T>(read: () => T, name: string) => T
   /** The Developer's own `open_pull_request` (version 1's), which opens through the forge behind its body checks. */
   openWithDeveloperTool: (title: string, body: string) => ReturnType<DevToolContext['openPullRequest']>
+  /** The driver's writes on the task's draft pull request; absent: no draft is opened. */
+  drafts?: {
+    open: (title: string, body: string) => Promise<{ ok: true; pr: number } | { ok: false; reason: string }>
+    writeBody: (pr: number, body: string, title: string) => Promise<void>
+    markReady: (pr: number) => void
+  }
   /** Writes the open pull request's Evidence block for the head the ready push passed. */
   writeEvidence?: V2Functions['writeEvidence']
   /** The ready push's test-run limit in milliseconds, read from the review policy; `READY_GATE_DEADLINE_MS` when absent. */
@@ -2790,6 +2893,10 @@ export function liveV2Functions(input: {
   readyTestsPolicy?: () => ReadyTestsPolicy
   /** The default branch's required-CI descriptor, owed wherever the tests run; throws when the trusted read fails. */
   requiredCiPolicy?: () => RequiredCiPolicy | null
+  /** The default branch's `prePush.roundTests`; throws when the trusted read fails. */
+  roundTestsSetting?: () => 'change' | 'selection'
+  /** This run is the task's trial of running the small selection before the reviewers. */
+  roundTestsTrial?: boolean
   /** The repository root the loop baseline is read from (this repository's own scenario corpus). */
   baselineRoot?: string
   /** Told as the driver's run of the approved explicit Test Plan commands starts, when there is one to run. */
@@ -2837,10 +2944,11 @@ export function liveV2Functions(input: {
         ...(input.log ? { log: input.log } : {})
       }),
     ...(input.verifyReadyHead ? { verifyReadyHead: input.verifyReadyHead } : {}),
-    runRoundTests: ({ head, signal }) =>
+    runRoundTests: ({ head, signal, reviewRound }) =>
       runRoundTestsLive({
         worktreePath: input.worktreePath,
         head,
+        ...(reviewRound ? { reviewRound } : {}),
         ...(signal ? { signal } : {}),
         ...(input.readyPushDeadlineMs ? { deadlineMs: input.readyPushDeadlineMs() } : {}),
         ...(input.startDeadline ? { startDeadline: input.startDeadline } : {}),
@@ -2869,6 +2977,8 @@ export function liveV2Functions(input: {
     readUnconsumedSendBack: (pr) => readUnconsumedSendBack(pr),
     ...(input.readyTestsPolicy ? { readyTestsPolicy: input.readyTestsPolicy } : {}),
     ...(input.requiredCiPolicy ? { requiredCiPolicy: input.requiredCiPolicy } : {}),
+    ...(input.roundTestsSetting ? { roundTestsSetting: input.roundTestsSetting } : {}),
+    ...(input.roundTestsTrial ? { roundTestsTrial: true } : {}),
     checkReadyBaseline: () => checkReadyBaseline(input.baselineRoot ?? input.worktreePath),
     ...(input.readyPushDeadlineMs ? { readyDeadlineMs: input.readyPushDeadlineMs } : {}),
     runExplicitCommands: ({ head, body, commands, signal, deadlineAt, runWholeSuites }) => {
@@ -2895,6 +3005,8 @@ export function liveV2Functions(input: {
     },
     readRequiredCi: (request, observe) =>
       readRequiredCiLive(request, observe, input.retryRead ? { retry: input.retryRead } : {}),
+    skippedForDraft: (head, check, workflow) => awaitsRunAfterDraft(head, check, workflow),
+    ...(input.drafts ? draftFunctions(input.drafts, input) : {}),
     ...(progress ? { progressLine: progressLineWriter(progress) } : {}),
     ...(input.log ? { log: input.log } : {}),
     ...(input.writeEvidence ? { writeEvidence: input.writeEvidence } : {})
@@ -2940,6 +3052,9 @@ export async function readyGateEvidence(input: {
   const groupA = await computeGroupA(input.worktreePath, input.base ? { base: input.base } : {})
   if (groupA.head !== input.head) throw new Error('worktree changed after the ready gate')
   const gate = record.gate
+  // An open pull request's text may have no Evidence section: it gets one here, before either way below composes
+  // from the text and writes into its block.
+  const text = addEvidenceSection(input.body)
   if (gate.localTests === 'deferred') {
     // Deferred: the required-CI line reports pending and every other command reuses the receipt the driver recorded
     // at the publication boundary; the report engine refuses rather than execute anything. The deferred-tests record
@@ -2953,8 +3068,8 @@ export async function readyGateEvidence(input: {
     // lost, doubled, renamed or replaced by a bare test run gets the one line this head owes. A result naming no
     // check leaves the body as it is, so the engine's refusal answers.
     const body = gate.requiredCi
-      ? withReadyTestCommand(input.body, readyCiPlanCommand(gate.requiredCi), READY_CI_OBSERVABLE)
-      : input.body
+      ? withReadyTestCommand(text, readyCiPlanCommand(gate.requiredCi), READY_CI_OBSERVABLE)
+      : text
     const report = await buildReport({
       cwd: input.worktreePath,
       body,
@@ -2998,9 +3113,9 @@ export async function readyGateEvidence(input: {
   // Group C heading name the same run even when the pull request was already open and its body still carries an
   // earlier push's selection.
   const body = none
-    ? input.body
+    ? text
     : withReadyTestCommand(
-        input.body,
+        text,
         hookEntry.command,
         adopter
           ? 'every test passes'

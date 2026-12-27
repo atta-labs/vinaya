@@ -1480,3 +1480,104 @@ describe('vinaya task run ends the person span an earlier process asked', () => 
     }
   })
 })
+
+describe('runTask on a paused computer', () => {
+  it('a paused computer refuses before anything is prepared, widened or assigned; after the lift it starts', async () => {
+    let pause: ReturnType<NonNullable<RunTaskDeps['hostPause']>> = {
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    }
+    // Every preparation and widening dependency of `deps` throws when called, so a refusal proves none ran.
+    for (const widenSurface of [undefined, { globs: ['apps/cli'], reason: 'why' }]) {
+      const refused = await runTask(
+        { tranche: 'task-run-v1', n: 2, agent: 'claude', ...(widenSurface ? { widenSurface } : {}) },
+        deps({
+          hostPause: () => pause,
+          assignIssue: () => {
+            throw new Error('assigned')
+          }
+        })
+      ).catch((error: Error) => error.message)
+      for (const part of [
+        'this computer is paused',
+        'by ada',
+        '2026-12-20T10:00:00.000Z',
+        'disk is full',
+        'vinaya pause --lift'
+      ]) {
+        expect(refused).toContain(part)
+      }
+    }
+    pause = null
+    const started: number[] = []
+    await runTask(
+      { issue: 480, agent: 'claude' },
+      deps({
+        hostPause: () => pause,
+        prepareIssueTask: async () => ({ issue: 480, brief: 'b', commentUrl: 'https://example.test/1', version: 1 }),
+        developerBranchFor: () => 'task/issue-480',
+        findOpenPrForBranch: () => null,
+        engine: engineStart((start) => {
+          started.push(start.task)
+          return 0
+        })
+      })
+    )
+    expect(started).toEqual([480])
+  })
+})
+
+describe('runTask of a labelled task', () => {
+  it('hold label: a run by tranche or Issue is refused before anything is prepared, widened or assigned', async () => {
+    const inputs = [
+      { tranche: 'task-run-v1', n: 2, agent: 'claude' as const },
+      { issue: 480, agent: 'claude' as const },
+      { issue: 480, agent: 'claude' as const, widenSurface: { globs: ['apps/cli'], reason: 'why' } }
+    ]
+    const refusalOf = (input: (typeof inputs)[number], overrides: Partial<RunTaskDeps>) =>
+      // Every preparation dependency of `deps` throws when called, so a refusal proves none ran.
+      runTask(
+        input,
+        deps({
+          findTaskIssue: () => 480,
+          assignIssue: () => {
+            throw new Error('assigned')
+          },
+          ...overrides
+        })
+      ).catch((error: Error) => error.message)
+    for (const input of inputs) {
+      expect(
+        await refusalOf(input, { taskHold: () => ({ kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' }) })
+      ).toContain('Issue #480 carries the label `vinaya/blocked`, set by ada')
+      expect(await refusalOf(input, { taskHold: () => ({ kind: 'unreadable', detail: 'offline' }) })).toContain(
+        'could not be read (offline)'
+      )
+    }
+    const unresolved = await refusalOf(inputs[0] as (typeof inputs)[number], {
+      findTaskIssue: () => {
+        throw new Error('offline')
+      },
+      taskHold: () => null
+    })
+    expect(unresolved).toContain("the task's Issue could not be read (offline)")
+
+    const started: number[] = []
+    await runTask(
+      { issue: 480, agent: 'claude' },
+      deps({
+        taskHold: () => null,
+        prepareIssueTask: async () => ({ issue: 480, brief: 'b', commentUrl: 'https://example.test/1', version: 1 }),
+        developerBranchFor: () => 'task/issue-480',
+        findOpenPrForBranch: () => null,
+        engine: engineStart((start) => {
+          started.push(start.task)
+          return 0
+        })
+      })
+    )
+    expect(started).toEqual([480])
+  })
+})

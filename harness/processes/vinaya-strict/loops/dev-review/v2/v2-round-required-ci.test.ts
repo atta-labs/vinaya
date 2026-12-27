@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { ENGINE_RUNS_DIRNAME } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import {
   ALL_TESTS,
   AGENTS,
@@ -937,6 +940,235 @@ describe('a locally tested publication that still owes required CI', () => {
     expect(observed.world.openedBodies[0]).toContain('required-ci "Vinaya CI" .github/workflows/ci.yml')
   })
 })
+
+const SILENT_JOB = 'vinaya check --all --diff-only'
+const SILENT_RUN = 42
+
+/**
+ * A code host whose checks job is red: each accepted rerun gives it a new check run, `visibleAfter` polls later, and
+ * the rerun numbered `greenAfter` turns it green. Its clock moves 30 seconds at each poll.
+ */
+function silentHost(options: { greenAfter?: number; visibleAfter?: number; extra?: Scenario } = {}) {
+  const host = { clock: 0, visible: 0, waited: 0, asked: [] as number[] }
+  const { greenAfter = Number.POSITIVE_INFINITY, visibleAfter = 0 } = options
+  const scenario: Scenario = {
+    readyTests: READY_CI,
+    ciPolls: 60,
+    ci: () => (host.visible >= greenAfter ? 'green' : 'red'),
+    failingRuns: () => [{ name: SILENT_JOB, id: 600 + host.visible, workflowRunId: SILENT_RUN }],
+    failedWorkflowRunIds: () => [SILENT_RUN],
+    silentJob: () => true,
+    rerun: () => {
+      host.asked.push(host.clock)
+      host.waited = 0
+    },
+    onPoll: () => {
+      host.clock += 30_000
+      if (host.asked.length > host.visible && ++host.waited > visibleAfter) host.visible = host.asked.length
+    },
+    v2: () => ({ wallNow: () => host.clock }),
+    ...options.extra
+  }
+  return { host, scenario }
+}
+
+const silentFile = (runtimeDir: string) => join(runtimeDir, ENGINE_RUNS_DIRNAME, String(TASK), 'silent-reruns.json')
+
+const lastCiRead = (observed: Awaited<ReturnType<typeof runV2>>) => records(observed, 'read-ci-once').at(-1)
+
+const passed = (head: string) => ({
+  state: 'green' as const,
+  identity: { ...READY_CI, head, runId: 1, runAttempt: 2, checkRunId: 99, url: null }
+})
+
+for (const agent of AGENTS) {
+  describe(`a published head red only because the code host was silent (${agent})`, () => {
+    test('the failed run is asked again after one minute, the old red is not its result, and green completes', async () => {
+      const { host, scenario } = silentHost({ greenAfter: 1, visibleAfter: 6 })
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('completed')
+      expect(host.asked).toEqual([60_000])
+      expect(observed.world.reruns).toEqual([SILENT_RUN])
+      expect(observed.spawns.developer).toBe(1)
+      expect(observed.world.evidenceLogs.filter((line) => line.includes('asking the code host'))).toHaveLength(1)
+    })
+
+    test('the second and third requests come after three and five minutes', async () => {
+      const { host, scenario } = silentHost({ greenAfter: 3 })
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('completed')
+      expect(host.asked).toHaveLength(3)
+      // Each rerun's red is first seen at the poll after its request.
+      const [first = 0, second = 0, third = 0] = host.asked
+      expect([first, second - first - 30_000, third - second - 30_000]).toEqual([60_000, 180_000, 300_000])
+      expect(observed.spawns.developer).toBe(1)
+    })
+
+    test('a driver stopped after a request and before the step returns keeps the count', async () => {
+      let stopped = false
+      const { host, scenario } = silentHost()
+      const observed = await runV2(agent, {
+        ...scenario,
+        onPoll: () => {
+          scenario.onPoll?.()
+          if (!stopped && host.asked.length === 2) {
+            stopped = true
+            throw new Error('the driver stopped')
+          }
+        },
+        continueAfterPause: { beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(records(observed, 'read-ci-once')).toHaveLength(1)
+      expect(observed.world.reruns).toHaveLength(3)
+    })
+
+    test('an unreadable file of requests asks for nothing and pauses', async () => {
+      const { scenario } = silentHost({
+        extra: {
+          setUp: (world) => {
+            mkdirSync(dirname(silentFile(world.runtimeDir)), { recursive: true })
+            writeFileSync(silentFile(world.runtimeDir), 'not json')
+          }
+        }
+      })
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([])
+      expect(lastCiRead(observed)?.decision?.detail).toContain('cannot be read')
+    })
+
+    test('a fourth rerun is never asked, also after a resume', async () => {
+      const { scenario } = silentHost()
+      const observed = await runV2(agent, {
+        ...scenario,
+        // The resumed Developer turn leaves the head where it was, so the count of this head stands.
+        developer: (attempt) => (attempt === 1 ? undefined : { output: confident(90) }),
+        continueAfterPause: { beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toHaveLength(3)
+    })
+
+    test('a failed advisory run beside the silent job is never asked, so its refusal pauses nothing', async () => {
+      // The reader of every failed run names the advisory one too; the failing list leaves it out.
+      const advisoryRun = 99
+      const { scenario } = silentHost({ greenAfter: 1 })
+      const rerun = scenario.rerun
+      const observed = await runV2(agent, {
+        ...scenario,
+        failedWorkflowRunIds: () => [advisoryRun, SILENT_RUN],
+        rerun: (runId, request) => {
+          if (runId === advisoryRun) throw new Error('the run is still in progress')
+          rerun?.(runId, request)
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.reruns).toEqual([SILENT_RUN])
+    })
+
+    test('the ledger of the required test check gains no entry', async () => {
+      const { scenario } = silentHost({ greenAfter: 1 })
+      const observed = await runV2(agent, scenario)
+      expect(lastCiRead(observed)?.conclusion).toBe('green')
+      expect(lastCiRead(observed)?.rerunLedger).toEqual([])
+    })
+
+    test('the recheck of an unchanged head does the same', async () => {
+      const { scenario } = silentHost({ greenAfter: 1 })
+      const observed = await runV2(agent, {
+        ...scenario,
+        requiredCi: [codeRed, passed],
+        developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.reruns).toEqual([SILENT_RUN])
+    })
+  })
+
+  describe(`silence that lasts pauses the run (${agent})`, () => {
+    test('after the third red rerun, naming the head, the check, the run and the count', async () => {
+      const { scenario } = silentHost()
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.spawns.developer).toBe(1)
+      expect(observed.world.reruns).toHaveLength(3)
+      const detail = lastCiRead(observed)?.decision?.detail
+      expect(detail).toContain(observed.world.remote)
+      expect(detail).toContain(SILENT_JOB)
+      expect(detail).toContain(`workflow run(s) ${SILENT_RUN}`)
+      expect(detail).toContain('after 3 reruns were asked')
+      expect(JSON.stringify(observed.rawEvents)).toContain('forge-unreadable')
+    })
+
+    test('after a refused request', async () => {
+      const { scenario } = silentHost()
+      const observed = await runV2(agent, {
+        ...scenario,
+        rerun: () => {
+          throw new Error('HTTP 403 refused')
+        }
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.spawns.developer).toBe(1)
+      expect(observed.world.reruns).toEqual([SILENT_RUN])
+      const detail = lastCiRead(observed)?.decision?.detail
+      expect(detail).toContain(observed.world.remote)
+      expect(detail).toContain(SILENT_JOB)
+      expect(detail).toContain('HTTP 403 refused')
+      expect(detail).toContain('Reruns asked: 1')
+      expect(JSON.stringify(observed.rawEvents)).toContain('forge-unreadable')
+    })
+  })
+
+  describe(`a real red beside a silent one (${agent})`, () => {
+    const expectSentBackAtOnce = (observed: Awaited<ReturnType<typeof runV2>>) => {
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.reruns).toEqual([])
+    }
+
+    test('one silent job and one job with a finding go back to the Developer at once', async () => {
+      const { scenario } = silentHost()
+      const failingRuns = [
+        { name: SILENT_JOB, id: 600, workflowRunId: SILENT_RUN },
+        { name: 'body checks', id: 700, workflowRunId: 43 }
+      ]
+      expectSentBackAtOnce(
+        await runV2(agent, { ...scenario, ci: ['red', 'green'], failingRuns, silentJob: (id) => id === 600 })
+      )
+    })
+
+    test('a failed workflow run with no failing job goes back to the Developer at once', async () => {
+      const { scenario } = silentHost()
+      const detail = `workflow CI run ${SILENT_RUN} ended startup_failure with no failing job — its jobs were not all created`
+      const failingRuns = [
+        { name: SILENT_JOB, id: 600, workflowRunId: SILENT_RUN },
+        { name: 'CI', id: SILENT_RUN, detail }
+      ]
+      expectSentBackAtOnce(await runV2(agent, { ...scenario, ci: ['red', 'green'], failingRuns }))
+    })
+
+    test('a silent red that turns into a finding after its rerun goes back too', async () => {
+      let fixed = false
+      const { host, scenario } = silentHost()
+      const observed = await runV2(agent, {
+        ...scenario,
+        ci: () => (fixed ? 'green' : 'red'),
+        silentJob: () => host.visible === 0,
+        developer: (attempt) => {
+          if (attempt === 2) fixed = true
+          return undefined
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.reruns).toEqual([SILENT_RUN])
+    })
+  })
+}
 
 describe('a carried-approval merge on a deferred run', () => {
   test('the driver obtains the explicit-command receipts on the merge head itself, with no Developer receipt turn, and the suite stays deferred', async () => {

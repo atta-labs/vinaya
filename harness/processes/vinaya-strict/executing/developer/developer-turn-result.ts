@@ -34,6 +34,7 @@
  * required source left unreported — which a schema cannot express.
  */
 
+import { redact } from '@harness/kernel/log/redact'
 import { CONFIDENCE_REASON_MAX_LENGTH } from '@harness/kernel/log/schema'
 import { z } from 'zod/v4'
 
@@ -422,11 +423,14 @@ export const isInBriefQuestionRejection = (failures: readonly string[]): boolean
 
 // --- the bounded refusal ledger -------------------------------------------------
 
-/** One ordered, authenticated outcome the controller counts: a tool call's result, or a refused in-brief question. */
+/**
+ * One ordered line of the ledger: an outcome the controller counts (a tool call's result, or a refused in-brief
+ * question), or the mark that a Developer prompt held a ruling, which is neither a refusal nor a success.
+ */
 export type RefusalReceipt = {
   /** The identity a receipt is stored under once; a second receipt with the same id is a replay and counts nothing. */
   id: string
-  kind: 'tool_success' | 'tool_refusal' | 'question_refusal'
+  kind: 'tool_success' | 'tool_refusal' | 'question_refusal' | 'ruling'
   tool?: string
   check?: string
   /** The refusal's retry disposition when the tool named one (`human_decision` is a finding only the Principal can rule on). */
@@ -437,14 +441,45 @@ export type RefusalReceipt = {
   round?: number
   /** The refusal's error class, which tells a code host outage (`dependency_unavailable`) from a rate limit. */
   errorClass?: string
+  /** The run the refusal happened in: the file is one for a task, over several runs of it. */
+  runId?: string
+  /**
+   * What the refusal told the Developer, as `keptRefusalMessage` keeps it. It stays in this file on this machine:
+   * no Log event, pause detail or stored proposal carries it.
+   */
+  message?: string
+}
+
+/** The most characters of a refusal's message the ledger keeps. */
+export const KEPT_REFUSAL_MESSAGE_LIMIT = 2000
+
+/**
+ * The message of a refusal as the ledger keeps it: secrets, addresses with credentials and the home folder's path
+ * taken out, then cut. `undefined` when there is nothing to keep or the redaction fails — never the raw text.
+ */
+export function keptRefusalMessage(message: string, home: string): string | undefined {
+  try {
+    // The shared redaction reads http addresses; an address of any other scheme loses its credentials here.
+    let clean = redact(message, home).replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s"'`<>]+@/gi, '$1<redacted>@')
+    // It also shortens the home folder only after some characters; what it left behind goes too.
+    const folder = home.replace(/[/\\]+$/, '')
+    if (folder !== '') clean = clean.split(folder).join('~')
+    return clean === '' ? undefined : clean.slice(0, KEPT_REFUSAL_MESSAGE_LIMIT)
+  } catch {
+    return undefined
+  }
 }
 
 /** The retry disposition of a refusal the code host's rate limit caused; it waits for the reset. */
 export const AFTER_RESET_DISPOSITION = 'after_reset'
 
+/** The round's refusals in order: a successful call and a ruling's line are none. */
+const roundRefusals = (receipts: readonly RefusalReceipt[], round: number): RefusalReceipt[] =>
+  receipts.filter((r) => r.round === round && r.kind !== 'tool_success' && r.kind !== 'ruling')
+
 /** Whether the round's newest refusal is one the code host's rate limit caused. */
 export function newestRoundRefusalWaitsForReset(receipts: readonly RefusalReceipt[], round: number): boolean {
-  const refusals = receipts.filter((r) => r.round === round && r.kind !== 'tool_success')
+  const refusals = roundRefusals(receipts, round)
   // The hook's output can quote text the Developer wrote, so the waits in one round are bounded: past the cap the
   // claim is no longer taken for the code host's limit and falls back to the refusal bound.
   if (refusals.filter((r) => r.disposition === AFTER_RESET_DISPOSITION).length > MAX_RATE_LIMIT_WAITS_PER_ROUND)
@@ -461,7 +496,7 @@ export const OUTAGE_ERROR_CLASS = 'dependency_unavailable'
 /** Whether the round's newest refusal is one a code host outage caused, within the round's wait bound. */
 export function newestRoundRefusalIsOutage(receipts: readonly RefusalReceipt[], round: number): boolean {
   if (!newestRoundRefusalWaitsForReset(receipts, round)) return false
-  const newest = receipts.filter((r) => r.round === round && r.kind !== 'tool_success').at(-1)
+  const newest = roundRefusals(receipts, round).at(-1)
   return newest?.errorClass === OUTAGE_ERROR_CLASS
 }
 
@@ -470,7 +505,7 @@ export function newestRoundRefusalIsOutage(receipts: readonly RefusalReceipt[], 
  * blocked turn then pauses for a ruling as an ordinary escalation, never as an unsupported claim.
  */
 export function roundWaitsSpent(receipts: readonly RefusalReceipt[], round: number): boolean {
-  const refusals = receipts.filter((r) => r.round === round && r.kind !== 'tool_success')
+  const refusals = roundRefusals(receipts, round)
   return (
     refusals.filter((r) => r.disposition === AFTER_RESET_DISPOSITION).length > MAX_RATE_LIMIT_WAITS_PER_ROUND &&
     refusals.at(-1)?.disposition === AFTER_RESET_DISPOSITION
@@ -485,7 +520,7 @@ export const TOTAL_REFUSAL_LIMIT = 20
 
 export type RefusalTally = { consecutive: number; total: number; capped: boolean; cause: string | null }
 
-/** Counts an ordered receipt list once per id: a success resets the consecutive count only, never the total. */
+/** Counts an ordered receipt list once per id: a success or a ruling's line resets the consecutive count only, never the total. */
 export function tallyRefusals(receipts: readonly RefusalReceipt[]): RefusalTally {
   const seen = new Set<string>()
   let consecutive = 0
@@ -506,7 +541,7 @@ export function tallyRefusals(receipts: readonly RefusalReceipt[]): RefusalTally
       }
       continue
     }
-    if (receipt.kind === 'tool_success') {
+    if (receipt.kind === 'tool_success' || receipt.kind === 'ruling') {
       consecutive = 0
       commitGateRefusals = 0
     } else {

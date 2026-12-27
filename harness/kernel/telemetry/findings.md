@@ -15,6 +15,8 @@ A finding is observed, never a cause or a fix. It states what the summaries hold
 
 The filter keeps a run when each field it sets matches: `project`, `processVersion`, `model` (any seat of the run names it), `host`, `tranche` (the run's work group) and a time window (`from`, `to`, inclusive, against the run's start). A run whose figure is unknown does not match a filter that sets it. Two process versions are never merged: the version filter keeps one.
 
+Without dates, the command takes the seven days ending at the newest recorded run start among the runs that match the other filters. `--since` and `--until` set inclusive bounds, with either end left open when omitted. `--all` disables the default window and keeps explicit date filters. A date window excludes and counts runs with no recorded start. Council and development-set scoring use the filters they supply and have no default window.
+
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:readonly processVersion?: string -->
 
 The thresholds are `minRuns` and one count threshold per kind (`refusals`, `pauses`, `rulings` with `rulingTasks`, `notPassed` for gate runs only, `writeRefusals` for the write path, `categoryFindings`, `taskRounds` and `taskMinutes`). `DEFAULT_THRESHOLDS` holds the defaults.
@@ -32,7 +34,20 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 | `write-refusal` | check name | times the pull request write path refused a body because the check did not pass | write-path runs of the check |
 | `finding-category` | review finding category | rounds listing the category, in runs where two or more rounds list it (open across rounds) | rounds that recorded finding categories |
 | `task-over-threshold` | work reference | rounds of the task's runs | the task itself (rounds per task) |
-| `severe-run` | run id | reverts, incidents and, per round, blocking findings of the security reviewer | none |
+| `severe-run` | run id | reverts, incidents and blocking security remarks outstanding at merge | none |
+| `review-send-back` | `review-send-back:blocking-remarks` | reviews with blocking remarks followed by another review of the task | none |
+| `approved-send-back` | `approved-send-back:cause-unrecorded` | reviews where both seats approved and nothing blocked, followed by another review of the task | none |
+| `stop-time` | `stop-time:<cause>` | stops with this cause, counting each chain once | none |
+| `merge-wait` | `merge-wait:after-publication` | approved changes that merged more than five minutes after publication ended, plus eligible merges missing a time | none |
+
+## How time is measured
+
+- **Sent back for review.** Time runs from the verdicts of one review to the verdicts of the next review of the task. Both seats' verdicts make up one review, even when they are written separately or the same round number is reviewed again. Runs of the same task contribute to one timeline. Each run without a work reference is treated as its own task. Stop intervals are clipped to the review gap and their overlap is subtracted once. The reviewer send-back also counts the blocking remarks by their recorded kinds.
+- **Sent back after both approvals.** The same gap is measured when both seats approved and nothing blocked. The cause is unrecorded. Repairs that keep their approvals and have no new review leave no such gap.
+- **Stopped.** Time runs from the first pause's start to the end of its last repeat. The key uses the latest verified cause in the chain, or the reported cause when none was verified. Overlapping chains of the same cause within a task share the overlapping minutes. A chain with no recorded start or final end counts with unknown time.
+- **Waiting for a merge.** Time runs from the end of `publish-ready-for-merge` to the merge. A change still waiting has no occurrence. A change counts as approved when its publication ended, its last review before the merge approved with nothing blocking, or an approval was recorded by then. The same merge observed across a task's runs counts once.
+
+A loss with ten or more measured minutes is listed. A group with missing times is also listed since its total is unknown. The JSON document keeps the exact measured subtotal and the number of missing occurrences in `loss`, and `cost.minutes` is unknown when that count is positive. A gap that might overlap a pause with incomplete endpoints is unknown. A pause the summary counts but holds no entry for is a stop with cause `unrecorded` and unknown time. A summary stored before reviews were listed gives one review for each round with two verdicts, with its time unknown, and one stored before the approval time was kept counts as approved when its run ended on the `approved` stop rule. The other findings have no measured loss. Minutes from different findings are never added together, since, for example, the same stop can lie within a merge wait.
 
 A task is over its threshold when one of its runs reached more rounds than `taskRounds`, or its runs together ran longer than `taskMinutes`; tasks are counted by work reference, so two runs of one task are one task. A run with no work reference is left out of this kind and counted in coverage.
 
@@ -47,11 +62,28 @@ A finding of a pause or a ruling also carries the reported cause and the verifie
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:readonly unverified: number -->
 
+## One trouble, one name
+
+Before anything is counted, two forms of a recorded check name are joined, and only these two:
+
+- `vinaya check <name>` is the check `<name>`. When one run records both, that is one result: the larger of the run's two numbers counts, not their sum, for the failures and for the runs of the check alike.
+- The shards of one test job are that job: `Test (suite, shard 3)` is `Test (suite)`. Each shard is a result of its own, so a run's numbers for its shards add.
+
+A job that runs other checks, such as `vinaya check --all`, keeps its own name. A finding whose check was recorded under another name, or under several, lists every recorded name in `names`. A name recorded only when it fails can outnumber the runs of its check in a run: that run stands outside the rate of a joined finding, so a rate never passes one.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:const byCheck = merged(entries, checkOf, larger) -->
+
 ## What each finding carries
 
-Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects, its cost, the first and last time seen (the earliest and latest run start behind it), the reported and verified causes where relevant, the threshold it was judged against, a one-line detail and the run ids behind it. The cost states rounds, stops (runs behind the finding that ended on a stop rule other than `approved`) and minutes, each known only when every run behind the finding recorded it, else unknown with a reason.
+Each finding carries its kind, key, count, denominator and `per`, rate, the runs and tasks it affects, the number of tasks kept (`keptTasks`), since when it is quiet (`quiet`), its cost, the first and last time seen, the threshold it was judged against, a one-line detail and the run ids behind it. Reported and verified causes are included where relevant. Times seen come from the originating verdicts, initial pause starts or merges for lost-time findings, and from run starts for other findings. The cost states rounds and stops from the runs behind a finding, each unknown when a run lacks the figure. Minutes state measured lost time.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export type FindingCost = { -->
+
+## Quiet
+
+`quiet` states the start of the finding's newest run (`since`) and how many kept runs that could have shown it started after that (`laterRuns`). A run could have shown a finding when it holds the figure the finding is counted from and its denominator is not zero; every run could have shown a severe run. For a lost-time finding `since` is the last time it was seen, and a run could have shown it when it holds a review (for a send-back), has its pauses listed or had none (for a stop), or merged (for a merge wait). Quiet is a date and a number, not a verdict: a finding can be quiet and not fixed, and the text says so.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:return c.count !== null && c.denominator !== 0 -->
 
 ## The honesty rules
 
@@ -61,16 +93,28 @@ Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:.filter((e) => e.why !== UNKNOWN) -->
 
-- **Not enough data.** A filter that keeps fewer runs than `minRuns` returns `not-enough-data`, with the kept count and the coverage, instead of findings.
+- **Not enough data.** A filter that keeps fewer runs than `minRuns` suppresses findings based on the recurring-count thresholds. Damage and measured losses use their own thresholds. With no finding and too few kept runs, the result is `not-enough-data`.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:status: 'not-enough-data' -->
 
-- **One severe event is enough.** A run with a revert, an incident or a blocking finding from the security reviewer is a `severe-run` finding, whatever the count thresholds say. The `minRuns` limit still applies: a filter that keeps fewer runs lists no severe run. The security figure is the sum, over the run's rounds, of the blocking findings the `security` seat raised. A finding that stays open is counted once in each round, so the figure is not a number of different findings. The category of a finding plays no part. A round whose findings are unknown, or that has no finding from that seat, adds nothing to the sum.
+- **One severe event is enough.** A revert, an incident or a merge with blocking remarks in the last security verdict makes a `severe-run` finding. Only verdicts of runs on the same pull request count, or of the run itself when it names none. When the merge time is known, subsequent verdicts do not affect that finding. A verdict with no recorded time counts unless its run started after the merge. A seat that returned no verdict (`not_reviewed`) gives none. Security blockers that prevented a merge are work done by the security reviewer and appear in the security summary.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:kind: 'severe-run', -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:bySeat.security?.blocking -->
 
-- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order: kind, then count descending, then key; severe runs, whose count mixes reverts, incidents and blocking security findings, order by key alone, and the verified causes of a finding are listed by name.
+- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order, and the verified causes of a finding are listed by name.
+
+## The order
+
+Severe runs come first, by key. Lost-time findings follow, ordered by measured minutes descending, then by kind and key. The other findings that hit a task follow in order of the share of kept tasks they hit, then by kind and key. Findings with no task share follow those, with single slow tasks last.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:if (tierOf(a) === WITH_TASKS && a.tasks.length !== b.tasks.length) return b.tasks.length - a.tasks.length -->
+
+## The short list
+
+`vinaya findings` starts with the damage after merge or says none was recorded. It states the period and prints up to five problem lines in order. A problem is a lost-time finding: a finding with no measured loss is never among them, however few losses there are, and is counted among the remaining ones. With no loss the text says so. Each line includes its stable key, whole minutes or how many times are missing, its count, affected tasks and the last day it was seen. The security line counts tasks that received blocking security remarks and how many of those tasks' latest security verdicts approved. The immediate-refusal line counts recorded tool refusals and affected tasks, including refusals below the individual finding threshold. The remaining count includes every finding left for the full list. The full list includes the individual refusal, pause frequency and slow-task findings. `--json` holds the period, both summary counts and every finding within the period. The text shows a control or formatting character of a recorded value as an escape and doubles a backslash, so a recorded value never starts a line of its own.
+
+<!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:const SHORT_LIST = 5 -->
 
 ## Coverage
 

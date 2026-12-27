@@ -36,6 +36,11 @@ The v2 flow runs the round's selected tests as the `run-round-tests` step, in
 parallel with both reviewers and on the head they were dispatched against;
 `validate-reviewer-outputs` joins all three.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/dev-review-v2.flow.yaml contains:action: vinaya.v2-run-round-tests -->
+When the default branch asks for small test rounds, a task that does not touch
+`.github` runs them before the reviewers instead: a blocking failure is a red
+local gate, so no reviewer starts and there is no `T1` finding, and the step
+beside the reviewers records that result.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/review-order.ts contains:export function reviewOrderOf( -->
 The step records one of five outcomes (`passed`, `failed`, `none`, `timed_out`,
 `unavailable`) and exits zero for each. Only `failed` reaches the Developer: it
 turns the code reviewer's approval into a request for changes with one blocking

@@ -9,7 +9,7 @@ import {
   stoppedWithWorkReason,
   workLeftOf
 } from './batch-controller'
-import { compareTaskIds, decideBatch, type PauseAddressee, type TaskDisposition } from './batch-eligibility'
+import { compareTaskIds, decideBatch, type PauseAddressee, roomHold, type TaskDisposition } from './batch-eligibility'
 import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-merge'
 import {
   type BatchRecord,
@@ -90,9 +90,13 @@ export async function readBatchRows(
           }
         }
         // A run that ended with its pull request open and still has work on it reads stopped, with that work as its reason.
-        const work = gathered.snapshot.tasks.find((snapshot) => snapshot.id === id)?.run.ended
-          ? workLeftOf(outcome)
-          : undefined
+        const snapshotTask = gathered.snapshot.tasks.find((snapshot) => snapshot.id === id)
+        const work = snapshotTask?.run.ended ? workLeftOf(outcome) : undefined
+        if (work !== undefined && snapshotTask?.labelHold !== undefined) {
+          return [{ ...row, disposition: 'held', reason: snapshotTask.labelHold }]
+        }
+        const short = work !== undefined ? roomHold(gathered.snapshot) : null
+        if (short?.kind === 'held') return [{ ...row, disposition: 'held', reason: short.reason }]
         if (work !== undefined) {
           return [{ ...row, disposition: 'stopped', reason: stoppedWithWorkReason(work) }]
         }
@@ -116,6 +120,8 @@ export async function readBatchRows(
       case 'waiting_conflict':
       case 'waiting_capacity':
         return [{ ...row, disposition: disposition.kind, reason: describeDisposition(disposition) }]
+      case 'held':
+        return [{ ...row, disposition: 'held', reason: disposition.reason }]
       case 'stopped':
         return [{ ...row, disposition: 'stopped', reason: STOPPED_REASON }]
       case 'cancelled':
@@ -136,6 +142,7 @@ const labels: Record<BatchStatusRow['disposition'], string> = {
   waiting_dependency: 'waiting on dependency',
   waiting_conflict: 'waiting on conflict',
   waiting_capacity: 'waiting on capacity',
+  held: 'held',
   paused: 'paused',
   waiting_on_ci: 'waiting on CI',
   waiting_to_merge: 'waiting to merge',

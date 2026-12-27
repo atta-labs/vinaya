@@ -14,7 +14,12 @@
  *     with no web access; a held-out case needs the held-out approval; the loaded case must target
  *     the sandbox, the sandbox must hold its base commit, the Issue grammar
  *     must be able to express the case, and the product's documentation-claim
- *     check must pass on the untouched base commit.
+ *     check must pass on the untouched base commit. A trial then runs the
+ *     hidden tests on the case's accepted solution, in the grading sandbox and
+ *     with no model, and once more when some do not pass. A test that passes in
+ *     neither run is left out of this trial's grading; the trial is refused
+ *     when no test that shows the change is left, or when the check cannot run.
+ *     The copy holding the solution is removed before the trial starts.
  *  2. **The trial.** The sandbox's `main` is force-updated to the case's base
  *     commit (both runners base the task branch and its pull request on
  *     `main`), then cloned with `--single-branch --branch main --no-tags`, so
@@ -43,10 +48,13 @@
  *     a grading copy of the final head. The trial's pull request and Issue, and
  *     anything else still open in the sandbox, are then closed unmerged, and
  *     the trial folder is removed.
- *  4. **The result.** The six graders' verdicts, with the case, split,
- *     backend, flow, adapter, attempt, ready-gate state, rounds, wall time and
- *     the tokens the run's Log reported. A held-out case is printed by its id
- *     alone, and its verdicts carry no reason.
+ *  4. **The result.** Written when the Issue opens, saying `unfinished` with
+ *     no verdicts, and replaced once when the trial has been graded: the case,
+ *     split, backend, flow, adapter, attempt, model, this checkout's commit and
+ *     whether it changed, the start time and the tests left out; then the six graders' verdicts,
+ *     how the trial ended, ready-gate state, rounds, wall time and the tokens
+ *     the run's Log reported. A held-out case is printed by its id alone, its
+ *     verdicts carry no reason and its tests left out are a number.
  *
  * **Start-only mode** (`--start-only`) is the same sandbox, record and Issue,
  * and then, in one child process in the trial clone, the product's own steps
@@ -94,11 +102,13 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict,
@@ -111,9 +121,15 @@ import { clearGitReadMemo } from '../loops/dev-review/v2/git-read-memo'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { NO_LOCAL_TESTS_MARKER } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-test-runner'
 import type { ReviewerRole } from '../executing/code-reviewer/review-result'
+import type { DeveloperCapabilityCase } from '../executing/developer/evals/developer-capability-suite'
 import { PROTECTED_REPOSITORY, REPOSITORY_NAME } from './freeze-record'
 import { GENERIC_GRADERS } from '@harness/kernel/evals/generic-graders'
-import { type NeutralCase, validateNeutralCase } from '@harness/kernel/evals/neutral-case'
+import {
+  type HiddenTest,
+  type LoopCase,
+  type NeutralCase,
+  validateNeutralCase
+} from '@harness/kernel/evals/neutral-case'
 import type { TestResult } from '@harness/kernel/evals/neutral-outcomes'
 import { git, runGit, safeRelativePath } from '@harness/kernel/evals/staging'
 import { PRODUCTION_VINAYA_PROCESS_STEPS, type StepOneAdapter, stepOneWorkRoot } from './step-one'
@@ -371,6 +387,14 @@ export interface HiddenTestRequest {
   timeoutMs: number
 }
 
+export interface AcceptedSolutionRequest {
+  neutralCase: NeutralCase
+  split: WholeLoopSplit
+  /** An empty directory, outside every trial folder, that the copy of the solution may be made in. */
+  workDirectory: string
+  timeoutMs: number
+}
+
 export interface WholeLoopPorts {
   forge: WholeLoopForge
   /** The git URL the trial clone fetches the sandbox from. */
@@ -381,8 +405,12 @@ export interface WholeLoopPorts {
   loadCases(split: WholeLoopSplit, approval: string | undefined, sandbox: string): Promise<NeutralCase[]>
   startTaskRun(request: TaskRunRequest): TaskRunHandle
   runHiddenTests(request: HiddenTestRequest): Promise<TestResult[]>
+  /** One run of the case's hidden tests on its accepted solution, with no model; throws when it cannot run. */
+  runAcceptedSolutionTests(request: AcceptedSolutionRequest): Promise<TestResult[]>
   /** Runs the start-only steps in one child process and returns what each reported. */
   runStartSteps(request: StartRequest): Promise<StartStepReport[]>
+  /** The Vinaya checkout that runs the trial, as it is now, the trial's own result file aside. */
+  checkout(resultPath: string): CheckoutState
   /** The directory each trial's own folder is made under. */
   workRoot(): string
   now(): number
@@ -440,6 +468,8 @@ export type WholeLoopRefusalCode =
   | 'bad_setup_commit'
   | 'real_agent_on_path'
   | 'unnamed_source'
+  | 'solution_check_failed'
+  | 'no_change_test'
 
 export interface WholeLoopRefusal {
   code: WholeLoopRefusalCode
@@ -459,8 +489,24 @@ export interface WholeLoopVerdict {
   reason?: string
 }
 
-export interface WholeLoopResult {
-  schemaVersion: 1
+/** A checkout at one moment; `null` for a fact that could not be read. */
+export interface CheckoutState {
+  commit: string | null
+  /** Whether it holds changed or untracked files. */
+  uncommitted: boolean | null
+}
+
+/**
+ * How a trial ended. `outOfTime`: the time limit stopped it. `cutOff`: it
+ * stopped, or ran out of time, while it waited for a usage limit, a refused
+ * sign-in or a code host. `unfinished`: the hidden tests could not be run on
+ * its change, or it has not been graded. `finished`: every other case.
+ */
+export type TrialEnding = 'finished' | 'cutOff' | 'outOfTime' | 'unfinished'
+
+/** What a result says from the moment the trial's Issue opens. */
+export interface WholeLoopTrialFacts {
+  schemaVersion: 2
   suite: typeof WHOLE_LOOP_SUITE
   caseId: string
   split: WholeLoopSplit
@@ -474,6 +520,31 @@ export interface WholeLoopResult {
   /** The commit the runner added on top of the case's base to the sandbox's `main`. */
   setupCommit: string
   sandbox: { repository: string; issue: number; pullRequest: number | null }
+  /** The model as it was given; `null` when none was. */
+  model: string | null
+  /**
+   * The Vinaya checkout that ran the trial: its commit at the start, and whether
+   * it held uncommitted files or its commit moved; `null` when that is not known.
+   */
+  checkout: { commit: string | null; changed: boolean | null }
+  /** When the trial started, as an ISO 8601 time. */
+  startedAt: string
+  /**
+   * The hidden tests this trial does not grade, since the accepted solution
+   * passed them in neither run; a held-out case gives their number alone.
+   */
+  testsLeftOut: TestsLeftOut
+}
+
+export type TestsLeftOut = number | { path: string; name: string }[]
+
+/** The result on disk until the trial has been graded. */
+export interface UnfinishedWholeLoopResult extends WholeLoopTrialFacts {
+  ending: 'unfinished'
+}
+
+export interface WholeLoopResult extends WholeLoopTrialFacts {
+  ending: TrialEnding
   end: RunEnd
   readyGate: ReadyGateState
   /** Every grader passed. */
@@ -999,6 +1070,124 @@ export function roundsOf(comments: readonly ForgeComment[]): number | null {
   return rounds.length === 0 ? null : Math.max(...rounds)
 }
 
+/** Every record in the `.traces.jsonl` and `.logs.jsonl` files under the folder, which may be absent. */
+function forEachLocalRecord(logFolder: string, visit: (record: OtelRecord) => void): void {
+  if (!existsSync(logFolder)) return
+  for (const entry of readdirSync(logFolder, { withFileTypes: true })) {
+    const path = join(logFolder, entry.name)
+    if (entry.isDirectory()) forEachLocalRecord(path, visit)
+    else if (entry.isFile() && (entry.name.endsWith('.traces.jsonl') || entry.name.endsWith('.logs.jsonl'))) {
+      for (const line of readFileSync(path, 'utf8').split('\n')) {
+        if (line.trim() === '') continue
+        try {
+          for (const record of readOtlpDocument(JSON.parse(line), path) ?? []) visit(record)
+        } catch {
+          // A line that is not a document holds no record.
+        }
+      }
+    }
+  }
+}
+
+/** The causes of a pause that waits on something outside the trial. */
+const CUT_OFF_PAUSE_CAUSES: ReadonlySet<unknown> = new Set([
+  'usage-limit',
+  'sign-in-refused',
+  'forge-rate-limit',
+  'forge-timeout'
+])
+
+/**
+ * Whether the run's newest pause waits on a usage limit, a sign-in or the code
+ * host, with no agent turn started after it.
+ */
+function endedWaiting(logFolder: string): boolean {
+  let pausedAt = -1n
+  let cause: unknown
+  let turnAt = -1n
+  forEachLocalRecord(logFolder, (record) => {
+    if (record.name === EVENT_NAMES.pauseStarted) {
+      const at = BigInt(record.time)
+      if (at < pausedAt) return
+      pausedAt = at
+      cause = record.attributes[ATTRIBUTE_NAMES.pauseCause]
+      return
+    }
+    // A turn's start is its started event, or its span's start when only the span is there.
+    const isSpan =
+      record.kind === 'span' && (record.name === SPAN_NAMES.agent || record.name.startsWith(`${SPAN_NAMES.agent} `))
+    if (!isSpan && record.name !== EVENT_NAMES.agentStarted) return
+    const at = BigInt(record.startTime ?? record.time)
+    if (at > turnAt) turnAt = at
+  })
+  return CUT_OFF_PAUSE_CAUSES.has(cause) && turnAt <= pausedAt
+}
+
+/** The one word for how a graded trial ended; the first that fits of `unfinished`, `cutOff`, `outOfTime`. */
+function trialEnding(end: RunEnd, testsNotRun: boolean, logFolder: string): TrialEnding {
+  if (testsNotRun) return 'unfinished'
+  if (end.kind !== 'ready-for-merge' && endedWaiting(logFolder)) return 'cutOff'
+  return end.kind === 'timed-out' ? 'outOfTime' : 'finished'
+}
+
+/** Whether `file` is the result file, or a version of it staged beside it. */
+function isResultFile(file: string, resultPath: string): boolean {
+  const name = basename(resultPath)
+  const staged = basename(file).startsWith(`${name}.`) && /^\d+\.tmp$/.test(basename(file).slice(name.length + 1))
+  if (basename(file) !== name && !staged) return false
+  const folder = dirname(resolve(resultPath))
+  return existsSync(folder) && realpathSync(dirname(file)) === realpathSync(folder)
+}
+
+/**
+ * The checkout at `root`: its commit and whether it holds uncommitted files.
+ * An untracked result file of the trial is the runner's own write, not one of
+ * them. It refuses nothing.
+ */
+export function readCheckout(root: string, resultPath: string): CheckoutState {
+  const read = (args: readonly string[]): string | null => {
+    try {
+      const ran = runGit(root, args)
+      return ran.status === 0 ? ran.stdout.toString().trim() : null
+    } catch {
+      return null
+    }
+  }
+  // Every untracked file by name: a folder listed whole could hold the result file and others.
+  const status = read(['status', '--porcelain', '-z', '--untracked-files=all'])
+  const uncommitted = status
+    ?.split('\0')
+    .filter(Boolean)
+    .some((entry) => !entry.startsWith('?? ') || !isResultFile(join(root, entry.slice(3)), resultPath))
+  return {
+    commit: read(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
+    uncommitted: uncommitted ?? null
+  }
+}
+
+/** Whether the checkout's files or commit changed, from its state at the start and at the end; `null` when unknown. */
+function checkoutChanged(start: CheckoutState, end: CheckoutState): boolean | null {
+  const moved = start.commit !== null && end.commit !== null && start.commit !== end.commit
+  if (start.uncommitted === true || end.uncommitted === true || moved) return true
+  const unread = [start.commit, end.commit, start.uncommitted, end.uncommitted].includes(null)
+  return unread ? null : false
+}
+
+/**
+ * Writes the result beside its file and renames it over, so a program killed
+ * at any point leaves the file it found or the whole new one.
+ */
+export function writeResultFile(
+  path: string,
+  result: WholeLoopResult | UnfinishedWholeLoopResult,
+  rename: (from: string, to: string) => void = renameSync
+): void {
+  mkdirSync(dirname(path), { recursive: true })
+  const staged = `${path}.${process.pid}.tmp`
+  writeFileSync(staged, `${JSON.stringify(result, null, 2)}\n`)
+  rename(staged, path)
+}
+
 /**
  * The tokens the run's agents used, from the usage records in the run's local copy: the input and output tokens an
  * agent turn's span carries, and those a usage-recorded event carries when its span lives in another writer's file,
@@ -1021,23 +1210,7 @@ export function tokensReported(logFolder: string): { input: number; output: numb
     output += outputTokens
     seen = true
   }
-  const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name)
-      if (entry.isDirectory()) walk(path)
-      else if (entry.isFile() && (entry.name.endsWith('.traces.jsonl') || entry.name.endsWith('.logs.jsonl'))) {
-        for (const line of readFileSync(path, 'utf8').split('\n')) {
-          if (line.trim() === '') continue
-          try {
-            for (const record of readOtlpDocument(JSON.parse(line), path) ?? []) count(record)
-          } catch {
-            // A line that is not a document is not a usage record.
-          }
-        }
-      }
-    }
-  }
-  walk(logFolder)
+  forEachLocalRecord(logFolder, count)
   return seen ? { input, output } : null
 }
 
@@ -1273,6 +1446,96 @@ export async function gradeTrial(
       verdict.verdict === 'pass' ? { verdict: 'pass' } : { verdict: verdict.verdict, reason: verdict.reason }
   }
   return verdicts
+}
+
+// ── The accepted solution ───────────────────────────────────────────────────
+
+/** A folder holding a copy of an accepted solution, named after the runner process that made it. */
+const SOLUTION_FOLDER = 'whole-loop-solution-'
+const SOLUTION_FOLDER_OWNER = new RegExp(`^${SOLUTION_FOLDER}(\\d+)-`)
+
+/** Whether a process of this id is running; one that may not be signalled counts as running. */
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+  }
+}
+
+function removeSolutionFolder(folder: string): void {
+  openFolders(folder)
+  rmSync(folder, { recursive: true, force: true })
+}
+
+/**
+ * Removes the solution folders an interrupted or killed runner left under the
+ * work root. A folder whose runner is still running is left to it.
+ */
+function removeLeftoverSolutions(workRoot: string): void {
+  for (const entry of readdirSync(workRoot)) {
+    const owner = SOLUTION_FOLDER_OWNER.exec(entry)?.[1]
+    if (owner !== undefined && !processRuns(Number(owner))) removeSolutionFolder(join(workRoot, entry))
+  }
+}
+
+/** Whether a run on the accepted solution passes a hidden test, by the hidden-tests grader's rule. */
+function passesOnSolution(test: HiddenTest, results: readonly TestResult[]): boolean {
+  const result = results.find((r) => r.path === test.path && r.name === test.name)?.result
+  return result === 'pass' || (result === 'skipped' && test.expectation === 'pass-to-pass')
+}
+
+/**
+ * The hidden tests this machine cannot pass: those the case's accepted solution
+ * passes in neither of two runs, the second run made only when the first leaves
+ * one not passing. Refuses when a run cannot be made, when the folder holding
+ * the solution cannot be removed, or when no test that shows the change is
+ * left. The folder is made beside the trial folders, never inside one, and
+ * those an earlier runner left behind are removed first.
+ */
+async function testsThisMachineCannotPass(
+  options: WholeLoopOptions,
+  deps: WholeLoopPorts,
+  c: LoopCase
+): Promise<HiddenTest[]> {
+  let failing: HiddenTest[] = c.hiddenTests
+  for (let run = 0; run < 2 && failing.length > 0; run++) {
+    let results: TestResult[]
+    try {
+      removeLeftoverSolutions(deps.workRoot())
+      const workDirectory = mkdtempSync(join(deps.workRoot(), `${SOLUTION_FOLDER}${process.pid}-`))
+      try {
+        results = await deps.runAcceptedSolutionTests({
+          neutralCase: c,
+          split: options.split,
+          workDirectory,
+          timeoutMs: options.hiddenTestTimeoutMs ?? 1_800_000
+        })
+      } finally {
+        removeSolutionFolder(workDirectory)
+      }
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      return refuseCase(
+        options.split,
+        c.id,
+        'solution_check_failed',
+        `cannot be checked on its accepted solution: ${why}`
+      )
+    }
+    failing = failing.filter((test) => !passesOnSolution(test, results))
+  }
+  if (!c.hiddenTests.some((test) => test.expectation === 'fail-to-pass' && !failing.includes(test))) {
+    const names = failing.map((test) => `${test.path} "${test.name}"`).join(', ')
+    refuse(
+      'no_change_test',
+      options.split === 'held-out'
+        ? `case ${c.id}: no_change_test, ${failing.length} tests left out`
+        : `case ${c.id} has no test that shows the change and passes on its accepted solution here; left out: ${names}`
+    )
+  }
+  return failing
 }
 
 // ── The runner ──────────────────────────────────────────────────────────────
@@ -1646,13 +1909,14 @@ async function withOpenTrial<T>(
   options: WholeLoopOptions,
   deps: WholeLoopPorts,
   prepared: Awaited<ReturnType<typeof preflight>>,
-  body: (trial: OpenTrial) => Promise<T>
+  body: (trial: OpenTrial) => Promise<T>,
+  opened?: (trial: OpenTrial) => void
 ): Promise<{ ok: true; value: T } | { ok: false; refusal: WholeLoopRefusal }> {
   const trialRoot = mkdtempSync(join(deps.workRoot(), 'whole-loop-'))
   try {
     setSandboxActions(deps, options.sandbox, false)
     try {
-      return { ok: true, value: await openTrial(options, deps, prepared, trialRoot, body) }
+      return { ok: true, value: await openTrial(options, deps, prepared, trialRoot, body, opened) }
     } finally {
       try {
         closeSandboxItems(deps, options.sandbox)
@@ -1672,13 +1936,15 @@ async function withOpenTrial<T>(
  * Opens a trial (the sandbox's `main` at the case's base, the isolated clone,
  * the setup commit, the trial's check alone enabled, the Issue and its
  * eval-trial record), runs `body` in it, and always closes what it opened.
+ * `opened` runs first, as soon as the Issue exists.
  */
 async function openTrial<T>(
   options: WholeLoopOptions,
   deps: WholeLoopPorts,
   prepared: Awaited<ReturnType<typeof preflight>>,
   trialRoot: string,
-  body: (trial: OpenTrial) => Promise<T>
+  body: (trial: OpenTrial) => Promise<T>,
+  opened?: (trial: OpenTrial) => void
 ): Promise<T> {
   const { c, input, pinnedFile } = prepared
   const sandbox = options.sandbox
@@ -1733,6 +1999,7 @@ async function openTrial<T>(
     pullRequest: null
   }
   try {
+    opened?.(trial)
     postEvalTrialRecord(deps, sandbox, issue)
     // A single-branch clone records no pushed branch and refuses it as an upstream. Name this one branch, never a
     // pattern: the sandbox's other branches can hold commits outside the base commit's history. No fetch here, since
@@ -1769,8 +2036,48 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
   const heldOut = options.split === 'held-out'
   const pollMs = options.pollMs ?? 30_000
   deps.log(`whole-loop: ${c.id} (${options.split}) on ${backend} ${flow} ${adapter}, attempt ${options.attempt}`)
+  const startedAt = new Date(deps.now()).toISOString()
+  const checkout = deps.checkout(resultPath)
+  // Before the first forge write, which is the switching off of Actions.
+  let leftOut: HiddenTest[]
+  try {
+    leftOut = await testsThisMachineCannotPass(options, deps, c)
+    // The check takes long enough for another trial to have opened in the sandbox, so it is read again.
+    requireIdleSandbox(deps, sandbox)
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
+    throw error
+  }
+  const testsLeftOut: TestsLeftOut = heldOut ? leftOut.length : leftOut.map(({ path, name }) => ({ path, name }))
+  // The graders' case alone is shortened: the case the agents are given, and its texts, stay as they are.
+  const gradedCase: LoopCase = { ...c, hiddenTests: c.hiddenTests.filter((test) => !leftOut.includes(test)) }
+  if (leftOut.length > 0) deps.log(`whole-loop: ${c.id} leaves ${leftOut.length} hidden tests out of the grading`)
+  const facts = (trial: OpenTrial, pullRequest: number | null, changed: boolean | null): WholeLoopTrialFacts => ({
+    schemaVersion: 2,
+    suite: WHOLE_LOOP_SUITE,
+    caseId: c.id,
+    split: options.split,
+    backend,
+    flow,
+    adapter,
+    attempt: options.attempt,
+    agentsClosedOff: true,
+    rendererVersion: input.rendererVersion,
+    setupCommit: trial.setup.commit,
+    sandbox: { repository: sandbox, issue: trial.issue, pullRequest },
+    model: options.model ?? null,
+    checkout: { commit: checkout.commit, changed },
+    startedAt,
+    testsLeftOut
+  })
+  // Until the trial is graded, a change to the checkout is known only when it already holds uncommitted files.
+  const writeUnfinished = (trial: OpenTrial) =>
+    writeResultFile(resultPath, {
+      ...facts(trial, null, checkout.uncommitted === true ? true : null),
+      ending: 'unfinished'
+    })
 
-  const ran = await withOpenTrial(options, deps, prepared, async (trial) => {
+  const runAndGrade = async (trial: OpenTrial): Promise<WholeLoopResult> => {
     const { trialRoot, clone, runtimeDirectory, setup, issue, branch } = trial
     const started = deps.now()
     const handle = deps.startTaskRun({
@@ -1811,7 +2118,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
           timeoutMs: options.hiddenTestTimeoutMs ?? 1_800_000
         })
     })
-    const graded = await gradeTrial(c, record)
+    const graded = await gradeTrial(gradedCase, record)
     const verdicts =
       'refused' in graded
         ? (Object.fromEntries(
@@ -1823,32 +2130,27 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
         : graded
     if (heldOut) for (const verdict of Object.values(verdicts)) delete verdict.reason
     const published = record.readyForMerge !== null && record.readyForMerge !== undefined
+    const end: RunEnd =
+      published && exited.kind === 'exited' && exited.code === 0 ? { kind: 'ready-for-merge' } : exited
+    const logFolder = join(runtimeDirectory, 'logs')
+    // The record leaves the hidden tests `undefined` only when they could not run; with no change there was nothing to run.
+    const testsNotRun = (record.measuredChange?.changedPaths.length ?? 0) > 0 && record.hiddenTests === undefined
     const result: WholeLoopResult = {
-      schemaVersion: 1,
-      suite: WHOLE_LOOP_SUITE,
-      caseId: c.id,
-      split: options.split,
-      backend,
-      flow,
-      adapter,
-      attempt: options.attempt,
-      agentsClosedOff: true,
-      rendererVersion: input.rendererVersion,
-      setupCommit: setup.commit,
-      sandbox: { repository: sandbox, issue, pullRequest: pullRequest?.number ?? null },
-      end: published && exited.kind === 'exited' && exited.code === 0 ? { kind: 'ready-for-merge' } : exited,
+      ...facts(trial, pullRequest?.number ?? null, checkoutChanged(checkout, deps.checkout(resultPath))),
+      ending: trialEnding(end, testsNotRun, logFolder),
+      end,
       readyGate: readyGateOf(pullRequest, published),
       passed: Object.values(verdicts).every((v) => v.verdict === 'pass'),
       verdicts,
       rounds: roundsOf(ownComments(pullRequest?.comments ?? [], login)),
       wallTimeMs,
-      tokens: tokensReported(join(runtimeDirectory, 'logs'))
+      tokens: tokensReported(logFolder)
     }
-    mkdirSync(dirname(resultPath), { recursive: true })
-    writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`)
-    deps.log(`whole-loop: ${c.id} ${result.passed ? 'passed' : 'failed'} (${result.end.kind})`)
+    writeResultFile(resultPath, result)
+    deps.log(`whole-loop: ${c.id} ${result.passed ? 'passed' : 'failed'} (${result.end.kind}, ${result.ending})`)
     return result
-  })
+  }
+  const ran = await withOpenTrial(options, deps, prepared, runAndGrade, writeUnfinished)
   return ran.ok ? { ok: true, result: ran.value } : ran
 }
 
@@ -2639,20 +2941,16 @@ export function makeGradingCopy(
   return copy
 }
 
-/**
- * The hidden tests on the final head, in a grading copy cloned from the trial
- * clone at that head: the merged change's test files and the pinned
- * pass-to-pass files are read from this repository and written there only,
- * and the tests run in the grading sandbox, as a Developer trial's do.
- */
-export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): Promise<TestResult[]> {
+async function developerItem(split: WholeLoopSplit, id: string): Promise<DeveloperCapabilityCase> {
   const generic = await import('./suites/generic-suites')
-  const suite = await import('../executing/developer/evals/developer-capability-suite')
-  const item = generic.developerReferenceCases(request.split).find((p) => p.id === request.neutralCase.id)
-  if (item === undefined) throw new Error(`no developer case ${request.neutralCase.id}`)
-  const steps = PRODUCTION_VINAYA_PROCESS_STEPS
-  const hidden = steps.hiddenInputs(REPOSITORY_ROOT, item)
-  const copy = makeGradingCopy(request)
+  const item = generic.developerReferenceCases(split).find((p) => p.id === id)
+  if (item === undefined) throw new Error(`no developer case ${id}`)
+  return item
+}
+
+/** Writes the merged change's test files and the pinned pass-to-pass files, read from this repository, into `copy`. */
+function writeGradingTests(copy: string, item: DeveloperCapabilityCase): void {
+  const hidden = PRODUCTION_VINAYA_PROCESS_STEPS.hiddenInputs(REPOSITORY_ROOT, item)
   for (const [path, content] of [
     ...Object.entries(hidden.failToPassTests),
     ...Object.entries(hidden.pinnedPassToPassTests ?? {})
@@ -2661,6 +2959,17 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, content)
   }
+}
+
+/** Installs a grading copy and runs the case's hidden tests on it in the grading sandbox. */
+async function runGradingCopy(
+  copy: string,
+  item: DeveloperCapabilityCase,
+  neutralCase: NeutralCase,
+  timeoutMs: number
+): Promise<TestResult[]> {
+  const suite = await import('../executing/developer/evals/developer-capability-suite')
+  const steps = PRODUCTION_VINAYA_PROCESS_STEPS
   const sandbox = steps.openGradingSandbox()
   try {
     await steps.warmPackageCache(sandbox, REPOSITORY_ROOT, item.baseCommit)
@@ -2668,8 +2977,8 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
     const testFiles = [
       ...new Set([...item.hiddenTests.files.map((f) => f.path), ...item.passToPassFiles.map((f) => f.path)])
     ]
-    const outcomes = suite.outcomesOf(await steps.gradeInSandbox(sandbox, copy, testFiles, request.timeoutMs))
-    const loop = request.neutralCase as Extract<NeutralCase, { kind: 'loop' }>
+    const outcomes = suite.outcomesOf(await steps.gradeInSandbox(sandbox, copy, testFiles, timeoutMs))
+    const loop = neutralCase as LoopCase
     return loop.hiddenTests.map((test) => {
       // A fail-to-pass test is named by its name digest in the outcomes, a pass-to-pass one by its name.
       const name = test.expectation === 'fail-to-pass' ? suite.testDigest(test.name) : test.name
@@ -2680,6 +2989,53 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
   } finally {
     sandbox.dispose()
   }
+}
+
+/**
+ * The hidden tests on the final head, in a grading copy cloned from the trial
+ * clone at that head: the merged change's test files and the pinned
+ * pass-to-pass files are read from this repository and written there only,
+ * and the tests run in the grading sandbox, as a Developer trial's do.
+ */
+export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): Promise<TestResult[]> {
+  const item = await developerItem(request.split, request.neutralCase.id)
+  const copy = makeGradingCopy(request)
+  writeGradingTests(copy, item)
+  return runGradingCopy(copy, item, request.neutralCase, request.timeoutMs)
+}
+
+/**
+ * A copy of the case's accepted solution: this repository at the reference
+ * commit of the developer case with the same id, with the hidden test files
+ * and the pinned files written into it as into a grading copy. It holds the
+ * solution, so its folder must be one no agent of a trial reads.
+ */
+export async function makeAcceptedSolutionCopy(
+  request: Pick<AcceptedSolutionRequest, 'neutralCase' | 'split' | 'workDirectory'>
+): Promise<{ copy: string; item: DeveloperCapabilityCase }> {
+  const item = await developerItem(request.split, request.neutralCase.id)
+  const copy = join(request.workDirectory, 'repository')
+  git(request.workDirectory, [
+    'clone',
+    '--quiet',
+    '--no-local',
+    '--no-hardlinks',
+    '--no-tags',
+    '--template=',
+    `--revision=${item.referenceCommit}`,
+    '--',
+    REPOSITORY_ROOT,
+    copy
+  ])
+  git(copy, ['remote', 'remove', 'origin'])
+  writeGradingTests(copy, item)
+  return { copy, item }
+}
+
+/** The hidden tests on the accepted solution, installed and run as on a trial's own change. */
+export async function runHiddenTestsOnAcceptedSolution(request: AcceptedSolutionRequest): Promise<TestResult[]> {
+  const { copy, item } = await makeAcceptedSolutionCopy(request)
+  return runGradingCopy(copy, item, request.neutralCase, request.timeoutMs)
 }
 
 /** The production ports: the forge through `gh`, the sandbox over HTTPS, the committed cases and freeze record. */
@@ -2696,8 +3052,10 @@ export function productionWholeLoopPorts(): WholeLoopPorts {
     loadCases: loadSandboxCases,
     startTaskRun: spawnTaskRun,
     runHiddenTests: runHiddenTestsInGradingCopy,
+    runAcceptedSolutionTests: runHiddenTestsOnAcceptedSolution,
     runStartSteps: (request) =>
       spawnStartSteps(request, (file) => [resolve(import.meta.dir, 'whole-loop.ts'), '--start-child', file]),
+    checkout: (resultPath) => readCheckout(REPOSITORY_ROOT, resultPath),
     workRoot: () => stepOneWorkRoot(),
     now: () => Date.now(),
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),

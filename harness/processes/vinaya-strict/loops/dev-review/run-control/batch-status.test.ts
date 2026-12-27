@@ -933,3 +933,48 @@ test('a live paused run shows as paused with its reason and who must answer', as
     .find((text) => text.startsWith('1 '))
   expect(line).toMatch(/paused\s+principal\s+escalation — choose a name/)
 })
+
+test('a paused computer shows each task it would start as held with the pause as the reason', async () => {
+  const w = world([task(1), task(2, { dependsOn: ['#101'] })])
+  const deps: BatchControllerDeps = {
+    ...w.deps,
+    hostPause: () => ({
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    })
+  }
+  const rows = await readBatchRows(w.batch, deps, () => ({ kind: 'waiting', reasons: [] }))
+  expect(rows.map((row) => row.disposition)).toEqual(['held', 'waiting_dependency'])
+  expect(rows[0]?.reason).toContain('this computer is paused by ada since 2026-12-20T10:00:00.000Z')
+  expect(rows[0]?.reason).toContain('disk is full')
+  expect(renderBatchStatus(rows, false)).toContain('held')
+})
+
+test('hold label: a labelled task shows as held with the label as the reason', async () => {
+  const w = world([task(1), task(2)])
+  w.forge.set('1', { pullRequest: 'none', remoteBranch: false, blocked: true })
+  const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'waiting', reasons: [] }))
+  expect(rows.map((row) => row.disposition)).toEqual(['held', 'ready_to_dispatch'])
+  expect(rows[0]?.reason).toContain('Issue #101 carries the label `vinaya/blocked`')
+})
+
+test('a task held for too little room reads held with what is short', async () => {
+  const w = world([task(1)])
+  const rows = await readBatchRows(
+    w.batch,
+    {
+      ...w.deps,
+      room: {
+        disk: () => ({ free: { bytes: 1_000_000_000, folder: '/repo' }, unread: [] }),
+        memory: async () => ({ availableBytes: null, totalBytes: 36 * 1024 ** 3 })
+      }
+    },
+    () => ({ kind: 'waiting', reasons: [] })
+  )
+  expect(rows[0]).toMatchObject({
+    disposition: 'held',
+    reason: 'too little room: disk space: 1 GB available at /repo, 5 GB needed'
+  })
+})

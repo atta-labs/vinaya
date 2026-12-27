@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
-import { SUMMARY_VERSION, summarizeRun } from './summary'
+import { connect } from '@attalabs/vinaya-log-sdk/writer'
+import { readRunRecords } from './collect'
+import { known, SUMMARY_VERSION, summarizeRun } from './summary'
 
 const TRACE = 'a'.repeat(32)
 const SEC = 1_000_000_000n
@@ -491,8 +496,184 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     ])
   })
 
-  test('the summary version is 17', () => {
-    expect(SUMMARY_VERSION).toBe(17)
+  test('a counted record adds its number to the judged calls and to its reason, and one with no number counts one', () => {
+    const guard = { [A.toolJudgedBy]: ['command-guard'] }
+    const refused = { ...guard, [A.toolRefusedBy]: 'command-guard', [A.toolRefusalReason]: 'hook-bypass' }
+    const records = [
+      ...baseRun(),
+      event(E.toolJudged, 130, { ...guard, [A.checksRan]: 7 }),
+      event(E.toolJudged, 131, { ...refused, [A.checksRan]: 3 }),
+      event(E.toolJudged, 132, refused)
+    ]
+    const judged = summarizeRun(records)?.checkJudged
+    if (!judged?.known) throw new Error('expected judged')
+    expect(judged.value['command-guard']?.toolCalls).toEqual({ known: true, value: 11 })
+    expect(judged.value['command-guard']?.toolRefused).toEqual({ known: true, value: 4 })
+    expect(judged.value['command-guard']?.refusalReasons).toEqual({ known: true, value: { 'hook-bypass': 4 } })
+  })
+
+  test('the summary version is 18', () => {
+    expect(SUMMARY_VERSION).toBe(18)
+  })
+})
+
+describe('reviews of a run', () => {
+  const iso = (seconds: number) => known(new Date(seconds * 1000).toISOString())
+  const seats = ['code-reviewer', 'security']
+  const verdict = (time: number, attrs: Attrs = {}) =>
+    event(E.reviewVerdicts, time, {
+      [A.roundNumber]: 1,
+      [A.seats]: seats,
+      [A.verdicts]: ['approve', 'approve'],
+      ...attrs
+    })
+
+  test('ordered by verdict time independently of the round span', () => {
+    const summary = summarizeRun([...baseRun(), verdict(190), verdict(160)])
+    expect(summary?.reviews?.map(({ at }) => at)).toEqual([iso(160), iso(190)])
+  })
+
+  test('records only the kinds of blocking remarks and preserves repeated kinds', () => {
+    const summary = summarizeRun([
+      ...baseRun(),
+      verdict(160, {
+        [A.verdicts]: ['changes_requested', 'approve'],
+        [A.findingBlocking]: [true, false, true],
+        [A.findingCategories]: ['correctness', 'security', 'correctness']
+      })
+    ])
+    expect(summary?.reviews).toEqual([
+      {
+        at: iso(160),
+        allApproved: false,
+        blocking: 2,
+        blockingKinds: ['correctness', 'correctness']
+      }
+    ])
+  })
+
+  test('separate seats make one review at the second verdict time', () => {
+    const code = verdict(150, { [A.seats]: ['code-reviewer'], [A.verdicts]: ['approve'] })
+    const security = verdict(160, { [A.seats]: ['security'], [A.verdicts]: ['approve'] })
+    expect(summarizeRun([...baseRun(), security, code, code])?.reviews).toEqual([
+      {
+        at: iso(160),
+        allApproved: true,
+        blocking: 0,
+        blockingKinds: []
+      }
+    ])
+  })
+
+  test('pairs distinct recorded seat names without requiring a particular process role', () => {
+    const first = verdict(150, { [A.seats]: ['quality'], [A.verdicts]: ['approve'] })
+    const repeated = verdict(155, { [A.seats]: ['quality'], [A.verdicts]: ['approve'] })
+    const second = verdict(160, { [A.seats]: ['correctness'], [A.verdicts]: ['approve'] })
+    const summary = summarizeRun([...baseRun(), first, repeated, second])
+    expect(summary?.reviews).toEqual([{ at: iso(160), allApproved: true, blocking: 0, blockingKinds: [] }])
+    expect(summary?.securityVerdicts).toEqual([])
+  })
+
+  test('a lone security verdict is kept for security even when the review is incomplete', () => {
+    const summary = summarizeRun([
+      ...baseRun(),
+      verdict(150, {
+        [A.seats]: ['security'],
+        [A.verdicts]: ['changes_requested'],
+        [A.blockingCount]: 1
+      })
+    ])
+    expect(summary?.reviews).toEqual([])
+    expect(summary?.securityVerdicts).toEqual([{ at: iso(150), approved: false, blocking: 1 }])
+  })
+
+  test('a seat that returned no verdict neither completes a review nor clears a security blocker', () => {
+    const summary = summarizeRun([
+      ...baseRun(),
+      verdict(150, {
+        [A.verdicts]: ['approve', 'changes_requested'],
+        [A.findingBlocking]: [true],
+        [A.findingSeats]: ['security']
+      }),
+      verdict(160, { [A.roundNumber]: 2, [A.verdicts]: ['approve', 'not_reviewed'] })
+    ])
+    expect(summary?.reviews?.map(({ at }) => at)).toEqual([iso(150)])
+    expect(summary?.securityVerdicts).toEqual([{ at: iso(150), approved: false, blocking: 1 }])
+  })
+
+  test('reads the pause start and the approval, publication end and merge', () => {
+    const summary = summarizeRun([
+      ...baseRun(),
+      event(E.pauseStarted, 175, {}, 'started'),
+      event(E.stopRuleMet, 220, { [A.rule]: 'approved' }),
+      span(S.phase, 230, 240, { [A.phaseStep]: 'ready-push' }, RUN),
+      span(S.phase, 240, 250, { [A.phaseStep]: 'publish-ready-for-merge' }, RUN),
+      event(E.changeMerged, 420)
+    ])
+    expect(summary?.pauseEntries).toMatchObject({ known: true, value: [{ startedAt: iso(175) }] })
+    expect(summary?.approvedAt).toEqual(iso(220))
+    expect(summary?.publishedAt).toEqual(iso(250))
+    expect(summary?.mergedAt).toEqual(iso(420))
+  })
+
+  test('unrecorded times stay unknown and a forge sync approval supplies no time', () => {
+    const summary = summarizeRun([
+      ...baseRun(),
+      verdict(0),
+      writer(event(E.stopRuleMet, 220, { [A.rule]: 'approved' }), 'forge-sync'),
+      span(S.phase, 0, 0, { [A.phaseStep]: 'publish-ready-for-merge' }, RUN),
+      event(E.changeMerged, 0)
+    ])
+    expect(summary?.reviews?.[0]?.at.known).toBe(false)
+    expect(summary?.approvedAt?.known).toBe(false)
+    expect(summary?.publishedAt?.known).toBe(false)
+    expect(summary?.mergedAt?.known).toBe(false)
+  })
+
+  test('the real Log reader preserves two complete reviews of the same round', async () => {
+    const runtimeDir = mkdtempSync(join(tmpdir(), 'statistics-reviews-'))
+    const runId = 'reviewed-twice'
+    try {
+      const log = connect({ runId, repository: 'acme/widgets', repoRoot: join(runtimeDir, 'checkout'), runtimeDir })
+      log.run.started({ process: 'vinaya' })
+      for (const blocking of [1, 0]) {
+        log.round.started({ number: 1 })
+        log.review.verdicts({
+          seats: [
+            { seat: 'code-reviewer', verdict: blocking ? 'changes_requested' : 'approve' },
+            { seat: 'security', verdict: 'approve' }
+          ],
+          blockingCount: blocking,
+          findings: blocking
+            ? [
+                {
+                  id: 'F1',
+                  seat: 'code-reviewer',
+                  severity: 'major',
+                  place: 'one.ts',
+                  category: 'correctness',
+                  blocking: true
+                }
+              ]
+            : []
+        })
+        log.round.ended({ outcome: blocking ? 'changes_requested' : 'approved' })
+      }
+      log.run.ended({ outcome: 'ready' })
+      await log.shutdown()
+      const logs = join(runtimeDir, 'logs')
+      const folder = join(logs, readdirSync(logs)[0] as string)
+      const records = await readRunRecords({ folder }, runId)
+      const summary = summarizeRun(records)
+      expect(summary?.roundSummaries).toHaveLength(1)
+      expect(summary?.reviews?.map(({ blocking, allApproved }) => [blocking, allApproved])).toEqual([
+        [1, false],
+        [0, true]
+      ])
+      expect(summary?.reviews?.every(({ at }) => at.known)).toBe(true)
+    } finally {
+      rmSync(runtimeDir, { recursive: true, force: true })
+    }
   })
 })
 

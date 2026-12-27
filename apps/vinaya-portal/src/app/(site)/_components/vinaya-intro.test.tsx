@@ -105,9 +105,9 @@ describe('the landing’s six cards', () => {
       const rest = drawn()
       await act(async () => { for (const card of cards) card.dispatchEvent(new window.Event('pointerenter')) })
       await wait()
-      // a picture has moved once it is seen drawn another way, whenever that is
+      // a picture moved when any look found it changed: one look can fall between two beats of a motion
       const moved = rest.map(() => false)
-      const look = () => drawn().forEach((now, i) => { if (now !== rest[i]) moved[i] = true })
+      const look = () => drawn().forEach((now, i) => { moved[i] ||= now !== rest[i] })
       look()
       const shown = (picture, of, prop = 'opacity') =>
         [...picture.querySelectorAll(of)].map((part) => Number(part.style[prop] || 1))

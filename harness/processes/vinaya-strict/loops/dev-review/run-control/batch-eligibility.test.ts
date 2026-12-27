@@ -7,6 +7,7 @@ import {
   NO_RUN,
   type TaskDisposition
 } from './batch-eligibility'
+import { classifyEnding } from './batch-controller'
 
 function task(id: string, overrides: Partial<BatchTaskSnapshot> = {}): BatchTaskSnapshot {
   return { id, dependsOn: [], conflictsWith: [], pullRequest: 'none', cancelled: false, run: NO_RUN, ...overrides }
@@ -223,5 +224,132 @@ describe('a task answered after its slot was given away', () => {
       tasks: [task('1', { pullRequest: 'merged' }), task('2', { pullRequest: 'merged' }), task('3')]
     })
     expect(bothDone['3']).toEqual({ kind: 'ready' })
+  })
+})
+
+describe('eligibility on a paused computer', () => {
+  test('a paused computer holds each task that would start, after dependencies and conflicts, taking no slot', () => {
+    const result = kinds({
+      capacity: 1,
+      hostPause: 'this computer is paused by ada',
+      tasks: [task('1'), task('2'), task('3', { dependsOn: ['1'] }), task('4', { conflictsWith: ['1'] })]
+    })
+    const held = { kind: 'held' as const, reason: 'this computer is paused by ada' }
+    expect(result['1']).toEqual(held)
+    expect(result['2']).toEqual(held)
+    expect(result['3']).toEqual({ kind: 'waiting_dependency', unmerged: ['1'] })
+    expect(result['4']).toEqual({ kind: 'waiting_conflict', siblings: ['1'] })
+  })
+
+  test('a batch on a paused computer that ends on a cancelled dependency still ends', () => {
+    const decisions = decideBatch({
+      capacity: 1,
+      hostPause: 'this computer is paused by ada',
+      tasks: [task('1', { cancelled: true }), task('2', { dependsOn: ['1'] })]
+    })
+    expect(classifyEnding(decisions)).toBe('cancelled')
+    expect(classifyEnding(decideBatch({ capacity: 1, hostPause: 'p', tasks: [task('1')] }))).toBeNull()
+  })
+})
+
+describe('a labelled task', () => {
+  test('hold label: it reads held, takes no place and does not block a conflicting task', () => {
+    const read = kinds({
+      capacity: 1,
+      tasks: [
+        task('1', { labelHold: 'the label', conflictsWith: ['2'] }),
+        task('2', { conflictsWith: ['1'] }),
+        task('3', { labelHold: 'the label', run: run({ recorded: true, stopped: true }) }),
+        task('4', { labelHold: 'the label', dependsOn: ['1'] })
+      ]
+    })
+    expect(read['1']).toEqual({ kind: 'held', reason: 'the label' })
+    expect(read['2']).toEqual({ kind: 'ready' })
+    expect(read['3']).toEqual({ kind: 'held', reason: 'the label' })
+    expect(read['4']).toEqual({ kind: 'waiting_dependency', unmerged: ['1'] })
+  })
+
+  test('hold label: a released stopped run waits while a conflicting sibling is in flight, and for capacity', () => {
+    const released = task('1', { conflictsWith: ['2'], run: run({ recorded: true, stopped: true }) })
+    const sibling = task('2', { conflictsWith: ['1'], run: run({ recorded: true, driverLive: true }) })
+    expect(kinds({ capacity: 2, tasks: [released, sibling] })['1']).toEqual({
+      kind: 'waiting_conflict',
+      siblings: ['2']
+    })
+    const unrelated = task('3', { run: run({ recorded: true, driverLive: true }) })
+    expect(kinds({ capacity: 1, tasks: [released, unrelated] })['1']).toEqual({
+      kind: 'waiting_capacity',
+      inUse: 1,
+      capacity: 1
+    })
+    // A stopped run that waits takes no slot, so an unrelated task still starts.
+    const published = task('2', { conflictsWith: ['1'], pullRequest: 'open' })
+    expect(kinds({ capacity: 1, tasks: [released, published, task('3')] })['3']).toEqual({ kind: 'ready' })
+    // Two conflicting stopped runs: one is continued, never both and never neither.
+    const both = kinds({
+      capacity: 2,
+      tasks: [released, task('2', { conflictsWith: ['1'], run: run({ recorded: true, stopped: true }) })]
+    })
+    expect(both['1']).toEqual({ kind: 'stopped' })
+    expect(both['2']).toEqual({ kind: 'waiting_conflict', siblings: ['1'] })
+  })
+
+  test('hold label: a run that is going and a published one read as without the label', () => {
+    const read = kinds({
+      capacity: 3,
+      tasks: [
+        task('1', { labelHold: 'l', run: run({ recorded: true, driverLive: true }) }),
+        task('2', { labelHold: 'l', pullRequest: 'open' })
+      ]
+    })
+    expect(read['1']).toEqual({ kind: 'running' })
+    expect(read['2']).toEqual({ kind: 'published' })
+  })
+})
+
+describe('too little room', () => {
+  const GB = 1_000_000_000
+  const GIB = 1024 ** 3
+  const room = (disk: number, memory = 20 * GIB, recentStarts = 0) => ({
+    reading: {
+      disk: { free: { bytes: disk, folder: '/repo' }, unread: [] },
+      memory: { availableBytes: memory, totalBytes: 36 * GIB }
+    },
+    recentStarts
+  })
+
+  test('too little room holds every ready task, with both amounts when both are short', () => {
+    const result = kinds({ capacity: 2, room: room(GB, GIB), tasks: [task('1'), task('2')] })
+    for (const id of ['1', '2']) {
+      expect(result[id]).toEqual({
+        kind: 'held',
+        reason:
+          'too little room: disk space: 1 GB available at /repo, 5 GB needed; memory: 1 GB available, 6.1 GB needed',
+        short: ['disk', 'memory']
+      })
+    }
+  })
+
+  test('too little room is decided start by start and takes no place', () => {
+    const result = kinds({ capacity: 2, room: room(6 * GB), tasks: [task('1'), task('2'), task('3')] })
+    expect(result['1']).toEqual({ kind: 'ready' })
+    expect(result['2']).toMatchObject({ kind: 'held', short: ['disk'] })
+    expect(result['3']).toMatchObject({ kind: 'held' })
+    expect(kinds({ capacity: 2, room: room(6 * GB, 20 * GIB, 1), tasks: [task('1')] })['1']).toMatchObject({
+      kind: 'held'
+    })
+  })
+
+  test('too little room comes after dependencies and conflicts, and a pause is shown before it', () => {
+    const tasks = [task('1', { pullRequest: 'open' }), task('2', { dependsOn: ['1'] }), task('3')]
+    expect(kinds({ capacity: 2, room: room(GB), tasks })['2']).toMatchObject({ kind: 'waiting_dependency' })
+    const paused = kinds({ capacity: 2, room: room(GB), hostPause: 'this computer is paused', tasks })
+    expect(paused['3']).toEqual({ kind: 'held', reason: 'this computer is paused' })
+  })
+
+  test('too little room holds a stopped run, and the batch does not end', () => {
+    const snapshot = { capacity: 1, room: room(GB), tasks: [task('1', { run: run({ stopped: true }) })] }
+    expect(kinds(snapshot)['1']).toMatchObject({ kind: 'held', short: ['disk'] })
+    expect(classifyEnding(decideBatch(snapshot))).toBeNull()
   })
 })

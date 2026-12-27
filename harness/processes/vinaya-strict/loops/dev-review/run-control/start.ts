@@ -97,6 +97,9 @@
  * `harness/processes/vinaya-strict/loops/dev-review/loop.md`).
  */
 
+import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
+import { liveRoomWait, type RoomRunWait, roomWaitRefusalText } from './run-wait.js'
+import { readTaskHold, type TaskHold, taskHoldStartRefusal } from './task-hold.js'
 import type { ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -225,6 +228,12 @@ export type StartReadinessDeps = {
 }
 
 export type TaskStartDeps = {
+  /** The pause of this computer, read before a start is claimed. */
+  hostPause?: () => HostPause | null
+  /** The task's start that waits for room, which refuses a second one. Absent: none is looked for. */
+  waitingStart?: (issue: number) => RoomRunWait | null
+  /** The blocked label of the task's Issue, read before a start is claimed. */
+  taskHold?: (issue: number) => TaskHold | null
   /** The fresh-start readiness check. Absent, a start is never checked here. */
   readiness?: StartReadinessDeps
   /** The local checkout's stable identity for the request-identity computation — never network-resolved, see this file's own header. */
@@ -1301,6 +1310,9 @@ function claimAddressFor(ref: TaskToolRef): TaskAddress {
 }
 
 export const defaultTaskStartDeps: TaskStartDeps = {
+  hostPause: () => readHostPause(),
+  waitingStart: (issue) => liveRoomWait(runtimeDirForThisRepo(), issue),
+  taskHold: (issue) => readTaskHold(issue),
   readiness: {
     branchFor: (issue) => developerBranchFor(issue),
     openPullRequest: (branch) => findOpenPrForBranch(branch) !== null,
@@ -1392,6 +1404,36 @@ export function createTaskStartHandler(
           'authority',
           'task_start requires an authenticated caller from the invocation context; none was present. MCP is a transport, not authorization — attended mode expects the operator to authenticate the session.'
         )
+      }
+    }
+
+    // Read before anything is claimed or pruned: a paused computer refuses every start, also of a run already going.
+    const pause = deps.hostPause?.() ?? null
+    if (pause !== null) {
+      return { ok: false, error: taskToolError('precondition', `task_start: ${hostPauseRefusalText(pause)}`) }
+    }
+
+    // The task's Issue is read once for the two checks below.
+    let found: number | null = null
+    const issueOf = () => (found ??= deps.resolveIssue(parsed.data))
+
+    // Beside it, the task's own hold: the Issue's labels, read before anything is claimed or pruned.
+    const { taskHold } = deps
+    const held = taskHold ? taskHoldStartRefusal(issueOf, taskHold) : null
+    if (held !== null) {
+      const kind = held.blocked ? 'precondition' : 'infrastructure'
+      return { ok: false, error: taskToolError(kind, `task_start: ${held.message}`) }
+    }
+
+    // A start that waits for room is the task's one start, with or without a claim and whatever state it reads.
+    if (deps.waitingStart) {
+      const issue = issueOf()
+      const waiting = issue === null ? null : deps.waitingStart(issue)
+      if (issue !== null && waiting !== null) {
+        return {
+          ok: false,
+          error: taskToolError('precondition', `task_start: ${roomWaitRefusalText(issue, waiting)}`)
+        }
       }
     }
 

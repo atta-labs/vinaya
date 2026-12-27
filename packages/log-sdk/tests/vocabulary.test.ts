@@ -62,6 +62,29 @@ test('the reason lookup returns each check its own list, and other plus unknown 
   ])
   expect(refusalReasonsFor('pr-body')).toEqual(refusalReasonsFor('pr-body-gate'))
   expect(refusalReasonsFor('pr-body')).toContain('bare-digits')
+  expect(refusalReasonsFor('command-guard')).toEqual([
+    'here-document',
+    'command-substitution',
+    'process-substitution',
+    'open-quote',
+    'background-work',
+    'force-push',
+    'hook-bypass',
+    'default-branch',
+    'inline-program',
+    'indirect-command',
+    'variable-command',
+    'hidden-git-options',
+    'output-into-file',
+    'denied-command',
+    'command-not-allowed',
+    'tool-not-allowed',
+    'subagent',
+    'outside-writable-folders',
+    'protected-git-place',
+    'other',
+    'unknown'
+  ])
   expect(refusalReasonsFor('surface-scope')).toEqual(['other', 'unknown'])
   expect(refusalReasonsFor('toString')).toEqual(['other', 'unknown'])
 })

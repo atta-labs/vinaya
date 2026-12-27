@@ -150,10 +150,13 @@ export async function callPlanner(
 ): Promise<Record<string, unknown>> {
   const answer = await seat.call(tool, args)
   if (answer.ok) return answer.result
+  return refuse(refusalText(what, answer))
+}
+
+/** `what` and the tool's own refusal, every finding of it. */
+export function refusalText(what: string, answer: Extract<PlannerCall, { ok: false }>): string {
   const findings = answer.findings ?? []
-  return refuse(
-    findings.length > 1 ? `${what}:\n${findings.map((f) => `- ${f}`).join('\n')}` : `${what}: ${answer.message}`
-  )
+  return findings.length > 1 ? `${what}:\n${findings.map((f) => `- ${f}`).join('\n')}` : `${what}: ${answer.message}`
 }
 
 /** The Planner's tool server as a dispatched Planner gets it: without the approval and publish tools. */
@@ -229,7 +232,8 @@ export function refuseUnlessPrincipal(
 type PublishFinding = { message: string; recovery: string }
 
 /**
- * Records the Principal's approval of `fingerprint` and publishes the draft; returns the Issue number of each task
+ * Records the Principal's approval of `fingerprint`, unless `approve` is false because the draft already carries the
+ * approval the publication rests on, and publishes the draft; returns the Issue number of each task
  * published. Every warning of the publication is shown: with `out`, or, for a published task that got no review record
  * because its Issue is not the approved text, in the refusal, which also names `again`, the command that continues. The
  * caller then records nothing as published, so that command publishes once more and the missing record is posted.
@@ -239,9 +243,9 @@ export async function approveAndPublish(
   tranche: string,
   fingerprint: string,
   what: string,
-  { out, again }: { out: (line: string) => void; again: string }
+  { out, again, approve = true }: { out: (line: string) => void; again: string; approve?: boolean }
 ): Promise<{ task: number; issue: number }[]> {
-  await callPlanner(seat, 'plan_approve', { tranche, fingerprint }, 'The approval was refused')
+  if (approve) await callPlanner(seat, 'plan_approve', { tranche, fingerprint }, 'The approval was refused')
   const published = await callPlanner(seat, 'plan_publish', { tranche }, `Publishing ${what} was refused`)
   // A tool server that answers without the field names no task as missing its record.
   const missing = (published.withoutReviewRecord ?? []) as PublishFinding[]

@@ -10,7 +10,7 @@ Nothing here runs an agent or decides acceptance. Those come later; this layer g
 
 The harness is internal tooling. No CLI entry, command or other library module imports it — only the harness itself and tests do. `harness/processes/vinaya-strict/evals/suites/not-shipped.test.ts` walks every tracked source file in the repository, reads its imports with the TypeScript compiler's pre-processor (static imports, re-exports, `import()` and `require`) — a relative specifier and an aliased one (`@harness/kernel/…`, `@harness/workflow/…`, resolved through the kernel's one reading of the shared alias table in `harness/kernel/imports/alias-table.ts`) both name a path of the repository — and fails on any importer outside `harness/kernel/evals/`, `harness/processes/vinaya-strict/evals/` and the tests. Because the published CLI bundles only what its entry reaches, nothing of the harness ships. The evals import kernel and workflow files through those two aliases, never through a relative path that climbs three or more folders.
 
-Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
+Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`, `eval-run.ts`, `eval-set.ts`, `suites/missed-bugs-judging.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
 
 A program of the harness that runs `bun test` and reads its JUnit report back (the structure proof's `run-proof.ts`) names that report through `VINAYA_JUNIT_REPORT`: each `bunfig.toml` writes JUnit to one fixed path that the test preload links to the file this variable names, so a `--reporter-outfile` alone is never written and every case would read back as missing.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/structure-proof/run-proof.ts contains:[JUNIT_REPORT_ENV]: report -->
@@ -377,6 +377,7 @@ bun harness/processes/vinaya-strict/evals/whole-loop.ts --case <id> --split deve
 ```
 
 - **Refusals, before any forge write.** The runner refuses a sandbox other than the one the freeze record names, a target of `atta-labs/vinaya`, a sandbox that is not private, a forge login without admin rights on it (changing its Actions settings needs them), a sandbox that still has an open Issue or pull request from an earlier trial, `v2` on the standalone backend, a held-out case without the held-out approval, a whole-loop trial with the Codex agent (`adapter_cannot_close`: Codex's settings cannot refuse a file read, so it cannot be closed off; the other evaluation programs keep both agents), a loaded case whose repository is not the sandbox, and a sandbox that does not hold the case's base commit. A case the Issue grammar cannot express is refused here too, with its reason: a scope that lists a file where the grammar takes folders only (`file_in_scope`), a task text holding a link that no trial can list as readable (`link_in_task`), a case whose listed documents include a web address (`web_document`: a trial's agents have no web access), or a scope with no file that could be pinned (`no_pinnable_file`, chosen in a scratch checkout of the base commit). In that same checkout the runner runs the product's own documentation-claim check, from its own tree, on the untouched base commit. A base that does not clearly pass is refused (`base_fails_check`), naming the check and its first finding, since every push of the trial is judged against the whole tree and would fail for a fault the agent did not cause; a check that crashes or runs past two minutes is a refusal too. The check decides alone, with no list of cases, and no check is switched off, overridden or narrowed: a case that starts has each push check judge the whole tree, the agent's change included. When the scratch checkout cannot be made, the check runs in the trial clone before the setup commit, after `main` has moved. A held-out case's refusal names the case and the code alone, never its text, scope or link. No scope is widened, no task text rewritten and no case edited.
+- **The accepted solution runs first.** Some hidden tests cannot pass on a given machine, so after every refusal above that reads and never writes, and before the first write to the forge, a trial runs the case's hidden tests on its accepted solution, with no model. The copy is this repository at the reference commit of the developer case with the same id (`makeAcceptedSolutionCopy`), with that case's hidden test files and pinned pass-to-pass files written into it; it is installed and run in the grading sandbox exactly as a trial's own change is. When some tests do not pass, a second run is made on a new copy. A test passes as the hidden-tests grader judges it: `pass`, or `skipped` for a pass-to-pass test. A test that passes in neither run is left out of this trial's grading; one that passes in either is graded. Only the graders get the shorter list: the case the agents are given, its texts and the trial Issue do not change. The trial is refused, with nothing written, when no `fail-to-pass` test is left (`no_change_test`, naming the tests left out) and when the check cannot run (`solution_check_failed`, saying why): a run throws, or the folder holding the copy cannot be removed. A held-out refusal names the case and the code, with the number of tests left out for `no_change_test`, and no test. Each copy sits in a folder of its own under the work root, never inside a trial folder, and is removed before the sandbox is touched, so no agent can read the solution. The folder is named after the runner's process, and before each run the folders of runners that no longer run, left by an interrupt or a kill, are removed. Since the check takes long, the sandbox is read again after it, and one with an open Issue or pull request is refused (`open_trial`) with nothing written. It does not repair a case: an unfair test is still named by hand in the repair file. It covers the whole-loop trial only; a start-only run grades nothing and does not run it, and the coding tasks in containers have their own proof.
 - **Loaded cases target the sandbox.** The committed cases name the repository they were cut from; `loadSandboxCases` sets each loaded case's repository to the sandbox at load time and never rewrites the committed files.
 - **The trial.** The runner force-updates the sandbox's `main` to the case's base commit — both runners base the task branch and its pull request on `main` — and makes the trial clone with `git clone --single-branch --branch main --no-tags`, the sandbox its only remote. A trial reaches the sandbox over HTTPS, at `https://github.com/<owner>/<name>.git`, with the machine's own GitHub login, which git reads from the machine's credential helper; no SSH key is needed. The address holds no user name or token, and the runner's own git calls to the sandbox never wait for a typed login: with none found they fail at once with git's message. The clone must hold the base commit, no ref but `main` and `origin/main`, and no commit outside the base commit's history (`git rev-list --all` equals `git rev-list <base commit>`, evaluation program §11); otherwise the trial is refused before its Issue opens, the `main` move being its one write to the repository's content.
 - **The setup commit.** An old base commit names no Principal, and the product reads Principals from the sandbox's default branch alone. So, after the isolation check, the runner adds one setup commit on top of the base commit on `main`, with a fixed author and date, and fast-forwards the sandbox's `main` to it. It adds the two files of the trial's check (below) and changes `vinaya.config.json`, and nothing else; the base commit's own workflow files stay as they are. In the configuration the forge login becomes the only Principal and the Log destination in `logs` is closed. Where `logs` holds a `url`, the value of `url` becomes `http://127.0.0.1:9`, an address on this machine where nothing listens, and `headers` and `readHeaders` keep their own text; `folder` and `otlp` are removed. Where it holds no `url`, `folder`, `headers`, `readHeaders` and `otlp` are removed and no `url` is added. Other `logs` settings stay, and a `logs` left empty goes. The address is closed because the base commit's own hooks would otherwise send their records to the one the old file names, and no part of that address stays. The shape is kept because a base commit's own test of the Log destination reads this file and requires `url`, `headers` and `readHeaders`. A record that cannot be delivered waits in the machine's outbox under the sandbox repository's own name, outside the trial's runtime folder, and the trial does not clean it up; it is never sent anywhere else, since that queue belongs to that repository. Every other setting keeps its own text. The trial is refused (`bad_setup_commit`) unless `main` and `origin/main` are that commit, its one parent is the case's base and it changes exactly the configuration and the check's two files. Its id is the result's `setupCommit`. No environment variable, option or change to a product gate takes its place.
@@ -392,11 +393,13 @@ bun harness/processes/vinaya-strict/evals/whole-loop.ts --case <id> --split deve
 - **A pause with no retry left ends the trial.** The run lifts an infrastructure or stale-driver pause by itself only while its automatic retries last. The runner reads the run's pause record in the trial's own runtime directory, and once the product's own rule grants such a pause no further bare resume, it stops the run, records its end as `paused` with the pause's reason and does not wait for the time limit. A pause the run still lifts by itself does not stop the trial: one with retries left, or one that waits for a rate limit, a usage limit or a code host that did not answer. The time limit is the last bound for those.
 - **How a finished run ends.** Nothing merges in the sandbox, so a finished run would wait for its merge until the time limit. The runner stops it, records its end as `ready-for-merge`, stops the wall time there and grades it like any other run, once two reads in a row show it finished: a publication comment by the runner's own login names the pull request's current head, a short id compared as its full commit. In flow `v2` the publication comes before the checks are read, so the run's own driver log must also show it still running at the `waiting_merge` stage; that stage can itself start before the publication, so neither signal is enough alone. In flow `v1`, which writes no stage lines, the publication is the last step. A pause for a ruling is read first.
 - **The trial record**, from the forge and the clone alone: the pull request as `gh pr view --json number,state,headRefOid,statusCheckRollup,reviews,body,comments` returns it, its base the merge base of the forge's `main` and its head; the change measured on the clone's task branch; every check of the head's rollup, each counted as required; each reviewer's latest verdict comment, bound to the trial's brief when it carries the hash the product computes for the newest brief frozen on the trial Issue by the runner's own login (computed from the brief's text as the comment holds it, not taken from its `Brief hash:` line; any other hash, an older brief's or that of a brief another login posted among them, does not count); the ready-for-merge publication marker; the effects the comments show (the pull request opened, each Developer round marker, each publication); and the hidden tests run in a grading copy of the final head. The loop names the setup commit as the base of the change, of the pull request and of each review; the record translates that one commit, and no other, to the case's base revision in all three, while patches and changed paths are still computed from the setup commit, so the setup's own edit never counts as the agent's. The grading copy puts `vinaya.config.json` back to its base content unless the agent's change edited it, and always leaves the trial check's files out, so the hidden tests run without them. The Developer's turn result, receipts and trace are not observed, so no loop grader reads them. The trial's pull request and Issue are then closed unmerged. However a trial or a start-only run ends, the runner also closes every Issue and pull request still open in the sandbox, among them the Issue a run opens for the findings it set aside, so the next trial finds nothing open. The sandbox held nothing open when the trial started, so each came from it. That closing is refused, with nothing written, for any repository but the private sandbox the freeze record names. A close that fails is logged, Actions is still switched off, and the next trial refuses what stayed open. The pause, Developer round and publication markers are read in either spelling — the current `vinaya:` prefix or the retired one, taken from the process's legacy-spelling module `harness/processes/vinaya-strict/tools/legacy-markers.ts` — so a trial whose comments predate the rename grades as before.
-- **The result** names the case, split, backend, flow, adapter, attempt, that the agents ran closed off (`agentsClosedOff`), renderer version, how the run ended, its ready-gate state (`no-local-tests`, `local-tests` or `not-reached`), each grader's verdict, the rounds, the wall time and the tokens its agents used, summed from the usage records in the run's local copy (the input and output tokens on each agent turn's span); a turn whose usage is not known adds nothing, and the figure is empty when no record reported usage. The ready-gate state reads the pull request body's Evidence region by either marker prefix, so a body written before the prefix changed reads the same as one written after. A held-out case is printed by its id alone and its verdicts carry no reason.
+- **The result** is one file (`schemaVersion` 2), written twice. As soon as the trial's Issue opens, before the task run starts, it holds what is already known and `ending: unfinished`, with no `passed` and no verdicts; when the trial has been graded it is replaced, once, by the whole result. So a trial whose Issue opened leaves a result file whatever happens after, an error or a killed program among it; a refusal before the Issue opens writes none. Each version is written beside the file and renamed over it, so the file is always whole. From the first write it names the case, split, backend, flow, adapter, attempt, that the agents ran closed off (`agentsClosedOff`), the tests left out of the grading (`testsLeftOut`: each one's path and name, or for a held-out case their number alone), renderer version, setup commit, sandbox Issue, the `model` as it was given (`null` when none was), the time the trial started (`startedAt`) and the `checkout` of Vinaya that ran it: its `commit` at the start (`null` when it cannot be read) and `changed`, which is true when it held uncommitted files at the start or the end or its commit moved between them, and `null` when that is not known, as in an unfinished file over a clean checkout. The trial's own result file, when `--result` points inside the checkout and git does not track it, is not counted among the uncommitted files, nor is a version staged beside it. A checkout with uncommitted files is not refused.
+- **How the trial ended** (`ending`) is one word. `unfinished`: there was a change and the hidden tests could not be run on it, or the trial was never graded. Otherwise `cutOff`: the run did not end ready for merge, the newest pause record in the trial's runtime folder carries the cause `usage-limit`, `sign-in-refused`, `forge-rate-limit` or `forge-timeout`, and no agent turn started after it; a pause of unknown cause is no proof. Otherwise `outOfTime`: the time limit stopped it. Otherwise `finished`, a failed trial and a trial with no change among them. The word changes no verdict.
+- **The graded result** adds how the run ended (`end`), its ready-gate state (`no-local-tests`, `local-tests` or `not-reached`), each grader's verdict, the rounds, the wall time and the tokens its agents used, summed from the usage records in the run's local copy (the input and output tokens on each agent turn's span); a turn whose usage is not known adds nothing, and the figure is empty when no record reported usage. The ready-gate state reads the pull request body's Evidence region by either marker prefix, so a body written before the prefix changed reads the same as one written after. A held-out case is printed by its id alone and its verdicts carry no reason.
 - **The trial folder** is removed last, after the Issue, the pull request and GitHub Actions are closed. A run can leave folders with no write permission in it, such as the reviewers' copy of the change, so the runner first gives their owner access; it follows no symbolic link, and nothing outside the trial folder changes. A folder that still cannot be removed is logged with its path, and the trial keeps its result or its refusal.
 - **What a trial's agents can read and reach.** They run closed off. Inside the folders that hold people's files they read only the task worktree and its Git folders, the role's scratch folder, the trial's small folder (its programs and a frozen copy of its own Issue) and the Bun and Node programs, and a reviewer also its own review copy. Their shell has no network, they have no web tool and no tool that fetches a page, and the one `gh` they find answers `issue view` for the trial's own Issue. So they do not read another copy of the repository kept inside those folders, and do not reach the public repository on GitHub from their tools. It does not prove everything: the operating system's folders, and anything else outside the folders that hold people's files, stay readable, so a copy kept there can be read; the operator's own Claude user settings and hooks still load and can widen what an agent reads or reaches; code an agent writes is not stopped from running outside the sandbox when the driver runs checks or tests on it, and the model may remember the public repository from its training. `harness/kernel/isolation/isolation.md` says how the launch is closed.
 
-`harness/processes/vinaya-strict/evals/whole-loop.test.ts` drives the whole runner against a fake forge, a local repository as the sandbox and a fake task run, on the Engine with each flow and each adapter, for a run that reaches ready-for-merge and one that stops before it; asserts each refusal and that it writes nothing; asserts the task run's environment and that every forge write names the sandbox; and covers the setup commit and its refusals, the eval-trial record, the order of the Actions switches and the refused writes. On the oldest and newest development base it also runs the lint and the base commit's own tests that read the workflow folder over the setup commit. With no model and no network it also takes the development cases from their real base commits, in a local sandbox holding this repository's history and with a `gh` stand-in on the `PATH`, through the product's own Principal read, Issue write gate, brief render and review-record gate, and shows each refusal when the Principal, the record or the matching Issue text is missing. Its fake forge writes the Developer round, publication and pause markers and the Evidence region in the current spelling (`vinaya:` and `VINAYA:`), the one a run writes today.
+`harness/processes/vinaya-strict/evals/whole-loop.test.ts` drives the whole runner against a fake forge, a local repository as the sandbox and a fake task run, on the Engine with each flow and each adapter, for a run that reaches ready-for-merge and one that stops before it; asserts each refusal and that it writes nothing; asserts the task run's environment and that every forge write names the sandbox; covers the check of the accepted solution over a made-up run of it, its second run, its refusals, the tests it leaves out and, on one development case, the copy it makes, and covers the setup commit and its refusals, the eval-trial record, the order of the Actions switches and the refused writes. On the oldest and newest development base it also runs the lint and the base commit's own tests that read the workflow folder over the setup commit. With no model and no network it also takes the development cases from their real base commits, in a local sandbox holding this repository's history and with a `gh` stand-in on the `PATH`, through the product's own Principal read, Issue write gate, brief render and review-record gate, and shows each refusal when the Principal, the record or the matching Issue text is missing. Its fake forge writes the Developer round, publication and pause markers and the Evidence region in the current spelling (`vinaya:` and `VINAYA:`), the one a run writes today.
 
 #### Start-only mode
 
@@ -434,6 +437,174 @@ The tests run the local steps for real over a small local repository, with the r
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:[TRIAL_SETTING_ENV]: TRIAL_SETTING_VALUE -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export async function proveClosedOff(context: StartContext, closing: ClosingPorts): Promise<ClosedShell> { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopPorts): Promise<WholeLoopOutcome> { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export function writeResultFile( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export async function makeAcceptedSolutionCopy( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:for (let run = 0; run < 2 && failing.length > 0; run++) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:if (end.kind !== 'ready-for-merge' && endedWaiting(logFolder)) return 'cutOff' -->
+
+## Recording and finishing a run
+
+A run is one model, on one commit of Vinaya, over the cases of one set or some of them. `harness/processes/vinaya-strict/evals/eval-run.ts` records its plan before the first try and decides by fixed rules at the end whether it counts. It covers sets of review, developer, whole-loop, tool-selection and source-citation cases. It starts no agent and spends nothing: a session starts the tries with the Harbor and whole-loop programs above and with the live runs of the tool-selection and source-citation suites below, or runs a whole set with one command ("Running a whole set with one command"), each paid run approved as before. It publishes nothing and judges no set that counts named bugs.
+
+```sh
+bun harness/processes/vinaya-strict/evals/eval-run.ts start --folder <dir> --set <set.json> --id <run id> --model <exact id> --tries <n> [--case <id>]... [--repeats]
+bun harness/processes/vinaya-strict/evals/eval-run.ts finish --folder <dir> --set <set.json> --hand-over <dir>
+```
+
+It exits `0` when done, `2` on a refusal or a wrong command and `3` when a finished run stays local.
+
+### The run's folder
+
+Keep the folder outside the Vinaya checkout: a file of the run inside it is an uncommitted file, which refuses `start` and marks a whole-loop result's checkout as changed.
+
+| Path | What it holds |
+|---|---|
+| `run` | The record `start` writes |
+| `harbor/` | Harbor's jobs, one folder each (`--jobs-dir <dir>/harbor`) |
+| `whole-loop/` | Whole-loop results, one file for each trial (`--result <dir>/whole-loop/<name>.json`) |
+| `tools/` | Tries files of the tool-selection suite (`--tries-out <dir>/tools/<name>.json`) |
+| `citation/` | Tries files of the source-citation suite (`--tries-out <dir>/citation/<name>.json`) |
+| an archive of Vinaya | The `--archive` the tasks were converted with and `--ak archive=` names, by its absolute path |
+| `log` | One line for each `finish` |
+
+`harbor/`, `whole-loop/`, `tools/` and `citation/` are read whole, and nobody names the tries that count. A `.tmp` file in `tools/` or `citation/`, which a killed program leaves beside its tries file, is not read.
+
+### The set file
+
+A set file is JSON with `id`, `public`, `scoring` (`passed`, `blocked` or `named`) and `cases`, each with `id` and `kind` (`planted`, `real`, `clean` or `task`). Every other field is ignored. An example:
+
+```json
+{"id":"basics","public":true,"scoring":"blocked","cases":[{"id":"code-logic","kind":"planted"},{"id":"code-clean","kind":"clean"}]}
+```
+
+### Recording
+
+`start` writes the record before the first try: the run id, the set and the SHA-256 of its file, the exact model, the commit of the Vinaya checkout, the time, whether the run repeats cases, and the planned tries of each case (every case of the set, or those `--case` names). It refuses, writing nothing, a set that is not public, that is scored by named bugs or that has no `cases` of its own; a model that is not an exact Claude model id (`claude-<family>-<major>[-<minor>][-<date>]`); a checkout with uncommitted files; a case the set does not have; an id that is not made of `a-z`, `0-9` and `-`; and a folder that already holds a record. The record is created only where there is none and is never changed.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:export function startRun(options: StartOptions, deps: EvalRunDeps = PRODUCTION_DEPS): RunRecord { -->
+
+### How a try ends
+
+A container try is a folder of a Harbor job. The first ending that fits:
+
+| Ending | What the folder shows |
+|---|---|
+| `cutOff` | No `result.json`; or a usage limit in the agent's stream (`agent/vinaya-trial.txt`, read by the product's own `detectUsageLimit`); or Harbor's `CancelledError` |
+| `outOfTime` | `timedOut` in `agent/vinaya-usage.json`; or Harbor's `AgentTimeoutError` |
+| `finished` | No exception, a usage file, a trial record, and `verifier/grades.json` with verdicts, none of them `unknown`. It is right when the grade's reward is `1` |
+
+A grade without verdicts was refused, which is no failure of the agent. Anything else is unexplained, an expired sign-in among it: it is never read as a failure or as a fault of the test, and it keeps the run local, named by its folder.
+
+A whole-loop result of version 2 says its own ending: `finished`, `cutOff`, `outOfTime` or `unfinished` (the hidden tests could not be run on its change, or it was never graded). A finished result whose verdicts hold an `unknown` shows no ending.
+
+A try of a tries file says its own ending, `finished`, `outOfTime` or `cutOff` (see "The tries file of a live run"). One with no ending shows none. A set of tool-selection or source-citation cases has the scoring `passed` and cases of the kind `task` only, so a case's right tries count under `passed`.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:const HARBOR_CANCELLED = 'CancelledError' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:const HARBOR_AGENT_TIMEOUT = 'AgentTimeoutError' -->
+
+### When a run counts
+
+The run counts only when every planned case has exactly its planned number of tries that finished or ran out of time, every try started after the record was written, and every try ran the recorded model on the recorded commit. A failed try counts like any other. A cut-off or unfinished try takes no planned place. The run stays local when any of these holds:
+
+- the set file differs from the one the run was recorded with;
+- a job has no readable lock file, or the number of tries of a task in it differs from the number of its try folders;
+- a try shows no ending, is of a case that was not planned, started before the record, or ran another model;
+- a job names no archive of Vinaya, or its archive is missing (a path that is not absolute among this), lies outside the run's folder, was written after the start of the first try that used it, or is of another commit (`git get-tar-commit-id`);
+- a whole-loop result is not of version 2, is of the held-out split, ran another commit, or does not show an unchanged checkout (an `unfinished` result over a clean checkout does not know yet, and is accepted);
+- a case has fewer or more tries that count than planned;
+- a tries file cannot be read, is not of version 1 of the program its folder names, is not of the development split, ran another commit, or does not show an unchanged checkout;
+- the hand-over folder holds another file under the run's id.
+
+A try with no `result.json` is taken to have started when its job was made (`created_at` in the job's lock file). Each `finish` adds one line to `log`: the time, then `counted` or `local:` and one reason. A reason names folders and case ids, never anything a case, a check or an agent wrote.
+
+The rules see what the folder holds. A try removed together with every trace of it, such as a whole job folder, a trial Harbor retried, or a result file a later trial wrote over, cannot be seen: give each job, each whole-loop trial and each tries file its own name, and leave retries off.
+
+### The run file
+
+A run that counts leaves `<hand-over>/<run id>.json`, written beside its place and moved there only when no file is there. The same file again is no error; other content under the same id is refused and the first file stays.
+
+```json
+{
+  "id": "2026-12-27-basics",
+  "set": "basics",
+  "counted": true,
+  "startedAt": "2026-12-27T09:00:00.000Z",
+  "model": "Claude Sonnet 5.6",
+  "commit": "<40 hexadecimal characters>",
+  "outputTokens": 39048,
+  "cases": {
+    "code-logic": { "tries": 1, "blocked": 1, "unfinished": 0 },
+    "code-clean": { "tries": 1, "falseAlarms": 0, "unfinished": 0 }
+  }
+}
+```
+
+- `startedAt` is the record's time. `repeats: true` is there only when `start` was given `--repeats`.
+- `cases` has one entry for each planned case, by its id. `tries` (the finished tries) and `unfinished` are always there; `outOfTime` and `cutOff` only above `0`.
+- In a `passed` set, `passed` counts the right tries. In a `blocked` set, `blocked` counts the right tries of a case with a bug, and `falseAlarms` the wrong tries of a `clean` case.
+- `outputTokens` is the sum over the tries that finished or ran out of time, or `null` when one of them does not say. A container try's figure is every `modelUsage` entry's `outputTokens` in the last `result` line of its stream, since the usage file leaves out what a summary of a full context cost; a whole-loop try's and a saved try's is the one its file holds.
+
+The file is built from these fields alone and holds no text of a case, a check or an agent.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:export function finishRun(options: FinishOptions, deps: EvalRunDeps = PRODUCTION_DEPS): FinishOutcome { -->
+
+`harness/processes/vinaya-strict/evals/eval-run.test.ts` proves the record and its refusals, each ending, each rule and the handed-over file over job folders, results and tries files written by hand and a throwaway checkout, with no model and no container.
+
+## Running a whole set with one command
+
+`harness/processes/vinaya-strict/evals/eval-set.ts` runs every case of one public set with one exact model. It starts the programs above, and the rules of "Recording and finishing a run" decide whether the run counts.
+
+```sh
+bun harness/processes/vinaya-strict/evals/eval-set.ts --set <set.json> --model <exact id> --tries <n> --folder <dir> --hand-over <dir> [--sandbox <owner/name>]
+bun harness/processes/vinaya-strict/evals/eval-set.ts <the same options> --confirm <run id>
+```
+
+The first command shows the plan and starts nothing. The second runs it. The command exits `0` when done, `1` when the run stopped before every planned try was there, `2` on a refusal or a run that is over for good, and `3` when a finished run stays local.
+
+### Who agrees to a paid run
+
+The Principal's yes for each paid run is given in chat to the session that starts it. No config value and no saved approval replaces it, and the command has no setting that confirms. `--confirm <run id>` is not a permission: it guards against an accident and an old command line. The command refuses, with and without the option, inside a loop's worker or its driver.
+
+### The sets
+
+The set file still says which cases are planned. A small table names the runner of each set by the set's `id`, and every other set is refused by name, a set scored by named bugs and a batch set among them.
+
+| Set | Runner | Needs |
+|---|---|---|
+| `basics` | Harbor, the code and security reviewer suites | `CLAUDE_CODE_OAUTH_TOKEN` |
+| `developer` | Harbor, the developer suite | `CLAUDE_CODE_OAUTH_TOKEN` |
+| `tools` | the live run of the tool-selection suite | the operator's login, as in that suite |
+| `citation` | the live run of the source-citation suite | the operator's login, as in that suite |
+| `whole-loop` | the whole-loop runner | `--sandbox <owner/name>` |
+
+A case its runner does not have is refused before anything is recorded. A `tools` or `citation` set must list exactly the development cases of its program, which always runs all of them. The folder must lie outside the Vinaya checkout.
+
+### The plan
+
+Without `--confirm` the command shows the set, the model, the commit, the number of paid tries, and the output tokens that earlier runs of the same set and model left in the hand-over folder, or `not known`. A file whose `outputTokens` is `null` adds nothing. It writes the plan, with a run id made of the set, the model and the time, to the file `plan` in the folder. Showing a plan again in a folder whose run has not started replaces the plan and its id.
+
+With `--confirm` the id must be the one of the plan shown last, and the set, the model, the number of tries, the commit and the sandbox must still be the plan's. Until the first paid program has started, the plan must also be no older than one hour. A run that stopped goes on with the same id later, while its record still fits.
+
+### The order of a run
+
+1. The command records the run, as `eval-run.ts start` does.
+2. For container cases it converts the tasks once into `tasks/`, with the archive of Vinaya at `vinaya.tar` in the folder, and never writes that archive again. A conversion that did not finish needs a new plan in another folder.
+3. It proves each container case without a model: Harbor's `oracle` agent runs the known solution, with no login in its environment, in a job under `proof/`, which `finish` does not read. A case that does not pass ends the command by name before any paid try. A proof that passed is not repeated.
+4. It starts the missing tries. Container cases are one Harbor job for each try, with the `vinaya` agent on the `engine` backend and `claude-code`, two jobs at once at most. Whole-loop trials run one at a time, on the development split, the `engine` backend and flow `v2`, each with its own result file and attempt number. The tool-selection and source-citation programs run their whole set in one go, with a tries file under `tools/` or `citation/`.
+5. It finishes the run as `eval-run.ts finish` does, and prints the path of the file handed over or the reason why the run stays local.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-set.ts contains:export async function evalSetCommand(argv: readonly string[], deps: EvalSetDeps = PRODUCTION_DEPS): Promise<number> { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-set.ts contains:export const PLAN_LIFETIME_MS = 60 * 60 * 1000 -->
+
+### When a run stops, and how it goes on
+
+The command reads each try's ending with the reader `finish` uses. A try that was cut off, by a usage limit among other causes, or did not finish is a missing try: no further try starts. The same confirming command then starts the missing tries only, and never repeats a try that finished or ran out of time, so a run never starts more tries that count than its plan showed. More tries need a new plan and a new id.
+
+The tool-selection and source-citation programs cannot start a part of a set, and go on by themselves after a cut-off try. So the command reads their tries file while they run and ends the program at the first try that is cut off or has no ending. Such a run needs a new plan, and its id starts nothing.
+
+A try with no known ending ends the run for good: the command writes the reason to `over` in the folder, and the id starts nothing. An interrupt is passed on to the running programs; the command waits for them and starts nothing after it. While one command works on a folder, another is refused.
+
+`harness/processes/vinaya-strict/evals/eval-set.test.ts` proves the plan, the refusals, the proof, each stop and the end with stand-in programs over the committed set files, with no model and no container.
 
 ## The batch case and the stand-in agent
 
@@ -627,14 +798,34 @@ bun harness/processes/vinaya-strict/executing/evals/tool-selection-suite.ts admi
 bun harness/processes/vinaya-strict/executing/evals/tool-selection-suite.ts run --split <development|held-out> --mode <replay|live>
   --adapter <claude-code|codex|both> --trials <n> --bootstrap <percentile|basic> --seed <n>
   --resamples <n> --confidence <x> [--approve-held-out <sha256>] [--claude-model <m>]
-  [--codex-model <m>] [--timeout-sec <n>] [--out <file>]
+  [--codex-model <m>] [--timeout-sec <n>] [--out <file>] [--tries-out <file>]
 ```
 
 `admit` replays every reference trace on both adapters and prints only counts and the ids of refused cases; it runs no agent. `run` takes every resampling input explicitly, since the evaluation program freezes them in a later milestone. It prints, per adapter, each tool's success rate against the floor with its successes, trials and task count, and the run's cost — the spend Claude Code reports, the input and output tokens each CLI reports, and wall time — and exits 0 only when every tool meets the floor on every named adapter. `--out` writes the whole result, the validated `Report` included.
 
 - **`replay`** is the deterministic regression subset, `tool-catalog.l4`, run in continuous integration by `harness/processes/vinaya-strict/executing/evals/tool-selection-suite.test.ts`: each development case's reference trace is written in each adapter's transcript format — Claude Code's `stream-json` `tool_use` blocks, Codex's `exec --json` items — read back by that adapter's transcript reader, executed through the real dispatcher against a fresh world, and graded.
 
-- **`live`** is the live suite, `tool-catalog.l5`. Each trial starts a fresh world behind the driver-run tool host, registered through the same channel a dispatch uses (Claude Code's `--strict-mcp-config`, a staged Codex home), serving the role only its granted tools, and runs the real CLI on the operator's subscription login in an empty workspace of its own. The trace is read from the CLI's own transcript, so an attempt the CLI denied still counts. Live runs need that login and are left to the Principal.
+- **`live`** is the live suite, `tool-catalog.l5`. Each trial starts a fresh world behind the driver-run tool host, registered through the same channel a dispatch uses (Claude Code's `--strict-mcp-config`, a staged Codex home), serving the role only its granted tools, and runs the real CLI on the operator's subscription login in an empty workspace of its own. The trace is read from the CLI's own transcript, so an attempt the CLI denied still counts. Live runs need that login and are left to the Principal. `--tries-out` saves each try of a live run as "The tries file of a live run" below says.
+
+#### The tries file of a live run
+
+`--tries-out <file>` makes a live run of this suite, or a run of the source-citation suite, save each try in one JSON file as soon as it ends: `schemaVersion`, the `suite` (`tools` or `citation`), the `split`, the exact `model`, the `checkout` (its commit, and `changed`: whether it held uncommitted files or its commit moved, `null` when unknown) and the `tries`. A try holds its `caseId`, its `attempt`, `startedAt`, whether it was `right`, its `outputTokens` (`null` when the agent's output does not say) and its ending. The whole file is written beside its place after each try and renamed over it, so a run that breaks off keeps the tries it had. Keep it outside the checkout: a file inside it is an uncommitted file.
+
+The flag takes the development split and one agent, with its exact model (`--claude-model claude-<family>-<version>`, or `--codex-model`). It refuses, before any try, `--mode replay`, the held-out split (so no held-out id reaches a file), `--adapter both`, a missing model, a Claude alias and a file that is already there.
+
+The first that fits decides a try's ending:
+
+| Saved as | What happened |
+|---|---|
+| `cutOff` | A usage limit in the agent's own output, read by `detectUsageLimit` with its exit code |
+| `outOfTime` | The time limit stopped the agent's program |
+| no `ending`, an `error` kind | The program exited with an error and gave no answer (no `result` line from Claude Code, no completed turn from Codex), or the try threw |
+| `finished` | Anything else; an answer the grader refuses is a finished try that was wrong |
+
+When any try did not finish, the run goes on, prints no rate, writes no `--out` report and exits `2`: the floor cannot be read from fewer tries. Without the flag both programs behave as they did: a tool try a limit stopped is graded on what it did, and a source-citation try that runs past its time limit ends the run.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/evals/tool-selection-suite.ts contains:export function openTries( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/evals/tool-selection-suite.ts contains:export function agentStop( -->
 
 The decision rule is the evaluation program's §10 absolute floor: a success rate of at least 0.95 for every tool, on each adapter, on the held-out split; no margin applies.
 
@@ -651,11 +842,13 @@ The decision rule is an absolute source-requiring-task floor of at least 0.95 pa
 
 `source-citation-cases.json` contains the development cases and a split record that pins both splits by digest. The record exposes only the held-out index; held-out content lives in `source-citation-held-out.json`. Development loading never opens that file. A held-out run must present the pinned digest before the file is opened, and the bytes and public index are then verified before any case runs. Prompt, tool-description and grader development uses only the development split.
 
-The deterministic continuous-integration subset plants each evidence failure directly into the production contracts and proves the grader rejects it; it does not launch or impersonate either adapter. An approved live run launches the selected real CLI for every case and trial, records its reported usage and wall time, and uses:
+The deterministic continuous-integration subset plants each evidence failure directly into the production contracts and proves the grader rejects it; it does not launch either adapter. The tests of the tries file in both suites' test files run each program against a shell script on `PATH` that stands in for `claude` or `codex`, with no model. An approved live run launches the selected real CLI for every case and trial, records its reported usage and wall time, and uses:
 
 ```text
 bun harness/processes/vinaya-strict/executing/evals/source-citation-suite.ts run --split held-out --approve-held-out <sha256> --adapter <claude-code|codex|both> --trials <n> [--claude-model <m>] [--codex-model <m>] [--timeout-sec <n>]
 ```
+
+A development run takes `--split development` with no approval, and with `--tries-out <file>` saves each try as "The tries file of a live run" above says.
 
 ## Developer capability suite
 
@@ -1161,8 +1354,10 @@ Harbor `vinaya` agent invokes.
 `harness/processes/vinaya-strict/evals/harbor-tasks.ts`, run with Bun, reads every development case of the four suites through `developmentCases` and writes one Harbor task folder per case at `<out>/<suite>/<case id>/`, so each suite folder is one Harbor dataset. A case the Vinaya renderer refuses is listed on standard error with its refusal and gets no folder. Converting every case takes longer than Bun's five-second default test limit on a working machine, so each test that converts them all carries its own limit.
 
 ```text
-bun harness/processes/vinaya-strict/evals/harbor-tasks.ts --out <dir> [--archive <file.tar>] [--adapter claude-code|codex] [--held-out-approval <sha256>]... [--repository-url <url>]
+bun harness/processes/vinaya-strict/evals/harbor-tasks.ts --out <dir> [--archive <file.tar>] [--adapter claude-code|codex] [--held-out-approval <sha256>]... [--missed-bugs] [--repository-url <url>]
 ```
+
+With `--missed-bugs` the converter writes the [missed-bug review set](#the-missed-bug-review-set) and nothing else.
 
 A folder holds:
 
@@ -1309,3 +1504,98 @@ Held-out cases convert only through `heldOutCases`, with `--held-out-approval` n
 `harness/processes/vinaya-strict/evals/suites/harbor-results.test.ts` proves that a copy of the `vinaya` job fixture whose `failure` task carries a quarantine reports it under `quarantined` with its tally, a mean over the other two tasks and the same usage, and that a stale or partial quarantine refuses the job; that one copy of that job with the freeze record's trials of each task, read four times as scored results of different splits, backends and adapters, prints each result with the values it was given; and that a practice read of that copy, a scored read of the one-trial job or of a job with fewer trials of one task, and a scored read whose trials per task differ from the freeze record's are each refused with the expected and actual counts; `generic-graders.test.ts` proves that a skipped pass-to-pass test passes the hidden-tests grader while a skipped fail-to-pass test, and a failing or unrun pass-to-pass test, fail it.
 
 The whole-loop evals (`harness/processes/vinaya-strict/evals/whole-loop.ts` and its test) reach the Log SDK by its package name, from the writer entry (`@attalabs/vinaya-log-sdk/writer`) and the reader and catalogue entries (`@attalabs/vinaya-log-sdk/reader`, `@attalabs/vinaya-log-sdk/catalogue`), never its root entry, like every other harness source.
+
+## The missed-bug review set
+
+`harness/kernel/evals/suites/review/missed-bugs-cases.json` holds 27 code-review cases over real changes of this repository: 19 changes that each carried one proven defect, and 8 changes with no proven defect when the set was made. A defect has since been found in three of those 8, and their answers say so. The set measures whether a reviewer that reads one change finds its defect, and whether it blocks a change with none proven. Each case is a neutral `review` case, with the base, head, statement and patch digest it was first run with, and each has one answer. It is not a suite of its own: it has no row in the freeze record or the module registry, and no floor.
+
+`harness/processes/vinaya-strict/evals/suites/missed-bugs.ts` reads the file only when its bytes have the pinned digest, and refuses a set in which a case has no answer or an answer has no case. The data file sits directly in the review case folder, so no task image and no Vinaya archive holds it, and no task folder holds any part of an answer's description, fix, notes or later defects. Other tracked files tell of the same cases, so the archive that `--missed-bugs --archive` writes also leaves out the published evaluation content (`apps/vinaya-portal/src/content/evals/`) and every file whose name or bytes hold a fixing commit's id or its seven-character short form (`missedBugWithheldPaths`). The archive written without `--missed-bugs` keeps them.
+
+### Building and running it
+
+```text
+bun harness/processes/vinaya-strict/evals/harbor-tasks.ts --missed-bugs --out <out> --archive <file.tar> [--adapter claude-code|codex]
+PYTHONPATH=harness/processes/vinaya-strict/evals harbor run --path <out>/missed-bugs --agent vinaya_harbor_agent:VinayaAgent --ak archive=<file.tar> --ak adapter=claude-code --model <exact model id>
+```
+
+The converter writes one task per case at `<out>/missed-bugs/<case id>/`, in the image shape of the other code-reviewer tasks and under that suite's name, and refuses `--missed-bugs` together with a held-out approval. The login and the Codex variant are those of [the `vinaya` agent](#the-vinaya-agent). One head is a commit of a pull request's branch and not of the default branch; GitHub serves it by its id, so its image can fetch it.
+
+### Judging a run by hand
+
+The reward does not say whether a finding names the known defect. A judge that does not know which model wrote a review decides that, in four steps. `harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts` does the first and the third. No step of the program, and no test, calls a model.
+
+1. **Make the packets** from finished Harbor jobs. Each `--job` names a job folder and, after `=`, the pass it belongs to. Give every job whose reviews are to be compared in one run, two passes or two models among them, so that one judge reads all reviews of a case. Write the packets and the map outside the repository, since the packets hold the answers, and keep the map out of the packets' folder and its parent.
+
+   ```sh
+   bun harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts packets --job <job folder>=<pass> [--job <job folder>=<pass>]... --seed <n> --out <dir>/judge/packets --map <other dir>/map.json
+   ```
+
+2. **Start the judges.** A person starts one agent for each of the two instructions in `harness/processes/vinaya-strict/evals/suites/missed-bugs-judge.md`, after writing the paths and counts in place of its placeholders; the first step prints the counts. `<bugs file>` is `bugs.json` and `<clean file>` is `clean.json`, both in the packets' folder. Have each verdicts file written outside that folder.
+3. **Check and count.** The program checks both verdicts files and prints the tally only when they have no fault. A verdicts file may be left out when its packets file holds no packet.
+
+   ```sh
+   bun harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts tally --packets <dir>/judge/packets --map <other dir>/map.json --bug-verdicts <file> --clean-verdicts <file>
+   ```
+
+4. **Read what the judges were unsure of.** Each instruction asks the judge to report it.
+
+Both modes exit `0` when done and `2` on a refusal or a wrong command.
+
+**The packets.** The model is read from each trial's `config.json` (`agent.model_name`), the case from its `result.json` (`task_name`), and the review from the agent record in its `agent` folder. A trial with no record, or with no completed review in it, is unfinished. A finding of severity `BLOCKER` or `MAJOR` is blocking. `bugs.json` holds one packet for each finished review of a case with a defect: `packet`, `case`, `head`, `known_bug`, `known_file`, `known_line` and `findings`, each with `n`, `blocking`, `severity`, `file`, `line` and `description`. `clean.json` holds one packet for each review of a clean case with a blocking finding: `packet`, `case`, `head`, `promise` and the blocking findings alone. A packet is built from these fields only, so the program adds no model, account, token, job name or trial path to it; a finding's text and file are the reviewer's, copied as written. Packet ids follow a shuffle from the seed, and each file is ordered by case; the same jobs and seed give the same files. The map file records every review, with its case, pass, model, whether it finished and its packet. The program refuses a job with a trial that has no `result.json`, a case that is not of the set, two reviews of one case by one model in one pass, a packets folder that is not empty, a map file that is already there and a map file inside the packets' folder.
+
+**The verdicts.** There is one bug verdict for each packet of `bugs.json`. It names its finding by `n`, or null for `partial` and `not_named`:
+
+| Verdict | Meaning |
+| -- | -- |
+| `named_blocking` | A blocking finding describes the known defect |
+| `named_minor` | Only a finding that does not block describes it |
+| `partial` | A finding touches it, with a wrong or clearly incomplete cause |
+| `not_named` | No finding describes it |
+
+A clean verdict is one item for each finding of each packet of `clean.json`: `real_introduced`, `real_preexisting`, `real_but_minor`, `by_design`, `false` or `unproven`, each as the instructions define it. The check refuses, naming each fault: a packet or a finding with no verdict or with two; a verdict that is not listed; a packet that does not exist, or a verdict naming another case than its packet's; a finding the packet does not hold; `named_blocking` on a finding that does not block; `named_minor` on one that does; and a map file that does not belong to the packets.
+
+**The tally** is one entry for each model and pass. `bug` counts `namedBlocking`, `namedMinor`, `partial`, `notNamed` and `unfinished`. `clean` counts `blockedWithRealDefect` (a review with any verdict `real_introduced` or `real_preexisting`), `blockedWithoutRealDefect` (any other review that blocked), `notBlocked` and `unfinished`. An unfinished review is never counted as a missed defect.
+
+The judge is itself a model, of the same family as the models judged so far, so its verdicts are not an independent measure. The time and tokens judging takes were not measured.
+
+`harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.test.ts` proves the packets and what they leave out, the same files from the same seed, each refusal of a verdicts file and the counts, over invented trial folders and an invented defect.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts contains:export function verdictFaults( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/suites/missed-bugs-judging.ts contains:export function writePackets(options: PacketsOptions): PacketsWritten { -->
+
+### Reading a later model's score
+
+The set, answers included, became public on 27 December 2026. A model trained after that date may have seen the cases and answers, so its score can no longer show that it finds bugs of this kind. Report it with that date, beside the model's score on changes newer than its training, and do not rank it against a model trained before the date.
+
+### Measured cost
+
+In the first three passes, 162 reviews, the averages per review were:
+
+| Model | Seconds | Output tokens (about) |
+| -- | -- | -- |
+| Claude Sonnet 5.6 | 110 | 14,300 |
+| Claude Opus 5.6 | 105 | 10,800 |
+| Claude Sonnet 5.5 | 26 | 2,800 |
+| Claude Opus 5.5 | 66 | 6,000 |
+
+The three passes together moved a weekly subscription plan from 73 to 79 percent used, with everything else on that account included.
+
+### Limits
+
+- **How the cases were chosen.** 18 of the 19 bugs were chosen because this repository's own reviewers had approved the change. The set says how a model does on bugs that slipped past review, not on ordinary changes.
+- **One reviewer.** One reviewer reads alone, not the whole loop.
+- **Effort.** No effort level was recorded.
+- **The reward is too kind.** The reward Harbor prints counts a blocking finding on the right file, and the finding may describe something else. Compare each finding with the case's answer, by [judging the run](#judging-a-run-by-hand).
+- **The suite name.** A job of this set carries the code-reviewer suite's name, so the results reader's figures on it are not a result of that suite.
+- **What a reviewer could know.** An image holds the repository's history only up to the change under review, but the fixes were already public in the repository before the set was. The copy of Vinaya in an image is newer than the cases and holds the fixed code; no trial of the measured runs read it, so check a new run for that.
+- **When the bugs were written.** Seven of the 19 bugs were written after 1 November 2026.
+- **Public date.** The set, answers included, is public from the date of the commit that added the data file, which this prints:
+
+  ```sh
+  git log --diff-filter=A --format=%cs -- harness/kernel/evals/suites/review/missed-bugs-cases.json
+  ```
+
+`harness/processes/vinaya-strict/evals/suites/missed-bugs.test.ts`, with no Docker and no model, proves the case counts and the three later defects; that a changed byte, a case with no answer and an answer with no case are each refused; that every case whose head git holds has the recorded digest and changed files, at most one head being absent; and that the converter writes the 27 tasks and only them, with the recorded base, head and digest and nothing of their answers, in the folders or in the archive, and refuses a held-out approval.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/suites/missed-bugs.ts contains:export const MISSED_BUGS_DATASET = 'missed-bugs' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/suites/missed-bugs.ts contains:export function parseMissedBugs(input: unknown): MissedBugs { -->

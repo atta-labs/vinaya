@@ -39,10 +39,13 @@ export const COMMANDS: readonly Command[] = [
       { flag: '--approve <fingerprint>', description: "The reviewed plan's fingerprint that the Principal approves" }
     ],
     details: [
-      'Run `vinaya build <document> --agent <claude|codex>` with the path of a text file: a problem, a feature idea or a spec. The checkout must be at the remote default branch’s tip, with no uncommitted change to a tracked file other than the document. The command dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner reads the code, cuts the document into the tasks of one tranche and stores the plan draft. The tranche is named after the file, with `-v1` added unless the name ends in a version.',
+      'Run `vinaya build <document> --agent <claude|codex>` with the path of a text file: a problem, a feature idea or a spec. The checkout must be at the remote default branch’s tip, with no uncommitted change to a tracked file other than the document. The command dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner reads the code, cuts the document into the tasks of one tranche and stores the plan draft. The tranche is named after the file, with `-v1` added unless the name ends in a version. A name whose tranche label would be longer than the code host allows is cut before the version suffix and printed; when the shortened name is taken, the command refuses and names the limit before any Planner starts.',
       'The command then writes the document into the draft as its agreed scope, runs the whole-plan check and runs one plan review round. The reviewer reads the document itself and answers whether each item of it is assigned to exactly one task or listed as left out. A blocking finding stops the command, which prints every finding and no fingerprint. Otherwise it prints the tasks in order, what the plan leaves out and the draft’s fingerprint, and stops. Nothing is published.',
+      'With `planning.autoApprove` on in the default branch’s configuration, the first run does not stop after the review: it records the configuration’s approval, publishes the Issues, starts the batch and prints that the configuration approved the plan and on which round. It needs a forge login on the Principal list and refuses to go on inside an agent session Vinaya dispatched. When it does not go on by itself it stops as it does with the key off, or prints the findings, and says why. After a failed step, run the same command again: it continues from there.',
+      'With the key on, a blocking finding of the whole-plan check or of the review is corrected first: a Planner without `plan_approve` and `plan_publish` revises the stored plan from the findings, keeping the document as the agreed scope, and the plan is checked and reviewed again. Each round prints how many findings it has, that the Planner revises and the result. The corrections stop at the limit of plan review rounds without progress, a correction of a whole-plan check finding counting too, and the command prints the findings that are left. It stops without revising when a finding needs a person, and without a new review when the Planner leaves the plan unchanged. A revision that was interrupted continues with the same command.',
+      'With the key on, the remote default branch may move while the plan is written and reviewed. Before the command publishes, it then fetches that branch, moves the checkout to the new tip by a fast-forward, prints both commits and goes on; the plan’s premises are checked against the new tip before any Issue is written. It moves the checkout only when the checkout is on the default branch, carries no uncommitted change to a tracked file other than the document, has no commit the default branch lacks, and the new commits do not touch the document. Otherwise, and when git refuses the move, it moves and publishes nothing and says why. With the key off, and with `--approve`, a checkout that is not at the tip is refused and never moved.',
       'Run `vinaya build --approve <fingerprint>` as a configured Principal to record the approval, publish the plan’s Issues and start the tranche’s batch in the background, as `vinaya batch run <tranche> --agent <claude|codex> --background` does, with the vendor of the first run. The approving run refuses inside an agent session Vinaya dispatched. When publishing or the batch start fails, run the same command again: no Issue is published twice. Merging is the batch’s own: with `factoryMode` on it merges each green pull request, and with it off the tasks end ready to merge.',
-      'Running the command again for the same document never plans it twice. It continues the step that stopped, or prints where the plan stands: waiting for approval with its fingerprint, published, or with its batch started. After a blocking finding, revise the stored plan with the Planner’s tools and run the command again; an unrevised plan is not reviewed a second time. A document that changed after it was planned is refused until its text is restored or saved under another file name.'
+      'Running the command again for the same document never plans it twice. It continues the step that stopped, or prints where the plan stands: waiting for approval with its fingerprint, published, or with its batch started. After a blocking finding the command did not correct itself, revise the stored plan with the Planner’s tools and run the command again; an unrevised plan is not reviewed a second time. A document that changed after it was planned is refused until its text is restored or saved under another file name.'
     ],
     status: 'shipped'
   },
@@ -179,6 +182,21 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'pause',
+    needs: ['forge', 'operator-seat'],
+    description: 'Pause this computer: no task run starts and no pull request is merged until the pause is lifted',
+    flags: [
+      { flag: '--reason <text>', description: 'Why this computer is paused, shown by every refusal' },
+      { flag: '--lift', description: 'End the pause; a configured Principal only' }
+    ],
+    details: [
+      'Run `vinaya pause`, with `--reason <text>` to say why. It writes one record in the parent of the repository’s runtime folder, so the pause still holds after a restart and covers every repository whose runtime folder lies there. It needs no network. A second `vinaya pause` keeps the first record and prints it.',
+      'While this computer is paused no task run starts, by any way, and Vinaya merges no pull request from it. A batch waits and shows each task it would start as held. A run already going goes on. It does not stop a single role a person launches by hand, `vinaya vibe ship`, or a merge a person or another computer makes.',
+      '`vinaya pause --lift` ends the pause, for a configured Principal only; the login comes from the forge credential. Neither pausing nor lifting works inside an agent session Vinaya started. A record that cannot be read counts as a pause, and a Principal can lift it.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'batch run',
     needs: ['forge'],
     description: 'Validate a published tranche and record a batch on this host',
@@ -195,6 +213,7 @@ export const COMMANDS: readonly Command[] = [
     ],
     details: [
       'Run `vinaya batch run <tranche> --agent <claude|codex>`. It prints the batch record as JSON, then keeps dispatching the tranche tasks until every task is merged, cancelled or paused. It exits 0 when all are merged, 3 when any is paused, 4 when none is paused and any is cancelled, and 1 when the batch cannot move.',
+      'While this computer is paused (`vinaya pause`) the batch starts no task and continues none: it shows each task it would start as held with who paused, when and why, merges nothing, does not end, and goes on by itself after the lift.',
       'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID. With `--background` the command returns once the batch is running and prints its process id and log file; while a batch process of the tranche is live, a second start in the background prints the same ones and a second start in the foreground is refused.'
     ],
     status: 'shipped'
@@ -251,6 +270,8 @@ export const COMMANDS: readonly Command[] = [
       'Prepares the frozen brief and resolves the task, branch and model once, then starts the Engine (`runTaskEngine`). Preparation starts no agent; the run reads the frozen brief off the Issue and is the only place a developer is ever dispatched from a fresh task, so exactly one developer is started by construction.',
       'A brief already frozen on the Issue is reused, never re-posted — the second `task dispatch`/`task brief` call this composes around does not fail the whole run, it just skips straight to running the loop. A task whose Issue refuses preparation (a missing brief section, an unmet dispatch gate) is refused before any agent starts, with nothing posted.',
       "Refuses when the frozen brief's developer branch already has an open pull request AND a driver is still live for it — a driver that crashed or was killed leaves its PR behind, and this command is the one that revives it, in any state, pause held or not.",
+      'While this computer is paused (`vinaya pause`) the run is refused, in the foreground and with `--background`, before anything is prepared; the refusal says who paused, when, why and how to lift it.',
+      'A task whose Issue carries the label `vinaya/blocked` is refused the same way, before anything is prepared; the refusal names the label, who set it and when. The run can start once the label is gone. Labels that cannot be read refuse the run.',
       "The exit code is the Engine run's own; a usage or argv error exits `2` and a refusal before the Engine starts exits `3`. A pause the run cannot continue by itself names the `vinaya task run` command for this task's own branch — `<tranche> <n>` for a tranche task, `--issue <n>` for a backlog one."
     ],
     status: 'shipped'
@@ -266,6 +287,8 @@ export const COMMANDS: readonly Command[] = [
     ],
     details: [
       'Refuses, changing nothing, while a run is working a turn of the task, naming its pid. A run that only waits at a pause is stopped first; if it has not exited after 30 seconds, the switch refuses. A checkpoint the Engine can continue stays where it is, and the run goes on from it with its round, findings and approvals; on another agent the Developer starts a fresh session. Only a checkpoint it cannot continue (cancelled, completed, out of rounds, unreadable or naming no agent) is moved into a timestamped `switched-*` folder of the task’s run directory, never deleted. The branch, its commits and its pull request are untouched, and the next run starts from them.',
+      'While this computer is paused (`vinaya pause`) the switch is refused, changing nothing: no waiting run is stopped and no checkpoint moved.',
+      'A task whose Issue carries the label `vinaya/blocked` is refused the same way, changing nothing, until the label is gone.',
       'The command then starts the run itself, as `task run --background` does; if that start fails, it prints the command to run. It writes one driver-log line naming the from and to agent, the from and to model, and where the checkpoint went. A held pause is rewritten to name the new agent. `run-engine --resume` refuses an agent other than the one the held pause names, and its refusal names this command. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued.'
     ],
     status: 'shipped'
@@ -287,7 +310,8 @@ export const COMMANDS: readonly Command[] = [
     details: [
       'Read-only: one `gh issue list` for every open task Issue across every tranche (title/label resolved through the same `resolveTaskIssueRef` `list-tasks.ts` already uses), the open pull request per branch, and the driver pid record / pause record / publish effect markers under `<outboxRoot>/dev-review-loop/<task>/` — never a `ps` scan, never a re-parse of posted verdict comments to decide `published`.',
       "`running` names the driver's pid (its pid record); `paused` names the reason from the pause record; `published` means the newest round's reviewer and security verdict effect markers both read `posted`; `no driver` is the fallback when none of the above holds.",
-      "`vinaya task status <tranche> <n>` narrows to one task and adds the last round's held or published verdict lines (`round-<n>-reviewer.md`/`round-<n>-security.md`, whichever their outbox carries) plus the exact `vinaya task run` command that continues it when paused."
+      "`vinaya task status <tranche> <n>` narrows to one task and adds the last round's held or published verdict lines (`round-<n>-reviewer.md`/`round-<n>-security.md`, whichever their outbox carries) plus the exact `vinaya task run` command that continues it when paused.",
+      'The table, here and in the status tool, adds one line for each open task whose Issue carries the label `vinaya/blocked`: which task, who set it and when, or that who set it could not be read. The `--json` rows are unchanged.'
     ],
     status: 'shipped'
   },
@@ -360,10 +384,13 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'findings',
     needs: [],
-    description:
-      "Print the findings observed in this repository's run summaries, each with its denominator and the runs behind it, then what was read to find them; read-only",
+    description: "Show damage after merge and the biggest losses of time observed in this repository's run summaries",
     flags: [
-      { flag: '--json', description: 'Print the findings, thresholds and coverage as one JSON document' },
+      {
+        flag: '--json',
+        description: 'Print the period and all its findings with exact minutes, thresholds and coverage'
+      },
+      { flag: '--all', description: 'Print every finding in full and lift the default seven-day window' },
       { flag: '--project <name>', description: 'Keep runs that name this project' },
       { flag: '--process-version <version>', description: 'Keep runs of this process version' },
       { flag: '--model <model>', description: 'Keep runs where any seat used this model' },
@@ -378,6 +405,8 @@ export const COMMANDS: readonly Command[] = [
     details: [
       "Collects from the Log's local copy and, when `logs.otlp.url` is set, from the Log server (read with `logs.readHeaders`) through the statistics layer, then computes the findings. Every finding is observed, never a diagnosis.",
       "Read only: it never runs the forge facts sync and never writes an Issue, a comment, a Log event or a repository file; the only file it writes is the statistics layer's local summary store. The `findings` key of `vinaya.config.json` sets the thresholds.",
+      'The text shows damage after merge first, then up to five losses of time, the largest first, followed by the security stops, immediate agent refusals and the number of remaining findings.',
+      'The default period is the seven days ending at the newest matching run start. Dates set another period, and `--all` without dates covers all matching runs.',
       'The coverage report names each source read, a source that could not be read and why, and the time range covered.',
       'A finding with stored council proposals also shows the id and decision of the newest one, in the text and in the `--json` document; a decision never hides or changes a finding.'
     ],
@@ -399,6 +428,17 @@ export const COMMANDS: readonly Command[] = [
     details: [
       "Reads the findings as `vinaya findings` does, hands the agent the Log records of the newest runs behind the finding (at most `council.maxRuns`, 20 when absent) and a read-only copy of the repository, and stores one proposal under the repository's runtime folder, outside the repository.",
       'A key that is not observed is refused by name and starts no session. An investigation that stores no proposal prints its reason and exits 1. It writes no Issue, no comment and no code, and starts no run.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'council next',
+    needs: ['forge'],
+    description:
+      'Investigate the finding that lost the most time, when one is due, within the daily limit; turned on by the `council.automatic` setting of the default branch',
+    details: [
+      'Picks the finding of lost time that cost the most in the last seven days since it was last looked into, and investigates it as `council investigate` does, with the agent and model of `council.automatic`.',
+      'It is due when the set number of tasks merged since its last start, or when one finding lost the set minutes since then. When it is not due, or the setting is absent, the computer is paused, the daily limit is reached or another `council next` runs, it says why, starts no session and exits 0. It exits 1 when the setting or the records cannot be read, or an investigation stores no proposal.'
     ],
     status: 'shipped'
   },

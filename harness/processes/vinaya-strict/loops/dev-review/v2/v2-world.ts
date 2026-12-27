@@ -75,6 +75,8 @@ interface Launch {
 /** The test files the fake ready push knows; a full selection runs all three. */
 export const ALL_TESTS = ['/repo/a.test.ts', '/repo/b.test.ts', '/repo/c.test.ts']
 
+type FailingRun = { name: string; id: number; detail?: string; workflowRunId?: number }
+
 export interface Scenario {
   /** Adds to the default branch's first commit, before the task's worktree is made; `git` commits as the world. */
   seedRepository?: (repo: string, git: (...args: string[]) => string) => void
@@ -92,9 +94,13 @@ export interface Scenario {
   /** Wall clock used by the version 2 actions. */
   now?: () => number
   /** The CI conclusions read once per approved head, in turn; the last repeats. Default green. */
-  ci?: Array<'green' | 'red' | 'pending'>
+  ci?: Array<'green' | 'red' | 'pending'> | (() => 'green' | 'red' | 'pending')
   /** The failed check runs a red CI read names; default none. */
-  failingRuns?: Array<{ name: string; id: number; detail?: string }>
+  failingRuns?: FailingRun[] | (() => FailingRun[])
+  /** Whether a failed job's log shows only the code host's silence; default no job's does. */
+  silentJob?: (jobId: number) => boolean
+  /** Runs at each gate poll's wait, so a test clock moves with the polls. */
+  onPoll?: () => void
   /**
    * The workflow run ids the ordinary reader finds failed on the head, given the ordinary CI reads so far; default none.
    * The first red read's own recovery reads them too, so a scenario answers none until the recheck's reads.
@@ -106,12 +112,18 @@ export interface Scenario {
   failingTests?: (readyAttempt: number) => string[]
   /** Whether the ready push at this attempt (1-based) runs past its deadline; default never. */
   readyTimesOut?: (readyAttempt: number) => boolean
+  /** The output of a ready push its hook refused before any test ran (1-based attempt), or null to run the tests. */
+  hookRefuses?: (readyAttempt: number) => string | null
   /** Whether the ready push's hook runs no local tests (the repository declares no test runner); default it runs them. */
   noLocalTests?: boolean
   /** The test files the changes since a refused push affect; default none. */
   affectedSince?: string[]
   /** What each round-test run (1-based) reports for the head it was asked to judge; absent: the run is not wired. */
   roundTests?: (call: number, head: string) => RoundTestsResult
+  /** The default branch's `prePush.roundTests`; absent: none is wired. */
+  roundTestsSetting?: V2Functions['roundTestsSetting']
+  /** Takes the environment each agent launch is given. */
+  onLaunchEnv?: (env: Record<string, string | undefined>) => void
   /**
    * The check program the local checks step runs instead of the scripted stand-in, so the step judges the worktree
    * with a real program; `gates` is then unused. Default none: the stand-in runs.
@@ -198,6 +210,8 @@ export interface Scenario {
   ciPolls?: number
   /** The read-only loop-baseline guard; default it holds. */
   baseline?: (attempt: number) => { ok: true } | { ok: false; reason: string }
+  /** Further version 2 functions for this scenario, over the ones above. */
+  v2?: (world: World) => Partial<V2Functions>
 }
 
 export interface World {
@@ -660,7 +674,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     fetchSourceRevision: () => 'revision',
     fetchCiConclusion: () => {
       const all = scenario.ci ?? ['green']
-      const conclusion = all[Math.min(world.ciReads, all.length - 1)] ?? 'green'
+      const conclusion = typeof all === 'function' ? all() : (all[Math.min(world.ciReads, all.length - 1)] ?? 'green')
       world.ciReads += 1
       world.bodyAtCiRead.push(world.body)
       return conclusion
@@ -679,7 +693,10 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       world.reruns.push(runId)
       scenario.rerun?.(runId, world.reruns.length)
     },
-    fetchFailingCheckRuns: () => (scenario.failingRuns ?? []).map((run) => ({ ...run, startedAt: null })),
+    fetchFailingCheckRuns: () => {
+      const runs = scenario.failingRuns ?? []
+      return (typeof runs === 'function' ? runs() : runs).map((run) => ({ ...run, startedAt: null }))
+    },
     fetchIssueRulingsAfterBrief: () => [],
     fetchRulings: () => [],
     fetchLoopHistory: () => ({
@@ -756,7 +773,11 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     }
     if (scenario.clock) fresh.clock = scenario.clock
     // A mergeability the forge never resolves spends its poll budget at once.
-    fresh.gatePoll = { gatePollMaxAttempts: scenario.ciPolls ?? 2, gatePollIntervalMs: 0, sleep: async () => {} }
+    fresh.gatePoll = {
+      gatePollMaxAttempts: scenario.ciPolls ?? 2,
+      gatePollIntervalMs: 0,
+      sleep: async () => scenario.onPoll?.()
+    }
     // Version 2: the staged pull request, the ready push (selecting with the pre-push hook's own re-run rule) and
     // the opening, all fake; the local checks run the stand-in check command through the real step.
     fresh.flow = 'v2'
@@ -778,6 +799,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       },
       readUnconsumedSendBack: () => scenario.unconsumedSendBack?.(world) ?? null,
       readCheckExcerpt: (jobId) => scenario.jobExcerpts?.[jobId] ?? null,
+      readJobSilentHost: (jobId) => scenario.silentJob?.(jobId) ?? false,
       stagedPullRequest: () => world.staged,
       findOpenPullRequest: () => (world.prOpen && !scenario.pullRequestLookupFails?.(world) ? { number: PR } : null),
       ...(scenario.readyTests !== undefined
@@ -842,6 +864,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
             }
           }
         : {}),
+      ...(scenario.roundTestsSetting ? { roundTestsSetting: scenario.roundTestsSetting } : {}),
       readContinuation: () => scenario.continuation ?? null,
       takeRulingResume: () => {
         const owed = rulingResumeOwed
@@ -876,6 +899,12 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
             wallMs: 5,
             localTests: 'none' as const
           }
+        }
+        const refusal = scenario.hookRefuses?.(world.readyRuns.length + 1) ?? null
+        if (refusal !== null) {
+          // The hook stopped ahead of its tests: nothing selected, no record written.
+          world.readyRuns.push([])
+          return { passed: false, output: refusal, selection: null, failed: 'all' as const, wallMs: 5 }
         }
         const note = chooseTests({
           record,
@@ -931,7 +960,8 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       writeEvidence: ({ pr, head }) => {
         world.evidenceWrites.push({ pr, head })
         return scenario.evidenceResult?.(world.evidenceWrites.length) ?? { ok: true }
-      }
+      },
+      ...scenario.v2?.(world)
     }
     return fresh
   }
@@ -995,6 +1025,9 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
   const sessionIds: Record<Role, string[]> = { developer: [], 'code-reviewer': [], 'security-reviewer': [] }
   const rawEvents: Array<Record<string, unknown>> = []
   const facts = (): DeveloperPromptFacts => ({
+    flow: 'v2',
+    scratch: '/scratch',
+    platform: 'linux',
     brief,
     objectives: { objectives: world.objectives, version: objectivesVersion(world.objectives) },
     rulings: [],
@@ -1058,6 +1091,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     developerFacts: async () => facts(),
     spawnFn: (_command, args, options) => {
       const role = roleOf(agent, args, options?.env)
+      scenario.onLaunchEnv?.({ ...options?.env })
       if (role === 'developer') {
         const inline = args.indexOf('--json-schema')
         developerSchemas.push(

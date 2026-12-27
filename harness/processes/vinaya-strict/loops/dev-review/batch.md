@@ -52,6 +52,19 @@ another tranche's slug, is refused; the refusal says to write that Issue's
 number as `#<n>`. An open labeled Issue must have a task title. Qualify bare task-number edges with a tranche slug when its
 Milestone contains multiple tranches.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const PUBLISHED_ISSUE_PAUSE_MS = 5_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const PUBLISHED_ISSUE_FURTHER_READS = 12 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-background.ts contains:export const BATCH_PUBLISHED_ISSUES_ENV -->
+The code host's list may not yet hold an Issue that `vinaya build` has just
+published. The build hands the published Issue numbers to the batch start, and
+the background process receives them through its environment. While the list
+misses one of them, open or closed, the start pauses 5 seconds and reads again,
+at most 12 further reads (about one minute). It validates the plan only once
+the list holds them all. After the last read it refuses, naming each published
+Issue not found together with the other findings. A start by hand is given no
+Issue numbers: it reads once and does not wait, so a plan with no open tasks is
+refused at once.
+
 ## Record and identity
 
 <!-- VINAYA:CLAIM: harness/kernel/run-paths.ts contains:scope.repo.owner.toLowerCase() -->
@@ -110,11 +123,12 @@ rename succeeds for one only, and both adopt the one fresh record.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_dependency'; unmerged: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_conflict'; siblings: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_capacity'; inUse: number; capacity: number } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'held'; reason: string; short?: RoomAmount[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:/** A live run holds the pause and goes on by itself after the answer. */ -->
 The eligibility decision reads one snapshot of the batch's tasks, their pull
 requests and their runs, and gives every task exactly one disposition: ready,
 running, stopped, waiting on a dependency, waiting on a conflict, waiting for
-capacity, paused, published, merged or cancelled. It reads no clock, file or network and
+capacity, held, paused, published, merged or cancelled. It reads no clock, file or network and
 launches nothing; the same snapshot always yields the same dispositions, listed
 in ascending task number.
 
@@ -153,6 +167,76 @@ verified for one judged head and no branch push was verified after the later of
 the two. A live Engine run in any other stage keeps its slot. A paused or published task holds no
 capacity slot, yet its open branch still blocks its Conflicts-with siblings.
 
+### While this computer is paused
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (snapshot.hostPause !== undefined) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (hostPaused()) return { task: task.id, outcome: 'held_by_pause' } -->
+`vinaya pause` pauses this computer (`host-pause.ts`). A batch reads the record
+with each snapshot and waits through the pause, also one that was started while
+the computer was paused. A task that would start reads held, with who paused,
+when and why as its reason. The disposition comes after dependencies and
+conflicts and before capacity: a held task takes no slot, and a batch that must
+end on a cancelled dependency still ends. A held task counts as still moving, so
+the batch does not end. It posts no comment and asks no question, continues no
+stopped run and spends no continuation. A start that the pause refuses after the
+task read ready is not kept as a refusal. A change of the record counts as a
+change of this computer's records, so the batch reads the code host again soon
+after the lift and starts the held tasks by itself.
+
+### While the computer is short of disk space or memory
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/free-space.ts contains:export const DISK_NEEDED_BYTES = 5 * GB -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/free-space.ts contains:export const RECENT_START_BYTES = 2 * GB -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:const short = roomHold(snapshot, ready) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (message.includes(START_WAITS_PHRASE)) return { task: task.id, outcome: 'waiting_by_hand' } -->
+Before a batch starts a task or continues a stopped run it reads the free disk
+space, counting the blocks an ordinary user may use, of the file system that
+holds the repository (and so its worktrees) and of the one that holds the runtime
+folder, and the memory the computer can still give (`free-space.ts`). It starts
+only when the smaller disk space is at least 5 GB and the memory at least a tenth
+of the computer's memory plus 2 GiB, or a quarter of it where that is less. Each
+start this batch process made in the last ten minutes raises both needs by 2 GB,
+so of several ready tasks only those there is room for start. A replaced batch
+process does not remember the earlier one's starts. The amounts are fixed, not
+settings.
+
+A task without room reads held, with what is short, how much there is (in whole
+GB, rounded down), how much it needs and, for the disk, the folder it read. It is
+held as a task on a paused computer is: after dependencies and conflicts, before
+capacity, taking no slot, and counted as still moving. When the computer is also
+paused, the pause is shown. The batch posts no comment, asks no question, keeps
+no refusal and uses up no continuation. A stopped run keeps the wait it has
+served. Too little room stops no run that is going, no merge, and no fresh
+process that replaces a lost one. A change between room and no room counts as a
+change of this computer's records, a change of a number alone does not, and the
+batch starts the held tasks by itself once there is room. Its log says once that
+it holds starts and for lack of what, and once that it starts again. An amount
+that cannot be read holds nothing, and the log says once that it could not be
+read.
+
+A start a person made by hand that still waits for room holds no driver lock, so
+the batch may try to start the same task. That start is refused because it
+already waits for room; the batch keeps, posts and asks nothing, and its next
+read after the wait ends finds the run live.
+
+### A task whose Issue is marked blocked
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.labelHold !== undefined) return { id: task.id, disposition: { kind: 'held', reason: task.labelHold } } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (message.includes(TASK_HELD_PHRASE)) return { task: task.id, outcome: 'held_by_label' } -->
+A task whose Issue carries the label `vinaya/blocked` is not started and a
+stopped run of it is not continued (`task-hold.ts`). It reads held, with the
+label as its reason, after dependencies and conflicts and before capacity. It
+takes no slot and, with no run of it going and no open pull request, keeps no
+conflicting task waiting. The batch posts no comment and asks no question about
+it, spends no continuation and does not end because of it. The label comes from
+the snapshot's one request, so the batch makes no further request for it and
+does not read who set it. A start the label refuses after the task read ready
+leaves no dispatch claim and no kept refusal; one refused because the labels
+could not be read leaves no claim either. The label stops no run that is going
+and no merge: a published task with the label is merged as before. The batch
+starts the task by itself at a read after the label is gone; a stopped run of it
+is then continued as any stopped run is (below).
+
 ### A live run that waits for a person
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const held = state.kind === 'running' ? livePauseForAPerson(root, task.issue) : null -->
@@ -190,12 +274,17 @@ below the capacity again.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return kind === 'running' || kind === 'stopped' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'stopped'; reason?: string } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.stopped) return task.pullRequest === 'open' ? { kind: 'running' } : { kind: 'stopped' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.pullRequest === 'open') return { kind: 'running' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.ended && task.pullRequest === 'open') return { kind: 'published' } -->
 A task the batch dispatched whose run is unfinished and has no live process
 reads stopped. It holds its capacity slot and its conflicts as a running task
-does, and it never ends the batch. A pause, a published round, a merge and a
-cancel outrank the stopped reading.
+does, and it never ends the batch; one whose Issue is marked blocked reads held
+instead (below). A pause, a published round, a merge and a
+cancel outrank the stopped reading. A stopped run, labelled before or not, is
+continued only while no conflicting task is in flight and a slot is free. Until
+then it reads waiting on a conflict or on capacity, takes no slot and still
+keeps new conflicting tasks waiting; among conflicting stopped runs the lower
+task number is continued first.
 
 A task the batch dispatched whose pull request is open, whose Engine run is on
 this host and was not cancelled, and whose run has no live process is given to the
@@ -204,6 +293,16 @@ request still blocks its Conflicts-with siblings. It reads stopped only while th
 merge step says the run still has work on the pull request (see Merge). A task
 with an open pull request and no Engine run on this host reads published, is not
 merged and is never started.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const isOpen = (pr: ListedPullRequest): boolean => pr.state === 'OPEN' && pr.isDraft !== true -->
+A task whose only open pull request is a draft is still in review, and the batch
+reads it as a task with no open pull request: it is not published, it is never
+given to the merge step or counted as finished work, and a stopped run of it is
+continued as one with no pull request is. It stays in flight through its run
+record and its branch on the remote, so no task that conflicts with it starts,
+also when its run is on another computer. A pull request the code host does not
+call a draft reads open. A conflict with an Issue outside the batch is judged as
+above: a draft that closes it keeps it in flight.
 
 Among the tasks that could start, the decision takes ascending task number
 until the free capacity is used, and a task that conflicts with one already
@@ -456,9 +555,9 @@ at a time. Under the lock the dispatch reads this host's run records again and
 launches nothing when a run is already there.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const BATCH_EXIT = { merged: 0, failed: 1, paused: 3, cancelled: 4 } as const -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kinds.some((kind) => kind === 'ready' || kind === 'running' || kind === 'stopped' || kind === 'published')) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const moves = ['ready', 'held', 'running', 'stopped', 'published'] -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.startRefused)) return null -->
-The batch ends when no task is ready, running, stopped, published, paused on a held start
+The batch ends when no task is ready, held, running, stopped, published, paused on a held start
 refusal or paused while a live run holds the pause. It exits 0 when
 every task is merged, 3 when any task is paused (a task waiting behind a paused
 sibling counts), and 4 when none is paused and any is cancelled. A batch that
@@ -492,7 +591,7 @@ batch only reads: it never starts or resumes the exited run.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pullRequest = publishedPullRequest(gathered, id) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(input: MergeInput): MergeDecision { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(read: MergeInput): MergeDecision { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (run?.publishedRound == null && run?.ended !== true) return undefined -->
 Each tick, before it dispatches, takes every task that reads published and has an
 open pull request, and asks the merge step about it. Such a task has a published
@@ -502,7 +601,7 @@ task with a pause reads paused, so neither is merged. A task with an open pull
 request and no Engine run on this host is not asked about.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function runWorkOf( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (blockers.length > 0) return { kind: 'waiting', reasons: blockers, work: runWorkOf(input), ...carried } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const work = runWorkOf(input) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:run.path === BODY_CHECKS_WORKFLOW_PATH -->
 When the merge step answers that it waits, it also says what a run still has to
 do on the pull request, judged from the same reading as the merge conditions and
@@ -522,13 +621,26 @@ it cannot tell yet.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.head !== publishedHead) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:(reading.mergeState !== 'CLEAN' && reading.mergeState !== 'UNSTABLE') -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead, ambiguousChecks)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:isRequired(pullRequestNumber: $pr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...requiredCheckBlockers(input)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.codeReview !== 'APPROVE') { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.security !== 'PASS') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.unconsumedSendBack) blockers.push( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.rulingAfterPublication) blockers.push( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.isDraft === true) blockers.push( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function awaitsNewRun( -->
+A draft pull request is never merged, also when the merge step is handed one.
+A check skipped while the pull request was a draft has not passed, required or
+not: the step waits for its new run and names it, and that wait is not work left
+for the task's run. The moment of the change to ready comes from the pull
+request's timeline, asked in the same query as the checks; a timeline that
+cannot be read waits for the next tick. The comparison is the one the driver
+makes, and a skipped check of a workflow that neither starts on the change to
+ready, nor reads the draft flag, nor calls a reusable workflow reads as it does
+on a pull request that was never a draft (see "The draft beside
+the reviewers" in the loop document).
+
 The merge conditions are all required at once. The head the pull request
 reports equals the head the run published, which is the tip of the task's
 branch read from the remote, because the pull request view can lag a push. The
@@ -569,6 +681,54 @@ carry the same own patch against the pull request's base branch, as when the hea
 only merges the default branch into the task. A verdict on any other head counts
 for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling was posted after the newest approval, except a ruling of kind `rerun`, `continue` or `answer`, which only resumes or answers the run and never holds a merge; every other kind, and an untyped or malformed ruling marker, does.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function blockedReasons( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reasons.length === 0 && blockers.length === 1) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:Number(other.id) > Number(run.id) && sameWorkflow(run, other) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (mergeConditions(passing).length !== 1) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:knownAttempt && attempt < 3 && settled -->
+The code host can report an approved pull request as mergeable and blocked
+even after an older run of a required check has passed on the published head.
+The merge judgement uses the most recent start of each check name. Within one
+check suite, a result that another run of the same check provably started after
+never counts. To explain
+the host's block, the step looks first for non-passing required checks in the
+highest-id run of each workflow on that head. It uses the current result for
+each check in a suite and can match a run by workflow ID when its path is missing.
+When a start time is missing or equal and the results that may be current
+differ, the step names none of them as the cause and says that the current result
+could not be determined; it also starts no run. That is about the highest-id run
+of a workflow. In the suite of a run that a higher-id run replaced, such a result
+says nothing about the check: it holds back neither the merge nor the restart,
+and it is not named.
+When none of those checks explains
+the block, it looks for non-passing required checks in other check suites.
+The reason names each check, its state and its workflow run when known, even
+when other conditions also block the merge. If the host's merge state is the
+only blocker and no check explains it, the reason directs a person to the
+repository's rules.
+
+With factory mode on and this computer unpaused, the step can start a
+cancelled run again. The run must be the highest-id run of its workflow file
+on the published head, have a cancelled required check, and have made fewer
+than three attempts according to the code host. Every run of that workflow
+on the head must have finished, and the step must be able to identify the
+workflow of any run that could belong to it. A failed required check in another
+workflow's highest-id run also blocks recovery, even if a later-starting older
+run passed or the newest workflow failed before creating its required job.
+A required job that the cancellation kept the cancelled run itself from
+creating does not block recovery.
+The step checks whether passing the cancelled
+run, its cancelled checks and its review gate if it owns that cancelled check
+would leave only the code host's merge state holding the pull request. It
+requests one whole workflow rerun per step at most. Before the request it reads
+the pull request and its head again, confirms factory mode, and reads the workflow
+list after those forge reads to confirm the same eligible run. It checks the host
+pause immediately before the request. The step says whether the request was accepted
+or refused. The pull request still waits for a new
+reading that meets the merge conditions. A failed workflow run is left to a
+person. If the cancelled run has used all three attempts and still explains
+the block, the usual merge-wait notice names it.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const OPERATIONAL_RULING_KINDS: readonly string[] = ['rerun', 'continue', 'answer'] -->
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:'--squash', '--match-head-commit', head], -->
@@ -590,6 +750,49 @@ a person.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (input.isReleasePr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:branch === CHANGESET_RELEASE_BRANCH && -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const pause = deps.hostPause?.() ?? null -->
+While this computer is paused nothing is merged. The merge step reads the pause
+after it has read the pull request, right before the merge call, and answers
+that the pull request is not mergeable yet, with the pause as the reason. The
+first tick after the lift merges it.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:notice: createMergeWaitNotice() -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_LIMIT_MS = 5 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_UNFINISHED_LIMIT_MS = 60 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_MAX_COUNTED_GAP_MS = 6 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_LONG_GAP_MS = 2 * 60_000 -->
+An approved change that does not merge is told to a person. With factory mode
+on, when both reviews and the review gate approve the published head, the run has
+no work of its own left, and the same reasons have stood at that head for five
+minutes, the merge step posts one comment on the pull request. A cancelled
+required workflow that explains the block can also qualify through the rerun
+judgement above. The comment names the
+reasons and says that the loop keeps trying and merges by itself once they are
+gone. A merge call the code host refuses is such a reason. The reasons are
+posted redacted, each as one line that reads as no control marker, verdict or
+mention, and each call to the code host for the comment has a time bound. A
+reading that is not settled, such as an unknown mergeability, neither answers the
+question nor starts the time again, unless such readings last five minutes. While a check or a
+workflow run on the head has not finished, or a required check has not reported,
+the time is sixty minutes. The time is counted over the readings: a gap of up to
+six minutes between two counts in full, since a quiet batch waits up to five
+minutes between its readings, and a longer one, as after a computer slept, counts
+as two minutes. The comment comes with the first reading past the time, so in a
+quiet batch up to one such wait later. Another reason or another head
+starts it again. With the comment one question to a person, of kind
+`authority`, is recorded in the Log under the task's Issue. When the reasons
+change or are gone, or the step merges, the process that asked records the
+answer. The same reasons at the same head get no second comment and no second
+question: a restarted process finds its own comment and posts nothing, and one
+that cannot read the comments posts nothing on that tick. Nothing is posted or
+recorded, and the time does not count on, while factory mode is off, this
+computer is paused or the pull request cannot be read. The cancelled-workflow
+case still requires both reviewers' approvals on the published head. A
+comment, a question or an answer that cannot be written never changes what the
+step answers. A process that has ended, or a pull request a person merged or
+closed by hand, leaves the question unanswered, since the merge step does not run
+on it again.
+
 The changesets release pull request is never merged by the batch: it is
 recognised by its branch and its author, the author resolved from the default
 branch's configuration.
@@ -732,7 +935,7 @@ read of the code host forward. The count of waits starts again when the batch
 process is replaced; the count of starts does not (see A refused start).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const continuesEnded = -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (stoppedNow.has(id) || holding.has(id)) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (stoppedNow.has(id) || holding.has(id) || entry.roomHeld) continue -->
 A task whose pull request is open and whose run ended with no live process is
 merged or continued through the same path. If the merge step finds every merge
 condition holding, the batch merges it and starts no run, or reads it ready to
@@ -823,7 +1026,10 @@ another agent shows the batch's until it starts; `default` when the agent's own
 configured default applies), its disposition, its reason when known, and the
 Principal or Operator when a pause needs someone to act; a start the batch holds
 for a change shows as paused for the Principal with the refusal as its reason, and a
-task whose run ended with no live process shows as stopped with that reason. Use `--json` to read
+task whose run ended with no live process shows as stopped with that reason. While this computer is
+paused, a task that would start shows as held with the pause as its reason; while there is too
+little room, it shows as held with what is short. Status reads the room at that moment and does
+not know the batch process's recent starts. Use `--json` to read
 the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.

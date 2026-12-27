@@ -3,6 +3,7 @@ import {
   extractFailureExcerpt,
   MAX_FAILURE_EXCERPT_CHARS,
   readFailedCheckExcerpt,
+  readJobRedOnlyForSilentHost,
   renderFailureExcerpt
 } from '@harness/workflow/loops/dev-review/run-control/pr-facts'
 import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
@@ -329,5 +330,225 @@ describe('an unhandled error between tests', () => {
     expect(logs[0]?.logTail).toContain(`##[group]${group}:`)
     expect(logs[0]?.logTail).toContain("SyntaxError: Export named 'gone' not found in module")
     expect(logs[0]?.logTail).not.toContain('Quota: 12 of 100 used')
+  })
+})
+
+describe('a job red only because the code host was silent', () => {
+  const errorLine = (check: string, message: string, extra: Record<string, unknown> = {}) =>
+    stamp(JSON.stringify({ schema: 1, check, severity: 'error', message, agent_recovery_prompt: 'x', ...extra }))
+  const silent = () => errorLine('dispatch-readiness', 'dispatch-gate severity:infra — no answer.')
+  const finding = (check: string) => errorLine(check, 'a real finding')
+  const pending = () => errorLine('test-plan', 'an open item', { pending: true })
+  const failed = (check: string, mark = '') => stamp(`✗ ${check}: fail (7865ms)${mark}`)
+  const answer = (...lines: string[]) => readJobRedOnlyForSilentHost(1, () => lines.join('\n'))
+
+  test('yes when each blocking check has only infra errors, read from the whole job log with its times', () => {
+    const calls: string[][] = []
+    const log = [
+      silent(),
+      silent(),
+      stamp('✓ doc-claims: pass (10ms)'),
+      failed('dispatch-readiness'),
+      stamp('    error: repeated under the result line')
+    ]
+    const read = (args: string[]) => {
+      calls.push(args)
+      return log.join('\n')
+    }
+    expect(readJobRedOnlyForSilentHost(77, read)).toBe(true)
+    expect(calls[0]?.[1]).toContain('actions/jobs/77/logs')
+  })
+
+  test('yes for each leading label the checks print', () => {
+    for (const label of ['', 'coherence ', 'A2: ', 'dispatch-gate prior-tranche-archival ']) {
+      const error = errorLine('dispatch-readiness', `${label}severity:infra — no answer.`)
+      expect(answer(error, failed('dispatch-readiness'))).toBe(true)
+    }
+  })
+
+  test('no for a finding that only quotes the words', () => {
+    const quoting = errorLine('doc-claims', 'loop.md claims `severity:infra`, which the file does not hold')
+    expect(answer(quoting, failed('doc-claims'))).toBe(false)
+  })
+
+  test('yes with a red advisory check beside it', () => {
+    expect(answer(silent(), finding('prose'), failed('prose', ' — advisory'), failed('dispatch-readiness'))).toBe(true)
+  })
+
+  test('yes with a test-plan beside it whose errors are all pending', () => {
+    expect(answer(silent(), pending(), failed('test-plan'), failed('dispatch-readiness'))).toBe(true)
+  })
+
+  test('no when the only failed check is pending', () => {
+    expect(answer(pending(), failed('test-plan'))).toBe(false)
+  })
+
+  test('no for a second blocking check with a finding', () => {
+    expect(answer(silent(), finding('prose'), failed('dispatch-readiness'), failed('prose'))).toBe(false)
+  })
+
+  test('no for one check with one infra error and one finding', () => {
+    expect(answer(silent(), finding('dispatch-readiness'), failed('dispatch-readiness'))).toBe(false)
+  })
+
+  test('no for a blocking failed line without an error line', () => {
+    expect(answer(silent(), failed('dispatch-readiness'), failed('prose'))).toBe(false)
+  })
+
+  test('no for a log without result lines', () => {
+    expect(answer(silent(), stamp('##[error]Process completed with exit code 1.'))).toBe(false)
+  })
+
+  test('no for a log that cannot be read', () => {
+    const read = () => {
+      throw new Error('HTTP 502')
+    }
+    expect(readJobRedOnlyForSilentHost(1, read)).toBe(false)
+  })
+})
+
+const download = (n: number) =>
+  Array.from({ length: n }, (_, i) =>
+    stamp(`Received ${(i + 1) * 4194304} of 333427323 (${((i + 1) * 1.3).toFixed(1)}%), 44.0 MBs/sec`)
+  )
+
+describe("a download's progress line", () => {
+  test('is not a failure line beside a failed assertion', () => {
+    const log = [
+      ...download(12),
+      ...Array.from({ length: 5 }, (_, i) => stamp(`setting up ${i}`)),
+      stamp('error: expect(received).toBe(expected)'),
+      stamp('Expected: 1'),
+      stamp('Received: 2'),
+      stamp('Received number of calls: 0'),
+      stamp('Received +1')
+    ].join('\n')
+    const excerpt = extractFailureExcerpt(log)
+    for (const kept of ['Expected: 1', 'Received: 2', 'Received number of calls: 0', 'Received +1'])
+      expect(excerpt).toContain(kept)
+    expect(excerpt).not.toContain('MBs/sec')
+  })
+
+  test('leaves a log with no other failure line to yield its last lines', () => {
+    const log = [...download(12), ...Array.from({ length: 60 }, (_, i) => stamp(`step output ${i}`))].join('\n')
+    const excerpt = extractFailureExcerpt(log)
+    expect(excerpt).toContain('step output 59')
+    expect(excerpt).toContain('step output 20')
+    expect(excerpt).not.toContain('MBs/sec')
+  })
+})
+
+describe('the last lines of the failed step', () => {
+  const refusal = 'apps/cli/src/a.ts imports harness/kernel/b.ts, which this folder may not import'
+  const stop = '##[error]Process completed with exit code 1.'
+  const cleanUp = [
+    '##[group]Run actions/cache/save@v4',
+    'with:',
+    '##[endgroup]',
+    ...Array.from({ length: 45 }, (_, i) => `clean-up line ${i}`),
+    '##[group]Post job cleanup.',
+    '##[endgroup]',
+    'Cleaning up orphan processes'
+  ]
+  const job = (failedStep: string[], before: string[] = []) =>
+    [
+      ...download(12),
+      ...[...before, '##[group]Run guard', 'bun run guard', '##[endgroup]', ...failedStep, stop, ...cleanUp].map(stamp)
+    ].join('\n')
+  const failedTests = (n: number) => Array.from({ length: n }, (_, i) => `(fail) suite > case ${i}`)
+  const earlierErrors = Array.from({ length: 80 }, (_, i) => `error: earlier message ${i} ${'x'.repeat(100)}`)
+
+  test('yields a refusal in plain words and none of the clean-up', () => {
+    const excerpt = extractFailureExcerpt(job([refusal]))
+    expect(excerpt).toContain(refusal)
+    expect(excerpt).not.toContain('clean-up line')
+    expect(excerpt).not.toContain('Cleaning up')
+  })
+
+  test('takes the last stop line of the log', () => {
+    const excerpt = extractFailureExcerpt(job([refusal], ['allowed to fail', stop]))
+    expect(excerpt).toContain(refusal)
+  })
+
+  test('adds the refusal beside failed tests', () => {
+    const excerpt = extractFailureExcerpt(job([refusal], failedTests(2)))
+    expect(excerpt).toContain(refusal)
+    expect(excerpt).toContain('(fail) suite > case 1')
+  })
+
+  test('keeps the refusal when earlier error lines alone fill the limit', () => {
+    const excerpt = extractFailureExcerpt(job([refusal], earlierErrors))
+    expect(excerpt).toContain(refusal)
+    expect(excerpt).toContain('error: earlier message 0 ')
+    expect(excerpt.length).toBeLessThanOrEqual(MAX_FAILURE_EXCERPT_CHARS)
+  })
+
+  test('keeps the refusal and some names when failed test names alone fill the limit', () => {
+    const excerpt = extractFailureExcerpt(job([refusal], failedTests(400)))
+    expect(excerpt).toContain(refusal)
+    expect(excerpt).toContain('(fail) suite > case 0')
+    expect(excerpt).toContain('excerpt truncated')
+    expect(excerpt.length).toBeLessThanOrEqual(MAX_FAILURE_EXCERPT_CHARS)
+  })
+
+  test('keeps the ones nearest the stop line when ten long lines do not fit', () => {
+    const longLines = Array.from({ length: 10 }, (_, i) => `reason ${i} ${'y'.repeat(590)}`)
+    const excerpt = extractFailureExcerpt(job(longLines, failedTests(400)))
+    expect(excerpt).toContain('reason 9 ')
+    expect(excerpt).toContain('reason 8 ')
+    expect(excerpt).not.toContain('reason 0 ')
+    expect(excerpt).toContain('(fail) suite > case 0')
+    expect(excerpt.length).toBeLessThanOrEqual(MAX_FAILURE_EXCERPT_CHARS)
+  })
+
+  test('gives the kept lines the room the other lines leave free', () => {
+    const lines = Array.from({ length: 10 }, (_, i) => `reason ${i} ${'y'.repeat(300)}`)
+    // Over the limit, a third of it holds two of these lines; the others' unused room takes four more.
+    const excerpt = extractFailureExcerpt(job(lines, [...failedTests(1), earlierErrors[0] ?? '']), 2_400)
+    expect(excerpt).toContain('reason 5 ')
+    expect(excerpt).not.toContain('reason 0 ')
+    expect(excerpt).toContain('(fail) suite > case 0')
+    expect(excerpt).toContain('excerpt truncated')
+  })
+
+  test('keeps the lines of the step when blank lines push them out of the last forty', () => {
+    const excerpt = extractFailureExcerpt(job(['first reason', refusal, ...Array.from({ length: 45 }, () => '')]))
+    expect(excerpt).toContain(`first reason\n${refusal}\n`)
+    expect(excerpt.endsWith(stop)).toBe(true)
+  })
+
+  test('cuts a nearest line longer than its room', () => {
+    const excerpt = extractFailureExcerpt(job([`the reason ${'z'.repeat(590)}`], failedTests(100)), 900)
+    expect(excerpt).toContain(`the reason ${'z'.repeat(200)}`)
+    expect(excerpt).not.toContain('z'.repeat(300))
+    expect(excerpt).toContain('(fail) suite > case 0')
+    expect(excerpt.length).toBeLessThanOrEqual(900)
+  })
+
+  test('yields the forty lines that end at the stop line when no failure is named', () => {
+    const excerpt = extractFailureExcerpt(job(Array.from({ length: 60 }, (_, i) => `output ${i}.`)))
+    expect(excerpt.split('\n')).toHaveLength(40)
+    expect(excerpt.startsWith('output 21.')).toBe(true)
+    expect(excerpt.endsWith(stop)).toBe(true)
+  })
+
+  test('stops at a group line and at ten lines that are not blank', () => {
+    const named = [...failedTests(1), 'a', 'b', 'c']
+    const grouped = extractFailureExcerpt(job([refusal], [...named, 'before the group']))
+    expect(grouped).toContain(refusal)
+    expect(grouped).not.toContain('before the group')
+    expect(grouped).not.toContain('bun run guard')
+    const output = Array.from({ length: 12 }, (_, i) => [`output ${i}.`, '']).flat()
+    const ten = extractFailureExcerpt(job(output, named))
+    expect(ten).toContain('output 2.')
+    expect(ten).not.toContain('output 1.')
+  })
+
+  test('cuts a kept line to 600 characters', () => {
+    for (const before of [[], failedTests(1)]) {
+      const excerpt = extractFailureExcerpt(job(['w'.repeat(900)], before))
+      expect(excerpt).toContain(`${'w'.repeat(600)}…`)
+      expect(excerpt).not.toContain('w'.repeat(601))
+    }
   })
 })

@@ -179,6 +179,11 @@
         "reason": "The driver's git-defaults block, moved over the per-run context without changing its behavior."
       },
       {
+        "path": "harness/processes/vinaya-strict/loops/dev-review/driver/own-history.ts",
+        "kind": "implementation",
+        "reason": "The controller's own copy of a task's history, over which the live Developer context decides whose change a protected path is; loop.md's paragraphs on that decision describe it."
+      },
+      {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-defaults.ts",
         "kind": "implementation",
         "reason": "The driver's developer-defaults block, moved over the per-run context without changing its behavior."
@@ -197,6 +202,16 @@
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/cancel.ts",
         "kind": "implementation",
         "reason": "The driver's cancel block, moved over the per-run context without changing its behavior."
+      },
+      {
+        "path": "harness/processes/vinaya-strict/loops/dev-review/driver/sign-in-refusal.ts",
+        "kind": "implementation",
+        "reason": "Reads a refused sign-in from a launch's own error record, writes the pause detail, and answers whether the agent is signed in again."
+      },
+      {
+        "path": "harness/processes/vinaya-strict/tests/driver/sign-in-refusal.test.ts",
+        "kind": "test",
+        "reason": "The unit tests of sign-in-refusal.ts, landed in the same change."
       }
     ]
   },
@@ -690,11 +705,16 @@
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/driver/round-assess.ts",
           "symbol": "spendsInfrastructureRetry"
+        },
+        {
+          "path": "harness/processes/vinaya-strict/loops/dev-review/driver/sign-in-refusal.ts",
+          "symbol": "detectSignInRefusal"
         }
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/round-decisions.test.ts",
-        "harness/processes/vinaya-strict/tests/handoff.test.ts"
+        "harness/processes/vinaya-strict/tests/handoff.test.ts",
+        "harness/processes/vinaya-strict/tests/driver/sign-in-refusal.test.ts"
       ],
       "loopSpec": ["Infrastructure failures and driver-decided pauses"],
       "reason": "Revision 17 section 16.14: retries are class-specific and bounded, and section 16.11 makes a recoverable infrastructure failure an automatic-recovery pause that retries within its bound and resumes by itself. The bound is the guarantee.",
@@ -2294,6 +2314,10 @@
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts",
           "symbol": "createLiveDeveloperContext"
+        },
+        {
+          "path": "harness/processes/vinaya-strict/loops/dev-review/driver/own-history.ts",
+          "symbol": "judgeOwnHistory"
         }
       ],
       "tests": ["harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts"],

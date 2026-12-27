@@ -376,6 +376,8 @@ async function run(
     }
   }
   const facts = (): DeveloperPromptFacts => ({
+    scratch: '/scratch',
+    platform: 'linux',
     brief,
     objectives: { objectives, version: objectivesVersion(objectives) },
     rulings: [],

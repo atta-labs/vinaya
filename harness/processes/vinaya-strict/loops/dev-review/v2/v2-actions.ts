@@ -4,7 +4,18 @@ import type { PauseCause } from '@harness/kernel/log/schema'
 import type { ActionContext } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { ciResultReadEvent, failedTestsRerunEvent, prOpenedEvent, readyPushEvent } from '../flow-v2-events'
-import { discardHeldVerdicts, writeRoundTestsSection } from '../driver/reviewer-dispatch'
+import {
+  discardHeldVerdicts,
+  readPreReviewTests,
+  writePreReviewTests,
+  writeRoundTestsSection
+} from '../driver/reviewer-dispatch'
+import {
+  flakyRoundTestSummary,
+  roundTestFailureOf,
+  TESTS_FIRST_RED_HEADER
+} from '@harness/workflow/executing/developer-prompt'
+import { reviewOrderOf } from './review-order'
 import {
   checkPremiseAtHead,
   describeFailingCheckRun,
@@ -17,11 +28,15 @@ import {
   MAX_FAILURE_EXCERPT_CHARS,
   MAX_FAILURE_EXCERPT_TOTAL_CHARS,
   readFailedCheckExcerpt,
+  readJobRedOnlyForSilentHost,
   renderFailureExcerpt,
   sanitizeForgeText
 } from '../run-control/pr-facts'
 import type { SelectionNote } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
-import { PROGRESS_SUMMARY_INTERVAL_MS } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
+import {
+  ENGINE_RUNS_DIRNAME,
+  PROGRESS_SUMMARY_INTERVAL_MS
+} from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { manifestDigest } from '@harness/workflow/executing/code-reviewer/review-result'
 import {
   ADOPTER_TEST_RUNNER,
@@ -39,7 +54,15 @@ import {
   extractAgentCommandLines,
   resolveCommandTimeoutMs
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
-import { missingNamedTests, runNamedTest, type NamedTestLine, type NamedTestRun } from './test-plan-carry'
+import {
+  filesNamedByLog,
+  isTestFilePath,
+  missingNamedTests,
+  runNamedTest,
+  testPlanFiles,
+  type NamedTestLine,
+  type NamedTestRun
+} from './test-plan-carry'
 import {
   type CiProgress,
   type ClassifiedFailure,
@@ -47,9 +70,11 @@ import {
   type RequiredCiRead,
   type RequiredCiView
 } from './ci-recovery'
+import { draftRerunsOf, draftRoundTests, type HeadWorkflows, promoteDraft } from './early-draft'
 import { readUnpushedWorkDetail } from '../driver/unpushed-work'
 import { spawnSync } from 'node:child_process'
-import { relative, resolve, sep } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { runGit } from './git-read-memo'
 
 import {
@@ -71,6 +96,8 @@ import {
   rerunFailedWorkflowJobs
 } from '../driver/gate-reading'
 import { findOpenPrForBranch } from '../driver/developer-dispatch'
+import { boundedPushOutput, readPushHookStop } from '../driver/developer-defaults'
+import { sanitizePublicPauseDetail } from '../driver/pause-resume'
 import {
   BACK,
   carriedApprovals,
@@ -104,6 +131,8 @@ import {
   readForgeCi,
   type RecordedApprovalCarry,
   roundTestFailureLine,
+  ROUND_TEST_FINDING_ID,
+  type RecordedRoundTestFailure,
   isPlainDirectory,
   isUnnamedTest,
   type RecordedRoundTests,
@@ -115,6 +144,7 @@ import {
   blockingRoundTests,
   environmentRoundTests,
   flakyRoundTests,
+  hasTimeLimitedRoundFlake,
   preExistingRoundTests,
   recordedDispatch,
   recordedRoundTests,
@@ -164,6 +194,8 @@ export interface ReadyGateResult {
   requiredCi?: { workflow: string; check: string; runId?: string }
   /** Absolute paths of the selected files no runner reported executed: no evidence about them, so a failure stays blocking. */
   unreported?: string[]
+  /** True when the push was refused before the hook ran; `output` is then the refusal itself. */
+  refusedBeforeHook?: boolean
 }
 
 /** The ruling the file-level test rule gives one failing file of a refused ready push, with the reruns behind it. */
@@ -244,6 +276,8 @@ export interface RoundTestsResult {
   detail?: string
   /** What stopped the run's process group before it ended on its own. */
   stoppedBy?: 'cancel' | 'deadline'
+  /** Set when a review round's selection with named test files planned nothing: it may be asked again without them. */
+  namedRefused?: boolean
   /**
    * The commit the round's base ref resolved to, read once for the round: the base its tests were selected against
    * and the commit its failing files were run again at. Absent when the ref could not be resolved.
@@ -306,7 +340,16 @@ export interface V2Functions {
   /** Fresh read of the controller repository's task ref after the approved gates finish. */
   verifyReadyHead?: () => string | null
   /** Runs the repository's selected tests on `head` as a supervised job, one at a time on a host; never throws. */
-  runRoundTests?: (input: { head: string; signal?: AbortSignal }) => Promise<RoundTestsResult> | RoundTestsResult
+  runRoundTests?: (input: {
+    head: string
+    signal?: AbortSignal
+    /** Asks for a review round's smaller plan, with these test files named to it; absent for the whole selection. */
+    reviewRound?: { named: readonly string[] }
+  }) => Promise<RoundTestsResult> | RoundTestsResult
+  /** The default branch's `prePush.roundTests`; throws when the trusted read fails. Absent: the whole selection. */
+  roundTestsSetting?: () => 'change' | 'selection'
+  /** This run is the task's trial of the new order: its setting reads `change`, and the driver log says so. */
+  roundTestsTrial?: boolean
   /**
    * Whether a ruling resumed the paused run since the round-test step last read this, cleared by the read: the
    * round-test step consumes it, and runs the tests again instead of reusing the result recorded before the pause.
@@ -345,6 +388,27 @@ export interface V2Functions {
   progressLine?: (line: string) => void
   /** Calls `fn` every `ms` until the returned canceller runs: the CI wait's 60-second line. A test fakes it. */
   progressEvery?: (fn: () => void, ms: number) => () => void
+  /**
+   * The draft beside the reviewers. The head's workflow files and which of them differ from the default branch's, or
+   * null when either cannot be read. Absent, as with any of the next two: no draft is opened.
+   */
+  readHeadWorkflows?: (head: string) => HeadWorkflows | null
+  /** The task branch's own open draft, or null; throws when the forge cannot be read. */
+  findDraftPullRequest?: () => { number: number } | null
+  /** Opens the pull request as a draft from the staged one. */
+  openDraftPullRequest?: (
+    staged: StagedPullRequest
+  ) => Promise<{ ok: true; pr: number } | { ok: false; reason: string }>
+  /** Puts the final body on the draft. */
+  writeDraftBody?: (pr: number, body: string, title: string) => Promise<void>
+  /** Marks the draft ready for review. */
+  markPullRequestReady?: (pr: number) => void
+  /** Whether a skipped check of `workflow` on `head` was skipped for a draft and still waits for its new run. */
+  skippedForDraft?: (
+    head: string,
+    check: { conclusion: string | null; startedAt: string | null; runCreatedAt?: string | null },
+    workflow: string
+  ) => boolean
   /** The staged pull request, or null when the Developer staged none. */
   stagedPullRequest: () => StagedPullRequest | null
   /** The open pull request for the task branch, or null. */
@@ -380,6 +444,8 @@ export interface V2Functions {
   runNamedTest?: (input: { cwd: string; file: string; name: string; timeoutMs: number }) => NamedTestRun
   /** One failed job's failure-naming log lines, at most `max` characters: null when its log cannot be read. Live: the full-log reader. */
   readCheckExcerpt?: (jobId: number, max: number) => string | null
+  /** Whether a failed job's log shows it is red only because the code host gave no answer. Live: the full-log reader. */
+  readJobSilentHost?: (jobId: number) => boolean
   /** Milliseconds since an arbitrary origin, for the time a step spends. */
   now?: () => number
   /** The wall clock the provider's own timestamps are compared against (the CI queue and execution bounds). */
@@ -468,6 +534,7 @@ function recordedRerunFacts(failure: RoundTestFailure): {
       ? {
           atHead: {
             attempts,
+            ...(failure.atHead.timedOut === true ? { timedOut: true } : {}),
             ...(failure.atHead.detail !== undefined ? { detail: sanitizeForgeText(failure.atHead.detail, 300) } : {})
           }
         }
@@ -511,17 +578,153 @@ export async function runLocalChecks(
       const res = runCli(task.checkProgram, task.worktreePath, ['--all', '--local'], checkEnv)
       return { passed: res.status === 0, output: `${res.stdout}${res.stderr}` }
     })
+  // The earlier small run is set aside before anything else: only what these local checks decide may stand.
+  const kept = readPreReviewTests(task.runtimeDir, task.issueNumber)
+  writePreReviewTests(task.runtimeDir, task.issueNumber, null)
   const gates = run(env)
   if (!gates.passed) return { exitCode: 1, stdout: gates.output }
   // The brief's named tests the candidate does not hold go back to the Developer before any reviewer is dispatched.
   const missing = namedTestsMissing(task, fns)
-  if (missing.length === 0) return { exitCode: 0, stdout: gates.output }
+  if (missing.length === 0) return testsBeforeReviewers(task, context, gates.output, kept)
   fns.log?.(`local checks: ${missing.length} named Test Plan test(s) missing`)
   const listing = [
     "The frozen brief's Test Plan names tests the candidate does not hold. Each must exist, in that file and under that name, before review:",
     ...missing.map((line) => `- ${line.file} -t '${line.name}'`)
   ].join('\n')
   return { exitCode: 1, stdout: `${gates.output}\n${listing}`.trim() }
+}
+
+/** The most of a red gate's output the Developer's prompt quotes, from its end. */
+const GATE_OUTPUT_QUOTED_CHARS = 4000
+
+/**
+ * The text of a red small run, in the words a red test beside the reviewers is told in. It never exceeds what the
+ * Developer's prompt quotes, so its opening and first failure are not cut away: the failure lines are shortened, then
+ * each long line, then the list of further failing files (the blocking ones kept longest).
+ */
+function redBeforeReviewersText(recorded: RecordedRoundTests): string {
+  const text = (
+    result: RecordedRoundTests['result'],
+    lineLimit: number = GATE_OUTPUT_QUOTED_CHARS,
+    includeFlaky = true
+  ): string => {
+    const told = roundTestFailureOf(
+      {
+        'dispatch-reviewers': {
+          stdout: JSON.stringify({
+            round: recorded.round,
+            attempt: 1,
+            inputs: { manifest: { headSha: recorded.head } }
+          })
+        },
+        'run-round-tests': { stdout: JSON.stringify({ ...recorded, result }) }
+      } as unknown as Results,
+      includeFlaky
+    )
+    return [
+      TESTS_FIRST_RED_HEADER,
+      (told ?? '')
+        .replace('on the head both reviewers judged', 'on this head')
+        .replace(` (finding ${ROUND_TEST_FINDING_ID})`, '')
+        .replaceAll(`not part of finding ${ROUND_TEST_FINDING_ID}`, 'not part of what this turn fixes')
+    ]
+      .join('\n')
+      .split('\n')
+      .map((line) => (line.length > lineLimit ? `${line.slice(0, lineLimit)}…` : line))
+      .join('\n')
+  }
+  const fits = (told: string): boolean => told.length <= GATE_OUTPUT_QUOTED_CHARS
+  const shortened = (failure: RecordedRoundTestFailure, max: number): RecordedRoundTestFailure => ({
+    ...failure,
+    excerpt: failure.excerpt.slice(0, max)
+  })
+  let result = recorded.result
+  for (const max of [1500, 700, 300]) {
+    if (fits(text(result))) return text(result)
+    result = {
+      ...recorded.result,
+      ...(recorded.result.firstFailure ? { firstFailure: shortened(recorded.result.firstFailure, max) } : {}),
+      ...(recorded.result.otherFailures
+        ? { otherFailures: recorded.result.otherFailures.map((other) => shortened(other, max)) }
+        : {})
+    }
+  }
+  if (fits(text(result))) return text(result)
+  const summary = flakyRoundTestSummary(recorded.result, false, true)
+  const suffix = summary ? `\n\n${summary}` : ''
+  const truncated = '\nAdditional details about recorded files were shortened for this handoff.'
+  // Allow space for a blocking file and the true omissions even when the full flaky paths use the rest of the budget.
+  const budget = Math.max(1200, GATE_OUTPUT_QUOTED_CHARS - suffix.length - truncated.length)
+  const blocking = new Set(blockingRoundTests(result))
+  const files = [...(result.firstFailure ? [result.firstFailure] : []), ...(result.otherFailures ?? [])].sort(
+    (a, b) => Number(blocking.has(b.test)) - Number(blocking.has(a.test))
+  )
+  const [first, ...others] = files
+  const render = () => text({ ...result, ...(first ? { firstFailure: first } : {}), otherFailures: others }, 300, false)
+  let shortenedText = render()
+  while (shortenedText.length > budget && others.length > 0) {
+    others.pop()
+    shortenedText = render()
+  }
+  return `${shortenedText.slice(0, budget)}${truncated}${suffix}`
+}
+
+/** Keeps reviewer-facing test evidence independently of the result the local checks can reuse. */
+function saveRoundTestsSection(task: TaskInput, recorded: RecordedRoundTests, kind?: 'before-review-refusal'): void {
+  try {
+    writeRoundTestsSection(task.runtimeDir, task.issueNumber, recorded.round, renderRoundTestsSection(recorded), kind)
+  } catch (error) {
+    v2Of(task).log?.(`round tests: the section for the next reviewers was not written: ${String(error)}`)
+  }
+}
+
+/**
+ * The round's small selection, run after the local checks and before any reviewer when `reviewOrderOf` says so. A red
+ * result that blocks is a red gate, so the Developer is sent back and no reviewer starts; every other result lets the
+ * round go on, kept for the step beside the reviewers and told to them.
+ */
+async function testsBeforeReviewers(
+  task: TaskInput,
+  context: ActionContext,
+  gateOutput: string,
+  kept: ReturnType<typeof readPreReviewTests>
+): Promise<{ exitCode: number; stdout: string }> {
+  const fns = v2Of(task)
+  const passed = { exitCode: 0, stdout: gateOutput }
+  const head = worktreeHeadOf(task)
+  if (head === null || fns.runRoundTests === undefined) return passed
+  const { order, reason } = reviewOrderOf(task, head)
+  fns.log?.(
+    `local checks: the round's tests run ${order === 'tests-first' ? 'before' : 'beside'} the reviewers: ${reason}`
+  )
+  if (order !== 'tests-first') return passed
+  const blocks = (result: RecordedRoundTests['result']): boolean =>
+    result.outcome === 'failed' && (blockingRoundTests(result).length > 0 || (result.otherFailuresOmitted ?? 0) > 0)
+  // A time-limited flake clears this check only. A later local check must run the selection again.
+  const earlier = kept?.head === head ? (kept.result as RecordedRoundTests['result']) : null
+  const reusable =
+    earlier !== null &&
+    (earlier.outcome === 'passed' || earlier.outcome === 'failed') &&
+    !blocks(earlier) &&
+    !hasTimeLimitedRoundFlake(earlier)
+  const result = reusable ? earlier : await runSelection(task, context, head)
+  const recorded: RecordedRoundTests = { round: task.reviewRound(), head, result }
+  fns.log?.(`round tests: ${describeRoundTests(result, 'the head before its reviewers', head)}`)
+  if (blocks(result)) {
+    saveRoundTestsSection(task, recorded, 'before-review-refusal')
+    return { exitCode: 1, stdout: redBeforeReviewersText(recorded) }
+  }
+  try {
+    writePreReviewTests(task.runtimeDir, task.issueNumber, {
+      head,
+      result,
+      section: renderRoundTestsSection(recorded)
+    })
+  } catch (error) {
+    // The step beside the reviewers then runs the tests itself.
+    fns.log?.(`round tests: the result before the reviewers was not kept: ${String(error)}`)
+  }
+  return passed
 }
 
 /** The named tests of the frozen brief's Test Plan that the candidate lacks; none when the brief cannot be read. */
@@ -536,8 +739,158 @@ function namedTestsMissing(task: TaskInput, fns: V2Functions): NamedTestLine[] {
   return missingNamedTests(brief, task.worktreePath, fns.runNamedTest ?? runNamedTest, resolveCommandTimeoutMs())
 }
 
+/** The newest red-check send-back the run recorded, or null. */
+function newestRedCheckSendBack(results: Results): SendBack | null {
+  let newest: { seq: number; sendBack: SendBack } | null = null
+  for (const step of ['read-ci-once', 'reconcile-external-state'] as const) {
+    const result = results[step]
+    try {
+      const record = JSON.parse(result && 'stdout' in result ? String(result.stdout) : '') as {
+        seq?: number
+        sendBack?: SendBack | null
+      } | null
+      if (record?.sendBack?.kind !== 'ci-red' || typeof record.seq !== 'number') continue
+      if (newest === null || record.seq > newest.seq) newest = { seq: record.seq, sendBack: record.sendBack }
+    } catch {
+      // An unreadable record holds no send-back.
+    }
+  }
+  return newest?.sendBack ?? null
+}
+
 /**
- * The round's selected tests, run beside both reviewers on the head the round's reviewers were dispatched against.
+ * The test files a review round names to its plan, all tracked at `head`: those the frozen brief's Test Plan names,
+ * then those the last red required check reported as failed, read from the lines its send-back recorded. A source
+ * that cannot be read names nothing.
+ */
+function roundNamedTests(task: TaskInput, results: Results, head: string): string[] {
+  const listed = gitIn(task.worktreePath, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', head])
+  if (listed.status !== 0) return []
+  const tracked = listed.stdout.split('\0').filter(isTestFilePath)
+  let brief = ''
+  try {
+    brief = task.frozenBrief?.() ?? ''
+  } catch {
+    // The round still runs its plan; only the brief's files go unnamed.
+  }
+  const known = new Set(tracked)
+  const red = newestRedCheckSendBack(results)
+  const failed = red !== null && 'detail' in red ? filesNamedByLog(String(red.detail), tracked) : []
+  return [...new Set([...testPlanFiles(brief).filter((file) => known.has(file)), ...failed])]
+}
+
+/** One run's result as the driver log words it: the outcome, the first failure and the files that do not block. */
+function describeRoundTests(result: RecordedRoundTests['result'], judged: string, head: string): string {
+  const failed = result.outcome === 'failed' ? result.firstFailure : undefined
+  // The first failing case and its error are the record's own fields; a result recorded without them is read as before.
+  const errorLine = failed ? roundTestFailureLine(failed) : ''
+  const named = failed
+    ? `: first failure ${isUnnamedTest(failed.test) ? '' : `${failed.test} `}at ${failed.location}${errorLine ? `: ${errorLine}` : ''}`
+    : ''
+  // A failing file that fails at the base commit too is named apart, with the commit it was checked at.
+  const shared = result.outcome === 'failed' ? preExistingRoundTests(result) : []
+  const preExisting =
+    shared.length > 0 && result.baseCommit !== undefined
+      ? `; pre-existing, failing at the base ${result.baseCommit.slice(0, 12)} too: ${shared.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file is new, so the round is assessed as passed)' : ''}`
+      : ''
+  // Each flaky file is logged with the number of head attempts it passed.
+  const unstable = result.outcome === 'failed' ? flakyRoundTests(result) : []
+  const flaky =
+    unstable.length > 0
+      ? `${unstable.map(({ test, atHead }) => `; flaky, passing ${atHead?.attempts.length ?? 0} isolated attempts at the head and at the base ${(result.baseCommit ?? '').slice(0, 12)}: ${test}`).join('')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
+      : ''
+  // An unchanged failing file whose every failing case only outran a subprocess budget is named apart too.
+  const slow = result.outcome === 'failed' ? environmentRoundTests(result) : []
+  const environment =
+    slow.length > 0
+      ? `; environment, every failing case only outran a subprocess budget in a file the task did not change: ${slow.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
+      : ''
+  return `${result.outcome} for ${judged} at ${head.slice(0, 12)}${named}${preExisting}${flaky}${environment}${result.detail ? `: ${result.detail}` : ''}`
+}
+
+/** Runs `head`'s selected tests, the small plan when the default branch asks for it, as the result is recorded. */
+async function runSelection(
+  task: TaskInput,
+  context: ActionContext,
+  head: string
+): Promise<RecordedRoundTests['result']> {
+  const fns = v2Of(task)
+  if (fns.runRoundTests === undefined)
+    return { outcome: 'none', detail: 'no round-test function is wired for this run' }
+  // Only the default branch's own setting asks for a round's smaller plan; a read that fails asks for none.
+  let smallRound = false
+  try {
+    smallRound = fns.roundTestsSetting?.() === 'change'
+  } catch (error) {
+    fns.log?.(
+      `round tests: the default branch's round-tests setting could not be read, so the round runs the whole selection: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  const request = { head, ...(context.signal ? { signal: context.signal } : {}) }
+  let ran: RoundTestsResult
+  try {
+    const named = smallRound ? roundNamedTests(task, context.results, head) : []
+    ran = await fns.runRoundTests(smallRound ? { ...request, reviewRound: { named } } : request)
+    // The adapter refuses the whole selection for one named file its inventory does not hold.
+    if (ran.namedRefused) {
+      fns.log?.(
+        `round tests: the selection with ${named.length} named test file(s) planned nothing (${ran.detail ?? 'no reason given'}); asking once more without them`
+      )
+      ran = await fns.runRoundTests({ ...request, reviewRound: { named: [] } })
+    }
+  } catch (error) {
+    return {
+      outcome: 'unavailable',
+      detail: `the round tests threw: ${error instanceof Error ? error.message : String(error)}`
+    }
+  }
+  // A result for another head than the one judged is absent.
+  if (ran.head !== head)
+    return { outcome: 'unavailable', detail: `the round tests ran for ${ran.head.slice(0, 12)}, not the judged head` }
+  const failure = ran.outcome === 'failed' ? ran.firstFailure : undefined
+  return {
+    outcome: ran.outcome === 'failed' && failure === undefined ? 'unavailable' : ran.outcome,
+    ...(failure
+      ? {
+          firstFailure: {
+            test: sanitizeForgeText(failure.test, 200),
+            location: sanitizeForgeText(failure.location, 200),
+            excerpt: sanitizeForgeText(failure.excerpt, MAX_FAILURE_EXCERPT_CHARS),
+            ...recordedDirectory(failure.directory),
+            ...recordedBaseRun(failure.atBase),
+            ...recordedRerunFacts(failure),
+            ...recordedFailureRead(failure)
+          }
+        }
+      : {}),
+    ...(failure && ran.otherFailures && ran.otherFailures.length > 0
+      ? {
+          otherFailures: ran.otherFailures.slice(0, MAX_OTHER_FAILURES).map((other) => ({
+            test: sanitizeForgeText(other.test, 200),
+            location: sanitizeForgeText(other.location, 200),
+            excerpt: sanitizeForgeText(other.excerpt, MAX_FAILURE_EXCERPT_CHARS),
+            ...recordedDirectory(other.directory),
+            ...recordedBaseRun(other.atBase),
+            ...recordedRerunFacts(other),
+            ...recordedFailureRead(other)
+          })),
+          ...(ran.otherFailures.length > MAX_OTHER_FAILURES || (ran.otherFailuresOmitted ?? 0) > 0
+            ? {
+                otherFailuresOmitted:
+                  Math.max(0, ran.otherFailures.length - MAX_OTHER_FAILURES) + (ran.otherFailuresOmitted ?? 0)
+              }
+            : {})
+        }
+      : {}),
+    ...(ran.detail !== undefined ? { detail: sanitizeForgeText(ran.detail, 300) } : {}),
+    ...(ran.baseCommit !== undefined && /^[0-9a-f]{40,64}$/.test(ran.baseCommit) ? { baseCommit: ran.baseCommit } : {}),
+    wallMs: ran.wallMs
+  }
+}
+
+/**
+ * The round's selected tests, run beside both reviewers on the head the round's reviewers were dispatched against,
+ * unless the local checks already ran that head's selection (`testsBeforeReviewers`), whose result it then records.
  * The step records one result per round and head and exits zero for every outcome, so a red test never fails the
  * fan-out: the round's verdicts carry it (`recordedVerdicts`) and the Developer's prompt names it. A step re-entered
  * for the same round and head (a reviewer retry) reuses its own earlier `passed` or `failed` result, unless a ruling
@@ -552,44 +905,9 @@ export async function runRoundTestsStep(
   const dispatch = recordedDispatch(context.results)
   const round = dispatch?.round ?? task.reviewRound()
   const head = dispatch?.inputs?.manifest.headSha ?? worktreeHeadOf(task)
-  // The recorded result also goes to the round's run folder, beside its held verdicts, for the next round's reviewers.
-  // A write that fails costs the reviewers that section only: the step's own record stands.
-  const writeSection = (recorded: RecordedRoundTests): void => {
-    try {
-      writeRoundTestsSection(task.runtimeDir, task.issueNumber, recorded.round, renderRoundTestsSection(recorded))
-    } catch (error) {
-      fns.log?.(`round tests: the section for the next round's reviewers was not written: ${String(error)}`)
-    }
-  }
   const record = (result: RecordedRoundTests['result'], head: string): { exitCode: number; stdout: string } => {
-    const failed = result.outcome === 'failed' ? result.firstFailure : undefined
-    // The first failing case and its error are the record's own fields; a result recorded without them is read as before.
-    const errorLine = failed ? roundTestFailureLine(failed) : ''
-    const named = failed
-      ? `: first failure ${isUnnamedTest(failed.test) ? '' : `${failed.test} `}at ${failed.location}${errorLine ? `: ${errorLine}` : ''}`
-      : ''
-    // A failing file that fails at the base commit too is named apart, with the commit it was checked at.
-    const shared = result.outcome === 'failed' ? preExistingRoundTests(result) : []
-    const preExisting =
-      shared.length > 0 && result.baseCommit !== undefined
-        ? `; pre-existing, failing at the base ${result.baseCommit.slice(0, 12)} too: ${shared.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file is new, so the round is assessed as passed)' : ''}`
-        : ''
-    // A failing file that passed five isolated head attempts and the base run is logged as flaky and spends no turn.
-    const unstable = result.outcome === 'failed' ? flakyRoundTests(result) : []
-    const flaky =
-      unstable.length > 0
-        ? `; flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated attempts at the head and at the base ${(result.baseCommit ?? '').slice(0, 12)}: ${unstable.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
-        : ''
-    // An unchanged failing file whose every failing case only outran a subprocess budget is named apart too.
-    const slow = result.outcome === 'failed' ? environmentRoundTests(result) : []
-    const environment =
-      slow.length > 0
-        ? `; environment, every failing case only outran a subprocess budget in a file the task did not change: ${slow.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
-        : ''
-    fns.log?.(
-      `round tests: ${result.outcome} for round ${round} at ${head.slice(0, 12)}${named}${preExisting}${flaky}${environment}${result.detail ? `: ${result.detail}` : ''}`
-    )
-    writeSection({ round, head, result })
+    fns.log?.(`round tests: ${describeRoundTests(result, `round ${round}`, head)}`)
+    saveRoundTestsSection(task, { round, head, result })
     return ok(JSON.stringify({ round, head, result } satisfies RecordedRoundTests))
   }
   if (head === null)
@@ -605,8 +923,17 @@ export async function runRoundTestsStep(
     (previous.result.outcome === 'passed' || previous.result.outcome === 'failed')
   ) {
     fns.log?.(`round tests: reusing the ${previous.result.outcome} result for round ${round} at ${head.slice(0, 12)}`)
-    writeSection(previous)
+    saveRoundTestsSection(task, previous)
     return ok(JSON.stringify(previous))
+  }
+  // In the new order the required check runs beside the reviewers on a draft pull request, and decides the tests.
+  const onDraft = await draftRoundTests(task, context, head)
+  if (onDraft !== null) return record(onDraft, head)
+  // The local checks already ran this head's small selection; a ruling resume runs the tests again.
+  const before = readPreReviewTests(task.runtimeDir, task.issueNumber)
+  if (!rulingResumed && before !== null && before.head === head) {
+    fns.log?.(`round tests: using the result recorded before the reviewers at ${head.slice(0, 12)}`)
+    return record(before.result as RecordedRoundTests['result'], head)
   }
   // A run with no round-test function wired has nothing to report: the record stands, and the driver log stays as it was.
   if (fns.runRoundTests === undefined)
@@ -617,68 +944,7 @@ export async function runRoundTestsStep(
         result: { outcome: 'none', detail: 'no round-test function is wired for this run' }
       } satisfies RecordedRoundTests)
     )
-  let ran: RoundTestsResult
-  try {
-    ran = await fns.runRoundTests({ head, ...(context.signal ? { signal: context.signal } : {}) })
-  } catch (error) {
-    return record(
-      {
-        outcome: 'unavailable',
-        detail: `the round tests threw: ${error instanceof Error ? error.message : String(error)}`
-      },
-      head
-    )
-  }
-  // A result for another head than the one judged is absent.
-  if (ran.head !== head)
-    return record(
-      { outcome: 'unavailable', detail: `the round tests ran for ${ran.head.slice(0, 12)}, not the judged head` },
-      head
-    )
-  const failure = ran.outcome === 'failed' ? ran.firstFailure : undefined
-  return record(
-    {
-      outcome: ran.outcome === 'failed' && failure === undefined ? 'unavailable' : ran.outcome,
-      ...(failure
-        ? {
-            firstFailure: {
-              test: sanitizeForgeText(failure.test, 200),
-              location: sanitizeForgeText(failure.location, 200),
-              excerpt: sanitizeForgeText(failure.excerpt, MAX_FAILURE_EXCERPT_CHARS),
-              ...recordedDirectory(failure.directory),
-              ...recordedBaseRun(failure.atBase),
-              ...recordedRerunFacts(failure),
-              ...recordedFailureRead(failure)
-            }
-          }
-        : {}),
-      ...(failure && ran.otherFailures && ran.otherFailures.length > 0
-        ? {
-            otherFailures: ran.otherFailures.slice(0, MAX_OTHER_FAILURES).map((other) => ({
-              test: sanitizeForgeText(other.test, 200),
-              location: sanitizeForgeText(other.location, 200),
-              excerpt: sanitizeForgeText(other.excerpt, MAX_FAILURE_EXCERPT_CHARS),
-              ...recordedDirectory(other.directory),
-              ...recordedBaseRun(other.atBase),
-              ...recordedRerunFacts(other),
-              ...recordedFailureRead(other)
-            })),
-            ...(ran.otherFailures.length > MAX_OTHER_FAILURES || (ran.otherFailuresOmitted ?? 0) > 0
-              ? {
-                  otherFailuresOmitted:
-                    Math.max(0, ran.otherFailures.length - MAX_OTHER_FAILURES) + (ran.otherFailuresOmitted ?? 0)
-                }
-              : {})
-          }
-        : {}),
-      ...(ran.detail !== undefined ? { detail: sanitizeForgeText(ran.detail, 300) } : {}),
-      ...(ran.baseCommit !== undefined && /^[0-9a-f]{40,64}$/.test(ran.baseCommit)
-        ? { baseCommit: ran.baseCommit }
-        : {}),
-      wallMs: ran.wallMs
-    },
-    head
-  )
+  return record(await runSelection(task, context, head), head)
 }
 
 /**
@@ -783,6 +1049,55 @@ function failingTestLines(gate: ReadyGateResult): string {
     .filter((line) => line.startsWith('  ') && line.includes('.test.'))
     .slice(-40)
   return [...gate.failed.map((file) => `- ${file}`), ...(tail.length > 0 ? ['', ...tail] : [])].join('\n')
+}
+
+/** How many check names a send-back or a pause names. */
+const MAX_NAMED_CHECKS = 20
+
+/** Check names read from a hook's output, sanitized like a pause's text and bounded. */
+function namedChecks(names: readonly string[]): string {
+  const shown = names.slice(0, MAX_NAMED_CHECKS).map((name) => sanitizePublicPauseDetail(name))
+  return `${shown.join(', ')}${names.length > shown.length ? `, and ${names.length - shown.length} more` : ''}`
+}
+
+/**
+ * The checks that ran out of their time, when nothing else stopped this refused push: it was not stopped at its own
+ * limit, it names no test file, the hook's last line names the checks, and no blocking check failed. Null otherwise.
+ */
+function onlySlowChecks(gate: ReadyGateResult): string[] | null {
+  if (gate.passed || gate.timedOut || (gate.failed !== 'all' && gate.failed.length > 0)) return null
+  const stop = readPushHookStop(gate.output)
+  return stop.part === 'checks' && stop.failed.length === 0 && stop.timedOut.length > 0 ? stop.timedOut : null
+}
+
+/**
+ * Whether the tests are what refused a push: the hook's last line says so, or, with no such line (another repository's
+ * own hook), the push names failing test files.
+ */
+function testsRefused(gate: ReadyGateResult): boolean {
+  const { part } = readPushHookStop(gate.output)
+  return part === null ? gate.failed !== 'all' && gate.failed.length > 0 : part === 'tests'
+}
+
+/** The send-back's text for a refused ready push that no test failed in: the part that refused, and its checks. */
+function refusedByHookText(head: string, gate: ReadyGateResult): string {
+  const approved = `both reviewers approved ${head}, but the ready push refused it`
+  if (gate.refusedBeforeHook)
+    return `${approved} before the hook ran.\n\n${fenced(boundedPushOutput(gate.output, 'tail'))}\n\nResolve it, publish with publish_changes, then finish your turn.`
+  const stop = readPushHookStop(gate.output)
+  const checks =
+    stop.part === 'checks'
+      ? [
+          ...(stop.failed.length > 0 ? [`Failed checks: ${namedChecks(stop.failed)}.`] : []),
+          ...(stop.timedOut.length > 0 ? [`Checks that ran out of their time: ${namedChecks(stop.timedOut)}.`] : [])
+        ]
+      : []
+  const refusal =
+    stop.part === null
+      ? "the repository's pre-push hook refused the push."
+      : `the ${stop.part} step of the pre-push hook stopped the push.`
+  const output = boundedPushOutput(gate.output, stop.part === 'checks' ? 'failing' : 'tail')
+  return `${approved}: ${[refusal, ...checks].join('\n')}\n\nFrom the hook's output (untrusted):\n\n${fenced(output)}\n\nFix what stopped the push, publish with publish_changes, then finish your turn.`
 }
 
 /**
@@ -893,7 +1208,7 @@ function explicitCommandsRefused(
 export async function readyPush(
   task: TaskInput,
   context: ActionContext
-): Promise<{ exitCode: number; stdout: string }> {
+): Promise<{ exitCode: number; stdout: string; refused?: true }> {
   const { results } = context
   const fns = v2Of(task)
   const head = approvedHead(task, results, 'ready-push')
@@ -978,12 +1293,25 @@ export async function readyPush(
       )
   }
   const now = nowOf(fns)
-  const started = now()
-  const rawGate = await fns.runReadyGate({
-    head,
-    ...(context.signal ? { signal: context.signal } : {}),
-    ...(deferTests ? { deferTests: true } : {})
-  })
+  const runGate = () =>
+    fns.runReadyGate({
+      head,
+      ...(context.signal ? { signal: context.signal } : {}),
+      ...(deferTests ? { deferTests: true } : {})
+    })
+  let started = now()
+  let rawGate = await runGate()
+  let slowChecks = onlySlowChecks(rawGate)
+  // A push that only slow checks stopped says nothing about the code: the same push is made once more.
+  if (slowChecks !== null) {
+    context.signal?.throwIfAborted()
+    fns.log?.(
+      `ready push: only checks that ran out of their time stopped the push of ${head.slice(0, 12)} (${namedChecks(slowChecks)}); pushing it once more`
+    )
+    started = now()
+    rawGate = await runGate()
+    slowChecks = onlySlowChecks(rawGate)
+  }
   // A refused push whose failing files all rule flaky, pre-existing or environment is no send-back: the file-level test rule.
   const ruled = await ruleReadyFailures(fns, rawGate, head, started, context.signal)
   const gate = ruled.gate
@@ -1133,10 +1461,35 @@ export async function readyPush(
       })
     }
   }
+  if (slowChecks !== null) {
+    // Stopped the same way twice: the approved head and both verdicts stay, and the failure count is not raised.
+    const detail = `checks ran out of their time (${namedChecks(slowChecks)}) on both ready pushes of ${head}; the approved code was not changed, and the same head is pushed again on the retry.`
+    pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'other' })
+    // A refusal leaves this step unrecorded, so the retry runs it again on the same head: a recorded result would
+    // send the run on to a Developer turn for a failure that is no code's.
+    return {
+      exitCode: BACK,
+      refused: true,
+      stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+        readyPushFailures: latestRecord(results)?.readyPushFailures ?? 0,
+        decision: { type: 'pause', reason: 'infrastructure', detail },
+        outcome: 'checks-timed-out',
+        head,
+        events
+      })
+    }
+  }
+  const testsFailed = testsRefused(gate)
   const failures = (latestRecord(results)?.readyPushFailures ?? 0) + 1
   if (failures >= READY_PUSH_FAILURE_LIMIT) {
     ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())
-    const detail = `the ready push failed ${failures} consecutive times; failing test files: ${gate.failed === 'all' ? 'all' : gate.failed.join(', ')}`
+    const stoppedPart = readPushHookStop(gate.output).part
+    const cause = testsFailed
+      ? `failing test files: ${gate.failed === 'all' ? 'all' : gate.failed.join(', ')}`
+      : stoppedPart === null
+        ? 'the last one was refused with no failing test named'
+        : `the last one was stopped by the ${stoppedPart} step`
+    const detail = `the ready push failed ${failures} consecutive times; ${cause}`
     pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
     return {
       exitCode: BACK,
@@ -1154,7 +1507,9 @@ export async function readyPush(
     task,
     results,
     'ready-refused',
-    `both reviewers approved ${head}, but the ready push refused it: the selected tests failed.\n\n${failingTestLines(gate)}${failureRulingLines(failureRuling)}\n\nThe ready push runs the selected test files on the approved head through the repository's pre-push hook in ready mode. Run the named failing files before publishing your fix; when the files are unknown, run the full selection.`,
+    testsFailed
+      ? `both reviewers approved ${head}, but the ready push refused it: the selected tests failed.\n\n${failingTestLines(gate)}${failureRulingLines(failureRuling)}\n\nThe ready push runs the selected test files on the approved head through the repository's pre-push hook in ready mode. Run the named failing files before publishing your fix; when the files are unknown, run the full selection.`
+      : refusedByHookText(head, gate),
     {
       readyPushFailures: failures,
       outcome: 'refused',
@@ -1185,6 +1540,7 @@ function recordedFailureRuling(ruling: ReadyFailureRuling): ReadyFailureRuling {
               attempts: file.atHead.attempts
                 .slice(0, ROUND_TEST_HEAD_ATTEMPTS)
                 .flatMap((attempt) => recordedAttempt(attempt) ?? []),
+              ...(file.atHead.timedOut === true ? { timedOut: true } : {}),
               ...(file.atHead.detail !== undefined ? { detail: sanitizeForgeText(file.atHead.detail, 300) } : {})
             }
           }
@@ -1329,6 +1685,8 @@ export async function openPullRequestStep(
     fns.endStoragePushes()
     return forward(open.number, false, [])
   }
+  // A draft opened beside the reviewers is this task's pull request: it is made ready rather than opened again.
+  const draft = fns.findDraftPullRequest ? requiredRead(fns.findDraftPullRequest) : null
   const stagedBody = safeRead(fns.stagedPullRequest)
   const command = readyGateCommand(results, task.worktreePath)
   const staged =
@@ -1344,7 +1702,26 @@ export async function openPullRequestStep(
       { outcome: 'no-staged-body', head, events: [] }
     )
   }
-  const opened = await fns.openPullRequest(staged)
+  let opened = draft === null ? await fns.openPullRequest(staged) : await promoteDraft(fns, draft.number, staged)
+  if (draft !== null && !opened.ok) {
+    // Writing the body and marking ready are safe to repeat; a second failure is the code host's, not the Developer's.
+    fns.log?.(`draft: ${opened.reason}; trying once more`)
+    opened = await promoteDraft(fns, draft.number, staged)
+    if (!opened.ok) {
+      const detail = `both reviewers approved ${head}, but ${opened.reason}. The approvals are not at fault and no Developer turn was sent; resume once the code host accepts the write.`
+      pauseThrough(task, 'open-pull-request', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      return {
+        exitCode: BACK,
+        stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+          counters: previous?.counters ?? NO_COUNTERS,
+          decision: { type: 'pause', reason: 'infrastructure', detail },
+          outcome: 'ready-mark-failed',
+          head,
+          events: []
+        })
+      }
+    }
+  }
   if (!opened.ok) {
     return sendBackAfterApproval(
       task,
@@ -1695,6 +2072,122 @@ export function requiredCiOwed(results: Results): { workflow: string; check: str
 const describeFailure = (failure: ClassifiedFailure): string =>
   `${failure.job} (job ${failure.jobId}${failure.step ? `, step "${failure.step}"` : ''}${failure.url ? `, ${failure.url}` : ''}${failure.diagnostic ? `: ${failure.diagnostic}` : ''})`
 
+/** A head's red that is only the code host's silence: its failed jobs, and the workflow runs to ask to run again. */
+type SilentRed = { jobs: { id: number; name: string }[]; runIds: number[] }
+
+/**
+ * Whether everything that failed on `head` is red only because the code host gave no answer; null makes it an ordinary
+ * red. Every failed job's own log must show it (`readJobSilentHost`), and only those jobs' own workflow runs are asked
+ * to run again, so an advisory run, which the failing list leaves out, is never touched. A failed workflow run has no
+ * log: it is covered only when it is one of those runs and had a failing job. `seen` keeps each job's answer, since a
+ * completed job's log never changes.
+ */
+function silentRedOn(task: TaskInput, fns: V2Functions, head: string, seen: Map<number, boolean>): SilentRed | null {
+  const failing = requiredRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head)) ?? []
+  const jobs = failing.filter((run) => run.detail === undefined)
+  if (jobs.length === 0) return null
+  const read = fns.readJobSilentHost ?? ((jobId: number) => readJobRedOnlyForSilentHost(jobId))
+  for (const job of jobs) {
+    let silent = seen.get(job.id)
+    if (silent === undefined) {
+      silent = safeRead(() => read(job.id)) === true
+      seen.set(job.id, silent)
+    }
+    if (!silent) return null
+  }
+  // A job with no known workflow run cannot be asked to run again.
+  if (jobs.some((job) => job.workflowRunId === undefined)) return null
+  const runIds = [...new Set(jobs.map((job) => job.workflowRunId as number))]
+  const uncovered = failing.some(
+    (run) => run.detail !== undefined && (!runIds.includes(run.id) || run.detail.includes('with no failing job'))
+  )
+  if (uncovered) return null
+  return { jobs: jobs.map((job) => ({ id: job.id, name: job.name })), runIds }
+}
+
+/** The wait before each rerun of a silent red, from when that red was first seen; its length is the most ever asked. */
+const SILENT_RERUN_WAITS_MS = [60_000, 180_000, 300_000] as const
+
+/** One rerun request of a silent red. `round` counts the reruns of its head; one rerun may name several runs. */
+type SilentRerun = { head: string; runId: number; checkRunIds: number[]; round: number; refused?: true }
+
+const silentRerunsPath = (task: TaskInput): string =>
+  join(task.runtimeDir, ENGINE_RUNS_DIRNAME, String(task.issueNumber), 'silent-reruns.json')
+
+/** The reruns asked so far, kept in the task's run folder; null when the file is there and cannot be read. */
+function readSilentReruns(task: TaskInput): SilentRerun[] | null {
+  const valid = (entry: SilentRerun) =>
+    typeof entry?.head === 'string' &&
+    typeof entry.runId === 'number' &&
+    typeof entry.round === 'number' &&
+    Array.isArray(entry.checkRunIds)
+  try {
+    const parsed = JSON.parse(readFileSync(silentRerunsPath(task), 'utf8')) as unknown
+    return Array.isArray(parsed) && (parsed as SilentRerun[]).every(valid) ? (parsed as SilentRerun[]) : null
+  } catch (error) {
+    return (error as { code?: string }).code === 'ENOENT' ? [] : null
+  }
+}
+
+function writeSilentReruns(task: TaskInput, requests: SilentRerun[]): void {
+  mkdirSync(dirname(silentRerunsPath(task)), { recursive: true })
+  writeFileSync(silentRerunsPath(task), JSON.stringify(requests), { mode: 0o600 })
+}
+
+/**
+ * The reruns of a silent red over one wait's polls: each call waits, asks the code host to run the failed jobs again,
+ * or says why the run must pause. A request is on disk before it is made, so a restarted driver goes on counting; it
+ * stays out of the ledger of the required check's own reruns.
+ */
+function silentRerunner(task: TaskInput, fns: V2Functions, head: string, wallNow: () => number) {
+  let firstSeen: { red: string; at: number } | null = null
+  return (silent: SilentRed): { waiting: string } | { pause: string } => {
+    const names = silent.jobs.map((job) => `${sanitizeForgeText(job.name, 200)} (job ${job.id})`).join(', ')
+    const what = `The check(s) ${names} on ${head}, workflow run(s) ${silent.runIds.join(', ')}, are red only because the code host gave no answer`
+    const requests = readSilentReruns(task)
+    if (requests === null)
+      return {
+        pause: `${what}, and the file of reruns already asked (${silentRerunsPath(task)}) cannot be read, so none is asked. No Developer turn was sent; repair the file or rerun the check yourself, then resume.`
+      }
+    const ofHead = requests.filter((request) => request.head === head)
+    const asked = new Set(ofHead.map((request) => request.round)).size
+    const checkRunIds = silent.jobs.map((job) => job.id).sort((a, b) => a - b)
+    // While a red check run is one a rerun was asked for, its failure is the old one and never that rerun's result.
+    if (ofHead.some((request) => !request.refused && request.checkRunIds.some((id) => checkRunIds.includes(id))))
+      return { waiting: `rerun ${asked} of the failed jobs on ${head} is not visible yet` }
+    const wait = SILENT_RERUN_WAITS_MS[asked]
+    if (wait === undefined)
+      return {
+        pause: `${what}, still after ${asked} reruns were asked. No Developer turn was sent; rerun the check once the code host answers, then resume.`
+      }
+    const red = checkRunIds.join(',')
+    if (firstSeen?.red !== red) firstSeen = { red, at: wallNow() }
+    if (wallNow() - firstSeen.at < wait) return { waiting: `${what}; rerun ${asked + 1} waits ${wait / 60_000} min` }
+    const round = asked + 1
+    const made: SilentRerun[] = []
+    for (const runId of silent.runIds) {
+      made.push({ head, runId, checkRunIds, round })
+      writeSilentReruns(task, [...requests, ...made])
+      fns.log?.(
+        `asking the code host to run the failed jobs of run ${runId} again on ${head} (rerun ${round} of ${SILENT_RERUN_WAITS_MS.length}), no answer from it in ${names}`
+      )
+      try {
+        ;(task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs)(runId)
+      } catch (error) {
+        writeSilentReruns(task, [...requests, ...made.map((request) => ({ ...request, refused: true as const }))])
+        const why = sanitizeForgeText(
+          (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '',
+          300
+        )
+        return {
+          pause: `${what}, and the code host refused to rerun run ${runId}: ${why}. Reruns asked: ${round}. No Developer turn was sent; rerun the check yourself, then resume.`
+        }
+      }
+    }
+    return { waiting: `rerun ${round} of the failed jobs on ${head} was asked` }
+  }
+}
+
 /**
  * The CI read of a head that owes a required check, whether its ready push deferred its selected tests or ran them locally (version 2 only). Polled within the gate poll
  * budget, each poll reads two things: the strict required-CI verdict (`readRequiredCi` — the configured workflow's
@@ -1724,8 +2217,12 @@ async function readRequiredCiStep(
   const loop = loopOf(task, results)
   const now = nowOf(fns)
   const started = now()
-  // The head's rerun requests, shared with the generic CI read and checkpointed with every record this step writes.
-  let ledger: RerunLedger = recordedRerunLedger(results)
+  // The head's rerun requests, shared with the generic CI read and the draft's own wait, and checkpointed with every
+  // record this step writes.
+  const draftReruns = draftRerunsOf(task)
+  let ledger: RerunLedger = mergeRerunLedgers(recordedRerunLedger(results), draftReruns)
+  // A head whose failed jobs the draft's wait already ran again is not rerun a second time.
+  const rerunOnDraft = draftReruns.some((intent) => intent.head === owed.head)
   // The intents this execution has asked for, so a checkpointed one is the only kind asked again.
   const askedHere = new Set<string>()
   const base: { head: string; requiredCi: typeof owed; rerunLedger: RerunLedger } = {
@@ -1869,6 +2366,7 @@ async function readRequiredCiStep(
     redAttempt: number,
     checks: string[]
   ): 'none' | 'waiting' | 'asked-now' => {
+    if (rerunOnDraft) return 'none'
     unchanged.autoRerun ??= recordedAutoRerun(results, owed.head) ?? undefined
     const known = unchanged.autoRerun
     if (known !== undefined)
@@ -1894,8 +2392,18 @@ async function readRequiredCiStep(
     )
     return 'asked-now'
   }
+  const silentJobs = new Map<number, boolean>()
+  const rerunSilent = silentRerunner(task, fns, owed.head, wallNow)
   for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
-    const strict = fns.readRequiredCi!({ ...owed, now: wallNow() }, progress?.observe)
+    let view: RequiredCiView | null = null
+    const read = fns.readRequiredCi!({ ...owed, now: wallNow() }, (seen) => {
+      view = seen
+      progress?.observe(seen)
+    })
+    // A required check skipped while the pull request was a draft is no failure of the head: its new run is awaited.
+    const strict: RequiredCiRead = skippedForDraftOnly(fns, owed, read, view)
+      ? { state: 'pending', detail: `${owed.check} was skipped for the draft; its new run is awaited` }
+      : read
     progress?.result(strict)
     // A required-CI read that failed after its bound is not the tests passing, not failing and not pending: it is an
     // infrastructure stop that names the read and the bound it spent (the retry owner's own message).
@@ -1988,7 +2496,7 @@ async function readRequiredCiStep(
         const evidence = strict.failures
           .map((failure) => `${failure.job}: ${failure.diagnostic ?? failure.kind}`)
           .join('; ')
-        if (spent >= MAX_EXTERNAL_RERUNS_PER_HEAD)
+        if (rerunOnDraft || spent >= MAX_EXTERNAL_RERUNS_PER_HEAD)
           return pause(
             `${externalRerunCapDetail(owed.head, [owed.check], spent, ledger, { runId: strict.runId, runUrl: strict.runUrl, check: owed.check })} Failing: ${strict.failures.map(describeFailure).join('; ')}.`,
             { failures: strict.failures, runId: strict.runId, rerunAttempts: spent },
@@ -2060,6 +2568,19 @@ async function readRequiredCiStep(
         `${strict.detail} (${strict.url ?? `job ${strict.jobId}`}); the ${strict.bound === 'queue' ? 'queue' : 'execution'} bound is not a code failure. No Developer turn was sent and nothing was rerun; resolve the runner, then resume — only a successful run on this head completes the task.`,
         { stalled: strict.bound, jobId: strict.jobId }
       )
+    const silent = generic === 'red' ? silentRedOn(task, fns, owed.head, silentJobs) : null
+    if (silent !== null) {
+      // Nothing a Developer could change: the code host is asked to run the failed jobs again.
+      const step = rerunSilent(silent)
+      if ('pause' in step) return pause(step.pause, {}, 'infrastructure', 'forge-unreadable')
+      last = step.waiting
+      if (!recheck && strict.state === 'pending') {
+        const conflict = conflictSendBack()
+        if (conflict !== null) return conflict
+      }
+      if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
+      continue
+    }
     if (generic === 'red') {
       // Another required mechanical check failed: the ordinary CI send-back, with its failing checks.
       const failingRuns =
@@ -2136,6 +2657,27 @@ async function readRequiredCiStep(
     {},
     'poll-budget'
   )
+}
+
+/** Whether a red strict read is only jobs skipped for a draft that still wait for their new run. */
+function skippedForDraftOnly(
+  fns: V2Functions,
+  owed: { workflow: string; head: string },
+  read: RequiredCiRead,
+  view: RequiredCiView | null
+): boolean {
+  if (read.state !== 'red' || !fns.skippedForDraft || view === null) return false
+  return read.failures.every((failure) => {
+    const job = view.jobs?.find((candidate) => candidate.id === failure.jobId)
+    return (
+      job?.conclusion === 'skipped' &&
+      fns.skippedForDraft!(
+        owed.head,
+        { conclusion: job.conclusion, startedAt: job.started_at, runCreatedAt: view.run?.created_at ?? null },
+        owed.workflow
+      )
+    )
+  })
 }
 
 /**
@@ -2313,7 +2855,8 @@ function reconcileSendBack(
  * under the every-run-completed rule (`fetchSettledCiConclusion`), never waited on. Red records the CI send-back —
  * each failing check by name and run, and the failure lines of each failed job — and routes to the Developer, so a
  * fresh run re-entering a pull request whose CI turned red after publication starts with the turn that fixes it.
- * Null when the head cannot be read or CI is not red: the run attaches as before.
+ * Null when the head cannot be read or CI is not red: the run attaches as before. Null too when the default branch names
+ * a required check and the red is only the code host's silence: the required-CI wait asks for the rerun.
  */
 function reconcileCiRed(
   task: TaskInput,
@@ -2325,6 +2868,8 @@ function reconcileCiRed(
   const conclusion = requiredRead(() => (task.bound?.fetchSettledCiConclusion ?? fetchSettledCiConclusion)(head))
   if (conclusion !== 'red') return null
   const fns = v2Of(task)
+  const policy = safeRead(() => (fns.requiredCiPolicy ? fns.requiredCiPolicy() : (fns.readyTestsPolicy?.() ?? null)))
+  if (policy && 'workflow' in policy && silentRedOn(task, fns, head, new Map()) !== null) return null
   const failingChecks =
     requiredRead(() =>
       (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head).map(describeFailingCheckRun)

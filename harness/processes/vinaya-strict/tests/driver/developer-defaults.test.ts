@@ -3,13 +3,21 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
+import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { createBroker } from '@harness/kernel/tools/host/broker'
+import { vinayaBrokerPolicies } from '@harness/workflow/integration/policies/vinaya-policies'
 import {
   boundedPushOutput,
+  defaultOpenTaskPullRequest,
+  type PullRequestOpenIo,
   defaultBuildVendoredCliIfMissing,
   defaultCommitWorktree,
   pullRequestAddressFromCreateOutput,
-  pullRequestAddressOfOutcome
+  pullRequestAddressOfOutcome,
+  readPushHookStop
 } from '@harness/workflow/loops/dev-review/driver/developer-defaults.js'
+import { installVinayaCheckRegistry, coreCheckRegistry } from '../../checks/registry'
+installVinayaCheckRegistry()
 import {
   createGeneratedOutputControl,
   openMergeFilesInConflict
@@ -381,5 +389,132 @@ describe.each(INNER_FORMS)('an inner repository of the default branch (inner .gi
       expect(() => defaultCommitWorktree(root, 'Chore: nothing')).toThrow('nothing to commit')
       expect(inner.starts()).toEqual([])
     })
+  })
+})
+
+describe('the command that opens a draft', () => {
+  /** A forge that holds what `gh pr create` opened, and the real effect record over a temporary store. */
+  function forge() {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-draft-open-'))
+    const commands: string[][] = []
+    const open: { number: number; draft: boolean }[] = []
+    const searches: string[] = []
+    const io: PullRequestOpenIo = {
+      runId: () => 'run-draft-open',
+      gh: (args) => {
+        commands.push(args)
+        open.push({ number: 70 + open.length, draft: args.includes('--draft') })
+        return `${address}`
+      },
+      findOpen: () => {
+        searches.push('open')
+        return open.find((pr) => !pr.draft) ?? null
+      },
+      findDraft: () => {
+        searches.push('draft')
+        return open.find((pr) => pr.draft) ?? null
+      },
+      store: () => defaultControlStoreDeps(() => root),
+      broker: () => createBroker({ ...vinayaBrokerPolicies(), launchRecords: { matchesRun: () => true } })
+    }
+    const input = {
+      task: 3339,
+      branch: 'task/x/3',
+      title: 'The title',
+      body: 'The body',
+      round: 1,
+      agent: 'claude' as const,
+      repo: null
+    }
+    return { commands, open, searches, io, input, dispose: () => rmSync(root, { recursive: true, force: true }) }
+  }
+
+  test('the command that opens a draft carries --draft and is confirmed by the search for a draft', () => {
+    const f = forge()
+    try {
+      expect(defaultOpenTaskPullRequest({ ...f.input, draft: true }, f.io)).toEqual({ number: 70, url: address })
+      expect(f.commands).toHaveLength(1)
+      expect(f.commands[0]?.slice(0, 3)).toEqual(['pr', 'create', '--draft'])
+      expect(new Set(f.searches)).toEqual(new Set(['draft']))
+    } finally {
+      f.dispose()
+    }
+  })
+
+  test('the command that opens a draft does not make the final opening of the task read as already done', () => {
+    const f = forge()
+    try {
+      defaultOpenTaskPullRequest({ ...f.input, draft: true }, f.io)
+      f.open.length = 0
+      expect(defaultOpenTaskPullRequest(f.input, f.io)).not.toBeNull()
+      expect(f.commands).toHaveLength(2)
+      expect(f.commands[1]).not.toContain('--draft')
+    } finally {
+      f.dispose()
+    }
+  })
+})
+
+describe('readPushHookStop reads what stopped the push', () => {
+  const stopLine = (part: string) =>
+    `vinaya pre-push: the ${part} step stopped this push — its findings are printed above; with none above it did not start, so install the dependencies and try again`
+
+  /** The check command's own output in a throwaway repository holding only these checks, then the hook's stop line. */
+  const checksStop = (): string => {
+    const repo = mkdtempSync(join(tmpdir(), 'vinaya-hook-stop-repo-'))
+    const home = mkdtempSync(join(tmpdir(), 'vinaya-hook-stop-home-'))
+    try {
+      const script = (file: string, body: string) => {
+        writeFileSync(join(repo, file), `#!/bin/sh\n${body}\n`)
+        chmodSync(join(repo, file), 0o755)
+        return `./${file}`
+      }
+      const failing = script('fail.sh', 'exit 1')
+      const checks = {
+        'team/passes': { run: script('pass.sh', 'exit 0'), scope: 'full' },
+        'team/skipped': { run: failing, scope: 'full', requiresOpenPr: true },
+        'team/slow': { run: script('slow.sh', 'exec sleep 30'), scope: 'full', timeoutMs: 500 },
+        'team/broken': { run: failing, scope: 'full' },
+        'team/advice': { run: failing, scope: 'full', advisory: true }
+      }
+      writeFileSync(join(repo, 'vinaya.config.json'), JSON.stringify({ checks }))
+      const result = Bun.spawnSync(['bun', join(import.meta.dir, '../../checks/check.ts'), '--all', '--local'], {
+        cwd: repo,
+        env: {
+          ...process.env,
+          HOME: home,
+          VINAYA_CHECK_EXCLUDE: coreCheckRegistry()
+            .map((spec) => spec.name)
+            .join(',')
+        }
+      })
+      return `${result.stdout.toString()}${result.stderr.toString()}${stopLine('checks')}\n`
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  test('the real output of the check command gives the part and the two lists', () => {
+    const output = checksStop()
+    // Every state the lists must tell apart is in the output that was read.
+    for (const mark of ['✓ team/passes', '· team/skipped', '✗ team/slow', '✗ team/broken', '✗ team/advice'])
+      expect(output).toContain(mark)
+    expect(readPushHookStop(output)).toEqual({ part: 'checks', failed: ['team/broken'], timedOut: ['team/slow'] })
+  }, 120_000)
+
+  for (const part of ['lint', 'typecheck', 'tests', 'test selection']) {
+    test(`the ${part} step is named, with no check`, () => {
+      const output = `✓ team/passes: pass (3ms)\nsomething is wrong\n${stopLine(part)}`
+      expect(readPushHookStop(output)).toEqual({ part, failed: [], timedOut: [] })
+    })
+  }
+
+  test('the last stop line wins over one a step printed', () => {
+    expect(readPushHookStop(`${stopLine('checks')}\nmore\n${stopLine('tests')}`).part).toBe('tests')
+  })
+
+  test('an output with neither line gives no part and no check', () => {
+    expect(readPushHookStop('our own hook\nrefused')).toEqual({ part: null, failed: [], timedOut: [] })
   })
 })

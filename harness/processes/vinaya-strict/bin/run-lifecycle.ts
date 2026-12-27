@@ -94,6 +94,8 @@ import {
   isDriverPidAlive,
   isHostRepairPause,
   missingEscalationNextStep,
+  askAboutUnretriedPause,
+  askPersonAgain,
   ReplayedResolutionError,
   readDriverLock,
   readEscalationRecord,
@@ -119,6 +121,7 @@ import {
   isUsageLimitPauseDetail,
   isGitHubRateLimitError,
   isForgeOutagePauseDetail,
+  isGitHubConnectionFailure,
   isSelfResumingPauseDetail,
   engineUsageLimitWaitMs,
   engineRateLimitWaitMs,
@@ -127,6 +130,7 @@ import {
   usageLimitAgentFromDetail,
   usageLimitResetFromDetail
 } from '../loops/dev-review/driver/round-assess'
+import { detectSignInRefusal, signedInAgain, signInAgentFromDetail } from '../loops/dev-review/driver/sign-in-refusal'
 import { removedRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
 import type { HeldCleanVerdict } from '../loops/dev-review/driver/reviewer-dispatch'
 import type { ParsedLaunch } from '../loops/dev-review/dispatch/dispatch'
@@ -625,6 +629,10 @@ export interface ResumeDeps {
   readEscalationRecord: (task: number, escalationId: string) => EscalationRecord | null
   readResolution: (task: number, escalationId: string) => ResolutionRecord | null
   resolveEscalation: typeof resolveEscalation
+  /** Records the question of a pause that asked nobody, once nothing will retry it; absent, none is recorded. */
+  askAboutUnretriedPause?: typeof askAboutUnretriedPause
+  /** Records a waiting pause's question once more, from its stored record if there is one; absent, none is repeated. */
+  askPersonAgain?: (task: number, escalationId: string) => void
   bindPauseToPullRequest: typeof bindPauseToPullRequest
   fetchPrBody: (pr: number) => string
   taskFromPrBody: (body: string) => number | null
@@ -648,6 +656,8 @@ export interface ResumeDeps {
   infrastructureRetries: (task: number, root?: string) => number | null
   /** Why the Engine may not continue the task's pause — the removed runner recorded it — or null when it may; absent, none. */
   removedRunnerRefusal?: (root: string, task: number) => string | null
+  /** Why a resume of this task may not start at all; `null` when it may. Asked before anything is read or used up. */
+  startRefusal?: (task: number) => string | null
 }
 
 export const liveResumeDeps: ResumeDeps = {
@@ -656,6 +666,11 @@ export const liveResumeDeps: ResumeDeps = {
   readEscalationRecord: (task, escalationId) => readEscalationRecord(task, escalationId),
   readResolution: readResolutionRecord,
   resolveEscalation,
+  askAboutUnretriedPause,
+  askPersonAgain: (task, escalationId) => {
+    const record = readEscalationRecord(task, escalationId)
+    if (record !== null) askPersonAgain(record)
+  },
   bindPauseToPullRequest,
   fetchPrBody,
   taskFromPrBody,
@@ -753,6 +768,8 @@ export interface RulingWatch {
    * policy) is continued by the watch as the driver's own, with no ruling, within the task's automatic recovery budget.
    */
   inputRecovery?: boolean
+  /** Whether a signed-out agent has signed in again since `pausedAt`; absent, the host's own check. */
+  signedInAgain?: (agent: AgentName, pausedAt: string) => boolean
 }
 
 type RateLimitPullRequest = { number: number; state: PrOpenState }
@@ -776,6 +793,7 @@ export async function readRateLimitBranchPr(
     headRefName: string
     baseRefName: string
     isCrossRepository: boolean
+    isDraft?: boolean
   }
   let pulls: ListedPullRequest[]
   try {
@@ -793,7 +811,7 @@ export async function readRateLimitBranchPr(
         '--state',
         'all',
         '--json',
-        'number,state,headRefName,baseRefName,isCrossRepository'
+        'number,state,headRefName,baseRefName,isCrossRepository,isDraft'
       ],
       options
     )
@@ -816,6 +834,7 @@ export async function readRateLimitBranchPr(
       number: number
       state: string
       merged_at?: string | null
+      draft?: boolean
       head: { ref: string; repo?: { full_name?: string } | null }
       base: { ref: string }
     }[]
@@ -824,13 +843,19 @@ export async function readRateLimitBranchPr(
       state: pr.merged_at ? 'MERGED' : pr.state === 'open' ? 'OPEN' : 'CLOSED',
       headRefName: pr.head.ref,
       baseRefName: pr.base.ref,
-      isCrossRepository: pr.head.repo?.full_name?.toLowerCase() !== repository.toLowerCase()
+      isCrossRepository: pr.head.repo?.full_name?.toLowerCase() !== repository.toLowerCase(),
+      isDraft: pr.draft
     }))
   }
   const own = pulls.filter(
     (pr) => pr.headRefName === branch && pr.baseRefName === base && pr.isCrossRepository === false
   )
-  return own.find((pr) => pr.state === 'OPEN') ?? own[0] ?? null
+  const isOpenDraft = (pr: ListedPullRequest) => pr.state === 'OPEN' && pr.isDraft === true
+  const open = own.find((pr) => pr.state === 'OPEN' && !isOpenDraft(pr))
+  if (open) return open
+  // An open draft is a task still in review: no closed pull request beside it ends the wait, only a merged one.
+  if (own.some(isOpenDraft)) return own.find((pr) => pr.state === 'MERGED') ?? null
+  return own[0] ?? null
 }
 
 export type WatchResult =
@@ -851,6 +876,62 @@ export type WatchResult =
 
 /** The longest one sleep of a usage-limit wait lasts; the pause's resolution is read after each. */
 export const USAGE_LIMIT_WAIT_SLICE_MS = 30_000
+
+/** How long a wait for the code host goes before it says again that it is still waiting. */
+export const HOST_WAIT_LINE_MS = 3_600_000
+
+/** How long a wait on a usage limit or a sign-in goes before its question to a person is recorded again. */
+const ASK_AGAIN_MS = 3_600_000
+
+/** The line of a failed read that says what git or the forge answered, else its first line that is no command echo. */
+function hostFailureReason(error: unknown): string {
+  const { stderr, message } = (error ?? {}) as { stderr?: unknown; message?: unknown }
+  const lines = `${stderr ?? ''}\n${message ?? String(error)}`
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+  return (
+    lines.find((line) => /fatal: unable to access|^ssh: |error connecting to |dial tcp/.test(line)) ??
+    lines.find((line) => !line.startsWith('Command failed:')) ??
+    String(error)
+  )
+}
+
+/** A forge read stopped at its time limit (the gate reads' own words for it): no answer came from the host. */
+const isStoppedRead = (error: unknown): boolean =>
+  error instanceof Error && /gave no answer within \d+ ms and was stopped/.test(error.message)
+
+/**
+ * What one wait for the code host says: a line when it begins, one after each full hour and one when the host
+ * answers. Hours that passed unseen, while the computer slept, make one line between them.
+ */
+function codeHostWait(now: () => number, narrate: (line: string) => void) {
+  let since: number | null = null
+  let hoursSaid = 0
+  return {
+    /** True from the first unreached read until the host answers. */
+    running: (): boolean => since !== null,
+    /** A read did not reach the host. */
+    unreached(error: unknown): void {
+      const at = now()
+      const first = since === null
+      since ??= at
+      const hours = Math.floor((at - since) / HOST_WAIT_LINE_MS)
+      if (!first && hours <= hoursSaid) return
+      hoursSaid = hours
+      narrate(
+        `the code host ${first ? '' : 'still '}cannot be reached (waiting since ${new Date(since).toISOString()}); the run goes on by itself once it answers. Last reason: ${hostFailureReason(error)}`
+      )
+    },
+    /** A read reached the host; says so only when a wait was running. */
+    answered(): void {
+      if (since === null) return
+      narrate(`the code host answers again (waiting since ${new Date(since).toISOString()}); the run goes on`)
+      since = null
+      hoursSaid = 0
+    }
+  }
+}
 
 /** The pull request a held pause's ruling belongs to: null for a pause whose ruling is on the task Issue. */
 const rulingOrdinalOf = (deps: ResumeDeps, held: PauseState, task: number): number => {
@@ -909,6 +990,9 @@ export async function watchForRuling(
     }
   }
   const isUsageLimit = isUsageLimitPauseDetail(held.detail)
+  // The agent a sign-in pause waits for: that pause takes no retry budget and needs no ruling.
+  const signedOut = signInAgentFromDetail(held.detail) as AgentName | null
+  if (signedOut !== null) narrate(`${signedOut} is signed out; waiting for the sign-in, then resuming`)
   const now = watch.now ?? Date.now
   let rateLimitDeadline: number | null = null
   let waitMs: number | null = null
@@ -933,6 +1017,27 @@ export async function watchForRuling(
   }
   if (isUsageLimit && waitMs === null)
     narrate('the usage limit pause records no valid reset time; it stays until a ruling or a cancel')
+  // A wait on a usage limit or a sign-in records its question again after each full hour since the pause. The hours
+  // already over when this watch starts count as asked, and hours that passed unseen make one question between them.
+  const asksAgain = (isUsageLimit && waitMs !== 0) || signedOut !== null
+  const hoursWaited = (): number => Math.max(0, Math.floor((now() - Date.parse(held.pausedAt)) / ASK_AGAIN_MS))
+  let hoursAsked = asksAgain ? hoursWaited() : 0
+  // Every wait of this watch sleeps here, asking before the sleep: a wait that ends with it asks nothing more.
+  const sleep = (ms: number, signal: AbortSignal): Promise<void> => {
+    const hours = asksAgain && !signal.aborted ? hoursWaited() : 0
+    if (hours > hoursAsked) {
+      hoursAsked = hours
+      try {
+        // Only the pause's own id: the natural id may name an earlier pause's record at the same head.
+        if (held.escalationId !== undefined) deps.askPersonAgain?.(task, held.escalationId)
+      } catch (error) {
+        narrate(
+          `the question for this pause could not be recorded again: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
+    return watch.sleep(ms, signal)
+  }
   if (waitMs !== null) {
     if (isUsageLimit && waitMs > 0)
       narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
@@ -994,7 +1099,7 @@ export async function watchForRuling(
           const slice = new AbortController()
           const woke = await Promise.race([
             result,
-            watch.sleep(USAGE_LIMIT_WAIT_SLICE_MS, AbortSignal.any([stop, slice.signal])).then(() => undefined)
+            sleep(USAGE_LIMIT_WAIT_SLICE_MS, AbortSignal.any([stop, slice.signal])).then(() => undefined)
           ])
           slice.abort()
           if (stop.aborted) break
@@ -1023,7 +1128,7 @@ export async function watchForRuling(
       remaining = rateLimitDeadline === null ? remaining : rateLimitDeadline - now()
     ) {
       const slice = Math.min(remaining, USAGE_LIMIT_WAIT_SLICE_MS)
-      await watch.sleep(slice, stop)
+      await sleep(slice, stop)
       if (stop.aborted) return { kind: 'stopped' }
       remaining -= slice
       sincePrRead += slice
@@ -1080,7 +1185,7 @@ export async function watchForRuling(
           }
         }
       }
-      await watch.sleep(isRateLimit ? Math.min(watch.pollMs, USAGE_LIMIT_WAIT_SLICE_MS) : watch.pollMs, stop)
+      await sleep(isRateLimit ? Math.min(watch.pollMs, USAGE_LIMIT_WAIT_SLICE_MS) : watch.pollMs, stop)
     }
     return { kind: 'stopped' }
   }
@@ -1088,7 +1193,7 @@ export async function watchForRuling(
   // it as the driver's own. A spent budget reports itself and falls through to the ruling the pause asks for; a
   // budget that cannot be read is a refusal, never a guess.
   const inputChange = watch.inputRecovery === true && isInputChangePause(held.reason)
-  if ((isAutomaticRecoveryPause(held.reason) || inputChange) && !isUsageLimit) {
+  if ((isAutomaticRecoveryPause(held.reason) || inputChange) && !isUsageLimit && signedOut === null) {
     const spent = Math.max(
       deps.infrastructureRetries(task, root) ?? Number.POSITIVE_INFINITY,
       held.infrastructureRetries ?? 0
@@ -1102,6 +1207,14 @@ export async function watchForRuling(
       narrate(
         `the task's ${MAX_INFRASTRUCTURE_RETRIES} automatic infrastructure retries are spent (${spent} of ${MAX_INFRASTRUCTURE_RETRIES}); the pause now waits for a Principal ruling`
       )
+      // A pause with no id of its own has no record to read here: the writer below records it, and asks then.
+      try {
+        if (held.escalationId !== undefined) deps.askAboutUnretriedPause?.(task, held.escalationId)
+      } catch (error) {
+        narrate(
+          `the question for this pause could not be recorded: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
     } else {
       const escalationPr = escalationPrOf(held)
       const authority = {
@@ -1114,7 +1227,9 @@ export async function watchForRuling(
           : `automatic retry ${spent} of ${MAX_INFRASTRUCTURE_RETRIES}: resuming the ${held.reason} pause with no ruling`
       )
       // One wait before the retry, so a cancel or a merge during it is read before anything is claimed.
-      await watch.sleep(watch.pollMs, stop)
+      await sleep(watch.pollMs, stop)
+      // A code host that cannot be reached is waited for, with no limit: nothing is claimed until it answers.
+      const hostWait = codeHostWait(now, narrate)
       while (!stop.aborted) {
         let record: ResolutionRecord | null
         try {
@@ -1123,7 +1238,7 @@ export async function watchForRuling(
           narrate(
             `the pause's resolution could not be read: ${error instanceof Error ? error.message : String(error)}; trying again`
           )
-          await watch.sleep(watch.pollMs, stop)
+          await sleep(watch.pollMs, stop)
           continue
         }
         if (record?.decision === 'cancel') return { kind: 'cancelled' }
@@ -1141,12 +1256,33 @@ export async function watchForRuling(
           try {
             state = deps.fetchPrState(pr)
           } catch (error) {
-            narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
-            await watch.sleep(watch.pollMs, stop)
+            // A read stopped at its time limit is no answer, so it never ends a running wait.
+            if (isGitHubConnectionFailure(error) || (hostWait.running() && isStoppedRead(error)))
+              hostWait.unreached(error)
+            else {
+              hostWait.answered()
+              narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+            }
+            await sleep(watch.pollMs, stop)
             continue
           }
+          hostWait.answered()
           if (state === 'MERGED' || state === 'CLOSED')
             return { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr }
+        } else {
+          // No pull request to read: the task Issue is read, only to learn that the code host answers.
+          try {
+            deps.fetchNewestIssueRulingOrdinal(task)
+          } catch (error) {
+            // Only a connection failure begins this wait: any other failure of this read, a first read stopped at
+            // its time limit included, leaves the resume to go on. A stopped read never ends a wait already running.
+            if (isGitHubConnectionFailure(error) || (hostWait.running() && isStoppedRead(error))) {
+              hostWait.unreached(error)
+              await sleep(watch.pollMs, stop)
+              continue
+            }
+          }
+          hostWait.answered()
         }
         try {
           deps.resolveEscalation(
@@ -1165,7 +1301,7 @@ export async function watchForRuling(
           narrate(
             `claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; reading it again`
           )
-          await watch.sleep(watch.pollMs, stop)
+          await sleep(watch.pollMs, stop)
         }
       }
       return { kind: 'stopped' }
@@ -1192,6 +1328,54 @@ export async function watchForRuling(
     record?.decision === 'resume' &&
     record.authenticatedBy === claimed.authenticatedBy &&
     record.authenticatedFrom === claimed.authenticatedFrom
+  // A sign-in pause resumes as the driver's own once the agent is signed in again, or the task moved to the other
+  // agent; only on a pull request read as open and a resolution read as absent, so a failed read claims nothing.
+  const claimAfterSignIn = (agent: AgentName, pr: number | null): WatchResult | null => {
+    const runsOn = tolerate(() => deps.readPauseState(root, task)?.agent, held.agent)
+    const switched = runsOn !== undefined && runsOn !== agent
+    if (!switched && !(watch.signedInAgain ?? signedInAgain)(agent, held.pausedAt)) return null
+    try {
+      if (deps.readResolution(task, escalationId) !== null) return null
+      if (pr !== null) {
+        const state = deps.fetchPrState(pr)
+        if (state === 'MERGED' || state === 'CLOSED')
+          return { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr }
+      }
+    } catch (error) {
+      narrate(
+        `a read before the resume failed: ${error instanceof Error ? error.message : String(error)}; trying again`
+      )
+      return null
+    }
+    const escalationPr = escalationPrOf(held)
+    const authority = {
+      authenticatedBy: 'driver-self',
+      authenticatedFrom: `${escalationPr ?? `issue-${task}`}-sign-in`
+    }
+    claimed = authority
+    narrate(
+      switched
+        ? `${agent} is signed out and the task now runs on ${runsOn}; resuming without waiting`
+        : `${agent} is signed in again; resuming`
+    )
+    try {
+      deps.resolveEscalation(
+        task,
+        escalationId,
+        escalationPr,
+        'resume',
+        authority.authenticatedBy,
+        authority.authenticatedFrom
+      )
+      return { kind: 'recovered', escalationId }
+    } catch (error) {
+      if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
+      if (error instanceof WrongTargetResolutionError) return { kind: 'refused', message: error.message }
+      if (error instanceof StaleEscalationError) return { kind: 'recovered', escalationId }
+      narrate(`claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+      return null
+    }
+  }
   // A line at least every ten minutes on the watch's own clock, so a stalled watch shows in the driver log.
   const watchStartedAt = now()
   let lastHeartbeatAt = watchStartedAt
@@ -1214,13 +1398,18 @@ export async function watchForRuling(
     }
     const resolution = recordPending ? null : tolerate(() => deps.readResolution(task, escalationId), null)
     if (resolution?.decision === 'cancel') return { kind: 'cancelled' }
-    if (isOwnResume(resolution)) return { kind: 'ruled', escalationId }
+    if (isOwnResume(resolution))
+      return { kind: claimed?.authenticatedBy === 'driver-self' ? 'recovered' : 'ruled', escalationId }
     if (resolution !== null) return { kind: 'consumed' }
     // The pause's pull request, read again each tick so a pause bound to one since it was raised is watched too.
     const pr = tolerate(() => deps.readPauseState(root, task)?.prNumber ?? held.prNumber, held.prNumber)
+    if (signedOut !== null && !recordPending) {
+      const outcome = claimAfterSignIn(signedOut, pr)
+      if (outcome !== null) return outcome
+    }
     // The forge is read only when its wait has run out; the local reads above keep the configured interval.
     if (sinceForgeReadMs < forgeWaitMs) {
-      await watch.sleep(watch.pollMs, stop)
+      await sleep(watch.pollMs, stop)
       sinceForgeReadMs += watch.pollMs
       continue
     }
@@ -1299,7 +1488,7 @@ export async function watchForRuling(
         }
       }
     }
-    await watch.sleep(watch.pollMs, stop)
+    await sleep(watch.pollMs, stop)
     sinceForgeReadMs += watch.pollMs
   }
   return { kind: 'stopped' }
@@ -1334,6 +1523,9 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   const { pr } = request
   const task = deps.taskFromPrBody(deps.fetchPrBody(pr))
   if (task === null) return refuse(`PR #${pr}'s body carries no \`Closes #N\` reference — cannot derive its task.`)
+  // A start held by the task's Issue is refused here, before a ruling is read or used up.
+  const blocked = deps.startRefusal?.(task) ?? null
+  if (blocked !== null) return refuse(blocked)
   // Refused before anything is read or consumed: a pause the removed runner recorded cannot be continued.
   const otherRunner = deps.removedRunnerRefusal?.(root, task) ?? null
   if (otherRunner !== null) return refuse(otherRunner)
@@ -1576,13 +1768,15 @@ export function roleTimeouts(
 /**
  * Wraps a spawn function so each agent launch's stdout is read, when the launch ends, the way the standalone dispatch
  * reads it (`detectUsageLimit`): a launch that ended on the vendor's usage limit is reported to `onLimit` with the
- * reset it named. The launch itself is unchanged.
+ * reset it named. A launch that ended on a refused sign-in (`detectSignInRefusal`) is reported to
+ * `onSignInRefused`. The launch itself is unchanged.
  */
 export function withUsageLimitWatch(
   spawnFn: SpawnFn,
   agent: AgentName,
   onLimit: (limit: UsageLimit) => void,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  onSignInRefused: () => void = () => {}
 ): SpawnFn {
   return (command, args, options) => {
     const child = spawnFn(command, args, options)
@@ -1593,6 +1787,7 @@ export function withUsageLimitWatch(
     child.on('close', (code) => {
       const limit = detectUsageLimit(agent, stdout, code, now())
       if (limit !== null) onLimit(limit)
+      else if (detectSignInRefusal(agent, stdout, code, now())) onSignInRefused()
     })
     return child
   }
@@ -1868,8 +2063,9 @@ export function markRemoteTimeout(error: unknown, args: readonly string[]): unkn
 
 /**
  * True when git could not reach the remote: the failure carries git's own `fatal: unable to access` line (a
- * connection, name or certificate failure) whose cause is not an answer the remote sent, or the tip read or the
- * fetch hit its time limit. An access refusal, a missing repository and every local failure are not.
+ * connection, name or certificate failure) whose cause is not an answer the remote sent, or `ssh`'s own line for a
+ * host it could not resolve or connect to, or the tip read or the fetch hit its time limit. An access refusal (a
+ * refused SSH key included), a missing repository and every local failure are not.
  */
 export function isRemoteUnreachable(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false
@@ -1878,15 +2074,17 @@ export function isRemoteUnreachable(error: unknown): boolean {
   const text =
     typeof stderr === 'string' ? stderr : Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(message ?? '')
   for (const line of text.split('\n')) {
-    const cause = /fatal: unable to access '.*': (.*)$/.exec(line.trim())?.[1]
+    const trimmed = line.trim()
+    const cause = /fatal: unable to access '.*': (.*)$/.exec(trimmed)?.[1]
     if (cause !== undefined && !cause.startsWith('The requested URL returned error')) return true
+    // Never `Could not read from remote repository`: git prints it after a refused key too.
+    if (/^ssh: (Could not resolve hostname \S+:|connect to host \S+ port \d+:) /.test(trimmed)) return true
   }
   return false
 }
 
-/** The wait between two tries of the source copy while the remote cannot be reached, and the most one run waits. */
+/** The wait between two tries of the source copy while the remote cannot be reached; the tries have no limit. */
 export const SOURCE_RETRY_WAIT_MS = 30_000
-export const SOURCE_RETRY_BOUND_MS = 1_800_000
 
 /** Thrown inside the supervisor's wait for the remote when a cancel or a stop signal arrives. */
 export class EngineSourceWaitCancelled extends Error {
@@ -1895,7 +2093,7 @@ export class EngineSourceWaitCancelled extends Error {
   }
 }
 
-/** Runs one source read with the supervisor's bounded, cancellable wait for the remote. */
+/** Runs one source read with the supervisor's cancellable wait for the remote. */
 export type EngineSourceWait = <T>(read: () => T) => Promise<T>
 
 const DIRTY_PATHS_NAMED = 5
@@ -2255,12 +2453,13 @@ export interface SuperviseDeps {
   spawnChild: (retryingStartup: boolean) => SupervisedChild
   /** Checks the trusted source and prepares a fresh child before a continuation can run. */
   prepareChild?: (replacing: boolean, waitForRemote: EngineSourceWait) => boolean | Promise<boolean>
-  /** The wait while the remote cannot be reached; absent, an abort-free wait with the default bounds. */
+  /** The wait while the remote cannot be reached; absent, an abort-free wait at the default pace. */
   sourceWait?: {
     signal?: AbortSignal
     sleep?: typeof abortableSleep
     waitMs?: number
-    boundMs?: number
+    /** The clock the wait's log lines are timed on; absent, the system clock. */
+    now?: () => number
   }
   startupRateLimit?: {
     readReset: (signal: AbortSignal) => number | null | Promise<number | null>
@@ -2288,10 +2487,38 @@ export interface SuperviseDeps {
   narrate: (line: string) => void
   /** Reports a stop the Principal must read; best effort. */
   reportStop: (outcome: SuperviseOutcome, detail: string) => void
+  /** Told when supervision ends because a signal stopped the child; a cancel ends with the same codes and does not. */
+  childStoppedBySignal?: () => void
+  /** Records the question of a held pause that asked nobody, when supervision ends and nothing will retry it. */
+  askAboutHeldPause?: () => void
   /** Writes one driver-attributed record of an automatic restart; best effort. */
   recordRecovery: (detail: { attempt: number; cause: string }) => void
   /** The cap; absent, `MAX_INFRASTRUCTURE_RETRIES`. */
   max?: number
+}
+
+/**
+ * Asks about the task's held pause when it asked nobody and nothing will retry it. A pause with no escalation id of
+ * its own has no record to read. A merged or closed pull request leaves nothing to ask about; a state that cannot be
+ * read asks, since a missing question would leave a run waiting unseen.
+ */
+export function askAboutHeldPause(
+  runtimeDir: string,
+  task: number,
+  readPrState: (pr: number) => PrOpenState = fetchPrState
+): void {
+  const held = readPauseState(runtimeDir, task)
+  if (held?.escalationId === undefined) return
+  if (held.prNumber !== null) {
+    let state: PrOpenState = 'OPEN'
+    try {
+      state = readPrState(held.prNumber)
+    } catch {
+      // An unread state asks.
+    }
+    if (state === 'MERGED' || state === 'CLOSED') return
+  }
+  askAboutUnretriedPause(task, held.escalationId)
 }
 
 /** A child that was killed, or exited with a code the runner never returns, did not end on its own terms. */
@@ -2343,7 +2570,18 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
       return null
     }
   }
+  const askAboutLeftPause = (): void => {
+    try {
+      deps.askAboutHeldPause?.()
+    } catch (error) {
+      deps.narrate(
+        `the question for the held pause could not be recorded: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
   const stop = (outcome: SuperviseOutcome, exitCode: number, detail?: string): SuperviseResult => {
+    // These ends leave a held pause with nobody to retry it. A cancel ends the task, and another live driver owns it.
+    if (outcome === 'spent' || outcome === 'budget_unreadable' || outcome === 'refresh_failed') askAboutLeftPause()
     if (detail !== undefined) {
       deps.narrate(detail)
       try {
@@ -2354,32 +2592,23 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
     }
     return { outcome, exitCode, restarts }
   }
-  // Only the source copy is read again while the remote cannot be reached; the waits the loop itself makes are
-  // added up, not the clock time.
+  // Only the source copy is read again while the remote cannot be reached, for as long as that takes.
   const waitForRemote: EngineSourceWait = async (read) => {
     const config = deps.sourceWait
     const signal = config?.signal ?? new AbortController().signal
     const sleep = config?.sleep ?? abortableSleep
     const waitMs = config?.waitMs ?? SOURCE_RETRY_WAIT_MS
-    const boundMs = config?.boundMs ?? SOURCE_RETRY_BOUND_MS
-    let waited = 0
-    let waiting = false
+    const hostWait = codeHostWait(config?.now ?? Date.now, deps.narrate)
     for (;;) {
       try {
         const value = read()
-        if (waiting) deps.narrate(`the remote answered again after ${Math.round(waited / 1000)} seconds of waiting`)
+        hostWait.answered()
         return value
       } catch (error) {
-        if (!isRemoteUnreachable(error) || waited >= boundMs) throw error
+        if (!isRemoteUnreachable(error)) throw error
         if (signal.aborted || deps.cancelled()) throw new EngineSourceWaitCancelled()
-        if (!waiting) {
-          waiting = true
-          deps.narrate(
-            `the remote cannot be reached; trying again every ${Math.round(waitMs / 1000)} seconds for up to ${Math.round(boundMs / 60_000)} minutes`
-          )
-        }
+        hostWait.unreached(error)
         await sleep(waitMs, signal)
-        waited += waitMs
         if (signal.aborted || deps.cancelled()) throw new EngineSourceWaitCancelled()
       }
     }
@@ -2452,23 +2681,32 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
         } catch {
           held = false
         }
-        if (held)
+        if (held) {
+          deps.childStoppedBySignal?.()
           return stop(
             'cancelled',
             SIGNAL_EXIT_CODE.SIGTERM,
             'the child holding the pause was stopped by SIGTERM; the pause is kept and the child is not restarted'
           )
+        }
       }
       const stopSignal = (['SIGTERM', 'SIGINT'] as const).find(
         (name) => exit.signal === name || exit.code === SIGNAL_EXIT_CODE[name]
       )
-      if (stopSignal !== undefined && (await deps.watchingPublished?.()) === true)
+      if (stopSignal !== undefined && (await deps.watchingPublished?.()) === true) {
+        deps.childStoppedBySignal?.()
         return stop(
           'cancelled',
           SIGNAL_EXIT_CODE[stopSignal],
           `the child watching the published pull request was stopped by ${stopSignal}; the child is not restarted`
         )
-      if (!childCrashed(exit)) return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
+      }
+      if (!childCrashed(exit)) {
+        // A child that ended in failure, at startup (exit 1) or paused and unwatched (exit 2), retries nothing more.
+        // Another live driver's pause is its own to retry.
+        if (exit.code !== 0 && !deps.cancelled() && deps.liveDriver(deadPid) === null) askAboutLeftPause()
+        return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
+      }
       cause =
         exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`
     }

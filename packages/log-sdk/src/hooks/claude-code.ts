@@ -144,10 +144,11 @@ const events = new Set([
 type Location = { repoRoot: string; repository?: string; folder?: string }
 
 /**
- * What a hook leaves for the caller: the run to start the forge sync for, because its turn ended on a recorded branch
- * or it is marked with work and the forge is due to be asked if that work ended.
+ * What a hook leaves for the caller at the end of the session's own turn, for the forge sync: the run whose turn ended,
+ * and whether to start it for that run, because it recorded a branch or is marked with work and the forge is due to
+ * be asked if that work ended. A subagent's turn leaves nothing.
  */
-export type HookOutcome = { syncRun: string } | undefined
+export type HookOutcome = { turnEnded: string; onBranch: boolean } | undefined
 
 export async function recordClaudeCodeHook(input: string, location: () => Location): Promise<HookOutcome> {
   const hook = object(JSON.parse(input))
@@ -204,7 +205,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         transcript: (offset, progress) => transcriptUsage(text(hook.transcript_path), deadline, offset, progress)
       }
     )
-    return branch === undefined ? undefined : { syncRun: runId }
+    return agentId === undefined ? { turnEnded: runId, onBranch: branch !== undefined } : undefined
   }
   if (event === 'SubagentStart') {
     await withHookSession(runId, directory, host, (session) => session.startAgent(agentId, seat), { agentId })
@@ -245,7 +246,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
       },
       { agentId, ...transcript, ...(agentId === undefined ? { live: true } : {}) }
     )
-    return sync ? { syncRun: runId } : undefined
+    return agentId === undefined ? { turnEnded: runId, onBranch: sync } : undefined
   }
   if (event === 'PostToolBatch') {
     if (!Array.isArray(hook.tool_calls)) return
@@ -299,5 +300,5 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
     },
     { agentId, ...transcript }
   )
-  return sync ? { syncRun: runId } : undefined
+  return sync ? { turnEnded: runId, onBranch: true } : undefined
 }

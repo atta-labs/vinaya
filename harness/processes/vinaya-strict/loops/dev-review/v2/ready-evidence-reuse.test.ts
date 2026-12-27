@@ -21,13 +21,13 @@ import {
 import { READY_TESTS_DEFERRED_RECORD, readyCiPlanCommand } from '@harness/workflow/tools/pre-push-ready-policy'
 import { writeJsonUnderGit } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic'
-import { compareEvidenceBlock } from '@harness/workflow/checks/evidence-fresh-logic'
+import { compareEvidenceBlock, EVIDENCE_PLACEHOLDER_TEXT } from '@harness/workflow/checks/evidence-fresh-logic'
 import { resolveAnchoredRegion, ScanContext } from '@harness/kernel/gates/checks/scan-context'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { readyGateEvidence, runExplicitCommandsLive } from './flow-v2-live'
 import { prReportCommand } from '@harness/workflow/tools/pr-report/bin/pr-report'
 import { useRuntimeDir } from '@harness/workflow/tests/round-fakes'
-import { explicitTestPlanCommands, readyTestPlanCommand, withReadyTestCommand } from './v2-actions'
+import { explicitTestPlanCommands, READY_CI_OBSERVABLE, readyTestPlanCommand, withReadyTestCommand } from './v2-actions'
 
 // The loop writes the ready push's own test command as the staged body's Test Plan line, so the Evidence write
 // (`pr report --push`, whose Test Plan commands go through `runAgentCommand`) reuses the run the ready push cached
@@ -1265,4 +1265,91 @@ describe('the Evidence of a head whose ready push ran no local tests', () => {
     ).rejects.toThrow('no green receipt')
     expect(readFileSync(counter, 'utf8')).toBe('x')
   })
+})
+
+describe('the Evidence write on an open pull request without the Evidence section', () => {
+  const POLICY = { mode: 'ci' as const, workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
+  const verify = 'bun -e "process.exit(0)"'
+  const plan = (testLine: string) => ['## Test plan', '', '```', testLine, `${verify} → exits 0`, '```', ''].join('\n')
+  const scope = '\n## Scope\n\nOne change.\n'
+  const START = '<!-- VINAYA:EVIDENCE:START -->'
+  const END = '<!-- VINAYA:EVIDENCE:END -->'
+
+  async function readyHead(localTests: 'local' | 'deferred') {
+    const { dir } = worktree()
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim()
+    execFileSync('git', ['update-ref', 'refs/remotes/origin/main', head], { cwd: dir })
+    const resultPath = join(dir, '.git', 'ready-result.json')
+    const selected = [join(dir, 'a.test.ts')]
+    const gate =
+      localTests === 'local'
+        ? {
+            passed: true,
+            output: ' 1 pass\n 0 fail',
+            selection: { version: 1, mode: 'full', head, fullCount: 1, selected },
+            failed: [],
+            wallMs: 1
+          }
+        : {
+            passed: true,
+            output: 'deferred',
+            selection: null,
+            failed: [],
+            wallMs: 1,
+            localTests: 'deferred',
+            requiredCi: { workflow: POLICY.workflow, check: POLICY.check }
+          }
+    writeFileSync(resultPath, JSON.stringify({ head, gate }))
+    if (localTests === 'deferred')
+      writeJsonUnderGit(dir, READY_TESTS_DEFERRED_RECORD, {
+        version: 1,
+        kind: 'ready',
+        head,
+        branch: 'task/1',
+        runId: 'run-1',
+        workflow: POLICY.workflow,
+        check: POLICY.check,
+        recordedAt: new Date().toISOString()
+      })
+    const cache = memoryCache()
+    expect(await recordGreenTestRun(verify, 'ok', dir, 'pr-report', cache)).toBe(true)
+    // The line the Test Plan already carries for this head, so the write rewrites nothing outside its block.
+    const testLine =
+      localTests === 'local'
+        ? `${readyTestPlanCommand(selected, dir)} → every selected test file passes`
+        : `${readyCiPlanCommand(POLICY)} → ${READY_CI_OBSERVABLE}`
+    const compose = (body: string) =>
+      readyGateEvidence({ body, head, resultPath, worktreePath: dir, cache, deferral: { readPolicy: () => POLICY } })
+    return { head, testLine, compose }
+  }
+
+  function expectOneFilledBlock(composed: string, head: string): void {
+    expect(composed.split(START).length).toBe(2)
+    expect(composed.split(END).length).toBe(2)
+    expect(composed).toContain(`## Evidence\n\n${START}\n`)
+    expect(composed).not.toContain(EVIDENCE_PLACEHOLDER_TEXT)
+    const region = resolveAnchoredRegion(ScanContext.from(composed, REGION_PREFIXES), 'EVIDENCE')
+    if (region === null || region === 'hidden') throw new Error('no evidence region')
+    const commands = extractAgentCommandLines(composed).map(agentCommandText)
+    expect(compareEvidenceBlock(region, head, '', commands).status).toBe('pass')
+    expect(checkBareDigits(composed).violations).toEqual([])
+  }
+
+  test.each(['local', 'deferred'] as const)('a head with %s tests gets one filled block', async (kind) => {
+    const { head, testLine, compose } = await readyHead(kind)
+    expectOneFilledBlock(await compose(`${plan(testLine)}${scope}`), head)
+  })
+
+  test.each(['local', 'deferred'] as const)(
+    'a text that has the block keeps every other byte, with %s tests',
+    async (kind) => {
+      const { head, testLine, compose } = await readyHead(kind)
+      const before = `Intro.\n\n${plan(testLine)}\n## Evidence\n\n`
+      const after = `\n\n\n${scope}`
+      const composed = await compose(`${before}${START}\n${EVIDENCE_PLACEHOLDER_TEXT}\n${END}${after}`)
+      expect(composed.slice(0, composed.indexOf(START))).toBe(before)
+      expect(composed.slice(composed.indexOf(END) + END.length)).toBe(after)
+      expectOneFilledBlock(composed, head)
+    }
+  )
 })

@@ -876,7 +876,9 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
   "planning": {
     "collisionThreshold": 3,
     "reviewRoundLimit": 2,
-    "reviewAgent": "same"
+    "reviewAgent": "same",
+    "reviewModel": { "claude": "opus" },
+    "autoApprove": false
   }
 }`
   },
@@ -903,10 +905,30 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'planning.reviewAgent',
     type: '"same" | "different" (optional)',
     semantics: [
-      'Which agent runs a plan review round. `same` reviews on the agent the Planner runs on; `different` reviews on the other agent (Claude Code when the Planner runs on Codex, Codex when it runs on Claude Code), so a plan is read by a second vendor. No model is chosen here: each agent runs its own default.',
+      'Which agent runs a plan review round. `same` reviews on the agent the Planner runs on; `different` reviews on the other agent (Claude Code when the Planner runs on Codex, Codex when it runs on Claude Code), so a plan is read by a second vendor. `planning.reviewModel` names the model the round runs on.',
       'Absent → `same`.'
     ],
     example: `{ "planning": { "reviewAgent": "different" } }`
+  },
+  {
+    key: 'planning.reviewModel',
+    type: '{ claude?: string, codex?: string } (optional)',
+    semantics: [
+      'The model a plan review round runs on, named per agent. A round takes the name given for the agent that reviews, which `planning.reviewAgent` decides; a name given for the other agent is not used. An empty name, a name that is not text and any other agent are refused when the configuration is read.',
+      "Absent, or no name for the reviewing agent → the agent's own default."
+    ],
+    example: `{ "planning": { "reviewModel": { "claude": "opus" } } }`
+  },
+  {
+    key: 'planning.autoApprove',
+    type: 'boolean (optional)',
+    semantics: [
+      'Lets `vinaya build <document>` go on after the plan review without a person: it records the approval, publishes the plan’s Issues and starts the batch. It does so only when the newest review round judged the draft’s current fingerprint and approved it, no blocking finding is open and the whole-plan check reports none. A blocking finding of the check or of the review is first corrected by a revising Planner, within the limit of plan review rounds without progress and unless a finding needs a person; otherwise the command stops where it stops with the key off and says why. The approval is stored, reported and posted on each Issue as the configuration’s, naming the review round, never as the Principal’s.',
+      'Every step taken without a person needs a forge login on the Principal list and is refused inside an agent session Vinaya dispatched. `plan_approve` with `by: configuration`, and a publication that has only that approval, judge the key, the login and the session themselves.',
+      'Absent means off. Read from the default branch’s configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read counts as off.',
+      'It changes nothing about the plan review’s questions and verdict, its round limit, the Issue write gate, the reviews and required checks of a pull request, `factoryMode` or `vinaya vibe ship`.'
+    ],
+    example: `{ "planning": { "autoApprove": true } }`
   },
   {
     key: 'prePush',
@@ -1114,10 +1136,12 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'council',
     type: 'object (optional)',
     semantics: [
-      'The `council` key sets how many runs one `vinaya council investigate` reads. `maxRuns` is the most runs, newest first, whose Log records one investigation hands to the agent; it must be a positive whole number (20 when absent). Zero, a fraction, a negative number or text is refused when the configuration loads, naming the field.',
-      'Read from the working tree by the command, which only reads and never writes the configuration.'
+      'The `council` key sets how many runs one investigation reads and turns on `vinaya council next`. `maxRuns` is the most runs, newest first, whose Log records one investigation hands to the agent; it must be a positive whole number (20 when absent). Zero, a fraction, a negative number or text is refused when the configuration loads, naming the field.',
+      '`maxRuns` is read from the working tree by the commands, which only read and never write the configuration.',
+      '`automatic` turns `vinaya council next` on; without it that command starts no session. All five fields are required and no other is taken; a configuration that breaks this is refused, naming the field. `agent` is `claude` or `codex`. `model` is the model the session runs, required so that no start runs on a default of the vendor. `merges` is how many tasks must have merged since the last start for an investigation to be due, a whole number of at least 1. `minutes` is the lost time that makes one due earlier, and the least a picked finding must have lost, a whole number of at least 10, since a smaller loss is left out of the findings. `perDay` is the most investigations the command starts in any 24 hours, a whole number of at least 1.',
+      "`automatic` is read from the default branch's configuration only, never the working tree, because it spends the person's subscription."
     ],
-    example: `{ "council": { "maxRuns": 10 } }`
+    example: `{ "council": { "maxRuns": 10, "automatic": { "agent": "claude", "model": "claude-sonnet-5-5", "merges": 5, "minutes": 60, "perDay": 1 } } }`
   }
 ] as const
 

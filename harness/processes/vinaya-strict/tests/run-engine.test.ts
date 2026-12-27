@@ -1,3 +1,5 @@
+import { type RoomGate, runWaitPath } from '../loops/dev-review/run-control/run-wait'
+import { writeHostPause } from '../loops/dev-review/run-control/host-pause'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -19,11 +21,22 @@ import {
   readResumeRulingKind,
   readTrustedAgentLocalPorts,
   recordDeveloperOutcome,
+  recordGuardCounts,
   refusalReceiptOf,
+  withDispatchUsage,
+  withGuardCounts,
   stageOfPause,
-  V2_NODE_STAGES
+  V2_NODE_STAGES,
+  type EngineHost,
+  liveEngineHost
 } from '../bin/run-engine'
-import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
+import { EventEmitter } from 'node:events'
+import { dispatchDevTool, reviewerDevToolContext } from '@harness/kernel/tools/dev-tools-server'
+import { vinayaToolGrantPolicy } from '../integration/policies/vinaya-policies'
+import { generateClaudeSettings } from '@harness/kernel/adapters/agents/claude-code/settings'
+import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
+import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest'
+import { childCrashed, ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
   runV2,
@@ -46,7 +59,9 @@ import {
 } from './recovery/engine-recovery-world'
 import { ENGINE_RUNNERS } from './recovery/runners'
 import { recordedHandoff } from './handoff-fakes'
-import { PASSING_FORGE_GATES, testForge } from './round-fakes'
+import { LaunchContinuityLost } from '../loops/dev-review/driver/developer-dispatch'
+import { DispatchSignInRefused, DispatchUsageLimit } from '../loops/dev-review/driver/round-assess'
+import { PASSING_FORGE_GATES, testForge, useRuntimeDir } from './round-fakes'
 import { Database } from 'bun:sqlite'
 import { execFileSync, spawn } from 'node:child_process'
 import {
@@ -101,6 +116,7 @@ import {
   AGENT_EXIT_EVENT,
   appendRefusalReceipt,
   readRefusalReceipts,
+  refusalLedgerPath,
   createRoleLaunchers,
   MAX_EXTERNAL_RERUNS_PER_HEAD,
   recordedRerunLedger,
@@ -141,6 +157,7 @@ import {
   readEscalationRecord,
   readResolutionRecord,
   renderPauseComment,
+  renderNoPushStopComment,
   StaleEscalationError,
   resolveEscalation,
   clearDriverLock,
@@ -212,6 +229,8 @@ import {
   ENGINE_STARTUP_RATE_LIMIT_ENV,
   engineRejectionExitCode,
   superviseLive,
+  liveRemoveWorktree,
+  runShadowEngine,
   selfHostedSourceOrigin,
   withReservedEngineChild
 } from '../bin/run-engine'
@@ -392,7 +411,7 @@ describe('the dry run', () => {
         'bound publish-ready-for-merge harness.publish: publishRound, upsertDeferredFindingsIssue'
       )
       expect(bound).toContain(
-        'bound validate-reviewer-outputs vinaya.validate-reviewer-outputs: classifyReviewOutcome, writeHeldVerdict, buildManifestRecord'
+        'bound validate-reviewer-outputs vinaya.validate-reviewer-outputs: classifyReviewOutcome, writeHeldVerdict, buildManifestRecord, cleanupReviewerIsolationForRound'
       )
       const launches = lines.filter((line) => line.startsWith('launch '))
       expect(launches.map((line) => line.split(':')[0])).toEqual([
@@ -788,6 +807,72 @@ describe('a stub run on the Engine path', () => {
     expect(calls).toContain('spawn:develop')
   })
 
+  for (const [outcome, scenario] of [
+    ['paused', { haltAt: 'validate-developer-output' }],
+    ['failed a step', { failAt: 'run-mechanical-gates' }]
+  ] as const) {
+    test(`a run that ${outcome} with no signal awaits it before returning`, async () => {
+      const { options } = stubRun(scenario)
+      let finished = false
+      const result = await runEngine({
+        ...options,
+        sweepTasks: async () => {
+          await new Promise((resolveTimer) => setTimeout(resolveTimer, 500))
+          finished = true
+        }
+      })
+      expect(result.exitCode).toBe(2)
+      expect(finished).toBe(true)
+    })
+  }
+
+  for (const [signal, exitCode] of [
+    ['SIGTERM', 143],
+    ['SIGINT', 130]
+  ] as const) {
+    test(`a stopped run does not wait for the clean-up: ${signal} while the Developer works returns ${exitCode}`, async () => {
+      const { options, calls } = stubRun()
+      let release: () => void = () => {}
+      // Never ends while the run is going.
+      const cleanUp = new Promise<void>((resolveCleanUp) => {
+        release = resolveCleanUp
+      })
+      const run = runEngine({
+        ...options,
+        sweepTasks: () => cleanUp,
+        spawnFn: () => {
+          calls.push('spawn:develop')
+          // A Developer still at work: it closes only when it is ended.
+          const agent = stubAgent('developer', [])
+          const kill = agent.kill.bind(agent)
+          return {
+            ...agent,
+            stdin: { write: () => {}, end: () => void setTimeout(() => process.emit(signal, signal), 0) },
+            kill: (...killArgs) => {
+              calls.push('agent-ended')
+              return kill(...killArgs)
+            }
+          }
+        }
+      })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const first = await Promise.race([
+        run.then((result) => result.exitCode),
+        new Promise<string>((resolveTimer) => {
+          timer = setTimeout(() => resolveTimer('still waiting for the clean-up'), 3000)
+        })
+      ])
+      clearTimeout(timer)
+      release()
+      await run
+      expect(first).toBe(exitCode)
+      const ended = calls.indexOf('agent-ended')
+      expect(ended).toBeGreaterThan(calls.indexOf('spawn:develop'))
+      expect(calls.indexOf('host-close')).toBeGreaterThan(ended)
+      expect(calls.indexOf('drain')).toBeGreaterThan(ended)
+    })
+  }
+
   test('writes a sweep failure to the driver log and still completes the run', async () => {
     const { options } = stubRun()
     const result = await runEngine({
@@ -924,11 +1009,50 @@ describe('a stub run on the Engine path', () => {
     expect(calls.filter((call) => call === 'drain')).toHaveLength(1)
     expect(readTrace(result.tracePath).error).toBe('no socket')
   })
+
+  test('a pause no watch goes on to retry records its question and promises no retry', async () => {
+    const { options, runtimeDir, handoff } = stubRun({ hostFails: true })
+    const store = defaultControlStoreDeps(() => runtimeDir)
+    handoff.deps.writeEscalationRecord = (facts) => writeEscalationRecord(facts, store)
+    const comments: string[] = []
+    handoff.deps.postIssuePauseComment = (task, branch, _round, reason, detail, invocation, ordinal) => {
+      comments.push(renderNoPushStopComment(task, branch, reason, detail, invocation, ordinal))
+      return { attempts: 1, posted: true }
+    }
+    expect((await runEngine(options)).exitCode).toBe(2)
+    const id = readPauseState(runtimeDir, 7)?.escalationId ?? ''
+    expect(readEscalationRecord(7, id, store)?.requestedDecision).not.toBe('wait for the run to retry by itself')
+    expect(comments).toHaveLength(1)
+    expect(comments[0]).toContain('A Principal ruling is needed before this can continue')
+    expect(comments[0]).not.toContain('tries again by itself')
+  })
+
+  test('an error that ends the run after its leg paused asks about that pause', async () => {
+    const { options } = stubRun({ failAt: 'run-mechanical-gates' })
+    const asked: string[] = []
+    options.lifecycle = {
+      watch: {
+        deps: {
+          ...liveResumeDeps,
+          readPauseState: () => {
+            throw new Error('the watch broke')
+          },
+          askAboutUnretriedPause: (_task, escalationId) => void asked.push(escalationId)
+        },
+        pollMs: 1,
+        sleep: async () => {}
+      }
+    }
+    await runEngine(options)
+    expect(asked).toEqual([readPauseState(options.runtimeDir, 7)?.escalationId ?? 'no pause was held'])
+  })
 })
 
 // --- the Developer's prompt and the Linux sandbox opt-in ---------------------
 
 const FACTS: DeveloperPromptFacts = {
+  scratch: '/scratch',
+  platform: 'linux',
   brief: '# Frozen brief\nDo the one thing.\n\n**Revision:** abc',
   objectives: { objectives: [{ id: 'O1', text: 'It works' }], version: 'v1' },
   rulings: ['Principal ruling: go on.'],
@@ -1440,8 +1564,8 @@ describe('a replacement child returns to the pause its predecessor held', () => 
   type Watch = NonNullable<NonNullable<EngineRunOptions['lifecycle']>['watch']>
 
   /** A first run that pauses on a thrown gate, leaving a checkpoint and a pause record; the pause is then made a Principal's. */
-  async function heldWorld(agent: 'claude' | 'codex') {
-    const first = stubRun({ failAt: 'run-mechanical-gates' })
+  async function heldWorld(agent: 'claude' | 'codex', runtimeDir?: string) {
+    const first = stubRun({ failAt: 'run-mechanical-gates', ...(runtimeDir ? { runtimeDir } : {}) })
     first.options.args = { task: 7, agent, dryRun: false }
     expect((await runEngine(first.options)).exitCode).toBe(2)
     const recorded = readPauseState(first.runtimeDir, 7)
@@ -1548,6 +1672,35 @@ describe('a replacement child returns to the pause its predecessor held', () => 
     })
   }
 
+  test('a paused computer lets a waiting run go on: its replacement starts and a ruling resumes it', async () => {
+    await withPausedRuntime(async (runtimeDir) => {
+      const first = await heldWorld('claude', runtimeDir)
+      let ordinal = 0
+      let resolution: unknown = null
+      const run = replacement(first.runtimeDir, 'claude', {
+        deps: {
+          ...liveResumeDeps,
+          readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+          readResolution: () => resolution as never,
+          resolveEscalation: (_task, escalationId, _pr, decision) => {
+            resolution = { version: 1, kind: 'resolution', task: 7, escalationId, decision }
+            return { escalation: {} as never, resolution: resolution as never, epoch: 1 }
+          },
+          fetchPrState: () => 'OPEN',
+          fetchNewestRulingOrdinal: () => ordinal,
+          fetchNewestRulingAuthor: () => 'principal-1'
+        },
+        pollMs: 1,
+        now: () => 0,
+        sleep: async () => {
+          ordinal = 1
+        }
+      })
+      expect((await runEngine(run.options)).exitCode).toBe(0)
+      expect(spawns(run.calls).length).toBeGreaterThan(0)
+    })
+  })
+
   test('an active child that crashes after its pause was continued is replaced onto the checkpoint, not the stale pause', async () => {
     const first = await heldWorld('claude')
     const path = pauseStatePath(first.runtimeDir, 7)
@@ -1641,7 +1794,7 @@ describe('a replacement child returns to the pause its predecessor held', () => 
         clearDriverLock(root, 7)
         const switched = await switchTask(
           { task: 7, agent },
-          { ...liveSwitchDeps(root, () => false), startBackground: async () => 'acknowledged' }
+          { ...liveSwitchDeps(root, () => false), taskHold: () => null, startBackground: async () => 'acknowledged' }
         )
         expect(switched.kind).toBe('switched')
         expect(existsSync(pauseStatePath(root, 7))).toBe(false)
@@ -1795,6 +1948,150 @@ describe('a replacement child returns to the pause its predecessor held', () => 
       expect(readFileSync(path, 'utf8')).toBe(content)
       expect(readFileSync(loopLogPathFor(null, 7, first.runtimeDir), 'utf8')).toContain(expected)
     }
+  })
+})
+
+describe('a failed leg names its cause', () => {
+  type Paused = { event?: string; cause?: string }
+  const causesOf = (emitted: unknown[]) =>
+    (emitted as Paused[]).filter((event) => event.event === 'paused').map((event) => event.cause)
+
+  /** A stub run whose reconcile step throws `thrown`; returns what the run recorded about its pause. */
+  async function failedWith(thrown: Error) {
+    const run = stubRun()
+    run.options.actions = {
+      ...run.options.actions!,
+      'vinaya.reconcile-external-state': async () => {
+        throw thrown
+      }
+    }
+    await runEngine(run.options)
+    const held = readPauseState(run.runtimeDir, 7)!
+    return { causes: causesOf(run.emitted), reason: held.reason, detail: held.detail }
+  }
+
+  const limit = { agent: 'claude', message: 'usage limit reached', resetAtMs: null } as const
+
+  test.each<[string, Error]>([
+    ['sign-in-refused', new DispatchSignInRefused('claude', 'an agent step')],
+    ['usage-limit', new DispatchUsageLimit(limit, 'an agent step')],
+    ['agent-launch-failed', new LaunchContinuityLost('the session is gone')]
+  ])('an error of its type gives %s, with the reason and text of an untyped one', async (cause, thrown) => {
+    const typed = await failedWith(thrown)
+    const untyped = await failedWith(new Error(thrown.message))
+    expect(typed.causes).toEqual([cause])
+    expect(untyped.causes).toEqual(['unknown'])
+    expect({ reason: typed.reason, detail: typed.detail }).toEqual({ reason: untyped.reason, detail: untyped.detail })
+  })
+
+  /** A child process that closes with `code` once its prompt is written. */
+  const exiting = (code: number): SpawnedProcessLike => {
+    const close: Array<(code: number | null) => void> = []
+    return {
+      stdin: { write: () => {}, end: () => void setTimeout(() => close.map((listener) => listener(code)), 0) },
+      stdout: { on: () => {} },
+      stderr: { on: () => {} },
+      on: ((event: string, listener: (code: number | null) => void) => {
+        if (event === 'close') close.push(listener)
+      }) as SpawnedProcessLike['on'],
+      kill: () => {}
+    } as SpawnedProcessLike
+  }
+  /** `run` with the first launch of `role` exiting with code 1. */
+  function crashingFirst(run: ReturnType<typeof stubRun>, role: string): void {
+    const inner = run.options.spawnFn!
+    let crashed = false
+    run.options.spawnFn = ((command: string, args: string[], spawnOptions: never) => {
+      const settings = args[args.indexOf('--settings') + 1] ?? ''
+      if (crashed || settings.split('/').at(-2) !== role) return inner(command, args, spawnOptions)
+      crashed = true
+      return exiting(1)
+    }) as never
+  }
+
+  test('a crashed agent step gives agent-launch-failed', async () => {
+    const run = stubRun()
+    crashingFirst(run, 'developer')
+    await runEngine(run.options)
+    expect(causesOf(run.emitted)).toEqual(['agent-launch-failed'])
+    expect(readPauseState(run.runtimeDir, 7)?.detail).toContain("Agent-spawn node 'develop'")
+  })
+
+  test('a crash the run went past does not name a later failure of another step', async () => {
+    const run = stubRun({ failAt: 'publish-ready-for-merge' })
+    crashingFirst(run, 'code-reviewer')
+    await runEngine(run.options)
+    expect(causesOf(run.emitted)).toEqual(['unknown'])
+  })
+
+  test('a good launch of a step that crashed earlier in the same leg clears the crash', async () => {
+    const run = stubRun()
+    crashingFirst(run, 'code-reviewer')
+    // The reviewers are dispatched three times: a crash, a good launch, then an error before any launch.
+    let dispatches = 0
+    const validate = run.options.actions!['vinaya.validate-reviewer-outputs']!
+    run.options.actions = {
+      ...run.options.actions!,
+      'vinaya.validate-reviewer-outputs': async (context) => (++dispatches < 3 ? { exitCode: 1 } : validate(context))
+    }
+    let prompts = 0
+    run.options.developerFacts = async () => FACTS
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      reviewerPrompt: async (role: string) => {
+        if (role === 'reviewer' && ++prompts === 3) throw new Error('the prompt broke')
+        return 'Review.'
+      }
+    } as unknown as TaskInput
+    await runEngine(run.options)
+    expect(run.calls.filter((call) => call === 'spawn:code-review')).toHaveLength(1)
+    expect(readPauseState(run.runtimeDir, 7)?.detail).toContain('the prompt broke')
+    expect(causesOf(run.emitted)).toEqual(['unknown'])
+  })
+
+  test('a crash, then a good launch and a later unplaced error, gives unknown for the later pause', async () => {
+    const run = stubRun({ failAt: 'publish-ready-for-merge' })
+    crashingFirst(run, 'developer')
+    let ordinal = 0
+    let resolution: unknown = null
+    run.options.lifecycle = {
+      handleSignals: false,
+      watch: {
+        deps: {
+          ...liveResumeDeps,
+          readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+          readResolution: () => resolution as never,
+          resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
+            resolution = {
+              version: 1,
+              kind: 'resolution',
+              task: 7,
+              escalationId,
+              decision,
+              authenticatedBy: by,
+              authenticatedFrom: from,
+              consumedAt: '2026-01-01T00:00:00.000Z'
+            }
+            return { escalation: {} as never, resolution: resolution as never, epoch: 1 }
+          },
+          fetchPrState: () => 'OPEN',
+          fetchNewestRulingOrdinal: () => ordinal,
+          fetchNewestIssueRulingOrdinal: () => ordinal,
+          fetchNewestRulingAuthor: () => 'principal-1',
+          fetchNewestIssueRulingAuthor: () => 'principal-1'
+        },
+        pollMs: 1,
+        now: () => 0,
+        sleep: async () => {
+          // The first halt is ruled on; a second wait ends the test's run.
+          if (ordinal === 1) throw new Error('stop watching')
+          ordinal = 1
+        }
+      }
+    }
+    await runEngine(run.options)
+    expect(run.calls.filter((call) => call === 'spawn:develop')).toHaveLength(1)
+    expect(causesOf(run.emitted).slice(0, 2)).toEqual(['agent-launch-failed', 'unknown'])
   })
 })
 
@@ -4601,6 +4898,74 @@ describe('the Developer refusal ledger stores each refusal reason', () => {
     })
   })
 
+  test('a refusal keeps its message locally, shortened and cleaned, and its Log event does not hold it', () => {
+    const home = '/Users/planted-person'
+    const token = `ghp_${'A1b2C3d4'.repeat(5)}`
+    const message = [
+      'the hook refused the push',
+      `token ${token}`,
+      `log at ${home}/work/hook.log and \`${home}\``,
+      'remote https://user:hunter2pass@example.com/x.git and postgres://admin:s3cretpass@db/x',
+      'detail '.repeat(600)
+    ].join('\n')
+    const path = ledger()
+    const events: unknown[] = []
+    recordDeveloperOutcome(
+      {
+        callId: 'm1',
+        tool: 'publish_changes',
+        outcome: {
+          ok: false,
+          errorClass: 'policy_refusal',
+          check: 'pre-push-hook',
+          retryDisposition: 'same_attempt',
+          message
+        }
+      },
+      {
+        ledgerPath: path,
+        round: 1,
+        loopId: 'loop-m',
+        runId: 'run-m',
+        home,
+        log: (event) => events.push(event),
+        narrate: () => {}
+      }
+    )
+    const [line] = readRefusalReceipts(path)
+    expect(line?.runId).toBe('run-m')
+    expect(line?.message).toContain('the hook refused the push')
+    expect(line?.message).toContain('~/work/hook.log')
+    expect(line?.message?.length).toBe(2000)
+    for (const planted of [token, home, 'hunter2pass', 's3cretpass']) expect(line?.message).not.toContain(planted)
+    expect(events).toHaveLength(1)
+    expect(JSON.stringify(events)).not.toContain('the hook refused the push')
+    expect(JSON.stringify(events)).not.toContain('detail detail')
+
+    // A line stored before a message was kept still reads.
+    appendRefusalReceipt(path, { id: 'm0', kind: 'tool_refusal', tool: 'publish_changes', check: 'commit-header' })
+    expect(readRefusalReceipts(path).map((r) => [r.id, r.message === undefined])).toEqual([
+      ['m1', false],
+      ['m0', true]
+    ])
+  })
+
+  test('the tool server hands the observer the words of a refusal', async () => {
+    let seen: string | undefined
+    await dispatchDevTool(
+      vinayaToolGrantPolicy(),
+      reviewerDevToolContext(async () => ({ ok: true, result: undefined as never })),
+      'developer',
+      'run_checks',
+      {},
+      undefined,
+      (observation) => {
+        seen = observation.outcome.ok ? undefined : observation.outcome.message
+      }
+    )
+    expect(seen).toBe('a reviewer is granted read_source only\nCall read_source, or finish the turn.')
+  })
+
   test('a body refusal takes the group of its first failing error, else other', () => {
     expect(prBodyRefusalCode([{ group: 'bare-digits' }, { group: 'body-check' }])).toBe('bare-digits')
     expect(prBodyRefusalCode([])).toBe('other')
@@ -4814,6 +5179,237 @@ describe('merge left open: a conflict the Developer may not write', () => {
   })
 })
 
+/** A stand-in Developer agent's lines: each agent names its session its own way. */
+const sessionLines = [
+  '{"type":"system","session_id":"s1"}',
+  '{"type":"thread.started","thread_id":"s1"}',
+  '{"type":"result","session_id":"s1"}'
+]
+const ISSUE_RULING = 'Ruling on the Issue: keep the probe line golf.'
+const PR_RULING = 'Ruling on the pull request: accept the narrower scope.'
+const LATER_RULING = 'A later ruling: drop the second flag.'
+
+/**
+ * One task run by several `runEngine` calls sharing a runtime directory: the Developer is spawned, its prompt read,
+ * and the rulings the forge holds are the test's to change between calls.
+ */
+function ruledRun(runtimeDir = fixtureDir('ruled-run-')) {
+  const forge = { issueRulings: [] as string[], rulings: [] as string[] }
+  const prompts: string[] = []
+  /** One `runEngine` call: how often the gates send the Developer back, whether they break, and how a turn ends. */
+  const run = async (
+    how: { red?: number; fail?: boolean; halt?: boolean; extra?: Partial<EngineRunOptions>; atStart?: () => void } = {}
+  ) => {
+    const { options } = stubRun({ runtimeDir })
+    let red = how.red ?? 0
+    const stubbed = options.actions!
+    const inner = options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    // A paused run keeps its driver lock, held here by this very process: the next call stands for a new one.
+    clearDriverLock(runtimeDir, 7)
+    return runEngine({
+      ...options,
+      actions: {
+        ...stubbed,
+        'harness.run-gates': async (context) => {
+          if (how.halt) throw new Error('the host went away')
+          return stubbed['harness.run-gates']!(context)
+        },
+        'vinaya.assess-gate': async (context) => {
+          if (red === 0) return stubbed['vinaya.assess-gate']!(context)
+          red -= 1
+          return gateSendBack()
+        }
+      },
+      developerFacts: async () => ({ ...FACTS, issueRulings: forge.issueRulings, rulings: forge.rulings }),
+      spawnFn: ((command: string, args: string[], spawnOptions: never) => {
+        const role = (args[args.indexOf('--settings') + 1] ?? '').split('/').at(-2) ?? ''
+        if (role !== 'developer') return inner(command, args, spawnOptions)
+        how.atStart?.()
+        const child = stubAgent(role, how.fail ? [] : sessionLines)
+        if (how.fail) {
+          const on = child.on.bind(child) as (event: string, listener: (code: number | null) => void) => void
+          child.on = ((event: string, listener: (code: number | null) => void) =>
+            on(event, event === 'close' ? () => listener(1) : listener)) as typeof child.on
+        }
+        const index = prompts.push('') - 1
+        const stdin = child.stdin!
+        const write = stdin.write.bind(stdin)
+        stdin.write = ((chunk: string) => {
+          prompts[index] += String(chunk)
+          return write(chunk)
+        }) as typeof stdin.write
+        return child
+      }) as never,
+      ...how.extra
+    })
+  }
+  const recordPath = join(developerSourceStoreDir(runtimeDir, 7), 'developer-rulings.json')
+  return { runtimeDir, forge, prompts, run, recordPath }
+}
+
+/** The gate assessment's record that sends the Developer back, newer than any before it. */
+let sendBacks = 0
+function gateSendBack() {
+  sendBacks += 1
+  const record = { seq: sendBacks, state: { rounds: [] }, sendBack: { kind: 'gate-red' }, decision: { type: 'revise' } }
+  return { exitCode: 1, stdout: JSON.stringify(record) }
+}
+
+const isContinued = (prompt: string) => !prompt.includes('# Frozen brief')
+
+describe('a ruling not yet given', () => {
+  /** A run stopped after its first Developer turn, with rulings posted while it was stopped. */
+  async function stopped() {
+    const task = ruledRun()
+    expect((await task.run({ halt: true })).exitCode).toBe(2)
+    task.forge.issueRulings = [ISSUE_RULING]
+    task.forge.rulings = [PR_RULING]
+    return task
+  }
+
+  test('reaches a continued session on a plain start of the stopped run, and is not repeated after a result', async () => {
+    const task = await stopped()
+    await task.run({ red: 2 })
+    expect(task.prompts).toHaveLength(3)
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).toContain(ISSUE_RULING)
+    expect(task.prompts[1]).toContain(PR_RULING)
+    expect(isContinued(task.prompts[2]!)).toBe(true)
+    expect(task.prompts[2]).not.toContain(ISSUE_RULING)
+    expect(task.prompts[2]).not.toContain(PR_RULING)
+  }, 60_000)
+
+  test('stays owed to the next turn when a turn ends with no result', async () => {
+    const task = await stopped()
+    await task.run({ red: 1, fail: true })
+    expect(task.prompts[1]).toContain(ISSUE_RULING)
+    // The stopped turn runs again from its checkpoint.
+    await task.run()
+    expect(task.prompts).toHaveLength(3)
+    const next = task.prompts[2]!
+    expect(isContinued(next)).toBe(true)
+    expect(next).toContain(ISSUE_RULING)
+    expect(next).toContain(PR_RULING)
+  }, 60_000)
+
+  test('held by a fresh session’s first prompt is not repeated once that turn ended with a result', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ red: 1 })
+    expect(task.prompts).toHaveLength(2)
+    expect(task.prompts[0]).toContain(ISSUE_RULING)
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).not.toContain(ISSUE_RULING)
+  }, 60_000)
+
+  test('changes no record on a turn that starts no agent', async () => {
+    const task = await stopped()
+    await task.run({ red: 1, fail: true })
+    const before = readFileSync(task.recordPath, 'utf8')
+    const launched = task.prompts.length
+    await task.run({
+      red: 1,
+      extra: { beginDeveloperTurn: async () => ({ conflictFiles: null, unwritableFiles: ['.claude/x.md'] }) }
+    })
+    expect(task.prompts).toHaveLength(launched)
+    expect(readFileSync(task.recordPath, 'utf8')).toBe(before)
+  }, 60_000)
+
+  test('changes no given record when the read of the rulings fails', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    const given = () => (JSON.parse(readFileSync(task.recordPath, 'utf8')) as { given: string[] }).given
+    const before = given()
+    expect(before).toHaveLength(1)
+    // A failed read of the Issue's rulings returns an empty list.
+    task.forge.issueRulings = []
+    await task.run({ red: 1 })
+    expect(task.prompts).toHaveLength(2)
+    expect(given()).toEqual(before)
+  }, 60_000)
+
+  test('is given once by a run that has no record', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    rmSync(task.recordPath)
+    await task.run({ red: 2 })
+    expect(task.prompts).toHaveLength(3)
+    expect(task.prompts[1]).toContain(ISSUE_RULING)
+    expect(task.prompts[2]).not.toContain(ISSUE_RULING)
+  }, 60_000)
+})
+
+describe('a ruling restarts the refusals in a row', () => {
+  /** A ruled run whose stored ruling lines are read as each Developer agent starts. */
+  function watched() {
+    const task = ruledRun()
+    const ledger = refusalLedgerPath(task.runtimeDir, 7)
+    const lines = () => readRefusalReceipts(ledger).filter((receipt) => receipt.kind === 'ruling')
+    const atStart: number[] = []
+    const run = (how: Parameters<typeof task.run>[0] = {}) =>
+      task.run({ ...how, atStart: () => atStart.push(lines().length) })
+    return { ...task, ledger, lines, atStart, run }
+  }
+
+  test('a turn whose prompt holds a new ruling finds one line stored before its agent starts', async () => {
+    const task = watched()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run()
+    expect(task.prompts).toHaveLength(1)
+    expect(task.prompts[0]).toContain(ISSUE_RULING)
+    expect(task.atStart).toEqual([1])
+    expect(task.lines()).toHaveLength(1)
+  }, 60_000)
+
+  test('the turn run again after it ended with no result, and a restarted run, add no line', async () => {
+    const task = watched()
+    await task.run({ halt: true })
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ red: 1, fail: true })
+    expect(task.lines()).toHaveLength(1)
+    await task.run()
+    expect(task.prompts).toHaveLength(3)
+    expect(task.prompts[2]).toContain(ISSUE_RULING)
+    expect(task.atStart).toEqual([0, 1, 1])
+    expect(task.lines()).toHaveLength(1)
+  }, 60_000)
+
+  test('a continued turn owed no ruling adds no line for one its prompt leaves out', async () => {
+    const task = watched()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    rmSync(task.ledger)
+    await task.run({ red: 1 })
+    expect(task.prompts).toHaveLength(2)
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).not.toContain(ISSUE_RULING)
+    expect(task.lines()).toEqual([])
+  }, 60_000)
+
+  test('a second ruling with the same words adds one line', async () => {
+    const task = watched()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    expect(task.lines()).toHaveLength(1)
+    task.forge.issueRulings = [ISSUE_RULING, ISSUE_RULING]
+    await task.run({ red: 1 })
+    expect(task.lines()).toHaveLength(2)
+  }, 60_000)
+
+  test('a ledger that cannot be written does not stop the turn', async () => {
+    const task = watched()
+    task.forge.issueRulings = [ISSUE_RULING]
+    // A file where the ledger's folder belongs.
+    writeFileSync(dirname(task.ledger), '')
+    const result = await task.run()
+    expect(result.exitCode).toBe(0)
+    expect(task.prompts).toHaveLength(1)
+    expect(task.lines()).toEqual([])
+  }, 60_000)
+})
+
 describe('a supervised child killed while it waits', () => {
   const FIXTURE = resolve(import.meta.dir, 'fixtures/supervised-run-child.ts')
   const TASK_ID = 7
@@ -4887,9 +5483,16 @@ describe('a supervised child killed while it waits', () => {
       })
     }
     /** A run that paused for a Principal, leaving its checkpoint and pause record. */
-    const holdPause = async (): Promise<void> => {
+    const holdPause = async (developerLines?: string[]): Promise<void> => {
       const first = stubRun({ failAt: 'run-mechanical-gates', runtimeDir })
       first.options.args = { task: TASK_ID, agent, dryRun: false }
+      if (developerLines) {
+        const inner = first.options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+        first.options.spawnFn = ((command: string, args: string[], spawnOptions: never) =>
+          args.join(' ').includes('/developer/')
+            ? stubAgent('developer', developerLines)
+            : inner(command, args, spawnOptions)) as never
+      }
       expect((await runEngine(first.options)).exitCode).toBe(2)
       writePauseState(runtimeDir, {
         ...readPauseState(runtimeDir, TASK_ID)!,
@@ -5014,5 +5617,933 @@ describe('a supervised child killed while it waits', () => {
         expect(await supervised).toBe(143)
         expect(world.of('start')).toHaveLength(1)
       }, 240_000)
+
+      for (const death of ['before the prompt', 'behind the prompt', 'a second time'] as const)
+        test(`a ruling survives the process: a child killed ${death} leaves its words to the next one ${where}`, async () => {
+          const world = killWorld(agent, checkout)
+          const held = death === 'before the prompt' ? 'facts' : 'agent'
+          world.set('pr-state', 'MERGED')
+          // The first Developer turn holds no ruling; one is posted while the gates that send it back run.
+          world.set('rulings', '[]')
+          world.set('red-gates', JSON.stringify([`hold-${held}`]))
+          const supervised = world.supervise()
+          const first = await world.child(`held-${held}`, 1)
+          let children = 2
+          if (death === 'a second time') {
+            process.kill(first, 'SIGKILL')
+            const second = await world.child(`held-${held}`, 2)
+            world.unset(`hold-${held}`)
+            process.kill(second, 'SIGKILL')
+            children = 3
+          } else {
+            world.unset(`hold-${held}`)
+            process.kill(first, 'SIGKILL')
+          }
+          expect(await supervised).toBe(0)
+          expect(world.of('start')).toHaveLength(children)
+          const last = world.of('prompt').at(-1)!
+          expect(last.pid).toBe(world.of('start').at(-1)!.pid)
+          expect(last.continued).toBe(true)
+          expect(last.text).toContain(ISSUE_RULING)
+        }, 240_000)
+
+      test(`a ruling survives the process: one a waiting child received outlives that child ${where}`, async () => {
+        const world = killWorld(agent, checkout)
+        await world.holdPause(sessionLines)
+        world.set('pr-state', 'MERGED')
+        world.set('rulings', '[]')
+        const supervised = world.supervise()
+        const first = await world.child('paused', 1)
+        world.set('red-gates', JSON.stringify(['hold-agent']))
+        world.set('ruling')
+        expect(await world.child('held-agent', 1)).toBe(first)
+        world.unset('hold-agent')
+        process.kill(first, 'SIGKILL')
+        expect(await supervised).toBe(0)
+        const last = world.of('prompt').at(-1)!
+        expect(last.pid).not.toBe(first)
+        expect(last.continued).toBe(true)
+        expect(last.text).toContain(ISSUE_RULING)
+      }, 240_000)
     }
+
+  test('a ruling survives the process: a turn saved before it and judged after it by a new one leaves it owed', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    const control = createRunControl()
+    await task.run({
+      extra: {
+        control,
+        observe: (event) => {
+          if (event.type === 'node:complete' && event.nodeId === 'develop') control.halt('stopped before validation')
+        }
+      }
+    })
+    task.forge.issueRulings = [ISSUE_RULING, LATER_RULING]
+    await task.run({ red: 1 })
+    expect(task.prompts).toHaveLength(2)
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).toContain(LATER_RULING)
+    expect(task.prompts[1]).not.toContain(ISSUE_RULING)
+  }, 60_000)
+
+  test('a ruling survives the process: a record that cannot be read gives the words', async () => {
+    const task = ruledRun()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    writeFileSync(task.recordPath, '{ cut short')
+    await task.run({ red: 1 })
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).toContain(ISSUE_RULING)
+  }, 60_000)
+
+  test('a ruling survives the process: a shadow run leaves no record in the live run’s directory', async () => {
+    const live = fixtureDir('ruled-live-')
+    const shadow = fixtureDir('ruled-shadow-')
+    const { options } = stubRun({ runtimeDir: shadow })
+    await runShadowEngine({
+      ...options,
+      taskInput: { ...options.taskInput, bound: {} } as TaskInput,
+      liveRuntimeDir: live,
+      // A shadow run derives its sockets from its own key, which the stub host does not expect.
+      startHost: async () => ({ close: async () => {} }),
+      developerFacts: async () => ({ ...FACTS, issueRulings: [ISSUE_RULING] })
+    })
+    expect(existsSync(join(developerSourceStoreDir(shadow, 7), 'developer-rulings.json'))).toBe(true)
+    expect(existsSync(developerSourceStoreDir(live, 7))).toBe(false)
+  }, 60_000)
+})
+
+/** A runtime folder of its own, its pause record beside it, never the machine's. */
+async function withPausedRuntime(run: (runtimeDir: string) => Promise<void>): Promise<void> {
+  const folder = fixtureDir('paused-computer-')
+  const runtimeDir = join(folder, 'runtime')
+  mkdirSync(runtimeDir, { recursive: true })
+  writeFileSync(
+    join(folder, 'host-pause.json'),
+    JSON.stringify({ pausedBy: 'ada', pausedAt: '2026-12-20T10:00:00.000Z', reason: 'disk is full' })
+  )
+  const saved = new Map(
+    ['VINAYA_RUNTIME_DIR', ENGINE_CHILD_ENV, 'VINAYA_ENGINE_REPLACEMENT'].map((key) => [key, process.env[key]])
+  )
+  process.env.VINAYA_RUNTIME_DIR = runtimeDir
+  delete process.env[ENGINE_CHILD_ENV]
+  try {
+    await run(runtimeDir)
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
+describe('the runner on a paused computer', () => {
+  const host = { env: {}, platform: 'linux' }
+  const start = ['--task', '7', '--agent', 'codex', '--flow', 'no-such-flow']
+  const refusal = /run-engine: this computer is paused by ada .*disk is full.*vinaya pause --lift/
+
+  test('a paused computer refuses --task before a reservation is taken', async () => {
+    await withPausedRuntime(async (runtimeDir) => {
+      await expect(main(start, host)).rejects.toThrow(refusal)
+      expect(readDriverLock(runtimeDir, 7)).toBeNull()
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test('a paused computer refuses --resume before a reservation is taken or a resume claimed', async () => {
+    await withPausedRuntime(async (runtimeDir) => {
+      await expect(main(['--resume', '410'], host)).rejects.toThrow(refusal)
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test('a paused computer does not check the child of a running supervisor, nor its replacement', async () => {
+    await withPausedRuntime(async () => {
+      process.env[ENGINE_CHILD_ENV] = '1'
+      for (const replacement of ['', '1']) {
+        process.env.VINAYA_ENGINE_REPLACEMENT = replacement
+        // The child passes the pause and reaches the flow load, which refuses the flow this test names.
+        const failure = await main(start, host).then(
+          () => '',
+          (error: Error) => error.message
+        )
+        expect(failure).toContain('no-such-flow')
+        expect(failure).not.toContain('paused')
+      }
+    })
+  })
+})
+
+describe("the guard's counts reach the Log", () => {
+  const grantsFile = loadProcess(join(import.meta.dir, '..')).provided?.roles?.developer?.grants as string
+
+  /** One launch of `agent`'s Developer: its generated guard, and what the Engine writes to the run's Log handle. */
+  function launch(agent: 'claude' | 'codex', folder = 'developer', run?: string) {
+    const root = run ?? join(realpathSync(mkdtempSync(join(tmpdir(), 'guard-counts-'))), 'generated')
+    const generatedDir = join(root, folder)
+    const worktree = join(root, 'worktree')
+    mkdirSync(join(generatedDir, 'hooks'), { recursive: true })
+    mkdirSync(worktree, { recursive: true })
+    const grants = loadRoleGrants(grantsFile)
+    const paths = { generatedDir, outputSchemaPath: '/x.json', outputSchema: {}, variables: { WORKTREE: worktree } }
+    const config = agent === 'claude' ? generateClaudeSettings(grants, paths) : generateCodexConfig(grants, paths)
+    const hook = join(generatedDir, 'hooks', 'pre-tool-use.mjs')
+    writeFileSync(hook, config.files['hooks/pre-tool-use.mjs'] as string)
+    const judge = (tool: string, input: Record<string, unknown>): void => {
+      Bun.spawnSync(['node', hook], {
+        cwd: worktree,
+        stdin: Buffer.from(JSON.stringify({ tool_name: tool, tool_input: input }))
+      })
+    }
+    const logged: Array<Record<string, unknown>> = []
+    const log = {
+      checks: { judged: (d: Record<string, unknown>) => logged.push(d) }
+    } as unknown as Parameters<typeof recordGuardCounts>[2]
+    let attempt = 0
+    const spawn = withGuardCounts(
+      withDispatchUsage(
+        () => Object.assign(new EventEmitter(), { stdout: new EventEmitter() }) as never,
+        root,
+        agent,
+        () => {},
+        Date.now,
+        (role) => ({ role: role === 'developer' ? 'developer' : 'code-reviewer', round: 2, attempt: ++attempt }),
+        (role) => ({ ref: spanOf(role, attempt) }) as never
+      ),
+      root,
+      (counts, launch) => recordGuardCounts(counts, launch ?? { round: 2 }, log)
+    )
+    const start = (): EventEmitter =>
+      spawn(agent, agent === 'claude' ? ['--settings', `${generatedDir}/role-settings.json`] : ['exec'], {
+        cwd: worktree,
+        env: agent === 'codex' ? { CODEX_HOME: generatedDir } : {}
+      }) as unknown as EventEmitter
+    return { judge, start, logged, root, file: join(generatedDir, 'guard-calls.jsonl') }
+  }
+
+  const spanOf = (role: string, attempt: number) => ({ traceId: 'trace', spanId: `${role}-${attempt}` })
+  const judgedCall = (tool: string, calls: number, reason?: string, agent = spanOf('developer', 1)) => ({
+    round: 2,
+    agent,
+    tool,
+    judgedBy: ['command-guard'],
+    ...(reason === undefined ? {} : { refusedBy: 'command-guard', refusalReason: reason }),
+    calls
+  })
+  const sorted = (rows: readonly unknown[]) => rows.map((row) => JSON.stringify(row)).sort()
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`${agent}: judged and refused calls are written by tool and reason, with no command or path`, () => {
+      const { judge, start, logged, file } = launch(agent)
+      const child = start()
+      judge('Bash', { command: 'git status' })
+      judge('Bash', { command: 'git log' })
+      judge('Bash', { command: 'git commit -n -m secret-text' })
+      judge(agent === 'claude' ? 'Write' : 'apply_patch', { file_path: '/etc/secret-path' })
+      judge('NotATool', {})
+      expect(logged).toEqual([])
+      child.emit('close', 0)
+      expect(sorted(logged)).toEqual(
+        sorted([
+          judgedCall('Bash', 2),
+          judgedCall('Bash', 1, 'hook-bypass'),
+          judgedCall(agent === 'claude' ? 'Write' : 'apply_patch', 1, 'outside-writable-folders')
+        ])
+      )
+      expect(JSON.stringify(logged)).not.toMatch(/secret|git |\//)
+      expect(existsSync(file)).toBe(false)
+    })
+
+  test('the calls of each role are recorded under its own launch', () => {
+    const developer = launch('claude')
+    const reviewer = launch('claude', 'code-reviewer', developer.root)
+    const first = developer.start()
+    const second = reviewer.start()
+    developer.judge('Bash', { command: 'git status' })
+    reviewer.judge('Bash', { command: 'gh pr list' })
+    second.emit('close', 0)
+    first.emit('close', 0)
+    expect(reviewer.logged).toEqual([judgedCall('Bash', 1, 'denied-command', spanOf('reviewer', 1))])
+    expect(developer.logged).toEqual([judgedCall('Bash', 1)])
+  })
+
+  test('a missing file writes no record', () => {
+    const { start, logged } = launch('claude')
+    start().emit('close', 0)
+    expect(logged).toEqual([])
+  })
+
+  test('a damaged line is skipped and an unknown reason is other', () => {
+    const { start, logged, file } = launch('claude')
+    const child = start()
+    writeFileSync(
+      file,
+      [
+        'not json',
+        'null',
+        '{"tool":"Bash"}',
+        '{"tool":"/etc/passwd","reason":null}',
+        '{"tool":"Bash","reason":"cat /etc/passwd"}',
+        '{"tool":"Bash","reason":null}',
+        '{"tool":"Ba'
+      ].join('\n')
+    )
+    child.emit('close', 0)
+    expect(sorted(logged)).toEqual(sorted([judgedCall('Bash', 1, 'other'), judgedCall('Bash', 1)]))
+  })
+
+  test('a file left by a dead driver is counted once, before the next launch', () => {
+    const { judge, start, logged } = launch('claude')
+    start()
+    judge('Bash', { command: 'git status' })
+    const next = start()
+    expect(logged).toEqual([judgedCall('Bash', 1)])
+    next.emit('close', 0)
+    start().emit('close', 0)
+    expect(logged).toEqual([judgedCall('Bash', 1)])
+  })
+
+  test('a count that cannot be read or recorded ends no launch', () => {
+    const { start, logged, file } = launch('claude')
+    mkdirSync(file)
+    expect(() => start().emit('close', 0)).not.toThrow()
+    expect(logged).toEqual([])
+  })
+})
+
+describe('the runner and a labelled task', () => {
+  const held = () => ({ kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' }) as const
+  const refusal = /Issue #7 carries the label `vinaya\/blocked`, set by ada/
+
+  /** A runtime folder of its own with no pause record, and this process no supervisor's child. */
+  async function withRuntime(run: (runtimeDir: string) => Promise<void>): Promise<void> {
+    const runtimeDir = join(fixtureDir('labelled-task-'), 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    const saved = new Map(['VINAYA_RUNTIME_DIR', ENGINE_CHILD_ENV].map((key) => [key, process.env[key]]))
+    process.env.VINAYA_RUNTIME_DIR = runtimeDir
+    delete process.env[ENGINE_CHILD_ENV]
+    try {
+      await run(runtimeDir)
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }
+
+  const startLookups = {
+    policy: () => ({ maxRounds: 4, maxTaskMinutes: 90 }) as never,
+    fetchStart: () => {
+      throw new Error('could not reach the forge')
+    },
+    fetchLabels: () => ['vinaya/blocked'],
+    fetchLabeledEvents: () => [{ label: 'vinaya/blocked', actor: 'ada', at: '2026-12-20T10:00:00Z' }],
+    forge: testForge()
+  }
+  const start = (startsRun: boolean) =>
+    liveTaskInput({ task: 7, agent: 'claude', dryRun: false }, '/repo', '/runtime', 'l', {
+      ...startLookups,
+      startsRun
+    })
+
+  test('hold label: --task is refused before a reservation is taken', async () => {
+    await withRuntime(async (runtimeDir) => {
+      await expect(
+        main(['--task', '7', '--agent', 'codex'], { env: {}, platform: 'linux', readTaskHold: held })
+      ).rejects.toThrow(refusal)
+      expect(readDriverLock(runtimeDir, 7)).toBeNull()
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  const unreadable = () => ({ kind: 'unreadable', detail: 'the code host did not answer' }) as const
+
+  test('hold label: labels that cannot be read refuse a shadow run and a resume', async () => {
+    await withRuntime(async (runtimeDir) => {
+      const shadow = join(fixtureDir('labelled-shadow-'), 'shadow')
+      const host = { env: {}, platform: 'linux', readTaskHold: unreadable }
+      const refused = /labels of Issue #7 could not be read/
+      await expect(main(['--task', '7', '--agent', 'codex', '--shadow', shadow], host)).rejects.toThrow(refused)
+      const resumeDeps = { ...liveResumeDeps, fetchPrBody: () => 'Closes #7', taskFromPrBody: () => 7 }
+      await expect(main(['--resume', '410'], { ...host, resumeDeps })).rejects.toThrow(refused)
+      expect(existsSync(shadow)).toBe(false)
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test('hold label: a --task start whose first read fails goes on to its own start', async () => {
+    await withRuntime(async () => {
+      // It passes the hold and reaches the flow load, which refuses the flow this test names.
+      await expect(
+        main(['--task', '7', '--agent', 'codex', '--flow', 'no-such-flow'], {
+          env: {},
+          platform: 'linux',
+          readTaskHold: unreadable
+        })
+      ).rejects.toThrow(/no-such-flow/)
+    })
+  })
+
+  test('hold label: --resume is refused and uses up no ruling', async () => {
+    await withRuntime(async (runtimeDir) => {
+      let used = 0
+      const resumeDeps = {
+        ...liveResumeDeps,
+        fetchPrBody: () => 'Closes #7',
+        taskFromPrBody: () => 7,
+        resolveEscalation: () => {
+          used += 1
+          return undefined as never
+        }
+      }
+      await expect(
+        main(['--resume', '410'], { env: {}, platform: 'linux', readTaskHold: held, resumeDeps })
+      ).rejects.toThrow(refusal)
+      expect(used).toBe(0)
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test("hold label: after a failed first read the run's own read ends it, and it is not started again", async () => {
+    const failure = await start(true).then(
+      () => null,
+      (error: Error) => error
+    )
+    expect(failure?.message).toMatch(refusal)
+    const code = engineRejectionExitCode(failure, { [ENGINE_STARTUP_RATE_LIMIT_ENV]: '76' })
+    expect(childCrashed({ code, signal: null })).toBe(false)
+  })
+
+  test('hold label: a replacement process of a going run is not stopped by the label', async () => {
+    expect((await start(false)).branch).toBe('task/issue-7')
+  })
+})
+
+describe('the end of a supervised run and its worktree', () => {
+  const args = (task: number): EngineArgs => ({ task, agent: 'codex', dryRun: false, flow: 'v2' })
+  type Removal = Awaited<ReturnType<typeof liveRemoveWorktree>>
+  const removal = (outcome: Removal['outcome'], reason: string): Removal => ({
+    outcome,
+    folder: 'worktree .worktrees/task/issue-7',
+    reason
+  })
+
+  /** A runtime folder and a child script that records its pid, runs `body` and exits. */
+  function exiting(body = 'process.exit(0)') {
+    const dir = fixtureDir('end-of-run-')
+    const script = join(dir, 'child.ts')
+    const pidFile = join(dir, 'pid')
+    writeFileSync(
+      script,
+      `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid))\n${body}\n`
+    )
+    const childPid = () => Number(readFileSync(pidFile, 'utf8'))
+    const worktreeLines = () => {
+      const path = loopLogPathFor(null, 7, dir)
+      if (!existsSync(path)) return []
+      return readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('worktree'))
+    }
+    return { dir, script, childPid, worktreeLines }
+  }
+
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  for (const [name, opts, code] of [
+    ['a start', {}, 0],
+    ['a resume', { resumeBy: 'driver' }, 0],
+    ['a child that ended with code 2', {}, 2]
+  ] as const) {
+    test(`a run that ends removes its finished worktree: ${name}`, async () => {
+      const run = exiting(`process.exit(${code})`)
+      // A source checkout, so the supervisor takes the driver reservation it has to release first.
+      const remote = fixtureDir('end-remote-')
+      const checkout = fixtureDir('end-checkout-')
+      const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+      const git = (cwd: string, ...rest: string[]) => execFileSync('git', rest, { cwd, stdio: 'pipe' })
+      git(remote, 'init', '-q', '-b', 'stable')
+      mkdirSync(dirname(join(remote, file)), { recursive: true })
+      writeFileSync(join(remote, file), `import ${JSON.stringify(run.script)}\n`)
+      git(remote, 'add', '.')
+      git(remote, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-q', '-m', 'fixture')
+      git(checkout, 'clone', '-q', remote, '.')
+      const calls: unknown[] = []
+      const exit = await superviseLive(args(7), run.dir, {
+        ...opts,
+        scriptPath: join(checkout, file),
+        source: { root: checkout, origin: remote },
+        removeWorktree: async (task, runtimeDir) => {
+          calls.push({
+            task,
+            runtimeDir,
+            childAlive: alive(run.childPid()),
+            lock: readDriverLock(run.dir, 7)
+          })
+          return removal('removed', 'PR #9 is merged')
+        }
+      })
+      expect(exit).toBe(code)
+      expect(calls).toEqual([{ task: 7, runtimeDir: run.dir, childAlive: false, lock: null }])
+    }, 60_000)
+  }
+
+  for (const [outcome, said, reason] of [
+    ['removed', 'Removed worktree', 'PR #9 is merged'],
+    ['kept', 'Kept worktree', 'it has uncommitted changes'],
+    ['failed', 'Could not remove worktree', 'disk busy']
+  ] as const) {
+    test(`the driver log says what became of the worktree: ${outcome}`, async () => {
+      const run = exiting()
+      await superviseLive(args(7), run.dir, {
+        scriptPath: run.script,
+        removeWorktree: async () => removal(outcome, reason)
+      })
+      expect(run.worktreeLines()).toHaveLength(1)
+      expect(run.worktreeLines()[0]).toContain(said)
+      expect(run.worktreeLines()[0]).toContain(reason)
+    })
+  }
+
+  test('a removal that throws never changes how the run ended', async () => {
+    const run = exiting('process.exit(2)')
+    const exit = await superviseLive(args(7), run.dir, {
+      scriptPath: run.script,
+      removeWorktree: () => {
+        throw new Error('disk busy')
+      }
+    })
+    expect(exit).toBe(2)
+    expect(run.worktreeLines()).toHaveLength(1)
+    expect(run.worktreeLines()[0]).toContain('disk busy')
+  })
+
+  test('a removal that never answers is left after two minutes and never changes how the run ended', async () => {
+    const run = exiting()
+    const limits: number[] = []
+    let stopped = 0
+    const exit = await superviseLive(args(7), run.dir, {
+      scriptPath: run.script,
+      removeWorktree: () => new Promise<never>(() => {}),
+      removalTimer: (expire, ms) => {
+        limits.push(ms)
+        queueMicrotask(expire)
+        return () => {
+          stopped += 1
+        }
+      }
+    })
+    expect(exit).toBe(0)
+    expect(limits).toEqual([120_000])
+    expect(stopped).toBe(1)
+    expect(run.worktreeLines()).toHaveLength(1)
+    expect(run.worktreeLines()[0]).toContain('no answer within two minutes')
+  })
+
+  for (const [name, body] of [
+    ['the supervisor', "process.kill(process.ppid, 'SIGTERM')\nsetInterval(() => {}, 1000)"],
+    ['the child alone', 'process.exit(143)']
+  ] as const) {
+    test(`a run removes nothing after a signal to ${name}`, async () => {
+      const run = exiting(body)
+      // A held pause: the child holding it, stopped by a signal, ends the run and is not restarted.
+      writePauseState(run.dir, {
+        task: 7,
+        round: 1,
+        head: 'abc',
+        branch: 'task/issue-7',
+        prNumber: 70,
+        reason: 'escalation',
+        agent: 'codex',
+        escalationId: 'esc-end'
+      } as never)
+      let calls = 0
+      const exit = await superviseLive(args(7), run.dir, {
+        scriptPath: run.script,
+        removeWorktree: async () => {
+          calls += 1
+          return removal('removed', 'PR #9 is merged')
+        }
+      })
+      expect(exit).toBe(143)
+      expect(calls).toBe(0)
+      expect(run.worktreeLines()).toEqual([])
+    })
+  }
+
+  test('a run that ends removes its finished worktree: a cancel that ends it with code 130 and no signal', async () => {
+    const run = exiting(`process.exit(${ENGINE_STARTUP_RATE_LIMIT_EXIT})`)
+    const saved = process.env.VINAYA_RUNTIME_DIR
+    useRuntimeDir(run.dir)
+    let calls = 0
+    try {
+      const { escalationId } = writeEscalationRecord({
+        task: 7,
+        round: 1,
+        head: 'abc',
+        branch: 'task/issue-7',
+        pr: 70,
+        runId: 'run-end',
+        agent: 'codex',
+        reason: 'escalation',
+        briefHash: 'deadbeef',
+        objectivesVersion: null,
+        rulingOrdinal: 0,
+        policyDigest: 'policy'
+      })
+      resolveEscalation(7, escalationId, 70, 'cancel', 'principal', '70-1')
+      writePauseState(run.dir, {
+        task: 7,
+        round: 1,
+        head: 'abc',
+        branch: 'task/issue-7',
+        prNumber: 70,
+        reason: 'escalation',
+        agent: 'codex',
+        escalationId
+      } as never)
+      const exit = await superviseLive(args(7), run.dir, {
+        scriptPath: run.script,
+        removeWorktree: async () => {
+          calls += 1
+          return removal('removed', 'PR #70 is closed')
+        }
+      })
+      expect(exit).toBe(130)
+    } finally {
+      if (saved === undefined) delete process.env.VINAYA_RUNTIME_DIR
+      else process.env.VINAYA_RUNTIME_DIR = saved
+      useRuntimeDir(null)
+    }
+    expect(calls).toBe(1)
+  })
+
+  test("the runner's entry hands in the removal for a start and for a resume of flow version 2", async () => {
+    const runtimeDir = join(fixtureDir('end-entry-'), 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    const saved = new Map(['VINAYA_RUNTIME_DIR', ENGINE_CHILD_ENV].map((key) => [key, process.env[key]]))
+    process.env.VINAYA_RUNTIME_DIR = runtimeDir
+    delete process.env[ENGINE_CHILD_ENV]
+    const handed: unknown[] = []
+    const host = {
+      env: {},
+      platform: 'linux',
+      readTaskHold: () => null,
+      resumeDeps: {
+        ...liveResumeDeps,
+        fetchPrBody: () => 'Closes #7',
+        taskFromPrBody: () => 7,
+        removedRunnerRefusal: () => null,
+        liveDriver: () => null,
+        readPauseState: () =>
+          ({ task: 7, prNumber: 410, agent: 'codex', escalationId: 'esc', round: 1, head: 'abc' }) as never,
+        readResolution: () => ({ decision: 'resume', authenticatedBy: 'driver-self' }) as never
+      },
+      supervise: async (...[, , opts]: Parameters<typeof superviseLive>) => {
+        handed.push(opts?.removeWorktree)
+        return 0
+      }
+    }
+    try {
+      expect(await main(['--task', '7', '--agent', 'codex', '--flow', 'v2'], host)).toBe(0)
+      expect(await main(['--resume', '410', '--flow', 'v2'], host)).toBe(0)
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+    expect(handed).toEqual([liveRemoveWorktree, liveRemoveWorktree])
+  })
+
+  test("without what the runner's entry hands in the removal is not run and no code host is reached", async () => {
+    const run = exiting()
+    const calls = await ghCallsDuring(async () => {
+      expect(await superviseLive(args(7), run.dir, { scriptPath: run.script })).toBe(0)
+    })
+    expect(calls).toBe('')
+    expect(run.worktreeLines()).toEqual([])
+  })
+})
+
+describe('a start by hand waits for room', () => {
+  const GB = 1_000_000_000
+  const GIB = 1024 ** 3
+  const START = ['--task', '7', '--agent', 'codex', '--flow', 'v2']
+  const RESUME = ['--resume', '410', '--flow', 'v2']
+
+  async function world(run: (w: ReturnType<typeof roomWorld>) => Promise<void>): Promise<void> {
+    const runtimeDir = join(fixtureDir('room-start-'), 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    const keys = ['VINAYA_RUNTIME_DIR', ENGINE_CHILD_ENV]
+    const saved = new Map(keys.map((key) => [key, process.env[key]]))
+    process.env.VINAYA_RUNTIME_DIR = runtimeDir
+    delete process.env[ENGINE_CHILD_ENV]
+    try {
+      await run(roomWorld(runtimeDir))
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }
+
+  function roomWorld(runtimeDir: string) {
+    const w = {
+      runtimeDir,
+      disk: 100 * GB,
+      memory: (30 * GIB) as number | null,
+      clock: Date.parse('2026-12-20T10:00:00.000Z'),
+      asked: 0,
+      sleeps: 0,
+      children: 0,
+      used: 0,
+      said: [] as string[],
+      held: false,
+      onSleep: (): void => {
+        w.disk = 100 * GB
+        w.memory = 30 * GIB
+      },
+      stop: (): void => {},
+      host: undefined as unknown as EngineHost,
+      driverLog: (): string[] => {
+        const path = loopLogPathFor(null, 7, runtimeDir)
+        return existsSync(path)
+          ? readFileSync(path, 'utf8')
+              .split('\n')
+              .filter((line) => /room|could not read/.test(line))
+          : []
+      }
+    }
+    w.host = {
+      env: {},
+      platform: 'linux',
+      readTaskHold: () => (w.held ? { kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' } : null),
+      resumeDeps: {
+        ...liveResumeDeps,
+        fetchPrBody: () => 'Closes #7',
+        taskFromPrBody: () => 7,
+        removedRunnerRefusal: () => null,
+        liveDriver: () => null,
+        readPauseState: () =>
+          ({
+            task: 7,
+            prNumber: 410,
+            agent: 'codex',
+            escalationId: 'esc',
+            round: 1,
+            head: 'abc',
+            reason: 'escalation'
+          }) as never,
+        readResolution: () => null,
+        readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+        fetchRulings: () => ['resume'],
+        fetchNewestRulingOrdinal: () => 1,
+        fetchNewestRulingAuthor: () => 'ada',
+        fetchRulingOrdinalsAround: () => ({ atPause: 0, newest: 1 }),
+        askPersonAgain: () => {},
+        askAboutUnretriedPause: () => {},
+        resolveEscalation: () => {
+          w.used += 1
+          return undefined as never
+        }
+      },
+      supervise: async () => {
+        w.children += 1
+        return 0
+      },
+      room: {
+        say: (line) => w.said.push(line),
+        now: () => w.clock,
+        onStop: (stop) => {
+          w.stop = stop
+          return () => {}
+        },
+        readers: () => {
+          w.asked += 1
+          return {
+            disk: () => ({ free: { bytes: w.disk, folder: '/repo' }, unread: [] }),
+            memory: async () => ({ availableBytes: w.memory, totalBytes: 36 * GIB })
+          }
+        },
+        sleep: async (ms) => {
+          w.clock += ms
+          w.sleeps += 1
+          w.onSleep()
+        }
+      }
+    }
+    return w
+  }
+
+  for (const [name, argv] of [
+    ['a start', START],
+    ['a resume', RESUME]
+  ] as const) {
+    for (const short of ['disk', 'memory'] as const) {
+      test(`${name} waits with too little ${short}, starts no child meanwhile, and starts one once there is room`, async () => {
+        await world(async (w) => {
+          if (short === 'disk') w.disk = GB
+          else w.memory = GIB
+          const meanwhile: unknown[] = []
+          const giveRoom = w.onSleep
+          w.onSleep = () => {
+            meanwhile.push([w.children, w.used, readDriverLock(w.runtimeDir, 7)])
+            giveRoom()
+          }
+          expect(await main(argv, w.host)).toBe(0)
+          expect(meanwhile).toEqual([[0, 0, null]])
+          expect(w.children).toBe(1)
+          const amounts =
+            short === 'disk'
+              ? 'disk space: 1 GB available at /repo, 5 GB needed'
+              : 'memory: 1 GB available, 6.1 GB needed'
+          for (const lines of [w.said, w.driverLog()]) {
+            expect(lines).toHaveLength(2)
+            expect(lines[0]).toContain(`task 7 waits for room before it starts: ${amounts}`)
+            expect(lines[1]).toContain('task 7 goes on: there is room to start it')
+          }
+        })
+      })
+    }
+  }
+
+  test('a wait of three hours goes on', async () => {
+    await world(async (w) => {
+      w.disk = GB
+      w.onSleep = () => {
+        if (w.sleeps === 360) w.disk = 100 * GB
+      }
+      expect(await main(START, w.host)).toBe(0)
+      expect(w.sleeps).toBe(360)
+      expect(w.children).toBe(1)
+      expect(w.said).toHaveLength(2)
+    })
+  })
+
+  test('a stopped wait leaves no ruling used and no reservation, and the same start and resume then work', async () => {
+    await world(async (w) => {
+      for (const argv of [RESUME, START]) {
+        w.disk = GB
+        w.onSleep = () => w.stop()
+        await expect(main(argv, w.host)).rejects.toThrow(/the wait of task 7 for room was stopped/)
+        expect([w.children, w.used, readDriverLock(w.runtimeDir, 7)]).toEqual([0, 0, null])
+        expect(existsSync(runWaitPath(w.runtimeDir, 7))).toBe(false)
+      }
+      w.disk = 100 * GB
+      expect(await main(RESUME, w.host)).toBe(0)
+      expect(await main(START, w.host)).toBe(0)
+      expect([w.children, w.used]).toEqual([2, 1])
+    })
+  })
+
+  test('a second start or resume while one waits is refused, naming the waiting process', async () => {
+    await world(async (w) => {
+      w.memory = GIB
+      const refusals: string[] = []
+      const giveRoom = w.onSleep
+      w.onSleep = () => {
+        const record = JSON.parse(readFileSync(runWaitPath(w.runtimeDir, 7), 'utf8')) as Record<string, unknown>
+        // The same record as another process's: this test process stands in for it under its parent's number.
+        writeFileSync(
+          runWaitPath(w.runtimeDir, 7),
+          JSON.stringify({ ...record, pid: process.ppid, childStartedAt: null, childCommand: null })
+        )
+        giveRoom()
+      }
+      const gate = w.host.room as RoomGate
+      const sleep = gate.sleep as (ms: number) => Promise<void>
+      gate.sleep = async (ms) => {
+        await sleep(ms)
+        for (const argv of [START, RESUME]) {
+          refusals.push(
+            await main(argv, w.host).then(
+              () => '',
+              (error: Error) => error.message
+            )
+          )
+        }
+      }
+      await main(START, w.host)
+      expect(refusals).toHaveLength(2)
+      for (const refusal of refusals) expect(refusal).toContain(`already waits for room (process ${process.ppid})`)
+      expect(w.used).toBe(0)
+      expect(w.children).toBe(1)
+    })
+  })
+
+  for (const [name, argv] of [
+    ['start', START],
+    ['resume', RESUME]
+  ] as const) {
+    test(`a pause of the computer set during a waiting ${name} refuses it once there is room`, async () => {
+      await world(async (w) => {
+        w.disk = GB
+        const giveRoom = w.onSleep
+        w.onSleep = () => {
+          writeHostPause(dirname(w.runtimeDir), { pausedBy: 'ada', pausedAt: '2026-12-20T10:00:00.000Z' })
+          giveRoom()
+        }
+        await expect(main(argv, w.host)).rejects.toThrow(/this computer is paused by ada/)
+        expect([w.children, w.used]).toEqual([0, 0])
+      })
+    })
+
+    test(`a block set on the task during a waiting ${name} refuses it once there is room`, async () => {
+      await world(async (w) => {
+        w.disk = GB
+        const giveRoom = w.onSleep
+        w.onSleep = () => {
+          w.held = true
+          giveRoom()
+        }
+        await expect(main(argv, w.host)).rejects.toThrow(/carries the label `vinaya\/blocked`/)
+        expect([w.children, w.used]).toEqual([0, 0])
+      })
+    })
+  }
+
+  test('a replaced child, a dry run and a shadow run do not ask', async () => {
+    await world(async (w) => {
+      w.disk = GB
+      expect(await main(['--task', '7', '--agent', 'codex', '--dry-run'], w.host)).toBe(0)
+      await expect(main([...START, '--shadow', w.runtimeDir], w.host)).rejects.toThrow()
+      process.env[ENGINE_CHILD_ENV] = '1'
+      process.env.VINAYA_ENGINE_REPLACEMENT = '1'
+      try {
+        await expect(main(START, w.host)).rejects.toThrow(/no live supervisor reservation/)
+      } finally {
+        delete process.env.VINAYA_ENGINE_REPLACEMENT
+      }
+      expect([w.asked, w.sleeps]).toEqual([0, 0])
+    })
+  })
+
+  test('an amount that cannot be read starts the run and logs one line', async () => {
+    await world(async (w) => {
+      w.memory = null
+      expect(await main(START, w.host)).toBe(0)
+      expect(w.children).toBe(1)
+      expect(w.said).toEqual(['run-engine: could not read the available memory; starts go on without that reading'])
+      expect(w.driverLog()).toHaveLength(1)
+    })
+  })
+
+  test("the runner's real entry hands the readers over", () => {
+    const readers = liveEngineHost().room?.readers(['.'])
+    expect(typeof readers?.disk).toBe('function')
+    expect(typeof readers?.memory).toBe('function')
+    const source = readFileSync(join(import.meta.dir, '../bin/run-engine.ts'), 'utf8')
+    expect(source).toContain('main(process.argv.slice(2), liveEngineHost())')
+  })
 })

@@ -7,19 +7,22 @@ export interface PullRequestView {
   body: string
   headRefOid: string
   state: string
+  isDraft?: boolean
 }
 
 /** Reads `branch`'s pull request from the forge; throws when there is none. */
 export function ghPullRequestView(branch: string): PullRequestView {
-  const out = execFileSync('gh', ['pr', 'view', branch, '--json', 'number,body,headRefOid,state'], { encoding: 'utf8' })
+  const out = execFileSync('gh', ['pr', 'view', branch, '--json', 'number,body,headRefOid,state,isDraft'], {
+    encoding: 'utf8'
+  })
   return JSON.parse(out) as PullRequestView
 }
 
 /**
  * The pull-request environment the PR-body checks read, exactly as CI gives
  * `check --all`: the branch, plus the number, live body and head once an open
- * pull request exists. No pull request, a closed one or a failed read gives
- * the branch alone.
+ * pull request exists. No pull request, a closed one, a draft or a failed read
+ * gives the branch alone.
  */
 export function pullRequestCheckEnv(
   branch: string,
@@ -27,7 +30,7 @@ export function pullRequestCheckEnv(
 ): Record<string, string> {
   try {
     const pr = read(branch)
-    if (pr.state !== 'OPEN') return worktreeCheckEnv({ branch, prNumber: null, body: null })
+    if (pr.state !== 'OPEN' || pr.isDraft === true) return worktreeCheckEnv({ branch, prNumber: null, body: null })
     return worktreeCheckEnv({ branch, prNumber: pr.number, body: pr.body, head: pr.headRefOid })
   } catch (err) {
     // The Engine's retrying read names a read that failed (bound spent, or refused): its answer is unknown, so it

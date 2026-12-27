@@ -64,7 +64,10 @@ export async function probeAgentSandbox(
   }
   const baseArgs = codexSandboxProbeArgs(plan.configToml)
   if (baseArgs === null) {
-    return { ok: false, error: 'the staged Codex config names no sandbox_mode, so its sandbox cannot be probed' }
+    return {
+      ok: false,
+      error: 'the staged Codex config names no permission profile and no sandbox_mode, so its sandbox cannot be probed'
+    }
   }
   const run = await deps.run({
     command: plan.binaryPath,

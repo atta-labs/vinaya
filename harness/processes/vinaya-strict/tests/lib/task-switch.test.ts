@@ -12,6 +12,9 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { emptyCheckpoint } from '@langchain/langgraph'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import { parseSwitchFlags } from '../../../../../apps/cli/src/commands/task-switch'
 import {
   pauseStatePath,
@@ -319,6 +322,7 @@ describe('switchTask', () => {
     seedCheckpoint(7)
     const live = {
       ...liveSwitchDeps(root, () => false),
+      taskHold: () => null,
       logLine: () => {},
       startBackground: async () => 'acknowledged'
     }
@@ -349,6 +353,7 @@ describe('switchTask', () => {
     } as Parameters<typeof writePauseState>[1])
     const live = {
       ...liveSwitchDeps(root, () => true),
+      taskHold: () => null,
       readRunner: () => 'vinaya-engine' as const,
       logLine: () => {},
       startBackground: async () => 'acknowledged'
@@ -365,6 +370,7 @@ describe('switchTask', () => {
   it('leaves no pause record behind when none was held', async () => {
     const live = {
       ...liveSwitchDeps(root, () => false),
+      taskHold: () => null,
       readRunner: () => 'vinaya-engine' as const,
       logLine: () => {},
       startBackground: async () => 'acknowledged'
@@ -411,6 +417,7 @@ function answerPause(decision: 'resume' | 'cancel', escalationId = 'esc-7'): voi
 function wired(started: unknown[] = []): SwitchTaskDeps {
   return {
     ...liveSwitchDeps(root, () => false),
+    taskHold: () => null,
     startBackground: async (...args) => {
       started.push(args)
       return 'acknowledged'
@@ -722,6 +729,114 @@ describe('readCheckpointRecordFromFile', () => {
   })
 })
 
+const database = () => join(runDir(7), 'checkpoints.sqlite')
+const beside = () => CHECKPOINT_FILES.slice(1).filter((name) => existsSync(join(runDir(7), name)))
+
+/** The product's saver on task 7's file, with one checkpoint written by the agent and model. */
+async function writingSaver(agent: string, model: string): Promise<SqliteCheckpointer> {
+  const saver = new SqliteCheckpointer({ path: database(), revision: 'abc', agent, model })
+  const metadata = { source: 'input' as const, step: -1, writes: null, parents: {} }
+  await saver.put({ configurable: { thread_id: 't' } }, emptyCheckpoint(), metadata)
+  return saver
+}
+
+describe('a saved state left in write-ahead mode', () => {
+  /** The writer closes while a second saver that only read holds the file; that one closes last. */
+  async function leftInWriteAhead(agent: string, model: string): Promise<void> {
+    const writer = await writingSaver(agent, model)
+    const onlyReader = new SqliteCheckpointer({ path: database(), revision: 'abc' })
+    expect(onlyReader.latestAgent('t')).toBe(agent)
+    writer.close()
+    onlyReader.close()
+    // Bytes 18 and 19 of the header are 2 for a file in write-ahead mode.
+    expect([...readFileSync(database()).subarray(18, 20)]).toEqual([2, 2])
+    expect(beside()).toEqual([])
+  }
+
+  for (const [from, to] of [
+    ['codex', 'claude'],
+    ['claude', 'codex']
+  ] as const) {
+    it(`reads the agent and model of a ${from} state, changing no byte and leaving nothing beside it`, async () => {
+      await leftInWriteAhead(from, 'old-model')
+      const before = readFileSync(database())
+      expect(await readCheckpointRecordFromFile(database())).toEqual({ agent: from, model: 'old-model' })
+      expect(readFileSync(database()).equals(before)).toBe(true)
+      expect(beside()).toEqual([])
+    })
+
+    it(`keeps a ${from} state in place through a whole switch, naming ${from} in the driver log`, async () => {
+      await leftInWriteAhead(from, 'old-model')
+      const result = await switchTask({ task: 7, agent: to }, wired())
+      expect(result.kind).toBe('switched')
+      if (result.kind !== 'switched') return
+      expect(result.folder).toBeNull()
+      expect(existsSync(database())).toBe(true)
+      expect(readFileSync(loopLogPathFor(null, 7, root), 'utf8')).toContain(`from ${from} (old-model) to ${to}`)
+    })
+
+    it(`reads a ${from} state with a log beside it, as a killed run leaves, changing neither`, async () => {
+      const writer = await writingSaver(from, 'old-model')
+      // The files as they are while the run is writing are what a killed run leaves behind.
+      const left = CHECKPOINT_FILES.map((name) => [name, readFileSync(join(runDir(7), name))] as const)
+      writer.close()
+      for (const [name, bytes] of left) writeFileSync(join(runDir(7), name), bytes)
+      const state = () => [database(), `${database()}-wal`].map((file) => readFileSync(file).toString('base64'))
+      const before = state()
+      expect(before[1]).not.toBe('')
+      expect(await readCheckpointRecordFromFile(database())).toEqual({ agent: from, model: 'old-model' })
+      expect(state()).toEqual(before)
+    })
+  }
+})
+
+describe('a saved state that cannot be read', () => {
+  it('sets a text file aside, and the log line and the answer say it could not be read', async () => {
+    mkdirSync(runDir(7), { recursive: true })
+    writeFileSync(database(), 'plain text')
+    const result = await switchTask({ task: 7, agent: 'claude' }, wired())
+    expect(result.kind).toBe('switched')
+    if (result.kind !== 'switched') return
+    expect(readFileSync(join(result.folder as string, 'checkpoints.sqlite'), 'utf8')).toBe('plain text')
+    const log = readFileSync(loopLogPathFor(null, 7, root), 'utf8')
+    expect(log).toContain('from a saved state that could not be read to claude')
+    expect(log).not.toContain('unrecorded')
+    expect(log).not.toContain('from vendor default')
+    expect(result.message).toContain('saved state could not be read')
+    expect(result.message).not.toContain('unrecorded')
+  })
+
+  for (const [name, schema] of [
+    ['with no agent column', 'model TEXT'],
+    ['with an empty agent', 'model TEXT, agent TEXT']
+  ] as const) {
+    it(`sets a state ${name} aside and calls its agent unrecorded`, async () => {
+      mkdirSync(runDir(7), { recursive: true })
+      const db = new DatabaseSync(database())
+      db.exec(`CREATE TABLE checkpoints (thread_id TEXT, checkpoint_ns TEXT, checkpoint_id TEXT, ${schema})`)
+      db.exec("INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id) VALUES ('t', '', '1')")
+      db.close()
+      const result = await switchTask(
+        { task: 7, agent: 'claude' },
+        deps({
+          readCheckpointRecord: readCheckpointRecordFromFile
+        })
+      )
+      expect(result.kind).toBe('switched')
+      if (result.kind !== 'switched') return
+      expect(result.folder).not.toBeNull()
+      expect(lines[0]).toContain('from unrecorded (vendor default) to claude')
+      expect(result.message).not.toContain('could not be read')
+    })
+  }
+
+  it('creates no file at a path where none is', async () => {
+    const file = join(root, 'absent.sqlite')
+    expect(await readCheckpointRecordFromFile(file)).toBeNull()
+    expect(readdirSync(root)).toEqual([])
+  })
+})
+
 describe('realHasPublishedWork', () => {
   const base = { developerBranchFor: (n: number) => `task/issue-${n}` }
   it('is true with an open pull request, or with commits beyond main, and false with neither', () => {
@@ -730,5 +845,97 @@ describe('realHasPublishedWork', () => {
     expect(realHasPublishedWork(3, { ...base, findOpenPrForBranch: () => null, commitsBeyondMain: () => 0 })).toBe(
       false
     )
+  })
+})
+
+describe('a switch on a paused computer', () => {
+  it('a paused computer refuses the switch: no waiting run is stopped, no checkpoint moved; after the lift it goes through', async () => {
+    seedCheckpoint(7)
+    let pause: ReturnType<NonNullable<SwitchTaskDeps['hostPause']>> = {
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    }
+    let alive = true
+    const stopped: number[] = []
+    const started: string[] = []
+    const wired = deps({
+      ...ended,
+      hostPause: () => pause,
+      liveDriverPid: () => (alive ? 4242 : null),
+      holdsPause: () => true,
+      stopDriver: (pid) => {
+        stopped.push(pid)
+        alive = false
+      },
+      rewritePauseAgent: () => {
+        throw new Error('pause rewritten')
+      },
+      startBackground: async () => {
+        started.push('start')
+        return 'acknowledged'
+      }
+    })
+    const refused = await switchTask({ task: 7, agent: 'claude' }, wired)
+    expect(refused.kind).toBe('refused')
+    for (const part of [
+      'this computer is paused',
+      'by ada',
+      '2026-12-20T10:00:00.000Z',
+      'disk is full',
+      'vinaya pause --lift'
+    ]) {
+      expect(refused.message).toContain(part)
+    }
+    expect({ stopped, started, lines }).toEqual({ stopped: [], started: [], lines: [] })
+    for (const name of CHECKPOINT_FILES) expect(existsSync(join(runDir(7), name))).toBe(true)
+
+    pause = null
+    const switched = await switchTask({ task: 7, agent: 'claude' }, { ...wired, rewritePauseAgent: () => false })
+    expect(switched.kind).toBe('switched')
+    expect(stopped).toEqual([4242])
+    expect(started).toEqual(['start'])
+  })
+})
+
+describe('a switch of a labelled task', () => {
+  it('hold label: no waiting run is stopped and no checkpoint moved; without the label it goes through', async () => {
+    seedCheckpoint(7)
+    let hold: ReturnType<NonNullable<SwitchTaskDeps['taskHold']>> = {
+      kind: 'held',
+      setBy: 'ada',
+      setAt: '2026-12-20T10:00:00Z'
+    }
+    let alive = true
+    const stopped: number[] = []
+    const started: string[] = []
+    const wired = deps({
+      ...ended,
+      taskHold: () => hold,
+      liveDriverPid: () => (alive ? 4242 : null),
+      holdsPause: () => true,
+      stopDriver: (pid) => {
+        stopped.push(pid)
+        alive = false
+      },
+      rewritePauseAgent: () => false,
+      startBackground: async () => {
+        started.push('start')
+        return 'acknowledged'
+      }
+    })
+    for (const read of [hold, { kind: 'unreadable', detail: 'offline' } as const]) {
+      hold = read
+      const refused = await switchTask({ task: 7, agent: 'claude' }, wired)
+      expect(refused.kind).toBe('refused')
+      expect(refused.message).toContain('vinaya/blocked')
+    }
+    expect({ stopped, started, lines }).toEqual({ stopped: [], started: [], lines: [] })
+    for (const name of CHECKPOINT_FILES) expect(existsSync(join(runDir(7), name))).toBe(true)
+
+    hold = null
+    expect((await switchTask({ task: 7, agent: 'claude' }, wired)).kind).toBe('switched')
+    expect(started).toEqual(['start'])
   })
 })

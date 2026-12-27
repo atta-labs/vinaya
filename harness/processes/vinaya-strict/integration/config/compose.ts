@@ -58,10 +58,12 @@ import {
   type RoleEntry,
   resolveCollisionThreshold as sectionResolveCollisionThreshold,
   resolveFactoryMode as sectionResolveFactoryMode,
+  resolvePlanAutoApprove as sectionResolvePlanAutoApprove,
   resolveGateCutovers as sectionResolveGateCutovers,
   resolveLocalPacingOverride,
   resolveReleaseActor as sectionResolveReleaseActor,
   resolveReviewAgent as sectionResolveReviewAgent,
+  resolveReviewModel as sectionResolveReviewModel,
   resolveReviewRoundLimit as sectionResolveReviewRoundLimit,
   resolveRoundTests as sectionResolveRoundTests,
   resolveReviewPolicy as sectionResolveReviewPolicy,
@@ -356,6 +358,21 @@ export function loadTrustAnchorConfigStrict(
   return config
 }
 
+/**
+ * `planning.autoApprove` as the default branch's configuration declares it, never the checkout's. A configuration
+ * that cannot be read leaves it off, with `unread` naming why.
+ */
+export function readPlanAutoApprove(load: () => VinayaConfig | null = () => loadTrustAnchorConfigStrict()): {
+  on: boolean
+  unread: string | null
+} {
+  try {
+    return { on: sectionResolvePlanAutoApprove(load()), unread: null }
+  } catch (error) {
+    return { on: false, unread: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 /** `loadTrustAnchorConfig` for a caller that must never block the event loop. */
 export const loadTrustAnchorConfigAsync: (
   fetcher?: () => Promise<string>,
@@ -378,6 +395,7 @@ export function loadTaskRunner(override?: string): TaskRunner {
 // ── Resolvers, under the types they always had ─────────────────────────────
 
 export const resolveFactoryMode: (config: VinayaConfig | null) => boolean = sectionResolveFactoryMode
+export const resolvePlanAutoApprove: (config: VinayaConfig | null) => boolean = sectionResolvePlanAutoApprove
 export const resolveAgentLocalPorts: (config: VinayaConfig | null) => boolean = sectionResolveAgentLocalPorts
 export const resolveScopeBoundary: (config: VinayaConfig | null) => 'refuse' | 'record' = sectionResolveScopeBoundary
 export const resolveReleaseActor: (config: VinayaConfig | null) => string = sectionResolveReleaseActor
@@ -389,6 +407,10 @@ export const resolveCollisionThreshold: (config: VinayaConfig | null) => number 
 export const resolveReviewRoundLimit: (config: VinayaConfig | null) => number = sectionResolveReviewRoundLimit
 export const resolveRoundTests: (config: VinayaConfig | null) => 'change' | 'selection' = sectionResolveRoundTests
 export const resolveReviewAgent: (config: VinayaConfig | null) => 'same' | 'different' = sectionResolveReviewAgent
+export const resolveReviewModel: (
+  config: VinayaConfig | null,
+  reviewer: 'claude-code' | 'codex'
+) => string | undefined = sectionResolveReviewModel
 export const resolveRuntimeDirSetting: (config: VinayaConfig | null) => string | null = kernelResolveRuntimeDirSetting
 export const resolveTrustAnchorRuntimeDir: (
   localRuntimeDir: string,

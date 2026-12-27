@@ -20,7 +20,7 @@
  *     --mode <replay|live> --adapter <claude-code|codex|both> --trials <n>
  *     --bootstrap <percentile|basic> --seed <n> --resamples <n> --confidence <x>
  *     [--approve-held-out <sha256>] [--claude-model <m>] [--codex-model <m>]
- *     [--timeout-sec <n>] [--out <file>]
+ *     [--timeout-sec <n>] [--out <file>] [--tries-out <file>]
  *
  * `replay` is the deterministic regression subset: each case's reference
  * trace is written in each adapter's own transcript format, read back by that
@@ -29,9 +29,18 @@
  * subscription login with the driver-run tool host serving the scripted world.
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -78,6 +87,8 @@ import { programFile } from '../../tools/programs'
 import { vinayaToolGrantPolicy } from '../../integration/policies/vinaya-policies'
 import { addEvidenceSection, realEvidenceBlock } from '../../tools/pr-report/evidence-section'
 import { spliceIntoLiveBody } from '../../tools/pr-report/pr-report-engine'
+import { modelName, streamOutputTokens } from '../../evals/eval-run'
+import { detectUsageLimit } from '../../loops/dev-review/dispatch/dispatch'
 
 // ── Suite identity and decision rule ────────────────────────────────────────
 
@@ -1116,6 +1127,9 @@ export interface TrialRecord {
   transcript: string
   usage: Usage
   wallMs: number
+  /** How a live trial's agent program ended; a replayed or planted trial says neither. */
+  exitCode?: number | null
+  timedOut?: boolean
 }
 
 /** Executes a trace's tool calls through the real dispatcher against a fresh world; other calls have no effect. */
@@ -1154,7 +1168,7 @@ function runProcess(
   args: string[],
   options: { cwd: string; env: NodeJS.ProcessEnv; timeoutSec: number }
 ): Promise<{ stdout: string; code: number | null; timedOut: boolean }> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     // No `VINAYA_*` variable of the suite's own run reaches the live CLI.
     const env = stripVinayaEnv(options.env)
     const child = spawn(command, args, { cwd: options.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -1171,6 +1185,10 @@ function runProcess(
       // A CLI that ignores SIGTERM is killed outright, so a timed-out trial always ends.
       killTimer = setTimeout(() => child.kill('SIGKILL'), 10_000)
     }, options.timeoutSec * 1000)
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
     child.on('close', (code) => {
       clearTimeout(timer)
       clearTimeout(killTimer)
@@ -1259,7 +1277,9 @@ export async function liveTrial(
       state: world.state(),
       transcript: result.stdout,
       usage: usageOf(adapter, lines),
-      wallMs: Date.now() - started
+      wallMs: Date.now() - started,
+      exitCode: result.code,
+      timedOut: result.timedOut
     }
   } finally {
     await host.close()
@@ -1477,6 +1497,223 @@ export async function admit(
   return { admitted: cases.length - refusedIds.length, refused: refusedIds }
 }
 
+// ── The tries file of a live run ────────────────────────────────────────────
+
+/** Which of the two live programs a tries file is from; also the folder of a recorded run it lies in. */
+export type TriesSuite = 'tools' | 'citation'
+
+/** One try as it is saved. A try with no `ending` failed in another way and holds the error's kind. */
+export interface SavedTry {
+  caseId: string
+  attempt: number
+  startedAt: string
+  ending?: 'finished' | 'cutOff' | 'outOfTime'
+  /** Whether a finished try was right; `false` for every other. */
+  right: boolean
+  /** `null` when the agent's output does not say. */
+  outputTokens: number | null
+  error?: string
+}
+
+export interface TriesFile {
+  schemaVersion: 1
+  suite: TriesSuite
+  split: 'development'
+  model: string
+  /** `changed` is whether the checkout held uncommitted files or its commit moved; `null` when unknown. */
+  checkout: { commit: string | null; changed: boolean | null }
+  tries: SavedTry[]
+}
+
+export interface CheckoutState {
+  commit: string | null
+  uncommitted: boolean | null
+}
+
+/** What a run takes from outside: the checkout's state, the time and the case file's bytes. */
+export interface SuiteDeps {
+  checkout: () => CheckoutState
+  now: () => number
+  read?: ReadText
+}
+
+function readCheckout(root: string): CheckoutState {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
+  const git = (args: string[]): string | null => {
+    const ran = spawnSync('git', args, { cwd: root, env, encoding: 'utf8', maxBuffer: 1 << 28 })
+    return ran.status === 0 ? ran.stdout.trim() : null
+  }
+  const status = git(['status', '--porcelain', '--untracked-files=all'])
+  return {
+    commit: git(['rev-parse', '--verify', 'HEAD^{commit}']),
+    uncommitted: status === null ? null : status !== ''
+  }
+}
+
+export const SUITE_DEPS: SuiteDeps = { checkout: () => readCheckout(REPO_ROOT), now: Date.now }
+
+/** One run of the agent program: what it wrote on stdout and the code it exited with. */
+export interface AgentExit {
+  stdout: string
+  code: number | null
+}
+
+/** Why a try did not finish. */
+export type TryStop = { ending: 'cutOff' | 'outOfTime' } | { error: string }
+
+/** Whether the agent gave its answer: Claude Code's `result` line, or a turn Codex completed. */
+function answered(adapter: Adapter, stdout: string): boolean {
+  const type = adapter === 'claude-code' ? 'result' : 'turn.completed'
+  return parseLines(stdout.split('\n')).some((event) => event.type === type)
+}
+
+/**
+ * How a try's turns stopped it: a usage limit first, then the time limit, then
+ * an agent program that exited with an error and no answer. `null` when the try
+ * finished, right or wrong.
+ */
+export function agentStop(
+  adapter: Adapter,
+  turns: readonly AgentExit[],
+  timedOut: boolean,
+  now: number
+): TryStop | null {
+  const vendor = adapter === 'claude-code' ? 'claude' : 'codex'
+  if (turns.some((turn) => detectUsageLimit(vendor, turn.stdout, turn.code, now) !== null)) return { ending: 'cutOff' }
+  if (timedOut) return { ending: 'outOfTime' }
+  if (turns.some((turn) => turn.code !== 0 && !answered(adapter, turn.stdout))) return { error: 'agentFailed' }
+  return null
+}
+
+/** The output tokens of a try's turns; `null` when one of them does not say. */
+function outputTokensOf(adapter: Adapter, stdouts: readonly string[]): number | null {
+  if (stdouts.length === 0) return null
+  let total = 0
+  for (const stdout of stdouts) {
+    const said = answered(adapter, stdout) ? usageOf(adapter, stdout.split('\n')).outputTokens : null
+    const count = adapter === 'claude-code' ? (streamOutputTokens(stdout) ?? said) : said
+    if (count === null) return null
+    total += count
+  }
+  return total
+}
+
+/** The kind of an error: its system code or its class, never its message, which can quote a case. */
+export function errorKind(error: unknown): string {
+  if (!(error instanceof Error)) return 'unknown'
+  return (error as NodeJS.ErrnoException).code ?? error.name
+}
+
+export interface TriesRecorder {
+  /** How many of the saved tries did not finish. */
+  readonly unfinished: number
+  /** Saves one try as soon as it ends; `stop` is `null` for a finished one, whose `right` then counts. */
+  save: (
+    ran: { caseId: string; attempt: number; startedAt: number; stdouts: readonly string[] },
+    stop: TryStop | null,
+    right: boolean
+  ) => void
+}
+
+/** The value of `--tries-out`, or `undefined` when the flag is not given. */
+export function triesPath(args: readonly string[]): string | undefined {
+  const value = flag(args, 'tries-out')
+  if (args.includes('--tries-out') && (value === undefined || value.startsWith('--')))
+    throw new Error('--tries-out needs a file')
+  return value
+}
+
+/**
+ * The tries file of one live run of one agent on the development split. Every
+ * refusal comes before the first try. Each save writes the whole file beside its
+ * place and renames it over, so a run that breaks off keeps the tries it had.
+ */
+export function openTries(
+  path: string,
+  run: {
+    suite: TriesSuite
+    split: Split
+    adapters: readonly Adapter[]
+    claudeModel?: string
+    codexModel?: string
+  },
+  deps: SuiteDeps
+): TriesRecorder {
+  if (run.split !== 'development') throw new Error('--tries-out takes the development split only')
+  const [adapter, ...others] = run.adapters
+  if (adapter === undefined || others.length > 0) throw new Error('--tries-out takes one adapter, not both')
+  const model = adapter === 'claude-code' ? run.claudeModel : run.codexModel
+  const modelFlag = adapter === 'claude-code' ? '--claude-model' : '--codex-model'
+  if (!model || model.startsWith('--') || (adapter === 'claude-code' && modelName(model) === null))
+    throw new Error(`--tries-out needs an exact model: ${modelFlag} <exact id>`)
+  if (existsSync(path)) throw new Error(`${path} is there already; give each run its own tries file`)
+  const start = deps.checkout()
+  const file: TriesFile = {
+    schemaVersion: 1,
+    suite: run.suite,
+    split: 'development',
+    model,
+    checkout: { commit: start.commit, changed: false },
+    tries: []
+  }
+  const noteCheckout = () => {
+    const now = deps.checkout()
+    const moved = start.commit !== null && now.commit !== null && start.commit !== now.commit
+    const unread = [start.commit, now.commit, start.uncommitted, now.uncommitted].includes(null)
+    if (start.uncommitted === true || now.uncommitted === true || moved) file.checkout.changed = true
+    else if (unread && file.checkout.changed === false) file.checkout.changed = null
+  }
+  let unfinished = 0
+  return {
+    get unfinished() {
+      return unfinished
+    },
+    save: (ran, stop, right) => {
+      noteCheckout()
+      if (stop !== null) unfinished += 1
+      file.tries.push({
+        caseId: ran.caseId,
+        attempt: ran.attempt,
+        startedAt: new Date(ran.startedAt).toISOString(),
+        ...(stop === null ? { ending: 'finished' as const } : stop),
+        right: stop === null && right,
+        outputTokens: outputTokensOf(adapter, ran.stdouts)
+      })
+      mkdirSync(dirname(path), { recursive: true })
+      const staged = `${path}.${process.pid}.tmp`
+      writeFileSync(staged, `${JSON.stringify(file, null, 2)}\n`)
+      renameSync(staged, path)
+    }
+  }
+}
+
+/** Runs the live trials of `options`, saving each in the tries file as it ends. */
+function savingProducer(
+  options: RunOptions,
+  tries: TriesRecorder,
+  deps: SuiteDeps
+): NonNullable<RunOptions['produce']> {
+  const file = loadCaseFile(options.read ?? defaultRead)
+  return async (c, adapter, attempt) => {
+    const role = roleOf(file, c)
+    const ran = { caseId: c.id, attempt, startedAt: deps.now() }
+    let record: TrialRecord
+    try {
+      record = await liveTrial(c, role, adapter, `${c.id}.${adapter}.${attempt}`, options.live ?? { timeoutSec: 600 })
+    } catch (error) {
+      tries.save({ ...ran, stdouts: [] }, { error: errorKind(error) }, false)
+      // The run goes on; with a try unfinished, nothing graded from this stand-in is printed.
+      const state = createWorld(c.world, c.role).state()
+      return { trace: [], state, transcript: '', usage: usageOf(adapter, []), wallMs: 0 }
+    }
+    const turn = { stdout: record.transcript, code: record.exitCode ?? null }
+    const stop = agentStop(adapter, [turn], record.timedOut === true, deps.now())
+    const right = gradeTrace(c, role, record.trace).verdict === 'pass' && gradeState(c, record.state).verdict === 'pass'
+    tries.save({ ...ran, stdouts: [record.transcript] }, stop, right)
+    return record
+  }
+}
+
 // ── The command line ────────────────────────────────────────────────────────
 
 function flag(args: readonly string[], name: string): string | undefined {
@@ -1542,7 +1779,7 @@ export function formatRun(run: ToolSelectionRunReport): string {
   return lines.join('\n')
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+export async function main(argv: readonly string[], deps: SuiteDeps = SUITE_DEPS): Promise<number> {
   const [command, ...args] = argv
   try {
     if (command === 'admit') {
@@ -1553,7 +1790,20 @@ export async function main(argv: readonly string[]): Promise<number> {
       return result.refused.length === 0 ? 0 : 1
     }
     if (command === 'run') {
-      const run = await runToolSelection(parseRunArgs(args))
+      const options: RunOptions = { ...parseRunArgs(args), read: deps.read }
+      const path = triesPath(args)
+      let tries: TriesRecorder | undefined
+      if (path !== undefined) {
+        if (options.mode !== 'live') throw new Error('--tries-out goes with --mode live only')
+        const { claudeModel, codexModel } = options.live ?? {}
+        tries = openTries(path, { suite: 'tools', ...options, claudeModel, codexModel }, deps)
+        options.produce = savingProducer(options, tries, deps)
+      }
+      const run = await runToolSelection(options)
+      if (tries !== undefined && tries.unfinished > 0) {
+        process.stderr.write(`${tries.unfinished} tries did not finish, so no rate is read; see ${path}\n`)
+        return 2
+      }
       const out = flag(args, 'out')
       if (out !== undefined) writeFileSync(out, `${JSON.stringify(run, null, 2)}\n`)
       process.stdout.write(`${formatRun(run)}\n`)

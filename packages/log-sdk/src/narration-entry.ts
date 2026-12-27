@@ -8,5 +8,6 @@ export {
   NARRATION_KINDS,
   type NarrationKind,
   type NarrationLine,
+  pauseWords,
   reasonWaitsOn
 } from './narration/wording.js'

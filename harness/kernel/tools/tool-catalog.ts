@@ -2,6 +2,9 @@
 import { FETCH_DOCUMENTATION_TOOL } from './fetch-documentation.js'
 import { READ_SOURCE_PAGE_BYTES, READ_SOURCE_TOOL } from './read-source.js'
 
+/** The longest commit header `publish_changes` accepts; its description states it and the publication check reads it. */
+export const COMMIT_HEADER_MAX_LENGTH = 72
+
 export const FETCH_DOCUMENTATION_INPUT_SCHEMA = {
   type: 'object',
   properties: {
@@ -230,7 +233,7 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolCatalogEntry[] = [
   }),
   entry({
     name: 'publish_changes',
-    purpose: 'Commit the worktree under a one-line header and push the task branch through every publication gate.',
+    purpose: `Commit the worktree under a one-line \`Type(scope): Description\` header of at most ${COMMIT_HEADER_MAX_LENGTH} characters and push the task branch through every publication gate.`,
     realisticUsageExamples: [
       { input: { header: 'Feat(cli): Add canonical tool catalog' }, outcome: 'Publishes the validated task head.' }
     ],

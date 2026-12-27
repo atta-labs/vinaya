@@ -10,6 +10,7 @@ import {
   classifyEnding,
   classifyStartRefusal,
   createBatchStartHandler,
+  defaultBatchReadDeps,
   LaunchChoiceRefused,
   createLaunchChooser,
   describeDispatch,
@@ -27,12 +28,15 @@ import {
 import { execFileSync } from 'node:child_process'
 import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
 import { decideBatch, NO_RUN } from './batch-eligibility'
+import type { RoomReaders } from './free-space'
+import { createTaskStartHandler } from './start'
 import type { BatchRunReading } from './batch-eligibility'
 import {
   type BatchRecord,
   dispatchClaimPath,
   readDispatchClaim,
   readStartRefusal,
+  readStopContinuations,
   recordBatch,
   recordDispatchClaim
 } from './batch-record'
@@ -909,6 +913,106 @@ describe('Engine-shaped control store', () => {
 
   test('the same store at the required CI stage reads running and merges nothing', async () => {
     expect(await tickOver('required_ci')).toEqual({ kind: 'running', merged: [] })
+  })
+})
+
+describe('a draft in the batch', () => {
+  const branchOf = (id: string) => `task/${tranche}/${id}`
+  type Listed = { state: string; number: number; isDraft?: boolean }
+  const draft: Listed = { state: 'OPEN', number: 31, isDraft: true }
+  const killed: BatchRunReading = {
+    recorded: true,
+    driverLive: false,
+    publishedRound: null,
+    pause: null,
+    stopped: true
+  }
+
+  /** The real readers over a code host that answers only the node fields the query asks for. Task 1 has a draft. */
+  function draftHost() {
+    const queries: string[] = []
+    const commands: ForgeCommands = {
+      gh: async (args) => {
+        const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+        queries.push(query)
+        const repository: Record<string, unknown> = {}
+        for (const match of query.matchAll(/p(\d+): pullRequests[^{]*\{ nodes \{ ([^}]*) \}/g)) {
+          const fields = (match[2] ?? '').split(' ')
+          const nodes = args.includes(`b${match[1]}=${branchOf('1')}`) ? [draft] : []
+          repository[`p${match[1]}`] = {
+            nodes: nodes.map((pr) => Object.fromEntries(Object.entries(pr).filter(([key]) => fields.includes(key))))
+          }
+        }
+        for (const match of query.matchAll(/i(\d+): issue\(/g)) {
+          repository[`i${match[1]}`] = { state: 'OPEN', stateReason: null }
+        }
+        return JSON.stringify({ data: { repository } })
+      },
+      listBranches: () => `abc\trefs/heads/${branchOf('1')}\n`
+    }
+    return { readers: createForgeReaders(repo, commands), queries }
+  }
+
+  test('the one query asks for isDraft, and a draft reads as none with no open number', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const { readers, queries } = draftHost()
+    const forge = await readers.readForge(batch, batch.tasks)
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).toContain('nodes { state number isCrossRepository isDraft }')
+    expect(forge.get('1')).toMatchObject({ pullRequest: 'none', openPullRequest: null, remoteBranch: true })
+  })
+
+  test('a task with a draft in the batch is not published and is not offered to the merge step', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const merges: number[] = []
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const controller = controllerFor(batch, fixture(), {
+      readForge: draftHost().readers.readForge,
+      readRun: () => killed,
+      engineRunNotCancelled: () => true,
+      merge: async (_, pullRequest) => {
+        merges.push(pullRequest)
+        throw new Error('a draft was offered to the merge step')
+      }
+    })
+    const { decisions } = await controller.tick()
+    expect(merges).toEqual([])
+    expect(decisions.map((decision) => decision.disposition.kind)).not.toContain('published')
+  })
+
+  test('a stopped run of a task with a draft in the batch is started again', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const fx = fixture()
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const stop = new AbortController()
+    let slept = 0
+    const controller = controllerFor(batch, fx, {
+      readForge: draftHost().readers.readForge,
+      readRun: () => killed,
+      // Past the ten minutes of its own waiting a batch takes before it starts a stopped run again.
+      sleep: async () => {
+        slept += 1
+        if (slept >= 22) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(fx.launches).toHaveLength(1)
+  })
+
+  test('a task that conflicts with a draft in the batch waits, also when that run is on another computer', async () => {
+    const batch = makeBatch([{ id: '1' }, { id: '2', conflictsWith: ['1'] }])
+    const fx = fixture()
+    const controller = controllerFor(batch, fx, { readForge: draftHost().readers.readForge })
+    await controller.tick()
+    expect(fx.launches).toEqual([])
+  })
+
+  test('a draft in the batch is only an explicit one: a node without the field reads open', () => {
+    expect(pullRequestStateOf([{ state: 'OPEN' }])).toBe('open')
+    expect(pullRequestStateOf([draft])).toBe('none')
+    expect(pullRequestStateOf([draft, { state: 'OPEN' }])).toBe('open')
+    expect(pullRequestStateOf([draft, { state: 'MERGED' }])).toBe('merged')
+    expect(pullRequestStateOf([draft, { state: 'CLOSED' }])).toBe('closed')
   })
 })
 
@@ -2213,5 +2317,471 @@ describe('a batch that waits for the answer', () => {
         'task 1: the batch waits for the answer of the principal to its pause (escalation), and goes on by itself after it'
       )
     )
+  })
+})
+
+describe('a batch on a paused computer', () => {
+  const paused = {
+    kind: 'paused' as const,
+    pausedBy: 'ada',
+    pausedAt: '2026-12-20T10:00:00.000Z',
+    reason: 'disk is full'
+  }
+
+  test('a paused computer holds the ready tasks of a new batch, which does not end and starts them after the lift', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    let pause: typeof paused | null = paused
+    const comments: string[] = []
+    const lines: string[] = []
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      hostPause: () => pause,
+      postIssueComment: (_issue, marker) => {
+        comments.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => comments.push('question'),
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 20) {
+          expect(fx.launches).toEqual([])
+          expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+          expect(fx.store.size).toBe(0)
+          pause = null
+        }
+        // The lift is a change of this computer's records: the next read follows within one tick interval.
+        if (sleeps === 22) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(sleeps).toBe(22)
+    expect(lines.join('\n')).toContain('1: held: this computer is paused by ada')
+    expect(fx.launches).toHaveLength(2)
+    expect(comments).toEqual([])
+  })
+
+  test('a paused computer continues no stopped run and uses up no continuation', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    let pause: typeof paused | null = paused
+    const lines: string[] = []
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      hostPause: () => pause,
+      readRun: () => ({ ...NO_RUN, recorded: true, stopped: true }),
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 100) {
+          expect(fx.launches).toEqual([])
+          expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(0)
+          pause = null
+        }
+        if (sleeps === 102) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(fx.launches).toHaveLength(1)
+    expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(1)
+  })
+
+  test('a paused computer that appears during a start leaves no kept refusal, comment or question', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    let pause: typeof paused | null = null
+    const comments: string[] = []
+    const controller = controllerFor(batch, fx, {
+      hostPause: () => pause,
+      postIssueComment: (_issue, marker) => {
+        comments.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => comments.push('question'),
+      startHandler: async () => {
+        pause = paused
+        return { ok: false, error: { kind: 'precondition', message: 'task_start: this computer is paused' } }
+      }
+    })
+    const { dispatched } = await controller.tick()
+    expect(dispatched).toEqual([{ task: '1', outcome: 'held_by_pause' }])
+    expect(readStartRefusal(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(comments).toEqual([])
+    expect((await controller.tick()).decisions.map(({ disposition }) => disposition.kind)).toEqual(['held'])
+  })
+})
+
+describe('a batch with a labelled task', () => {
+  const readingsWith =
+    (blocked: () => boolean): BatchControllerDeps['readForge'] =>
+    async (_, tasks) =>
+      new Map<string, ForgeTaskReading>(
+        tasks.map((task) => [
+          task.id,
+          { pullRequest: 'none', remoteBranch: false, ...(task.id === '1' && blocked() ? { blocked: true } : {}) }
+        ])
+      )
+
+  test('hold label: it is held, the conflicting task starts, nothing is posted, and it starts after the label', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1', conflictsWith: ['#102'] }, { id: '2' }])
+    let blocked = true
+    const posted: string[] = []
+    const lines: string[] = []
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      readForge: readingsWith(() => blocked),
+      postIssueComment: (_issue, marker) => {
+        posted.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => posted.push('question'),
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 5) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    // The loop went on until it was stopped: a held task never ends the batch.
+    expect(sleeps).toBe(5)
+    expect(lines.join('\n')).toContain('1: held: Issue #')
+    expect(fx.launches.map((launch) => launch.issue)).toEqual([batch.tasks[1]?.issue as number])
+    expect(posted).toEqual([])
+    expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+
+    blocked = false
+    const later = controllerFor(makeBatch([{ id: '1' }]), fx, { readForge: readingsWith(() => blocked) })
+    expect((await later.tick()).dispatched.map((d) => d.outcome)).toEqual(['started'])
+  })
+
+  test('hold label: a stopped run of it is not continued and its count stays', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      readForge: readingsWith(() => true),
+      readRun: () => ({ ...NO_RUN, recorded: true, stopped: true }),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 100) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(sleeps).toBe(100)
+    expect(fx.launches).toEqual([])
+    expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(0)
+  })
+
+  test('hold label: a label set during a start leaves no claim, kept refusal, comment or question', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const posted: string[] = []
+    const startDeps: TaskStartDeps = {
+      ...fx.startDeps(),
+      taskHold: () => ({ kind: 'held', setBy: 'ada', setAt: null })
+    }
+    const controller = controllerFor(batch, fx, {
+      startHandler: createBatchStartHandler(batch, startDeps, () => startDeps.launch),
+      postIssueComment: (_issue, marker) => {
+        posted.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => posted.push('question')
+    })
+    const { dispatched } = await controller.tick()
+    expect(dispatched).toEqual([{ task: '1', outcome: 'held_by_label' }])
+    expect(readStartRefusal(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(fx.store.size).toBe(0)
+    expect(posted).toEqual([])
+  })
+
+  test('hold label: a start that cannot read the labels leaves no claim', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const startDeps: TaskStartDeps = {
+      ...fx.startDeps(),
+      taskHold: () => ({ kind: 'unreadable', detail: 'no answer' })
+    }
+    const controller = controllerFor(batch, fx, {
+      startHandler: createBatchStartHandler(batch, startDeps, () => startDeps.launch)
+    })
+    const { dispatched } = await controller.tick()
+    expect(dispatched.map((d) => d.outcome)).toEqual(['refused'])
+    expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(fx.launches).toEqual([])
+  })
+
+  test('hold label: a published task with the label is still merged', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const merged: number[] = []
+    const controller = controllerFor(batch, fixture(), {
+      readForge: async () =>
+        new Map<string, ForgeTaskReading>([
+          ['1', { pullRequest: 'open', openPullRequest: 41, remoteBranch: true, blocked: true }]
+        ]),
+      readRun: () => ({ ...NO_RUN, recorded: true, publishedRound: 1 }),
+      merge: async (_, pullRequest) => {
+        merged.push(pullRequest)
+        return { kind: 'merged' } as never
+      }
+    })
+    await controller.tick()
+    expect(merged).toEqual([41])
+  })
+
+  test('hold label: the snapshot takes the label from its one request', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const askedWith = async (labels: string[]) => {
+      let requests = 0
+      const readers = createForgeReaders(repo, {
+        gh: async () => {
+          requests += 1
+          return JSON.stringify({
+            data: {
+              repository: {
+                defaultBranchRef: { name: 'main' },
+                p0: { nodes: [] },
+                i0: { state: 'OPEN', labels: { nodes: labels.map((name) => ({ name })) } }
+              }
+            }
+          })
+        },
+        listBranches: () => ''
+      })
+      const forge = await readers.readForge(batch, batch.tasks)
+      return { requests, blocked: forge.get('1')?.blocked === true }
+    }
+    expect(await askedWith(['vinaya/blocked'])).toEqual({ requests: 1, blocked: true })
+    expect(await askedWith(['bug'])).toEqual({ requests: 1, blocked: false })
+  })
+})
+
+const GB = 1_000_000_000
+const GIB = 1024 ** 3
+
+/** Room readers over amounts a test moves. */
+function roomOf(amounts: { disk: number; memory: number | null }): RoomReaders {
+  return {
+    disk: () => ({ free: { bytes: amounts.disk, folder: '/repo' }, unread: [] }),
+    memory: async () => ({ availableBytes: amounts.memory, totalBytes: 36 * GIB })
+  }
+}
+
+const roomLines = (lines: readonly string[]) =>
+  lines.filter((line) => /^(holding starts|there is room again|could not read)/.test(line))
+
+describe('room check of a real batch', () => {
+  function real(amounts: { disk: number; memory: number }) {
+    const asked: string[] = []
+    const deps = defaultBatchReadDeps({ runtimeDir, repo }, undefined, {
+      statfs: (path) => {
+        asked.push(path)
+        return { bsize: 1, bavail: amounts.disk }
+      },
+      availableMemory: async () => amounts.memory,
+      totalMemory: () => 36 * GIB
+    })
+    return { asked, deps }
+  }
+
+  test('the dependencies a real batch is built from carry both readers, over the repository and runtime folders', () => {
+    const { asked, deps } = real({ disk: 100 * GB, memory: 20 * GIB })
+    expect(typeof deps.room?.disk).toBe('function')
+    expect(typeof deps.room?.memory).toBe('function')
+    deps.room?.disk()
+    const checkout = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
+    expect(asked).toEqual([checkout, runtimeDir])
+  })
+
+  for (const [short, amounts] of [
+    ['disk space', { disk: GB, memory: 20 * GIB }],
+    ['memory', { disk: 100 * GB, memory: GIB }]
+  ] as const) {
+    test(`a batch built from them starts nothing with too little ${short}`, async () => {
+      const fx = fixture()
+      const batch = makeBatch([{ id: '1' }])
+      const controller = controllerFor(batch, fx, { room: real(amounts).deps.room as RoomReaders })
+      const { decisions } = await controller.tick()
+      expect(decisions[0]?.disposition).toMatchObject({ kind: 'held' })
+      expect(fx.launches).toEqual([])
+    })
+  }
+})
+
+describe('a batch with too little room', () => {
+  test('too little room holds the ready tasks, keeps nothing, and the batch starts them once room is back', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    const amounts = { disk: GB, memory: (20 * GIB) as number }
+    const comments: string[] = []
+    const lines: string[] = []
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      room: roomOf(amounts),
+      postIssueComment: (_issue, marker) => {
+        comments.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => comments.push('question'),
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        sleeps += 1
+        // Only the number moves: nothing new is said.
+        if (sleeps === 5) amounts.disk = 2 * GB
+        if (sleeps === 20) {
+          expect(fx.launches).toEqual([])
+          expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+          expect(readStartRefusal(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+          amounts.disk = 100 * GB
+        }
+        if (sleeps === 22) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(sleeps).toBe(22)
+    expect(lines.join('\n')).toContain('1: held: too little room: disk space: 1 GB available at /repo, 5 GB needed')
+    expect(fx.launches).toHaveLength(2)
+    expect(comments).toEqual([])
+    expect(roomLines(lines)).toEqual([
+      'holding starts for lack of disk space',
+      'there is room again: starting tasks again'
+    ])
+  })
+
+  test('too little room for a second start: only the first of two ready tasks starts, and the cause is said once', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    const amounts = { disk: 6 * GB, memory: 20 * GIB }
+    const lines: string[] = []
+    const controller = controllerFor(batch, fx, { room: roomOf(amounts), log: (line) => lines.push(line) })
+    const first = await controller.tick()
+    expect(first.decisions.map(({ disposition }) => disposition.kind)).toEqual(['ready', 'held'])
+    expect(first.dispatched.map(({ task, outcome }) => [task, outcome])).toEqual([['1', 'started']])
+    // The start just made still counts, so the second stays held.
+    expect((await controller.tick()).decisions[1]?.disposition).toMatchObject({ kind: 'held', short: ['disk'] })
+    expect(fx.launches).toHaveLength(1)
+    expect(roomLines(lines)).toEqual(['holding starts for lack of disk space'])
+  })
+
+  test('too little room continues no stopped run and uses up no continuation', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const amounts = { disk: 100 * GB, memory: 20 * GIB }
+    const stop = new AbortController()
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      room: roomOf(amounts),
+      readRun: () => ({ ...NO_RUN, recorded: true, stopped: true }),
+      sleep: async () => {
+        sleeps += 1
+        // Room goes after the run read stopped, and is back once its wait of ten minutes is long over.
+        if (sleeps === 2) amounts.disk = GB
+        if (sleeps === 100) {
+          expect(fx.launches).toEqual([])
+          expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(0)
+          amounts.disk = 100 * GB
+        }
+        if (sleeps === 102) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(sleeps).toBe(102)
+    expect(fx.launches).toHaveLength(1)
+    expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(1)
+  })
+
+  test('too little room stops no merge and no running task', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    const merged: number[] = []
+    const controller = controllerFor(batch, fx, {
+      room: roomOf({ disk: GB, memory: GIB }),
+      readForge: async (_, tasks) =>
+        new Map<string, ForgeTaskReading>(
+          tasks.map((task) => [
+            task.id,
+            task.id === '1'
+              ? { pullRequest: 'open', remoteBranch: true, openPullRequest: 11 }
+              : { pullRequest: 'none', remoteBranch: false }
+          ])
+        ),
+      readRun: (task) => ({
+        ...NO_RUN,
+        recorded: true,
+        driverLive: true,
+        publishedRound: task.id === '1' ? 1 : null
+      }),
+      merge: async (_, pullRequest) => {
+        merged.push(pullRequest)
+        return { kind: 'waiting', reasons: ['checks'] }
+      }
+    })
+    const { decisions } = await controller.tick()
+    expect(decisions.map(({ disposition }) => disposition.kind)).toEqual(['published', 'running'])
+    expect(merged).toEqual([11])
+  })
+
+  test('too little room is not reported for an unreadable amount: the task starts and one line says so', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const lines: string[] = []
+    const controller = controllerFor(batch, fx, {
+      room: roomOf({ disk: 100 * GB, memory: null }),
+      log: (line) => lines.push(line)
+    })
+    await controller.tick()
+    await controller.tick()
+    expect(fx.launches).toHaveLength(1)
+    expect(roomLines(lines)).toEqual(['could not read the available memory; starts go on without that reading'])
+  })
+
+  test('too little room: a start by hand still waiting is refused once, nothing is kept, and it later reads running', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const comments: string[] = []
+    let live = false
+    const startHandler = createTaskStartHandler({
+      ...fx.startDeps(),
+      waitingStart: () => ({
+        schemaVersion: 1,
+        reason: 'room',
+        since: '2026-12-20T10:00:00.000Z',
+        short: [],
+        pid: 4242,
+        childStartedAt: null,
+        childCommand: null
+      })
+    })
+    const controller = controllerFor(batch, fx, {
+      room: roomOf({ disk: 100 * GB, memory: 20 * GIB }),
+      readRun: () => (live ? { ...NO_RUN, recorded: true, driverLive: true } : NO_RUN),
+      startHandler,
+      postIssueComment: (_issue, marker) => {
+        comments.push(marker)
+        return 'https://example.test/c'
+      },
+      askPerson: () => comments.push('question')
+    })
+    const first = await controller.tick()
+    expect(first.dispatched).toEqual([{ task: '1', outcome: 'waiting_by_hand' }])
+    expect(fx.launches).toEqual([])
+    expect(comments).toEqual([])
+    expect(readStartRefusal(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(readDispatchClaim(runtimeDir, { batch: tranche, repo }, '1')).toBeNull()
+    expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(0)
+    live = true
+    expect((await controller.tick()).decisions[0]?.disposition).toEqual({ kind: 'running' })
   })
 })

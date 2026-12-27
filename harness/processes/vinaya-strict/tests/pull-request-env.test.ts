@@ -10,6 +10,21 @@ const reader = (pr: PullRequestView | Error) => (branch: string) => {
 }
 
 describe('pullRequestCheckEnv', () => {
+  test('a draft is a task in review: it gives the branch alone', () => {
+    const env = pullRequestCheckEnv('task/issue-7', () => ({
+      number: 7,
+      body: 'draft body',
+      headRefOid: 'abc',
+      state: 'OPEN',
+      isDraft: true
+    }))
+    expect(env).toEqual(
+      pullRequestCheckEnv('task/issue-7', () => {
+        throw new Error('no pull requests found')
+      })
+    )
+  })
+
   test('an open pull request gives the branch, number, body and head', () => {
     const env = pullRequestCheckEnv(
       'task/issue-7',

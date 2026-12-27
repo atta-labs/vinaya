@@ -17,6 +17,7 @@
  * already are.
  */
 
+import { COMMIT_HEADER_MAX_LENGTH } from '@harness/kernel/tools/tool-catalog.js'
 import {
   type BeyondSurfacePath,
   beyondSurfacePaths,
@@ -36,7 +37,7 @@ export type HeaderValidation = { ok: true; header: string } | { ok: false; reaso
  * `Type(scope): Description` line of at most 72 characters — the SAME
  * `COMMIT_TYPE_STYLE` the `commit-msg` hook enforces (so the driver's own
  * commit can never be refused by that hook for a header this accepted), plus
- * the 72-character ceiling CI's own commit-header check enforces, re-checked
+ * the `COMMIT_HEADER_MAX_LENGTH` ceiling CI's own commit-header check enforces, re-checked
  * here so an over-length header is caught before the commit rather than after
  * the push. A missing (`null`) or empty file, a multi-line body, a
  * non-conforming first line, or an over-length line each return a specific
@@ -70,10 +71,10 @@ export function validateCommitHeader(raw: string | null): HeaderValidation {
       code: 'format'
     }
   }
-  if (header.length > 72) {
+  if (header.length > COMMIT_HEADER_MAX_LENGTH) {
     return {
       ok: false,
-      reason: `the commit header "${header}" is ${header.length} characters — the ceiling is 72; shorten it`,
+      reason: `the commit header "${header}" is ${header.length} characters — the ceiling is ${COMMIT_HEADER_MAX_LENGTH}; shorten it`,
       code: 'too-long'
     }
   }

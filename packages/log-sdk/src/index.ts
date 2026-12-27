@@ -22,9 +22,17 @@ export {
   NARRATION_KINDS,
   type NarrationKind,
   type NarrationLine,
+  pauseWords,
   reasonWaitsOn
 } from './narration/wording.js'
-export { type Gh, type RunSync, type SyncOptions, syncForge } from './forge/sync.js'
+export {
+  type FollowOptions,
+  followPullRequest,
+  type Gh,
+  type RunSync,
+  type SyncOptions,
+  syncForge
+} from './forge/sync.js'
 export {
   CLAUDE_CODE_COMMAND,
   CLAUDE_CODE_EVENTS,

@@ -14,7 +14,7 @@
  */
 
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
-import type { Finding, FindingsFilter } from '@harness/kernel/telemetry/findings/findings'
+import type { Finding, FindingsFilter, FindingsPeriod } from '@harness/kernel/telemetry/findings/findings'
 import {
   type CoverageReport,
   type FindingsConfig,
@@ -52,9 +52,12 @@ export type FindingsDeps = {
 }
 
 const USAGE =
-  'usage: vinaya findings [--json] [--project <name>] [--process-version <version>] [--model <model>] [--host <host>] [--tranche <name>] [--since <date>] [--until <date>]'
+  'usage: vinaya findings [--json] [--all] [--project <name>] [--process-version <version>] [--model <model>] [--host <host>] [--tranche <name>] [--since <date>] [--until <date>]'
 
-type Flags = { json: boolean; filter: FindingsFilter }
+type Flags = { json: boolean; all: boolean; filter: FindingsFilter }
+
+/** How many findings the short list prints. */
+const SHORT_LIST = 5
 
 const VALUE_FLAGS: Record<string, keyof FindingsFilter> = {
   '--project': 'project',
@@ -75,11 +78,16 @@ function instantOf(flag: string, text: string): string | { error: string } {
 
 function parseFlags(args: readonly string[]): Flags | string {
   let json = false
+  let all = false
   const filter: { -readonly [K in keyof FindingsFilter]: FindingsFilter[K] } = {}
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string
     if (arg === '--json') {
       json = true
+      continue
+    }
+    if (arg === '--all') {
+      all = true
       continue
     }
     const key = VALUE_FLAGS[arg]
@@ -93,7 +101,7 @@ function parseFlags(args: readonly string[]): Flags | string {
       filter[key] = instant
     } else filter[key] = value
   }
-  return { json, filter }
+  return { json, all, filter }
 }
 
 const figureText = (figure: Finding['denominator']): string =>
@@ -101,25 +109,67 @@ const figureText = (figure: Finding['denominator']): string =>
 
 const costText = (finding: Finding): string => {
   const part = (name: string, figure: Finding['cost']['rounds']): string => `${name} ${figureText(figure)}`
-  return [
-    part('rounds', finding.cost.rounds),
-    part('stops', finding.cost.stops),
-    part('minutes', finding.cost.minutes)
-  ].join(', ')
+  return [part('rounds', finding.cost.rounds), part('stops', finding.cost.stops)].join(', ')
+}
+
+const rateText = (finding: Finding): string =>
+  finding.rate === null ? 'unknown' : `${(finding.rate * 100).toFixed(1)}%`
+
+const tasksText = (finding: Finding): string =>
+  `${finding.tasks.length} of ${finding.keptTasks} tasks${finding.runsWithoutTask > 0 ? ` (+${finding.runsWithoutTask} runs with no task)` : ''}`
+
+const counted = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`
+
+function quietText({ quiet, loss }: Finding): string {
+  const unrecorded = loss === undefined ? 'no run behind it recorded its start' : 'no time it was seen is recorded'
+  const since =
+    quiet.since === null
+      ? `quiet since: unknown, ${unrecorded}`
+      : `quiet since ${quiet.since}: ${quiet.laterRuns} kept runs that could have shown it started after that`
+  return `${since}; quiet is not fixed`
+}
+
+/** The minutes of a lost-time finding; `null` for a finding that measures no time. */
+function minutesText(finding: Finding): string | null {
+  if (finding.loss === undefined) return null
+  if (finding.cost.minutes.known) return `${counted(Math.round(finding.cost.minutes.value), 'minute')} lost`
+  const { knownMinutes, missingTimes } = finding.loss
+  const measured = knownMinutes > 0 ? ` (${Math.round(knownMinutes)} minutes measured)` : ''
+  return `minutes lost unknown for ${missingTimes} of ${counted(finding.count, 'occurrence')}${measured}`
+}
+
+/** Keep each telemetry value on its report line and make terminal controls visible. */
+function terminalText(text: string): string {
+  return text.replace(/[\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
+    character === '\\' ? '\\\\' : `\\u{${character.codePointAt(0)?.toString(16)}}`
+  )
+}
+
+/** A single finding line, including the stable key used by council. */
+function renderShort(finding: Finding, proposal: NewestProposal | undefined): string {
+  const tasks = finding.tasks.length + finding.runsWithoutTask
+  const council = proposal === undefined ? '' : ` · council: ${proposal.id} ${proposal.decision}`
+  const minutes = minutesText(finding)
+  const lost = minutes === null ? '' : ` · ${minutes}`
+  return terminalText(
+    `${finding.detail} [${finding.key}]${lost} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'}${council}`
+  )
 }
 
 function renderFinding(finding: Finding, proposal: NewestProposal | undefined): string {
-  const rate = finding.rate === null ? 'unknown' : `${(finding.rate * 100).toFixed(1)}%`
   const lines = [
     `${finding.kind}  ${finding.key}`,
     `  count: ${finding.count}`,
-    `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rate}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
-    `  affected: ${finding.runs} runs, ${finding.tasks.length} tasks${finding.runsWithoutTask > 0 ? ` (+${finding.runsWithoutTask} runs with no task)` : ''}${finding.tasks.length > 0 ? `: ${finding.tasks.join(', ')}` : ''}`,
+    `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rateText(finding)}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
+    `  affected: ${finding.runs} runs, ${tasksText(finding)}${finding.tasks.length > 0 ? `: ${finding.tasks.join(', ')}` : ''}`,
     `  cost: ${costText(finding)}`,
+    ...(finding.loss === undefined ? [] : [`  ${minutesText(finding)}`]),
     `  seen: ${finding.firstSeen ?? 'unknown'} to ${finding.lastSeen ?? 'unknown'}`,
+    `  ${quietText(finding)}`,
     `  threshold: ${finding.threshold === null ? 'none' : `${finding.threshold.name} ${finding.threshold.value}`}`,
     `  observed: ${finding.detail}`
   ]
+  if (finding.names !== undefined) lines.push(`  joins: ${finding.names.join(', ')}`)
   if (finding.causes !== undefined) {
     const verified = Object.entries(finding.causes.verified)
       .map(([cause, n]) => `${cause} ${n}`)
@@ -130,7 +180,13 @@ function renderFinding(finding: Finding, proposal: NewestProposal | undefined): 
   }
   if (proposal !== undefined) lines.push(`  council: ${proposal.id} ${proposal.decision}`)
   lines.push(`  runs: ${finding.runIds.join(', ')}`)
-  return lines.join('\n')
+  return lines.map(terminalText).join('\n')
+}
+
+function renderPeriod(period: FindingsPeriod): string {
+  if (period.mode === 'all') return 'Period: all runs.'
+  const label = period.mode === 'latest-seven-days' ? 'seven days ending at the newest run start' : 'requested dates'
+  return `Period: ${label} (${period.from ?? 'no start bound'} to ${period.to ?? 'no end bound'}). Unknown start time excluded ${counted(period.unknownStartExcluded, 'run')}.`
 }
 
 function renderCoverage(coverage: CoverageReport): string {
@@ -162,7 +218,8 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
       config: deps.config,
       env: deps.env,
       fetch: deps.fetch,
-      filter: flags.filter
+      filter: flags.filter,
+      recent: !flags.all
     })
   } catch (error) {
     if (!(error instanceof FindingsReadError)) throw error
@@ -195,14 +252,14 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
           note: 'Every finding is observed, not a diagnosis.',
           status: result.status,
           thresholds,
-          ...(result.status === 'findings'
-            ? {
-                findings: result.findings.map((finding) => {
-                  const newestProposal = proposalOf(finding)
-                  return newestProposal === undefined ? finding : { ...finding, newestProposal }
-                })
-              }
-            : { findings: [], runsKept: result.runsKept, minRuns: result.minRuns }),
+          ...(result.status === 'not-enough-data' ? { runsKept: result.runsKept, minRuns: result.minRuns } : {}),
+          period: result.period,
+          security: result.security,
+          refusals: result.refusals,
+          findings: result.findings.map((finding) => {
+            const newestProposal = proposalOf(finding)
+            return newestProposal === undefined ? finding : { ...finding, newestProposal }
+          }),
           coverage
         },
         null,
@@ -212,13 +269,25 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
     return 0
   }
 
-  const parts: string[] = ['Every finding is observed, not a diagnosis.']
-  if (result.status === 'not-enough-data')
-    parts.push(`Not enough data: ${result.runsKept} runs kept, at least ${result.minRuns} needed.`)
-  else if (result.findings.length === 0) parts.push('No finding crossed its threshold.')
-  else {
-    parts.push(`${result.findings.length} findings.`)
-    for (const finding of result.findings) parts.push(renderFinding(finding, proposalOf(finding)))
+  const damage = result.findings.filter((finding) => finding.kind === 'severe-run')
+  const problems = result.findings.filter((finding) => finding.kind !== 'severe-run')
+  const parts = [damage.length === 0 ? 'Damage after merge: none recorded.' : 'Damage after merge']
+  const render = (finding: Finding) => (flags.all ? renderFinding : renderShort)(finding, proposalOf(finding))
+  parts.push(...damage.map(render), renderPeriod(result.period), 'Every finding is observed, not a diagnosis.')
+  if (result.status === 'not-enough-data') {
+    parts.push(`Not enough data: ${result.runsKept} runs kept, at least ${result.minRuns} needed for recurring counts.`)
+  } else if (result.findings.length === 0) parts.push('No finding crossed its threshold.')
+  // The short list holds losses of time only; every other finding is counted for the full list.
+  const listed = flags.all ? problems : problems.filter((finding) => finding.loss !== undefined).slice(0, SHORT_LIST)
+  if (!flags.all && listed.length === 0) parts.push('No lost time found.')
+  parts.push(...listed.map(render))
+  parts.push(
+    `Security review stopped ${counted(result.security.stoppedTasks, 'task')}. The last security verdict approved in ${result.security.lastApprovedTasks} of them.`,
+    `Immediate agent refusals: ${result.refusals.count} in ${counted(result.refusals.tasks, 'task')}.`
+  )
+  if (!flags.all) {
+    const more = problems.length - listed.length
+    parts.push(`${more} more ${more === 1 ? 'finding' : 'findings'}. --all prints every one.`)
   }
   parts.push(renderCoverage(coverage))
   deps.stdout(`${parts.join('\n\n')}\n`)

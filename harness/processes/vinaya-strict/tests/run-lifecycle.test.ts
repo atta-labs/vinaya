@@ -90,7 +90,6 @@ import {
   currentEngineSource,
   isRemoteUnreachable,
   markRemoteTimeout,
-  SOURCE_RETRY_BOUND_MS,
   SOURCE_RETRY_WAIT_MS,
   prepareDetachedEngineSource,
   ENGINE_REPLACE_EXIT,
@@ -124,6 +123,7 @@ import {
   type RulingWatch,
   type WatchResult
 } from '../bin/run-lifecycle'
+import { type SignInAgainSources, signedInAgain, signInPauseDetail } from '../loops/dev-review/driver/sign-in-refusal'
 import { unconsumedSendBackOf } from '../loops/dev-review/review-gate-input'
 import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
@@ -2456,6 +2456,72 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     expect(found?.number).toBe(82)
   })
 
+  // Both list reads of the same pull requests; the normal one answers only the fields it was asked for.
+  const readBothWays = async (pulls: { number: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; isDraft?: boolean }[]) => {
+    const repository = 'bound-owner/bound-repo'
+    const full = pulls.map((pr) => ({
+      ...pr,
+      headRefName: 'task/issue-7',
+      baseRefName: 'trunk',
+      isCrossRepository: false
+    }))
+    const read = (spent: boolean) =>
+      readRateLimitBranchPr('task/issue-7', repository, new AbortController().signal, async (_f, args) => {
+        if (args[0] === 'api' && args[3] === `repos/${repository}`)
+          return { stdout: JSON.stringify({ default_branch: 'trunk' }) }
+        if (args[0] === 'pr') {
+          if (spent) throw Object.assign(new Error('gh failed'), { stderr: 'GraphQL: API rate limit already exceeded' })
+          const fields = args[args.indexOf('--json') + 1]?.split(',') ?? []
+          return {
+            stdout: JSON.stringify(
+              full.map((pr) => Object.fromEntries(Object.entries(pr).filter(([key]) => fields.includes(key))))
+            )
+          }
+        }
+        return {
+          stdout: JSON.stringify(
+            full.map((pr) => ({
+              number: pr.number,
+              state: pr.state === 'OPEN' ? 'open' : 'closed',
+              merged_at: pr.state === 'MERGED' ? '2026-12-18T00:00:00Z' : null,
+              draft: pr.isDraft,
+              head: { ref: pr.headRefName, repo: { full_name: repository } },
+              base: { ref: pr.baseRefName }
+            }))
+          )
+        }
+      })
+    const answers = [await read(false), await read(true)]
+    return answers.map((pr) => (pr ? { number: pr.number, state: pr.state } : null))
+  }
+
+  test('a draft at the usage limit gives no pull request, also beside a closed one', async () => {
+    const draft = { number: 2, state: 'OPEN' as const, isDraft: true }
+    expect(await readBothWays([draft])).toEqual([null, null])
+    expect(await readBothWays([draft, { number: 1, state: 'CLOSED', isDraft: false }])).toEqual([null, null])
+  })
+
+  test('a draft at the usage limit leaves an open pull request read as today', async () => {
+    const open = { number: 3, state: 'OPEN' as const }
+    expect(
+      await readBothWays([
+        { number: 2, state: 'OPEN', isDraft: true },
+        { ...open, isDraft: false }
+      ])
+    ).toEqual([open, open])
+    expect(await readBothWays([open])).toEqual([open, open])
+  })
+
+  test('a draft at the usage limit leaves a merged pull request ending the wait', async () => {
+    const merged = { number: 1, state: 'MERGED' as const }
+    expect(
+      await readBothWays([
+        { number: 2, state: 'OPEN', isDraft: true },
+        { ...merged, isDraft: false }
+      ])
+    ).toEqual([merged, merged])
+  })
+
   const graphqlRefusal = Object.assign(new Error('gh failed'), {
     stderr: 'GraphQL: API rate limit already exceeded for user ID 1.'
   })
@@ -3162,6 +3228,173 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
   })
 })
 
+describe('the ruling watch and a code host that cannot be reached', () => {
+  const TASK = 67
+  const PR = 670
+  const ESCALATION = 'esc-offline'
+  const HOUR = 3_600_000
+  const POLL = 600_000
+  const START = Date.parse('2026-12-27T08:00:00.000Z')
+
+  const offline = (caller: string) =>
+    new Error(
+      `${caller}: could not read: Command failed: gh api\nerror connecting to api.github.com\ncheck your internet connection or https://githubstatus.com`
+    )
+
+  /**
+   * A watch over an infrastructure pause on a test's own clock, each sleep advancing it. `issueRead` and `prRead`
+   * answer the two forge reads by their number; `onPoll` runs on each sleep.
+   */
+  async function watchOffline(scene: {
+    prNumber: number | null
+    issueRead?: (n: number) => Error | null
+    prRead?: (n: number) => Error | null
+    onPoll?: (poll: number, stop: AbortController, cancel: () => void) => void
+  }) {
+    const pause: PauseState = {
+      task: TASK,
+      round: 1,
+      head: 'abc',
+      branch: `task/issue-${TASK}`,
+      prNumber: scene.prNumber,
+      reason: 'infrastructure',
+      pausedAt: '2026-12-27T07:59:00.000Z',
+      agent: 'claude',
+      escalationId: ESCALATION,
+      detail: 'a hiccup',
+      infrastructureRetries: 2
+    }
+    const claims: Array<{ by: string; from: string; issueReads: number; prReads: number }> = []
+    const narrated: string[] = []
+    let issueReads = 0
+    let prReads = 0
+    let resolution: ResolutionRecord | null = null
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      readPauseState: () => pause,
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+      readResolution: () => resolution,
+      infrastructureRetries: () => 2,
+      resolveEscalation: (_task, _id, _pr, _decision, by, from) => {
+        claims.push({ by, from, issueReads, prReads })
+        return { escalation: {} as EscalationRecord, resolution: {} as ResolutionRecord, epoch: 1 }
+      },
+      fetchNewestIssueRulingOrdinal: () => {
+        issueReads += 1
+        const failure = scene.issueRead?.(issueReads) ?? null
+        if (failure) throw failure
+        return 0
+      },
+      fetchPrState: () => {
+        prReads += 1
+        const failure = scene.prRead?.(prReads) ?? null
+        if (failure) throw failure
+        return 'OPEN'
+      }
+    }
+    const stop = new AbortController()
+    let clock = START
+    let polls = 0
+    const watch: RulingWatch = {
+      deps,
+      pollMs: POLL,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+        polls += 1
+        scene.onPoll?.(polls, stop, () => {
+          resolution = { decision: 'cancel' } as ResolutionRecord
+        })
+        if (polls > 100) stop.abort()
+      }
+    }
+    const result = await watchForRuling(fixtureDir('offline-wait-'), TASK, watch, stop.signal, (line) =>
+      narrated.push(line)
+    )
+    const lines = () => narrated.filter((line) => line.startsWith('the code host'))
+    return { result, claims, narrated, lines, issueReads, prReads }
+  }
+
+  /** Fails the first thirty reads: five hours of polls, many more than there are retries. */
+  const thirtyTimes = (caller: string) => (n: number) => (n <= 30 ? offline(caller) : null)
+
+  describe('the watch resumes only when the code host answers', () => {
+    test('a pause with no pull request is not resumed until the Issue read reaches the host', async () => {
+      const run = await watchOffline({ prNumber: null, issueRead: thirtyTimes('issue') })
+      expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+      expect(run.claims).toEqual([
+        { by: 'driver-self', from: `issue-${TASK}-infrastructure-retry`, issueReads: 31, prReads: 0 }
+      ])
+      expect(run.narrated.filter((line) => line.startsWith('automatic retry'))).toEqual([
+        'automatic retry 2 of 5: resuming the infrastructure pause with no ruling'
+      ])
+    })
+
+    test('a pause with a pull request is not resumed until its state reaches the host, and reads no Issue', async () => {
+      const run = await watchOffline({ prNumber: PR, prRead: thirtyTimes('pr') })
+      expect(run.claims).toEqual([
+        { by: 'driver-self', from: `${PR}-infrastructure-retry`, issueReads: 0, prReads: 31 }
+      ])
+    })
+
+    for (const prNumber of [null, PR])
+      test(`the log holds the start, one line per hour and the answer, none per poll (pull request ${prNumber})`, async () => {
+        const run = await watchOffline({ prNumber, issueRead: thirtyTimes('issue'), prRead: thirtyTimes('pr') })
+        expect(run.lines()).toHaveLength(6)
+        expect(run.lines()[0]).toContain('waiting since 2026-12-27T08:10:00.000Z')
+        expect(run.lines()[0]).toContain('the run goes on by itself')
+        expect(run.lines()[0]).toEndWith('Last reason: error connecting to api.github.com')
+        expect(run.lines()[4]).toStartWith('the code host still cannot be reached (waiting since 2026-12-27T08:10')
+        expect(run.lines()[5]).toStartWith('the code host answers again')
+        expect(run.narrated.filter((line) => line.startsWith('a forge read failed'))).toEqual([])
+      })
+
+    for (const prNumber of [null, PR])
+      test(`a read stopped at its time limit neither ends nor restarts the wait (pull request ${prNumber})`, async () => {
+        const stopped = new Error('could not read: gh pr view gave no answer within 60000 ms and was stopped')
+        const read = (n: number) => (n > 30 ? null : n % 2 === 0 ? stopped : offline('read'))
+        const run = await watchOffline({ prNumber, issueRead: read, prRead: read })
+        expect(run.claims).toHaveLength(1)
+        expect(prNumber === null ? run.claims[0]!.issueReads : run.claims[0]!.prReads).toBe(31)
+        expect(run.lines()).toHaveLength(6)
+        for (const line of run.lines()) expect(line).toContain('waiting since 2026-12-27T08:10:00.000Z')
+        expect(run.lines().filter((line) => line.startsWith('the code host answers again'))).toHaveLength(1)
+        expect(run.narrated.filter((line) => line.startsWith('a forge read failed'))).toEqual([])
+      })
+
+    test('a read that fails for another reason does not hold a pause with no pull request back', async () => {
+      const run = await watchOffline({ prNumber: null, issueRead: () => new Error('gh: Bad credentials (HTTP 401)') })
+      expect(run.claims).toEqual([expect.objectContaining({ issueReads: 1 })])
+      expect(run.lines()).toEqual([])
+    })
+
+    test('a pause with a pull request never reads the Issue', async () => {
+      const run = await watchOffline({ prNumber: PR, issueRead: () => offline('issue') })
+      expect(run.claims).toEqual([expect.objectContaining({ issueReads: 0, prReads: 1 })])
+    })
+  })
+
+  describe('a cancel ends the wait for the code host', () => {
+    for (const prNumber of [null, PR])
+      for (const mode of ['cancel', 'stop signal'] as const)
+        test(`a ${mode} ends the watch's wait with nothing claimed (pull request ${prNumber})`, async () => {
+          const run = await watchOffline({
+            prNumber,
+            issueRead: () => offline('issue'),
+            prRead: () => offline('pr'),
+            onPoll: (poll, stop, cancel) => {
+              if (poll !== 20) return
+              if (mode === 'cancel') cancel()
+              else stop.abort()
+            }
+          })
+          expect(run.result).toEqual({ kind: mode === 'cancel' ? 'cancelled' : 'stopped' })
+          expect(run.claims).toEqual([])
+          expect(prNumber === null ? run.issueReads : run.prReads).toBe(19)
+        })
+  })
+})
+
 describe('the self-hosted Engine source checkout', () => {
   test('an unrelated commit prepares only a verified detached checkout', () => {
     const remote = fixtureDir('engine-source-')
@@ -3317,6 +3550,19 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
       expect(run.calls).not.toContain('record')
       expect(run.budget()).toBe(0)
+    }
+  })
+
+  test('a signal that stops a child that is not restarted is reported, held pause or published watch', async () => {
+    for (const path of ['held pause', 'published watch'] as const) {
+      const run = fake({ exits: [{ code: 143, signal: null }], held: () => path === 'held pause' })
+      let reported = 0
+      run.deps.watchingPublished = () => path === 'published watch'
+      run.deps.childStoppedBySignal = () => {
+        reported += 1
+      }
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'cancelled', exitCode: 143, restarts: 0 })
+      expect(reported).toBe(1)
     }
   })
 
@@ -3594,27 +3840,139 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       expect(slept).toEqual(Array(12).fill(SOURCE_RETRY_WAIT_MS))
       expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(2)
       expect(run.calls).not.toContain('record')
-      expect(run.calls.filter((call) => call.startsWith('say:the remote'))).toHaveLength(2)
+      expect(run.calls.filter((call) => call.startsWith('say:the code host'))).toHaveLength(2)
     })
 
-    test('stops at 30 minutes of waiting with the original reason', async () => {
-      const { run, slept } = replacing()
-      run.deps.prepareChild = async (replace, waitForRemote) => {
-        if (replace)
-          await waitForRemote(() => {
-            throw unreachable
-          })
-        return replace
+    describe('the restart waits for the code host with no limit', () => {
+      const HOUR = 3_600_000
+      const START = Date.parse('2026-12-27T08:00:00.000Z')
+      const sshFailure = (line: string) =>
+        gitFailure(`${line}\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have access`)
+
+      /** A restart on a test's own clock: each sleep advances it by the wait, or by `step`; `read` sees the clock. */
+      const onClock = (read: (clock: number) => Error | null, step?: (ms: number) => number) => {
+        const { run, slept } = replacing()
+        let clock = START
+        run.deps.sourceWait = {
+          now: () => clock,
+          sleep: async (ms) => {
+            slept.push(ms)
+            clock += step?.(ms) ?? ms
+          }
+        }
+        run.deps.prepareChild = async (replace, waitForRemote) => {
+          if (replace)
+            await waitForRemote(() => {
+              const failure = read(clock)
+              if (failure) throw failure
+              return null
+            })
+          return replace
+        }
+        const lines = () =>
+          run.calls.filter((call) => call.startsWith('say:the code host')).map((call) => call.slice('say:'.length))
+        return { run, slept, lines }
       }
-      const result = await superviseEngine(run.deps)
-      expect(result).toMatchObject({ outcome: 'refresh_failed', exitCode: 2, restarts: 0 })
-      expect(slept).toHaveLength(SOURCE_RETRY_BOUND_MS / SOURCE_RETRY_WAIT_MS)
-      expect(
-        run.calls.some(
-          (call) => call.includes('Engine source refresh failed') && call.includes('SSL certificate problem')
+      const awayFor = (ms: number) => (clock: number) => (clock < START + ms ? unreachable : null)
+
+      test('a host away for five hours is waited for, and the run then goes on with no restart spent', async () => {
+        const { run, slept } = onClock(awayFor(5 * HOUR))
+        expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+        expect(slept).toHaveLength((5 * HOUR) / SOURCE_RETRY_WAIT_MS)
+        expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(2)
+        expect(run.calls).not.toContain('record')
+      })
+
+      test('one line at the start, one after each full hour and one when the host answers', async () => {
+        const { run, lines } = onClock(awayFor(5 * HOUR))
+        await superviseEngine(run.deps)
+        const since = 'waiting since 2026-12-27T08:00:00.000Z'
+        const reason = "fatal: unable to access 'https://example.test/r.git/': SSL certificate problem: self-signed"
+        expect(lines()).toEqual([
+          `the code host cannot be reached (${since}); the run goes on by itself once it answers. Last reason: ${reason}`,
+          ...Array(4).fill(
+            `the code host still cannot be reached (${since}); the run goes on by itself once it answers. Last reason: ${reason}`
+          ),
+          'the code host answers again (waiting since 2026-12-27T08:00:00.000Z); the run goes on'
+        ])
+      })
+
+      test('a jump of five hours in the clock gives one line', async () => {
+        let reads = 0
+        const { run, lines } = onClock(
+          () => (++reads <= 3 ? unreachable : null),
+          (ms) => (reads === 1 ? 5 * HOUR : ms)
         )
-      ).toBe(true)
-      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+        await superviseEngine(run.deps)
+        expect(lines()).toHaveLength(3)
+        expect(lines()[1]).toStartWith('the code host still cannot be reached')
+      })
+
+      test('a host that cannot be resolved or connected to over SSH is waited for', async () => {
+        for (const line of [
+          'ssh: Could not resolve hostname github.com: nodename nor servname provided, or not known',
+          'ssh: connect to host github.com port 22: Network is unreachable',
+          'ssh: connect to host github.com port 22: Operation timed out'
+        ]) {
+          let reads = 0
+          const { run, slept, lines } = onClock(() => (++reads <= 2 ? sshFailure(line) : null))
+          expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+          expect(slept).toHaveLength(2)
+          expect(lines()[0]).toEndWith(`Last reason: ${line}`)
+        }
+      })
+
+      for (const [name, refusal, reason] of [
+        [
+          'a refused access over HTTPS',
+          gitFailure("fatal: unable to access 'https://example.test/r.git/': The requested URL returned error: 403"),
+          'The requested URL returned error: 403'
+        ],
+        [
+          'a refused SSH key',
+          sshFailure('git@github.com: Permission denied (publickey).'),
+          'Permission denied (publickey)'
+        ]
+      ] as const)
+        test(`${name} during the wait stops the run at once with that reason`, async () => {
+          let reads = 0
+          const { run, slept } = onClock(() => (++reads <= 3 ? unreachable : refusal))
+          expect(await superviseEngine(run.deps)).toMatchObject({ outcome: 'refresh_failed', exitCode: 2 })
+          expect(slept).toHaveLength(3)
+          expect(run.calls.some((call) => call.includes('Engine source refresh failed') && call.includes(reason))).toBe(
+            true
+          )
+          expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+        })
+    })
+
+    describe('a cancel ends the wait for the code host', () => {
+      for (const mode of ['cancel', 'stop signal'] as const)
+        test(`a ${mode} after hours of the restart's wait starts nothing`, async () => {
+          let cancelled = false
+          const stop = new AbortController()
+          const run = fake({ exits: [{ code: ENGINE_REPLACE_EXIT, signal: null }], cancelled: () => cancelled })
+          let sleeps = 0
+          run.deps.sourceWait = {
+            signal: stop.signal,
+            sleep: async () => {
+              if (++sleeps < 200) return
+              if (mode === 'cancel') cancelled = true
+              else stop.abort()
+            }
+          }
+          run.deps.prepareChild = async (replace, waitForRemote) => {
+            if (replace)
+              await waitForRemote(() => {
+                throw unreachable
+              })
+            return replace
+          }
+          expect(await superviseEngine(run.deps)).toEqual({ outcome: 'cancelled', exitCode: 130, restarts: 0 })
+          expect(sleeps).toBe(200)
+          expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+          expect(run.calls).not.toContain('record')
+        })
     })
 
     test('any other failure stops at once, with no wait', async () => {
@@ -3981,5 +4339,462 @@ exit 1
     const read = readStartupRateLimitReset(stop.signal, gh)
     setTimeout(() => stop.abort(), 100)
     await expect(read).rejects.toThrow()
+  })
+})
+
+describe('the ruling watch waits for the sign-in', () => {
+  const TASK = 44
+  const PR = 440
+  const PAUSED_AT = '2026-12-26T12:00:00.000Z'
+
+  const heldFor = (agent: 'claude' | 'codex'): PauseState => ({
+    task: TASK,
+    round: 1,
+    head: 'abc',
+    branch: `task/issue-${TASK}`,
+    prNumber: PR,
+    reason: 'infrastructure',
+    detail: signInPauseDetail(agent),
+    pausedAt: PAUSED_AT,
+    agent,
+    escalationId: 'esc-sign-in',
+    infrastructureRetries: MAX_INFRASTRUCTURE_RETRIES
+  })
+
+  interface Scene {
+    resolution: ResolutionRecord | null
+    ordinal: number
+    prState: 'OPEN' | 'MERGED' | 'CLOSED'
+    runsOn: 'claude' | 'codex'
+    signedIn: (agent: 'claude' | 'codex', pausedAt: string) => boolean
+    onSleep: (scene: Scene) => void
+  }
+
+  async function watchSignIn(change: Partial<Scene> = {}) {
+    const scene: Scene = {
+      resolution: null,
+      ordinal: 0,
+      prState: 'OPEN',
+      runsOn: 'claude',
+      signedIn: () => false,
+      onSleep: () => {},
+      ...change
+    }
+    const claims: Array<{ by: string; from: string }> = []
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
+      readPauseState: () => ({ ...heldFor('claude'), agent: scene.runsOn }),
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+      readResolution: () => scene.resolution,
+      resolveEscalation: (_task, _id, _pr, decision, by, from) => {
+        claims.push({ by, from })
+        return { escalation: {} as EscalationRecord, resolution: { decision } as ResolutionRecord, epoch: 1 }
+      },
+      fetchPrState: () => scene.prState,
+      fetchNewestRulingOrdinal: () => scene.ordinal,
+      fetchNewestRulingAuthor: () => 'principal'
+    }
+    const stop = new AbortController()
+    let polls = 0
+    const watch: RulingWatch = {
+      deps,
+      pollMs: 1,
+      signedInAgain: (agent, pausedAt) => scene.signedIn(agent, pausedAt),
+      sleep: async () => {
+        scene.onSleep(scene)
+        if (++polls > 20) stop.abort()
+      }
+    }
+    const result = await watchForRuling(fixtureDir('sign-in-wait-'), TASK, watch, stop.signal)
+    return { result, claims, polls }
+  }
+
+  const oldLogin: SignInAgainSources = {
+    env: {},
+    home: '/nowhere',
+    platform: 'linux',
+    run: () => ({ status: 0, stdout: '' }),
+    modifiedMs: () => Date.parse(PAUSED_AT) - 60_000
+  }
+
+  test('a status of signed in with an old login keeps waiting and claims nothing', async () => {
+    const run = await watchSignIn({ signedIn: (agent, at) => signedInAgain(agent, at, oldLogin) })
+    expect(run.result).toEqual({ kind: 'stopped' })
+    expect(run.claims).toEqual([])
+    expect(run.polls).toBeGreaterThan(20)
+  })
+
+  test('five retries already spent do not stop the resume after the sign-in', async () => {
+    let checks = 0
+    const run = await watchSignIn({ signedIn: () => ++checks > 3 })
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-sign-in' })
+    expect(run.claims).toEqual([{ by: 'driver-self', from: `${PR}-sign-in` }])
+    expect(run.polls).toBe(3)
+  })
+
+  test('a cancel ends the wait', async () => {
+    const run = await watchSignIn({
+      onSleep: (scene) => {
+        scene.resolution = { decision: 'cancel' } as ResolutionRecord
+      }
+    })
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.claims).toEqual([])
+  })
+
+  test('a ruling ends the wait', async () => {
+    const run = await watchSignIn({ ordinal: 0, onSleep: (scene) => (scene.ordinal = 1) })
+    expect(run.result).toEqual({ kind: 'ruled', escalationId: 'esc-sign-in' })
+    expect(run.claims).toEqual([{ by: 'principal', from: `${PR}-1` }])
+  })
+
+  test.each(['MERGED', 'CLOSED'] as const)('a %s pull request ends the wait', async (prState) => {
+    const run = await watchSignIn({ prState, signedIn: () => true })
+    expect(run.result).toEqual({ kind: 'ended', state: prState === 'MERGED' ? 'merged' : 'closed', pr: PR })
+    expect(run.claims).toEqual([])
+  })
+
+  test('a switch to the other agent ends the wait with no sign-in', async () => {
+    const run = await watchSignIn({ onSleep: (scene) => (scene.runsOn = 'codex') })
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-sign-in' })
+    expect(run.claims).toEqual([{ by: 'driver-self', from: `${PR}-sign-in` }])
+  })
+})
+
+// --- a waiting run asks again ---------------------------------------------------------------
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+interface AskScene {
+  held: PauseState
+  resolution: ResolutionRecord | null
+  ordinal: number
+  prState: 'OPEN' | 'MERGED' | 'CLOSED' | Error
+  signedIn: boolean
+  /** Runs after each sleep, with the minutes now waited since the pause; may move the clock further. */
+  onSleep: (scene: AskScene, minutes: number, jump: (ms: number) => void) => void
+}
+
+const ASK_TASK = 46
+const ASK_PR = 460
+const ASK_START = Date.parse('2026-12-27T08:00:00.000Z')
+
+const askPause = (detail: string | undefined, change: Partial<PauseState> = {}): PauseState => ({
+  task: ASK_TASK,
+  round: 1,
+  head: 'abc',
+  branch: `task/issue-${ASK_TASK}`,
+  prNumber: ASK_PR,
+  reason: 'infrastructure',
+  pausedAt: new Date(ASK_START).toISOString(),
+  agent: 'claude',
+  escalationId: 'esc-ask',
+  ...(detail === undefined ? {} : { detail }),
+  ...change
+})
+
+const limitDetail = async (resetAfterMs: number | null): Promise<string> => {
+  const { usageLimitPauseDetail } = await import('../loops/dev-review/driver/round-assess')
+  const resetAtMs = resetAfterMs === null ? null : ASK_START + resetAfterMs
+  return usageLimitPauseDetail({ agent: 'claude', resetAtMs, message: 'limit' } as never, ASK_START, { engine: true })
+}
+
+/**
+ * Watches one held pause on the test's own clock until the watch ends by itself or `forMs` passed since the pause,
+ * and keeps the minute of the pause at which each repeated question was asked.
+ */
+async function watchAsking(
+  held: PauseState,
+  change: Partial<Omit<AskScene, 'held'>> = {},
+  options: {
+    forMs?: number
+    startsAfterMs?: number
+    deps?: Partial<ResumeDeps>
+    lateEscalation?: (scene: AskScene) => LateEscalation
+  } = {}
+) {
+  const scene: AskScene = {
+    held,
+    resolution: null,
+    ordinal: 0,
+    prState: 'OPEN',
+    signedIn: false,
+    onSleep: () => {},
+    ...change
+  }
+  let clock = ASK_START + (options.startsAfterMs ?? 0)
+  const minutes = () => (clock - ASK_START) / MINUTE
+  const asked: Array<{ minute: number; id: string }> = []
+  const narrated: string[] = []
+  const deps: ResumeDeps = {
+    ...liveResumeDeps,
+    askPersonAgain: (_task, id) => {
+      asked.push({ minute: Math.floor(minutes()), id })
+    },
+    infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
+    readPauseState: () => scene.held,
+    readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+    readResolution: () => scene.resolution,
+    resolveEscalation: (_task, _id, _pr, decision) => {
+      scene.resolution = { decision } as ResolutionRecord
+      return { escalation: {} as EscalationRecord, resolution: scene.resolution, epoch: 1 }
+    },
+    fetchPrState: () => {
+      if (scene.prState instanceof Error) throw scene.prState
+      return scene.prState
+    },
+    fetchNewestRulingOrdinal: () => scene.ordinal,
+    fetchNewestIssueRulingOrdinal: () => scene.ordinal,
+    fetchNewestRulingAuthor: () => 'principal-1',
+    fetchNewestIssueRulingAuthor: () => 'principal-1',
+    ...options.deps
+  }
+  const stop = new AbortController()
+  const watch: RulingWatch = {
+    deps,
+    pollMs: 10 * MINUTE,
+    now: () => clock,
+    signedInAgain: () => scene.signedIn,
+    ...(options.lateEscalation ? { lateEscalation: options.lateEscalation(scene) } : {}),
+    sleep: async (ms) => {
+      clock += ms
+      scene.onSleep(scene, minutes(), (jumped) => {
+        clock += jumped
+      })
+      if (clock - ASK_START > (options.forMs ?? 4 * HOUR + 5 * MINUTE)) stop.abort()
+    }
+  }
+  const result = await watchForRuling(fixtureDir('ask-again-'), ASK_TASK, watch, stop.signal, (line) =>
+    narrated.push(line)
+  )
+  return { result, asked, minutes: () => asked.map((one) => one.minute), narrated }
+}
+
+describe('a waiting run asks again every hour', () => {
+  test('a usage limit that resets in three and a half hours asks three times', async () => {
+    const run = await watchAsking(askPause(await limitDetail(3.5 * HOUR)))
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(run.minutes()).toEqual([60, 120, 180])
+    expect(run.asked.every((one) => one.id === 'esc-ask')).toBe(true)
+  })
+
+  test('a usage limit with no reset asks at every full hour', async () => {
+    const run = await watchAsking(askPause(await limitDetail(null)))
+    expect(run.result).toEqual({ kind: 'stopped' })
+    expect(run.minutes()).toEqual([60, 120, 180, 240])
+  })
+
+  test('a wait for a sign-in asks at every full hour', async () => {
+    const run = await watchAsking(askPause(signInPauseDetail('claude')))
+    expect(run.minutes()).toEqual([60, 120, 180, 240])
+  })
+
+  test('a clock that jumps five hours gives one question', async () => {
+    let jumped = false
+    const run = await watchAsking(
+      askPause(signInPauseDetail('claude')),
+      {
+        onSleep: (_scene, _minutes, jump) => {
+          if (!jumped) jump(5 * HOUR)
+          jumped = true
+        }
+      },
+      { forMs: 5 * HOUR + 40 * MINUTE }
+    )
+    expect(run.minutes()).toEqual([310])
+  })
+
+  test('a watch started forty minutes into the wait asks first after twenty more', async () => {
+    const run = await watchAsking(
+      askPause(signInPauseDetail('claude')),
+      {},
+      { startsAfterMs: 40 * MINUTE, forMs: 100 * MINUTE }
+    )
+    expect(run.minutes()).toEqual([60])
+    const later = await watchAsking(
+      askPause(signInPauseDetail('claude')),
+      {},
+      { startsAfterMs: 100 * MINUTE, forMs: 170 * MINUTE }
+    )
+    expect(later.minutes()).toEqual([120])
+  })
+
+  test('a wait that ends at the full hour asks nothing at its end', async () => {
+    const signIn = await watchAsking(askPause(signInPauseDetail('claude')), {
+      onSleep: (scene, minutes) => {
+        scene.signedIn = minutes >= 180
+      }
+    })
+    expect(signIn.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(signIn.minutes()).toEqual([60, 120])
+    // The wait adds five seconds of slack to the reset.
+    const limit = await watchAsking(askPause(await limitDetail(3 * HOUR - 5_000)))
+    expect(limit.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(limit.minutes()).toEqual([60, 120])
+  })
+
+  test('a wait for the code host and a pause for another reason ask nothing again', async () => {
+    const unreached = Object.assign(new Error('gh failed'), { stderr: 'error connecting to api.github.com' })
+    const host = await watchAsking(
+      askPause(undefined),
+      { prState: unreached },
+      { deps: { infrastructureRetries: () => 0 } }
+    )
+    expect(host.narrated.some((line) => line.includes('cannot be reached'))).toBe(true)
+    const other = await watchAsking(askPause('a person is asked', { reason: 'escalation' }))
+    const switched = await watchAsking(askPause(await limitDetail(3 * HOUR), { agent: 'codex' }), {
+      prState: unreached
+    })
+    expect([host.asked, other.asked, switched.asked]).toEqual([[], [], []])
+  })
+
+  test('a question that cannot be written leaves the wait and its result as they were', async () => {
+    let tries = 0
+    const run = await watchAsking(
+      askPause(await limitDetail(3.5 * HOUR)),
+      {},
+      {
+        deps: {
+          askPersonAgain: () => {
+            tries += 1
+            throw new Error('the record could not be read')
+          }
+        }
+      }
+    )
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(tries).toBe(3)
+    expect(run.narrated.filter((line) => line.includes('the record could not be read'))).toHaveLength(3)
+  })
+
+  test('a pause with no escalation id asks nothing until late.write has given it its own', async () => {
+    const natural = `${ASK_TASK}-1-abc`
+    let now = 0
+    const run = await watchAsking(
+      askPause(signInPauseDetail('claude'), { escalationId: undefined }),
+      {
+        onSleep: (_scene, minutes) => {
+          now = minutes
+        }
+      },
+      {
+        forMs: 2 * HOUR + 30 * MINUTE,
+        deps: {
+          // An earlier pause at the same head left its record under the natural id.
+          readEscalationRecord: (_task, id) => (id === natural ? ({ rulingOrdinal: 0 } as EscalationRecord) : null),
+          fetchRulingOrdinalsAround: () => {
+            if (now < 90) throw new Error('gh: Service Unavailable (HTTP 503)')
+            return { atPause: 0, newest: 0 }
+          }
+        },
+        lateEscalation: (scene) => ({
+          versions: () => ({ briefHash: null, objectivesVersion: null, policyDigest: 'policy' }),
+          write: (held) => {
+            scene.held = { ...held, escalationId: `${natural}-2` }
+            return scene.held
+          }
+        })
+      }
+    )
+    expect(run.asked).toEqual([{ minute: 120, id: `${natural}-2` }])
+  })
+})
+
+describe('a wait asks no more once it ends', () => {
+  // Each end comes ninety minutes into the wait, and the clock then moves on by ten hours.
+  const endingAt = (end: (scene: AskScene) => void): AskScene['onSleep'] => {
+    let ended = false
+    return (scene, minutes, jump) => {
+      if (ended || minutes < 90) return
+      ended = true
+      end(scene)
+      jump(10 * HOUR)
+    }
+  }
+  // A sign-in wait under the end, with room on the test's clock for the jump.
+  const watchEnd = (end: (scene: AskScene) => void) =>
+    watchAsking(askPause(signInPauseDetail('claude')), { onSleep: endingAt(end) }, { forMs: 30 * HOUR })
+
+  test('after a cancel', async () => {
+    const run = await watchEnd((scene) => (scene.resolution = { decision: 'cancel' } as ResolutionRecord))
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.minutes()).toEqual([60])
+  })
+
+  test('after a ruling', async () => {
+    const run = await watchEnd((scene) => (scene.ordinal = 1))
+    expect(run.result).toEqual({ kind: 'ruled', escalationId: 'esc-ask' })
+    expect(run.minutes()).toEqual([60])
+  })
+
+  test('after a merged pull request', async () => {
+    const run = await watchEnd((scene) => (scene.prState = 'MERGED'))
+    expect(run.result).toEqual({ kind: 'ended', state: 'merged', pr: ASK_PR })
+    expect(run.minutes()).toEqual([60])
+  })
+
+  test('after the reset', async () => {
+    const run = await watchAsking(askPause(await limitDetail(90 * MINUTE)))
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(run.minutes()).toEqual([60])
+  })
+})
+
+describe('the live watch asks again', () => {
+  test('a stored escalation gets a second question in the Log after a full hour', async () => {
+    const harness = await import('./driver/dev-review-loop-harness')
+    const support = await import('./driver/person-span-support')
+    const { escalationIdFor, writePauseState } = await import('../loops/dev-review/driver/pause-resume')
+    const world = harness.makeWorld()
+    try {
+      const detail = await limitDetail(null)
+      const facts = support.escalationFactsFor(world, { reason: 'infrastructure', detail })
+      const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+      const start = Date.now()
+      let clock = start
+      const result = await harness.withWorldEnv(world, async () => {
+        support.raiseInAnotherProcess(facts)
+        writePauseState(world.runtimeDir, {
+          task: facts.task,
+          round: facts.round,
+          head: facts.head,
+          branch: facts.branch,
+          prNumber: facts.pr,
+          reason: 'infrastructure',
+          pausedAt: new Date(start).toISOString(),
+          agent: 'claude',
+          escalationId,
+          detail
+        })
+        const stop = new AbortController()
+        const watched = await watchForRuling(
+          world.runtimeDir,
+          facts.task,
+          {
+            deps: {
+              ...liveResumeDeps,
+              fetchPrState: () => 'OPEN' as const,
+              fetchNewestRulingOrdinal: () => 0,
+              fetchNewestIssueRulingOrdinal: () => 0
+            },
+            pollMs: 10 * MINUTE,
+            now: () => clock,
+            sleep: async (ms) => {
+              clock += ms
+              if (clock - start > HOUR + 15 * MINUTE) stop.abort()
+            }
+          },
+          stop.signal
+        )
+        await (await import('@harness/kernel/log/run-recorder')).runRecorder().drain()
+        return watched
+      })
+      expect(result).toEqual({ kind: 'stopped' })
+      expect(support.personRecordsOf(world).asked()).toHaveLength(2)
+    } finally {
+      harness.cleanupWorlds()
+    }
   })
 })

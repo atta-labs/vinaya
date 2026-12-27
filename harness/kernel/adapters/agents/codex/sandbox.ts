@@ -38,12 +38,15 @@ export const DOCUMENTATION_HOSTS: readonly string[] = [
 ]
 
 /**
- * The Codex probe's argv up to the command: `codex sandbox` ignores the staged
- * config's `sandbox_mode` unless it also arrives as an override, so the
- * staged value is passed that way, as the conformance suite does. `null` when
- * the config names no mode.
+ * The Codex probe's argv up to the command, as the conformance suite builds it
+ * too. A config that names a permission profile has it passed as the override.
+ * For the older settings, `codex sandbox` ignores the staged `sandbox_mode`
+ * unless it also arrives as an override, so the staged value is passed that way.
+ * `null` when the config names neither.
  */
 export function codexSandboxProbeArgs(configToml: string): string[] | null {
+  const profile = configToml.match(/^default_permissions = ("[^"]+")$/m)?.[1]
+  if (profile !== undefined) return ['sandbox', '--config', `default_permissions=${profile}`]
   const mode = configToml.match(/^sandbox_mode = ("[^"]+")$/m)?.[1]
   return mode === undefined ? null : ['sandbox', '--config', `sandbox_mode=${mode}`]
 }

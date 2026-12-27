@@ -22,6 +22,8 @@
  * carries it; none of them is ever estimated.
  */
 
+import { describeHostPause, type HostPause, readHostPause } from './host-pause.js'
+import { describeHoldAuthor, TASK_HELD_PHRASE, type TaskHeld, taskHoldFromLabels } from './task-hold.js'
 import { isPublishedSummaryComment } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
 import { parseSummaryConfidenceRows } from '@harness/workflow/tools/dev-review-policy/render-summary'
 import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
@@ -54,7 +56,7 @@ import {
   readTaskRunner,
   removedRunnerRefusalText
 } from './task-run-engine.js'
-import { describeRunWait } from './run-wait.js'
+import { describeRunWait, liveRoomWait } from './run-wait.js'
 import { noPushResumeCommandFor } from '../driver/pause-resume.js'
 import { findOpenPrForBranch } from '../driver/developer-dispatch.js'
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
@@ -129,7 +131,13 @@ function readIfExists(path: string): string | null {
  * the label decides which variant applies, same rule `developerBranchFor`
  * itself already enforces.
  */
-type TaskRef = { kind: 'tranche'; tranche: string; id: string; issue: number } | { kind: 'backlog'; issue: number }
+type TaskRef = (
+  | { kind: 'tranche'; tranche: string; id: string; issue: number }
+  | { kind: 'backlog'; issue: number }
+) & {
+  /** The Issue's label names, as the list read gave them. */
+  labels?: string[]
+}
 
 type RawIssue = { number: number; title: string; labels: Array<{ name: string }> }
 
@@ -158,14 +166,12 @@ function listOpenTaskIssues(): TaskRef[] {
   const issues = JSON.parse(raw) as RawIssue[]
   const refs: TaskRef[] = []
   for (const issue of issues) {
-    const ref = resolveTaskIssueRef(
-      issue.title,
-      issue.labels.map((l) => l.name)
-    )
+    const labels = issue.labels.map((l) => l.name)
+    const ref = resolveTaskIssueRef(issue.title, labels)
     refs.push(
       ref
-        ? { kind: 'tranche', tranche: ref.trancheSlug, id: ref.taskId, issue: issue.number }
-        : { kind: 'backlog', issue: issue.number }
+        ? { kind: 'tranche', tranche: ref.trancheSlug, id: ref.taskId, issue: issue.number, labels }
+        : { kind: 'backlog', issue: issue.number, labels }
     )
   }
   return refs
@@ -1203,7 +1209,8 @@ export function phaseIsCurrentFor(state: TaskLoopState, recordedPhase: string): 
 /** What a running row's run is waiting for, as both the table and the status tool say it; otherwise empty. */
 export function runWaitNote(row: Pick<TaskStatusRow, 'state' | 'engine'>): string {
   const wait = row.engine?.wait
-  return row.state.kind === 'running' && wait ? `, ${describeRunWait(wait)}` : ''
+  // A start that waits for room shows whatever the row reads: it holds no lock yet.
+  return wait && (wait.reason === 'room' || row.state.kind === 'running') ? `, ${describeRunWait(wait)}` : ''
 }
 
 function renderStateText(state: TaskLoopState, disposition: PauseDisposition | null = null): string {
@@ -1482,12 +1489,22 @@ function prCells(row: TaskStatusRow): string[] {
   ]
 }
 
+/**
+ * The state cell, already safe to render. A start that waits for room keeps its note whole under its own, larger cap:
+ * the note ends with the process a person ends to stop the wait.
+ */
+function stateCell(row: TaskStatusRow): string {
+  const state = renderStateText(row.state, row.pauseDisposition)
+  const rest = `${engineRunNote(row.engine)}${removedRunnerNote(row)}`
+  if (row.engine?.wait?.reason !== 'room') return cellSafe(`${state}${runWaitNote(row)}${rest}`)
+  const wait = cellSafe(describeRunWait(row.engine.wait), ROOM_WAIT_DISPLAY_MAX)
+  return `${cellSafe(state)}, ${wait} ${cellSafe(rest)}`
+}
+
+/** Every cell of one row, each already safe to render. */
 function cellsFor(row: TaskStatusRow): string[] {
-  return [
-    `[${row.tranche}] ${row.id}`,
-    `#${row.issue}`,
-    row.pr ? `#${row.pr.number}` : NO_VALUE,
-    `${renderStateText(row.state, row.pauseDisposition)}${runWaitNote(row)}${engineRunNote(row.engine)}${removedRunnerNote(row)}`,
+  const before = [`[${row.tranche}] ${row.id}`, `#${row.issue}`, row.pr ? `#${row.pr.number}` : NO_VALUE]
+  const after = [
     row.round === null ? NO_VALUE : String(row.round),
     phaseCell(row),
     inPhaseCell(row),
@@ -1496,6 +1513,7 @@ function cellsFor(row: TaskStatusRow): string[] {
     ...prCells(row),
     nextActionFor(row)
   ]
+  return [...before.map((cell) => cellSafe(cell)), stateCell(row), ...after.map((cell) => cellSafe(cell))]
 }
 
 /** The sentence that keeps the typical-time column honest in words as well as in its header — printed only when at least one row actually carries a figure. */
@@ -1519,9 +1537,13 @@ export function renderTaskStatusFooter(rowCount: number, at: Date, host: string)
 }
 
 /** What the renderer needs that is not a row — injectable so a test asserts a fixed footer rather than the wall clock and this machine's own name. */
-export type TaskStatusTableDeps = { now: () => Date; host: () => string }
+export type TaskStatusTableDeps = { now: () => Date; host: () => string; hostPause?: () => HostPause | null }
 
-export const defaultTaskStatusTableDeps: TaskStatusTableDeps = { now: () => new Date(), host: () => hostname() }
+export const defaultTaskStatusTableDeps: TaskStatusTableDeps = {
+  now: () => new Date(),
+  host: () => hostname(),
+  hostPause: () => readHostPause()
+}
 
 /**
  * The most one cell may say. The longest phrase this table renders is a start
@@ -1532,6 +1554,9 @@ export const defaultTaskStatusTableDeps: TaskStatusTableDeps = { now: () => new 
  * check's own name in `task_pr_read`.
  */
 const CELL_DISPLAY_MAX = 200
+
+/** The most the note of a start that waits for room may say: two amounts, a folder path and the process. */
+const ROOM_WAIT_DISPLAY_MAX = 1000
 
 /**
  * Every cell's one exit before it is rendered, because a cell's value is not
@@ -1571,21 +1596,44 @@ const CELL_DISPLAY_MAX = 200
  * own `&lt;!--` into visible `&amp;lt;!--`, and a bare ampersand renders as
  * itself in every reader this table reaches.
  */
-function cellSafe(value: string): string {
-  return sanitizeForgeText(value, CELL_DISPLAY_MAX)
+function cellSafe(value: string, max: number = CELL_DISPLAY_MAX): string {
+  return sanitizeForgeText(value, max)
     .replaceAll('<', '&lt;')
     .replaceAll('|', '\\|')
     .replaceAll(/[\r\n]+/g, ' ')
 }
 
+/** The lines the table carries while this computer is paused, the record's texts cleaned like cells; none otherwise. */
+export function hostPauseTableLines(pause: HostPause | null = readHostPause()): string[] {
+  if (pause === null) return []
+  const said = describeHostPause(pause, cellSafe)
+  return ['', `${said.charAt(0).toUpperCase()}${said.slice(1)}.`]
+}
+
+/** One open task whose Issue carries the blocked label. */
+export type HeldTaskLine = TaskStatusIdentity & { hold: TaskHeld }
+
+/** The table's lines about labelled tasks, one for each; none without any. */
+export function heldTaskTableLines(held: readonly HeldTaskLine[]): string[] {
+  if (held.length === 0) return []
+  return [
+    '',
+    ...held.map(
+      ({ tranche, id, issue, hold }) =>
+        `Task ${cellSafe(tranche)} ${cellSafe(id)} (Issue #${issue}) ${TASK_HELD_PHRASE}, ${describeHoldAuthor(hold, cellSafe)}.`
+    )
+  ]
+}
+
 /** The table as lines: a header row, a markdown separator, then one row per task, every column padded to its widest cell, and one footer line last. */
 export function renderTaskStatusTable(
   rows: readonly TaskStatusRow[],
-  deps: TaskStatusTableDeps = defaultTaskStatusTableDeps
+  deps: TaskStatusTableDeps = defaultTaskStatusTableDeps,
+  held: readonly HeldTaskLine[] = []
 ): string[] {
   // Escaped BEFORE the widths are measured, so a cell that grew by an escape
   // still pads to the column it is in.
-  const body = rows.map((row) => cellsFor(row).map(cellSafe))
+  const body = rows.map((row) => cellsFor(row))
   const widths = TABLE_HEADERS.map((header, column) =>
     Math.max(header.length, ...body.map((cells) => (cells[column] as string).length))
   )
@@ -1594,6 +1642,8 @@ export function renderTaskStatusTable(
   const separator = `| ${widths.map((width) => '-'.repeat(Math.max(3, width))).join(' | ')} |`
   const lines = [renderCells(TABLE_HEADERS), separator, ...body.map(renderCells)]
   if (rows.some((row) => row.phaseHistory !== null)) lines.push('', renderTaskStatusHistoryNote())
+  lines.push(...heldTaskTableLines(held))
+  lines.push(...hostPauseTableLines(deps.hostPause?.() ?? null))
   lines.push('', renderTaskStatusFooter(rows.length, deps.now(), deps.host()))
   return lines
 }
@@ -1782,7 +1832,8 @@ function buildRow(
         prFacts: null,
         // A task whose brief is not frozen yet has no branch on the remote, so
         // no pull request to read and no pause to be waiting on either.
-        pauseDisposition: null
+        pauseDisposition: null,
+        ...(liveRoomWait(root, ref.issue) ? runnerReadingFor(ref.issue, root) : {})
       }
     }
   }
@@ -1896,6 +1947,8 @@ export function taskStatusIdentityMatches(selector: NonNullable<TaskStatusSelect
 export type TaskStatusListView = {
   rows: TaskStatusRow[]
   table: string[]
+  /** The paused-computer lines on their own, for a listing with no row to print a table for; empty without a pause. */
+  pauseLines: string[]
   /**
    * The Issues whose brief `task run`'s own preparation has already frozen.
    *
@@ -1936,6 +1989,7 @@ export function gatherTaskStatusList(
   const claimDeps = claimDepsForOneRead()
   const readPrFacts = prFacts === 'read' ? prFactsReaderFor(allowlist) : noPrFactsRead
   const rows: TaskStatusRow[] = []
+  const held: HeldTaskLine[] = []
   const briefFrozenIssues = new Set<number>()
   let briefCandidates: Set<number> | null = null
   for (const ref of listOpenTaskIssues()) {
@@ -1974,8 +2028,12 @@ export function gatherTaskStatusList(
     if (unstartedBacklog && built.row.state.kind === 'no_driver') built.row.state = { kind: 'not_started' }
     rows.push(built.row)
     if (built.briefFrozen) briefFrozenIssues.add(built.row.issue)
+    // A read that only resolves an Issue number prints no table, so it asks no timeline.
+    const line = prFacts === 'read' ? heldTaskLine(ref, built.row) : null
+    if (line !== null) held.push(line)
   }
-  return { rows, table: renderTaskStatusTable(rows), briefFrozenIssues }
+  const table = renderTaskStatusTable(rows, defaultTaskStatusTableDeps, held)
+  return { rows, table, pauseLines: hostPauseTableLines(), briefFrozenIssues }
 }
 
 export type SingleTaskStatus =
@@ -1992,6 +2050,11 @@ export type SingleTaskStatus =
       verdictLines: RoundVerdictLines | null
       resumeCommand: string | null
     }
+
+function heldTaskLine(ref: TaskRef, row: TaskStatusRow): HeldTaskLine | null {
+  const hold = taskHoldFromLabels(ref.issue, ref.labels ?? [])
+  return hold === null ? null : { tranche: row.tranche, id: row.id, issue: row.issue, hold }
+}
 
 /** O2's entire read for the single-task form — the ONE function `commands/task-status.ts` calls for it, same discipline as `gatherTaskStatusList`. O4: a planned task with no frozen brief reads as a `not_started` `ok` row here too, never the retired `no_brief` refusal. */
 export function gatherSingleTaskStatus(tranche: string, id: string): SingleTaskStatus {
@@ -2024,5 +2087,7 @@ export function gatherSingleTaskStatus(tranche: string, id: string): SingleTaskS
           pause
         )
       : null
-  return { kind: 'ok', row, table: renderTaskStatusTable([row]), verdictLines, resumeCommand }
+  const line = heldTaskLine(ref, row)
+  const table = renderTaskStatusTable([row], defaultTaskStatusTableDeps, line === null ? [] : [line])
+  return { kind: 'ok', row, table, verdictLines, resumeCommand }
 }

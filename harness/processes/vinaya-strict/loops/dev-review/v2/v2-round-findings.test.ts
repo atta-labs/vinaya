@@ -430,14 +430,21 @@ for (const agent of AGENTS) {
     })
 
     test('finding continuity carries valid claims across seats', async () => {
-      const observed = await runV2(
-        agent,
-        scenario('security-reviewer', (identity) => ({
-          line: 9,
-          description: 'a different account of the same defect',
-          continues: identity
-        }))
-      )
+      const claimed = scenario('security-reviewer', (identity) => ({
+        line: 9,
+        description: 'a different account of the same defect',
+        continues: identity
+      }))!
+      // Read at each launch: a round's staged copies are removed when its reviews end.
+      const listed: Partial<Record<Role, string[][]>> = {}
+      const observed = await runV2(agent, {
+        ...claimed,
+        reviewer: (role, attempt, world, prompt) => {
+          const reads = listed[role] ?? []
+          listed[role] = [...reads, openIdentities(prompt, world)]
+          return claimed.reviewer!(role, attempt, world, prompt)
+        }
+      })
       expect(observed.outcome).toBe('completed')
       const [first, second] = assessments(observed)
       const identity = Object.keys(first.state.findingLedger.open)[0]!
@@ -449,7 +456,7 @@ for (const agent of AGENTS) {
       for (const role of ['code-reviewer', 'security-reviewer'] as const) {
         const prompt = observed.prompts[role][1]!
         expect(prompt).toContain("set a finding's continues to the identity of the open finding")
-        expect(openIdentities(prompt, observed.world)).toEqual([identity])
+        expect(listed[role]![1]).toEqual([identity])
       }
       // The claim is data beside the finding, never published in its wording.
       expect(JSON.stringify(observed.published)).not.toContain(`"continues"`)

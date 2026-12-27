@@ -418,6 +418,7 @@
             "Flow",
             "FlowSchema",
             "FolderSourceOptions",
+            "FollowOptions",
             "ForgeOp",
             "ForgeOpSchema",
             "ForgeRefusal",
@@ -562,6 +563,7 @@
             "createRunIdGenerator",
             "defaultRuntimeDir",
             "describeContractFailure",
+            "followPullRequest",
             "identityOf",
             "inspectCommandHook",
             "isSpanName",
@@ -569,6 +571,7 @@
             "logHookHost",
             "mergeCommandHooks",
             "narrate",
+            "pauseWords",
             "processAndRunnerOf",
             "readFields",
             "readOtlpDocument",
@@ -675,6 +678,7 @@
             "createRunIdGenerator",
             "defaultRuntimeDir",
             "describeContractFailure",
+            "followPullRequest",
             "identityOf",
             "inspectCommandHook",
             "isSpanName",
@@ -682,6 +686,7 @@
             "logHookHost",
             "mergeCommandHooks",
             "narrate",
+            "pauseWords",
             "processAndRunnerOf",
             "readFields",
             "readOtlpDocument",
@@ -845,6 +850,9 @@
             "FolderSourceOptions": [
               "type FolderSourceOptions = { /** The Log folder holding the local copy's files. */ folder: string; /** The run whose files are read. */ runId: string; name?: string; /** Defaults to `false`: the local copy is the SDK's own. */ foreign?: boolean; home?: string; /** Runs after the folder is listed and before any file is opened; a test's way to let a writer move in between. */ afterListing?: () => void | Promise<void>; /** * Runs after each file the first pass reads and before the next is opened, never in the second look; a test's way to * let a writer move between two files. */ afterFile?: (file: string) => void | Promise<void>; /** The caller already resolved the folder and expects it to remain at this path. */ canonicalFolder?: boolean; };"
             ],
+            "FollowOptions": [
+              "type FollowOptions = { repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is followed. */ repository?: string; /** The run that records the pull request, unless a run's sync already holds its records. */ runId: string; /** The pull request's number. */ pr: number; /** The Issue its records are written under, `owner/repo#N`; its head branch must be `task/issue-N`. */ workRef: string; /** The workflow its records carry, such as `vibe`. */ workflow: string; /** The local copy's folder for this repository; by default the one the settings of `repoRoot` give. */ folder?: string; gh?: Gh; now?: () => number; /** Opens the handle the forge records are written through; the SDK's `connect` by default. */ open?: SyncOptions['open']; };"
+            ],
             "ForgeOp": ["type ForgeOp = z.infer<typeof ForgeOpSchema>;"],
             "ForgeOpSchema": [
               "const ForgeOpSchema: z.ZodEnum<[\"pr.create\", \"pr.comment\", \"pr.body.replace\", \"pr.refreeze\", \"issue.create\", \"issue.edit\", \"issue.comment\", \"milestone.create\", \"milestone.edit\", \"milestone.close\", \"label.add\", \"label.remove\"]>"
@@ -965,7 +973,7 @@
               "const ProvenanceSchema: z.ZodEnum<[\"parent_attributed\", \"env_correlated\", \"self_reported\", \"unavailable\"]>"
             ],
             "REFUSAL_REASONS": [
-              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; }"
+              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'command-guard': readonly [\"here-document\", \"command-substitution\", \"process-substitution\", \"open-quote\", \"background-work\", \"force-push\", \"hook-bypass\", \"default-branch\", \"inline-program\", \"indirect-command\", \"variable-command\", \"hidden-git-options\", \"output-into-file\", \"denied-command\", \"command-not-allowed\", \"tool-not-allowed\", \"subagent\", \"outside-writable-folders\", \"protected-git-place\", \"other\", \"unknown\"]; }"
             ],
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH": ["const REVIEW_FINDING_DESCRIPTION_MAX_LENGTH = 1000"],
             "ROLE_NAME_PATTERN": ["const ROLE_NAME_PATTERN: RegExp"],
@@ -1066,13 +1074,13 @@
               "type SweptRun = { /** The run's records, read from wherever the sweep found them: the Log server or the local copy. */ records: readonly OtelRecord[]; outcome: 'ready' | 'stopped'; /** The rule that closed it, in words: carried as `vinaya.reason`. */ rule: string; endTime: TimeInput; };"
             ],
             "SyncOptions": [
-              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
+              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** * Sync this run only, and the open followed pull requests not asked about in the last ten minutes; by default every * run in the folder that recorded a branch, and every followed pull request that may still have a fact to write. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
             ],
             "Timers": [
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
             ],
             "ToolJudged": [
-              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; };"
+              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; calls?: number; agent?: SpanParent; };"
             ],
             "UNRECORDABLE_FIELD_NAME": ["const UNRECORDABLE_FIELD_NAME = \"<unrecordable>\""],
             "UsageEvent": ["type UsageEvent = z.infer<typeof UsageEventSchema>;"],
@@ -1123,6 +1131,7 @@
               "function defaultRuntimeDir(repository: string | undefined, vinayaHome?: string): string;"
             ],
             "describeContractFailure": ["function describeContractFailure(failure: ContractFailure): string;"],
+            "followPullRequest": ["function followPullRequest(options: FollowOptions): Promise<RunSync | undefined>;"],
             "identityOf": ["function identityOf(record: OtelRecord): string;"],
             "inspectCommandHook": [
               "function inspectCommandHook(text: string, hook: CommandHook, label: string): { ok: true; events: HookEventState[]; } | { ok: false; message: string; };"
@@ -1137,6 +1146,9 @@
             ],
             "narrate": [
               "function narrate(record: unknown, seatNames?: SeatNames, earlier?: readonly unknown[]): NarrationLine | null;"
+            ],
+            "pauseWords": [
+              "function pauseWords(reasonCode: string | null, fallbackReason?: string | null, cause?: string | null): string | null;"
             ],
             "processAndRunnerOf": [
               "function processAndRunnerOf(meta: z.infer<typeof HeaderMetaSchema>): Pick<HeaderMetaV4, 'process' | 'runner'>;"
@@ -1523,7 +1535,7 @@
               "const ProvenanceSchema: z.ZodEnum<[\"parent_attributed\", \"env_correlated\", \"self_reported\", \"unavailable\"]>"
             ],
             "REFUSAL_REASONS": [
-              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; }"
+              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'command-guard': readonly [\"here-document\", \"command-substitution\", \"process-substitution\", \"open-quote\", \"background-work\", \"force-push\", \"hook-bypass\", \"default-branch\", \"inline-program\", \"indirect-command\", \"variable-command\", \"hidden-git-options\", \"output-into-file\", \"denied-command\", \"command-not-allowed\", \"tool-not-allowed\", \"subagent\", \"outside-writable-folders\", \"protected-git-place\", \"other\", \"unknown\"]; }"
             ],
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH": ["const REVIEW_FINDING_DESCRIPTION_MAX_LENGTH = 1000"],
             "ROLE_NAME_PATTERN": ["const ROLE_NAME_PATTERN: RegExp"],
@@ -1646,14 +1658,18 @@
           }
         },
         "./forge": {
-          "symbols": ["Gh", "RunSync", "SyncOptions", "syncForge"],
-          "runtimeExports": ["syncForge"],
+          "symbols": ["FollowOptions", "Gh", "RunSync", "SyncOptions", "followPullRequest", "syncForge"],
+          "runtimeExports": ["followPullRequest", "syncForge"],
           "declarations": {
+            "FollowOptions": [
+              "type FollowOptions = { repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is followed. */ repository?: string; /** The run that records the pull request, unless a run's sync already holds its records. */ runId: string; /** The pull request's number. */ pr: number; /** The Issue its records are written under, `owner/repo#N`; its head branch must be `task/issue-N`. */ workRef: string; /** The workflow its records carry, such as `vibe`. */ workflow: string; /** The local copy's folder for this repository; by default the one the settings of `repoRoot` give. */ folder?: string; gh?: Gh; now?: () => number; /** Opens the handle the forge records are written through; the SDK's `connect` by default. */ open?: SyncOptions['open']; };"
+            ],
             "Gh": ["type Gh = (args: readonly string[]) => string | undefined;"],
             "RunSync": ["type RunSync = { runId: string; pr?: number; wrote: string[]; };"],
             "SyncOptions": [
-              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
+              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** * Sync this run only, and the open followed pull requests not asked about in the last ten minutes; by default every * run in the folder that recorded a branch, and every followed pull request that may still have a fact to write. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
             ],
+            "followPullRequest": ["function followPullRequest(options: FollowOptions): Promise<RunSync | undefined>;"],
             "syncForge": ["function syncForge(options: SyncOptions): Promise<RunSync[]>;"]
           }
         },
@@ -1729,9 +1745,10 @@
             "NarrationLine",
             "SeatNames",
             "narrate",
+            "pauseWords",
             "reasonWaitsOn"
           ],
-          "runtimeExports": ["NARRATION_KINDS", "narrate", "reasonWaitsOn"],
+          "runtimeExports": ["NARRATION_KINDS", "narrate", "pauseWords", "reasonWaitsOn"],
           "declarations": {
             "NARRATION_KINDS": [
               "const NARRATION_KINDS: readonly [\"starting\", \"working\", \"done\", \"failed\", \"waiting\", \"paused\", \"blocked\", \"information\"]"
@@ -1746,6 +1763,9 @@
             ],
             "narrate": [
               "function narrate(record: unknown, seatNames?: SeatNames, earlier?: readonly unknown[]): NarrationLine | null;"
+            ],
+            "pauseWords": [
+              "function pauseWords(reasonCode: string | null, fallbackReason?: string | null, cause?: string | null): string | null;"
             ],
             "reasonWaitsOn": [
               "function reasonWaitsOn(reasonCode: string | null, fallbackReason?: string | null, cause?: string | null): 'person' | 'loop' | null;"
@@ -2086,7 +2106,7 @@
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
             ],
             "ToolJudged": [
-              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; };"
+              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; calls?: number; agent?: SpanParent; };"
             ],
             "UsageRecorded": [
               "type UsageRecorded = { /** The started record's nanosecond timestamp when the span lives in another writer. */ spanStart?: string; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cost?: { amount: number; kind: 'exact' | 'estimated'; }; /** Why usage is unknown, as a short code; with it no figure is recorded. */ unknownReason?: string; /** Why the cost is unknown, as a short code; the token figures are still recorded, and a cost wins over it. */ costUnknownReason?: string; agent?: SpanParent; };"

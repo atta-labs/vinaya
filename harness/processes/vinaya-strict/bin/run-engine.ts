@@ -18,10 +18,15 @@ import { execFile, execFileSync, spawn as spawnProcess } from 'node:child_proces
 import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
+  closeSync,
+  constants as fsConstants,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -29,7 +34,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { promisify } from 'node:util'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
@@ -41,6 +46,7 @@ import {
 
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import type { LogRulingKind } from '@attalabs/vinaya-log-sdk/contract'
+import type { SpanParent } from '@attalabs/vinaya-log-sdk/ids'
 import { isScopeRulingKind, parseRulingIdentity } from '../tools/task-contract/ruling-ordinal'
 import {
   assembleAndRenderBrief,
@@ -92,6 +98,7 @@ import {
   type AgentCheckpointProvenance
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
+  DispatchSignInRefused,
   DispatchUsageLimit,
   bodyErrorsAreOutage,
   engineRateLimitPauseDetail,
@@ -101,6 +108,7 @@ import {
   MAX_INFRASTRUCTURE_RETRIES,
   usageLimitPauseDetail
 } from '../loops/dev-review/driver/round-assess'
+import { signInPauseDetail } from '../loops/dev-review/driver/sign-in-refusal'
 import {
   mirrorExecutionRoundOnCommit,
   readEffectiveResumedStateFrom
@@ -132,6 +140,7 @@ import {
   type Handoff,
   type HandoffDeps
 } from '../executing/handoff'
+import { pauseCauseOf } from '../executing/pause-cause'
 import {
   ciRedReentryBoundDetail,
   conflictReentryBoundDetail,
@@ -179,6 +188,8 @@ import {
   taskControlDir,
   type TurnWriteAttribution
 } from '@harness/kernel/isolation/worker-boundary'
+import { GUARD_CALLS_FILE, GUARD_CHECK, type GuardReason } from '@harness/kernel/isolation/guard-reasons'
+import { refusalReasonsFor } from '@attalabs/vinaya-log-sdk/contract'
 import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV, linuxUnixSocketFilterOptIn } from '@harness/kernel/isolation/confinement'
 import { vinayaToolGrantPolicy, vinayaWorkerBoundaryPolicies } from '../integration/policies/vinaya-policies'
 import { configPath } from '../integration/config/compose'
@@ -212,7 +223,7 @@ import {
   type DevToolOutcomeObservation,
   type DevToolResult
 } from '@harness/kernel/tools/dev-tools-server'
-import type { RefusalReceipt } from '../executing/developer/developer-turn-result'
+import { keptRefusalMessage, type RefusalReceipt } from '../executing/developer/developer-turn-result'
 import { createReadSourceTool } from '@harness/kernel/tools/read-source'
 import {
   drainLogSink,
@@ -226,6 +237,7 @@ import {
   abortableSleep,
   checkpointRefusalDetail,
   chooseStart,
+  askAboutHeldPause,
   claimResume,
   cleanEngineRevision,
   createChildReaper,
@@ -297,13 +309,19 @@ import {
   PAUSE_REASON_PROFILE,
   pauseStatePath,
   readPauseState,
+  askAboutUnretriedPause,
   writeEscalationRecord,
   writePauseState,
   type PauseState
 } from '../loops/dev-review/driver/pause-resume'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
-import { defaultTaskSweepAsyncDeps, sweepModernTasksAsync } from '../loops/dev-review/run-control/task-sweep'
+import {
+  defaultTaskSweepAsyncDeps,
+  removeFinishedTaskWorktree,
+  sweepModernTasksAsync,
+  type TaskWorktreeRemoval
+} from '../loops/dev-review/run-control/task-sweep'
 import { sweepAtTaskStart } from '@harness/kernel/telemetry/statistics-live'
 import {
   appendDriverLine,
@@ -344,6 +362,7 @@ import {
   loadConfig,
   loadTrustAnchorConfigOrThrow,
   resolveAgentLocalPorts,
+  resolveRoundTests,
   resolveScopeBoundary,
   type VinayaConfig
 } from '../integration/config/compose'
@@ -361,6 +380,8 @@ import {
   attributeDriverToolCalls,
   createLivePublicationState,
   createLiveDeveloperContext,
+  openDraftPullRequest,
+  writeDraftPullRequestBody,
   createGeneratedOutputControl,
   remoteDefaultRefs,
   type GeneratedOutputControl,
@@ -410,6 +431,7 @@ import {
 import { fetchLoopHistory } from '../loops/dev-review/driver/journal-history'
 import { readSecretScan, type SecretScanResult } from '../loops/dev-review/bin/review-post'
 import {
+  readPreReviewTests,
   buildVerdictFromReview,
   controlStoreRootFor,
   discardHeldVerdicts,
@@ -419,10 +441,20 @@ import {
 } from '../loops/dev-review/driver/reviewer-dispatch'
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runPath, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
+import { hostPauseFolder, hostPauseRefusalText, readHostPause } from '../loops/dev-review/run-control/host-pause'
+import { liveRoomGate, type RoomGate, waitForRoomToStart } from '../loops/dev-review/run-control/run-wait'
+import {
+  readTaskHold,
+  type TaskHold,
+  taskHoldFromLabels,
+  taskHoldRefusalText,
+  type TaskHoldReaders
+} from '../loops/dev-review/run-control/task-hold'
 import {
   defaultGitWorktreeUntrackedPaths,
   defaultPatchIdOf,
-  ownChangesRangeBase
+  ownChangesRangeBase,
+  withMonitorProgramOff
 } from '../loops/dev-review/driver/git-defaults'
 import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer/review-result'
 import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
@@ -449,7 +481,7 @@ import {
 } from '../executing/review-input'
 import { resolveRoleDoctrineText } from '../integration/roles/plan'
 import {
-  developerPrompt,
+  developerPromptWithRulings,
   type DeveloperPromptFacts,
   developerTurnKind,
   withDefaultMergeConflict
@@ -500,6 +532,7 @@ import {
   storagePushLogEvent,
   withV2DevTools
 } from '../loops/dev-review/v2/flow-v2-live'
+import { isRoundTestsTrial } from '../loops/dev-review/v2/review-order'
 import {
   repairDeveloperPlan,
   toolPlanRepairCovers,
@@ -1352,6 +1385,162 @@ export function withAgentNarration(
   }
 }
 
+/** The most of a launch's guard count the Engine reads. */
+export const GUARD_COUNTS_READ_BYTES = 4 * 1024 * 1024
+
+/** How many calls of one tool the command guard judged with one outcome; a null reason is an allowed call. */
+export interface GuardCount {
+  tool: string
+  reason: GuardReason | null
+  calls: number
+}
+
+/** The tools the policy of the guard generated in `generatedDir` names; none when it cannot be read. */
+function guardToolNames(generatedDir: string): ReadonlySet<string> {
+  const script = readFileSync(join(generatedDir, 'hooks', 'pre-tool-use.mjs'), 'utf8')
+  const policy = JSON.parse(/^const policy = (.+)$/m.exec(script)?.[1] ?? '{}') as {
+    tools?: Record<string, unknown>
+    trial?: { tools?: string[] }
+  }
+  return new Set([...Object.keys(policy.tools ?? {}), ...(policy.trial?.tools ?? [])])
+}
+
+/** The start of one count file, then the file removed; null when there is none or it cannot be read. */
+function consumeGuardFile(path: string): string | null {
+  let text: string | null = null
+  try {
+    // Never through a link and never waiting on a pipe: the file was written with the agent's own rights.
+    const file = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+    try {
+      const found = fstatSync(file)
+      if (found.isFile()) {
+        const buffer = Buffer.alloc(Math.min(found.size, GUARD_COUNTS_READ_BYTES))
+        text = buffer.subarray(0, readSync(file, buffer, 0, buffer.length, 0)).toString('utf8')
+      }
+    } finally {
+      closeSync(file)
+    }
+  } catch {}
+  try {
+    rmSync(path, { recursive: true, force: true })
+  } catch {
+    // A count that cannot be removed would be counted again: it is not counted at all.
+    return null
+  }
+  return text
+}
+
+/**
+ * Takes the calls the command guard counted in `generatedDir` and removes them, so each is counted once, whether
+ * its launch has just ended or its driver died. A line that does not parse or names a tool the role's policy does
+ * not name is skipped; a reason the closed list does not hold is `other`. No file gives no count, never a zero.
+ */
+export function takeGuardCounts(generatedDir: string): GuardCount[] {
+  const file = join(generatedDir, GUARD_CALLS_FILE)
+  // Renamed before it is read, so a line written meanwhile starts a new file rather than being lost.
+  const taken = `${file}.taken`
+  const texts = [consumeGuardFile(taken)]
+  try {
+    renameSync(file, taken)
+    texts.push(consumeGuardFile(taken))
+  } catch {}
+  const lines = texts.flatMap((text) => text?.split('\n') ?? []).filter(Boolean)
+  if (lines.length === 0) return []
+  const tools = guardToolNames(generatedDir)
+  const reasons = refusalReasonsFor(GUARD_CHECK)
+  const counts = new Map<string, GuardCount>()
+  for (const line of lines) {
+    let entry: { tool?: unknown; reason?: unknown }
+    try {
+      entry = JSON.parse(line) ?? {}
+    } catch {
+      continue
+    }
+    const { tool } = entry
+    if (typeof tool !== 'string' || !tools.has(tool)) continue
+    if (entry.reason !== null && typeof entry.reason !== 'string') continue
+    const reason =
+      entry.reason === null ? null : ((reasons.includes(entry.reason) ? entry.reason : 'other') as GuardReason)
+    const key = JSON.stringify([tool, reason])
+    const count = counts.get(key) ?? { tool, reason, calls: 0 }
+    count.calls += 1
+    counts.set(key, count)
+  }
+  return [...counts.values()]
+}
+
+/** The launch a guard count belongs to: its agent span, when one was recorded, and its round. */
+export interface GuardLaunch {
+  agent?: SpanParent
+  round: number
+}
+
+/** Each launch's child and the launch it is, so its guard count is recorded under it. */
+const guardLaunches = new WeakMap<object, GuardLaunch>()
+
+/**
+ * Hands `record` what each role launch's command guard counted, with the launch that counted it: when the launch
+ * ends, and before the next launch of the role starts, so what a dead driver left is taken too. The launch is
+ * kept beside the generated folders, where no role writes, for the driver that takes what a dead one left. A
+ * count that cannot be read or recorded is dropped and ends no launch. `spawnFn` is the usage wrapper, which
+ * opens the launch's agent turn.
+ */
+export function withGuardCounts(
+  spawnFn: SpawnFn,
+  generatedRoot: string,
+  record: (counts: readonly GuardCount[], launch: GuardLaunch | undefined) => void
+): SpawnFn {
+  const roots = {
+    developer: join(generatedRoot, 'developer'),
+    reviewer: join(generatedRoot, 'code-reviewer'),
+    security: join(generatedRoot, 'security-reviewer')
+  } as const
+  return (command, args, options) => {
+    const role = launchRoleOf(roots, args, options?.env)
+    if (role === undefined) return spawnFn(command, args, options)
+    const kept = join(dirname(generatedRoot), `guard-launch-${role}.json`)
+    const drain = (launch: GuardLaunch | undefined): void => {
+      try {
+        record(takeGuardCounts(roots[role]), launch)
+      } catch {}
+    }
+    let previous: GuardLaunch | undefined
+    try {
+      previous = JSON.parse(readFileSync(kept, 'utf8'))
+    } catch {}
+    drain(previous)
+    const child = spawnFn(command, args, options)
+    try {
+      const launch = guardLaunches.get(child)
+      if (launch === undefined) rmSync(kept, { force: true })
+      else writeFileSync(kept, JSON.stringify(launch), { mode: 0o600 })
+    } catch {}
+    try {
+      child.on('close', () => drain(guardLaunches.get(child)))
+    } catch {}
+    return child
+  }
+}
+
+/**
+ * Writes one judged-tool record for each tool and outcome the command guard counted, under the check's name and
+ * under the agent span of the launch that made the calls.
+ */
+export function recordGuardCounts(
+  counts: readonly GuardCount[],
+  launch: GuardLaunch,
+  log: Pick<NonNullable<ReturnType<RunRecorder['handle']>>, 'checks'> | undefined
+): void {
+  for (const { tool, reason, calls } of counts)
+    log?.checks.judged({
+      ...launch,
+      tool,
+      judgedBy: [GUARD_CHECK],
+      ...(reason === null ? {} : { refusedBy: GUARD_CHECK, refusalReason: reason }),
+      calls
+    })
+}
+
 /** What one role's agent launch used, as `withDispatchUsage` reports it when the launch ends. */
 export interface LaunchUsage {
   role: HeldVerdictRole | 'developer'
@@ -1407,6 +1596,11 @@ export function withDispatchUsage(
       // The launch's agent turn opens here, where the process is spawned, and ends in this same process when it closes.
       const turn = startTurn?.(role, attribution, startedAt)
       if (turn !== undefined) launchTurns.set(child, turn)
+      if (attribution !== undefined)
+        guardLaunches.set(child, {
+          round: attribution.round,
+          ...(turn?.ref === undefined ? {} : { agent: turn.ref })
+        })
       const decoder = new StringDecoder('utf8')
       let head = ''
       let tail = ''
@@ -1548,6 +1742,33 @@ export function endLaunchTurn(launch: LaunchUsage, limit: UsageLimit | null): vo
   })
 }
 
+/** The agent step each launch role's process runs in. */
+const AGENT_STEP_OF_LAUNCH_ROLE: Record<LaunchUsage['role'], string> = {
+  developer: 'develop',
+  reviewer: 'code-review',
+  security: 'security-review'
+}
+
+/** Each step function, unchanged except that `note` is told the value it throws before the throw goes on. */
+function notingThrown<A extends unknown[], R>(
+  steps: Readonly<Record<string, (...args: A) => R | Promise<R>>>,
+  note: (thrown: unknown) => void
+): Record<string, (...args: A) => Promise<R>> {
+  return Object.fromEntries(
+    Object.entries(steps).map(([name, step]) => [
+      name,
+      async (...args: A) => {
+        try {
+          return await step(...args)
+        } catch (thrown) {
+          note(thrown)
+          throw thrown
+        }
+      }
+    ])
+  )
+}
+
 /**
  * The runner's Log sink, each event narrated into the driver log right after it is emitted, with the events
  * narrated before it as context: what the standalone loop's `logEvents` does after each event it writes. The
@@ -1687,6 +1908,9 @@ export const V2_PURE_READS: ReadonlySet<string> = new Set([
   'findOpenPullRequest',
   'readyDeadlineMs',
   'readRequiredCi',
+  'findDraftPullRequest',
+  'readHeadWorkflows',
+  'skippedForDraft',
   'progressLine',
   'progressEvery',
   'now',
@@ -1694,6 +1918,7 @@ export const V2_PURE_READS: ReadonlySet<string> = new Set([
   'sleep',
   'log',
   'readCheckExcerpt',
+  'readJobSilentHost',
   'readPostedVerdicts',
   'readUnconsumedSendBack'
 ])
@@ -1875,7 +2100,7 @@ export interface EngineRunOptions {
   developerFacts?: () => Promise<DeveloperPromptFacts>
   /** Told when the Developer step starts, so the live context records the head and base that turn publishes against. */
   beginDeveloperTurn?: () => Promise<void | DeveloperTurnStart>
-  /** Called when a newer ruling resumes the halted run, so the next Developer turn carries the rulings' text. */
+  /** Called when a newer ruling resumes the halted run, so the next round-test step runs the tests again. */
   onRulingResume?: () => void
   /** Reads the kind of the ruling that resumed the run, for the Log; the real pause, resolution and forge reads unless a test supplies its own. */
   readResumeRulingKind?: typeof readResumeRulingKind
@@ -1914,8 +2139,8 @@ export interface EngineRunOptions {
   hostKey?: string
   /**
    * The start-of-run sweep of finished tasks' worktrees and folders: started before the legs, never waited on before
-   * the first dispatch, awaited before the runner returns. A failure is written to the driver log and never ends the
-   * run. Absent, nothing is swept; only the runner's own entry sets the live sweep.
+   * the first dispatch, awaited before the runner returns unless a signal stopped the run. A failure is written to the
+   * driver log and never ends the run. Absent, nothing is swept; only the runner's own entry sets the live sweep.
    */
   sweepTasks?: (task: number, runtimeDir: string, log: (line: string, mark: 'done' | 'failed') => void) => Promise<void>
 }
@@ -1943,6 +2168,41 @@ export async function liveSweepTasks(
     await sweepAtTaskStart(task, taskRunId(runtimeDir, task), log)
   } catch (error) {
     log(`Log sweep failed: ${error instanceof Error ? error.message : String(error)}`, 'failed')
+  }
+}
+
+/** The live end-of-run removal: `removeFinishedTaskWorktree`, over this run's runtime directory. */
+export function liveRemoveWorktree(task: number, runtimeDir: string): Promise<TaskWorktreeRemoval> {
+  return removeFinishedTaskWorktree(task, { ...defaultTaskSweepAsyncDeps, runtimeDir: () => runtimeDir })
+}
+
+/** How long the end of a run waits for its worktree's removal before it ends without it. */
+const WORKTREE_REMOVAL_LIMIT_MS = 120_000
+
+function startRemovalTimer(expire: () => void, ms: number): () => void {
+  const timer = setTimeout(expire, ms)
+  return () => clearTimeout(timer)
+}
+
+/** Runs the removal within its time limit and says in one line what became of the worktree. Never throws. */
+async function removeWorktreeAtEnd(
+  remove: () => Promise<TaskWorktreeRemoval>,
+  say: (line: string, mark?: 'done' | 'failed') => void,
+  startTimer: (expire: () => void, ms: number) => () => void
+): Promise<void> {
+  let stopTimer = (): void => {}
+  const expired = new Promise<never>((_, reject) => {
+    stopTimer = startTimer(() => reject(new Error('no answer within two minutes')), WORKTREE_REMOVAL_LIMIT_MS)
+  })
+  try {
+    const { outcome, folder, reason } = await Promise.race([remove(), expired])
+    const said = { removed: 'Removed', kept: 'Kept', failed: 'Could not remove' }[outcome]
+    say(`${said} ${folder}: ${reason}`.replace(/\s+/g, ' '), outcome === 'failed' ? 'failed' : 'done')
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    say(`Could not remove the worktree of this task: ${reason}`.replace(/\s+/g, ' '), 'failed')
+  } finally {
+    stopTimer()
   }
 }
 
@@ -2097,10 +2357,14 @@ export async function runEngine(options: EngineRunOptions): Promise<EngineRunRes
   if (saved.host === undefined) process.env.VINAYA_HOST = 'loop'
   delete process.env.VINAYA_PR
   const sweeping = startSweep(options)
+  let stopped = false
   try {
-    return await runEngineLegs(options)
+    return await runEngineLegs(options, () => {
+      stopped = true
+    })
   } finally {
-    await sweeping
+    // A stopped run ends now: the process's exit cuts the unfinished sweep, and a later run does what it left.
+    if (!stopped) await sweeping
     for (const [key, value] of [
       ['VINAYA_TASK', saved.task],
       ['VINAYA_HOST', saved.host],
@@ -2131,8 +2395,11 @@ function startSweep(options: EngineRunOptions): Promise<void> {
     )
 }
 
-/** Runs the task's legs. The host is closed and the sink drained on every way out. */
-async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult> {
+/**
+ * Runs the task's legs. The host is closed and the sink drained on every way out. `onStopped` is told when the legs'
+ * own signal handler stops the run.
+ */
+async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): Promise<EngineRunResult> {
   continuationFlow(options.runtimeDir, options.args.task, options.process.flowKey)
   if (options.process.flowKey === 'v2') await sweepReadyGateRuns()
   const out = options.out ?? ((line: string) => process.stdout.write(`${line}\n`))
@@ -2305,6 +2572,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             return
           }
           signalled = signal
+          onStopped()
           narrate(`received ${signal}; stopping the run and ending its agents`)
           control.halt(signal)
           stopWatching.abort()
@@ -2404,7 +2672,16 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         .read()
         .flatMap((halt) => (halt.endedAt === undefined ? [] : [{ startedAt: halt.startedAt, endedAt: halt.endedAt }]))
   /** An error the run could not absorb is a pause for the infrastructure, never a failed run. */
-  const handOffError = (message: string): LegOutcome => {
+  const handOffError = (
+    thrown: unknown,
+    facts: { error?: unknown; agentCrashed?: boolean; notRetried?: boolean } = {}
+  ): LegOutcome => {
+    const message = thrown instanceof Error ? thrown.message : String(thrown)
+    // The cause is read from the error's own type, which the plain error below no longer has.
+    const cause = pauseCauseOf({
+      error: facts.error ?? thrown,
+      ...(facts.agentCrashed ? { siteCause: 'agent-launch-failed' as const } : {})
+    })
     const round = taskForHandoff?.reviewRound?.() ?? 1
     const error = new Error(message)
     const errorClass = classifyDriverError(error)
@@ -2430,10 +2707,18 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     handoff.pause({
       reason: stop.type === 'pause' ? stop.reason : 'infrastructure',
       detail: stop.type === 'pause' ? stop.detail : uncaughtErrorDetail(round, message),
-      error
+      error,
+      cause,
+      ...(facts.notRetried ? { notRetried: true } : {})
     })
     return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
   }
+
+  // What the leg's steps reported behind a failure, for that leg only: the first value a step threw, the first step
+  // that failed, and the agent steps whose newest process ended with a failing exit code.
+  let stepThrew: unknown
+  let failedStep: string | null = null
+  const crashedSteps = new Set<string>()
 
   const hosts: Array<Pick<DevToolsHost, 'close'>> = []
   let checkpointer: SqliteCheckpointer | undefined
@@ -2488,6 +2773,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                     ledgerPath: refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber),
                     round: taskInput.reviewRound(),
                     loopId: options.loopId,
+                    ...(options.sink.runId === undefined ? {} : { runId: options.sink.runId }),
                     log: (event) => sinkLog(event),
                     narrate
                   })
@@ -2611,6 +2897,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           if (context.nodeId === 'validate-developer-output') {
             const develop = context.results.develop as { sessionId?: string; events?: unknown[] } | undefined
             options.completeDeveloperTurn?.(develop?.sessionId ?? sessionIdOf(develop?.events ?? []) ?? null)
+            // The agent's step ended with a result, in this process or an earlier one.
+            giveHeldDeveloperRulings(options.runtimeDir, args.task)
           }
           if (context.nodeId === 'validate-reviewer-outputs' || context.nodeId === 'validate-developer-output')
             restoreCheckpointUsage(options.taskInput, args.agent, context.results)
@@ -2705,6 +2993,23 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       })
       return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
     }
+    // A refused sign-in, read the same way: the leg pauses for it, spending no retry, and the watch waits for the
+    // sign-in.
+    let signInRefused = false
+    const onSignInRefused = (): void => {
+      signInRefused = true
+      control.halt('sign_in_refused')
+    }
+    const signInPause = (): LegOutcome => {
+      const detail = signInPauseDetail(args.agent)
+      narrate(detail)
+      handoff.pause({
+        reason: 'infrastructure',
+        detail,
+        error: new DispatchSignInRefused(args.agent, 'an agent step')
+      })
+      return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
+    }
     // A conflict the Developer's sandbox may not write, found as the Developer step starts: that step starts no agent,
     // and the leg pauses for a ruling rather than failing into a pause that retries by itself.
     let unwritableFiles: string[] | null = null
@@ -2718,6 +3023,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     const onLaunchUsage = (launch: LaunchUsage): void => {
       options.taskInput?.recordUsage?.(launch.role, launch.reading.usage)
       endLaunchTurn(launch, usageLimit)
+      const step = AGENT_STEP_OF_LAUNCH_ROLE[launch.role]
+      if (launch.exitCode !== null && launch.exitCode !== 0) crashedSteps.add(step)
+      else crashedSteps.delete(step)
     }
     // Each launch's agent turn opens where its process is spawned, on the run's Log handle.
     // A reviewer launch's turn records the versions of the manifest its round was dispatched against.
@@ -2905,7 +3213,11 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       halts.close(haltClock())
       pausedFor = undefined
       usageLimit = null
+      signInRefused = false
       unwritableFiles = null
+      stepThrew = undefined
+      failedStep = null
+      crashedSteps.clear()
       if (refusedFile !== null) {
         refuseCheckpoint(refusedFile)
         translator.endLeg(legOutcome as LegOutcome)
@@ -3132,7 +3444,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           process: runProcess(),
           question: `Task ${args.task}`,
           bindings: {
-            actions,
+            actions: notingThrown(actions, (thrown) => (stepThrew ??= thrown)),
             decisions: { ...(await import('../executing/actions')).decisions, ...V2_DECISIONS },
             roles
           },
@@ -3148,72 +3460,101 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             ]
           }),
           agentRedispatch: toolHostRedispatch(roleHostsByStep),
-          stepPrompts: withToolHostBoundaries(
-            developerFacts
-              ? {
-                  develop: async (rendered, results, context) => {
-                    // Each Developer turn records the head it starts from and its launch, as the standalone loop does
-                    // at each dispatch. `develop` is an agent step, so the action wrapper below never sees it.
-                    const begun = await options.beginDeveloperTurn?.()
-                    if (begun?.unwritableFiles) {
-                      unwritableFiles = begun.unwritableFiles
-                      throw new Error('the merge conflicts in files the Developer may not write')
-                    }
-                    const facts = await developerFacts()
-                    // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
-                    // Use it for both the launch schema and validation, even when the brief changed during the pause.
-                    if (options.taskInput?.developerContext) {
-                      options.taskInput.developerContext = {
-                        ...options.taskInput.developerContext,
-                        requiredSources: requiredSourceTexts()
+          stepPrompts: notingThrown(
+            withToolHostBoundaries(
+              developerFacts
+                ? {
+                    develop: async (rendered, results, context) => {
+                      // Each Developer turn records the head it starts from and its launch, as the standalone loop does
+                      // at each dispatch. `develop` is an agent step, so the action wrapper below never sees it.
+                      const begun = await options.beginDeveloperTurn?.()
+                      if (begun?.unwritableFiles) {
+                        unwritableFiles = begun.unwritableFiles
+                        throw new Error('the merge conflicts in files the Developer may not write')
                       }
-                    }
-                    // A conflict turn already leads with its recorded conflict: the pre-turn merge adds no second one.
-                    return withDefaultMergeConflict(
-                      developerPrompt(
+                      const facts = await developerFacts()
+                      // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
+                      // Use it for both the launch schema and validation, even when the brief changed during the pause.
+                      if (options.taskInput?.developerContext) {
+                        options.taskInput.developerContext = {
+                          ...options.taskInput.developerContext,
+                          requiredSources: requiredSourceTexts()
+                        }
+                      }
+                      // A conflict turn already leads with its recorded conflict: the pre-turn merge adds no second one.
+                      const built = developerPromptWithRulings(
                         rendered,
-                        { ...facts, openMergeFiles: begun?.openMergeFiles ?? null },
+                        {
+                          ...facts,
+                          openMergeFiles: begun?.openMergeFiles ?? null,
+                          givenRulings: readDeveloperRulings(options.runtimeDir, args.task).given
+                        },
                         results,
                         context
-                      ),
-                      developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
-                    )
-                  },
-                  ...(options.taskInput?.reviewerPrompt
-                    ? {
-                        'code-review': async (_rendered, results) =>
-                          options.taskInput.reviewerPrompt!('reviewer', results),
-                        'security-review': async (_rendered, results) =>
-                          options.taskInput.reviewerPrompt!('security', results)
-                      }
-                    : {})
-                }
-              : {},
-            roleHostsByStep,
-            narrate
+                      )
+                      holdDeveloperRulings(options.runtimeDir, args.task, built.heldRulings)
+                      // Before the agent starts, so a ruling restarts the count ahead of this turn's own refusals.
+                      recordRulingsHeld(
+                        refusalLedgerPath(
+                          options.taskInput?.runtimeDir ?? options.runtimeDir,
+                          options.taskInput?.issueNumber ?? args.task
+                        ),
+                        built.heldRulings,
+                        narrate
+                      )
+                      return withDefaultMergeConflict(
+                        built.prompt,
+                        developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
+                      )
+                    },
+                    ...(options.taskInput?.reviewerPrompt
+                      ? {
+                          'code-review': async (_rendered, results) =>
+                            options.taskInput.reviewerPrompt!('reviewer', results),
+                          'security-review': async (_rendered, results) =>
+                            options.taskInput.reviewerPrompt!('security', results)
+                        }
+                      : {})
+                  }
+                : {},
+              roleHostsByStep,
+              narrate
+            ),
+            (thrown) => (stepThrew ??= thrown)
           ),
           spawnFn: tolerateReviewerExit(
             withReviewerWorkingDirectory(
               // Innermost, so the tee sees the directory the launch runs in and the agent's own stdout.
               withAgentNarration(
-                withDispatchUsage(
-                  withUsageLimitWatch(
-                    // Innermost of all, so each capability is bound to the very process a launch spawned.
-                    withDispatchCapabilities(
-                      withAgentTurnMemoBypass(reaper.spawnFn),
-                      join(runDir, 'generated'),
-                      roleDispatches
+                withGuardCounts(
+                  withDispatchUsage(
+                    withUsageLimitWatch(
+                      // Innermost of all, so each capability is bound to the very process a launch spawned.
+                      withDispatchCapabilities(
+                        withAgentTurnMemoBypass(reaper.spawnFn),
+                        join(runDir, 'generated'),
+                        roleDispatches
+                      ),
+                      args.agent,
+                      onUsageLimit,
+                      Date.now,
+                      onSignInRefused
                     ),
+                    join(runDir, 'generated'),
                     args.agent,
-                    onUsageLimit
+                    onLaunchUsage,
+                    Date.now,
+                    (role) =>
+                      claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1),
+                    turnStarter
                   ),
                   join(runDir, 'generated'),
-                  args.agent,
-                  onLaunchUsage,
-                  Date.now,
-                  (role) =>
-                    claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1),
-                  turnStarter
+                  (counts, launch) =>
+                    recordGuardCounts(
+                      counts,
+                      launch ?? { round: options.taskInput?.reviewRound?.() ?? 1 },
+                      (options.turnRecorder ?? runRecorder()).handle()
+                    )
                 ),
                 join(runDir, 'generated'),
                 {
@@ -3237,6 +3578,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
               const stage = V2_NODE_STAGES[lifecycleEvent.nodeId]
               if (stage !== undefined) narrateStage({ round: stageRound(), stage })
             }
+            if (lifecycleEvent.type === 'node:failed') failedStep ??= lifecycleEvent.nodeId
             options.observe?.(lifecycleEvent)
             trace.onEvent(lifecycleEvent)
             translator.onEvent(lifecycleEvent)
@@ -3255,10 +3597,14 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         } else if (limited !== null) {
           error = undefined
           legOutcome = { ...legOutcome, ...usageLimitPause(limited) }
+        } else if (signInRefused as boolean) {
+          error = undefined
+          legOutcome = { ...legOutcome, ...signInPause() }
         } else if (outcome.reason === 'failed') {
           // A step that threw is handed off like any other pause, keeping what the checkpoint holds.
           error = outcome.error
-          legOutcome = { ...legOutcome, ...handOffError(outcome.error) }
+          const agentCrashed = failedStep !== null && crashedSteps.has(failedStep)
+          legOutcome = { ...legOutcome, ...handOffError(outcome.error, { error: stepThrew, agentCrashed }) }
         }
       }
       translator.endLeg(legOutcome as LegOutcome)
@@ -3269,7 +3615,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         await runLeg()
       } catch (thrown) {
         error = thrown instanceof Error ? thrown.message : String(thrown)
-        legOutcome = handOffError(error)
+        legOutcome = handOffError(thrown)
         translator.endLeg(legOutcome)
       }
       if (legOutcome?.reason === 'paused' && pausedFor !== undefined) halts.open(haltClock())
@@ -3415,7 +3761,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     }
   } catch (thrown) {
     error = thrown instanceof Error ? thrown.message : String(thrown)
-    legOutcome = handOffError(error)
+    // Nothing watches a pause raised here, or one this leg already raised: the run ends, so a person is asked.
+    legOutcome = handOffError(thrown, { notRetried: true })
+    try {
+      const held = readPauseState(options.runtimeDir, args.task)
+      if (held?.escalationId !== undefined)
+        (lifecycle.watch?.deps.askAboutUnretriedPause ?? askAboutUnretriedPause)(args.task, held.escalationId)
+    } catch (failure) {
+      narrate(
+        `the question for this pause could not be recorded: ${failure instanceof Error ? failure.message : String(failure)}`
+      )
+    }
     translator.endLeg(legOutcome)
   } finally {
     stopSignals()
@@ -3600,7 +3956,8 @@ export function readNonScopeContinuation(
 /**
  * Stores one Developer tool outcome in the refusal ledger, then writes its `tool_judged` event through the run's Log
  * sink. Each write is caught and narrated apart from the other: a failed event never fails, retries or delays the call,
- * and the ledger line is the one written without it.
+ * and the ledger line is the one written without it. A refusal's message goes to the ledger line alone, never to the
+ * event.
  */
 export function recordDeveloperOutcome(
   observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
@@ -3608,13 +3965,20 @@ export function recordDeveloperOutcome(
     ledgerPath: string
     round: number
     loopId: string
+    /** The run the records name, stored on a refusal's line. */
+    runId?: string
+    /** The home folder taken out of a kept message; this machine's when absent. */
+    home?: string
     log: (event: ReturnType<typeof toolJudgedEvent>) => void
     narrate: (line: string) => void
   }
 ): void {
   const failure = (err: unknown): string => (err instanceof Error ? err.message : String(err))
   try {
-    appendRefusalReceipt(deps.ledgerPath, refusalReceiptOf(observation, deps.round))
+    appendRefusalReceipt(
+      deps.ledgerPath,
+      refusalReceiptOf(observation, deps.round, { runId: deps.runId, home: deps.home ?? homedir() })
+    )
   } catch (err) {
     deps.narrate(`could not store a ${observation.tool} outcome receipt: ${failure(err)}`)
   }
@@ -3634,12 +3998,33 @@ export function recordDeveloperOutcome(
   }
 }
 
-/** The ledger receipt of one Developer tool outcome, with the refusal's reason next to its check when it named one. */
+/**
+ * Marks in the refusal ledger each ruling whose words a finished Developer prompt holds. The line's id is the ruling's
+ * own key, so a repeated turn or a restarted run adds nothing and one ruling restarts the refusals in a row once. A
+ * ledger that cannot be written is narrated and never stops the turn.
+ */
+function recordRulingsHeld(ledgerPath: string, rulingKeys: readonly string[], narrate: (line: string) => void): void {
+  try {
+    for (const key of rulingKeys) appendRefusalReceipt(ledgerPath, { id: `ruling:${key}`, kind: 'ruling' })
+  } catch (err) {
+    narrate(
+      `could not store a ruling's line in the refusal ledger: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+}
+
+/**
+ * The ledger receipt of one Developer tool outcome, with the refusal's reason next to its check when it named one, and
+ * on a refusal the run it happened in and the message as the ledger keeps it.
+ */
 export function refusalReceiptOf(
   observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
-  round: number
+  round: number,
+  kept: { runId?: string; home: string } = { home: homedir() }
 ): RefusalReceipt {
   const { outcome } = observation
+  const message =
+    outcome.ok || outcome.message === undefined ? undefined : keptRefusalMessage(outcome.message, kept.home)
   return {
     id: observation.callId,
     kind: outcome.ok ? 'tool_success' : 'tool_refusal',
@@ -3651,7 +4036,9 @@ export function refusalReceiptOf(
           check: outcome.check,
           disposition: outcome.retryDisposition,
           errorClass: outcome.errorClass,
-          ...(outcome.reason === undefined ? {} : { reason: outcome.reason })
+          ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+          ...(kept.runId === undefined ? {} : { runId: kept.runId }),
+          ...(message === undefined ? {} : { message })
         })
   }
 }
@@ -3801,6 +4188,12 @@ export function engineLiveDevToolsContext(input: {
   settlePublication: (head: string) => Promise<void>
   /** The protected paths written since the turn began that no driver tool call wrote. */
   changedProtectedPaths: () => string[]
+  /** The driver's own writes on the task's draft pull request, made between Developer turns. */
+  drafts: {
+    open: (title: string, body: string) => ReturnType<typeof openDraftPullRequest>
+    writeBody: (pr: number, body: string, title: string) => Promise<void>
+    markReady: (pr: number) => void
+  }
 } {
   const deps = input.deps ?? engineDeveloperOperations()
   const state = createLivePublicationState(null)
@@ -3951,6 +4344,19 @@ export function engineLiveDevToolsContext(input: {
   }
   return {
     context,
+    drafts: {
+      open: (title, body) =>
+        servingDeveloperToolCall(() =>
+          attribution.driverToolCall(() =>
+            openDraftPullRequest(scope, { title, body, round: input.round(), agent: input.agent })
+          )
+        ),
+      writeBody: (pr, body, title) =>
+        servingDeveloperToolCall(() =>
+          attribution.driverToolCall(() => writeDraftPullRequestBody(scope, pr, body, title))
+        ),
+      markReady: (pr) => deps.markPullRequestReady({ prNumber: pr, repo: input.repo })
+    },
     beginTurn,
     completeTurn,
     state,
@@ -4294,6 +4700,10 @@ export async function liveTaskInput(
   lookups: {
     fetchTitle?: (n: number) => string
     fetchLabels?: (n: number) => string[]
+    /** This process is the first of a run: labels that show the blocked label end it before any agent starts. */
+    startsRun?: boolean
+    /** Replaces the timeline read that says who set the blocked label. */
+    fetchLabeledEvents?: TaskHoldReaders['labeledEvents']
     /** Replaces the one Issue read that gives the run its task facts. */
     fetchStart?: IssueStartRead
     policy?: typeof reviewPolicyForLoop
@@ -4355,11 +4765,12 @@ export async function liveTaskInput(
     startupIssueRead(lookups.fetchTitle ?? fetchIssueTitle),
     startupIssueRead(lookups.fetchLabels ?? fetchIssueLabels)
   )
-  const { branch, title: derivedTitle } = developerBranchAndTitleFor(
-    args.task,
-    branchLookups.fetchTitle,
-    branchLookups.fetchLabels
-  )
+  const { branch, title: derivedTitle } = developerBranchAndTitleFor(args.task, branchLookups.fetchTitle, (n) => {
+    const labels = branchLookups.fetchLabels(n)
+    const hold = lookups.startsRun ? taskHoldFromLabels(n, labels, lookups.fetchLabeledEvents) : null
+    if (hold !== null) throw new Error(`run-engine: ${taskHoldRefusalText(n, hold)}`)
+    return labels
+  })
   const taskTitle = derivedTitle ?? startTitle
   const titled = {
     ...(taskTitle ? { title: taskTitle } : {}),
@@ -4580,12 +4991,15 @@ export async function liveTaskInput(
       // The scan outcome reaches the security prompt only.
       ...(role === 'security' ? { configScan: recordedScanOutcome(results) } : {})
     }
-    return renderVinayaReviewerPrompt(
+    const judgedRepair = repair !== null && repair.head === judgedHead() ? repair : null
+    // This round's own small run, when it went before the reviewers: they are told its result, for its head only.
+    const beforeReview = readPreReviewTests(runtimeDir, args.task)
+    const prompt = renderVinayaReviewerPrompt(
       role,
       facts,
       staged,
       doctrine,
-      repair !== null && repair.head === judgedHead() ? repair : null,
+      judgedRepair,
       // The accepted turn's assumptions for exactly this round and judged head, for both reviewers.
       args.flow === 'v2' ? acceptedAssumptionsFor(results, round, reviewedManifest.headSha) : [],
       // The contests the accepted turn reported for this exact judged head, only to the seat that raised the finding.
@@ -4593,6 +5007,9 @@ export async function liveTaskInput(
         ? acceptedContestsFor(results, round, reviewedManifest.headSha).filter((contest) => contest.role === role)
         : []
     )
+    return beforeReview !== null && beforeReview.head === reviewedManifest.headSha
+      ? `${prompt}\n\n${beforeReview.section}`
+      : prompt
   }
   return {
     reviewerPrompt,
@@ -4775,6 +5192,56 @@ export async function liveTaskInput(
 /** Where the Developer's required sources are stored for `task`: under the runtime directory, never the repository. */
 export const developerSourceStoreDir = (runtimeDir: string, task: number): string => sourceStoreDir(runtimeDir, task)
 
+/** The rulings record of the task's Developer turns, kept beside its sources so a new process reads it too. */
+type DeveloperRulings = {
+  /** The rulings a Developer turn that ended with a result held. */
+  given: string[]
+  /** The rulings the newest finished prompt holds; they are given once that turn's result arrives. */
+  held: string[]
+}
+
+const developerRulingsPath = (runtimeDir: string, task: number): string =>
+  join(developerSourceStoreDir(runtimeDir, task), 'developer-rulings.json')
+
+/** A record that is absent or cannot be read counts as nothing given. */
+function readDeveloperRulings(runtimeDir: string, task: number): DeveloperRulings {
+  const keys = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : []
+  try {
+    const record = JSON.parse(readFileSync(developerRulingsPath(runtimeDir, task), 'utf8')) as Record<string, unknown>
+    return { given: keys(record.given), held: keys(record.held) }
+  } catch {
+    return { given: [], held: [] }
+  }
+}
+
+function writeDeveloperRulings(runtimeDir: string, task: number, record: DeveloperRulings): void {
+  const path = developerRulingsPath(runtimeDir, task)
+  try {
+    mkdirSync(developerSourceStoreDir(runtimeDir, task), { recursive: true })
+    // Replaced whole, so a process that dies while writing leaves the earlier record.
+    writeFileSync(`${path}.next`, `${JSON.stringify(record)}\n`)
+    renameSync(`${path}.next`, path)
+  } catch {
+    // An earlier prompt's held list must not outlive this one: without a record the rulings are shown again.
+    try {
+      rmSync(path, { force: true })
+    } catch {}
+  }
+}
+
+/** Replaces the held list with the rulings the finished prompt holds; a prompt that never runs gives nothing. */
+function holdDeveloperRulings(runtimeDir: string, task: number, held: string[]): void {
+  writeDeveloperRulings(runtimeDir, task, { given: readDeveloperRulings(runtimeDir, task).given, held })
+}
+
+/** The Developer turn ended with a result: what its own prompt held is now given. */
+function giveHeldDeveloperRulings(runtimeDir: string, task: number): void {
+  const { given, held } = readDeveloperRulings(runtimeDir, task)
+  if (held.length === 0) return
+  writeDeveloperRulings(runtimeDir, task, { given: [...new Set([...given, ...held])], held: [] })
+}
+
 /** The Developer's prompt facts as the review loop reads them for the same Issue, read when its step starts. */
 export function liveDeveloperFacts(input: {
   /** A complete forge replacing the live one; absent means the live forge. */
@@ -4792,8 +5259,6 @@ export function liveDeveloperFacts(input: {
   round: () => number
   /** The refusal the Developer's last publication met, read each time the step starts. */
   lastPushRefusal?: () => string | null
-  /** Whether this turn is the first after a resume from a ruling; reading it clears it. */
-  takeRulingsOwed?: () => boolean
 }): () => Promise<DeveloperPromptFacts> {
   const { task, repoRoot, runtimeDir, branch, worktreePath } = input
   const forge: EngineForge = retryingForge(
@@ -4839,8 +5304,12 @@ export function liveDeveloperFacts(input: {
       // No record means no comparison: the turn gets the delta packet as before.
     }
     const remoteHead = remoteHeadOf(forge, branch)
+    const scratch = grantVariables(worktreePath, runDirectory(runtimeDir, task), repoRoot).SCRATCH as string
     return {
       brief,
+      scratch,
+      // The agent's commands run as this process's children: in a Linux container on a Mac this reads `linux`.
+      platform: process.platform,
       deliveredBriefHash,
       objectives: forge.resolveIssueObjectives(task),
       rulings,
@@ -4872,7 +5341,7 @@ export function liveDeveloperFacts(input: {
       })(),
       keptWork: readUnpublishedWork(worktreePath, input.resolvePublicationHead ? remoteHead : undefined),
       lastPushRefusal: input.lastPushRefusal?.() ?? null,
-      rulingsOwed: input.takeRulingsOwed?.() ?? false,
+      pullRequest: pr?.number ?? null,
       resume: {
         task,
         branch,
@@ -4980,7 +5449,7 @@ export function controllerAuthEntriesFromScoped(output: string): string[] {
 }
 
 /** Read authentication from the controller's own Git configuration, never the checkout's. */
-function publicationGitEnv(
+export function publicationGitEnv(
   repoRoot: string,
   protocol: 'https' | 'ssh',
   controller: NodeJS.ProcessEnv
@@ -5011,7 +5480,7 @@ function publicationGitEnv(
     env[`GIT_CONFIG_KEY_${index}`] = delimiter < 0 ? entry : entry.slice(0, delimiter)
     env[`GIT_CONFIG_VALUE_${index}`] = delimiter < 0 ? '' : entry.slice(delimiter + 1)
   }
-  return env
+  return withMonitorProgramOff(env)
 }
 
 function readPublicationAuthority(runtimeDir: string, task: number): { repository: string; origin?: string } | null {
@@ -5237,12 +5706,17 @@ export function publicationReadyPolicies(
     execFileSync('gh', ['api', `repos/${slug}/contents/vinaya.config.json`, '--jq', '.content'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
-    })
+    }),
+  run?: { task: number; env?: Readonly<Record<string, string | undefined>> }
 ) {
   const load = () => loadTrustAnchorConfigOrThrow(() => fetch(repository))
+  // An Operator's trial of one task: its run behaves as if the default branch asked for small test rounds.
+  const roundTestsTrial = run !== undefined && isRoundTestsTrial(run.task, run.env ?? process.env)
   return {
     readyTestsPolicy: () => readTrustedReadyTestsPolicy(load),
-    requiredCiPolicy: () => readTrustedRequiredCiPolicy(load)
+    requiredCiPolicy: () => readTrustedRequiredCiPolicy(load),
+    roundTestsSetting: () => (roundTestsTrial ? ('change' as const) : resolveRoundTests(load())),
+    roundTestsTrial
   }
 }
 
@@ -5288,6 +5762,27 @@ export function refuseRemovedRunnersTask(runtimeDir: string, task: number): void
   if (refusal !== null) throw new Error(`run-engine: ${refusal}`)
 }
 
+/** Refuses an Engine start while this computer is paused. */
+function refuseOnPausedComputer(runtimeDir: string): void {
+  const pause = readHostPause(hostPauseFolder(runtimeDir))
+  if (pause !== null) throw new Error(`run-engine: ${hostPauseRefusalText(pause)}`)
+}
+
+/**
+ * The refusal of a labelled Issue, else `null`. Labels that cannot be read refuse only where no later read stops the
+ * start in time: a resume, which uses up a ruling, and a shadow run. A live `--task` start goes on, and the first
+ * process of the run finds the label in the labels it reads for its branch.
+ */
+function blockedStartRefusal(
+  read: (issue: number) => TaskHold | null,
+  task: number,
+  unreadableRefuses: boolean
+): string | null {
+  const hold = read(task)
+  if (hold === null || (hold.kind === 'unreadable' && !unreadableRefuses)) return null
+  return taskHoldRefusalText(task, hold)
+}
+
 /** Runs one task on the Engine against the live forge, git and Log. */
 async function runLive(
   args: EngineArgs,
@@ -5308,10 +5803,8 @@ async function runLive(
     process.env[RUNTIME_DIR_ENV_KEY] = runtimeDir
     resetRuntimeDirCache()
   }
-  // The first Developer turn after a resume from a ruling carries the rulings' text, once.
-  const rulings = { owed: opts.rulingsOwed === true }
-  // The next round-test step after a ruling resume runs the tests again. It reads its own signal, because the
-  // Developer turn consumes `rulings.owed`; a driver started to continue after a ruling owes the same re-run.
+  // The next round-test step after a ruling resume runs the tests again; a driver started to continue after a
+  // ruling owes the same re-run. The rulings' words reach the Developer from the durable record, not from this mark.
   const roundTestsRerun = { owed: opts.rulingsOwed === true }
   refuseRemovedRunnersTask(runtimeDir, args.task)
   bindTrialRun(runtimeDir, args.task, opts.trial !== undefined, true)
@@ -5338,6 +5831,8 @@ async function runLive(
       ? (branch: string) => readPublicationRef(publicationUrl, branch, publicationGit)
       : undefined
   const taskInput = await liveTaskInput(args, repoRoot, runtimeDir, loopId, {
+    // A replacement process of a run that is going does not look at the blocked label.
+    startsRun: opts.supervised?.replacement !== true,
     checkProgram: programFile('check'),
     ...(resolvePublicationHead ? { resolvePublicationHead } : {}),
     ...(repo
@@ -5410,13 +5905,19 @@ async function runLive(
     // The required check a ready or repair publication owes, from the same trusted read and independent of where its
     // tests run: a locally tested head owes it exactly as a deferred one does.
     if (!repository) throw new Error('ready publication needs the controller repository identity')
-    const { readyTestsPolicy, requiredCiPolicy } = publicationReadyPolicies(repository)
+    const { readyTestsPolicy, requiredCiPolicy, roundTestsSetting, roundTestsTrial } = publicationReadyPolicies(
+      repository,
+      undefined,
+      { task: args.task }
+    )
     const readyRemoteUrl = publicationUrl
     taskInput.v2 = {
       ...liveV2Functions({
         runId: loopId,
         readyTestsPolicy,
         requiredCiPolicy,
+        roundTestsSetting,
+        roundTestsTrial,
         worktreePath: taskInput.worktreePath,
         branch: taskInput.branch,
         store,
@@ -5433,6 +5934,7 @@ async function runLive(
         // A conflict's repair is proven against the default branch's tip the driver fetches from here.
         remoteUrl: readyRemoteUrl,
         openWithDeveloperTool: (title, body) => liveContext.context.openPullRequest(title, body),
+        drafts: liveContext.drafts,
         // The loop writes the Evidence block once the pull request is open; the Developer's v2 turn runs no tests.
         writeEvidence: async ({ pr, head }) => {
           try {
@@ -5529,11 +6031,6 @@ async function runLive(
   }
   const baseFacts = liveDeveloperFacts({
     ...(resolvePublicationHead ? { resolvePublicationHead } : {}),
-    takeRulingsOwed: () => {
-      const owed = rulings.owed
-      rulings.owed = false
-      return owed
-    },
     task: args.task,
     repoRoot,
     runtimeDir,
@@ -5595,7 +6092,10 @@ async function runLive(
         // A run no batch on this host holds merges its own green pull request by the batch's own merge step.
         ...(repo !== null && !batchHoldsTask({ runtimeDir, repo, branch: taskInput.branch, issue: args.task })
           ? (() => {
-              const mergeDeps = defaultMergeStepDeps(repo)
+              const mergeDeps = {
+                ...defaultMergeStepDeps(repo),
+                hostPause: () => readHostPause(hostPauseFolder(runtimeDir))
+              }
               const mergeStep = (pr: number) =>
                 stepMerge(mergeDeps, '', { id: String(args.task) }, pr, taskInput.branch)
               return { mergeStep }
@@ -5615,7 +6115,6 @@ async function runLive(
           })()
         }),
     onRulingResume: () => {
-      rulings.owed = true
       roundTestsRerun.owed = true
     },
     onInputRecovery: () => {
@@ -5778,7 +6277,6 @@ async function runShadowLive(
     sink: createEngineLogSink({ resolveLogDestination: () => folder, unresolvedLogDestination: () => folder }),
     startHost: startDevToolsHost,
     developerFacts: liveDeveloperFacts({
-      takeRulingsOwed: () => false,
       task: args.task,
       repoRoot: checkout,
       runtimeDir,
@@ -5858,7 +6356,7 @@ export async function publishedRunFinished(
 /** Set on the environment of an Engine child the supervisor started: the child runs the task itself, supervising nothing. */
 export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
 export const ENGINE_STARTUP_RATE_LIMIT_ENV = 'VINAYA_ENGINE_STARTUP_RATE_LIMIT_EXIT'
-/** Set on a child that continues a run from a ruling: its first Developer turn carries the rulings, as a resumed run's does. */
+/** Set on a child that continues a run from a ruling: its next round-test step runs the tests again. */
 export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
 const ENGINE_SOURCE_REVISION_ENV = 'VINAYA_ENGINE_SOURCE_REVISION'
 const ENGINE_SOURCE_LOCK_ENV = 'VINAYA_ENGINE_SOURCE_LOCK'
@@ -6002,6 +6500,7 @@ export async function readStartupRateLimitReset(signal: AbortSignal, gh = 'gh'):
  * Supervises the Engine for one flow v2 task: the run executes in a child process, in a group of its own, and a
  * child that crashes is replaced by a fresh one that continues from the checkpoint the first left. The recovery
  * boundary is this surviving process; losing it, its process group or the host is outside what it recovers.
+ * Once the child is gone and the reservation released, a run no signal stopped hands its task to `removeWorktree`.
  */
 export async function superviseLive(
   args: EngineArgs,
@@ -6013,6 +6512,10 @@ export async function superviseLive(
     /** The pull request state read behind a lost child of a completed run; absent, the forge's. */
     fetchPrState?: (pr: number) => PrOpenState
     source?: { root: string; origin: string; targetRoot?: string; transportEnv?: NodeJS.ProcessEnv }
+    /** Removes the finished task's worktree as the run ends; absent, nothing is removed. */
+    removeWorktree?: (task: number, runtimeDir: string) => Promise<TaskWorktreeRemoval>
+    /** Starts the removal's time limit and returns what stops it; absent, the process's own timer. */
+    removalTimer?: (expire: () => void, ms: number) => () => void
   } = {}
 ): Promise<number> {
   const logPath = loopLogPathFor(null, args.task, runtimeDir)
@@ -6059,6 +6562,8 @@ export async function superviseLive(
     if (!lock.acquired) throw new Error(lock.message)
   }
   const paused = (): number => readPauseState(runtimeDir, args.task)?.infrastructureRetries ?? 0
+  let exitCode: number
+  let childStopped = false
   try {
     const result = await superviseEngine({
       ...(source
@@ -6189,6 +6694,7 @@ export async function superviseLive(
         (await publishedRunFinished(runtimeDir, args.task, opts.fetchPrState ?? fetchPrState)) &&
         !(source && (await recordExplicitContinuation(runtimeDir, args.task, undefined))),
       heldPause: () => pauseStillHeld(runtimeDir, args.task),
+      askAboutHeldPause: () => askAboutHeldPause(runtimeDir, args.task, opts.fetchPrState ?? fetchPrState),
       cancelled: () => {
         if (signalled !== null) return true
         const held = readPauseState(runtimeDir, args.task)
@@ -6203,6 +6709,9 @@ export async function superviseLive(
         }
       },
       narrate: (line) => say(line),
+      childStoppedBySignal: () => {
+        childStopped = true
+      },
       reportStop: (outcome, detail) => {
         say(detail, 'failed')
         process.stderr.write(`run-engine: ${outcome}: ${detail}\n`)
@@ -6210,7 +6719,7 @@ export async function superviseLive(
       recordRecovery: ({ attempt, cause }) =>
         say(`Automatic recovery ${attempt} of ${MAX_INFRASTRUCTURE_RETRIES} (driver-self): ${cause}`)
     })
-    return signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
+    exitCode = signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
   } finally {
     stopSignals()
     try {
@@ -6219,11 +6728,34 @@ export async function superviseLive(
       if (source) releaseEngineReservation(runtimeDir, args.task, reservation.pid, token)
     }
   }
+  // A signal may reach the supervisor or the child alone. The exit code cannot say: a cancel ends with 130 too.
+  const remove = opts.removeWorktree
+  if (remove && signalled === null && !childStopped) {
+    await removeWorktreeAtEnd(() => remove(args.task, runtimeDir), say, opts.removalTimer ?? startRemovalTimer)
+  }
+  return exitCode
 }
 
 export interface EngineHost {
   env: NodeJS.ProcessEnv
   platform: string
+  /** Replaces the read of the task Issue's blocked label. */
+  readTaskHold?: (issue: number) => TaskHold | null
+  /** Replaces the reads and writes `--resume` settles its claim with. */
+  resumeDeps?: ResumeDeps
+  /** Replaces the supervision of a flow version 2 run. */
+  supervise?: typeof superviseLive
+  /** What a start by hand reads while it waits for room. Absent: no start waits. */
+  room?: RoomGate
+}
+
+/** The host the runner's real entry runs on: a start by hand waits for room, and a person's signal ends the wait. */
+export function liveEngineHost(): EngineHost {
+  return {
+    env: process.env,
+    platform: process.platform,
+    room: { ...liveRoomGate, onStop: (stop) => onShutdownSignals(stop) }
+  }
 }
 
 export async function main(
@@ -6258,9 +6790,22 @@ export async function main(
   if (argv.includes('--resume')) {
     const args = parseResumeArgs(argv)
     const runtimeDir = await liveRuntimeDir(repoRoot, args.flow)
+    // Read before the resume is claimed and a ruling used up. The child a supervisor launched continues a going run.
+    if (!isChild) refuseOnPausedComputer(runtimeDir)
+    const resumeDeps = host.resumeDeps ?? liveResumeDeps
+    // Before the claim, so a wait a person stops has used up no ruling. A pull request naming no task is not waited
+    // for: the claim refuses it. The claim reads the task's block itself, after the wait.
+    if (!isChild && host.room) {
+      const task = resumeDeps.taskFromPrBody(resumeDeps.fetchPrBody(args.resume))
+      if (task !== null && (await waitForRoomToStart({ root: runtimeDir, task, repoRoot, gate: host.room })))
+        refuseOnPausedComputer(runtimeDir)
+    }
     const result = await resumeEngine({
       args,
       runtimeDir,
+      deps: isChild
+        ? resumeDeps
+        : { ...resumeDeps, startRefusal: (task) => blockedStartRefusal(host.readTaskHold ?? readTaskHold, task, true) },
       run: async (resolved, by) => ({
         outcome: null,
         exitCode: await (async () => {
@@ -6268,10 +6813,11 @@ export async function main(
           const resumedTrial = trialFor(continued.args.agent)
           bindTrialRun(runtimeDir, continued.args.task, trialAsked)
           if (continued.loaded.flowKey === 'v2' && process.env[ENGINE_CHILD_ENV] !== '1')
-            return superviseLive(continued.args, runtimeDir, {
+            return (host.supervise ?? superviseLive)(continued.args, runtimeDir, {
               rulingsOwed: by === 'principal',
               resumeBy: by,
-              source: sourceFor(runtimeDir, continued.args.task)
+              source: sourceFor(runtimeDir, continued.args.task),
+              removeWorktree: liveRemoveWorktree
             })
           return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, {
             rulingsOwed: true,
@@ -6285,6 +6831,12 @@ export async function main(
   }
   const named = parseArgs(argv)
   const runtimeDir = await liveRuntimeDir(repoRoot, named.flow, named.task)
+  // Only a start is checked, before anything is recorded or reserved: never a supervisor's child, nor a dry run.
+  if (!isChild && !named.dryRun) refuseOnPausedComputer(runtimeDir)
+  if (!isChild && !named.dryRun) {
+    const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task, named.shadow !== undefined)
+    if (held !== null) throw new Error(`run-engine: ${held}`)
+  }
   // --task also continues an existing checkpoint, which keeps its effort unless `--effort` names another.
   const parsed: EngineArgs = {
     ...named,
@@ -6306,10 +6858,21 @@ export async function main(
     for (const line of lines) process.stdout.write(`${line}\n`)
     return 0
   }
+  // Before anything is reserved. What was checked before a wait is read again after it.
+  if (!isChild && args.shadow === undefined && host.room) {
+    if (await waitForRoomToStart({ root: runtimeDir, task: args.task, repoRoot, gate: host.room })) {
+      refuseOnPausedComputer(runtimeDir)
+      const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, args.task, false)
+      if (held !== null) throw new Error(`run-engine: ${held}`)
+    }
+  }
   bindTrialRun(runtimeDir, args.task, trialAsked)
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
   if (loaded.flowKey === 'v2' && !isChild)
-    return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
+    return (host.supervise ?? superviseLive)(args, runtimeDir, {
+      source: sourceFor(runtimeDir, args.task),
+      removeWorktree: liveRemoveWorktree
+    })
   if (isChild && loaded.flowKey === 'v2' && sourceRoot !== undefined) {
     const token = process.env[ENGINE_SOURCE_LOCK_ENV]
     const supervisor = Number(process.env[ENGINE_SOURCE_SUPERVISOR_ENV])
@@ -6359,7 +6922,7 @@ export function engineRejectionExitCode(error: unknown, env: NodeJS.ProcessEnv):
 if (import.meta.main) {
   // The composition root: kernel code reads configuration through the provider this installs, before the run starts.
   installProcess(vinayaProcessIntegration, ['log', 'config', 'checks'])
-  main(process.argv.slice(2)).then(
+  main(process.argv.slice(2), liveEngineHost()).then(
     (code) => process.exit(code),
     (error) => {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)

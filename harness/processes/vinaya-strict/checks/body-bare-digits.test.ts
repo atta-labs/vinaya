@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
@@ -927,5 +927,15 @@ describe('body-bare-digits — check bin file mode', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('the pull-request report template', () => {
+  it('the filled For line passes the digit check', () => {
+    const template = readFileSync(join(import.meta.dir, '../artifacts/templates/pr-report-template.md'), 'utf8')
+    const line = template.split('\n').find((candidate) => candidate.startsWith('**For:**')) as string
+    const filled = line.replace(/\[[^\]]*\]/, 'Claude Sonnet 5.6, Claude Code on macOS 26')
+    expect(filled).not.toBe(line)
+    expect(violationLines(filled)).toEqual([])
   })
 })

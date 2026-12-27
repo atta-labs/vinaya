@@ -140,13 +140,18 @@ describe('the Planner seat registration helpers', () => {
 
   it('Codex: the table names the seat server and lists the withheld tools in disabled_tools', () => {
     const parsed = Bun.TOML.parse(codexPlannerSeatMcpTable(SEAT)) as {
-      mcp_servers: Record<string, { command: string; args: string[]; disabled_tools: string[]; required: boolean }>
+      mcp_servers: Record<
+        string,
+        { command: string; args: string[]; disabled_tools: string[]; env_vars: string[]; required: boolean }
+      >
     }
     const server = parsed.mcp_servers[PLANNER_SEAT_SERVER_NAME]
     expect(server?.command).toBe(SEAT.command)
     expect(server?.args).toEqual(SEAT.args)
     expect(server?.disabled_tools).toEqual(['plan_approve', 'plan_publish'])
     expect(server?.required).toBe(true)
+    // Codex passes a server only the variables named here; its refusal of a dispatched session reads these.
+    expect(server?.env_vars).toEqual(['VINAYA_ROLE', 'VINAYA_DRIVER_PID'])
   })
 })
 

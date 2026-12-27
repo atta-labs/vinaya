@@ -635,6 +635,41 @@ describe('the plan review tools', () => {
   })
 })
 
+describe('plan_approve by the configuration', () => {
+  const input = { tranche: 'sample-plan', fingerprint: 'sha256:abc' }
+
+  it('passes `by` on to the operation and refuses any other value', async () => {
+    const ops = stubOps()
+    await call(ops, 'plan_approve', { ...input, by: 'configuration' })
+    expect(ops.calls).toEqual([{ op: 'review-approve', arg: { ...input, by: 'configuration' } }])
+    for (const by of ['principal', '', null]) {
+      expect(refusalFindings(await call(ops, 'plan_approve', { ...input, by }))[0]?.check).toBe('tool-input')
+    }
+    expect(ops.calls).toHaveLength(1)
+  })
+
+  it('reaches the operation as before without it, and returns a status that carries `configurationApproved`', async () => {
+    const ops = stubOps()
+    await call(ops, 'plan_approve', input)
+    expect(ops.calls).toEqual([{ op: 'review-approve', arg: input }])
+    expect(Object.keys(ops.calls[0]?.arg as object)).toEqual(['tranche', 'fingerprint'])
+    const ok = await call(
+      stubOps({
+        approvePlanReview: () => ({
+          ok: true,
+          status: { configurationApproved: true, principalApproved: false } as never,
+          approval: { ...input, afterRounds: 1 } as never
+        })
+      }),
+      'plan_approve',
+      input
+    )
+    expect(ok.ok && (ok.result as { status: unknown }).status).toMatchObject({ configurationApproved: true })
+    const entry = PLANNER_TOOL_ENTRIES.find((e) => e.name === 'plan_approve')
+    expect(JSON.stringify(entry)).toContain('configurationApproved')
+  })
+})
+
 describe('the Planner tool entries', () => {
   it('are each tool of the seat, each with an input and an output schema', () => {
     expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toEqual([...PLANNER_TOOL_NAMES])

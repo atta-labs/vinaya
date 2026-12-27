@@ -17,6 +17,10 @@ import { runChecks } from '@harness/kernel/gates/checks/runner'
 import { classifyDriverError } from '../../loops/dev-review/driver/stop-decision'
 import { DEFAULT_REVIEW_POLICY } from '../../tools/task-contract/review-policy'
 import {
+  loadTrustAnchorConfigStrict,
+  readPlanAutoApprove,
+  resolvePlanAutoApprove,
+  resolveReviewModel,
   isCanonicalHookBlockPath,
   lintEnvDeclarations,
   loadConfigChecked as loadConfigCheckedStatic,
@@ -38,6 +42,7 @@ import {
   VinayaConfigSchema
 } from './compose'
 import type { TokensCollectTrustEntry } from './compose'
+import { CONFIG_REFERENCE } from '../config-reference'
 
 // We test config.ts functions by changing process.cwd() via chdir
 // and by testing the config path logic with temp dirs.
@@ -156,17 +161,23 @@ describe('config', () => {
     expect(parsed.success && parsed.data.batch?.maxCapacity).toBe(3)
   })
 
-  // Temporary: this repository set four while the limit counted every round a
-  // plan ever spent. The number now means rounds in a row without progress, so
-  // `planning.reviewRoundLimit` is due to be removed from vinaya.config.json
-  // together with this test.
-  it("this repo's own vinaya.config.json parses and resolves planning.reviewRoundLimit to 4", () => {
+  it("this repo's own vinaya.config.json parses and resolves planning.reviewRoundLimit to the default", () => {
     const raw = JSON.parse(
       readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
     )
     const parsed = VinayaConfigSchema.safeParse(raw)
     expect(parsed.success).toBe(true)
-    expect(parsed.success && resolveReviewRoundLimit(parsed.data)).toBe(4)
+    expect(parsed.success && parsed.data.planning?.reviewRoundLimit).toBeUndefined()
+    expect(parsed.success && resolveReviewRoundLimit(parsed.data)).toBe(2)
+  })
+
+  it("this repo's own vinaya.config.json turns planning.autoApprove on", () => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
+    )
+    const parsed = VinayaConfigSchema.safeParse(raw)
+    expect(parsed.success).toBe(true)
+    expect(parsed.success && resolvePlanAutoApprove(parsed.data)).toBe(true)
   })
 
   it('accepts a boolean factoryMode and defaults it off', () => {
@@ -2053,6 +2064,21 @@ describe('prePush.roundTests', () => {
       expect(VinayaConfigSchema.safeParse({ prePush: { readyTests, roundTests } }).success).toBe(false)
   })
 
+  it('this repository runs small test rounds, with its tests handed to the required check', () => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
+    )
+    const parsed = VinayaConfigSchema.safeParse(raw)
+    expect(parsed.success).toBe(true)
+    if (!parsed.success) return
+    expect(resolveRoundTests(parsed.data)).toBe('change')
+    expect(parsed.data.prePush?.readyTests).toEqual({
+      mode: 'ci',
+      workflow: '.github/workflows/ci.yml',
+      check: 'Vinaya CI'
+    })
+  })
+
   it('reads an absent setting as the round that runs today', () => {
     expect(resolveRoundTests(null)).toBe('selection')
     for (const config of [{}, { prePush: {} }, { prePush: { readyTests } }]) {
@@ -2060,5 +2086,62 @@ describe('prePush.roundTests', () => {
       expect(parsed.success).toBe(true)
       if (parsed.success) expect(resolveRoundTests(parsed.data)).toBe('selection')
     }
+  })
+})
+
+describe('planning.autoApprove', () => {
+  it('parses true and false and refuses another value', () => {
+    for (const autoApprove of [true, false])
+      expect(VinayaConfigSchema.safeParse({ planning: { autoApprove } }).success).toBe(true)
+    for (const autoApprove of ['true', 1, null, {}])
+      expect(VinayaConfigSchema.safeParse({ planning: { autoApprove } }).success).toBe(false)
+  })
+
+  it('is on only for true: an absent key, an absent planning object and no configuration are off', () => {
+    expect(resolvePlanAutoApprove({ planning: { autoApprove: true } })).toBe(true)
+    for (const config of [null, {}, { planning: {} }, { planning: { autoApprove: false } }])
+      expect(resolvePlanAutoApprove(config)).toBe(false)
+  })
+
+  it("is read from the default branch's content, and a read that fails leaves it off and names why", () => {
+    const read = (content: string) =>
+      readPlanAutoApprove(() => loadTrustAnchorConfigStrict(() => Buffer.from(content).toString('base64')))
+    expect(read('{"planning":{"autoApprove":true}}')).toEqual({ on: true, unread: null })
+    expect(read('{}')).toEqual({ on: false, unread: null })
+    expect(read('{not json').on).toBe(false)
+    expect(read('{not json').unread).toContain('cannot be used')
+    expect(
+      readPlanAutoApprove(() => {
+        throw new Error('no network')
+      })
+    ).toEqual({ on: false, unread: 'no network' })
+  })
+})
+
+describe('planning.reviewModel', () => {
+  const parse = (reviewModel: unknown) => VinayaConfigSchema.safeParse({ planning: { reviewModel } })
+
+  it('parses one or both agents, or none', () => {
+    for (const reviewModel of [{ claude: 'a' }, { codex: 'b' }, { claude: 'a', codex: 'b' }, {}])
+      expect(parse(reviewModel).success).toBe(true)
+  })
+
+  it('refuses an empty name, a name that is not text and an unknown agent', () => {
+    for (const reviewModel of [{ claude: '' }, { codex: '  ' }, { claude: 1 }, { gemini: 'a' }, 'a'])
+      expect(parse(reviewModel).success).toBe(false)
+  })
+
+  it("resolves the reviewing agent's name, and no model when nothing names one", () => {
+    const config = { planning: { reviewModel: { claude: 'a', codex: 'b' } } }
+    expect(resolveReviewModel(config, 'claude-code')).toBe('a')
+    expect(resolveReviewModel(config, 'codex')).toBe('b')
+    for (const none of [null, {}, { planning: {} }, { planning: { reviewModel: {} } }]) {
+      expect(resolveReviewModel(none, 'claude-code')).toBeUndefined()
+      expect(resolveReviewModel(none, 'codex')).toBeUndefined()
+    }
+  })
+
+  it('has a row in the configuration reference', () => {
+    expect(CONFIG_REFERENCE.some((f) => f.key === 'planning.reviewModel')).toBe(true)
   })
 })

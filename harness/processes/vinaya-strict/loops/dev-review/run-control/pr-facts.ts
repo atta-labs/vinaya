@@ -34,6 +34,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
+import { stripVTControlCharacters } from 'node:util'
 import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict
@@ -226,6 +227,16 @@ const DIFF_END_LINE = /^\s*at\s|\.test\.[cm]?[jt]sx?:\s*$|^##\[group\]|^vinaya-t
 const EXCERPT_FALLBACK_TAIL_LINES = 40
 /** The last line of an excerpt that had to drop failure lines to fit its limit. */
 const EXCERPT_TRUNCATION_MARKER = '… [excerpt truncated: further failure lines omitted]'
+/** The line a GitHub runner writes when a step's command fails; the lines above it are what that step printed last. */
+const STEP_STOP_LINE = /^##\[error\]Process completed with exit code/
+/** A runner line that opens or closes a log group: what the failed step printed does not reach above it. */
+const GROUP_EDGE_LINE = /^##\[(?:group|endgroup)\]/
+/** How many non-blank lines above the stop line are always carried. */
+const STOP_LINES_KEPT = 10
+/** Each of those lines is cut to this many characters. */
+const STOP_LINE_CHARS = 600
+/** A download's progress line, `Received 46137344 of 333427323 (13.8%), …`: it starts like an assertion's value. */
+const DOWNLOAD_PROGRESS_LINE = /^\s*Received\s+\d+\s+of\s+\d+\s+\(\d+(?:\.\d+)?%\)/
 
 /** The runner's own timestamp at the start of every log line — noise in an excerpt. */
 const LOG_LINE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z ?/
@@ -265,7 +276,7 @@ function namesFailure(line: string): boolean {
   if (UNHANDLED_ERROR_HEADER.test(line) || ERROR_CLASS_LINE.test(line)) return true
   if (isSchedulerFailure(line)) return true
   if (/(?:^|[\s:])error:/i.test(line)) return true
-  if (/^\s*(?:Expected|Received)\b/.test(line)) return true
+  if (/^\s*(?:Expected|Received)\b/.test(line) && !DOWNLOAD_PROGRESS_LINE.test(line)) return true
   if (/"succeeded"\s*:\s*true/.test(line)) return true
   return SOURCE_LOCATION_LINE.test(line) && !FOREIGN_LOCATION.test(line)
 }
@@ -294,6 +305,17 @@ function collectDiff(lines: string[], errorIndex: number, into: Set<number>, ran
   }
 }
 
+/** The non-blank lines of the step that printed the stop line at `stopIndex`, the nearest first. */
+function linesAboveStop(lines: string[], stopIndex: number): number[] {
+  const found: number[] = []
+  for (let at = stopIndex - 1; at >= 0 && found.length < STOP_LINES_KEPT; at -= 1) {
+    const line = lines[at] ?? ''
+    if (GROUP_EDGE_LINE.test(line)) break
+    if (line.trim() !== '') found.push(at)
+  }
+  return found
+}
+
 /**
  * The lines of a job log that name a failure — Bun's `(fail)` lines, `error:`
  * lines, `Expected:`/`Received:` values, repository source locations and
@@ -301,8 +323,10 @@ function collectDiff(lines: string[], errorIndex: number, into: Set<number>, ran
  * window of context, found ANYWHERE in the log. The log passes through the
  * forge-text sanitizer whole before any line is chosen (so a secret spanning
  * lines is redacted first), and the chosen lines through it again at the cap.
- * A readable log naming no failure line yields its last lines instead; `''`
- * for an empty log.
+ * The last lines the failed step printed above the runner's stop line are
+ * carried too, with a third of the limit held for them when it is exceeded.
+ * A readable log naming no failure line yields the lines that end at the stop
+ * line, or its last lines when it has none; `''` for an empty log.
  */
 export function extractFailureExcerpt(raw: string, max: number = MAX_FAILURE_EXCERPT_CHARS): string {
   const lines = sanitizeForgeText(raw, Number.POSITIVE_INFINITY)
@@ -344,7 +368,24 @@ export function extractFailureExcerpt(raw: string, max: number = MAX_FAILURE_EXC
     const line = lines[index] ?? ''
     if (SOURCE_LOCATION_LINE.test(line) && FOREIGN_LOCATION.test(line)) keep.delete(index)
   }
-  if (keep.size === 0) return sanitizeForgeLogTail(lines.slice(-EXCERPT_FALLBACK_TAIL_LINES).join('\n'), max)
+  // A step that is allowed to fail prints the stop line too: the last one ended the job.
+  const stopIndex = lines.reduce((last, line, index) => (STEP_STOP_LINE.test(line) ? index : last), -1)
+  const stopLines = stopIndex < 0 ? [] : linesAboveStop(lines, stopIndex)
+  for (const index of stopLines) {
+    const line = lines[index] ?? ''
+    if (line.length > STOP_LINE_CHARS) lines[index] = `${line.slice(0, STOP_LINE_CHARS)}…`
+  }
+  if (keep.size === 0) {
+    // Below the stop line the runner only cleans up, so the excerpt ends there.
+    const end = stopIndex < 0 ? lines.length : stopIndex + 1
+    const start = Math.max(0, end - EXCERPT_FALLBACK_TAIL_LINES)
+    // Blank lines can push lines of the failed step above that window; those are put in front of it.
+    const above = stopLines.filter((index) => index < start).reverse()
+    const last = [...above.map((index) => lines[index] ?? ''), ...lines.slice(start, end)]
+    return sanitizeForgeLogTail(last.join('\n'), max)
+  }
+  const named = [...keep].sort((a, b) => a - b)
+  for (const index of stopLines) keep.add(index)
   const render = (indexes: Iterable<number>): string[] => {
     const out: string[] = []
     let previous = -2
@@ -357,25 +398,43 @@ export function extractFailureExcerpt(raw: string, max: number = MAX_FAILURE_EXC
   }
   const full = render(keep)
   if (full.join('\n').length <= max) return sanitizeForgeText(full.join('\n'), max)
-  // Over budget: spend it by priority — failing test identities first, then the other
-  // failure-naming lines, then the neighbouring context — so a long run of earlier
-  // diagnostics never pushes a failing test's name out of the excerpt.
+  // Over budget: a third goes to the failed step's last lines, from the stop line upwards. The rest is spent by
+  // priority — failing test identities first, then the other failure-naming lines, then the neighbouring context —
+  // so a long run of earlier diagnostics never pushes a failing test's name out of the excerpt.
+  const reserve = EXCERPT_TRUNCATION_MARKER.length + 1
+  let budget = max - reserve
+  const chosen = new Set<number>()
+  // Each line costs its text, a newline and (worst case) a gap marker line.
+  const costOf = (index: number): number => (lines[index] ?? '').length + 3
+  const nearest = stopLines[0]
+  const share = Math.floor(max / 3)
+  if (nearest !== undefined && costOf(nearest) > share) {
+    lines[nearest] = `${(lines[nearest] ?? '').slice(0, Math.max(0, share - 4))}…`
+  }
+  let taken = 0
+  /** Takes further stop lines, nearest first, while each fits `room`; the first that does not ends the run. */
+  const takeStopLines = (room: number): void => {
+    for (let index = stopLines[taken]; index !== undefined && costOf(index) <= room; index = stopLines[taken]) {
+      room -= costOf(index)
+      budget -= costOf(index)
+      chosen.add(index)
+      taken += 1
+    }
+  }
+  takeStopLines(share)
   const tiers: number[][] = [[], [], [], [], []]
-  for (const index of [...keep].sort((a, b) => a - b)) {
+  for (const index of named) {
     const line = lines[index] ?? ''
     if (line.includes('(fail)') || isSchedulerFailure(line) || fileNames.has(index)) tiers[0]?.push(index)
     else if (namesFailure(line)) tiers[1]?.push(index)
     else if (diffRank.has(index)) tiers[diffRank.get(index) ?? 4]?.push(index)
     else tiers[4]?.push(index)
   }
-  const reserve = EXCERPT_TRUNCATION_MARKER.length + 1
-  let budget = max - reserve
-  const chosen = new Set<number>()
   let truncated = false
   for (const [tierNumber, tier] of tiers.entries()) {
     for (const index of tier) {
-      // Each line costs its text, a newline and (worst case) a gap marker line.
-      const cost = (lines[index] ?? '').length + 3
+      if (chosen.has(index)) continue
+      const cost = costOf(index)
       if (cost > budget) {
         if (tierNumber < 4) truncated = true
         continue
@@ -384,6 +443,10 @@ export function extractFailureExcerpt(raw: string, max: number = MAX_FAILURE_EXC
       chosen.add(index)
     }
   }
+  // Room the other lines left free goes back to the failed step.
+  while (chosen.has(stopLines[taken] ?? -1)) taken += 1
+  takeStopLines(budget)
+  if (stopLines.some((index) => !chosen.has(index))) truncated = true
   const out = render(chosen)
   if (truncated) out.push(EXCERPT_TRUNCATION_MARKER)
   return sanitizeForgeText(out.join('\n'), max)
@@ -400,19 +463,85 @@ export function readFailedCheckExcerpt(
   max: number = MAX_FAILURE_EXCERPT_CHARS,
   read: GhRead = ghRead
 ): string | null {
+  const raw = readJobLog(jobId, read)
+  if (raw === null) return null
+  const excerpt = extractFailureExcerpt(raw, max)
+  return excerpt === '' ? null : excerpt
+}
+
+/** A GitHub Actions job's whole log, or null when it cannot be read. */
+function readJobLog(jobId: number, read: GhRead): string | null {
   const endpoint = `repos/{owner}/{repo}/actions/jobs/${jobId}/logs`
-  let raw: string
   try {
-    raw = read(['api', endpoint, '--allow-escape-sequences'])
+    return read(['api', endpoint, '--allow-escape-sequences'])
   } catch {
     try {
-      raw = read(['api', endpoint])
+      return read(['api', endpoint])
     } catch {
       return null
     }
   }
-  const excerpt = extractFailureExcerpt(raw, max)
-  return excerpt === '' ? null : excerpt
+}
+
+/** A check's result line that says it did not pass, as `vinaya check` prints it: `✗ <name>: <status> (<ms>ms)`. */
+const FAILED_CHECK_RESULT_LINE = /^✗ ([^\s:]+): /
+/** What the runner puts before each line of a job's log. */
+const RUNNER_LINE_PREFIX = /^\uFEFF?(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?/
+/**
+ * An error that reports the code host's silence: `severity:infra` as its leading label, after at most the names of the
+ * check and its rule. The words quoted further into a message report nothing.
+ */
+const HOST_SILENT_REPORT = /^(?:[\w-]+:? ){0,2}severity:infra\b/
+
+type LoggedCheckError = { check: string; severity: string; message: string; pending?: unknown }
+
+/** One of `vinaya check`'s JSON error lines, or null for any other line. */
+function loggedCheckError(line: string): LoggedCheckError | null {
+  if (!line.startsWith('{')) return null
+  try {
+    const parsed = JSON.parse(line) as Partial<LoggedCheckError> & { schema?: unknown }
+    return parsed.schema !== undefined &&
+      typeof parsed.check === 'string' &&
+      typeof parsed.severity === 'string' &&
+      typeof parsed.message === 'string'
+      ? (parsed as LoggedCheckError)
+      : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether a failed job's log shows it is red only because the code host gave no answer: at least one blocking check
+ * printed `✗`, and every one of them has at least one error line, all labelled `severity:infra`. An advisory check, and
+ * one whose errors are all pending on a person, block nothing and are left out. The log is text the change under test
+ * can write, so a yes may only ever lead to a rerun or a pause, never to a pass.
+ */
+export function logShowsSilentHost(log: string): boolean {
+  const failed: { check: string; advisory: boolean }[] = []
+  const errors: LoggedCheckError[] = []
+  for (const raw of log.split('\n')) {
+    const line = stripVTControlCharacters(raw).replace(RUNNER_LINE_PREFIX, '').trimEnd()
+    const result = FAILED_CHECK_RESULT_LINE.exec(line)
+    if (result) failed.push({ check: result[1] ?? '', advisory: line.endsWith('— advisory') })
+    const error = loggedCheckError(line)
+    if (error?.severity === 'error') errors.push(error)
+  }
+  let blocking = 0
+  for (const { check, advisory } of failed) {
+    if (advisory) continue
+    const own = errors.filter((error) => error.check === check)
+    if (own.length > 0 && own.every((error) => error.pending === true)) continue
+    if (own.length === 0 || !own.every((error) => HOST_SILENT_REPORT.test(error.message))) return false
+    blocking++
+  }
+  return blocking > 0
+}
+
+/** `logShowsSilentHost` over the job's whole log, never a shortened excerpt; false when the log cannot be read. */
+export function readJobRedOnlyForSilentHost(jobId: number, read: GhRead = ghRead): boolean {
+  const log = readJobLog(jobId, read)
+  return log !== null && logShowsSilentHost(log)
 }
 
 /**

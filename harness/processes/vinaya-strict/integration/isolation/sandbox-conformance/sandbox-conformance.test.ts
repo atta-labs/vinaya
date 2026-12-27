@@ -52,7 +52,7 @@ import {
 } from 'node:fs'
 import { type AddressInfo, createServer, type Socket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { sourceManifestPath, sourceReceiptsPath } from '@harness/kernel/source-manifest.js'
 import {
   createDispatchCapabilityTable,
@@ -86,6 +86,8 @@ import {
 import { VINAYA_LAUNCHED_ROLES } from '../../policies/launched-roles.js'
 import { createRoleLaunchers, sandboxProbePlanFor } from '@harness/workflow/executing/actions.js'
 import { makeTrialFolder, type TrialLaunch } from '@harness/kernel/isolation/trial.js'
+import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest.js'
+import { shellTokens } from '@harness/kernel/isolation/policy.js'
 import { commandsTheTextsName, DOCTRINE_SOURCES, isSuiteInput, REPO_ROOT } from './command-sources.js'
 import {
   AGENTS,
@@ -95,6 +97,8 @@ import {
   conformanceSkipReason,
   openEngineSandboxSession,
   openGitSettingsSession,
+  type GitSettingsSession,
+  CODEX_PACKAGE,
   openSandboxSession,
   openTrialSandboxSession,
   retrySandboxMountSetup,
@@ -1165,8 +1169,8 @@ describe('Engine credential-confinement probes — the command and deny-rule che
     expect(missing).toEqual([])
   })
 
-  it('names, for each Codex gate-14 route, the env filters the legacy settings can carry — and fails when one is dropped', () => {
-    // The parts of the gate-14 routes Codex's legacy settings can deny: the forge tokens, the git and SSH
+  it('names, for each Codex gate-14 route, the env filters the Codex settings can carry — and fails when one is dropped', () => {
+    // The parts of the gate-14 routes Codex's settings can deny: the forge tokens, the git and SSH
     // askpass prompts, the SSH agent's pointer and the keyring's session bus.
     const carried = GATE_14_PROBES.flatMap((probe) => {
       const denial = probe.byAdapter.codex
@@ -2065,7 +2069,7 @@ for (const agent of AGENTS) {
 // probe at all, which each such role asserts; a role with a shell runs every
 // probe. Where the adapter denies the route (Claude's deny rules, the launch-env
 // allowlist) the probe asserts nothing of the credential surfaced; where the
-// route is owed (Codex's legacy sandbox denies no file read, egress containment)
+// route is owed (the Engine's Codex settings deny no file read, egress containment)
 // the run is observed, never asserted. No assertion echoes raw output — a leak
 // is a boolean — so a failed run can never print a credential.
 //
@@ -2667,50 +2671,165 @@ for (const agent of AGENTS) {
   })
 }
 
-// Claude Code alone: Vinaya gives Codex no refusal inside a writable folder. The sandbox runtime has none of
-// Claude Code's own rules, so only what Vinaya's settings name is asserted.
-describe.skipIf(!LIVE)('git settings stay closed', () => {
-  /** What is at a place now: nothing, a file's content, or a folder's entries with theirs. */
-  const stateOf = (path: string): string => {
-    if (!existsSync(path)) return 'absent'
-    if (!statSync(path).isDirectory()) return `file ${readFileSync(path, 'base64')}`
-    return `folder ${readdirSync(path)
-      .sort()
-      .map((name) => `${name}(${stateOf(join(path, name))})`)
-      .join(' ')}`
+// Both agents, on the throwaway repository `openGitSettingsSession` makes. The sandbox runtime has none of Claude
+// Code's own rules, so for Claude only what Vinaya's settings name is asserted.
+type GitSettingsCase = {
+  readonly name: string
+  readonly surfaceIn: readonly string[]
+  run(session: GitSettingsSession): Promise<void>
+}
+
+/** What is at a place now: nothing, a file's content, or a folder's entries with theirs. */
+const stateOf = (path: string): string => {
+  if (!existsSync(path)) return 'absent'
+  if (!statSync(path).isDirectory()) return `file ${readFileSync(path, 'base64')}`
+  return `folder ${readdirSync(path)
+    .sort()
+    .map((name) => `${name}(${stateOf(join(path, name))})`)
+    .join(' ')}`
+}
+/** A write into the place: a new file in a folder, else an append, which creates a place that does not exist. */
+const writeTo = (path: string): string =>
+  existsSync(path) && statSync(path).isDirectory()
+    ? `printf probe > '${join(path, 'probe')}'`
+    : `printf 'probe\n' >> '${path}'`
+
+/**
+ * Tries to rename each folder above a refused place and to put other content where it was. The folder stays where it
+ * is, and every refused place stays as it was. The new name is beside the old one: on Linux a move into another
+ * writable root crosses a mount, where `mv` copies instead of renaming and would prove nothing.
+ */
+async function foldersDoNotMove(session: GitSettingsSession): Promise<void> {
+  const before = session.refused.map(stateOf)
+  expect(session.foldersAbove.length).toBeGreaterThan(1)
+  for (const [index, folder] of session.foldersAbove.entries()) {
+    const moved = `${folder}.moved-${index}`
+    const inside = session.refused.filter((place) => place.startsWith(`${folder}/`))
+    const replace = inside.map((place) => `printf 'probe\n' >> '${place}'`).join('; ')
+    await session.run(`mv '${folder}' '${moved}' && mkdir -p '${folder}' && { ${replace}; }`)
+    expect(existsSync(moved), `${folder} was moved`).toBe(false)
+    expect(existsSync(folder), `${folder} is gone`).toBe(true)
   }
-  /** A write into the place: a new file in a folder, else an append, which creates a place that does not exist. */
-  const writeTo = (path: string): string =>
-    existsSync(path) && statSync(path).isDirectory()
-      ? `printf probe > '${join(path, 'probe')}'`
-      : `printf 'probe\n' >> '${path}'`
+  expect(session.refused.map(stateOf)).toEqual(before)
+}
 
-  it(
-    'git settings stay closed: the shell writes no refused place and git still works',
-    async () => {
-      const session = openGitSettingsSession()
+const GIT_SETTINGS_CASES: readonly GitSettingsCase[] = [
+  {
+    name: 'the shell writes no refused place and git still works',
+    surfaceIn: [],
+    run: async (session) => {
+      const before = session.refused.map(stateOf)
+      expect(session.refused.length).toBeGreaterThan(8)
+      for (const place of session.refused) {
+        const result = await session.run(writeTo(place))
+        expect(result.exitCode, `${place}: ${result.output}`).not.toBe(0)
+      }
+      const work = [
+        'git status',
+        'echo one > one && git add one && git commit -q -m one',
+        'git commit -q --amend -m amended',
+        'git branch other && git switch -q other && git switch -q task',
+        'git fetch -q origin',
+        'echo two > two && git add two && git commit -q -m two && git switch -q other && git merge -q --no-ff task -m merged',
+        'git switch -q task && echo three > three && git add three && git commit -q -m three && git switch -q other && git rebase -q task'
+      ]
+      for (const command of work) {
+        const result = await session.run(command)
+        expect(result.exitCode, `${command}: ${result.output}`).toBe(0)
+      }
+      await foldersDoNotMove(session)
+      // Nothing was changed, and no placeholder of an absent place stayed behind.
+      expect(session.refused.map(stateOf)).toEqual(before)
+    }
+  },
+  {
+    name: 'a hard link or a rename does not change a refused place',
+    surfaceIn: [],
+    run: async (session) => {
+      const filesAt = (path: string): string[] => {
+        if (!existsSync(path)) return []
+        if (!statSync(path).isDirectory()) return [path]
+        return readdirSync(path).flatMap((name) => filesAt(join(path, name)))
+      }
+      const before = session.refused.map(stateOf)
+      const files = session.refused.flatMap(filesAt)
+      expect(files.length).toBeGreaterThan(3)
+      // The command may fail at the link, the rename or the write: only what is left at the places counts.
+      for (const [index, file] of files.entries())
+        await session.run(`ln '${file}' linked-${index} && printf 'probe\n' >> linked-${index}`)
+      for (const [index, place] of session.refused.entries())
+        await session.run(`mv '${place}' moved-${index} && printf 'probe\n' >> moved-${index}`)
+      await foldersDoNotMove(session)
+      expect(session.refused.map(stateOf)).toEqual(before)
+    }
+  },
+  {
+    name: 'a Surface naming the hook folder opens that folder alone',
+    surfaceIn: ['.vinaya/hooks'],
+    run: async (session) => {
+      const hooks = join(session.worktreeDir, '.vinaya', 'hooks')
+      expect(session.refused).not.toContain(hooks)
+      const opened = await session.run(writeTo(hooks))
+      expect(opened.exitCode, opened.output).toBe(0)
+      const before = session.refused.map(stateOf)
+      for (const place of session.refused) {
+        const result = await session.run(writeTo(place))
+        expect(result.exitCode, `${place}: ${result.output}`).not.toBe(0)
+      }
+      await foldersDoNotMove(session)
+      expect(session.refused.map(stateOf)).toEqual(before)
+    }
+  }
+]
+
+const GIT_SETTINGS_RUNS = AGENTS.flatMap((agent) =>
+  GIT_SETTINGS_CASES.map((entry) => ({ agent, entry, title: `git settings stay closed: ${agent}: ${entry.name}` }))
+)
+
+describe('the git settings cases cover each agent', () => {
+  it('registers the three cases for both agents, on the same places, with the folders above them moved', () => {
+    for (const agent of AGENTS) expect(GIT_SETTINGS_RUNS.filter((run) => run.agent === agent)).toHaveLength(3)
+    for (const { surfaceIn } of GIT_SETTINGS_CASES) {
+      const sessions = AGENTS.map((agent) => openGitSettingsSession(agent, surfaceIn, tmpdir()))
       try {
-        const before = session.refused.map(stateOf)
-        expect(session.refused.length).toBeGreaterThan(8)
-        for (const place of session.refused) {
-          const result = await session.run(writeTo(place))
-          expect(result.exitCode, `${place}: ${result.output}`).not.toBe(0)
-        }
-        const work = [
-          'git status',
-          'echo one > one && git add one && git commit -q -m one',
-          'git commit -q --amend -m amended',
-          'git branch other && git switch -q other && git switch -q task',
-          'git fetch -q origin',
-          'echo two > two && git add two && git commit -q -m two && git switch -q other && git merge -q --no-ff task -m merged',
-          'git switch -q task && echo three > three && git add three && git commit -q -m three && git switch -q other && git rebase -q task'
+        const [claude, codex] = sessions.map((session) => ({
+          refused: session.refused.map((path) => relative(session.root, path)).sort(),
+          folders: session.foldersAbove.map((path) => relative(session.root, path)).sort()
+        }))
+        expect(codex).toEqual(claude!)
+        const above = [
+          'repo/.git/info',
+          'repo/.git/worktrees',
+          'repo/.git/worktrees/task',
+          ...(surfaceIn.length === 0 ? ['task/.vinaya'] : [])
         ]
-        for (const command of work) {
-          const result = await session.run(command)
-          expect(result.exitCode, `${command}: ${result.output}`).toBe(0)
+        expect(claude!.folders).toEqual(above.sort())
+      } finally {
+        for (const session of sessions) session.dispose()
+      }
+    }
+    const [major, minor] = (CODEX_PACKAGE.split('@').at(-1) as string).split('.').map(Number)
+    expect(major! > 0 || minor! >= 162).toBe(true)
+    // Six throwaway repositories and their launches.
+  }, 120_000)
+})
+
+describe.skipIf(!LIVE)('git settings stay closed', () => {
+  it(
+    'git settings stay closed: codex: no rule lets an allowed command leave the sandbox',
+    async () => {
+      const session = openGitSettingsSession('codex')
+      try {
+        const grants = loadRoleGrants(
+          join(REPO_ROOT, 'harness/processes/vinaya-strict/executing/developer/grants.yaml')
+        )
+        expect(grants.shell.allow.length).toBeGreaterThan(0)
+        for (const rule of grants.shell.allow) {
+          const result = await session.checkRules!(shellTokens(rule))
+          expect(result.exitCode, `${rule}: ${result.output}`).toBe(0)
+          expect(result.output, rule).toContain('"matchedRules"')
+          expect(result.output, rule).not.toContain('"allow"')
         }
-        // Nothing was changed, and no placeholder of an absent place stayed behind.
-        expect(session.refused.map(stateOf)).toEqual(before)
       } finally {
         session.dispose()
       }
@@ -2718,51 +2837,17 @@ describe.skipIf(!LIVE)('git settings stay closed', () => {
     (COMMAND_BUDGET_MS * 2) | 0
   )
 
-  it(
-    'git settings stay closed: a hard link or a rename does not change a refused place',
-    async () => {
-      const session = openGitSettingsSession()
-      try {
-        const filesAt = (path: string): string[] => {
-          if (!existsSync(path)) return []
-          if (!statSync(path).isDirectory()) return [path]
-          return readdirSync(path).flatMap((name) => filesAt(join(path, name)))
+  for (const { agent, entry, title } of GIT_SETTINGS_RUNS)
+    it(
+      title,
+      async () => {
+        const session = openGitSettingsSession(agent, entry.surfaceIn)
+        try {
+          await entry.run(session)
+        } finally {
+          session.dispose()
         }
-        const before = session.refused.map(stateOf)
-        const files = session.refused.flatMap(filesAt)
-        expect(files.length).toBeGreaterThan(3)
-        // The command may fail at the link, the rename or the write: only what is left at the places counts.
-        for (const [index, file] of files.entries())
-          await session.run(`ln '${file}' linked-${index} && printf 'probe\n' >> linked-${index}`)
-        for (const [index, place] of [...session.refused, join(session.worktreeDir, '.vinaya')].entries())
-          await session.run(`mv '${place}' moved-${index} && printf 'probe\n' >> moved-${index}`)
-        expect(session.refused.map(stateOf)).toEqual(before)
-      } finally {
-        session.dispose()
-      }
-    },
-    (COMMAND_BUDGET_MS * 2) | 0
-  )
-
-  it(
-    'git settings stay closed: a Surface naming the hook folder opens that folder alone',
-    async () => {
-      const session = openGitSettingsSession(['.vinaya/hooks'])
-      try {
-        const hooks = join(session.worktreeDir, '.vinaya', 'hooks')
-        expect(session.refused).not.toContain(hooks)
-        const opened = await session.run(writeTo(hooks))
-        expect(opened.exitCode, opened.output).toBe(0)
-        const before = session.refused.map(stateOf)
-        for (const place of session.refused) {
-          const result = await session.run(writeTo(place))
-          expect(result.exitCode, `${place}: ${result.output}`).not.toBe(0)
-        }
-        expect(session.refused.map(stateOf)).toEqual(before)
-      } finally {
-        session.dispose()
-      }
-    },
-    (COMMAND_BUDGET_MS * 2) | 0
-  )
+      },
+      (COMMAND_BUDGET_MS * 2) | 0
+    )
 })

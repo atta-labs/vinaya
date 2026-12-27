@@ -13,6 +13,8 @@ import {
   createLivePublicationState,
   type GeneratedOutputControl
 } from '../actions/live-developer-context'
+import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
+import { EVIDENCE_PLACEHOLDER_TEXT } from '@harness/workflow/checks/evidence-fresh-logic'
 import { BASE, BRANCH, fakeDeps, makeWorld, type World } from '@harness/workflow/tests/live-developer-context-world'
 import { execFileSync } from 'node:child_process'
 import {
@@ -76,6 +78,8 @@ import {
   stagedPullRequestStore,
   withV2DevTools
 } from './flow-v2-live'
+import { runRoundTestsStep, type V2Functions } from './v2-actions'
+import type { TaskInput } from '@harness/workflow/executing/actions'
 import { acquireRoundTestLock, ROUND_TEST_FILE_CONCURRENCY } from './round-test-lock'
 import { runWaitPath } from '../run-control/run-wait'
 import {
@@ -88,6 +92,7 @@ import {
 import {
   changedReviewInputs,
   classifyRoundTestFailure,
+  ROUND_TEST_FILE_BUDGET_MS,
   type RecordedRoundTestFailure
 } from '@harness/workflow/executing/actions'
 import { briefHash, type ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
@@ -369,9 +374,9 @@ const tasks = [
   { id: '2', issue: 102, title: 'Repair', projects: ['cli'], dependsOn: ['1'], conflictsWith: [] }
 ]
 mock.module(sourcePath, () => ({ ...source, createForgeSource: () => ({ getTranche: async () => ({ tasks }) }) }))
-mock.module(issuesPath, () => ({ ...issues, fetchOpenIssuesByLabel: async () => new Map([
+mock.module(issuesPath, () => ({ ...issues, readOpenIssuesByLabel: async () => ({ ok: true, issues: new Map([
   ['repair-fixture', [{ number: 102, body, labels: ['vinaya/tranche:repair-fixture'] }]]
-]) }))
+]) }) }))
 mock.module(factsPath, () => ({ ...facts, fetchForgeFacts: async () => ({
   facts: new Map([['1', { prState: merged ? 'merged' : 'open' }]]), unavailable: false
 }) }))
@@ -505,6 +510,61 @@ const baseTools = (calls: string[]): DevToolContext =>
     }
   }) as unknown as DevToolContext
 
+describe('a saved text always has the Evidence section', () => {
+  const block = `<!-- VINAYA:EVIDENCE:START -->\n${EVIDENCE_PLACEHOLDER_TEXT}\n<!-- VINAYA:EVIDENCE:END -->`
+  const bare = 'Closes #1\n\n## Scope\n\nmore\n'
+  const added = `Closes #1\n\n## Evidence\n\n${block}\n\n## Scope\n\nmore\n`
+  const already = `Closes #1\r\n\r\n## Evidence\r\n${block}\r\n\r\n\r\n## Scope\r\nmore`
+
+  const staging = () => {
+    const dir = repo()
+    const store = stagedPullRequestStore(join(dir, 'run'))
+    const validated: string[] = []
+    const tools = withV2DevTools(baseTools([]), {
+      worktreePath: dir,
+      runId: 'run-1',
+      branch: 'task/1',
+      store,
+      findOpenPullRequest: () => null,
+      onStoragePush: () => {},
+      validateBody: async (_title, body) => {
+        validated.push(body)
+        return { ok: true }
+      }
+    })
+    return { store, tools, validated }
+  }
+
+  test('open saves a text sent without the section with one placeholder block under an Evidence heading', async () => {
+    const { store, tools } = staging()
+    await tools.openPullRequest('t', bare)
+    expect(store.read()?.body).toBe(added)
+  })
+
+  test('update saves a text sent without the section with one placeholder block under an Evidence heading', async () => {
+    const { store, tools } = staging()
+    await tools.openPullRequest('t', already)
+    await tools.updatePullRequestBody(bare)
+    expect(store.read()).toEqual({ title: 't', body: added })
+  })
+
+  test('the validation receives the same text that is saved', async () => {
+    const { store, tools, validated } = staging()
+    await tools.openPullRequest('t', bare)
+    expect(validated).toEqual([added])
+    expect(store.read()?.body).toBe(validated[0])
+  })
+
+  test('a text that has the block is saved byte for byte by open and by update', async () => {
+    const { store, tools, validated } = staging()
+    await tools.openPullRequest('t', already)
+    expect(store.read()?.body).toBe(already)
+    expect(validated).toEqual([already])
+    await tools.updatePullRequestBody(`${already}\r\n`)
+    expect(store.read()?.body).toBe(`${already}\r\n`)
+  })
+})
+
 describe('withV2DevTools', () => {
   test('while no pull request is open: publish is a storage push, open and update stage the body', async () => {
     const dir = repo()
@@ -525,7 +585,7 @@ describe('withV2DevTools', () => {
     const opened = await tools.openPullRequest('Feat(x): y', 'Closes #1')
     expect(opened.ok && (opened.result as unknown as { staged: boolean }).staged).toBe(true)
     await tools.updatePullRequestBody('Closes #1\n\nmore')
-    expect(store.read()).toEqual({ title: 'Feat(x): y', body: 'Closes #1\n\nmore' })
+    expect(store.read()).toEqual({ title: 'Feat(x): y', body: addEvidenceSection('Closes #1\n\nmore') })
     expect(calls).toEqual(['publish'])
   })
 
@@ -2453,6 +2513,10 @@ describe('runRoundTestsLive', () => {
     /** Where `select` writes the `VINAYA_PUSH_BASE` it was started with (`<unset>` when absent). */
     baseFile?: string
     failedRecord?: boolean
+    /** Where `select` writes the arguments it was started with. */
+    selectArgvFile?: string
+    /** Set for an adapter that honours `--review-round`, recording this many left out; absent ignores the option. */
+    leftOut?: number
     /** The runner groups the recorded selection carries (`native.groups`); none when absent. */
     nativeGroups?: { group?: string; runner: string; cwd: string; tests: string[] }[]
     result?: {
@@ -2470,7 +2534,7 @@ describe('runRoundTestsLive', () => {
   // structured last-push result the way the real adapter does. `__DIR__` is the repository's own path.
   const adapterSource = (cfg: Adapter): string => `
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const cfg = ${JSON.stringify(cfg)}
 const cwd = process.cwd()
@@ -2480,6 +2544,8 @@ const dir = join(cwd, '.git', 'vinaya')
 if (process.argv[2] === 'select') {
   if (cfg.baseFile) writeFileSync(cfg.baseFile, process.env.VINAYA_PUSH_BASE ?? '<unset>')
   if (cfg.selectFails) { console.error('refused: no plan'); process.exit(1) }
+  if (cfg.selectArgvFile) writeFileSync(cfg.selectArgvFile, JSON.stringify(process.argv.slice(2)))
+  if (process.argv.includes('--review-round')) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'round-asked'), '') }
   console.log((cfg.selected ?? []).join('\\n'))
   process.exit(0)
 }
@@ -2509,7 +2575,7 @@ if (cfg.result) {
   const r = cfg.result
   writeFileSync(join(dir, 'pre-push-last-result.json'), JSON.stringify({
     version: 1, head, branch: 'task/issue-1', mode: 'ready', outcome: r.outcome,
-    selection: { head, selected: cfg.selected ?? [], ...(r.native === false ? {} : { native: { version: 1, ...(cfg.nativeGroups ? { groups: cfg.nativeGroups } : {}) } }) },
+    selection: { head, selected: cfg.selected ?? [], ...(cfg.leftOut !== undefined && existsSync(join(dir, 'round-asked')) ? { reviewRound: { leftOut: cfg.leftOut } } : {}), ...(r.native === false ? {} : { native: { version: 1, ...(cfg.nativeGroups ? { groups: cfg.nativeGroups } : {}) } }) },
     failed: r.outcome === 'passed' ? [] : (r.failed ?? 'all'), elapsedSeconds: 1,
     recordedAt: new Date().toISOString(), native: { completed: r.completed !== false },
     ...(r.unreported ? { unreported: r.unreported } : {}),
@@ -2574,6 +2640,85 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
     lockRoot: fixtureDir('round-root-'),
     lock: { pollMs: 20, ...ONE_SLOT_HOST },
     installArgv: install.argv
+  })
+
+  describe('small test round', () => {
+    const WORDS = "a review round's smaller plan: 1 test file(s) ran, 7 left out; the required check runs every test"
+
+    /** One round-test step over the live runner and a fake adapter, with the setting as `fns` gives it. */
+    const roundStep = async (adapter: Adapter, fns: Pick<V2Functions, 'roundTestsSetting'>) => {
+      const selectArgvFile = join(fixtureDir('round-select-'), 'argv.json')
+      const { dir } = repoWith({
+        selected: ['a.test.ts'],
+        result: { outcome: 'passed' },
+        leftOut: 7,
+        ...adapter,
+        selectArgvFile
+      })
+      const logs: string[] = []
+      const log = (line: string) => logs.push(line)
+      const task = {
+        worktreePath: dir,
+        runtimeDir: fixtureDir('round-runtime-'),
+        issueNumber: 1,
+        reviewRound: () => 1,
+        v2: {
+          ...fns,
+          log,
+          runRoundTests: ({ head, reviewRound }) =>
+            runRoundTestsLive({ ...common(dir), head, log, ...(reviewRound ? { reviewRound } : {}) })
+        } satisfies Partial<V2Functions>
+      } as unknown as TaskInput
+      const out = await runRoundTestsStep(task, { results: {} } as never)
+      const { result } = JSON.parse(out.stdout) as { result: { outcome: string; detail?: string } }
+      return { result, logs, argv: JSON.parse(readFileSync(selectArgvFile, 'utf8')) as string[] }
+    }
+
+    test('with the setting the adapter is asked for a round’s plan, and the log and detail name it', async () => {
+      const { result, logs, argv } = await roundStep({}, { roundTestsSetting: () => 'change' })
+      expect(argv).toEqual(['select', '--review-round'])
+      expect(result).toMatchObject({ outcome: 'passed', detail: WORDS })
+      expect(logs.some((line) => line.startsWith('round tests: passed') && line.includes(WORDS))).toBe(true)
+    })
+
+    test('a failed small round names the plan first', async () => {
+      const { result, logs } = await roundStep(
+        { exit: 1, result: { outcome: 'failed', failed: ['a.test.ts'] } },
+        { roundTestsSetting: () => 'change' }
+      )
+      expect(result.outcome).toBe('failed')
+      expect(result.detail?.startsWith(WORDS)).toBe(true)
+      expect(logs.some((line) => line.startsWith('round tests: failed for round 1') && line.includes(WORDS))).toBe(true)
+    })
+
+    test('without the setting the command is today’s', async () => {
+      for (const fns of [{}, { roundTestsSetting: () => 'selection' as const }]) {
+        const { result, argv } = await roundStep({}, fns)
+        expect(argv).toEqual(['select'])
+        expect(result.outcome).toBe('passed')
+        expect(result.detail).toBeUndefined()
+      }
+    })
+
+    test('a setting that cannot be read gives today’s command and one log line', async () => {
+      const { logs, argv } = await roundStep(
+        {},
+        {
+          roundTestsSetting: () => {
+            throw new Error('the default branch could not be read')
+          }
+        }
+      )
+      expect(argv).toEqual(['select'])
+      expect(logs.filter((line) => line.includes('could not be read'))).toHaveLength(1)
+    })
+
+    test('an adapter that ignores the option is never said to have run a smaller plan', async () => {
+      const { result, logs, argv } = await roundStep({ leftOut: undefined }, { roundTestsSetting: () => 'change' })
+      expect(argv).toEqual(['select', '--review-round'])
+      expect(result.detail).toBeUndefined()
+      expect(logs.join('\n')).not.toContain('smaller plan')
+    })
   })
 
   describe('the dependencies a round runs on', () => {
@@ -3382,6 +3527,7 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       cfg: {
         headLock?: boolean
         baseFile?: string
+        stableTest?: string
         noStartLine?: boolean
         /** The runner groups the run's recorded selection carries. */
         groups?: { runner: string; cwd: string; tests: string[] }[]
@@ -3392,7 +3538,10 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       } = {}
     ) => {
       const dir = repo()
-      for (const [path, text] of Object.entries(BASE_FILES)) {
+      for (const [path, text] of Object.entries({
+        ...BASE_FILES,
+        ...(cfg.stableTest !== undefined ? { 'stable.test.ts': cfg.stableTest } : {})
+      })) {
         mkdirSync(dirname(join(dir, path)), { recursive: true })
         writeFileSync(join(dir, path), text)
       }
@@ -3625,6 +3774,141 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       )
       expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
     }, 120_000)
+
+    // Let real isolated test processes run while controlling only their shared file budget.
+    const timeAfterThreePasses = (stop: 'during attempt' | 'between attempts') => {
+      const start = Date.now()
+      let now = start
+      let fileRuns = 0
+      return {
+        now: () => now,
+        deadlineAt: start + 4 * ROUND_TEST_FILE_BUDGET_MS,
+        deadlineMs: 4 * ROUND_TEST_FILE_BUDGET_MS,
+        startDeadline: (fire: () => void, ms: number) => {
+          if (ms === ROUND_TEST_FILE_BUDGET_MS) {
+            fileRuns++
+            if (stop === 'during attempt' && fileRuns === 4) fire()
+            if (stop === 'between attempts' && fileRuns === 3) now += ROUND_TEST_FILE_BUDGET_MS
+          }
+          return () => {}
+        }
+      }
+    }
+
+    test.each(['during attempt', 'between attempts'] as const)(
+      'three isolated passes until the time ran out are recorded and logged when time runs out %s',
+      async (stop) => {
+        const { dir, head, base } = repoAtBase(['stable.test.ts'])
+        const logs: string[] = []
+        const result = await runRoundTestsLive({
+          ...common(dir),
+          ...timeAfterThreePasses(stop),
+          head,
+          log: (line) => logs.push(line)
+        })
+        expect(result.outcome).toBe('failed')
+        expect(result.firstFailure).toMatchObject({
+          changed: false,
+          atHead: { attempts: Array.from({ length: 3 }, () => ({ outcome: 'passed' })), timedOut: true },
+          atBase: { outcome: 'passed' }
+        })
+        expect(logs.at(-1)).toContain(
+          `flaky, passing 3 isolated head attempts and the base ${base.slice(0, 12)} run: stable.test.ts`
+        )
+      },
+      60_000
+    )
+
+    test.each(['passed', 'failed'] as const)(
+      'three isolated passes until the time ran out cannot hide a fourth attempt that reported a failure with a %s base',
+      async (baseOutcome) => {
+        const marker = join(fixtureDir('reported-before-timeout-'), 'reported')
+        const { dir, head } = repoAtBase(['stable.test.ts'], {
+          noCaseLines: true,
+          stableTest: `
+import { expect, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
+const report = process.env.VINAYA_JUNIT_REPORT
+const fourth = report?.endsWith('/round-head-junit/0-4.xml')
+const redBase = ${baseOutcome === 'failed'} && report?.includes('/round-base-junit/')
+test('stable', () => expect(fourth || redBase).toBe(false))
+test('hang after the first case reported its result', async () => {
+  if (!fourth) return
+  writeFileSync(${JSON.stringify(marker)}, '')
+  await Bun.sleep(120_000)
+}, 300_000)
+`
+        })
+        const start = Date.now()
+        let fileRuns = 0
+        const logs: string[] = []
+        const result = await runRoundTestsLive({
+          ...common(dir),
+          head,
+          now: () => start,
+          deadlineMs: 4 * ROUND_TEST_FILE_BUDGET_MS,
+          startDeadline: (fire, ms) => {
+            if (ms !== ROUND_TEST_FILE_BUDGET_MS || ++fileRuns !== 4) return () => {}
+            const poll = setInterval(() => {
+              if (existsSync(marker)) fire()
+            }, 50)
+            const fallback = setTimeout(fire, 10_000)
+            return () => {
+              clearInterval(poll)
+              clearTimeout(fallback)
+            }
+          },
+          log: (line) => logs.push(line)
+        })
+        expect(result.firstFailure).toMatchObject({
+          changed: false,
+          names: [],
+          atHead: {
+            timedOut: true,
+            attempts: [
+              ...Array.from({ length: 3 }, () => ({ outcome: 'passed' })),
+              { outcome: 'failed', failedNames: ['stable'] }
+            ]
+          },
+          atBase: { outcome: baseOutcome }
+        })
+        expect(logs.at(-1)).not.toContain('flaky')
+        expect(logs.at(-1)).not.toContain('pre-existing')
+      },
+      60_000
+    )
+
+    test('the ready push keeps five isolated passes even when an unchanged file runs out of time', async () => {
+      const tests = ['stable.test.ts']
+      const { dir, head, base } = repoAtBase(tests)
+      const gate = {
+        passed: false,
+        output: 'stable.test.ts:\n(fail) stable [0.10ms]\n',
+        selection: {
+          version: 1,
+          head,
+          selected: [join(dir, 'stable.test.ts')],
+          mode: 'full',
+          fullCount: 1,
+          native: { base, baseKind: 'merge-base', groups: [{ tests, runner: 'bun', cwd: '.' }] }
+        },
+        failed: [join(dir, 'stable.test.ts')],
+        wallMs: 1
+      } as unknown as Parameters<typeof classifyReadyFailuresLive>[0]['gate']
+      const ruling = await classifyReadyFailuresLive({
+        ...common(dir),
+        ...timeAfterThreePasses('between attempts'),
+        head,
+        gate
+      })
+      expect(ruling.files).toHaveLength(1)
+      expect(ruling.files[0]).toMatchObject({
+        classification: 'blocking',
+        changed: false,
+        atHead: { attempts: Array.from({ length: 3 }, () => ({ outcome: 'passed' })), timedOut: true },
+        atBase: { outcome: 'passed' }
+      })
+    }, 60_000)
 
     test('the ready gate rules each failing file at the exact head and the recorded selection base', async () => {
       const { dir, head, base } = repoAtBase(['stable.test.ts'])
@@ -3952,6 +4236,47 @@ describe('classifying a failing round test file from its reruns', () => {
 
   test('five green head attempts and a green base run are flaky', () => {
     expect(classOf({ atHead: fiveGreen, atBase: green })).toBe('flaky')
+  })
+
+  const threeGreen = { attempts: fiveGreen.attempts.slice(0, 3), timedOut: true as const }
+
+  test('three isolated passes until the time ran out take precedence over a round budget kill', () => {
+    const file = failure({ changed: false, budgetKilled: ['case one'], atHead: threeGreen, atBase: green })
+    expect(classifyRoundTestFailure(file, BASE, { environment: true, allowTimeLimitedFlakes: true })).toMatchObject({
+      classification: 'flaky',
+      reason: 'it passed 3 isolated attempts at the head and passes at the base commit'
+    })
+    expect(classifyRoundTestFailure(file, BASE, { environment: true }).classification).toBe('environment')
+    expect(classifyRoundTestFailure(file, BASE).classification).toBe('blocking')
+  })
+
+  test.each([3, 4])('three isolated passes until the time ran out clear the round with %i passes', (count) => {
+    const file = failure({
+      changed: false,
+      atHead: { ...threeGreen, attempts: fiveGreen.attempts.slice(0, count) },
+      atBase: green
+    })
+    const options = { allowTimeLimitedFlakes: true }
+    expect(classifyRoundTestFailure(file, BASE, options).classification).toBe('flaky')
+    expect(classifyRoundTestFailure(file, BASE).classification).toBe('blocking')
+  })
+
+  const stillBlocking: Array<[string, Partial<RecordedRoundTestFailure>]> = [
+    ['only two passes', { atHead: { ...threeGreen, attempts: threeGreen.attempts.slice(0, 2) } }],
+    ['a failed attempt', { atHead: { ...threeGreen, attempts: [...threeGreen.attempts, { outcome: 'failed' }] } }],
+    [
+      'an attempt with no verdict',
+      { atHead: { ...threeGreen, attempts: [...threeGreen.attempts, { outcome: 'none' }] } }
+    ],
+    ['a cancel', { atHead: { attempts: threeGreen.attempts, detail: 'cancelled' } }],
+    ['a changed file', { changed: true }],
+    ['an unread change set', { changed: undefined }],
+    ['a base run without a verdict', { atBase: { outcome: 'none' } }],
+    ['an older record without the time field', { atHead: { attempts: threeGreen.attempts } }]
+  ]
+  test.each(stillBlocking)('three isolated passes until the time ran out do not clear %s', (_label, extra) => {
+    const file = failure({ changed: false, atHead: threeGreen, atBase: green, ...extra })
+    expect(classifyRoundTestFailure(file, BASE, { allowTimeLimitedFlakes: true }).classification).toBe('blocking')
   })
 
   test('a changed or added file blocks whatever its reruns say', () => {

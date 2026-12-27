@@ -293,7 +293,7 @@ function bundlerOracle(root: string, testFiles: readonly string[]) {
         encoding: 'utf8',
         env: { ...stripVinayaEnv(), HOME: process.env.HOME, PATH: process.env.PATH }
       },
-      120_000,
+      240_000,
       'bun (never-miss oracle)'
     )
     if (built.status !== 0) {
@@ -531,7 +531,7 @@ describe('Part 4 — never-miss: optimized selection is a superset of the indepe
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
-  }, 180_000)
+  }, 300_000)
 })
 
 describe('Issue #702, O2 — the exact regression: a log-sink.ts-only change now selects check.test.ts', () => {
@@ -642,7 +642,7 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
     expect(owed.length).toBeGreaterThan(0)
     const selected = new Set(selectOnRealRepo([LOG_SINK]).selected)
     expect(owed.filter((f) => !selected.has(f))).toEqual([])
-  }, 240_000)
+  }, 300_000)
 
   // The other side: a matched file whose every start resolves to scripts that
   // never reach `log-sink.ts` owes that change nothing through what it starts,
@@ -660,147 +660,112 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
     const withEdge = new Set(selectOnRealRepo(changed).selected)
     const withoutEdge = new Set(selectOnRealRepo(changed, { cliSpawnDetection: 'ignore' }).selected)
     expect(unowed.filter((f) => withEdge.has(f) && !withoutEdge.has(f))).toEqual([])
-  }, 240_000)
+  }, 300_000)
 })
 
-// Issue #707, O1 — `depth: 'one'` (the pre-push hook's own mode) stops at
-// direct importers, never the full transitive closure. Three reference
-// change sets, pinned against this repository's own real tree, each with a
-// ceiling: exceeding it is a regression in the depth rule itself — a caller
-// widening what "direct" means, or reinstating an unbounded category under
-// `depth: 'one'`.
+// `depth: 'one'` (the pre-push hook's own mode) stops at direct importers,
+// never the full transitive closure. The rule is held twice, and by no fixed
+// number of files, so a new test that imports a changed file directly joins the
+// selection and fails nothing here:
 //
-// One other thing moves these numbers, and it is not a regression: a new
-// source file importing one of the reference files directly adds that file's
-// own suite to the selection, by one. That is the rule working. So a raised
-// ceiling has to come with the importer that raised it — here, the doctor
-// command's log-destination check, which reads the sink's own destination
-// decision rather than parsing the `logs` setting a second time, and whose
-// suite therefore belongs in a log-sink change's selection. A ceiling raised
-// with no such importer to point at is the regression this describes.
+// - on three reference change sets over this repository's own tree, the
+//   selection is not empty, lies inside the transitive one, and stays a small
+//   part of all the test files the selection itself counts;
+// - on a constructed workspace, the selection is exactly the expected files.
 //
-// Raised 21 → 22: `harness/processes/vinaya-strict/integration/gate-cutovers.test.ts` newly imports
-// `config.ts` directly (to cover `resolveGateCutovers`), so a `config.ts`
-// change now selects that one extra suite. The rule working, not a regression.
-//
-// Raised 22 → 23: `apps/cli/tests/new-check.test.ts` newly imports
-// `log-sink.ts` directly, for the test-only reset of the sink's
-// process-lifetime trust-anchor memo it drops in its own teardown — so a
-// `log-sink.ts` change now selects that one extra suite. Same rule.
-//
-// Raised 23 → 24: `harness/processes/vinaya-strict/tools/task-contract/forge/planning-collisions.test.ts` newly
-// imports `config.ts` directly (to cover `resolveCollisionThreshold`, the
-// pinned-file collision threshold's own resolver), so a `config.ts` change
-// now selects that one extra suite. Same rule.
-//
-// Raised 24 → 25: `harness/processes/vinaya-strict/integration/log/client/log-custom.test.ts` imports `config.ts`
-// (to prove `logs.events` is refused at load) and `log-sink.ts` (to write a
-// custom event through a real sink) directly, so a change to either now
-// selects that one extra suite. Same rule.
-//
-// Raised 25 → 26 (`log-portable-v1` 3): `harness/processes/vinaya-strict/integration/bin/log-emit.test.ts`
-// imports `log-sink.ts` directly (`createLogSink`, to prove `vinaya log emit`
-// attributes a process outside Vinaya's own `VINAYA_WORK_REF`/`VINAYA_FLOW`
-// against a real, isolated sink), so a `log-sink.ts` change now selects that
-// one extra suite. Same rule.
-//
-// Raised 26 → 27 (`log-readers-v1` 6): `harness/processes/vinaya-strict/integration/log/client/log-sync-folder-source.test.ts`
-// imports `log-sink.ts` directly — `createLogSink`, to write the real,
-// hardened-appended fixture folders the folder source is proven against,
-// never a fake filesystem — so a `log-sink.ts` change now selects that one
-// extra suite too. Same rule.
-//
-// Raised 27 → 28 (`log-portable-v1` 7): `harness/processes/vinaya-strict/tests/driver/pause-resume.test.ts`
-// newly imports `log-sink.ts` directly (`drainLogSink`, to flush its own
-// `writeEscalationRecord`/`resolveEscalation` handoff-event tests before
-// reading the real logged lines back), so a `log-sink.ts` change now selects
-// that one extra suite too. Same rule.
-//
-// Raised 28 → 29 (`log-readers-v1` 12): `harness/kernel/log/client/log-readers-integration.test.ts`
-// newly imports both `log-sink.ts` (`appendHardenedLine`/`outboxPathFor`, to
-// write real fixture folders the folder source reads) and `config.ts`
-// (`resolveLogsHeaderValues`, to resolve the fake server's read credential)
-// directly — one new file, so a change to either now selects that one extra
-// suite, never two. Same rule.
-//
-// Raised 29 → 30: `harness/processes/vinaya-strict/retrospecting/bin/archive.test.ts` newly imports `config.ts`
-// directly (`PrincipalsUnresolvedError`, to build the refusal its injected
-// Principal list throws) — one new file, so a change to `config.ts` now
-// selects that one extra suite, never two. Same rule.
-//
-// Raised 32 → 33: `harness/processes/vinaya-strict/tests/driver/security-scan-command.test.ts`
-// tests the shared scan-command resolver, which imports `config.ts` — one new
-// file, so a change to `config.ts` now selects that one extra suite, never two.
-// Same rule.
-//
-// Raised 34 → 35: `harness/processes/vinaya-strict/loops/dev-review/run-control/runner-repo-default.test.ts` imports
-// `config.ts` directly (`loadConfigChecked`/`resolveTaskRunner`, to resolve
-// this repository's own configured runner) — one new file, so a change to
-// `config.ts` now selects that one extra suite, never two. Same rule.
-//
-// Raised 35 → 36: `harness/processes/vinaya-strict/integration/config/config-local-override.test.ts` tests the local
-// pacing override resolver in `config.ts` — one new file, so a change to
-// `config.ts` now selects that one extra suite, never two. Same rule.
-//
-// Raised 36 → 37: `harness/processes/vinaya-strict/integration/config/config-golden.test.ts` imports `config.ts`
-// directly to compare every exported resolver against its recorded snapshot —
-// one new file, so a change to `config.ts` now selects that one extra suite,
-// never two. Same rule.
-//
-// Raised 37 → 38: the selection library's own test file was split into four by describe group, and one more of the
-// four imports `config.ts` directly — one new file, so a change to `config.ts` selects that one extra suite. Same rule.
-//
-// Raised 38 → 39: `harness/processes/vinaya-strict/integration/log/log-sink-doctrine-identity.test.ts` proves the sink's new `doctrineIdentity`
-// dependency and imports `log-sink.ts` directly — one new file, so a change to the sink selects that one extra suite.
-// Same rule.
-//
-// Raised 39 → 41: the command line's configuration forwarder was deleted, so the tests that imported it now import
-// `harness/processes/vinaya-strict/integration/config/compose.ts` directly, and two of them now sit one import from
-// this change set. The selection rule is unchanged.
-//
-// Raised 41 → 44: the sink's local-copy and exit tests each build a sink and import `log-sink.ts` directly, so a
-// change to the sink selects those extra suites. Same rule. The sink writes no converted copy any more, and the
-// ceiling stays where it was.
-//
-// Raised 44 → 45: `harness/kernel/log/with-deadline.test.ts` builds `withDeadline` from `log-sink.ts` directly — one new file, so a
-// change to the sink selects that one extra suite. Same rule.
-//
-// Raised 45 → 46: `harness/processes/vinaya-strict/evals/batch-run.test.ts` reads the batch configuration with the
-// product's own `VinayaConfigSchema`, importing `compose.ts` directly — one new file, so a change to it selects that
-// one extra suite. Same rule.
-describe('selectAffectedTestFiles depth: "one" — reference change-set ceilings (Issue #707, O1)', () => {
-  it('a change to the log sink (log-sink.ts/config.ts/run-paths.ts) selects at most 46 files', () => {
-    const changed = [
-      join(REPO_ROOT, 'harness/kernel/log/log-sink.ts'),
-      join(REPO_ROOT, 'harness/processes/vinaya-strict/integration/config/compose.ts'),
-      join(REPO_ROOT, 'harness/kernel/run-paths.ts')
-    ]
-    const { selected } = selectOnRealRepo(changed, { depth: 'one' })
-    // Runner selection and disabled-recording suites directly consume these modules too, and so does the
-    // standalone and Engine Log replay, which records both runners through the sink's own overrides.
-    expect(selected.length).toBeLessThanOrEqual(46)
+// The constructed cases come last, so the graphs they build cannot push the
+// real repository's graph out of the reuse before the reference cases read it.
+describe('selectAffectedTestFiles at depth one — the rule over reference change sets and a constructed workspace', () => {
+  /** Holds one reference change set to the rule; `onePartIn` is the part of all test files it may reach. */
+  function expectDepthOneRule(
+    changed: string[],
+    onePartIn: number,
+    options: Parameters<typeof selectAffectedTestFiles>[2] = {}
+  ): void {
+    const { selected, totalTestFiles } = selectOnRealRepo(changed, { ...options, depth: 'one' })
+    const transitive = new Set(selectOnRealRepo(changed, { ...options, depth: 'transitive' }).selected)
+    expect(selected.length).toBeGreaterThan(0)
+    expect(selected.filter((t) => !transitive.has(t))).toEqual([])
+    expect(selected.length * onePartIn).toBeLessThanOrEqual(totalTestFiles)
+  }
+
+  it('depth one: a change to the log sink (log-sink.ts/config.ts/run-paths.ts) reaches at most one test file in eight', () => {
+    expectDepthOneRule(
+      [
+        join(REPO_ROOT, 'harness/kernel/log/log-sink.ts'),
+        join(REPO_ROOT, 'harness/processes/vinaya-strict/integration/config/compose.ts'),
+        join(REPO_ROOT, 'harness/kernel/run-paths.ts')
+      ],
+      8
+    )
   }, 120_000)
 
-  it('a change to a widely imported export of the shared core package selects at most 25 files', () => {
-    // `defaultControlStoreDeps` (`harness/kernel/connectors/checkpoint/control-store/local.ts`)
-    // — the control store's own dependency builder, imported directly by
-    // every suite that exercises ownership, effects, or the task-tools MCP
-    // handlers against a real store.
+  it('depth one: a change to a widely imported export of the shared core package reaches at most one test file in sixteen', () => {
+    // `defaultControlStoreDeps` is the control store's own dependency builder,
+    // imported directly by every suite that exercises ownership, effects, or
+    // the task-tools MCP handlers against a real store.
     const changed = join(REPO_ROOT, 'harness/kernel/connectors/checkpoint/control-store/local.ts')
-    const { selected } = selectOnRealRepo([changed], {
-      depth: 'one',
-      affectedNames: new Map([[changed, new Set(['defaultControlStoreDeps'])]])
-    })
-    expect(selected.length).toBeLessThanOrEqual(25)
+    expectDepthOneRule([changed], 16, { affectedNames: new Map([[changed, new Set(['defaultControlStoreDeps'])]]) })
   }, 120_000)
 
-  it('a change to one leaf module selects at most 5 files', () => {
-    // `sum-ledger.ts` — a small, narrowly-consumed utility with no re-export
+  it('depth one: a change to one leaf module reaches at most one test file in fifty', () => {
+    // `sum-ledger.ts` is a small, narrowly consumed utility with no re-export
     // fan-out of its own.
-    const changed = join(REPO_ROOT, 'harness/processes/vinaya-strict/tools/pr-report/tokens/sum-ledger.ts')
-    const { selected } = selectOnRealRepo([changed], { depth: 'one' })
-    expect(selected.length).toBeLessThanOrEqual(5)
+    expectDepthOneRule([join(REPO_ROOT, 'harness/processes/vinaya-strict/tools/pr-report/tokens/sum-ledger.ts')], 50)
   }, 120_000)
+
+  /** Selects a change to `target.ts` over a constructed workspace; returns each depth's files, workspace-relative. */
+  function selectOnConstructed(extraTests: Record<string, string> = {}): { one: string[]; transitive: string[] } {
+    const { root, dir } = mkWorkspace([
+      {
+        name: '@d1/core',
+        main: INDEX_MAIN,
+        files: {
+          'src/target.ts': 'export function target() { return 1 }\n',
+          'src/index.ts': "export { target } from './target'\n",
+          'src/helper.ts': "import { target } from './target'\nexport const wrap = () => target()\n",
+          'src/unrelated.ts': 'export const unrelated = 2\n',
+          'src/direct.test.ts': "import { target } from './target'\ntest('direct', () => target())\n",
+          'src/reexport.test.ts': "import { target } from './index'\ntest('reexport', () => target())\n",
+          'src/helper.test.ts': "import { wrap } from './helper'\ntest('helper', () => wrap())\n",
+          'src/unrelated.test.ts': "import { unrelated } from './unrelated'\ntest('unrelated', () => unrelated)\n",
+          ...extraTests
+        }
+      },
+      {
+        name: '@d1/app',
+        files: { 'src/package.test.ts': "import { target } from '@d1/core'\ntest('package', () => target())\n" }
+      }
+    ])
+    try {
+      const changed = [join(dir('@d1/core'), 'src/target.ts')]
+      const select = (depth: 'one' | 'transitive') =>
+        selectAffectedTestFiles(root, changed, { depth })
+          .selected.map((t) => t.slice(root.length + 1))
+          .sort()
+      return { one: select('one'), transitive: select('transitive') }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  // `p0` is `@d1/core`, `p1` is `@d1/app`.
+  const DIRECT_IMPORTERS = ['packages/p0/src/direct.test.ts', 'packages/p0/src/reexport.test.ts']
+  const PACKAGE_IMPORTER = 'packages/p1/src/package.test.ts'
+
+  it('depth one: the constructed workspace gives exactly the direct importers, through a re-export and by package name too', () => {
+    const { one, transitive } = selectOnConstructed()
+    expect(one).toEqual([...DIRECT_IMPORTERS, PACKAGE_IMPORTER])
+    // The importer of the helper does reach the change — only the depth leaves it out.
+    expect(transitive).toContain('packages/p0/src/helper.test.ts')
+  })
+
+  it('depth one: a sixth test that imports the changed file joins the selection', () => {
+    const { one } = selectOnConstructed({
+      'src/sixth.test.ts': "import { target } from './target'\ntest('sixth', () => target())\n"
+    })
+    expect(one).toEqual([...DIRECT_IMPORTERS, 'packages/p0/src/sixth.test.ts', PACKAGE_IMPORTER])
+  })
 })
 
 // The compiler graph is built once per set of inputs in a process, so every

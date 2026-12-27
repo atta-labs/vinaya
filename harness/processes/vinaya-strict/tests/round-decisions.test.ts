@@ -33,6 +33,7 @@ import {
   appendRefusalReceipt,
   createActions,
   readinessCauseOf,
+  readRefusalReceipts,
   refusalLedgerPath,
   repairFindingRecorded,
   type TaskInput
@@ -101,6 +102,8 @@ interface Launch {
 }
 
 interface Scenario {
+  /** When set, the open pull request reads conflicting, in the files this answers at each read. */
+  conflictFiles?: () => string[]
   /** The gate results in turn; the last repeats. */
   gates?: Array<{ code: number; output: string }>
   policy?: Partial<ReviewPolicy>
@@ -347,6 +350,12 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
     fetchSourceRevision: () => 'revision',
     fetchCiConclusion: () => 'green',
     ...QUIET_FORGE_GATES,
+    ...(scenario.conflictFiles
+      ? {
+          fetchMergeableState: () => (world.prOpen ? 'CONFLICTING' : 'MERGEABLE'),
+          fetchConflictingFiles: scenario.conflictFiles
+        }
+      : {}),
     fetchIssueRulingsAfterBrief: () => [],
     fetchRulings: () => [],
     fetchLoopHistory: () => ({
@@ -429,6 +438,8 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   const assumptionFields: boolean[] = []
   const contestFields: boolean[] = []
   const facts = (): DeveloperPromptFacts => ({
+    scratch: '/scratch',
+    platform: 'linux',
     brief,
     objectives: { objectives: world.objectives, version: objectivesVersion(world.objectives) },
     rulings: [],
@@ -1078,6 +1089,36 @@ for (const agent of AGENTS) {
     })
   })
 
+  describe(`a stalled turn names its cause (${agent})`, () => {
+    const causes = (observed: Observed) =>
+      observed.rawEvents.filter((event) => event.event === 'paused').map((event) => event.cause)
+    const changesNothingAfterFirst = (attempt: number, world: World) =>
+      attempt === 1 ? { output: confident(90), act: () => world.commit(true) } : { output: confident(90) }
+
+    test('a Developer that changed nothing gives developer-stalled, with the same pause text', async () => {
+      const observed = await run(agent, { gates: [{ code: 1, output: '' }], developer: changesNothingAfterFirst })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(causes(observed)).toEqual(['developer-stalled'])
+      expect(readPauseState(observed.world.runtimeDir, TASK)?.detail).toBe(
+        `head ${observed.world.remote} unchanged after dispatch; no named failure for this head — the developer pushed nothing for the gate to judge`
+      )
+    })
+
+    test('a conflict that stays gives conflict-unresolved, with the same pause text', async () => {
+      // A different file at each read, so the two stalls are never one repeated failure.
+      let reads = 0
+      const observed = await run(agent, {
+        conflictFiles: () => [`file-${'abcdefgh'[reads++]}.ts`],
+        developer: changesNothingAfterFirst
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(causes(observed)).toEqual(['conflict-unresolved'])
+      expect(readPauseState(observed.world.runtimeDir, TASK)?.detail).toMatch(
+        /^head [0-9a-f]{40} unchanged after dispatch; conflict never resolved \(file\(s\): file-[a-h]\.ts\)$/
+      )
+    })
+  })
+
   describe(`stalled no-push turns are bounded (${agent})`, () => {
     test('two stalled turns with no named failure pause infrastructure through the assessment', async () => {
       const observed = await run(agent, {
@@ -1537,6 +1578,116 @@ describe('a widen-only request through the controller acceptance', () => {
       const judged = await judge(ask('Need `packages/log/src/a.ts`', decisions))
       expect(judged.decision).not.toBe('correction')
       expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+    }
+  })
+})
+
+describe('a ruling restarts the refusals in a row', () => {
+  const refusal = (id: string, extra: Partial<RefusalReceipt> = {}): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    tool: 'publish_changes',
+    ...extra
+  })
+  const ruling = (id: string): RefusalReceipt => ({ id: `ruling:${id}`, kind: 'ruling' })
+  /** A turn result the controller refuses and charges: a question the brief already settles. */
+  const refusedResult = {
+    turnResult: {
+      schemaVersion: 1,
+      status: 'needs_ruling',
+      summary: 's',
+      rulingRequest: { question: 'which name?', decisions: ['proceed_as_briefed'] },
+      sourceUses: null
+    }
+  }
+  const claim = {
+    turnResult: {
+      schemaVersion: 1,
+      status: 'blocked',
+      summary: 's',
+      blocker: { kind: 'tooling_unavailable', detail: 'GitHub' },
+      sourceUses: null
+    }
+  }
+
+  /** Stores `receipts` in a task's ledger and judges `turn` with the step that reads it. */
+  async function judged(receipts: readonly RefusalReceipt[], turn: unknown = refusedResult) {
+    const runtimeDir = fixtureDir('ruling-restart-')
+    const paused: Array<{ reason: string; detail: string }> = []
+    const task = {
+      runtimeDir,
+      issueNumber: 7,
+      branch: 'task/x/1',
+      worktreePath: '/missing',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      loopState: initialLoopState({
+        loopId: 'loop-1',
+        task: 7,
+        reviewers: ['reviewer', 'security'],
+        models: {},
+        maxRounds: 5,
+        maxTaskMinutes: 0
+      }),
+      reviewRound: () => 1,
+      remoteHead: () => 'h0',
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      handoff: { pause: (request: { reason: string; detail: string }) => paused.push(request) },
+      bound: { findOpenPrForBranch: () => ({ number: 70, branch: 'task/x/1' }), readWorktreeHead: () => 'h1' },
+      rateLimitReader: () => '{}'
+    } as unknown as TaskInput
+    const ledger = refusalLedgerPath(runtimeDir, 7)
+    for (const receipt of receipts) appendRefusalReceipt(ledger, receipt)
+    expect(readRefusalReceipts(ledger)).toHaveLength(receipts.length)
+    await (createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>)({
+      nodeId: 'validate-developer-output',
+      action: 'vinaya.validate-developer-output',
+      results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [turn] } } as never
+    })
+    return paused
+  }
+  const capped = (paused: ReadonlyArray<{ detail: string }>) =>
+    paused.some((pause) => pause.detail.includes("the Developer's refusals reached the task's bound"))
+
+  test('two refusals, a ruling and one more do not pause; the same ledger without the line does', async () => {
+    expect(await judged([refusal('a'), refusal('b'), ruling('1')])).toEqual([])
+    const without = await judged([refusal('a'), refusal('b')])
+    expect(capped(without)).toBe(true)
+    expect(without[0]?.detail).toContain('3 consecutive')
+    // The commit-gate part of the run restarts with it, so a held push takes nothing from before the line.
+    const gate = (id: string) => refusal(id, { check: 'commit-hook' })
+    const held = refusal('p', { check: 'pre-push-hook', disposition: 'after_reset' })
+    expect(tallyRefusals([gate('a'), ruling('1'), refusal('c'), held])).toMatchObject({ consecutive: 1, total: 2 })
+  })
+
+  test('three refusals after the line pause', async () => {
+    const paused = await judged([ruling('1'), refusal('a'), refusal('b')])
+    expect(capped(paused)).toBe(true)
+    expect(paused[0]?.detail).toContain('3 consecutive')
+  })
+
+  test('twenty refusals in all pause with lines between them', async () => {
+    const receipts = Array.from({ length: 19 }, (_, i) => [refusal(`r${i}`), ruling(`${i}`)]).flat()
+    const paused = await judged(receipts)
+    expect(capped(paused)).toBe(true)
+    expect(paused[0]?.detail).toContain('20 refusals')
+  })
+
+  test('a wait for a reset or an outage, and spent waits, are judged the same with the line after', async () => {
+    const wait = (id: string, errorClass?: string) =>
+      refusal(id, { round: 1, disposition: 'after_reset', ...(errorClass === undefined ? {} : { errorClass }) })
+    // A line naming the round, too: the round's readers leave it out by its kind.
+    const line: RefusalReceipt = { ...ruling('1'), round: 1 }
+    const rounds = [
+      [wait('a')],
+      [wait('a', 'dependency_unavailable')],
+      Array.from({ length: 21 }, (_, i) => wait(`w${i}`))
+    ]
+    for (const receipts of rounds) {
+      const before = await judged(receipts, claim)
+      expect(before).toHaveLength(1)
+      expect(await judged([...receipts, line], claim)).toEqual(before)
+      for (const read of [newestRoundRefusalWaitsForReset, newestRoundRefusalIsOutage, roundWaitsSpent])
+        expect(read([...receipts, line], 1)).toBe(read(receipts, 1))
     }
   })
 })

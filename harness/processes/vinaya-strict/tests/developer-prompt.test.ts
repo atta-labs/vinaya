@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
 
 import type { StepNodeResult } from '@attalabs/vinaya-engine'
+import { GUARD_REASONS, type GuardReason } from '@harness/kernel/isolation/guard-reasons'
 import {
   buildDeveloperDeltaPacket,
   buildDeveloperFullPacket,
@@ -13,21 +14,31 @@ import { publishingInstructionLine } from '../loops/dev-review/driver/driver-hel
 import { renderDeveloperDoctrineBlock } from '../loops/dev-review/driver/developer-dispatch'
 import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
 import { turnResultInstruction } from '../loops/dev-review/driver/turn-result'
-import { encodeLoopState, recordedVerdicts } from '../executing/actions'
+import { encodeLoopState, recordedRoundTests, recordedVerdicts, renderRoundTestsSection } from '../executing/actions'
 import {
   conflictMergeText,
   type DeveloperPromptFacts,
   developerPrompt,
+  developerPromptWithRulings,
+  rulingEntries,
   ASSUMPTIONS_NOTE_V2,
-  FLOW_V2_NOTE,
-  TEST_RUN_RULE_V2,
+  BESIDE_NOTE_V2,
+  testRunRuleV2,
+  flowV2Note,
+  shellRulesBlock,
   roundTestFailureOf,
   withDefaultMergeConflict
 } from '../executing/developer-prompt'
 import type { TaskInput } from '../executing/actions'
 import { runRoundTestsStep } from '../loops/dev-review/v2/v2-actions'
 
+const SCRATCH = '/runtime/engine-runs/7/scratch'
+const TEST_RUN_RULE_V2 = testRunRuleV2(SCRATCH)
+const FLOW_V2_NOTE = flowV2Note(SCRATCH)
+
 const FACTS: DeveloperPromptFacts = {
+  scratch: SCRATCH,
+  platform: 'linux',
   brief: '# Frozen brief\nDo the one thing.\n\n**Revision:** abc',
   objectives: { objectives: [{ id: 'O1', text: 'It works' }], version: 'v1' },
   rulings: ['PR ruling: keep going.'],
@@ -93,6 +104,7 @@ function loopRound1(f: DeveloperPromptFacts): string {
   const round1Prompt = [
     renderDeveloperDoctrineBlock(f.doctrine as string),
     `When your work is ready, ${publishingInstructionLine()}`,
+    shellRulesBlock(f.scratch, f.platform),
     `Principal ruling on this pause:\n\n${f.issueRulings.map((r, i) => `${i + 1}. ${r}`).join('\n')}\n`,
     `Kept work: this task's worktree holds work left unpublished by an earlier pause, kept as it is by the driver — dirty file(s): ${f.keptWork?.dirtyFiles.join(', ')}; ${f.keptWork?.aheadCount} commit(s) ahead of the remote. It is this task's own earlier work. Continue it and publish it through \`publish_changes\`; do not discard it, and do not refuse the task because of it. Pre-flight item 1 ("Clean status") accepts exactly this kept work: any other uncommitted change still fails it.`,
     turnResultInstruction(f.round),
@@ -178,21 +190,6 @@ describe("the Engine Developer's prompt is today's loop prompt", () => {
     expect(developerPrompt('Develop the task Task 7.', ROUND2, reviewResults, { resumeSessionId: SESSION })).toBe(
       loopReviewRound(ROUND2)
     )
-  })
-
-  test('the first turn after a resume from a ruling carries the rulings in their own words, once', () => {
-    const ruled = {
-      ...ROUND2,
-      issueRulings: ['Choose option A: set the probe line to golf.'],
-      rulings: ['Accept the narrower scope.'],
-      rulingsOwed: true
-    }
-    const owed = developerPrompt('x', ruled, reviewResults, { resumeSessionId: SESSION })
-    expect(owed).toContain('Choose option A: set the probe line to golf.')
-    expect(owed).toContain('Accept the narrower scope.')
-    const later = developerPrompt('x', { ...ruled, rulingsOwed: false }, reviewResults, { resumeSessionId: SESSION })
-    expect(later).not.toContain('Choose option A: set the probe line to golf.')
-    expect(later).toBe(loopReviewRound({ ...ruled, rulingsOwed: false }))
   })
 
   test('round 1 carries each block, in the loop order', () => {
@@ -465,6 +462,40 @@ describe('the assumptions instruction, in version 2 only', () => {
   })
 })
 
+describe('the cases beside the change, in version 2 only', () => {
+  const later = { develop: mech(0), 'build-revision-handoff': mech(0, JSON.stringify(handoff)) }
+  const times = (prompt: string) => prompt.split(BESIDE_NOTE_V2).length - 1
+
+  test('a version 2 first turn and a later one that answers findings hold the text once, after the assumptions text', () => {
+    const first = developerPrompt('', { ...FACTS, flow: 'v2' }, {})
+    const answering = developerPrompt('x', { ...ROUND2, flow: 'v2' }, later, { resumeSessionId: SESSION })
+    expect(answering).toContain('R1-CR-1')
+    for (const prompt of [first, answering]) {
+      expect(times(prompt)).toBe(1)
+      expect(prompt).toContain(`${ASSUMPTIONS_NOTE_V2}\n\n${BESIDE_NOTE_V2}`)
+    }
+  })
+
+  test('a version 1 turn is told nothing of it', () => {
+    expect(times(developerPrompt('', FACTS, {}))).toBe(0)
+    expect(times(developerPrompt('x', ROUND2, later, { resumeSessionId: SESSION }))).toBe(0)
+  })
+
+  test('it names what to look at, what to repair, and what a turn that may only answer does', () => {
+    expect(BESIDE_NOTE_V2).toContain('before you report `completed`')
+    expect(BESIDE_NOTE_V2).toContain('who else reads, writes or starts what you changed')
+    expect(BESIDE_NOTE_V2).toContain('fails, gets no answer, happens twice, or starts again after a restart')
+    expect(BESIDE_NOTE_V2).toContain('repair a case that does not hold and give it a test')
+    expect(BESIDE_NOTE_V2).toContain('a turn which may only answer repairs nothing')
+  })
+
+  test('it asks for at most four `Beside:` entries, or `Beside: none` with how the turn looked', () => {
+    expect(BESIDE_NOTE_V2).toContain('one entry per case and at most four, each starting with `Beside:`')
+    expect(BESIDE_NOTE_V2).toContain('naming the file, the case and the test or line that shows it holds')
+    expect(BESIDE_NOTE_V2).toContain('report one entry `Beside: none` with how you looked')
+  })
+})
+
 describe('the Developer’s optional focused test and no evidence refresh, in version 2 only', () => {
   test('a version 2 turn may run one plain focused test per input set and writes no receipt; a version 1 turn is not told so', () => {
     const v2 = developerPrompt('', { ...FACTS, flow: 'v2' }, {})
@@ -583,9 +614,16 @@ describe('a round sent back on a failed selected test', () => {
     )
   })
 
-  test('names the flaky files apart, as failures not to fix, when another file still blocks', () => {
+  test.each([3, 5])('names a slow file and its %i isolated passes for the Developer and reviewers', (count) => {
     const BASE = 'b'.repeat(40)
-    const attempts = Array.from({ length: 5 }, () => ({ outcome: 'passed' as const }))
+    const attempts = Array.from({ length: count }, () => ({ outcome: 'passed' as const }))
+    const flaky = {
+      ...failure('pkg/flaky.test.ts', 'pkg'),
+      changed: false,
+      ...(count === 3 ? { names: ['slow case'], budgetKilled: ['slow case'] } : {}),
+      atHead: { attempts, ...(count === 3 ? { timedOut: true } : {}) },
+      atBase: { outcome: 'passed' }
+    }
     const results = {
       'dispatch-reviewers': dispatched,
       'run-round-tests': mech(
@@ -596,11 +634,7 @@ describe('a round sent back on a failed selected test', () => {
           result: {
             outcome: 'failed',
             baseCommit: BASE,
-            firstFailure: {
-              ...failure('pkg/flaky.test.ts', 'pkg'),
-              atHead: { attempts },
-              atBase: { outcome: 'passed' }
-            },
+            firstFailure: flaky,
             otherFailures: [failure('pkg/new.test.ts', 'pkg')]
           }
         })
@@ -611,8 +645,16 @@ describe('a round sent back on a failed selected test', () => {
     expect(text).toContain(
       'they are flaky, not part of finding T1, and do not block the round. Do not try to fix them in this task.'
     )
-    expect(text).toContain('- `pkg/flaky.test.ts` at `pkg/flaky.test.ts:3`')
-    // A round whose only failing file is flaky carries no red round at all.
+    expect(text).toContain(`- \`pkg/flaky.test.ts\` at \`pkg/flaky.test.ts:3\`: passed ${count} isolated attempts`)
+    const record = recordedRoundTests(results)
+    if (record === null) throw new Error('expected a round test result')
+    const review = renderRoundTestsSection(record)
+    expect(review).toContain(`class: flaky; reason: it passed ${count} isolated attempts at the head`)
+    if (count === 3) {
+      expect(text).not.toMatch(/(?:5|five) isolated attempts/)
+      expect(review).not.toMatch(/(?:5|five) isolated attempts/)
+    }
+    // The Developer still sees the flaky file when review feedback alone requires a revision.
     const only = {
       ...results,
       'run-round-tests': mech(
@@ -623,16 +665,13 @@ describe('a round sent back on a failed selected test', () => {
           result: {
             outcome: 'failed',
             baseCommit: BASE,
-            firstFailure: {
-              ...failure('pkg/flaky.test.ts', 'pkg'),
-              atHead: { attempts },
-              atBase: { outcome: 'passed' }
-            }
+            firstFailure: flaky
           }
         })
       )
     }
-    expect(roundTestFailureOf(only)).toBeNull()
+    expect(roundTestFailureOf(only)).toContain(`passed ${count} isolated attempts at the head`)
+    expect(roundTestFailureOf(only)).not.toContain('finding T1')
   })
 
   test('lists the pre-existing failing files apart, as failures on the default branch not to fix', () => {
@@ -917,5 +956,135 @@ describe('merge left open: the prompt of such a turn', () => {
     const prompt = developerPrompt('', { ...FACTS, openMergeFiles: [] }, {})
     expect(prompt).toContain('No file is left in conflict: publish only through the driver-run tools')
     expect(prompt).not.toMatch(/git merge/)
+  })
+})
+
+describe('a ruling not yet given', () => {
+  const ISSUE = 'Choose option A: set the probe line to golf.'
+  const PR = 'Accept the narrower scope.'
+  const ruled = { ...ROUND2, issueRulings: [ISSUE], rulings: [PR], givenRulings: [] as string[] }
+  const times = (text: string, part: string) => text.split(part).length - 1
+  const resumed = { resumeSessionId: SESSION }
+  const keys = (issue: readonly string[], pr: readonly string[] = []) =>
+    [...rulingEntries(issue, `issue:${briefHash(FACTS.brief)}`), ...rulingEntries(pr, 'pr:open')].map(
+      (entry) => entry.key
+    )
+
+  test('rides in its own words in a continued session, from the Issue and from the pull request', () => {
+    const built = developerPromptWithRulings('x', ruled, reviewResults, resumed)
+    expect(times(built.prompt, ISSUE)).toBe(1)
+    expect(times(built.prompt, PR)).toBe(1)
+    expect(built.heldRulings).toEqual(keys([ISSUE], [PR]))
+    const later = developerPromptWithRulings('x', { ...ruled, givenRulings: built.heldRulings }, reviewResults, resumed)
+    expect(later.heldRulings).toEqual([])
+    expect(later.prompt).toBe(loopReviewRound(ruled))
+  })
+
+  test('is told apart from one with the same words by its list and its place in it', () => {
+    const again = { ...ruled, issueRulings: [ISSUE, ISSUE], rulings: [ISSUE], givenRulings: keys([ISSUE]) }
+    const built = developerPromptWithRulings('x', again, reviewResults, resumed)
+    expect(built.heldRulings).toEqual([keys([ISSUE, ISSUE])[1]!, keys([], [ISSUE])[0]!])
+  })
+
+  test('stands once before a pull request, where both lists are the Issue’s', () => {
+    const before = { ...ruled, rulings: [ISSUE], pullRequest: null }
+    const built = developerPromptWithRulings('x', before, reviewResults, resumed)
+    expect(times(built.prompt, ISSUE)).toBe(1)
+    expect(built.prompt).not.toContain('Principal rulings on this pull request:')
+    expect(built.heldRulings).toEqual(keys([ISSUE]))
+  })
+
+  test('rides once in a turn that only opens the pull request, and a given one not at all', () => {
+    const answer = { develop: mech(0), 'check-mergeability': sentBack({ kind: 'open-pull-request' }) }
+    const before = { ...ruled, rulings: [ISSUE], pullRequest: null }
+    const owed = developerPromptWithRulings('x', before, answer, resumed)
+    expect(times(owed.prompt, ISSUE)).toBe(1)
+    expect(owed.heldRulings).toEqual(keys([ISSUE]))
+    const given = developerPromptWithRulings('x', { ...before, givenRulings: keys([ISSUE]) }, answer, resumed)
+    expect(given.prompt).not.toContain(ISSUE)
+    expect(given.heldRulings).toEqual([])
+  })
+
+  test('is held by a fresh session’s whole prompt whether or not it was given before', () => {
+    for (const results of [{}, reviewResults]) {
+      const built = developerPromptWithRulings('x', { ...ruled, givenRulings: keys([ISSUE], [PR]) }, results)
+      expect(built.prompt).toContain(ISSUE)
+      expect(built.prompt).toContain(PR)
+      expect(built.heldRulings).toEqual(keys([ISSUE], [PR]))
+    }
+  })
+
+  test('is left out of a continued session when the caller keeps no record', () => {
+    const prompt = developerPrompt('x', { ...ruled, givenRulings: null }, reviewResults, resumed)
+    expect(prompt).not.toContain(ISSUE)
+    expect(prompt).not.toContain(PR)
+  })
+})
+
+describe('a ruling not yet given, after its list restarted', () => {
+  const WORDS = 'Proceed.'
+  const resumed = { resumeSessionId: SESSION }
+  const before = { ...ROUND2, issueRulings: [WORDS], rulings: [WORDS], pullRequest: 70, givenRulings: [] as string[] }
+  const given = () => developerPromptWithRulings('x', before, reviewResults, resumed).heldRulings
+
+  test('rides again when posted with the same words under a superseding brief', () => {
+    const brief = '# Frozen brief\nDo the widened thing.'
+    const after = { ...before, brief, rulings: [], givenRulings: given() }
+    const built = developerPromptWithRulings('x', after, reviewResults, resumed)
+    expect(built.prompt).toContain('Principal ruling on this pause:\n\n1. Proceed.')
+  })
+
+  test('rides again when posted with the same words on a later pull request', () => {
+    const after = { ...before, issueRulings: [], pullRequest: 71, givenRulings: given() }
+    const built = developerPromptWithRulings('x', after, reviewResults, resumed)
+    expect(built.prompt).toContain('Principal rulings on this pull request:\n\n1. Proceed.')
+  })
+})
+
+describe('the shell rules a new Developer session is told', () => {
+  const block = shellRulesBlock(SCRATCH, 'darwin')
+  const never = ['force-push', 'hook-bypass', 'default-branch']
+  const unlisted = ['output-into-file', 'tool-not-allowed', 'subagent', 'other', 'unknown']
+  const reasons = Object.keys(GUARD_REASONS) as GuardReason[]
+  const lines = block.split('\n').filter((line) => line.startsWith('- '))
+  const namesOf = (line: string) => line.slice(2, line.indexOf(':')).split(', ')
+
+  test('holds one permitted way from the guard’s table for each group of its reasons', () => {
+    const listed = lines.flatMap(namesOf)
+    expect([...listed].sort()).toEqual(reasons.filter((reason) => !unlisted.includes(reason)).sort())
+    for (const line of lines.filter((line) => !line.endsWith(': never permitted'))) {
+      const way = line.slice(line.indexOf(':') + 2)
+      expect(namesOf(line).some((name) => GUARD_REASONS[name as GuardReason].instead.includes(way))).toBe(true)
+      expect(way).not.toContain('where this role may write files')
+    }
+    const protectedLine = lines.filter((line) => line.endsWith(': never permitted'))
+    expect(protectedLine).toHaveLength(1)
+    expect(namesOf(protectedLine[0] as string).sort()).toEqual([...never].sort())
+  })
+
+  test('names the scratch folder and stays short with a long one', () => {
+    expect(block).toContain(`\`${SCRATCH}\``)
+    const long = '/Users/someone/.vinaya/runtime/an-owner-a-repository-name/engine-runs/12345/scratch'
+    expect(shellRulesBlock(long, 'darwin').length).toBeLessThanOrEqual(1500)
+  })
+
+  test('names zsh and its two habits for a Mac, and no shell for Linux', () => {
+    expect(block).toContain('Commands run in zsh')
+    expect(block).toContain('a file pattern that matches nothing stops the command')
+    expect(block).toContain('an unquoted variable is not split into words')
+    const linux = shellRulesBlock(SCRATCH, 'linux')
+    expect(linux).not.toMatch(/zsh|bash|shell:/)
+    expect(linux).toContain(SCRATCH)
+  })
+
+  test('is in the first prompt of a session and no prompt names $TMPDIR', () => {
+    const first = developerPrompt('x', { ...FACTS, flow: 'v2', platform: 'darwin' }, {})
+    expect(first.split(shellRulesBlock(SCRATCH, 'darwin')).length - 1).toBe(1)
+    const sessionless = developerPrompt('x', { ...ROUND2, flow: 'v2' }, reviewResults)
+    expect(sessionless).toContain(shellRulesBlock(SCRATCH, 'linux'))
+    const resumed = developerPrompt('x', { ...ROUND2, flow: 'v2' }, reviewResults, { resumeSessionId: SESSION })
+    expect(resumed).toContain(`write its whole output once to a file under \`${SCRATCH}\``)
+    expect(resumed).not.toContain('Shell rules.')
+    for (const prompt of [first, sessionless, resumed]) expect(prompt).not.toContain('TMPDIR')
   })
 })

@@ -34,11 +34,18 @@ import {
 import { storedEvents, storedSpans } from '@harness/kernel/gates/checks/runner/local-copy-probe'
 import {
   FORGE_OUTAGE_PAUSE_DETAIL,
-  MAX_INFRASTRUCTURE_RETRIES
+  MAX_INFRASTRUCTURE_RETRIES,
+  rateLimitPauseDetail
 } from '@harness/workflow/loops/dev-review/driver/round-assess'
+import { signInPauseDetail } from '@harness/workflow/loops/dev-review/driver/sign-in-refusal'
 import { cleanupWorlds, type LoopWorld, makeWorld, outboxLines, withWorldEnv } from './dev-review-loop-harness'
+import { escalationFactsFor, personRecordsOf, raiseInAnotherProcess } from './person-span-support'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { createLineReader, latestOpenStart, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { runRecorder } from '@harness/kernel/log/run-recorder'
 import {
+  askPersonAgain,
+  readEscalationRecord,
   effortForRun,
   type EscalationFacts,
   escalationIdFor,
@@ -264,6 +271,24 @@ describe('renderPauseComment (pure) — O1: every pause reason renders its detai
       expect(body).not.toContain('A Principal ruling is needed')
     }
   })
+
+  for (const [agent, command] of [
+    ['claude', 'claude auth login'],
+    ['codex', 'codex login']
+  ] as const)
+    it(`${agent} signed out: the pull request and Issue comments name the sign-in command and ask for no ruling`, () => {
+      const detail = signInPauseDetail(agent)
+      for (const body of [
+        renderPauseComment(682, 'infrastructure', detail),
+        renderNoPushStopComment(631, 'task/issue-631', 'infrastructure', detail)
+      ]) {
+        expect(body).toContain(`\`${command}\``)
+        expect(body).toContain('No Principal ruling is needed')
+        expect(body).toContain('the run goes on by itself')
+        expect(body).not.toContain('A Principal ruling is needed')
+        expect(body).not.toContain('vinaya:ruling')
+      }
+    })
 
   it('says a running loop picks up a ruling and reserves --resume for a stopped process', () => {
     const body = renderPauseComment(682, 'escalation', 'a decision is needed')
@@ -667,6 +692,34 @@ describe('a sandbox capability refusal pauses once for the Operator and is never
   })
 })
 
+/** Answers an escalation from a second process, as a later start or a task tool does. */
+function resolveInAnotherProcess(
+  task: number,
+  escalationId: string,
+  pr: number | null,
+  decision: 'resume' | 'cancel',
+  by: string,
+  from = 'from-another-process'
+): string {
+  const module = join(import.meta.dir, '../../loops/dev-review/driver/pause-resume.ts')
+  const script = `import { resolveEscalation } from ${JSON.stringify(module)}
+resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, ${JSON.stringify(from)})
+process.exit(0)`
+  const run = spawnSyncBudgeted(process.execPath, ['-e', script], {
+    env: {
+      ...stripVinayaEnv(),
+      HOME: process.env.HOME,
+      VINAYA_RUNTIME_DIR: process.env.VINAYA_RUNTIME_DIR,
+      VINAYA_TASK: process.env.VINAYA_TASK,
+      VINAYA_REPO: process.env.VINAYA_REPO
+    },
+    cwd: process.cwd(),
+    encoding: 'utf8'
+  })
+  if (run.status !== 0) throw new Error(`the second process failed: ${run.stderr}`)
+  return run.stderr
+}
+
 /**
  * An escalation is a person the harness asks and, later, their answer: `writeEscalationRecord` writes
  * `log.person.asked` and `resolveEscalation` writes `log.person.answered`. These drive both directly, in-process
@@ -709,32 +762,6 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
       spans: () => folders.flatMap((f) => storedSpans(f)).filter((s) => s.name.startsWith('vinaya.person ')),
       earlier: () => outboxLines(world).filter((e) => e.kind === 'handoff')
     }
-  }
-
-  /** Answers an escalation from a second process, as a later start or a task tool does. */
-  function resolveInAnotherProcess(
-    task: number,
-    escalationId: string,
-    pr: number | null,
-    decision: 'resume' | 'cancel',
-    by: string
-  ): void {
-    const module = join(import.meta.dir, '../../loops/dev-review/driver/pause-resume.ts')
-    const script = `import { resolveEscalation } from ${JSON.stringify(module)}
-resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, 'from-another-process')
-process.exit(0)`
-    const run = spawnSyncBudgeted(process.execPath, ['-e', script], {
-      env: {
-        ...stripVinayaEnv(),
-        HOME: process.env.HOME,
-        VINAYA_RUNTIME_DIR: process.env.VINAYA_RUNTIME_DIR,
-        VINAYA_TASK: process.env.VINAYA_TASK,
-        VINAYA_REPO: process.env.VINAYA_REPO
-      },
-      cwd: process.cwd(),
-      encoding: 'utf8'
-    })
-    if (run.status !== 0) throw new Error(`the second process failed: ${run.stderr}`)
   }
 
   it('asks one person, with the ruling command to answer, and asks nothing again on an idempotent rerun of the identical pause', async () => {
@@ -890,6 +917,89 @@ process.exit(0)`
   })
 })
 
+describe('a pause that asked nobody records no answer', () => {
+  afterEach(cleanupWorlds)
+
+  it.each([
+    ['the run', 'driver-self', 'infrastructure-retry'],
+    ['a ruling', 'principal', '123-1']
+  ])('a pause that asked nobody records no answer when %s resumes it', async (_who, by, from) => {
+    const world = makeWorld()
+    const facts = escalationFactsFor(world, { reason: 'infrastructure', retriedByItself: true })
+
+    await withWorldEnv(world, async () => {
+      raiseInAnotherProcess(facts)
+      const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+      const warnings = resolveInAnotherProcess(facts.task, escalationId, facts.pr, 'resume', by, from)
+      expect(warnings).toBe('')
+    })
+
+    const seen = personRecordsOf(world)
+    expect(seen.asked()).toEqual([])
+    expect(seen.spans()).toEqual([])
+  })
+})
+
+describe('an infrastructure pause comment says the run tries again', () => {
+  const retries = 'The run tries again by itself, up to five times'
+  const onlyThen = 'a Principal ruling is needed only once these tries are used up'
+  const before = 'A Principal ruling is needed before this can continue'
+
+  it('an infrastructure pause comment says the run tries again, on a pull request', () => {
+    const body = renderPauseComment(682, 'infrastructure', 'the child exited')
+    expect(body).toContain(retries)
+    expect(body).toContain(onlyThen)
+    expect(body).not.toContain(before)
+  })
+
+  it('an infrastructure pause comment says the run tries again, on the Issue, and keeps the marker line', () => {
+    const body = renderNoPushStopComment(631, 'task/issue-631', 'infrastructure', 'the child exited', undefined, 2)
+    expect(body).toContain(retries)
+    expect(body).toContain(onlyThen)
+    expect(body).not.toContain(before)
+    expect(body).toContain(principalRulingMarker(631, 3))
+    expect(body).toContain('vinaya task run --issue 631')
+  })
+
+  it('an infrastructure pause comment says the run tries again, and every other comment reads as before', () => {
+    const others: [PauseReason, string, string, string][] = [
+      ['escalation', 'a decision is needed', before, 'A Principal ruling is needed before this can continue. Post it'],
+      [
+        'infrastructure',
+        rateLimitPauseDetail(2),
+        'No Principal ruling is needed. Once the limit has reset, resume with:',
+        'No Principal ruling is needed. Once the limit has reset, continue with:'
+      ],
+      [
+        'infrastructure',
+        "Usage limit: claude's usage limit was reached",
+        'No Principal ruling is needed. Once the limit has reset, resume with:',
+        'No Principal ruling is needed. Once the limit has reset, continue with:'
+      ],
+      [
+        'infrastructure',
+        FORGE_OUTAGE_PAUSE_DETAIL,
+        'The run waits five minutes and continues once GitHub answers',
+        'The run waits five minutes and continues once GitHub answers'
+      ],
+      [
+        'sandbox_refused',
+        'the sandbox refused a command',
+        'the loop does not retry this by itself',
+        'the loop does not retry this by itself'
+      ]
+    ]
+    for (const [reason, detail, onPr, onIssue] of others) {
+      const pr = renderPauseComment(682, reason, detail)
+      const issue = renderNoPushStopComment(631, 'task/issue-631', reason, detail)
+      expect(pr).toContain(onPr)
+      expect(issue).toContain(onIssue)
+      expect(pr).not.toContain(retries)
+      expect(issue).not.toContain(retries)
+    }
+  })
+})
+
 // --- the run's effort -------------------------------------------------------------
 
 describe('effort — held across every way a run continues', () => {
@@ -932,5 +1042,115 @@ describe('effort — held across every way a run continues', () => {
     expect(
       renderNoPushStopComment(631, 'task/issue-631', 'escalation', 'refused', { agent: 'claude', effort: 'xhigh' })
     ).toContain('vinaya task run --issue 631 --agent claude --effort xhigh --runner vinaya-engine')
+  })
+})
+
+describe('a repeated question', () => {
+  afterEach(cleanupWorlds)
+
+  /** Every record of a world's local copy, as the Log's own reader reads it. */
+  function recordsOf(world: LoopWorld): OtelRecord[] {
+    const logs = join(world.runtimeDir, 'logs')
+    const lines = createLineReader('local-copy')
+    return readdirSync(logs, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap((entry) =>
+        readdirSync(join(logs, entry.name))
+          .filter((name) => /\.(traces|logs)\.jsonl$/.test(name))
+          .flatMap((name) => readFileSync(join(logs, entry.name, name), 'utf8').split('\n'))
+      )
+      .filter((line) => line.trim() !== '')
+      .flatMap((line) => lines.readLine(line).records)
+  }
+  const askedOf = (world: LoopWorld) =>
+    recordsOf(world).filter((r) => r.kind === 'started' && r.name === 'vinaya.person.asked')
+  const spansOf = (world: LoopWorld) =>
+    recordsOf(world).filter((r) => r.kind === 'span' && r.name.startsWith('vinaya.person '))
+  const openIn = (world: LoopWorld, traceId: string) =>
+    latestOpenStart(recordsOf(world), 'vinaya.person.asked', traceId)
+
+  /** Raises the pause in another process, then repeats its question from this one, as the watch does. */
+  async function repeat(facts: EscalationFacts): Promise<string> {
+    raiseInAnotherProcess(facts)
+    const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+    const record = readEscalationRecord(facts.task, escalationId)
+    if (record === null) throw new Error('the escalation was not stored')
+    askPersonAgain(record)
+    await runRecorder().drain()
+    return escalationId
+  }
+
+  it('is not written for a pause the run retries by itself', async () => {
+    const world = makeWorld()
+    const facts = escalationFactsFor(world, { reason: 'infrastructure', retriedByItself: true })
+
+    await withWorldEnv(world, async () => {
+      await repeat(facts)
+    })
+
+    expect(personRecordsOf(world).asked()).toEqual([])
+  })
+
+  it('is a record of its own on the first question’s span, saying the same at the same time', async () => {
+    const world = makeWorld()
+
+    await withWorldEnv(world, async () => {
+      await repeat(escalationFactsFor(world, { reason: 'infrastructure' }))
+    })
+
+    const [first, second, ...more] = askedOf(world)
+    expect(more).toEqual([])
+    expect(second?.spanId).toBe(first?.spanId)
+    expect(second?.traceId).toBe(first?.traceId)
+    expect(second?.time).toBe(first?.time)
+    expect(second?.eventId).toBeTruthy()
+    expect(second?.eventId).not.toBe(first?.eventId)
+    for (const name of ['vinaya.person.why', 'vinaya.person.how_to_answer', 'vinaya.person.decision'])
+      expect(second?.attributes[name]).toBe(first?.attributes[name])
+  })
+
+  it.each(['the same process', 'another process'])('is closed by one answer from %s', async (where) => {
+    const world = makeWorld()
+    const facts = escalationFactsFor(world, { reason: 'infrastructure' })
+
+    await withWorldEnv(world, async () => {
+      const escalationId = await repeat(facts)
+      if (where === 'another process')
+        resolveInAnotherProcess(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang')
+      else resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await runRecorder().drain()
+    })
+
+    const first = askedOf(world)[0]
+    expect(askedOf(world)).toHaveLength(2)
+    expect(openIn(world, first?.traceId ?? '')).toBeUndefined()
+    expect(spansOf(world)).toHaveLength(1)
+    expect(spansOf(world)[0]?.startTime).toBe(first?.time)
+  })
+
+  it('belongs to the run of the second raise when the pause was raised twice', async () => {
+    const world = makeWorld()
+    const facts = escalationFactsFor(world, { reason: 'infrastructure', runId: 'run-1' })
+    let secondRaisedAt = ''
+
+    await withWorldEnv(world, async () => {
+      raiseInAnotherProcess(facts)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      const escalationId = await repeat({ ...facts, runId: 'run-2' })
+      secondRaisedAt = readEscalationRecord(facts.task, escalationId)?.recordedAt ?? ''
+      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await runRecorder().drain()
+    })
+
+    const [first, repeated, ...more] = [...askedOf(world)].sort((a, b) => (BigInt(a.time) < BigInt(b.time) ? -1 : 1))
+    expect(more).toEqual([])
+    expect(repeated?.traceId).not.toBe(first?.traceId)
+    expect(repeated?.time).toBe(String(BigInt(Date.parse(secondRaisedAt)) * 1_000_000n))
+    expect(openIn(world, repeated?.traceId ?? '')).toBeUndefined()
+    expect(spansOf(world)).toHaveLength(1)
+    expect(spansOf(world)[0]?.traceId).toBe(repeated?.traceId)
+    expect(spansOf(world)[0]?.startTime).toBe(repeated?.time)
+    // The first run's question stays open, as it does with no repeat.
+    expect(openIn(world, first?.traceId ?? '')?.time).toBe(first?.time)
   })
 })

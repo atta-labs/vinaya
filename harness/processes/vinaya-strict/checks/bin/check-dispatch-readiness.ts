@@ -303,6 +303,25 @@ export function priorTrancheArchivalFindings(resolution: {
   ]
 }
 
+/** The blockers that report a read that failed, so they say nothing about the task. */
+const FAILED_READ_BLOCKERS: ReadonlySet<DispatchBlockerClass> = new Set<DispatchBlockerClass>([
+  'issue-read-failed',
+  'depends-on-read-failed'
+])
+
+/**
+ * A blocker's message as this check prints it: a failed read is marked
+ * `severity:infra` right after `dispatch-gate `, the only place the loop reads
+ * the mark. Added here and not in `dispatch-gate.ts`, whose messages the second
+ * readiness program prints too — the first-push gate lets a push go on when it
+ * finds the mark in that program's output.
+ */
+function printedMessage(blockerClass: DispatchBlockerClass, message: string): string {
+  return FAILED_READ_BLOCKERS.has(blockerClass)
+    ? message.replace(/^dispatch-gate /, 'dispatch-gate severity:infra ')
+    : message
+}
+
 /**
  * The gate's verdict on `input` plus the premise re-assertion, as the exit
  * code — the gate is skipped (its result unknown) when the Principal list
@@ -326,7 +345,7 @@ function exitWithGateVerdict(
           schema: CHECK_SCHEMA_VERSION,
           check: CHECK_NAME,
           severity: 'error',
-          message: detail.message,
+          message: printedMessage(detail.class, detail.message),
           agent_recovery_prompt: recoveryPromptFor(detail.class)
         })
       }
@@ -354,7 +373,10 @@ function exitWithGateVerdict(
 async function runIssueMode(issueNumber: number): Promise<void> {
   const issueRead = fetchIssueJson(issueNumber)
   if (issueRead.outcome === 'failed') {
-    fail(issueReadFailedMessage('dispatch-gate', issueNumber, issueRead.error), recoveryPromptFor('issue-read-failed'))
+    fail(
+      printedMessage('issue-read-failed', issueReadFailedMessage('dispatch-gate', issueNumber, issueRead.error)),
+      recoveryPromptFor('issue-read-failed')
+    )
   }
   if (issueRead.outcome === 'missing') {
     fail(

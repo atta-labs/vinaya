@@ -1,7 +1,7 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
@@ -748,5 +748,27 @@ describe('a staged review input reused across runs in one process', () => {
     expect(again[0]).toBe(second[0])
     expect(again[1]).toBe(second[1])
     expect(built).toBe(buildsBefore)
+  })
+
+  test('a shared copy a removal left part-way is staged again, never reused', () => {
+    const { worktree, head } = repoWithCommit()
+    const stager = createVinayaReviewInputStager({
+      root: fixtureDir('review-input-root-'),
+      task: 9,
+      worktreePath: worktree,
+      judgedHead: () => head,
+      readHead: () => head,
+      baseOf: () => 'base-sha',
+      brief: () => 'the brief',
+      prBody: () => 'the body',
+      diff: () => 'diff',
+      priorFindings: () => 'findings'
+    })
+    const dir = stager.stage(1)?.dir as string
+    // What a removal does before it fails: it unlocks the copy and deletes some of what it holds.
+    chmodSync(dir, 0o700)
+    rmSync(join(dir, 'code.ts'), { force: true })
+    const again = stager.stageAttempt(1, 'reviewer', 1)
+    expect(readFileSync(join(again?.dir as string, 'code.ts'), 'utf8')).toBe('export const x = 1\n')
   })
 })

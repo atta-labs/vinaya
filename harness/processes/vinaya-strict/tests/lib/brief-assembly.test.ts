@@ -18,6 +18,8 @@ import {
   readFileAtRevision,
   readinessForRender,
   registeredCheckNames,
+  repeatUnansweredReads,
+  type RepeatableForgeReads,
   repoBriefCommandFacts,
   step0InstallCommand,
   resolveBoundaryPaths,
@@ -1208,16 +1210,45 @@ describe('readinessForRender — what a preview and a start each hand the render
  * lets `forge-write.ts` route such an edit through `assembleAndRenderBrief`
  * instead of leaving the whole-brief render dormant.
  *
- * The lookup itself (`createForgeSource(...).getTranche(slug)`) goes through
+ * The live read (`createForgeSource(...).getTranche(slug)`) goes through
  * the forge-state `gh` module, whose `execFileSync('gh', ...)`
  * calls run against a `PATH` snapshotted into a module-level constant at
  * import time — a PATH-boundary fake bin placed after that snapshot is
- * silently ignored, so only the local, network-free guard (no resolvable
- * repo at all) is unit-testable here; the same live-network gap
- * `apps/cli/tests/commands/brief-render.test.ts` documents for
- * `assembleAndRenderBrief`'s own forge reads.
+ * silently ignored, so these cases hand the lookup its reader instead.
  */
 describe('resolveTrancheTaskId', () => {
+  const withRepo = async (run: () => Promise<void>): Promise<void> => {
+    const originalRepo = process.env.VINAYA_REPO
+    process.env.VINAYA_REPO = 'test-owner/test-repo'
+    try {
+      await run()
+    } finally {
+      if (originalRepo === undefined) delete process.env.VINAYA_REPO
+      else process.env.VINAYA_REPO = originalRepo
+    }
+  }
+  const listed = { tranche: async () => ({ tasks: [{ id: '1', issue: 501 } as never] }) }
+
+  it('leaves a failed read as a failure, never an empty answer', () =>
+    withRepo(async () => {
+      const reads = {
+        tranche: async (): Promise<never> => {
+          throw new Error('error connecting to api.github.com')
+        }
+      }
+      await expect(resolveTrancheTaskId('fixture-tranche', 501, reads)).rejects.toThrow('error connecting')
+    }))
+
+  it('gives the number of a task in the list', () =>
+    withRepo(async () => {
+      expect(await resolveTrancheTaskId('fixture-tranche', 501, listed)).toBe('1')
+    }))
+
+  it('gives nothing for a task the list does not hold', () =>
+    withRepo(async () => {
+      expect(await resolveTrancheTaskId('fixture-tranche', 502, listed)).toBeNull()
+    }))
+
   it('returns null when the repo cannot be resolved at all', () => {
     const originalRepo = process.env.VINAYA_REPO
     delete process.env.VINAYA_REPO
@@ -1515,5 +1546,192 @@ describe('dispatchPremiseRefusals', () => {
   it('readFileAtRevision returns the revision’s bytes untrimmed, and null for an absent path', () => {
     expect(readFileAtRevision('HEAD', 'cancel.ts', repoDir)).toBe('export const signal = new AbortController()\n')
     expect(readFileAtRevision('HEAD', 'gone.ts', repoDir)).toBeNull()
+  })
+})
+
+describe('a brief read that got no answer', () => {
+  const connectionLost = () =>
+    Object.assign(new Error('Command failed: gh issue list'), { stderr: 'error connecting to api.github.com\n' })
+  const TASKS = { tasks: [] }
+  const OPEN_ISSUES = { ok: true as const, issues: new Map() }
+  const FACTS = { facts: new Map() }
+  const UNANSWERED_ISSUES = { ok: false as const, reason: 'read ECONNRESET', noResponse: true as const }
+  const UNANSWERED_FACTS = { facts: new Map(), noResponse: true as const }
+
+  /** The three reads, each serving its queued outcomes in turn (a thrown `Error` is thrown), then its answer. */
+  function scripted(queued: { tranche?: unknown[]; openIssues?: unknown[]; taskFacts?: unknown[] }) {
+    const calls = { tranche: 0, openIssues: 0, taskFacts: 0 }
+    const waits: number[] = []
+    const next = async <T>(name: keyof typeof calls, answer: T): Promise<T> => {
+      const outcome = queued[name]?.[calls[name]++]
+      if (outcome instanceof Error) throw outcome
+      return (outcome ?? answer) as T
+    }
+    const reads: RepeatableForgeReads = {
+      tranche: () => next('tranche', TASKS),
+      openIssues: () => next('openIssues', OPEN_ISSUES),
+      taskFacts: () => next('taskFacts', FACTS)
+    }
+    const repeated = repeatUnansweredReads(reads, async (ms) => {
+      waits.push(ms)
+    })
+    return { repeated, calls, waits }
+  }
+
+  it("repeats the read of the plan's tasks once and hands on the answer", async () => {
+    const s = scripted({ tranche: [connectionLost()] })
+    expect(await s.repeated.tranche('fixture')).toBe(TASKS)
+    expect(s.calls.tranche).toBe(2)
+    expect(s.waits).toEqual([2000])
+  })
+
+  it('repeats the read of the open Issues once and hands on the answer', async () => {
+    const s = scripted({ openIssues: [UNANSWERED_ISSUES] })
+    expect(await s.repeated.openIssues('fixture')).toBe(OPEN_ISSUES)
+    expect(s.calls.openIssues).toBe(2)
+    expect(s.waits).toEqual([2000])
+  })
+
+  it('repeats the read of the merge facts once and hands on the answer', async () => {
+    const s = scripted({ taskFacts: [UNANSWERED_FACTS] })
+    expect(await s.repeated.taskFacts('fixture', [])).toBe(FACTS)
+    expect(s.calls.taskFacts).toBe(2)
+    expect(s.waits).toEqual([2000])
+  })
+
+  it("throws the fourth failure of the plan's tasks after waits of two, five and fifteen seconds", async () => {
+    const failures = [connectionLost(), connectionLost(), connectionLost(), connectionLost()]
+    const s = scripted({ tranche: failures })
+    await expect(s.repeated.tranche('fixture')).rejects.toBe(failures[3])
+    expect(s.calls.tranche).toBe(4)
+    expect(s.waits).toEqual([2000, 5000, 15000])
+  })
+
+  it('returns the fourth failure of the two other reads as it is', async () => {
+    const lastIssues = { ...UNANSWERED_ISSUES, reason: 'the last one' }
+    const lastFacts = { ...UNANSWERED_FACTS }
+    const issues = scripted({ openIssues: [UNANSWERED_ISSUES, UNANSWERED_ISSUES, UNANSWERED_ISSUES, lastIssues] })
+    const facts = scripted({ taskFacts: [UNANSWERED_FACTS, UNANSWERED_FACTS, UNANSWERED_FACTS, lastFacts] })
+    expect(await issues.repeated.openIssues('fixture')).toBe(lastIssues)
+    expect(await facts.repeated.taskFacts('fixture', [])).toBe(lastFacts)
+    expect(issues.waits).toEqual([2000, 5000, 15000])
+    expect(facts.waits).toEqual([2000, 5000, 15000])
+  })
+
+  for (const [answer, message] of [
+    ['a refusal', 'gh: Bad credentials (HTTP 401)'],
+    ['a rate limit', 'GraphQL: API rate limit exceeded for user ID 1.']
+  ] as const) {
+    it(`asks once for ${answer}, with no wait`, async () => {
+      const failed = { ok: false as const, reason: message }
+      const unavailable = { facts: new Map() }
+      const s = scripted({ tranche: [new Error(message)], openIssues: [failed], taskFacts: [unavailable] })
+      await expect(s.repeated.tranche('fixture')).rejects.toThrow(message)
+      expect(await s.repeated.openIssues('fixture')).toBe(failed)
+      expect(await s.repeated.taskFacts('fixture', [])).toBe(unavailable)
+      expect(s.calls).toEqual({ tranche: 1, openIssues: 1, taskFacts: 1 })
+      expect(s.waits).toEqual([])
+    })
+  }
+
+  it('asks once for an answer without the Issue', async () => {
+    const without = { ok: true as const, issues: new Map([['fixture', []]]) }
+    const s = scripted({ openIssues: [without] })
+    expect(await s.repeated.openIssues('fixture')).toBe(without)
+    expect(s.calls.openIssues).toBe(1)
+    expect(s.waits).toEqual([])
+  })
+})
+
+describe('a start builds its reads with the repeats', () => {
+  const ASSEMBLY = join(dirname(fileURLToPath(import.meta.url)), '../../tools/task-contract/brief-assembly.ts')
+  const ISSUE = {
+    number: 11,
+    title: '[fixture] 1 — Fix(cli): The fixture task',
+    body: 'fixture body',
+    state: 'OPEN',
+    labels: [{ name: 'vinaya/tranche:fixture' }],
+    milestone: null
+  }
+
+  /**
+   * Runs one read of `forgeReadsOf`, given only the wait, in a process of its
+   * own: a stand-in `gh` on its `PATH` and a stand-in `fetch` below it, the one
+   * the read goes through losing its first connection.
+   */
+  async function runRead(read: string, lose: 'gh' | 'network', data: unknown) {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-start-reads-'))
+    try {
+      const lost = join(dir, 'lost')
+      if (lose !== 'gh') writeFileSync(lost, '')
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/bin/sh\nif [ ! -f '${lost}' ]; then : > '${lost}'; echo 'error connecting to api.github.com' >&2; exit 1; fi\nif [ "$1" = "api" ]; then echo '[]'; exit 0; fi\ncat '${join(dir, 'issues.json')}'\n`
+      )
+      chmodSync(join(dir, 'gh'), 0o755)
+      writeFileSync(join(dir, 'issues.json'), JSON.stringify([ISSUE]))
+      writeFileSync(
+        join(dir, 'run.ts'),
+        `const { forgeReadsOf } = await import(${JSON.stringify(ASSEMBLY)})
+let requests = 0
+globalThis.fetch = (async () => {
+  requests++
+  if (${lose === 'network'} && requests === 1) {
+    throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) })
+  }
+  return new Response(${JSON.stringify(JSON.stringify({ data }))}, { headers: { 'content-type': 'application/json' } })
+}) as unknown as typeof fetch
+const waits: number[] = []
+const reads = forgeReadsOf({ owner: 'acme', repo: 'widgets' }, async (ms: number) => {
+  waits.push(ms)
+})
+const answer = await ${read}
+console.log(JSON.stringify({ answer, waits, requests }, (_, v) => (v instanceof Map ? [...v] : v)))
+`
+      )
+      const result = await spawnBudgetedAsync(['bun', join(dir, 'run.ts')], {
+        cwd: REPO_ROOT,
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_TOKEN: 'fixture-token' }
+      })
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout.trim().split('\n').at(-1) as string)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it("answers the read of the plan's tasks after one lost connection", async () => {
+    const out = await runRead("reads.tranche('fixture')", 'gh', null)
+    expect(out.answer.tasks.map((t: { id: string; issue: number }) => [t.id, t.issue])).toEqual([['1', 11]])
+    expect(out.waits).toEqual([2000])
+  })
+
+  it('answers the read of the open Issues after one lost connection', async () => {
+    const data = { repository: { tranche_fixture: { nodes: [{ number: 11, body: 'b', labels: { nodes: [] } }] } } }
+    const out = await runRead("reads.openIssues('fixture')", 'network', data)
+    expect(out.answer).toEqual({ ok: true, issues: [['fixture', [{ number: 11, body: 'b', labels: [] }]]] })
+    expect(out.waits).toEqual([2000])
+    expect(out.requests).toBe(2)
+  })
+
+  it('answers the read of the merge facts after one lost connection', async () => {
+    const data = {
+      repository: {
+        i_11_issue: {
+          state: 'OPEN',
+          stateReason: null,
+          closedAt: null,
+          assignees: { totalCount: 0 },
+          labels: { nodes: [] },
+          timelineItems: { nodes: [] }
+        },
+        i_11_ref: null,
+        i_11_prs: { nodes: [] }
+      }
+    }
+    const out = await runRead("reads.taskFacts('fixture', [{ id: '1', issue: 11 }])", 'network', data)
+    expect(out.answer.map(([id]: [string]) => id)).toEqual(['1'])
+    expect(out.waits).toEqual([2000])
+    expect(out.requests).toBe(2)
   })
 })

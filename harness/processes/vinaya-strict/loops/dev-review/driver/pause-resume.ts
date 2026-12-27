@@ -52,6 +52,7 @@ import {
   loadLoopState,
   MAX_INFRASTRUCTURE_RETRIES
 } from './round-assess.js'
+import { SIGN_IN_COMMANDS, signInAgentFromDetail } from './sign-in-refusal.js'
 import { removedRunnerRefusal } from '../run-control/task-run-engine.js'
 import { readIfExists } from './reviewer-dispatch.js'
 import { rulingNamesEscalation } from './developer-dispatch.js'
@@ -195,6 +196,10 @@ export function sanitizePublicPauseDetail(raw: string): string {
 const SANDBOX_REFUSED_COMMENT_REMEDY =
   "the agent's sandbox could not run a command on this host, which only a change to the host fixes (the escalation packet names the remedy)."
 
+/** What an infrastructure pause comment says about ruling: true at every pause of a series, so it takes no count. */
+const INFRASTRUCTURE_RETRIES_SENTENCE =
+  'The run tries again by itself, up to five times, and a Principal ruling is needed only once these tries are used up.'
+
 /** Exactly `<!-- vinaya:loop:paused:<reason> -->` — carries no verdict grammar (Traps to avoid). */
 export function pauseMarker(reason: PauseReason): string {
   return `<!-- ${COMMENT_MARKER_PREFIX_CURRENT}:loop:paused:${reason} -->`
@@ -228,6 +233,8 @@ export type PauseInvocation = {
   task?: number
   branch?: string
   resumeCommand?: string
+  /** True when nothing will retry this pause, so its comment promises no retry. */
+  notRetried?: boolean
 }
 
 /**
@@ -257,6 +264,7 @@ export function renderPauseComment(
   task?: number
 ): string {
   const resume = pauseContinueCommand(invocation, task)
+  const signedOut = signInAgentFromDetail(detail)
   return [
     `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
     '',
@@ -266,7 +274,11 @@ export function renderPauseComment(
         ? 'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; resume with this command only when that process has stopped:'
         : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
           ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
-          : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
+          : signedOut !== null
+            ? `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; resume with this command only when that process has stopped:`
+            : reason === 'infrastructure' && !invocation?.notRetried
+              ? `${INFRASTRUCTURE_RETRIES_SENTENCE} A loop process still running then picks up a posted ruling by itself; use this command only when that process has stopped:`
+              : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
     '',
     '```',
     resume,
@@ -436,11 +448,28 @@ export function renderNoPushStopComment(
       '```'
     ].join('\n')
   }
+  const signedOut = signInAgentFromDetail(detail)
+  if (signedOut !== null) {
+    return [
+      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      '',
+      'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
+      `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; continue it with this command only when that process has stopped:`,
+      '',
+      '```',
+      noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),
+      '```'
+    ].join('\n')
+  }
   return [
     `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
     '',
     'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
-    'A Principal ruling is needed before this can continue. Post it as a comment on this Issue whose FIRST line is exactly this marker — the second number is the ordinal, and it must exceed the one this pause recorded:',
+    `${
+      reason === 'infrastructure' && !invocation?.notRetried
+        ? `${INFRASTRUCTURE_RETRIES_SENTENCE} Post that ruling`
+        : 'A Principal ruling is needed before this can continue. Post it'
+    } as a comment on this Issue whose FIRST line is exactly this marker — the second number is the ordinal, and it must exceed the one this pause recorded:`,
     '',
     '```',
     principalRulingMarker(task, nextOrdinal),
@@ -1276,9 +1305,13 @@ export type EscalationFacts = {
   policyDigest: string
   /** The Engine waits without taking a forge-backed ruling snapshot. */
   automaticRateLimit?: boolean
+  /** The run is about to retry this pause by itself, so no person is asked about it. */
+  retriedByItself?: boolean
 }
 
 const RATE_LIMIT_DECISION = 'wait for the forge rate limit to reset'
+/** The stored decision of a pause nobody was asked about; a later process reads it to know no answer is due. */
+const RETRIES_BY_ITSELF_DECISION = 'wait for the run to retry by itself'
 
 /**
  * Persists O1's escalation record and its `paused` transition, together,
@@ -1301,7 +1334,10 @@ export function writeEscalationRecord(
   // instance — which `writeEscalation` (`@attalabs/process-vinaya`) answers with
   // this SAME canonical id — is told apart from a genuinely first write.
   // Only the latter is a real `raised` occurrence.
-  const existedBefore = readEscalation(deps, facts.task, escalationId).status === 'ok'
+  const earlier = readEscalation(deps, facts.task, escalationId)
+  const existedBefore = earlier.status === 'ok'
+  // The same pause raised again under its id is a question still to ask when the earlier raise asked nobody.
+  const askedNobodyBefore = earlier.status === 'ok' && earlier.value.requestedDecision === RETRIES_BY_ITSELF_DECISION
   const acquired = acquireOwnership(deps, facts.task, `dev-review-loop:${facts.task}:escalation:${escalationId}`)
   if (!acquired.acquired) {
     throw new Error(
@@ -1324,7 +1360,11 @@ export function writeEscalationRecord(
     detail: facts.detail,
     evidence: facts.evidence,
     attemptedRecovery: profile.attemptedRecovery,
-    requestedDecision: facts.automaticRateLimit ? RATE_LIMIT_DECISION : (profile.nextActions[0] ?? 'resume or cancel'),
+    requestedDecision: facts.automaticRateLimit
+      ? RATE_LIMIT_DECISION
+      : facts.retriedByItself
+        ? RETRIES_BY_ITSELF_DECISION
+        : (profile.nextActions[0] ?? 'resume or cancel'),
     recipient: profile.requestedAuthority,
     briefHash: facts.briefHash,
     objectivesVersion: facts.objectivesVersion,
@@ -1339,25 +1379,70 @@ export function writeEscalationRecord(
   // new `escalationId` (none existed before, or a genuinely different pause
   // collided and claimed its own disambiguating suffix) is the one real
   // occurrence; an idempotent rerun of the identical instance, which keeps
-  // the SAME canonical id, asks nothing a second time.
+  // the SAME canonical id, asks nothing a second time, unless nobody was asked
+  // the first time and this one asks. A pause the run retries by itself asks nobody.
   if (
     !facts.automaticRateLimit &&
+    !facts.retriedByItself &&
     pauseAsksPerson(facts.reason) &&
-    (!existedBefore || record.escalationId !== escalationId)
+    (!existedBefore || record.escalationId !== escalationId || askedNobodyBefore)
   ) {
-    writePersonAsked(
-      {
-        kind: personKindFor(facts.reason),
-        key: personQuestionKey(record.escalationId),
-        why: facts.reason,
-        decision: PERSON_DECISION,
-        howToAnswer: howToAnswerFor(facts.reason, facts.pr),
-        startTime: new Date(now)
-      },
-      { task: facts.task, runId: facts.runId }
-    )
+    askPerson(record, facts.reason, new Date(now))
   }
   return record
+}
+
+/** Writes the one question an escalation asks a person, under the escalation's own run id. */
+function askPerson(record: EscalationRecord, reason: PauseReason, at: Date): void {
+  writePersonAsked(
+    {
+      kind: personKindFor(reason),
+      key: personQuestionKey(record.escalationId),
+      why: reason,
+      decision: PERSON_DECISION,
+      howToAnswer: howToAnswerFor(reason, record.pr),
+      startTime: at
+    },
+    { task: record.task, runId: record.runId }
+  )
+}
+
+/**
+ * Records a waiting pause's question to a person once more, as a record of its own. It carries the stored record's
+ * time, never the present one: a start later than the answered question's would read as still open after the one
+ * answer. A record that says the run retries by itself asks nobody, since no answer would ever close the repeat.
+ */
+export function askPersonAgain(record: EscalationRecord): void {
+  if (record.requestedDecision === RETRIES_BY_ITSELF_DECISION) return
+  askPerson(record, record.reason as PauseReason, new Date(record.recordedAt))
+}
+
+/**
+ * Asks about a held pause that asked nobody when it was raised and that no automatic retry will now go on from: a
+ * restart of the run's process spent the last one while the pause waited, or the run is ending with nothing watching
+ * it. Does nothing for any other pause, or for one already resolved.
+ */
+export function askAboutUnretriedPause(
+  task: number,
+  escalationId: string,
+  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+): void {
+  const held = readEscalation(deps, task, escalationId)
+  if (held.status !== 'ok' || held.value.requestedDecision !== RETRIES_BY_ITSELF_DECISION) return
+  if (readResolution(deps, task, escalationId).status !== 'absent') return
+  const acquired = acquireOwnership(deps, task, `dev-review-loop:${task}:escalation:${escalationId}`)
+  if (!acquired.acquired) {
+    throw new Error(
+      `askAboutUnretriedPause: could not acquire a control-store epoch for task ${task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
+    )
+  }
+  const reason = held.value.reason as PauseReason
+  const { version: _version, kind: _kind, task: _task, ...facts } = held.value
+  const record = writeEscalation(deps, task, acquired.epoch, {
+    ...facts,
+    requestedDecision: PAUSE_REASON_PROFILE[reason].nextActions[0] ?? 'resume or cancel'
+  })
+  askPerson(record, reason, new Date())
 }
 
 /**
@@ -1605,7 +1690,8 @@ export function resolveEscalation(
   // already-consumed decision (`ReplayedResolutionError`, thrown before this
   // point), and the pre-check earlier in this function refuses one racing in
   // ahead of that.
-  if (decision === 'resume' && !automaticRateLimit && pauseAsksPerson(escalation.value.reason)) {
+  const askedNobody = escalation.value.requestedDecision === RETRIES_BY_ITSELF_DECISION
+  if (decision === 'resume' && !automaticRateLimit && !askedNobody && pauseAsksPerson(escalation.value.reason)) {
     writePersonAnswered(
       {
         kind: personKindFor(escalation.value.reason),

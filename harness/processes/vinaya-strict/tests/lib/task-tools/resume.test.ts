@@ -13,6 +13,9 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { AgentVendor } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
+import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
+import type { TaskHold } from '@harness/workflow/loops/dev-review/run-control/task-hold.js'
+import { liveRoomWait, type RoomRunWait, runWaitPath } from '@harness/workflow/loops/dev-review/run-control/run-wait.js'
 import {
   createTaskResumeHandler,
   defaultResumeLaunch,
@@ -199,6 +202,9 @@ function harness(
     now?: () => string
     /** Replaces the capturing writer, so a test can write through the run's own handle. */
     record?: (record: CommandRecord, scope: RecordScope) => void
+    hostPause?: () => HostPause | null
+    taskHold?: (issue: number) => TaskHold | null
+    waitingStart?: (root: string, issue: number) => RoomRunWait | null
   } = {}
 ) {
   const launches: Array<{ pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string }> = []
@@ -206,6 +212,9 @@ function harness(
   const events: Array<{ operation: string; target: string; result: string; error_class: string | null }> = []
   const { store, map } = memClaimStore()
   const handler = createTaskResumeHandler({
+    ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
+    ...(overrides.taskHold ? { taskHold: overrides.taskHold } : {}),
+    ...(overrides.waitingStart ? { waitingStart: overrides.waitingStart } : {}),
     runtimeDir: () => outbox,
     resolveIssueForRef: (overrides.resolveIssue as never) ?? (() => ISSUE),
     fetchRulings: (pr) => {
@@ -1125,5 +1134,103 @@ describe('task_resume handler — a widen-surface escalation is the Planner’s'
     expect(readEscalationPacket(outbox, ISSUE)?.permittedNextActions.some((a) => a.includes('--widen-surface'))).toBe(
       false
     )
+  })
+})
+
+describe('task_resume on a paused computer', () => {
+  it('a paused computer refuses the resume and uses up no ruling; after the lift it resumes', async () => {
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    let pause: HostPause | null = {
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    }
+    const { handler, launches, map } = harness({
+      hostPause: () => pause,
+      issueRulings: ['resume'],
+      newestIssueRulingOrdinal: 1
+    })
+    const refused = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      for (const part of [
+        'this computer is paused',
+        'by ada',
+        '2026-12-20T10:00:00.000Z',
+        'disk is full',
+        'vinaya pause --lift'
+      ]) {
+        expect(refused.error.message).toContain(part)
+      }
+    }
+    expect(launches).toEqual([])
+    expect(map.size).toBe(0)
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('absent')
+
+    pause = null
+    const resumed = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(resumed.ok).toBe(true)
+    expect(launches).toHaveLength(1)
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('ok')
+  })
+})
+
+describe('task_resume of a labelled task', () => {
+  it('hold label: the resume is refused and uses up no ruling; without the label it resumes', async () => {
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    let hold: TaskHold | null = { kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' }
+    const { handler, launches, map } = harness({
+      taskHold: () => hold,
+      issueRulings: ['resume'],
+      newestIssueRulingOrdinal: 1
+    })
+    const refused = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) expect(refused.error.message).toContain('set by ada at 2026-12-20T10:00:00Z')
+    hold = { kind: 'unreadable', detail: 'offline' }
+    expect((await handler({ task: { issue: ISSUE } }, CALLER)).ok).toBe(false)
+    expect(launches).toEqual([])
+    expect(map.size).toBe(0)
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('absent')
+
+    hold = null
+    expect((await handler({ task: { issue: ISSUE } }, CALLER)).ok).toBe(true)
+    expect(launches).toHaveLength(1)
+  })
+})
+
+describe('task_resume of a start that waits for room', () => {
+  it('a start that waits for room refuses a resume before a ruling is used up, naming the waiting process', async () => {
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    mkdirSync(dirname(runWaitPath(outbox, ISSUE)), { recursive: true })
+    writeFileSync(
+      runWaitPath(outbox, ISSUE),
+      JSON.stringify({
+        schemaVersion: 1,
+        reason: 'room',
+        since: '2026-12-20T10:00:00.000Z',
+        short: [{ amount: 'disk', availableBytes: 1, neededBytes: 2, folder: '/repo' }],
+        pid: process.pid,
+        childStartedAt: null,
+        childCommand: null
+      })
+    )
+    const { handler, launches, map } = harness({
+      waitingStart: (root, issue) => liveRoomWait(root, issue),
+      issueRulings: ['resume'],
+      newestIssueRulingOrdinal: 1
+    })
+    const refused = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      expect(refused.error.message).toContain('already waits for room')
+      expect(refused.error.message).toContain(`process ${process.pid}`)
+    }
+    expect({ launches, claims: map.size }).toEqual({ launches: [], claims: 0 })
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('absent')
   })
 })

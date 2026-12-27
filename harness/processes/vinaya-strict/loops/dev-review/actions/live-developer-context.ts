@@ -39,8 +39,12 @@ import {
 import { fastForwardedOntoDefaultTip, mergedMovedParent } from '../driver/developer-publication.js'
 import { resolveHead } from '../driver/gate-reading.js'
 import {
+  defaultClassifyAgainstDefaultTip,
+  defaultGitWorktreeChangedPaths,
+  defaultReadMergedDefaultCommit,
   ensureDefaultTipObject,
   gitOk,
+  worktreePathsMatching,
   innerRepositories,
   treeEntriesAt,
   uncommittedPaths,
@@ -48,6 +52,14 @@ import {
   rebuildWorktreeIndex,
   worktreePathsAsAt
 } from '../driver/git-defaults.js'
+import {
+  CopyReadError,
+  judgeOwnHistory,
+  OwnHistory,
+  ownHistoryPath,
+  type OwnJudgement,
+  refreshOwnHistory
+} from '../driver/own-history.js'
 import { isHookFolderPath } from '@harness/workflow/tools/task-contract/protected-paths'
 import type { EngineDeveloperOperations, PushTaskBranchInput } from './engine-developer-operations.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
@@ -372,6 +384,11 @@ export type LiveDeveloperContextParams = LivePublicationScope & {
    * outside the Surface after a non-scope ruling. Absent, or a throw, means `refuse`.
    */
   scopeBoundary?: () => 'refuse' | 'record'
+  /**
+   * Stands in for parts of the controller's copy of the history: the wait before the remote is tried again, and the
+   * time limit of its git commands. Absent, the real ones.
+   */
+  ownCopy?: { retryWait?: () => Promise<void>; timeoutMs?: number }
   /** Controller recovery of a landed effect. This call cannot start or retry a push. */
   reconcileOnly?: boolean
   agent: AgentVendor
@@ -389,6 +406,18 @@ export type LiveDeveloperContextParams = LivePublicationScope & {
     }) => Record<string, string>
   }
 }
+
+/** How long a call waits before it tries a remote that did not answer once more. */
+const REMOTE_RETRY_WAIT_MS = 10_000
+
+type DriverWrite = <T>(call: () => Promise<T>) => Promise<T>
+
+/** Lets `attributeDriverToolCalls` attribute a context's writes of its copy of the history to the driver. */
+const ownCopyWriters = new WeakMap<DeveloperToolContext, (write: DriverWrite) => void>()
+
+type OwnRefusal = { ok: false; error: ReturnType<typeof devToolError> }
+/** Whose change each file is: `own` is the judgement over the controller's copy, `null` where none is made. */
+type Judged = { ok: true; own: OwnJudgement | null; declared: ReadonlySet<string> } | OwnRefusal
 
 export function createLiveDeveloperContext(params: LiveDeveloperContextParams): DeveloperToolContext {
   const {
@@ -476,7 +505,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // A continuation or Surface that cannot be read refuses too — the guard never passes on a failed read.
   const scopeBoundaryRefusal = (
     readContinuation: () => NonScopeContinuation | null,
-    rangeHead: string | null
+    rangeHead: string | null,
+    judged: Extract<Judged, { ok: true }>
   ): { ok: false; error: ReturnType<typeof devToolError> } | null => {
     const refuse = (output: string, fix: string) => ({
       ok: false as const,
@@ -500,9 +530,15 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       )
     // A path the default branch itself moved is no task change: it is exempt, as the push classification exempts it.
     let exempt = new Set<string>()
-    const tip = d.readDefaultBranchTip(defaultRemoteUrl)
-    const committedHead = d.readWorktreeHead(worktree)
-    if (tip !== null && committedHead !== null) {
+    const { own } = judged
+    const tip = own ? null : d.readDefaultBranchTip(defaultRemoteUrl)
+    const committedHead = own ? null : d.readWorktreeHead(worktree)
+    if (own && !own.stale) {
+      // An uncommitted edit is the task's, whatever the committed content of its path is.
+      const committed = own.changedPaths.filter((path) => !own.uncommitted.has(path))
+      const classified = own.history.classify(own.head, own.tip, committed)
+      exempt = new Set([...classified.sameAsTip, ...classified.mainDrift])
+    } else if (tip !== null && committedHead !== null) {
       const classified = d.classifyAgainstDefaultTip(
         worktree,
         committedHead,
@@ -514,8 +550,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     }
     // A path the default branch declares as a generated output is the loop's own: a Developer edit there is put back
     // and regenerated before the push, so it is never compared with the Surface.
-    const declared = params.generatedOutputs?.outputPaths?.() ?? new Set<string>()
-    const outside = worktreeChangedPaths(rangeHead).filter(
+    const declared = judged.declared
+    const outside = (own ? own.changedPaths : worktreeChangedPaths(rangeHead)).filter(
       (path) =>
         !exempt.has(path) &&
         !declared.has(path) &&
@@ -656,27 +692,40 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   }
   // The blocking paths that are no change of the task: what only the default branch moved, what a merge left open
   // brings in as it is, and what a verified generated commit wrote.
-  const notTheTasksOwn = (blocking: readonly string[]): Set<string> => {
+  const notTheTasksOwn = (blocking: readonly string[], own: OwnJudgement | null): Set<string> => {
     const exempt = new Set<string>()
-    const head = d.readWorktreeHead(worktree)
-    const tip = d.readDefaultBranchTip(defaultRemoteUrl)
+    // Over a default branch that could not be refreshed, no path counts as the default branch's.
+    if (own?.stale) return exempt
+    const head = own ? own.head : d.readWorktreeHead(worktree)
+    const tip = own ? own.tip : d.readDefaultBranchTip(defaultRemoteUrl)
     // The commit of an open merge counts only when it is the default branch's own.
-    const mergeHead = mergeInProgress(worktree) ? gitOk(worktree, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) : null
-    const incoming =
-      mergeHead !== null && d.readMergedDefaultCommit(worktree, null, defaultRemoteUrl)?.commit === mergeHead
-        ? mergeHead
-        : null
-    const dirty = new Set(uncommittedPaths(worktree) ?? d.readUnpushedWorkDetail(worktree).dirtyFiles)
+    let incoming = own?.incoming ?? null
+    if (own === null && mergeInProgress(worktree)) {
+      const mergeHead = gitOk(worktree, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])
+      if (mergeHead !== null && d.readMergedDefaultCommit(worktree, null, defaultRemoteUrl)?.commit === mergeHead)
+        incoming = mergeHead
+    }
+    const dirty = own
+      ? own.uncommitted
+      : new Set(uncommittedPaths(worktree) ?? d.readUnpushedWorkDetail(worktree).dirtyFiles)
     const committed = incoming === null ? blocking.filter((path) => !dirty.has(path)) : []
     if (head !== null && tip !== null && committed.length > 0) {
-      const classified = d.classifyAgainstDefaultTip(worktree, head, tip, committed, defaultRemoteUrl)
+      const classified = own
+        ? own.history.classify(head, tip, committed)
+        : d.classifyAgainstDefaultTip(worktree, head, tip, committed, defaultRemoteUrl)
       for (const path of [...(classified?.sameAsTip ?? []), ...(classified?.mainDrift ?? [])]) exempt.add(path)
     }
     // Every other path is judged by what the worktree holds now, not by the last commit.
     const byContent = blocking.filter((path) => !committed.includes(path))
-    if (incoming !== null) for (const path of worktreePathsAsAt(worktree, incoming, byContent)) exempt.add(path)
-    if (tip !== null && byContent.length > 0 && ensureDefaultTipObject(worktree, tip, defaultRemoteUrl))
-      for (const path of worktreePathsAsAt(worktree, tip, byContent)) exempt.add(path)
+    const asAt = (commit: string): string[] =>
+      own
+        ? worktreePathsMatching(worktree, own.history.entries(commit, byContent), byContent)
+        : worktreePathsAsAt(worktree, commit, byContent)
+    if (byContent.length > 0) {
+      if (incoming !== null) for (const path of asAt(incoming)) exempt.add(path)
+      if (tip !== null && (own !== null || ensureDefaultTipObject(worktree, tip, defaultRemoteUrl)))
+        for (const path of asAt(tip)) exempt.add(path)
+    }
     // A control that declares its outputs has them exempted by name already, so no generator is rerun here.
     const control = params.generatedOutputs
     if (head !== null && control && !control.outputPaths && blocking.some((path) => !exempt.has(path)))
@@ -741,30 +790,137 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         }
       }
     })
+  // Whose change a path is, is decided over the controller's own copy of the history when the Engine's own operations
+  // are asked; a context whose operations are supplied to it makes no copy.
+  const usesOwnCopy =
+    d.readMergedDefaultCommit === defaultReadMergedDefaultCommit &&
+    d.gitWorktreeChangedPaths === defaultGitWorktreeChangedPaths &&
+    d.classifyAgainstDefaultTip === defaultClassifyAgainstDefaultTip
+  let driverWrite: DriverWrite = (call) => call()
+  // Two calls never write the copy at once.
+  let copyQueue: Promise<unknown> = Promise.resolve()
+  const retryWait =
+    params.ownCopy?.retryWait ?? (() => new Promise<void>((done) => setTimeout(done, REMOTE_RETRY_WAIT_MS)))
+  const ownRefusal = (output: string): OwnRefusal => ({
+    ok: false,
+    error: devToolError(
+      'policy_refusal',
+      'same_attempt',
+      'not_started',
+      'own-history',
+      `${output}; so whose change each file is could not be decided, and nothing was built, committed or pushed`,
+      "Restore the worktree's own git folder (no graft, shallow file or missing object) and make the same call again."
+    )
+  })
+  const declaredNow = (): ReadonlySet<string> => params.generatedOutputs?.outputPaths?.() ?? new Set<string>()
+  // Whether a copy that may be out of date shows nothing a fresh one could refuse.
+  const showsNothingToRefuse = (own: OwnJudgement, declared: ReadonlySet<string>): boolean => {
+    const paths = own.changedPaths.filter((path) => !declared.has(path))
+    const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+    if (surface === null) return paths.length === 0
+    return (
+      blockingPaths(paths, surface).length === 0 &&
+      beyondSurfacePaths(paths.map(normalizeTouchedPath), surface).length === 0
+    )
+  }
+  const judgeOverCopy = async (rangeHead: string | null): Promise<Judged> => {
+    if (defaultRemoteUrl === null)
+      return ownRefusal('no address of the configured remote is known, so no copy of the history can be made')
+    const head = d.readWorktreeHead(worktree)
+    if (head === null) return ownRefusal('the head of the worktree could not be read')
+    const dir = ownHistoryPath(root, task)
+    let outage = ''
+    for (const attempt of [1, 2]) {
+      if (attempt === 2) await retryWait()
+      const refreshed = await driverWrite(() =>
+        refreshOwnHistory({
+          dir,
+          remoteUrl: defaultRemoteUrl,
+          branch,
+          worktree,
+          head,
+          ...(params.ownCopy?.timeoutMs === undefined ? {} : { timeoutMs: params.ownCopy.timeoutMs })
+        })
+      )
+      if (refreshed.kind === 'refused') return ownRefusal(refreshed.reason)
+      if (refreshed.kind === 'unwritable')
+        return forgeOutageRefusal(
+          'own-history',
+          `the controller's own copy of the history could not be written: ${refreshed.reason}`,
+          'not_started'
+        )
+      if (refreshed.kind === 'no-default-branch') {
+        outage = `the configured remote did not answer and there is no copy of the history yet: ${refreshed.reason}`
+        continue
+      }
+      const history = new OwnHistory(dir)
+      const stale = refreshed.remoteFailure !== null
+      let own: OwnJudgement
+      try {
+        own = await driverWrite(async () =>
+          withBranchProgramsOff(() =>
+            judgeOwnHistory({
+              history,
+              worktree,
+              head,
+              stale,
+              fromPushed: rangeHead !== null,
+              fastForwardBase: state.publicationFastForwardBase,
+              conflictRetry: state.pendingConflictFiles !== null
+            })
+          )
+        )
+      } catch (err) {
+        // A copy git cannot read is made afresh by the next call; a failure of the worktree keeps it.
+        if (err instanceof CopyReadError) await driverWrite(async () => history.discard())
+        return ownRefusal(
+          `the changes could not be listed: ${firstErrorLine(err instanceof Error ? err.message : String(err), 'git gave no error text')}`
+        )
+      }
+      if (!stale) {
+        const declared = withBranchProgramsOff(declaredNow)
+        await driverWrite(async () => history.saveDeclaredOutputs(declared))
+        return { ok: true, own, declared }
+      }
+      const declared = history.declaredOutputs()
+      if (showsNothingToRefuse(own, declared)) return { ok: true, own, declared }
+      outage = `the configured remote did not answer, and the copy of the history from before shows changes it cannot settle: ${refreshed.remoteFailure}`
+    }
+    return forgeOutageRefusal('own-history', outage, 'not_started')
+  }
+  const judgeChanges = (rangeHead: string | null): Promise<Judged> => {
+    if (!usesOwnCopy) return Promise.resolve({ ok: true, own: null, declared: withBranchProgramsOff(declaredNow) })
+    const next = copyQueue.then(() => judgeOverCopy(rangeHead))
+    copyQueue = next.catch(() => {})
+    return next
+  }
+  const unlistedRefusal = (err: unknown): OwnRefusal => ({
+    ok: false,
+    error: devToolError(
+      'dependency_unavailable',
+      'same_attempt',
+      'not_started',
+      'protected-path',
+      `the changed files could not be listed, so the protected changes could not be judged: ${firstErrorLine(err instanceof Error ? err.message : String(err), 'git gave no error text')}`,
+      'Restore a readable worktree and make the same call again.'
+    )
+  })
   // Asked before a call builds, commits or runs a check: a protected change of this worktree that the task's Surface
   // does not name is refused while nothing of the branch has run. The refusal at the push stays behind it.
-  const protectedChangeRefusal = (rangeHead: string | null) =>
-    innerRepositoryRefusal() ??
-    withBranchProgramsOff(() => {
-      try {
-        rebuildWorktreeIndex(worktree)
-        return judgeProtected(rangeHead)
-      } catch (err) {
-        return {
-          ok: false as const,
-          error: devToolError(
-            'dependency_unavailable',
-            'same_attempt',
-            'not_started',
-            'protected-path',
-            `the changed files could not be listed, so the protected changes could not be judged: ${firstErrorLine(err instanceof Error ? err.message : String(err), 'git gave no error text')}`,
-            'Restore a readable worktree and make the same call again.'
-          )
-        }
-      }
-    })
-  const judgeProtected = (rangeHead: string | null) => {
-    if (publicationRange(rangeHead).base === null)
+  const protectedChangeRefusal = async (rangeHead: string | null, known?: Extract<Judged, { ok: true }>) => {
+    const inner = innerRepositoryRefusal()
+    if (inner !== null) return inner
+    try {
+      withBranchProgramsOff(() => rebuildWorktreeIndex(worktree))
+      const judged = known ?? (await judgeChanges(rangeHead))
+      if (!judged.ok) return judged
+      return withBranchProgramsOff(() => judgeProtected(rangeHead, judged))
+    } catch (err) {
+      return unlistedRefusal(err)
+    }
+  }
+  const judgeProtected = (rangeHead: string | null, { own, declared }: Extract<Judged, { ok: true }>) => {
+    if (own === null && publicationRange(rangeHead).base === null)
       return {
         ok: false as const,
         error: devToolError(
@@ -777,16 +933,16 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         )
       }
     const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+    const changed = own ? own.changedPaths : worktreeChangedPaths(rangeHead)
     // A declared generated output is the loop's own: a Developer edit there is put back, not refused.
-    const declared = params.generatedOutputs?.outputPaths?.() ?? new Set<string>()
-    const blocking = blockingPaths(worktreeChangedPaths(rangeHead), surface).filter((path) => !declared.has(path))
+    const blocking = blockingPaths(changed, surface).filter((path) => !declared.has(path))
     if (blocking.length === 0) return null
-    const exempt = notTheTasksOwn(blocking)
-    const own = blocking.filter((path) => !exempt.has(path))
-    const first = own[0]
+    const exempt = notTheTasksOwn(blocking, own)
+    const ownPaths = blocking.filter((path) => !exempt.has(path))
+    const first = ownPaths[0]
     if (first === undefined) return null
     const line = new ProtectedPathError(first, vinayaBrokerPolicies().roles.surfaceOwner).message
-    return protectedPathRefusal(line, own, 'not_started')
+    return protectedPathRefusal(line, ownPaths, 'not_started')
   }
   // A main-drift rebase or lease push that could not land: nothing was
   // pushed, and the Developer is told to merge the default branch at that
@@ -988,23 +1144,32 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       // A landed push can already be at HEAD on re-entry. Use the task base for the gates
       // when settling its pending effect, so a match cannot make the checked range empty.
       const rangeHead = pending && headBefore === remoteHeadBefore ? null : remoteHeadBefore
+      let judged: Judged
+      try {
+        judged = await judgeChanges(rangeHead)
+      } catch (err) {
+        return unlistedRefusal(err)
+      }
+      if (!judged.ok) return judged
       // The Principal scope boundary: after a non-scope ruling continued the run, the next change may not reach
       // outside the frozen task Surface. Checked before the commit, over every path the push would carry — dirty
       // files and commits already made locally alike.
       if (pending === null && params.readContinuation !== undefined) {
         const read = params.readContinuation
-        const refusal = withBranchProgramsOff(() => scopeBoundaryRefusal(read, rangeHead))
+        const found = judged
+        const refusal = withBranchProgramsOff(() => scopeBoundaryRefusal(read, rangeHead, found))
         if (refusal !== null) return refusal
       }
       // A push already sent is settled; anything else is judged before the build and the commit.
       if (pending === null) {
-        const refusal = protectedChangeRefusal(rangeHead)
+        const refusal = await protectedChangeRefusal(rangeHead, judged)
         if (refusal !== null) return refusal
       }
       // A call that only settles a sent push commits nothing, so it builds nothing either.
       if (pending === null && unpushed.dirtyFiles.length > 0) d.buildVendoredCliIfMissing(worktree)
-      const scanBase = publicationRange(rangeHead).base
+      const scanBase = judged.own ? judged.own.base : publicationRange(rangeHead).base
       if (scanBase === null) return unresolvedBase()
+      if (judged.own) ensureDefaultTipObject(worktree, judged.own.tip, defaultRemoteUrl)
       const diff = withBranchProgramsOff(() => d.gitWorktreeDiffText(worktree, scanBase))
       if (diff === null) {
         return {
@@ -1111,19 +1276,35 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         }
         const localHead: string = intendedHead ?? developerHead
         const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
-        let changedPaths = withBranchProgramsOff(() => publicationChangedPaths(publicationRange(rangeHead)))
+        // The push is judged by the same decision as the call was, asked again when the head moved since.
+        let atPush: Judged = judged
+        if (judged.own && judged.own.head !== localHead) {
+          atPush = await judgeChanges(rangeHead)
+          if (!atPush.ok) return atPush
+        }
+        const own = atPush.ok ? atPush.own : null
+        if (own && own.head !== localHead)
+          return ownRefusal(`the head of the worktree moved from ${localHead} to ${own.head} during the publication`)
+        let changedPaths = own
+          ? own.changedPaths
+          : withBranchProgramsOff(() => publicationChangedPaths(publicationRange(rangeHead)))
         // Measured against the default branch's tip as the remote reports
         // it: a path equal to that tip is no task change, and a blocking
         // protected path only the default branch moved is drift the driver
         // rebases away rather than refusing. An unreadable tip, or a
         // classification git cannot answer, keeps every path counted.
-        const tip = d.readDefaultBranchTip(defaultRemoteUrl)
+        const tip = own ? (own.stale ? null : own.tip) : d.readDefaultBranchTip(defaultRemoteUrl)
         const classified =
-          tip === null ? null : d.classifyAgainstDefaultTip(worktree, localHead, tip, changedPaths, defaultRemoteUrl)
+          tip === null
+            ? null
+            : own
+              ? own.history.classify(localHead, tip, changedPaths)
+              : d.classifyAgainstDefaultTip(worktree, localHead, tip, changedPaths, defaultRemoteUrl)
         if (classified !== null) {
           const sameAsTip = new Set(classified.sameAsTip)
           changedPaths = changedPaths.filter((path) => !sameAsTip.has(path))
         }
+        const changedWorkflows = changedPaths.filter((path) => path.startsWith('.github/workflows/'))
         // A path a verified generated commit accounts for entirely is the
         // controller's own output, proven by rerunning its generator; it is
         // no Developer change for the protected-path policy to refuse.
@@ -1156,6 +1337,13 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
               (settling && (localHead === remoteHeadBefore || operation === 'branch-lease-push'))
           })
         }
+        // A draft opened beside the reviewers would run changed workflow files before anyone has read them. Closing
+        // it would leave the branch dead to the pre-push check, so the push is refused and nothing changes. A path the
+        // Surface does not cover is left to the protected-path refusal.
+        if (changedWorkflows.some((path) => !ownBlocking.includes(path))) {
+          const refusal = openDraftRefusal(d, branch)
+          if (refusal !== null) return pushRefused({ refusal, hook: false }, ownBlocking)
+        }
         if (engine && pending) {
           const push = governedPush(pushInput, pending)
           if (!push.ok) return pushRefused(push, ownBlocking)
@@ -1168,10 +1356,19 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             )
           const rebased = d.rebaseOntoDefaultTip(worktree, tip, defaultRemoteUrl)
           if (!rebased.ok) return mainDriftConflict(tip, rebased.conflictFiles, rebased.reason)
+          let rebasedPaths: string[]
+          if (own) {
+            const again = await judgeChanges(null)
+            if (!again.ok || again.own === null) {
+              d.restoreWorktreeHead(worktree, localHead)
+              return again.ok ? ownRefusal('the rebased commits could not be judged') : again
+            }
+            rebasedPaths = again.own.changedPaths
+          } else rebasedPaths = d.gitWorktreeChangedPaths(worktree, tip)
           const rebasedInput = {
             ...pushInput,
             sha: rebased.head,
-            touchedPaths: d.gitWorktreeChangedPaths(worktree, tip).filter((path) => !generated.has(path))
+            touchedPaths: rebasedPaths.filter((path) => !generated.has(path))
           }
           const push = engine
             ? governedPush(
@@ -1409,7 +1606,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     innerRepositoryRefusal: async () => innerRepositoryRefusal(),
     protectedChangeRefusal: async () => protectedChangeRefusal(safeRemoteHead()),
     runChecks: async () => {
-      const refusal = protectedChangeRefusal(safeRemoteHead())
+      const refusal = await protectedChangeRefusal(safeRemoteHead())
       if (refusal !== null) return refusal
       const pr = await d.readPrView({ branch, repo })
       const env = helpers.worktreeCheckEnv({
@@ -1432,7 +1629,11 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         : `${result.error.errorClass}/${result.error.retryDisposition}/${result.error.effectState}: ${result.error.check}: ${result.error.output}`
     }
   }
-  return createDeveloperDevToolContext(deps)
+  const context = createDeveloperDevToolContext(deps)
+  ownCopyWriters.set(context, (write) => {
+    driverWrite = write
+  })
+  return context
 }
 
 const rulingMarksPath = (runtimeRoot: string, task: number): string =>
@@ -1457,6 +1658,80 @@ function recordRulingMarks(runtimeRoot: string, task: number, paths: readonly st
   for (const path of paths) if (marks[path] === undefined) marks[path] = rulingId
   mkdirSync(taskControlDir(runtimeRoot, task), { recursive: true })
   writeFileSync(rulingMarksPath(runtimeRoot, task), `${JSON.stringify(marks, null, 2)}\n`)
+}
+
+/** Why a push of changed workflow files may not go while a draft is open, or null when none is open. */
+function openDraftRefusal(d: EngineDeveloperOperations, branch: string): string | null {
+  let draft: number | null
+  try {
+    draft = d.findOpenDraft?.(branch) ?? null
+  } catch (error) {
+    const why = firstErrorLine(error instanceof Error ? error.message : String(error), 'no error text')
+    return `this push changes workflow files and whether a draft pull request is open could not be read: ${why}`
+  }
+  return draft === null
+    ? null
+    : `this push changes workflow files while draft pull request #${draft} is open, which would run them before any review. Take the workflow change back, or return needs_ruling; do not close the draft, which would leave the branch unable to take any push.`
+}
+
+/** Why a title or body may not be written to the code host: a credential-shaped value in it. Null when none is. */
+export function credentialRefusal(title: string | null, body: string): string | null {
+  const findings = [
+    ...(title === null ? [] : findCredentialPatterns(title, 'the proposed PR title')),
+    ...findCredentialPatterns(body, 'the proposed PR body')
+  ]
+  return findings.length === 0
+    ? null
+    : `credential-scan: recognized credential pattern(s): ${findings.map((finding) => finding.pattern).join(', ')}`
+}
+
+/**
+ * The driver's own opening of the task's pull request as a draft, from the saved title and body, with the same title
+ * scan and body records as the opening after approval.
+ */
+export async function openDraftPullRequest(
+  scope: LivePublicationScope,
+  input: { title: string; body: string; round: number; agent: AgentVendor }
+): Promise<{ ok: true; pr: number } | { ok: false; reason: string }> {
+  const { d, task, branch, repo, runtimeRoot } = scope
+  const recorded = withDeveloperModelsLine(input.body, readDeveloperModelRuns(runtimeRoot, task))
+  const body = carryLiveRecord(await withBeyondSurfaceRecord(scope, recorded), null)
+  const refused = credentialRefusal(input.title, body)
+  if (refused !== null) return { ok: false, reason: refused }
+  const opened = d.openTaskPullRequest({
+    task,
+    branch,
+    title: input.title,
+    body,
+    round: input.round,
+    agent: input.agent,
+    repo,
+    draft: true
+  })
+  return opened === null
+    ? { ok: false, reason: 'the draft pull-request open could not be confirmed' }
+    : { ok: true, pr: opened.number }
+}
+
+/** Puts the final title and body on the draft, carrying the live record the body already holds. */
+export async function writeDraftPullRequestBody(
+  scope: LivePublicationScope,
+  pr: number,
+  body: string,
+  title?: string
+): Promise<void> {
+  const { d, task, repo, runtimeRoot } = scope
+  let currentBody: string | null
+  try {
+    currentBody = d.fetchPrBody(pr)
+  } catch {
+    currentBody = null
+  }
+  const recorded = withDeveloperModelsLine(body, readDeveloperModelRuns(runtimeRoot, task))
+  const written = carryLiveRecord(await withBeyondSurfaceRecord(scope, recorded), currentBody)
+  const refused = credentialRefusal(title ?? null, written)
+  if (refused !== null) throw new Error(refused)
+  await d.updatePrBody({ prNumber: pr, body: written, ...(title === undefined ? {} : { title }), repo })
 }
 
 /** `body` with its `VINAYA:BEYOND-SURFACE` block rewritten to list every path the task branch changed (from its merge base, the same three-dot diff the `surface-scope` check reads) that the task's Surface does not cover — the driver's own marked region, replaced on every body write the way the `**For:**` line is, so an agent edit to it never survives. The block is written empty when the Surface, the head or the merge base cannot be read, so a list the agent wrote never survives a read failure. */
@@ -1696,6 +1971,8 @@ export function attributeDriverToolCalls(
   context: DeveloperToolContext,
   driverToolCall: <T>(call: () => Promise<T>) => Promise<T>
 ): DeveloperToolContext {
+  // Every call that judges changes writes the copy of the history into the control folder, `runChecks` too.
+  ownCopyWriters.get(context)?.(driverToolCall)
   return {
     ...(context.protectedChangeRefusal ? { protectedChangeRefusal: context.protectedChangeRefusal } : {}),
     publishChanges: (header) => driverToolCall(() => context.publishChanges(header)),
@@ -2186,11 +2463,13 @@ export function openMergeFilesWithMarkers(worktree: string): string[] {
 
 /**
  * The files of the open merge still in conflict: each one that still holds markers, and each one git still counts as
- * unmerged and had no marker to remove (a deleted or binary side). Throws when it cannot tell.
+ * unmerged and had no marker to remove (a deleted or binary side). Throws when it cannot tell. `gitArgs` go before the
+ * one listing that may write the index.
  */
-export function openMergeFilesInConflict(worktree: string): string[] {
+export function openMergeFilesInConflict(worktree: string, gitArgs: readonly string[] = []): string[] {
   const { tree, files } = recomputedMergeConflicts(worktree)
-  const unmergedList = gitRead(worktree, ['diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty'])
+  const listing = [...gitArgs, 'diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty']
+  const unmergedList = gitRead(worktree, listing)
   const unmerged = new Set(unmergedList.split('\0').filter(Boolean))
   return [...new Set([...files, ...unmerged])]
     .filter(

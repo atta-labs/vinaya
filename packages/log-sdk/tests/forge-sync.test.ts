@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
-import { type Gh, syncForge } from '../src/forge/sync.js'
+import { type FollowOptions, followPullRequest, type Gh, syncForge } from '../src/forge/sync.js'
 import { createFolderSource } from '../src/reader/folder-source.js'
 import type { OtelRecord } from '../src/reader/records.js'
 import { createReader } from '../src/reader/source.js'
@@ -758,5 +758,277 @@ test('a mark of another workflow, or of another repository’s Issue, is never e
   } finally {
     a.clean()
     b.clean()
+  }
+})
+
+const REVIEW_RUN = '6f1c2a9e-3b4d-4c8a-9a51-0d2e7f8b9c10'
+const ISSUE_REF = `${REPO}#34`
+const onTask = (over: Partial<Pr> = {}) => pr({ headRef: 'task/issue-34', ...over })
+const later = () => new Date(Date.now() + 5000).toISOString()
+
+/** A repository as `repo` makes it, with a review that follows pull requests into the same Log folder. */
+async function reviewed(branches: string[] = []) {
+  const r = await repo(branches)
+  const repoRoot = join(r.folder, '..', '..', '..', 'repo')
+  const follow = (gh: Gh, over: Partial<FollowOptions> = {}) =>
+    followPullRequest({
+      repoRoot,
+      repository: REPO,
+      runId: REVIEW_RUN,
+      pr: 7,
+      workRef: ISSUE_REF,
+      workflow: 'vibe',
+      folder: r.folder,
+      gh,
+      ...over
+    })
+  const records = async (runId = REVIEW_RUN) =>
+    (await createReader(createFolderSource({ folder: r.folder, runId })).readAll()).records.filter(
+      (x) => x.name !== E.runStarted && x.name !== E.changeSaved
+    )
+  /** Removes every run's record files, as their keep window does. */
+  const forget = () => {
+    for (const name of readdirSync(r.folder)) if (name.endsWith('.jsonl')) rmSync(join(r.folder, name))
+  }
+  const followedFiles = () => readdirSync(join(r.folder, '.forge-sync', 'followed'))
+  return { ...r, repoRoot, follow, records, forget, followedFiles }
+}
+
+test('a followed pull request has one opened record under its Issue, with the workflow vibe', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  try {
+    world.pulls = [onTask()]
+    expect(await r.follow(gh)).toEqual({ runId: REVIEW_RUN, pr: 7, wrote: ['change.opened'] })
+    const written = await r.records()
+    expect(written.map((x) => x.name)).toEqual([E.changeOpened])
+    expect(written[0]?.attributes[A.workRef]).toBe(ISSUE_REF)
+    expect(written[0]?.attributes[A.workflowName]).toBe('vibe')
+    expect(written[0]?.attributes[A.change]).toBe('7')
+    expect(r.followedFiles()).toEqual(['7.json'])
+  } finally {
+    r.clean()
+  }
+})
+
+for (const ending of ['MERGED', 'CLOSED'] as const) {
+  test(`a followed pull request that is ${ending.toLowerCase()} after the run's records are gone is written once`, async () => {
+    const { world, gh } = forge()
+    const r = await reviewed()
+    try {
+      world.pulls = [onTask()]
+      await r.follow(gh)
+      r.forget()
+      const at = later()
+      world.pulls = [
+        onTask(
+          ending === 'MERGED'
+            ? { state: ending, mergedAt: at, closedAt: at, mergeCommit: { oid: MERGE } }
+            : { state: ending, closedAt: at }
+        )
+      ]
+      const expected = ending === 'MERGED' ? ['change.merged', 'run.stop_rule_met approved'] : ['change.closed']
+      expect((await r.sync(gh))[0]).toEqual({ runId: REVIEW_RUN, pr: 7, wrote: expected })
+      await r.sync(gh)
+      const written = await r.records()
+      const ends = written.filter((x) => x.name === (ending === 'MERGED' ? E.changeMerged : E.changeClosed))
+      expect(ends).toHaveLength(1)
+      // The forge's own time, not the time of the sync.
+      expect(ends[0]?.time).toBe(String(Date.parse(at) * 1_000_000))
+      expect(written.every((x) => x.attributes[A.workRef] === ISSUE_REF)).toBe(true)
+      expect(written.every((x) => x.attributes[A.workflowName] === 'vibe')).toBe(true)
+    } finally {
+      r.clean()
+    }
+  })
+}
+
+test('a followed pull request with nothing new gets nothing from a second sync', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  try {
+    world.pulls = [onTask()]
+    world.checks[HEAD] = [{ name: 'test', status: 'completed', conclusion: 'success' }]
+    await r.follow(gh)
+    expect(await r.sync(gh)).toEqual([{ runId: REVIEW_RUN, pr: 7, wrote: [] }])
+    expect(await r.sync(gh)).toEqual([{ runId: REVIEW_RUN, pr: 7, wrote: [] }])
+    expect((await r.records()).filter((x) => x.name === E.changeOpened)).toHaveLength(1)
+  } finally {
+    r.clean()
+  }
+})
+
+test('a second review of a followed pull request writes nothing and asks nothing', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  try {
+    world.pulls = [onTask()]
+    await r.follow(gh)
+    world.calls.length = 0
+    expect(await r.follow(gh, { runId: 'another-review' })).toBeUndefined()
+    expect(world.calls).toEqual([])
+    expect((await r.records()).map((x) => x.name)).toEqual([E.changeOpened])
+    expect(await r.records('another-review')).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a closed followed pull request that is open again is followed again by its next review', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  try {
+    world.pulls = [onTask({ state: 'CLOSED', closedAt: later() })]
+    await r.follow(gh)
+    world.calls.length = 0
+    expect(await r.sync(gh)).toEqual([])
+    expect(world.calls).toEqual([])
+    expect(await r.follow(gh)).toBeUndefined()
+    world.pulls = [onTask()]
+    expect(await r.follow(gh)).toEqual({ runId: REVIEW_RUN, pr: 7, wrote: [] })
+    world.pulls = [onTask({ state: 'MERGED', mergedAt: later() })]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.merged', 'run.stop_rule_met approved'])
+    expect((await r.records()).filter((x) => x.name === E.changeOpened)).toHaveLength(1)
+  } finally {
+    r.clean()
+  }
+})
+
+test("a session's own sync that finds a followed pull request writes nothing", async () => {
+  const { world, gh } = forge()
+  const r = await reviewed(['task/issue-34'])
+  try {
+    world.pulls = [onTask()]
+    // The review follows it before the session's sync has run.
+    await r.follow(gh)
+    expect(await r.sync(gh, undefined, RUN)).toEqual([])
+    expect((await r.read()).some((x) => x.name === E.changeOpened)).toBe(false)
+  } finally {
+    r.clean()
+  }
+})
+
+test("a followed pull request a session's sync wrote first is not written again; its merge goes to that run", async () => {
+  const { world, gh } = forge()
+  const r = await reviewed(['task/issue-34'])
+  try {
+    world.pulls = [onTask()]
+    world.checks[HEAD] = [{ name: 'test', status: 'completed', conclusion: 'success' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'checks.ci green'])
+    expect(await r.follow(gh)).toEqual({ runId: RUN, pr: 7, wrote: [] })
+    world.pulls = [onTask({ state: 'MERGED', mergedAt: later() })]
+    expect(await r.sync(gh)).toEqual([{ runId: RUN, pr: 7, wrote: ['change.merged', 'run.stop_rule_met approved'] }])
+    await r.sync(gh)
+    const written = await r.read()
+    for (const name of [E.changeOpened, E.changeMerged, E.stopRuleMet])
+      expect(written.filter((x) => x.name === name)).toHaveLength(1)
+    expect(written.filter((x) => x.kind === 'span' && x.attributes[A.checksRan] !== undefined)).toHaveLength(1)
+    expect(await r.records()).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a full sync writes the revert of a merged followed pull request once', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  try {
+    const at = later()
+    world.pulls = [onTask({ state: 'MERGED', mergedAt: at, mergeCommit: { oid: MERGE } })]
+    await r.follow(gh)
+    world.commits = [
+      { sha: 'd'.repeat(40), commit: { message: `This reverts commit ${MERGE}.`, committer: { date: at } } }
+    ]
+    // The sync a turn's end starts looks for no revert.
+    expect(await r.sync(gh, undefined, RUN)).toEqual([])
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.reverted'])
+    expect(await r.sync(gh)).toEqual([])
+    expect((await r.records()).filter((x) => x.name === E.changeReverted)).toHaveLength(1)
+  } finally {
+    r.clean()
+  }
+})
+
+test('two syncs of a followed pull request at once, in two processes, write each fact once', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  const sync = fileURLToPath(new URL('../src/forge/sync.ts', import.meta.url))
+  const script = join(r.folder, '..', 'sync-followed.ts')
+  try {
+    world.pulls = [onTask()]
+    await r.follow(gh)
+    const merged = JSON.stringify(withBranch(onTask({ state: 'MERGED', mergedAt: later() })))
+    writeFileSync(
+      script,
+      [
+        `import { syncForge } from ${JSON.stringify(sync)}`,
+        `const pull = ${merged}`,
+        'const gh = (args: string[]) => {',
+        '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400)',
+        "  if (args[1] === 'view') return JSON.stringify(pull)",
+        "  if (args[1] === 'list') return '[]'",
+        "  return JSON.stringify(args[1]?.includes('/status?') ? { statuses: [] } : { check_runs: [] })",
+        '}',
+        `const out = await syncForge({ folder: process.argv[2], repoRoot: process.argv[3], repository: '${REPO}', gh })`,
+        'console.log(JSON.stringify(out))'
+      ].join('\n')
+    )
+    const run = () => Bun.spawn([process.execPath, script, r.folder, r.repoRoot], { stdout: 'pipe' })
+    const children = [run(), run()]
+    const outs = await Promise.all(children.map((child) => new Response(child.stdout).text()))
+    expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0])
+    expect(outs.flatMap((out) => JSON.parse(out).flatMap((x: { wrote: string[] }) => x.wrote))).toEqual([
+      'change.merged',
+      'run.stop_rule_met approved'
+    ])
+    expect((await r.records()).filter((x) => x.name === E.changeMerged)).toHaveLength(1)
+    expect(r.followedFiles()).toEqual(['7.json'])
+  } finally {
+    r.clean()
+  }
+}, 60_000)
+
+test('an unreadable forge writes nothing of a followed pull request and the next sync writes it', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  try {
+    world.pulls = [onTask()]
+    world.down = true
+    expect(await r.follow(gh)).toBeUndefined()
+    expect(await r.records()).toEqual([])
+    world.down = false
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a followed pull request whose head branch names another Issue, or none, is not followed', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  try {
+    for (const headRef of ['task/issue-35', 'feature/x']) {
+      world.pulls = [onTask({ headRef })]
+      expect(await r.follow(gh)).toBeUndefined()
+      expect(r.followedFiles()).toEqual([])
+      expect(await r.records()).toEqual([])
+    }
+  } finally {
+    r.clean()
+  }
+})
+
+test('a followed pull request is refused a malformed number and a run id shaped like a path', async () => {
+  const { world, gh } = forge()
+  const r = await reviewed()
+  try {
+    world.pulls = [onTask()]
+    for (const bad of [0, -7, 7.5, Number.NaN]) expect(await r.follow(gh, { pr: bad })).toBeUndefined()
+    for (const runId of ['../escape', '..', 'a/b', '.hidden', 'x..y'])
+      expect(await r.follow(gh, { runId })).toBeUndefined()
+    expect(world.calls).toEqual([])
+    expect(existsSync(join(r.folder, '.forge-sync'))).toBe(false)
+  } finally {
+    r.clean()
   }
 })

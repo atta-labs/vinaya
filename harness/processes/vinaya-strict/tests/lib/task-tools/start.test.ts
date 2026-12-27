@@ -21,6 +21,9 @@ import {
 } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
+import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
+import type { TaskHold } from '@harness/workflow/loops/dev-review/run-control/task-hold.js'
+import { liveRoomWait, type RoomRunWait, runWaitPath } from '@harness/workflow/loops/dev-review/run-control/run-wait.js'
 import {
   createTaskStartHandler,
   type PauseDisposition,
@@ -114,6 +117,9 @@ function harness(
     pruneClaims?: () => void
     now?: () => string
     readiness?: StartReadinessDeps
+    hostPause?: () => HostPause | null
+    taskHold?: (issue: number) => TaskHold | null
+    waitingStart?: (issue: number) => RoomRunWait | null
   } = {}
 ) {
   const launches: LaunchRecord[] = []
@@ -121,6 +127,9 @@ function harness(
   const { store, map } = memStore()
   const handler = createTaskStartHandler({
     ...(overrides.readiness ? { readiness: overrides.readiness } : {}),
+    ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
+    ...(overrides.taskHold ? { taskHold: overrides.taskHold } : {}),
+    ...(overrides.waitingStart ? { waitingStart: overrides.waitingStart } : {}),
     repoRoot: () => overrides.repoRoot ?? REPO_ROOT,
     store,
     agent: () => (overrides.agent === undefined ? 'claude' : overrides.agent),
@@ -1975,5 +1984,130 @@ describe('defaultPauseDisposition: a pause the run finished past', () => {
     withSandbox(['2026-12-21T03:26:00.000Z  # Loop   Resumed'], (root) => {
       expect(defaultPauseDisposition(TASK_ID, root)).toBe('resolved_resume')
     })
+  })
+})
+
+describe('task_start on a paused computer', () => {
+  it('a paused computer refuses the start, claims nothing and hands no ruling on; after the lift it starts', async () => {
+    let pause: HostPause | null = {
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk is full'
+    }
+    let pruned = 0
+    for (const disposition of ['none', 'ruled'] as const) {
+      const { handler, launches, resumes, map } = harness({
+        hostPause: () => pause,
+        pauseDisposition: () => disposition,
+        pruneClaims: () => {
+          pruned += 1
+        }
+      })
+      const refused = await handler({ issue: ISSUE }, CALLER)
+      expect(refused.ok).toBe(false)
+      if (!refused.ok) {
+        for (const part of [
+          'this computer is paused',
+          'by ada',
+          '2026-12-20T10:00:00.000Z',
+          'disk is full',
+          'vinaya pause --lift'
+        ]) {
+          expect(refused.error.message).toContain(part)
+        }
+      }
+      expect({ claims: map.size, launches, resumes, pruned }).toEqual({
+        claims: 0,
+        launches: [],
+        resumes: [],
+        pruned: 0
+      })
+    }
+    pause = null
+    const { handler, launches } = harness({ hostPause: () => pause })
+    const started = await handler({ issue: ISSUE }, CALLER)
+    expect(started.ok).toBe(true)
+    expect(launches).toHaveLength(1)
+  })
+})
+
+describe('task_start of a labelled task', () => {
+  it('hold label: the start is refused by Issue and by tranche, claiming nothing; without the label it starts', async () => {
+    let hold: TaskHold | null = { kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' }
+    let pruned = 0
+    const refs = [{ issue: ISSUE }, { tranche: 'task-run-v1', id: '2' }]
+    for (const read of [hold, { kind: 'unreadable', detail: 'offline' } as TaskHold]) {
+      hold = read
+      for (const ref of refs) {
+        const { handler, launches, resumes, map } = harness({
+          taskHold: () => hold,
+          pauseDisposition: () => 'ruled',
+          pruneClaims: () => {
+            pruned += 1
+          }
+        })
+        const refused = await handler(ref, CALLER)
+        expect(refused.ok).toBe(false)
+        if (!refused.ok) {
+          expect(refused.error.message).toContain(read.kind === 'held' ? 'set by ada' : 'could not be read')
+          expect(refused.error.message).toContain('vinaya/blocked')
+        }
+        expect({ claims: map.size, launches, resumes, pruned }).toEqual({
+          claims: 0,
+          launches: [],
+          resumes: [],
+          pruned: 0
+        })
+      }
+    }
+    hold = null
+    const { handler, launches } = harness({ taskHold: () => hold })
+    expect((await handler({ issue: ISSUE }, CALLER)).ok).toBe(true)
+    expect(launches).toHaveLength(1)
+  })
+})
+
+describe('task_start of a start that waits for room', () => {
+  it('a start that waits for room refuses a second one, with or without a claim, naming the waiting process', async () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), 'vinaya-start-waits-'))
+    const record = (pid: number, childStartedAt: string | null) => {
+      mkdirSync(join(runWaitPath(root, ISSUE), '..'), { recursive: true })
+      writeFileSync(
+        runWaitPath(root, ISSUE),
+        JSON.stringify({
+          schemaVersion: 1,
+          reason: 'room',
+          since: '2026-12-20T10:00:00.000Z',
+          short: [{ amount: 'memory', availableBytes: 1, neededBytes: 2 }],
+          pid,
+          childStartedAt,
+          childCommand: null
+        })
+      )
+    }
+    try {
+      const { handler, launches, map } = harness({
+        waitingStart: (issue) => liveRoomWait(root, issue),
+        loopState: () => ({ kind: 'paused', reason: 'escalation', round: 1 }),
+        pauseDisposition: () => 'resolved_resume'
+      })
+      record(process.pid, null)
+      const refused = await handler({ issue: ISSUE }, CALLER)
+      expect(refused.ok).toBe(false)
+      if (!refused.ok) {
+        expect(refused.error.message).toContain('already waits for room')
+        expect(refused.error.message).toContain(`process ${process.pid}`)
+      }
+      expect({ claims: map.size, launches }).toEqual({ claims: 0, launches: [] })
+      // A process that is gone, or one given the same number since, refuses nothing.
+      record(deadPid(), null)
+      expect(liveRoomWait(root, ISSUE)).toBeNull()
+      record(process.pid, 'Mon Jan  1 00:00:00 2001')
+      expect((await handler({ issue: ISSUE }, CALLER)).ok).toBe(true)
+      expect(launches).toHaveLength(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

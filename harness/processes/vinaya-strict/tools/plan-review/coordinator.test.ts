@@ -103,7 +103,8 @@ const blocking = (task: number, question: 1 | 2 | 3 | 4 | 5 = 1): PlanReview['fi
   task,
   kind: 'blocking',
   evidence: [code()],
-  resolution: `Fix task ${task}.`
+  resolution: `Fix task ${task}.`,
+  needsPerson: false
 })
 
 /** What the fixture seat answers, the answer built for whatever the draft and the plan's scope say. */
@@ -896,6 +897,7 @@ describe('review stops when it makes no progress', () => {
       task: 3,
       state: 'open',
       resolution: 'Fix task 3.',
+      needsPerson: false,
       evidence: [],
       resolvedInRound: null
     }
@@ -1132,6 +1134,42 @@ describe('an edit after an approving round', () => {
   })
 })
 
+describe('after a blocked round', () => {
+  const body = (parts: string): string => `## Rationale\n\n**Parts** — ${parts}`
+  const partsDraft = (parts: string): PlanDraft => {
+    const d = makeDraft()
+    d.tasks[0] = { ...d.tasks[0]!, body: body(parts) }
+    return d
+  }
+
+  test('an edit outside the judged parts makes the verdict stale and lets the next round start', async () => {
+    writePlanDraft(runtimeDir, partsDraft('Part 1: write it.'))
+    const h = harness()
+    h.answer({ findings: [blocking(3)] })
+    await h.start()
+    expect(statusOf(h).stale).toBe(false)
+    writePlanDraft(runtimeDir, partsDraft('Part 1: write it again.'))
+    expect(statusOf(h).stale).toBe(true)
+    expect(statusOf(h).approved).toBe(false)
+    expect(statusOf(h).roundsSpent).toBe(1)
+  })
+
+  test('the marker is stored and reported, and a stored round without it still reads', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    h.answer({ findings: [{ ...blocking(3), needsPerson: true }, blocking(1)] })
+    await h.start()
+    expect(statusOf(h).openFindings.map((f) => f.needsPerson)).toEqual([true, undefined])
+    const file = reviewStatePath(runtimeDir, 'demo-v1')
+    const stored = JSON.parse(readFileSync(file, 'utf8'))
+    for (const r of stored.rounds) for (const f of r.review.findings) delete f.needsPerson
+    for (const f of stored.findings) delete f.needsPerson
+    writeFileSync(file, JSON.stringify(stored))
+    expect(statusOf(h).roundsSpent).toBe(1)
+    expect(statusOf(h).openFindings).toHaveLength(2)
+  })
+})
+
 describe('which agent reviews', () => {
   test('the same agent by default, the other vendor when the setting says different', () => {
     expect(resolveReviewerAgent('same', 'claude-code')).toBe('claude-code')
@@ -1146,5 +1184,106 @@ describe('which agent reviews', () => {
     expect(resolveReviewAgent(null)).toBe(DEFAULT_REVIEW_AGENT)
     expect(resolveReviewRoundLimit({ planning: { reviewRoundLimit: 4 } } as never)).toBe(4)
     expect(resolveReviewAgent({ planning: { reviewAgent: 'different' } } as never)).toBe('different')
+  })
+})
+
+describe('the approval the configuration gives', () => {
+  const approve = (h: ReturnType<typeof harness>, fingerprint: string, by?: 'configuration') =>
+    approvePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, ...(by === undefined ? {} : { by }) })
+  const reviewed = async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    await h.start()
+    return { h, fingerprint: draftFingerprint(makeDraft()) }
+  }
+  const stored = () => readReviewState(runtimeDir, 'demo-v1').approvals
+
+  test('is stored with the round it rests on, and counts as the configuration’s, never the Principal’s', async () => {
+    const { h, fingerprint } = await reviewed()
+    expect(approve(h, fingerprint, 'configuration').ok).toBe(true)
+    approve(h, fingerprint, 'configuration')
+    expect(stored()).toEqual([{ fingerprint, afterRounds: 1, by: 'configuration', round: 1 }])
+    expect(statusOf(h)).toMatchObject({
+      configurationApproved: true,
+      configurationRound: 1,
+      principalApproved: false,
+      principalApprovalStale: false
+    })
+  })
+
+  test('is refused when the newest round judged another fingerprint, although its approval still holds', async () => {
+    const { h } = await reviewed()
+    const edited = makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') })
+    writePlanDraft(runtimeDir, edited)
+    expect(statusOf(h).approved).toBe(true)
+    const outcome = approve(h, draftFingerprint(edited), 'configuration')
+    expect(outcome.ok).toBe(false)
+    if (!outcome.ok) expect(outcome.findings[0]?.message).toContain('did not itself judge')
+    expect(stored()).toEqual([])
+  })
+
+  test('stops counting once a later round judged another text, although the draft is set back', async () => {
+    const { h, fingerprint } = await reviewed()
+    approve(h, fingerprint, 'configuration')
+    writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
+    // The later round judges the edited task and the one that depends on it.
+    h.answer({ tasks: [1, 2] })
+    expect((await h.start()).ok).toBe(true)
+    writePlanDraft(runtimeDir, makeDraft())
+    expect(statusOf(h)).toMatchObject({ approved: true, configurationApproved: false, configurationRound: null })
+    expect(approve(h, fingerprint, 'configuration').ok).toBe(false)
+  })
+
+  test('is refused after a round that did not approve', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    h.answer({ findings: [blocking(3)] })
+    await h.start()
+    expect(approve(h, draftFingerprint(makeDraft()), 'configuration').ok).toBe(false)
+    expect(stored()).toEqual([])
+  })
+
+  test('is refused for a vibe draft, which no round judges', () => {
+    const base = makeDraft()
+    const vibe: PlanDraft = {
+      ...base,
+      tasks: [{ ...(base.tasks[0] as PlanDraft['tasks'][number]), labels: ['vinaya/vibe'] }],
+      scope: [{ item: 'A reader sees the first part', disposition: { kind: 'delivered', task: 1 } }],
+      singleIssue: true,
+      head: revision
+    }
+    writePlanDraft(runtimeDir, vibe)
+    recordDraftCheck(runtimeDir, 'demo-v1', draftFingerprint(vibe))
+    const outcome = approve(harness(), draftFingerprint(vibe), 'configuration')
+    expect(outcome.ok).toBe(false)
+    if (!outcome.ok) expect(outcome.findings[0]?.message).toContain('vibe draft')
+    expect(stored()).toEqual([])
+  })
+
+  test('is followed by the Principal’s own approval when the Principal approves the same fingerprint', async () => {
+    const { h, fingerprint } = await reviewed()
+    approve(h, fingerprint, 'configuration')
+    const outcome = approve(h, fingerprint)
+    expect(outcome.ok && outcome.approval.by).toBeUndefined()
+    expect(stored()).toHaveLength(2)
+    expect(statusOf(h)).toMatchObject({ principalApproved: true, configurationApproved: true })
+  })
+
+  test('is not added when the Principal’s approval is already there, which is returned as it is', async () => {
+    const { h, fingerprint } = await reviewed()
+    approve(h, fingerprint)
+    const outcome = approve(h, fingerprint, 'configuration')
+    expect(outcome.ok && outcome.approval).toEqual({ fingerprint, afterRounds: 1 })
+    expect(stored()).toEqual([{ fingerprint, afterRounds: 1 }])
+    expect(statusOf(h).configurationApproved).toBe(false)
+  })
+
+  test('is absent from a state file with an old approval, which reads as the Principal’s', async () => {
+    const { h, fingerprint } = await reviewed()
+    const file = reviewStatePath(runtimeDir, 'demo-v1')
+    const old = JSON.parse(readFileSync(file, 'utf8'))
+    old.approvals = [{ fingerprint, afterRounds: 1 }]
+    writeFileSync(file, JSON.stringify(old))
+    expect(statusOf(h)).toMatchObject({ principalApproved: true, configurationApproved: false })
   })
 })

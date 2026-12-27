@@ -352,7 +352,8 @@ export function defaultReadDefaultBranchTip(remoteUrl: string | null): string | 
   let remote: string
   try {
     remote = execFileSync('git', ['ls-remote', remoteUrl, 'refs/heads/main'], {
-      cwd: tmpdir(),
+      // A folder no Developer can put a repository in, whose settings git would obey.
+      cwd: '/',
       encoding: 'utf8',
       timeout: 30_000,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -375,7 +376,7 @@ export function ensureDefaultTipObject(worktreePath: string, tip: string, remote
   if (gitOk(worktreePath, ['cat-file', '-e', `${tip}^{commit}`]) !== null) return true
   if (!remoteUrl) return false
   // `--no-recurse-submodules`: a `.gitmodules` of the worktree can otherwise send this fetch into a repository inside it.
-  gitOk(worktreePath, ['fetch', '-q', '--no-recurse-submodules', remoteUrl, 'refs/heads/main'])
+  gitOk(worktreePath, [...NO_HOOKS, 'fetch', '-q', '--no-recurse-submodules', remoteUrl, 'refs/heads/main'])
   return gitOk(worktreePath, ['cat-file', '-e', `${tip}^{commit}`]) !== null
 }
 
@@ -389,7 +390,11 @@ export function treeEntriesAt(
   paths: readonly string[]
 ): Map<string, string> | null {
   const out = gitOk(worktreePath, ['--literal-pathspecs', 'ls-tree', '-r', '-z', '--full-tree', commit, '--', ...paths])
-  if (out === null) return null
+  return out === null ? null : parseTreeListing(out)
+}
+
+/** `ls-tree -z` output as each path's `<mode> <object>`. */
+export function parseTreeListing(out: string): Map<string, string> {
   const entries = new Map<string, string>()
   for (const record of out.split('\0')) {
     const tab = record.indexOf('\t')
@@ -410,12 +415,35 @@ function readHistoryAsWritten(): void {
   // A path that cannot exist: git reads no grafts there, and prints no deprecation hint as it would for an empty file.
   process.env.GIT_GRAFT_FILE = '/dev/null/grafts'
   process.env.GIT_NO_REPLACE_OBJECTS = '1'
-  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0)
-  process.env[`GIT_CONFIG_KEY_${count}`] = 'core.commitGraph'
-  process.env[`GIT_CONFIG_VALUE_${count}`] = 'false'
-  process.env.GIT_CONFIG_COUNT = String(count + 1)
+  addGitSetting(process.env, 'core.commitGraph', 'false')
 }
 readHistoryAsWritten()
+
+/** Adds one setting to `env`'s inline git settings, after every entry already there. */
+function addGitSetting(env: NodeJS.ProcessEnv, key: string, value: string): void {
+  const count = Number(env.GIT_CONFIG_COUNT ?? 0)
+  env[`GIT_CONFIG_KEY_${count}`] = key
+  env[`GIT_CONFIG_VALUE_${count}`] = value
+  env.GIT_CONFIG_COUNT = String(count + 1)
+}
+
+/**
+ * Turns `core.fsmonitor` off for every git command run with `env`, whichever settings file names a program there, and
+ * returns `env`. Applied to this process's own environment as this module loads, and again to each environment the
+ * Engine builds for git after dropping the `GIT_` variables.
+ */
+export function withMonitorProgramOff(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  addGitSetting(env, 'core.fsmonitor', 'false')
+  return env
+}
+withMonitorProgramOff(process.env)
+
+/**
+ * The arguments that run one git command with no hook of the worktree, committed, changed or untracked. Given per
+ * command, never written to the shared configuration or set for the whole process, so the hooks of the controller's
+ * commit and publication push still run.
+ */
+export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'] as const
 
 /**
  * Runs `run` with git hooks and `core.fsmonitor` off for every git command it starts: a read that refreshes the index
@@ -607,7 +635,15 @@ function worktreeEntry(worktreePath: string, path: string): string | null | unde
 export function worktreePathsAsAt(worktreePath: string, commit: string, paths: readonly string[]): string[] {
   if (paths.length === 0) return []
   const entries = treeEntriesAt(worktreePath, commit, paths)
-  if (entries === null) return []
+  return entries === null ? [] : worktreePathsMatching(worktreePath, entries, paths)
+}
+
+/** The paths among `paths` the worktree holds as `entries` records them, absence included, each read as a file. */
+export function worktreePathsMatching(
+  worktreePath: string,
+  entries: ReadonlyMap<string, string>,
+  paths: readonly string[]
+): string[] {
   return paths.filter((path) => worktreeEntry(worktreePath, path) === (entries.get(path) ?? null))
 }
 
@@ -636,13 +672,21 @@ export function defaultClassifyAgainstDefaultTip(
   const atTip = treeEntriesAt(worktreePath, tip, paths)
   const atBase = treeEntriesAt(worktreePath, base, paths)
   if (atHead === null || atTip === null || atBase === null) return null
-  for (const path of paths) {
-    const content = atHead.get(path) ?? null
-    if (content === (atTip.get(path) ?? null)) classified.sameAsTip.push(path)
-    else if (content === (atBase.get(path) ?? null)) classified.mainDrift.push(path)
-    else classified.taskChanged.push(path)
-  }
+  for (const path of paths) sortAgainstTip(classified, path, atHead, atTip, atBase)
   return classified
+}
+
+export function sortAgainstTip(
+  classified: DefaultTipClassification,
+  path: string,
+  atHead: ReadonlyMap<string, string>,
+  atTip: ReadonlyMap<string, string>,
+  atBase: ReadonlyMap<string, string>
+): void {
+  const content = atHead.get(path) ?? null
+  if (content === (atTip.get(path) ?? null)) classified.sameAsTip.push(path)
+  else if (content === (atBase.get(path) ?? null)) classified.mainDrift.push(path)
+  else classified.taskChanged.push(path)
 }
 
 /** The driver's rebase of the task's own commits onto the default branch's tip. */
@@ -681,9 +725,8 @@ function inAgentConfig(paths: readonly string[], agent: string | undefined): str
 
 /** The paths git counts as unmerged, as their raw names: `-z`, so git quotes and escapes none of them. */
 function unmergedPaths(worktreePath: string): string[] {
-  return (gitOk(worktreePath, ['diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty']) ?? '')
-    .split('\0')
-    .filter(Boolean)
+  const listing = [...NO_HOOKS, 'diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty']
+  return (gitOk(worktreePath, listing) ?? '').split('\0').filter(Boolean)
 }
 
 /** The merge the worktree is stopped in, as it stands: nothing is started, aborted or committed. */
@@ -696,7 +739,7 @@ function openMergeResult(
   const mergedTip = gitOk(worktreePath, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) ?? 'MERGE_HEAD'
   let conflictFiles: string[]
   try {
-    conflictFiles = openMergeFilesInConflict(worktreePath)
+    conflictFiles = openMergeFilesInConflict(worktreePath, NO_HOOKS)
   } catch {
     // The merge is open whatever else git cannot answer: the files it counts as unmerged still name it.
     conflictFiles = unmergedPaths(worktreePath)
@@ -770,7 +813,7 @@ const UNSHUT_SUBMODULE_NAME =
 
 /** Undoes a merge or a rebase that stopped; the caller reads the head and the state to learn whether it worked. */
 function abortStopped(worktreePath: string, operation: 'merge' | 'rebase', env: NodeJS.ProcessEnv): void {
-  spawnSync('git', ['-C', worktreePath, operation, '--abort'], { env, stdio: 'ignore' })
+  spawnSync('git', ['-C', worktreePath, ...NO_HOOKS, operation, '--abort'], { env, stdio: 'ignore' })
   clearGitReadMemo(`git ${operation}`)
 }
 
@@ -813,12 +856,14 @@ export function defaultMergeDefaultTip(
     return refuse(`the default branch tip ${tip} could not be fetched`)
   if (gitOk(worktreePath, ['merge-base', '--is-ancestor', tip, oldHead]) !== null)
     return { ok: true, merged: false, head: oldHead }
-  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'])
+  const status = [...NO_HOOKS, 'status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty']
+  const dirty = gitOk(worktreePath, status)
   if (dirty === null) return refuse('the worktree status could not be read')
   if (dirty.length > 0) return refuse('the worktree has uncommitted tracked changes')
   const env = innerRepositoriesShutEnv(worktreePath, tip)
   if (env === null) return refuse(UNSHUT_SUBMODULE_NAME)
-  const merged = spawnSync('git', ['-C', worktreePath, 'merge', '--no-edit', '--no-ff', '--no-autostash', tip], {
+  const mergeArgs = ['-C', worktreePath, ...NO_HOOKS, 'merge', '--no-edit', '--no-ff', '--no-autostash', tip]
+  const merged = spawnSync('git', mergeArgs, {
     encoding: 'utf8',
     env,
     stdio: ['ignore', 'pipe', 'pipe']
@@ -875,7 +920,8 @@ export function defaultRebaseOntoDefaultTip(
   })
   const oldHead = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (!oldHead) return refuse('the worktree head could not be read')
-  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'])
+  const status = [...NO_HOOKS, 'status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty']
+  const dirty = gitOk(worktreePath, status)
   if (dirty === null) return refuse('the worktree status could not be read')
   if (dirty.length > 0) return refuse('the worktree has uncommitted tracked changes')
   if (!ensureDefaultTipObject(worktreePath, tip, remoteUrl))
@@ -891,7 +937,7 @@ export function defaultRebaseOntoDefaultTip(
   if (env === null) return refuse(UNSHUT_SUBMODULE_NAME)
   const rebased = spawnSync(
     'git',
-    ['-C', worktreePath, '-c', 'rebase.updateRefs=false', 'rebase', '--no-autostash', tip],
+    ['-C', worktreePath, ...NO_HOOKS, '-c', 'rebase.updateRefs=false', 'rebase', '--no-autostash', tip],
     {
       encoding: 'utf8',
       env,
@@ -904,7 +950,7 @@ export function defaultRebaseOntoDefaultTip(
     if (head) return { ok: true, head }
   }
   const conflictFiles = (
-    gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U', '--ignore-submodules=dirty']) ?? ''
+    gitOk(worktreePath, [...NO_HOOKS, 'diff', '--name-only', '--diff-filter=U', '--ignore-submodules=dirty']) ?? ''
   )
     .split('\n')
     .map((line) => line.trim())
@@ -932,7 +978,7 @@ export function defaultRebaseOntoDefaultTip(
  * lost, and `--keep` refuses rather than discard an uncommitted change.
  */
 export function defaultRestoreWorktreeHead(worktreePath: string, head: string): boolean {
-  gitOk(worktreePath, ['reset', '-q', '--keep', head])
+  gitOk(worktreePath, [...NO_HOOKS, 'reset', '-q', '--keep', head])
   return gitOk(worktreePath, ['rev-parse', 'HEAD']) === head
 }
 

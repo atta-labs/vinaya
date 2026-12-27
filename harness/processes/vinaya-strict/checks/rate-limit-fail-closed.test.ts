@@ -14,6 +14,7 @@ import { checkDispatchReadiness, type DispatchGateInput } from '../tools/dispatc
 import { clearEdgeCache, dependsOnFactFromEdge, edgeFromIssueJson, resolveEdge } from '../tools/edge-resolve'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { LEGACY_TRANCHES_DIR } from '../tools/legacy-paths'
+import { logShowsSilentHost } from '../loops/dev-review/run-control/pr-facts'
 
 const REPO_ROOT = join(import.meta.dir, '../../../..')
 const SINGLE_PLAN_BIN = join(REPO_ROOT, 'harness/processes/vinaya-strict/checks/bin/check-single-plan-pr.ts')
@@ -233,6 +234,81 @@ describe('dispatch-readiness (Issue mode): a dependency that cannot be read is u
     const dep = result.errors.find((e) => e.message.includes(`#${MISSING_DEP}`))
     expect(dep?.message).toContain('is not merged yet')
     expect(dep?.message).not.toContain('could not be read')
+  })
+})
+
+describe('dispatch-readiness: a failed read carries the infra mark', () => {
+  const ENV = {
+    BRANCH: `task/issue-${TASK_ISSUE}`,
+    VINAYA_REPO: 'atta-labs/vinaya-fixture',
+    GITHUB_REPOSITORY: 'atta-labs/vinaya-fixture'
+  }
+  const failedRead: FakeCall = { pattern: '', stderr: GRAPHQL_RATE_LIMIT, exit: 1 }
+  const failedIssueRead = () =>
+    fakeGh([
+      { ...failedRead, pattern: `"issue view ${TASK_ISSUE} "*` },
+      { pattern: '"api -i graphql "*', stdout: GRAPHQL_SPENT_ANSWER, exit: 1 },
+      { pattern: '"api rate_limit"', stdout: RATE_LIMIT_REPLY, exit: 0 }
+    ])
+  const run = (binDir: string) => runBin(DISPATCH_BIN, REPO_ROOT, childEnv(binDir, ENV))
+
+  it("marks a failed read of the task's Issue", async () => {
+    const result = await run(failedIssueRead())
+    expect(result.exitCode).toBe(1)
+    expect(result.errors[0]?.message).toStartWith('dispatch-gate severity:infra issue-read-failed: ')
+  })
+
+  it('marks a failed read of a dependency', async () => {
+    const result = await run(issueModeGh(RATE_LIMITED_DEP, failedRead))
+    expect(result.exitCode).toBe(1)
+    const dep = result.errors.find((e) => e.message.includes(`#${RATE_LIMITED_DEP}`))
+    expect(dep?.message).toStartWith('dispatch-gate severity:infra depends-on: ')
+  })
+
+  it('makes a job log with that line and its ✗ line count as silence', async () => {
+    // The fixture's Issue fails the rationale gate too, so the log here holds the failed read's line alone.
+    const result = await run(issueModeGh(RATE_LIMITED_DEP, failedRead))
+    const dep = result.errors.find((e) => e.message.includes(`#${RATE_LIMITED_DEP}`))
+    const log = `${JSON.stringify(dep)}\n✗ dispatch-readiness: fail (12ms)`
+    expect(logShowsSilentHost(log)).toBe(true)
+  })
+
+  it('leaves a dependency that is not merged unmarked', async () => {
+    const result = await run(
+      issueModeGh(MISSING_DEP, {
+        pattern: '',
+        stderr: `GraphQL: Could not resolve to an issue or pull request with the number of ${MISSING_DEP}.`,
+        exit: 1
+      })
+    )
+    const dep = result.errors.find((e) => e.message.includes(`#${MISSING_DEP}`))
+    expect(dep?.message).toContain('is not merged yet')
+    expect(dep?.message).not.toContain('severity:infra')
+  })
+
+  it('leaves the messages checkDispatchReadiness returns for both failed reads unmarked', () => {
+    const { blockers, blockerDetails } = checkDispatchReadiness({
+      trancheSlug: `issue-${TASK_ISSUE}`,
+      task: {
+        id: String(TASK_ISSUE),
+        title: '',
+        issue: TASK_ISSUE,
+        projects: [],
+        dependsOn: ['#77'],
+        conflictsWith: [],
+        rationaleMarkdown: ''
+      },
+      issue: null,
+      issueReadFailed: GRAPHQL_RATE_LIMIT,
+      issueRationalePass: true,
+      dependsOn: [dependsOnFactFromEdge('#77', edgeFromIssueJson(77, null, true))],
+      conflictsWith: [],
+      priorTask: null,
+      priorTrancheArchival: [],
+      principalAllowlist: []
+    })
+    expect(blockerDetails.map((d) => d.class)).toEqual(['issue-read-failed', 'depends-on-read-failed'])
+    expect(blockers.join('\n')).not.toContain('severity:infra')
   })
 })
 

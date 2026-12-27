@@ -179,7 +179,9 @@ function withForge(host: 'claude-code' | 'codex') {
   mkdirSync(bin)
   const answer = join(log.cwd, 'pulls.json')
   const asked = join(log.cwd, 'gh-asked')
-  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> '${asked}'\ncat '${answer}'\n`, { mode: 0o755 })
+  // The answer is read before the ask is written down: a test that sees the ask may change the answer at once.
+  const stub = `#!/bin/sh\nsaid=$(cat '${answer}')\necho "$@" >> '${asked}'\nprintf '%s' "$said"\n`
+  writeFileSync(join(bin, 'gh'), stub, { mode: 0o755 })
   const { CLAUDE_CODE_SESSION_ID: _id, CLAUDE_PROJECT_DIR: _dir, ...rest } = process.env
   const env = {
     ...rest,

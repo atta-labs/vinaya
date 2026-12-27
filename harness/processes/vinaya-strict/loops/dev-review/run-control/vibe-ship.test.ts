@@ -119,7 +119,7 @@ type World = {
  * A bare remote on `main`, a main checkout left on another branch with a dirty
  * tracked file, and a linked worktree on the branch to ship, one commit ahead.
  */
-function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: string } = {}): World {
+function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: string; brief?: string } = {}): World {
   const root = tempDir('vinaya-vibe-ship-')
   const remote = join(root, 'origin.git')
   const main = join(root, 'main')
@@ -289,7 +289,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       if (name === 'task-brief') {
         return {
           status: 0,
-          stdout: `${BRIEF}\nhead=${git(cwd, 'rev-parse', 'HEAD')} detached=${git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')}\n`,
+          stdout: `${opts.brief ?? BRIEF}\nhead=${git(cwd, 'rev-parse', 'HEAD')} detached=${git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')}\n`,
           stderr: ''
         }
       }
@@ -307,6 +307,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
         programCwds.body = readFileSync(file, 'utf8')
         return { status: 0, stdout: '', stderr: '' }
       }
+      programCwds.created = readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
       self.pull = { state: 'open', body: programCwds.body ?? '' }
       return { status: 0, stdout: 'https://example.test/pull/7\n', stderr: '' }
     },
@@ -1923,5 +1924,127 @@ describe('closing lines name the declared check', () => {
 
   it('says green once it succeeded', async () => {
     expect(await lines({ status: 'COMPLETED', conclusion: 'SUCCESS' })).toContain(': green')
+  })
+})
+
+describe('the For line of a shipped pull request', () => {
+  const TEMPLATE_BRIEF = [
+    '**For:** [model] (coding-agent CLI on a dev machine, dispatched locally, unattended)',
+    '**Project:** vinaya',
+    '**Tier:** 1',
+    ''
+  ].join('\n')
+  const SESSION = '0f8e6a52-1c3b-4d7e-9a10-5b2c4d6e8f90'
+  const UNKNOWN = 'Claude Code, model not known, together with a person'
+
+  const entry = (model: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: 'assistant', sessionId: SESSION, isSidechain: false, message: { model }, ...extra })
+
+  function writeSession(configDir: string, id: string, lines: readonly string[]): void {
+    const dir = join(configDir, 'projects', '-some-project')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `${id}.jsonl`), `${lines.join('\n')}\n`)
+  }
+
+  /** Ships a branch drafted with `agent` and returns the `For` line of the file `pr create` was given. */
+  async function shippedForLine(
+    env: NodeJS.ProcessEnv,
+    agent: 'claude' | 'codex' = 'claude',
+    forgetAgent = false
+  ): Promise<string> {
+    const w = world({ brief: TEMPLATE_BRIEF })
+    await runVibeShip({ agent }, w.deps)
+    if (forgetAgent) {
+      const file = join(w.runtime, 'vibe-ship', `${vibeDraftName('feature/shine')}.json`)
+      const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+      delete record.agent
+      writeFileSync(file, JSON.stringify(record))
+    }
+    const result = await runVibeShip({ approve: FINGERPRINT }, { ...w.deps, env })
+    expect(result.kind, result.message).toBe('opened')
+    const body = w.programCwds.created as string
+    expect(body).not.toContain('[model]')
+    expect(body).not.toContain('unattended')
+    expect(checkBareDigits(body).violations).toEqual([])
+    return /^\*\*For:\*\* (.*)$/m.exec(body)?.[1] ?? ''
+  }
+
+  it('names every main-conversation model of the running session, and no other', async () => {
+    const config = tempDir('vinaya-claude-config-')
+    writeSession(config, SESSION, [
+      JSON.stringify({ type: 'user', sessionId: SESSION, isSidechain: false, message: { model: 'claude-user-1' } }),
+      entry('claude-opus-5-5'),
+      'not json',
+      'null',
+      entry('claude-haiku-5-5', { isSidechain: true }),
+      entry('<synthetic>'),
+      entry('claude-opus-5-5'),
+      entry('claude-sonnet-5-5')
+    ])
+    writeSession(config, 'another-session', [entry('claude-fable-5-2')])
+    expect(await shippedForLine({ CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config })).toBe(
+      'Claude Code running `claude-opus-5-5`, `claude-sonnet-5-5`, together with a person'
+    )
+  })
+
+  it('finds the record under .claude in the home folder when no configuration folder is set', async () => {
+    const home = tempDir('vinaya-home-')
+    writeSession(join(home, '.claude'), SESSION, [entry('claude-opus-5-5')])
+    expect(await shippedForLine({ CLAUDE_CODE_SESSION_ID: SESSION, HOME: home })).toBe(
+      'Claude Code running `claude-opus-5-5`, together with a person'
+    )
+  })
+
+  const unknownCases: [string, (configDir: string) => NodeJS.ProcessEnv][] = [
+    [
+      'no session id',
+      (config) => {
+        writeSession(config, SESSION, [entry('claude-opus-5-5')])
+        return {}
+      }
+    ],
+    [
+      'only the record of another session',
+      (config) => {
+        writeSession(config, 'another-session', [entry('claude-fable-5-2')])
+        return { CLAUDE_CODE_SESSION_ID: SESSION }
+      }
+    ],
+    [
+      'a record naming no main-conversation model',
+      (config) => {
+        writeSession(config, SESSION, [entry('<synthetic>'), entry('claude-haiku-5-5', { isSidechain: true })])
+        return { CLAUDE_CODE_SESSION_ID: SESSION }
+      }
+    ],
+    [
+      'an unreadable record',
+      (config) => {
+        mkdirSync(join(config, 'projects', '-some-project', `${SESSION}.jsonl`), { recursive: true })
+        return { CLAUDE_CODE_SESSION_ID: SESSION }
+      }
+    ]
+  ]
+  for (const [name, arrange] of unknownCases) {
+    it(`says the model is not known with ${name}`, async () => {
+      const config = tempDir('vinaya-claude-config-')
+      const env = arrange(config)
+      expect(await shippedForLine({ ...env, CLAUDE_CONFIG_DIR: config })).toBe(UNKNOWN)
+    })
+  }
+
+  it('reads no record for a session id that is not a plain id', async () => {
+    const config = tempDir('vinaya-claude-config-')
+    writeSession(config, 'planted', [entry('claude-opus-5-5')])
+    const id = '../-some-project/planted'
+    expect(await shippedForLine({ CLAUDE_CODE_SESSION_ID: id, CLAUDE_CONFIG_DIR: config })).toBe(UNKNOWN)
+  })
+
+  it('never names a model for Codex or for a ship record with no agent', async () => {
+    const config = tempDir('vinaya-claude-config-')
+    writeSession(config, SESSION, [entry('claude-opus-5-5')])
+    const env = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config }
+    expect(await shippedForLine(env, 'codex')).toBe('Codex, model not known, together with a person')
+    expect(await shippedForLine(env, 'claude', true)).toBe('a coding agent, model not known, together with a person')
   })
 })

@@ -8,6 +8,8 @@ import { generateCodexConfig } from './codex/config'
 import { generateClaudeSettings } from './claude-code/settings'
 import { resolveRoleGrants } from './manifest'
 
+type Profiled = { permissions: { vinaya_writer: { filesystem: Record<string, string> } } }
+
 describe('grantVariables', () => {
   test('resolves every placeholder to a real path for a git worktree', () => {
     const worktree = realpathSync(mkdtempSync(join(tmpdir(), 'grant-wt-')))
@@ -99,7 +101,7 @@ test('a role writing its git dir resolves the exact linked git dir only after wo
   )
   expect(paths.variables.GIT_DIR).toBe(gitDir)
   const config = generateCodexConfig(grants, paths).files['config.toml']!
-  expect(JSON.parse(/writable_roots = (\[[^\n]*\])/.exec(config)![1]!)).toContain(gitDir)
+  expect((Bun.TOML.parse(config) as Profiled).permissions.vinaya_writer.filesystem[gitDir]).toBe('write')
   const claude = JSON.parse(generateClaudeSettings(grants, paths).files['role-settings.json']!)
   expect(claude.sandbox.filesystem.allowWrite).toContain(gitDir)
 })

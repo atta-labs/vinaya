@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCustomEvent } from '../contract/custom.js'
-import { isSyncRunId, syncForge } from '../forge/sync.js'
+import { followedDue, isSyncRunId, syncForge } from '../forge/sync.js'
 import { type HookOutcome, name, recordClaudeCodeHook } from '../hooks/claude-code.js'
 import { recordCodexHook } from '../hooks/codex.js'
 import { hookRunId, hookStateFolder, liveRuns, markSessionRun, WORK_REF, WORKFLOW } from '../hooks/core.js'
@@ -106,6 +106,21 @@ function startForgeSync(repoRoot: string, runId: string): void {
   }
 }
 
+/**
+ * Whether a followed pull request waits to be asked about. The hook must return at once: this reads the settings and
+ * the followed files and nothing else.
+ */
+async function followedWaiting(where: { repoRoot: string; repository?: string }): Promise<boolean> {
+  if (where.repository === undefined) return false
+  try {
+    const resolved = resolveSettings(where)
+    if (!resolved.ok || resolved.settings.logs === false) return false
+    return followedDue(await localFolder(resolved.settings, where.repoRoot, where.repository))
+  } catch {
+    return false
+  }
+}
+
 const MARK_USAGE = 'Usage: vinaya-log mark --work <ref> --workflow <name>'
 
 /**
@@ -176,7 +191,9 @@ export async function main(argv: string[]): Promise<number> {
       } else if (argv[1] === 'codex' && argv.length === 2) {
         outcome = await recordCodexHook(await stdin(8 * 1024 * 1024), () => located(process.cwd()))
       }
-      if (outcome !== undefined && where !== undefined) startForgeSync(where.repoRoot, outcome.syncRun)
+      // One run at most: the sync of a run also asks about the followed pull requests that are due.
+      if (outcome !== undefined && where !== undefined && (outcome.onBranch || (await followedWaiting(where))))
+        startForgeSync(where.repoRoot, outcome.turnEnded)
     } catch (error) {
       // Recording is optional and stdout is the coding agent's hook protocol, so the hook still succeeds;
       // one line on standard error says why nothing was recorded.

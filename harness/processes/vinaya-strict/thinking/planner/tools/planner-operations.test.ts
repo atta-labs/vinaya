@@ -42,6 +42,9 @@ import {
   refuse
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
+  approveStoredPlanReview,
+  configurationGate,
+  type ConfigurationGate,
   type ObjectivesDeps,
   type PlannerForge,
   createIssue,
@@ -55,7 +58,9 @@ import {
   publishedRecords,
   readStoredPlanReviewStatusWithDrift,
   renderBrief,
-  updateVibeIssue
+  updateVibeIssue,
+  planReviewAgentAndModel,
+  realCoordinatorDeps
 } from './planner-operations'
 
 const reviewedOf = (text: IssueText) => ({ parts: issueReviewedPartsHash(text), scope: issueScopeHashes(text) })
@@ -1846,6 +1851,110 @@ describe('publishApprovedTasks', () => {
     cleanup()
   })
 
+  describe('when the configuration approves a plan', () => {
+    const gate = (
+      config: unknown = { planning: { autoApprove: true } },
+      over: Partial<ConfigurationGate> = {}
+    ): ConfigurationGate => ({
+      loadTrustAnchor: () => config as ReturnType<ConfigurationGate['loadTrustAnchor']>,
+      readActor: () => 'maintainer',
+      principals: () => ['maintainer'],
+      env: {},
+      ...over
+    })
+    const fingerprint = draftFingerprint(plan())
+    const approve = (deps: ReturnType<typeof setup>, g: ConfigurationGate) =>
+      approveStoredPlanReview({ tranche: TRANCHE, fingerprint, by: 'configuration' }, deps, g)
+    const publish = (deps: ReturnType<typeof setup>, forge: PlannerForge, g: ConfigurationGate) =>
+      publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps, g)
+    const unreadable = {
+      loadTrustAnchor: () => {
+        throw new Error('no network')
+      }
+    }
+
+    it('stores the approval and publishes, and the record on each Issue carries the line', async () => {
+      const deps = setup(undefined, plan(), null)
+      const { forge, written } = recordingForge()
+      expect(approve(deps, gate()).ok).toBe(true)
+      expect((await publish(deps, forge, gate())).ok).toBe(true)
+      expect(written).toHaveLength(3)
+      expect(forge.posted).toHaveLength(3)
+      for (const p of forge.posted)
+        expect(p.body).toContain('Approved by: configuration (planning.autoApprove), plan review round 1')
+      cleanup()
+    })
+
+    it('is refused with the key off, absent or unreadable, storing nothing', () => {
+      const deps = setup(undefined, plan(), null)
+      for (const g of [gate({ planning: { autoApprove: false } }), gate({}), gate({}, unreadable)])
+        expect(approve(deps, g).ok).toBe(false)
+      expect(readReviewState(dir, TRANCHE).approvals).toEqual([])
+      cleanup()
+    })
+
+    it("is refused when only the checkout's own configuration sets the key", () => {
+      const deps = setup(undefined, plan(), null)
+      const checkout = mkdtempSync(join(tmpdir(), 'plan-checkout-'))
+      writeFileSync(join(checkout, 'vinaya.config.json'), '{"planning":{"autoApprove":true}}')
+      const before = process.cwd()
+      try {
+        process.chdir(checkout)
+        // The tools' own gate, with only the code host's answer and who asks replaced.
+        const real = configurationGate(() => Buffer.from('{}').toString('base64'))
+        const { readActor, principals, env } = gate()
+        const out = approve(deps, { ...real, readActor, principals, env })
+        expect(out.ok).toBe(false)
+        if (!out.ok) expect(out.findings[0]?.message).toContain('is not on in')
+      } finally {
+        process.chdir(before)
+        rmSync(checkout, { recursive: true, force: true })
+      }
+      expect(readReviewState(dir, TRANCHE).approvals).toEqual([])
+      cleanup()
+    })
+
+    const barred: Array<[string, Partial<ConfigurationGate>]> = [
+      ['a login that is not on the Principal list', { readActor: () => 'someone' }],
+      ['a dispatched session', { env: { VINAYA_ROLE: 'planner' } }]
+    ]
+    for (const [who, over] of barred) {
+      it(`is refused to ${who}, storing nothing`, () => {
+        const deps = setup(undefined, plan(), null)
+        expect(approve(deps, gate(undefined, over)).ok).toBe(false)
+        expect(readReviewState(dir, TRANCHE).approvals).toEqual([])
+        cleanup()
+      })
+
+      it(`refuses ${who} a publication that has only the configuration's approval, writing no Issue`, async () => {
+        const deps = setup(undefined, plan(), null)
+        const { forge, written } = recordingForge()
+        approve(deps, gate())
+        const out = await publish(deps, forge, gate(undefined, over))
+        expect(out.ok).toBe(false)
+        expect(written).toEqual([])
+        cleanup()
+      })
+    }
+
+    it('writes no Issue once the key is off, and goes on once the Principal approved too', async () => {
+      const deps = setup(undefined, plan(), null)
+      const { forge, written } = recordingForge()
+      approve(deps, gate())
+      for (const g of [gate({}), gate({}, unreadable)]) {
+        const out = await publish(deps, forge, g)
+        expect(out.ok).toBe(false)
+        if (!out.ok) expect(out.findings[0]?.message).toContain("only the configuration's approval")
+      }
+      expect(written).toEqual([])
+      expect(approvePlanReview(deps, { tranche: TRANCHE, fingerprint }).ok).toBe(true)
+      expect((await publish(deps, forge, gate({}))).ok).toBe(true)
+      expect(written).toHaveLength(3)
+      for (const p of forge.posted) expect(p.body).not.toContain('Approved by')
+      cleanup()
+    })
+  })
+
   describe('a vibe draft', () => {
     const vibe = (over: Partial<PlanDraft> = {}): PlanDraft => ({
       schemaVersion: 1,
@@ -2659,5 +2768,43 @@ describe('draftPlanFromIssues', () => {
     const read = (n: number) => tranche.find((i) => i.number === n) as (typeof tranche)[number]
     expect(publishedIssueDrift(built, read).matching).toEqual([1, 2])
     cleanup()
+  })
+})
+
+describe('the model of a plan review', () => {
+  const both = { claude: 'claude-model', codex: 'codex-model' }
+
+  it('is the one named for the reviewing agent, for each agent', () => {
+    const config = { planning: { reviewModel: both } }
+    expect(planReviewAgentAndModel(config, 'claude-code')).toEqual({ agent: 'claude-code', model: 'claude-model' })
+    expect(planReviewAgentAndModel(config, 'codex')).toEqual({ agent: 'codex', model: 'codex-model' })
+  })
+
+  it("is the other agent's when the review is set to the other agent", () => {
+    const config = { planning: { reviewAgent: 'different' as const, reviewModel: both } }
+    expect(planReviewAgentAndModel(config, 'claude-code')).toEqual({ agent: 'codex', model: 'codex-model' })
+    expect(planReviewAgentAndModel(config, 'codex')).toEqual({ agent: 'claude-code', model: 'claude-model' })
+  })
+
+  it('is absent when only the agent that does not review has a name', () => {
+    const config = { planning: { reviewAgent: 'different' as const, reviewModel: { claude: 'claude-model' } } }
+    expect(planReviewAgentAndModel(config, 'claude-code')).toEqual({ agent: 'codex' })
+  })
+
+  it('reaches the live dependencies from the configuration file', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'plan-review-model-'))
+    // Both agents get the same name, so the result does not rest on which agent runs this test.
+    writeFileSync(
+      join(checkout, 'vinaya.config.json'),
+      JSON.stringify({ planning: { reviewModel: { claude: 'named-model', codex: 'named-model' } } })
+    )
+    const before = process.cwd()
+    try {
+      process.chdir(checkout)
+      expect(realCoordinatorDeps(checkout).model).toBe('named-model')
+    } finally {
+      process.chdir(before)
+      rmSync(checkout, { recursive: true, force: true })
+    }
   })
 })

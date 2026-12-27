@@ -151,6 +151,11 @@ export type DevToolOutcomeObservation = {
         check: string
         retryDisposition: DevToolRefusal['retryDisposition']
         reason?: string
+        /**
+         * What the refusal told the agent: the gate's output and its fix, as they are. It can hold a secret or a
+         * path of this machine, so a consumer redacts it before keeping it and never puts it in the Log.
+         */
+        message?: string
       }
 }
 
@@ -297,7 +302,8 @@ export async function dispatchDevTool(
               errorClass: result.error.errorClass,
               check: result.error.check,
               retryDisposition: result.error.retryDisposition,
-              ...(result.error.reason === undefined ? {} : { reason: result.error.reason })
+              ...(result.error.reason === undefined ? {} : { reason: result.error.reason }),
+              message: `${result.error.output}\n${result.error.fix}`
             }
       })
     } catch {
