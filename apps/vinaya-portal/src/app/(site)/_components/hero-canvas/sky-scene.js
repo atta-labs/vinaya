@@ -59,9 +59,9 @@ export function startSky(canvas, { screens, reduced, density = 1 }) {
     const lead = skyLink.camera
     const at = screens()
     const s = Math.max(0, at - (lead ? skyLink.pinned : 0))
-    /* full behind the hero, thinner behind what follows it, thinning as the hero's scene fades out */
-    const from = lead ? skyLink.pinned * 0.45 : 0
-    const gone = Math.min(1, Math.max(0, (at - from) / THIN_OVER))
+    /* under a hero these are the only stars once the page moves, so they stay as they were: thinning would read as the
+       hero's stars fading. A page with no hero thins them behind its sections */
+    const gone = lead ? 0 : Math.min(1, Math.max(0, at / THIN_OVER))
     flow.setFull(density * (1 - (1 - REST_FULL) * gone * gone * (3 - 2 * gone)))
     const turn = s * TURN
     if (lead) {
