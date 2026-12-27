@@ -565,7 +565,7 @@ task with a pause reads paused, so neither is merged. A task with an open pull
 request and no Engine run on this host is not asked about.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function runWorkOf( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (blockers.length > 0) return { kind: 'waiting', reasons: blockers, work: runWorkOf(input), ...carried } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: 'waiting', reasons: blockers, work, ...(notice ? { notice } : {}), ...carried } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:run.path === BODY_CHECKS_WORKFLOW_PATH -->
 When the merge step answers that it waits, it also says what a run still has to
 do on the pull request, judged from the same reading as the merge conditions and
@@ -685,6 +685,41 @@ While this computer is paused nothing is merged. The merge step reads the pause
 after it has read the pull request, right before the merge call, and answers
 that the pull request is not mergeable yet, with the pause as the reason. The
 first tick after the lift merges it.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:notice: createMergeWaitNotice() -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_LIMIT_MS = 5 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_UNFINISHED_LIMIT_MS = 60 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_MAX_COUNTED_GAP_MS = 6 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_LONG_GAP_MS = 2 * 60_000 -->
+An approved change that does not merge is told to a person. With factory mode
+on, when both reviews and the review gate approve the published head, the run has
+no work of its own left, and the same reasons have stood at that head for five
+minutes, the merge step posts one comment on the pull request. It names the
+reasons and says that the loop keeps trying and merges by itself once they are
+gone. A merge call the code host refuses is such a reason. The reasons are
+posted redacted, each as one line that reads as no control marker, verdict or
+mention, and each call to the code host for the comment has a time bound. A
+reading that is not settled, such as an unknown mergeability, neither answers the
+question nor starts the time again, unless such readings last five minutes. While a check or a
+workflow run on the head has not finished, or a required check has not reported,
+the time is sixty minutes. The time is counted over the readings: a gap of up to
+six minutes between two counts in full, since a quiet batch waits up to five
+minutes between its readings, and a longer one, as after a computer slept, counts
+as two minutes. The comment comes with the first reading past the time, so in a
+quiet batch up to one such wait later. Another reason or another head
+starts it again. With the comment one question to a person, of kind
+`authority`, is recorded in the Log under the task's Issue. When the reasons
+change or are gone, or the step merges, the process that asked records the
+answer. The same reasons at the same head get no second comment and no second
+question: a restarted process finds its own comment and posts nothing, and one
+that cannot read the comments posts nothing on that tick. Nothing is posted or
+recorded, and the time does not count on, while factory mode is off, this
+computer is paused or the pull request cannot be read; nothing is posted while a
+review of the head is not approved or the run still has work of its own. A
+comment, a question or an answer that cannot be written never changes what the
+step answers. A process that has ended, or a pull request a person merged or
+closed by hand, leaves the question unanswered, since the merge step does not run
+on it again.
 
 The changesets release pull request is never merged by the batch: it is
 recognised by its branch and its author, the author resolved from the default

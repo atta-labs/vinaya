@@ -3865,7 +3865,13 @@ export function markedCommentBody(marker: string, body: string): string {
  * (a one-shot CLI command, where a hard refusal IS the right behavior)
  * keeps using, unchanged.
  */
-export function postMarkedCommentOrThrow(kind: 'issue' | 'pr', ref: string, marker: string, body: string): string {
+export function postMarkedCommentOrThrow(
+  kind: 'issue' | 'pr',
+  ref: string,
+  marker: string,
+  body: string,
+  timeoutMs?: number
+): string {
   const commentBody = markedCommentBody(marker, body)
   const dir = mkdtempSync(join(tmpdir(), 'vinaya-marked-comment-'))
   const tmp = join(dir, 'comment.md')
@@ -3873,7 +3879,10 @@ export function postMarkedCommentOrThrow(kind: 'issue' | 'pr', ref: string, mark
   try {
     const out = execFileSync('gh', [kind, 'comment', ref, '--body-file', tmp], {
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // A caller inside a tick bounds the wait: a `gh` that never answers throws instead of holding it. `env` is
+      // passed with it for the reason `reconcileGhComment` gives.
+      ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, env: process.env })
     })
     return out.trim()
   } finally {
@@ -3926,7 +3935,8 @@ export function postMarkedComment(kind: 'issue' | 'pr', ref: string, marker: str
  */
 export function reconcileGhComment(
   kind: 'issue' | 'pr',
-  ref: string
+  ref: string,
+  timeoutMs?: number
 ): (identity: EffectIdentity) => EffectReconcileResult {
   return (identity) => {
     let raw: string
@@ -3941,7 +3951,8 @@ export function reconcileGhComment(
       raw = execFileSync('gh', [kind, 'view', ref, '--json', 'comments'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: process.env
+        env: process.env,
+        ...(timeoutMs === undefined ? {} : { timeout: timeoutMs })
       })
     } catch (err) {
       return {

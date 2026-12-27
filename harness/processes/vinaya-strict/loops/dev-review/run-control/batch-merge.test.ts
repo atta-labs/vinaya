@@ -24,6 +24,7 @@ import {
   rulingFollowsPublication,
   stepMerge
 } from './batch-merge'
+import { createMergeWaitNotice, type MergeNoticeSeen, type MergeWaitNoticeDeps } from './merge-wait-notice'
 import type { RestWorkflowRun } from '../driver/gate-reading.js'
 
 const repo = { owner: 'acme', repo: 'widgets' }
@@ -1088,7 +1089,12 @@ describe('a blocked pull request names what blocks it, as far as the checks show
   }
   const named = (state: string, where = ', workflow run 4242') =>
     `required check unit also has a run in another check suite that is ${state}${where}`
-  const waiting = (...reasons: string[]) => ({ kind: 'waiting' as const, reasons, work: { kind: 'none' as const } })
+  const waiting = (...reasons: string[]) => ({
+    kind: 'waiting' as const,
+    reasons,
+    work: { kind: 'none' as const },
+    notice: { head: HEAD, unfinished: false }
+  })
 
   test('a cancelled run beside a run that was started again and passed is named with its workflow run', () => {
     expect(decide(blocked([restarted, cancelled]))).toEqual(waiting(MERGE_STATE, named('cancelled')))
@@ -1096,7 +1102,10 @@ describe('a blocked pull request names what blocks it, as far as the checks show
 
   test('a run still going is named as well', () => {
     const going = { ...cancelled, status: 'IN_PROGRESS', conclusion: null }
-    expect(decide(blocked([restarted, going]))).toEqual(waiting(MERGE_STATE, named('in_progress')))
+    expect(decide(blocked([restarted, going]))).toEqual({
+      ...waiting(MERGE_STATE, named('in_progress')),
+      notice: { head: HEAD, unfinished: true }
+    })
   })
 
   test('a suite with no workflow run in the list names the check and its state alone', () => {
@@ -1423,5 +1432,216 @@ describe('the merge step on a paused computer', () => {
     )
     expect(outcome.kind).toBe('waiting')
     expect(merged).toEqual([])
+  })
+})
+
+const MINUTE = 60_000
+
+/** The merge step on whole readings with the real notice: only the clock, the comment and the question stand in. */
+function noticeWorld(overrides: Partial<MergeStepDeps> = {}, failing: Partial<MergeWaitNoticeDeps> = {}) {
+  const said = { now: 0, comments: [] as string[], asked: [] as string[], answered: [] as string[] }
+  const deps: MergeStepDeps = {
+    repo,
+    readFactoryMode: () => true,
+    readRequiredCheck: () => null,
+    readPrincipals: () => PRINCIPALS,
+    readReading: () => reading(),
+    readPublishedHead: () => HEAD,
+    isReleasePr: () => false,
+    merge: async () => {},
+    recordWrite: () => {},
+    notice: createMergeWaitNotice({
+      now: () => said.now,
+      findComment: () => 'absent',
+      postComment: (_pr, marker, body) => {
+        said.comments.push(`${marker}\n${body}`)
+      },
+      askPerson: (record) => {
+        said.asked.push(record.spanId ?? '')
+      },
+      answerPerson: (record) => {
+        said.answered.push(record.spanId)
+      },
+      log: () => {},
+      ...failing
+    }),
+    ...overrides
+  }
+  /** One step now and one each minute, for `minutes` minutes. */
+  const run = async (minutes: number, step: MergeStepDeps = deps) => {
+    let outcome = await stepMerge(step, 'plan', { id: '5' }, 77)
+    for (let minute = 0; minute < minutes; minute++) {
+      said.now += MINUTE
+      outcome = await stepMerge(step, 'plan', { id: '5' }, 77)
+    }
+    return outcome
+  }
+  return { deps, said, run }
+}
+
+// The wait check belongs to the body-checks workflow, whose failure is never red for the run.
+const bodyRun = workflowRun({ name: 'Vinaya Body Checks', path: BODY_CHECKS_WORKFLOW_PATH, check_suite_id: 300 })
+const openItem = (body = 'Closes #1\n\n## Test Plan\n\n- [ ] **[principal]** open the page\n') =>
+  reading(
+    withChecks(
+      [required, checkRun('vinaya check principal-test-plan-wait', { conclusion: 'FAILURE', checkSuiteId: 300 })],
+      [],
+      { workflowRuns: [bodyRun], body }
+    )
+  )
+const paused = () => ({ kind: 'paused' as const, pausedBy: 'ada', pausedAt: '2026-12-20T10:00:00.000Z' })
+
+describe('the merge notice stays silent', () => {
+  const silent: [string, Partial<MergeStepDeps>][] = [
+    ['with factory mode off', { readFactoryMode: () => false, readReading: () => openItem() }],
+    [
+      'while an approval is missing',
+      { readReading: () => reading({ facts: { ...reading().facts, codeReview: null } }) }
+    ],
+    ['on a conflict', { readReading: () => reading({ mergeable: 'CONFLICTING', mergeState: 'DIRTY' }) }],
+    ['on red checks', { readReading: () => reading(withChecks([checkRun('unit', { conclusion: 'FAILURE' })])) }],
+    ['when the pull request cannot be read', { readReading: () => null }],
+    ['on a paused computer with nothing else in the way', { hostPause: paused }],
+    ['on a paused computer with an open item', { hostPause: paused, readReading: () => openItem() }]
+  ]
+  for (const [name, over] of silent) {
+    test(`${name}, however long it lasts`, async () => {
+      const { said, run } = noticeWorld(over)
+      await run(180)
+      expect(said.comments).toEqual([])
+      expect(said.asked).toEqual([])
+      expect(said.answered).toEqual([])
+    })
+  }
+})
+
+describe('a blocked approved change reaches a person', () => {
+  const atFive: [string, Partial<MergeStepDeps>, string][] = [
+    ['an open item in the pull request text', { readReading: () => openItem() }, 'unticked [principal] open the page'],
+    [
+      'a ruling newer than the approvals',
+      { readReading: () => reading({ rulingAfterPublication: true }) },
+      'a Principal ruling is newer than the publication'
+    ],
+    [
+      'a merge call the code host refuses',
+      {
+        merge: async () => {
+          throw new Error('repository rule violations')
+        }
+      },
+      'merge refused: repository rule violations'
+    ]
+  ]
+  for (const [name, over, reason] of atFive) {
+    test(`${name} gives one comment after five minutes`, async () => {
+      const { said, run } = noticeWorld(over)
+      await run(4)
+      expect(said.comments).toEqual([])
+      said.now += MINUTE
+      await run(30)
+      expect(said.comments).toHaveLength(1)
+      expect(said.comments[0]).toContain(reason)
+      expect(said.asked).toHaveLength(1)
+    })
+  }
+
+  const atSixty: [string, Partial<MergeStepDeps>][] = [
+    [
+      'an unfinished check',
+      { readReading: () => reading(withChecks([checkRun('unit', { status: 'IN_PROGRESS', conclusion: null })])) }
+    ],
+    ['a required check that has not reported', { readRequiredCheck: () => NAMED, readReading: () => namedReading([]) }]
+  ]
+  for (const [name, over] of atSixty) {
+    test(`${name} gives none after five minutes and one after sixty`, async () => {
+      const { said, run } = noticeWorld(over)
+      await run(59)
+      expect(said.comments).toEqual([])
+      said.now += MINUTE
+      await run(0)
+      expect(said.comments).toHaveLength(1)
+    })
+  }
+
+  test('a mergeability unsettled for one reading leaves the question open', async () => {
+    const { deps, said, run } = noticeWorld({ readReading: () => openItem() })
+    await run(5)
+    await run(0, { ...deps, readReading: () => ({ ...openItem(), mergeable: 'UNKNOWN', mergeState: 'UNKNOWN' }) })
+    said.now += MINUTE
+    await run(10)
+    expect(said.asked).toHaveLength(1)
+    expect(said.answered).toEqual([])
+    expect(said.comments).toHaveLength(1)
+  })
+
+  test('the answer is recorded once the change merges', async () => {
+    const { deps, said, run } = noticeWorld({ readReading: () => openItem() })
+    await run(5)
+    await run(0, { ...deps, readReading: () => reading() })
+    expect(said.answered).toEqual(said.asked)
+    expect(said.answered).toHaveLength(1)
+  })
+})
+
+describe('the default merge step gives the notice', () => {
+  const step = () => {
+    const seen: MergeNoticeSeen[] = []
+    const b64 = Buffer.from(JSON.stringify({ factoryMode: true }), 'utf-8').toString('base64')
+    const real = defaultMergeStepDeps(repo, () => b64)
+    const deps: MergeStepDeps = {
+      ...real,
+      hostPause: () => null,
+      readPrincipals: () => PRINCIPALS,
+      readReading: () => reading({ rulingAfterPublication: true }),
+      readPublishedHead: () => HEAD,
+      isReleasePr: () => false,
+      merge: async () => {},
+      recordWrite: () => {},
+      notice: (one) => {
+        seen.push(one)
+      }
+    }
+    return { real, deps, seen }
+  }
+
+  test('the default dependencies hold it, and the step hands it a waiting and a merged outcome', async () => {
+    const { real, deps, seen } = step()
+    expect(typeof real.notice).toBe('function')
+    await stepMerge(deps, 'plan', { id: '5' }, 77)
+    await stepMerge({ ...deps, readReading: () => reading() }, 'plan', { id: '5' }, 77)
+    expect(seen.map((one) => one.outcome.kind)).toEqual(['waiting', 'merged'])
+    expect(seen[0]?.outcome).toMatchObject({ notice: { head: HEAD, unfinished: false } })
+  })
+
+  test('a status read alone never calls it', () => {
+    const { deps, seen } = step()
+    inspectMerge(deps, 'plan', { id: '5' }, 77, true)
+    expect(seen).toEqual([])
+  })
+})
+
+describe('a failed notice changes nothing', () => {
+  const fail = () => {
+    throw new Error('cannot be written')
+  }
+  const blocked = { readReading: () => reading({ rulingAfterPublication: true }) }
+  const cases: [string, Partial<MergeWaitNoticeDeps>][] = [
+    ['comment', { postComment: fail }],
+    ['question', { askPerson: fail }],
+    ['answer', { answerPerson: fail }]
+  ]
+  for (const [name, failing] of cases) {
+    test(`a ${name} that throws leaves the outcome as it was`, async () => {
+      const plain = await stepMerge(noticeWorld(blocked).deps, 'plan', { id: '5' }, 77)
+      const { deps, run } = noticeWorld(blocked, failing)
+      expect(await run(6)).toEqual(plain)
+      expect(await run(0, { ...deps, readReading: () => reading() })).toEqual({ kind: 'merged', head: HEAD })
+    })
+  }
+
+  test('a notice that throws outright leaves the outcome as it was', async () => {
+    const { run } = noticeWorld({ notice: fail })
+    expect(await run(0)).toEqual({ kind: 'merged', head: HEAD })
   })
 })
