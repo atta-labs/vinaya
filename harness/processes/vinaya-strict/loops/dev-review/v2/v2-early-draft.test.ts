@@ -4,6 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { recordedRoundTests, type TaskInput } from '@harness/workflow/executing/actions'
+import { MAX_FAILURE_EXCERPT_CHARS, readFailedCheckExcerpt } from '../run-control/pr-facts'
 import type { RequiredCiRead, RequiredCiView } from './ci-recovery'
 import { draftRerunsOf, promoteDraft, readHeadWorkflows } from './early-draft'
 import { runRoundTestsStep, type V2Functions } from './v2-actions'
@@ -349,6 +350,28 @@ describe('one rerun before the Developer', () => {
     expect(result.outcome).toBe('failed')
     expect(result.firstFailure?.excerpt).toContain('refused to run it again')
     expect(asks).toBe(3)
+  })
+
+  test('one rerun before the Developer: the heading never cuts the failed step’s last lines', async () => {
+    const refusal = 'src/b.ts imports a folder it may not import'
+    const stop = '##[error]Process completed with exit code 1.'
+    // One log with failures that fill the excerpt, and one that names none, whose lines fill it too.
+    const logs = [
+      [...Array.from({ length: 200 }, (_, i) => `error: earlier message ${i} ${'x'.repeat(100)}`), refusal, stop],
+      [...Array.from({ length: 39 }, (_, i) => `output ${i} ${'x'.repeat(200)}`), refusal, stop]
+    ]
+    // Each excerpt keeps its own last line: the truncation mark of the first, the stop line of the second.
+    for (const [index, log] of logs.entries()) {
+      const w = world({
+        reads: [red(1), red(2)],
+        functions: { readCheckExcerpt: (jobId, max) => readFailedCheckExcerpt(jobId, max, () => log.join('\n')) }
+      })
+      const excerpt = (await w.run()).firstFailure?.excerpt ?? ''
+      expect(excerpt).toContain("The required check's job on GitHub failed")
+      expect(excerpt).toContain(refusal)
+      expect(excerpt.endsWith(index === 0 ? 'further failure lines omitted]' : stop)).toBe(true)
+      expect(excerpt.length).toBeLessThanOrEqual(MAX_FAILURE_EXCERPT_CHARS)
+    }
   })
 
   test('one rerun before the Developer: a request recorded but never sent is asked again after a restart', async () => {
