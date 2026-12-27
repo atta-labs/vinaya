@@ -2150,3 +2150,243 @@ describe('the record reading — a round closed with changes and carried on', ()
     expect((await round(runId))?.outcome).toBe('changes_requested')
   })
 })
+
+describe('the record reading — the end of a vibe review', () => {
+  const SESSION = 'the session that made the change'
+  const RULE = 'vinaya pr rule 9 --file <ruling.md>'
+  type Word = 'approve' | 'changes_requested'
+  type Verdicts = { words: [Word, Word]; blocking: number }
+  const ONE_CHANGE: Verdicts = { words: ['changes_requested', 'approve'], blocking: 1 }
+  const TWO_CHANGES: Verdicts = { words: ['changes_requested', 'changes_requested'], blocking: 2 }
+  const QUESTION: Verdicts = { words: ['changes_requested', 'approve'], blocking: 0 }
+  const QUESTION_BESIDE_CHANGE: Verdicts = { words: ['changes_requested', 'changes_requested'], blocking: 1 }
+
+  /** One review run of the task, its end written as the vibe review writes it. `errorType` `null` records no word. */
+  async function review(task: number, errorType: string | null, verdicts?: Verdicts): Promise<RecordEvent[]> {
+    return await vibeRun(task, (log) => {
+      if (verdicts) postVerdicts(log, verdicts)
+      const word = errorType === null ? {} : { errorType }
+      log.run.ended({ outcome: 'stopped', ...word })
+      log.run.exited({ kind: 'error', code: 1, ...word })
+    })
+  }
+
+  function postVerdicts(log: LogHandle, verdicts: Verdicts) {
+    log.review.verdicts({
+      seats: [
+        { seat: 'code-reviewer', verdict: verdicts.words[0] },
+        { seat: 'security', verdict: verdicts.words[1] }
+      ],
+      blockingCount: verdicts.blocking,
+      findings: []
+    })
+  }
+
+  /** One vibe run of the task on its own trace: its start, its pull request with green checks, then what `write` adds. */
+  async function vibeRun(task: number, write: (log: LogHandle) => void): Promise<RecordEvent[]> {
+    runCounter += 1
+    const runId = `vibe-end-${task}-${runCounter}`
+    const log = connect({
+      runId,
+      repository: 'acme/widgets',
+      repoRoot,
+      runtimeDir: join(logRoot, 'runtime'),
+      destination: { folder: join(logRoot, 'logs') },
+      workRef: `acme/widgets#${task}`,
+      workflow: 'vibe',
+      identity: { flowId: 'vibe' },
+      onError: (error) => writeErrors.push(error)
+    })
+    log.run.started({ process: 'vibe' })
+    passed(log)
+    write(log)
+    await log.shutdown()
+    return await recordsOf(runId)
+  }
+
+  const isEnd = (e: RecordEvent) => isRunEnd(e) || e.record.name === E.exited
+  const isRunEnd = (e: RecordEvent) => e.record.kind === 'span' && e.record.name.startsWith(S.run)
+  const isVerdicts = (e: RecordEvent) => e.record.name === E.reviewVerdicts
+
+  /** The records delivered as listed, each received a millisecond after the one before it. */
+  const delivered = (events: RecordEvent[], from = T0) =>
+    events.map((e, i) => ({ ...e, position: from - T0 + i + 1, receivedAt: from + i }))
+
+  const read = (events: RecordEvent[]) => only(reduceAllRecords(emptyPicture(), events))
+
+  const shown = ({ state, reason, whoActs, command, nowLine }: TaskPicture) => ({
+    state,
+    reason,
+    whoActs,
+    command,
+    nowLine
+  })
+
+  const stopped = (sentence: string, whoActs = 'the Principal', command: string | null = RULE) => ({
+    state: 'stopped_itself' as const,
+    reason: `stopped: ${sentence}`,
+    whoActs,
+    command,
+    nowLine: `${sentence[0]?.toUpperCase()}${sentence.slice(1)}.`
+  })
+
+  const CHANGE = stopped('a reviewer asked for a change', SESSION, null)
+  const OPEN = stopped('a question from a reviewer is open')
+  const WITHOUT = stopped('the review ended without both approvals')
+
+  it.each([
+    ['one request for a change', ONE_CHANGE],
+    ['two requests for a change', TWO_CHANGES]
+  ])('names the session that made the change after %s', async (_, verdicts) => {
+    expect(shown(read(delivered(await review(60, 'review_refused', verdicts))))).toEqual(CHANGE)
+  })
+
+  it.each([
+    ['alone', QUESTION],
+    ['beside a request for a change', QUESTION_BESIDE_CHANGE]
+  ])('names the Principal for a question %s', async (_, verdicts) => {
+    expect(shown(read(delivered(await review(61, 'review_refused', verdicts))))).toEqual(OPEN)
+  })
+
+  it('names the Principal without a verdicts record of that run, whatever an earlier review recorded', async () => {
+    const earlier = await review(62, 'review_refused', ONE_CHANGE)
+    const newer = await review(62, 'review_refused')
+    expect(shown(read(delivered(newer)))).toEqual(WITHOUT)
+    const both = [...delivered(earlier), ...delivered(newer, T0 + 10 * MIN)]
+    expect(shown(read(both))).toEqual(WITHOUT)
+    // A verdicts record of the earlier run delivered behind the newer end counts for its own run only.
+    const late = [...both, ...delivered(earlier.filter(isVerdicts), T0 + 20 * MIN)]
+    expect(shown(read(late))).toEqual(WITHOUT)
+  })
+
+  it.each([
+    ['a change request', ONE_CHANGE, CHANGE],
+    ['an open question', QUESTION, OPEN]
+  ])('gives one picture of %s in every order of the verdicts and the two ends', async (_, verdicts, expected) => {
+    const events = await review(63, 'review_refused', verdicts)
+    const parts = [events.find(isVerdicts), events.find(isRunEnd), events.find((e) => e.record.name === E.exited)]
+    const [v, end, exit] = parts as [RecordEvent, RecordEvent, RecordEvent]
+    const before = events.filter((e) => !isVerdicts(e) && !isEnd(e))
+    for (const order of [
+      [v, end, exit],
+      [v, exit, end],
+      [end, v, exit],
+      [end, exit, v],
+      [exit, v, end],
+      [exit, end, v]
+    ]) {
+      // Times that follow the delivery, then times that stay with the record so a later one arrives a millisecond early.
+      expect(shown(read(delivered([...before, ...order])))).toEqual(expected)
+      const written = order.map((e, i) => ({
+        ...e,
+        position: before.length + i + 1,
+        receivedAt: T0 + 100 + [v, end, exit].indexOf(e)
+      }))
+      expect(shown(read([...delivered(before), ...written]))).toEqual(expected)
+    }
+  })
+
+  it('gives one picture of a ready review in every order of the verdicts and the two ends', async () => {
+    const events = await vibeRun(69, (log) => {
+      postVerdicts(log, { words: ['approve', 'approve'], blocking: 0 })
+      log.run.ended({ outcome: 'ready' })
+      log.run.exited({ kind: 'finished', code: 0 })
+    })
+    const parts = [events.find(isVerdicts), events.find(isRunEnd), events.find((e) => e.record.name === E.exited)]
+    const [v, end, exit] = parts as [RecordEvent, RecordEvent, RecordEvent]
+    const before = events.filter((e) => !isVerdicts(e) && !isEnd(e))
+    for (const order of [
+      [v, end, exit],
+      [v, exit, end],
+      [end, v, exit],
+      [end, exit, v],
+      [exit, v, end],
+      [exit, end, v]
+    ]) {
+      expect(shown(read(delivered([...before, ...order])))).toEqual({
+        state: 'ready_to_merge',
+        reason: null,
+        whoActs: 'the Principal',
+        command: 'gh pr merge 9 --squash',
+        nowLine: 'Ready to merge.'
+      })
+    }
+  })
+
+  it('reads a crashed review after a stopped one as an error, not as the earlier stop', async () => {
+    const stoppedRun = await review(70, 'review_refused', ONE_CHANGE)
+    const crashed = await vibeRun(70, (log) => log.run.exited({ kind: 'error', code: 1 }))
+    const after = [
+      ...delivered(stoppedRun),
+      ...delivered(crashed, T0 + 10 * MIN).map((e) => ({ ...e, position: e.position + 1e7 }))
+    ]
+    expect(read(after)).toMatchObject({
+      state: 'needs_a_look',
+      reason: 'the driver exited with an error',
+      whoActs: 'the Principal'
+    })
+  })
+
+  it.each([
+    ['review_missing', 'a reviewer gave no accepted review'],
+    ['secret_scan_not_passed', 'the secret scan did not pass'],
+    ['source_unavailable', 'a required source could not be read'],
+    ['input_changed', 'what was under review changed'],
+    ['publisher_not_allowed', 'the account may not publish review verdicts'],
+    ['verdict_not_posted', 'a review verdict could not be posted'],
+    ['review_failed', 'the review failed with an error'],
+    ['a_word_of_tomorrow', 'the review failed with an error'],
+    [null, 'the review failed with an error']
+  ])('says why a review ended with %s, the exit read first or last', async (word, sentence) => {
+    const events = await review(64, word, ONE_CHANGE)
+    expect(shown(read(delivered(events)))).toEqual(stopped(sentence))
+    const exitFirst = [...events.filter((e) => !isRunEnd(e)), ...events.filter(isRunEnd)]
+    expect(shown(read(delivered(exitFirst)))).toEqual(stopped(sentence))
+  })
+
+  it('reads the reason from the exit when the end of the run carries none', async () => {
+    const events = await review(65, 'review_refused', ONE_CHANGE)
+    const bare = events.map((e) => {
+      if (!isRunEnd(e)) return e
+      const { [A.errorType]: _, ...attributes } = e.record.attributes
+      return { ...e, record: { ...e.record, attributes } }
+    })
+    expect(shown(read(delivered(bare)))).toEqual(CHANGE)
+    const exitFirst = [...bare.filter((e) => !isRunEnd(e)), ...bare.filter(isRunEnd)]
+    expect(shown(read(delivered(exitFirst)))).toEqual(CHANGE)
+  })
+
+  it('reads an exit with an error and no end of a review as an error', async () => {
+    const events = await review(66, 'review_refused', ONE_CHANGE)
+    const task = read(delivered(events.filter((e) => !isRunEnd(e))))
+    expect(task).toMatchObject({
+      state: 'needs_a_look',
+      reason: 'the driver exited with an error',
+      whoActs: 'the Principal'
+    })
+  })
+
+  it('changes nothing for a check of the code host read after the end', async () => {
+    const events = await review(67, 'review_refused', ONE_CHANGE)
+    const check = events.filter((e) => e.record.name.startsWith(S.checks))
+    expect(check).toHaveLength(1)
+    const exitFirst = [...events.filter((e) => !isRunEnd(e)), ...events.filter(isRunEnd)]
+    for (const order of [events, exitFirst]) {
+      const after = [...delivered(order), ...delivered(check, T0 + 10 * MIN)]
+      expect(shown(read(after))).toEqual(CHANGE)
+    }
+    // Read between the two ends, it does not stop the second one from counting.
+    const between = [...events.filter((e) => !isRunEnd(e)), ...check, ...events.filter(isRunEnd)]
+    expect(shown(read(delivered(between)))).toEqual(CHANGE)
+  })
+
+  it('keeps a newer end of the task over both ends of an older review delivered after it', async () => {
+    const older = await review(68, 'review_refused', ONE_CHANGE)
+    const newer = await review(68, 'input_changed')
+    const after = [
+      ...delivered(newer, T0 + 10 * MIN),
+      ...delivered(older).map((e) => ({ ...e, position: e.position + 1e7 }))
+    ]
+    expect(shown(read(after))).toEqual(stopped('what was under review changed'))
+  })
+})
