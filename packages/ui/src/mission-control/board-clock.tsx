@@ -20,6 +20,7 @@ import { cn } from '../lib/utils'
 import {
   type ClockWindow,
   clockWindow,
+  isLive,
   placeOf,
   roundEnd,
   boxPlaces,
@@ -63,11 +64,14 @@ function boxOf(task: TaskView, round: TaskView['rounds'][number], latest: boolea
 }
 
 const COLUMNS =
-  '@min-[1100px]/board:grid-cols-[minmax(0,320px)_minmax(0,1fr)_minmax(0,240px)] @min-[1100px]/board:items-center @min-[1100px]/board:gap-x-4 @min-[1100px]/board:gap-y-0'
+  '@min-[1100px]/board:grid-cols-[minmax(0,300px)_minmax(0,1fr)_minmax(0,280px)] @min-[1100px]/board:items-center @min-[1100px]/board:gap-x-4 @min-[1100px]/board:gap-y-0'
 
 /** A seat's lane, as high as its mark: the marks beside the track and the bars in its boxes stand on the same lines. */
 const LANES = 'flex flex-col justify-center gap-0.5'
 const LANE = 'h-7 shrink-0'
+
+/** The axis stops a little before the now line, so a round still going is seen to run towards it, not to touch it. */
+const AXIS = 'absolute inset-y-0 left-0 right-2'
 
 // a share of the track, never rounded: a whole percent is several pixels, which spaces the hours unevenly
 const exactPercent = (share: number) => `${(share * 100).toFixed(3)}%`
@@ -107,27 +111,36 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
           : null
   return (
     <div className='relative min-h-30 min-w-0 self-stretch' data-cell='track'>
-      {window.ticks.map((tick) => (
-        <span key={tick} aria-hidden className='absolute inset-y-0 w-px bg-border' style={{ left: at(window, tick) }} />
-      ))}
+      <span aria-hidden className={AXIS}>
+        {window.ticks.map((tick) => (
+          <span key={tick} className='absolute inset-y-0 w-px bg-border' style={{ left: at(window, tick) }} />
+        ))}
+      </span>
       <span aria-hidden className='absolute inset-y-0 right-0 w-px bg-ring' />
       {note ? (
         <Text as='span' size='xs' tone='muted' className='absolute inset-y-0 left-2 flex items-center'>
           {note}
         </Text>
       ) : null}
-      <ul aria-label={`Rounds of task ${task.task}`} className='m-0 list-none p-0'>
+      <ul aria-label={`Rounds of task ${task.task}`} className={cn('m-0 list-none p-0', AXIS)}>
         {shown.map(({ round, start, end }, place) => {
           const status = roundStatus(task, round, round.n === latest)
           const from = Math.max(start, window.from)
           const box = boxOf(task, round, round.n === latest, status.word)
+          const live = isLive(task, round)
           return (
             <li
               key={round.n}
-              className={cn('absolute inset-y-1 overflow-hidden rounded-md border px-1', box.tint)}
+              className={cn(
+                'absolute inset-y-1 overflow-hidden rounded-md border px-1',
+                box.tint,
+                // still going: open towards now, with no edge and no corners on that side
+                live && 'rounded-r-none border-r-0 pr-0'
+              )}
               style={places[place]}
               title={`Round ${round.n}: ${status.word}`}
               data-clock-round={round.n}
+              data-live={live ? '' : undefined}
             >
               {/* one line high: a word that does not fit wraps below it and is cut whole, never in half */}
               <Text
@@ -169,7 +182,8 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
                                       title={words}
                                       className={cn(
                                         'absolute inset-y-0 min-w-2 overflow-hidden rounded-full',
-                                        BAR_FILL[turn.state]
+                                        BAR_FILL[turn.state],
+                                        live && turn.endedAt === null && 'rounded-r-none'
                                       )}
                                       style={{
                                         left: exactPercent((left - from) / (end - from)),
@@ -213,7 +227,7 @@ function Track({ row, window, now, animated }: { row: BoardRow; window: ClockWin
 function MergedAt({ task, window }: { task: TaskView; window: ClockWindow }) {
   if (task.prState !== 'merged' || task.prStateSince === null || task.prStateSince <= window.from) return null
   return (
-    <div className='relative h-6 min-w-0 @min-[1100px]/board:col-start-2 @min-[1100px]/board:row-start-2'>
+    <div className='relative mr-2 h-6 min-w-0 @min-[1100px]/board:col-start-2 @min-[1100px]/board:row-start-2'>
       <span
         className='absolute flex items-center gap-1 whitespace-nowrap'
         // held inside the axis: near its end the marker stands against the right edge
@@ -234,9 +248,8 @@ function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; on
   const { task, repository, repositoryId } = row
   const title = taskSentence(task.title)
   const sources = task.sources ?? []
-  const seats = [...task.rounds].sort((a, b) => a.n - b.n).at(-1)?.seats ?? []
   return (
-    <div className='grid min-w-0 grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3'>
+    <div className='grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3'>
       <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={animated} />
       <div className='flex min-w-0 flex-col gap-1'>
         <Button
@@ -265,6 +278,17 @@ function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; on
           ) : null}
         </Text>
       </div>
+    </div>
+  )
+}
+
+/** The newest round's agents, each level with its bars, then what is happening now, how old the last sign is, and where the task stands against its limit. */
+function Now({ row, now, animated, onOpen }: { row: BoardRow; now: number; animated: boolean; onOpen: Open }) {
+  const { task, repositoryId } = row
+  const round = [...task.rounds].sort((a, b) => a.n - b.n).at(-1)
+  const seats = round?.seats ?? []
+  return (
+    <div className='flex min-w-0 items-center gap-3 @min-[1100px]/board:col-start-3 @min-[1100px]/board:row-start-1'>
       <span className={LANES} data-cell='seats'>
         {seats.map((seat) => (
           <span key={seat.seat} className={cn('flex items-center justify-center', LANE)}>
@@ -272,36 +296,29 @@ function Facts({ row, animated, onOpen }: { row: BoardRow; animated: boolean; on
           </span>
         ))}
       </span>
-    </div>
-  )
-}
-
-/** What is happening now, how old the last sign is, and where the task stands against its limit. */
-function Now({ row, now, onOpen }: { row: BoardRow; now: number; onOpen: Open }) {
-  const { task, repositoryId } = row
-  const last = Math.max(0, ...task.rounds.map((round) => round.n))
-  return (
-    <div className='flex min-w-0 flex-col gap-1 @min-[1100px]/board:col-start-3 @min-[1100px]/board:row-start-1'>
-      <Text as='p' size='sm' leading='snug' className={cn('m-0', nowClass(task))}>
-        {task.nowLine || UNKNOWN}
-      </Text>
-      <Text as='span' size='xs' family='mono' className={lastSignClass(task)}>
-        {lastSignText(now, task)}
-      </Text>
-      <Text as='span' size='xs' tone='muted'>
-        Round {last} of {task.roundLimit ?? UNKNOWN}, {task.pr === null ? 'no pull request yet' : `PR ${task.pr}`}
-      </Text>
-      {task.state === 'needs_you' ? (
-        <Button
-          size='sm'
-          aria-haspopup='dialog'
-          className='self-start'
-          data-board-control='decision'
-          onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
-        >
-          See the decision
-        </Button>
-      ) : null}
+      <div className='flex min-w-0 flex-1 flex-col gap-1'>
+        <Text as='p' size='sm' leading='snug' className={cn('m-0', nowClass(task))}>
+          {task.nowLine || UNKNOWN}
+        </Text>
+        <Text as='span' size='xs' family='mono' className={lastSignClass(task)}>
+          {lastSignText(now, task)}
+        </Text>
+        <Text as='span' size='xs' tone='muted'>
+          Round {round?.n ?? 0} of {task.roundLimit ?? UNKNOWN},{' '}
+          {task.pr === null ? 'no pull request yet' : `PR ${task.pr}`}
+        </Text>
+        {task.state === 'needs_you' ? (
+          <Button
+            size='sm'
+            aria-haspopup='dialog'
+            className='self-start'
+            data-board-control='decision'
+            onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
+          >
+            See the decision
+          </Button>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -333,19 +350,21 @@ export function ClockView({
           Task
         </Text>
         <div aria-hidden className='relative flex min-h-6 items-center'>
-          {window.ticks.map((tick) => (
-            <Text
-              key={tick}
-              as='span'
-              size='xs'
-              family='mono'
-              tone='muted'
-              className='absolute -translate-x-1/2 whitespace-nowrap'
-              style={{ left: at(window, tick) }}
-            >
-              {time(tick)}
-            </Text>
-          ))}
+          <span className={cn('flex items-center', AXIS)}>
+            {window.ticks.map((tick) => (
+              <Text
+                key={tick}
+                as='span'
+                size='xs'
+                family='mono'
+                tone='muted'
+                className='absolute -translate-x-1/2 whitespace-nowrap'
+                style={{ left: at(window, tick) }}
+              >
+                {time(tick)}
+              </Text>
+            ))}
+          </span>
           <Text as='span' size='xs' family='mono' weight='bold' tone='accent' className='absolute right-0'>
             {clockText(now, zone)}
           </Text>
@@ -367,7 +386,7 @@ export function ClockView({
               <Facts row={row} animated={animated} onOpen={onOpen} />
               <Track row={row} window={window} now={now} animated={animated} />
               <MergedAt task={row.task} window={window} />
-              <Now row={row} now={now} onOpen={onOpen} />
+              <Now row={row} now={now} animated={animated} onOpen={onOpen} />
             </FrameSurface>
           </li>
         ))}
