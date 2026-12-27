@@ -48,7 +48,7 @@ The landing's hero is the only one drawn by a 3D engine. The heroes of `/harness
 | `/design-system/look`, under "Lit metal" | The Harness page's four metal tiles, the same drawing | `site/_components/hero-tiles/tiles-scene.js` |
 | `/factory`, hero | Three flat metal plates, the Factory between Harness and Brain. One flat pipe on each side leaves the Factory, runs once round its product and goes back in, with a light running in it. Drawn on a flat canvas; no 3D engine. It keeps drawing while it is seen | `site/_components/hero-factory/deploy-scene.js` |
 | Landing, `/factory`, the two review loop pages and the Engine page, behind everything | A slow sky of points | `site/_components/hero-canvas/sky-scene.js` |
-| Landing, near the end | Three hexagon portals to the Harness, the Log and the Brain | `site/_components/hero-canvas/product-portals.js` |
+| Landing, near the end | Three hexagon portals to the Harness, the Factory and the Brain. Behind the Factory’s stands the hero’s own factory, far off, its energy rising (`factory-model.js`) | `site/_components/hero-canvas/product-portals.js` |
 | `/harness`, its three stages | The fabric walls the line crosses, between the panels | `site/vinaya-process/_components/fabric-wall.js` |
 | `/brain`, where the Brain runs | The sky, the fabric and the particle Brain behind the drawing | `site/brain/_components/brain-sky.js` |
 
@@ -154,7 +154,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | Vinaya Brain’s top bar and its Settings | Mark, screens (“Soon” for one not there), live hexagon, Settings (look, motion, this Brain) | `BrainHeader`, `BrainAbout`, `brain/brain-about.tsx` and `brain/brain-header.tsx` | `/live` and Studio | live |
 | One task on the board | State, title and run facts; rounds as stations on one wire; rounds left; pull request; what happens now | `LineRow`, `mission-control/line-row.tsx` | Mission Control’s Line view | live |
 | Every task on one time axis | A round as a box, each seat’s turn as a bar at its recorded time, the facts and what happens now beside it | `ClockView`, `mission-control/board-clock.tsx` | Mission Control’s Clock view | live |
-| Tasks by state beside one task in full | The list, the picked task’s four steps, rounds, facts and terminal, and the feed | `ConsoleView`, `mission-control/board-console.tsx` | Mission Control’s Console view | live |
+| Tasks by state beside one task in full | Two columns that scroll each on its own: the list, and the picked task’s four steps, rounds, facts and terminal | `ConsoleView`, `mission-control/board-console.tsx` | Mission Control’s Console view | live |
 | Answers under the steps of a run | Four station tiles on one wire with the answer cards under each | `StatisticsLine`, `statistics/views.tsx` | Statistics’ Line view | live |
 | Statistics: questions, board, one answer | The real board on demo data | `StatisticsBoardPanel`, `StatisticsQuestionsPanel`, `StatisticsPeek`, `site/brain/statistics/_components/StatisticsShowcase.tsx` | `/brain/statistics`, `/brain` | live |
 | A finding and its evidence | Cropped windows, run lists, bars | `site/brain/findings/_components/shots.tsx` | `/brain/findings`, `/brain` | live |
