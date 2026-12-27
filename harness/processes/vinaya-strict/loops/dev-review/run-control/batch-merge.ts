@@ -28,6 +28,7 @@ import { evaluateTestPlanGate } from '@harness/workflow/checks/test-plan-gate'
 import { readLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import type { BatchTask } from './batch-record'
 import { describeHostPause, type HostPause, readHostPause } from './host-pause'
+import { createMergeWaitNotice, type MergeWaitNotice } from './merge-wait-notice'
 import {
   FAILED_WORKFLOW_CONCLUSIONS,
   isSkippedForDraft,
@@ -135,10 +136,30 @@ export type RunWork = { kind: 'left'; reason: string } | { kind: 'none' } | { ki
 /** Commit statuses the code host does not require that were failing or in error; the decision let them through and names each. */
 export type MergeWarnings = { warnings?: string[] }
 
+/**
+ * What the notice to a person needs beside a wait's reasons, from the same reading. A wait carries it only with factory
+ * mode on, both reviews and the review gate approving `head`, and no work of the run's own left.
+ */
+export type MergeWaitFacts = {
+  head: string
+  /** A check or a workflow run on the head has not finished, or a required check has not reported. */
+  unfinished: boolean
+  /** Something of the reading could not be told yet, so its reasons may pass by the next one. */
+  unsettled?: true
+}
+
+type MergeWaiting = {
+  kind: 'waiting'
+  reasons: string[]
+  checksGreen?: true
+  work?: RunWork
+  notice?: MergeWaitFacts
+} & MergeWarnings
+
 export type MergeDecision =
   | ({ kind: 'merge'; head: string } & MergeWarnings)
   | ({ kind: 'ready_to_merge'; head: string } & MergeWarnings)
-  | ({ kind: 'waiting'; reasons: string[]; checksGreen?: true; work?: RunWork } & MergeWarnings)
+  | MergeWaiting
   | { kind: 'never'; reason: string }
 
 const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
@@ -443,6 +464,34 @@ export function runWorkOf({ reading, publishedHead, expectedBranch }: MergeInput
   return reading.mergeable === 'UNKNOWN' || reading.mergeState === 'UNKNOWN' ? { kind: 'unknown' } : { kind: 'none' }
 }
 
+/** Whether something on the head is still to finish or to report. */
+function headUnfinished({ reading, publishedHead, requiredCheck }: MergeInput): boolean {
+  const { checks } = reading
+  const workflowRuns = reading.workflowRuns ?? []
+  if (checks.runs.length === 0) return true
+  if (checks.runs.some((run) => run.status !== 'COMPLETED')) return true
+  if (newestRunPerName(checks.runs).some((run) => awaitsNewRun(checks, run))) return true
+  if (checks.statuses.some((status) => status.required && ['PENDING', 'EXPECTED'].includes(status.state))) return true
+  if (latestMechanicalWorkflowRuns(workflowRuns).some((run) => run.status !== 'completed')) return true
+  if (requiredCheck === null || 'unreadable' in requiredCheck) return false
+  return ['missing', 'queued', 'running'].includes(namedCheckState(checks, workflowRuns, publishedHead, requiredCheck))
+}
+
+/** The facts for the notice to a person; `undefined` whenever nobody is to be told. */
+function waitFactsOf(input: MergeInput, work: RunWork): MergeWaitFacts | undefined {
+  const { reading, publishedHead } = input
+  const { facts } = reading
+  if (!input.factoryMode || work.kind === 'left' || reading.workflowRuns === null) return undefined
+  if (reading.head !== publishedHead || facts.head !== publishedHead) return undefined
+  if (facts.gate !== 'green' || facts.codeReview !== 'APPROVE' || facts.security !== 'PASS') return undefined
+  const unsettled =
+    reading.mergeable === 'UNKNOWN' ||
+    reading.mergeState === 'UNKNOWN' ||
+    reading.checks.readyForReview === 'unreadable' ||
+    (input.requiredCheck !== null && 'unreadable' in input.requiredCheck)
+  return { head: publishedHead, unfinished: headUnfinished(input), ...(unsettled ? { unsettled } : {}) }
+}
+
 /** The merge decision. The release pull request is never merged; factory mode off shows a clean task as ready to merge. */
 export function decideMerge(input: MergeInput): MergeDecision {
   if (input.isReleasePr)
@@ -450,7 +499,11 @@ export function decideMerge(input: MergeInput): MergeDecision {
   const blockers = mergeBlockers(input)
   const warnings = mergeCommitStatusWarnings(input.reading.checks)
   const carried = warnings.length > 0 ? { warnings } : {}
-  if (blockers.length > 0) return { kind: 'waiting', reasons: blockers, work: runWorkOf(input), ...carried }
+  if (blockers.length > 0) {
+    const work = runWorkOf(input)
+    const notice = waitFactsOf(input, work)
+    return { kind: 'waiting', reasons: blockers, work, ...(notice ? { notice } : {}), ...carried }
+  }
   return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried }
 }
 
@@ -813,7 +866,7 @@ export async function mergePullRequest(repo: BatchScope['repo'], pr: number, hea
 export type MergeStepOutcome =
   | ({ kind: 'merged'; head: string; recordError?: string } & MergeWarnings)
   | ({ kind: 'ready_to_merge'; head: string } & MergeWarnings)
-  | ({ kind: 'waiting'; reasons: string[]; checksGreen?: true; work?: RunWork } & MergeWarnings)
+  | MergeWaiting
   | { kind: 'never'; reason: string }
   | { kind: 'refused'; message: string }
 
@@ -833,6 +886,8 @@ export type MergeStepDeps = {
   merge: (pr: number, head: string) => Promise<void>
   /** Records one merge as a forge write. */
   recordWrite: (write: { action: string; target: string }) => void
+  /** Tells a person of an approved change that does not merge; handed every outcome of the step. Absent: nobody is told. */
+  notice?: MergeWaitNotice
 }
 
 export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: TrustAnchorFetcher): MergeStepDeps {
@@ -869,7 +924,8 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
       isChangesetsReleasePr(branch, author, resolveReleaseActor(loadTrustAnchorConfig(trustAnchor))),
     hostPause: () => readHostPause(),
     merge: (pr, head) => mergePullRequest(repo, pr, head),
-    recordWrite: recordForgeWritten
+    recordWrite: recordForgeWritten,
+    notice: createMergeWaitNotice()
   }
 }
 
@@ -924,16 +980,45 @@ export function inspectMerge(
     : decision
 }
 
+/** What the step saw beside its outcome, for the notice. */
+type StepSeen = { factoryMode: boolean; refusedHead?: string }
+
 /** One merge step for a published task whose pull request is open. Never throws: a failure is a refusal read again next tick. */
 export async function stepMerge(
   deps: MergeStepDeps,
   tranche: string,
-  task: Pick<BatchTask, 'id'>,
+  task: Pick<BatchTask, 'id'> & Partial<Pick<BatchTask, 'issue'>>,
   pr: number,
   expectedHeadBranch?: string
 ): Promise<MergeStepOutcome> {
+  const seen: StepSeen = { factoryMode: false }
+  const outcome = await mergeOnce(deps, tranche, task, pr, seen, expectedHeadBranch)
+  // The notice only reads the outcome: nothing it does or fails to do changes what the step answers.
   try {
-    const decision = inspectMerge(deps, tranche, task, pr, deps.readFactoryMode(), expectedHeadBranch)
+    if (deps.notice) {
+      const held = !seen.factoryMode || (outcome.kind !== 'merged' && (deps.hostPause?.() ?? null) !== null)
+      const refused = seen.refusedHead === undefined ? {} : { refusedHead: seen.refusedHead }
+      deps.notice({ task, pr, outcome, held, ...refused })
+    }
+  } catch (error) {
+    process.stderr.write(
+      `vinaya: pull request ${pr}: the merge notice failed: ${error instanceof Error ? error.message : String(error)}\n`
+    )
+  }
+  return outcome
+}
+
+async function mergeOnce(
+  deps: MergeStepDeps,
+  tranche: string,
+  task: Pick<BatchTask, 'id'>,
+  pr: number,
+  seen: StepSeen,
+  expectedHeadBranch?: string
+): Promise<MergeStepOutcome> {
+  try {
+    seen.factoryMode = deps.readFactoryMode()
+    const decision = inspectMerge(deps, tranche, task, pr, seen.factoryMode, expectedHeadBranch)
     if (decision.kind !== 'merge') return decision
     const carried = decision.warnings === undefined ? {} : { warnings: decision.warnings }
     // Read after the pull request and right before the merge call, so nothing slips in between.
@@ -947,7 +1032,12 @@ export async function stepMerge(
         ...carried
       }
     }
-    await deps.merge(pr, decision.head)
+    try {
+      await deps.merge(pr, decision.head)
+    } catch (error) {
+      seen.refusedHead = decision.head
+      throw error
+    }
     // The merge has landed: a failure to record it never turns the outcome back into a refusal.
     try {
       deps.recordWrite({ action: 'pr merge', target: `${deps.repo.owner}/${deps.repo.repo}#${pr}` })

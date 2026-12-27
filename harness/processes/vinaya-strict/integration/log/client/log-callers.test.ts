@@ -43,6 +43,8 @@ const DEV_REVIEW_LOOP_REVIEWER_DISPATCH_PATH =
 const DEV_REVIEW_LOOP_PUBLICATION_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts'
 const DEV_REVIEW_BATCH_CONTROLLER_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts'
+const DEV_REVIEW_MERGE_WAIT_NOTICE_PATH =
+  'harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts'
 const DEV_REVIEW_LOOP_PAUSE_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts'
 const DEV_REVIEW_LOOP_JOURNAL_HISTORY_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts'
@@ -1085,7 +1087,13 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   // A person asked and their answer: the escalation record writer's `log.person.asked` and the escalation resolver's
   // `log.person.answered`, through the outside-log writer; the earlier `handoff` lines are never written for them.
   // The batch controller asks a person about a start it holds for a change and records the answer when the task starts.
-  person: [OUTSIDE_LOG_PATH, DEV_REVIEW_LOOP_PAUSE_RESUME_PATH, DEV_REVIEW_BATCH_CONTROLLER_PATH]
+  // The merge wait notice asks about an approved change that does not merge and records the answer when that ends.
+  person: [
+    OUTSIDE_LOG_PATH,
+    DEV_REVIEW_LOOP_PAUSE_RESUME_PATH,
+    DEV_REVIEW_BATCH_CONTROLLER_PATH,
+    DEV_REVIEW_MERGE_WAIT_NOTICE_PATH
+  ]
 }
 
 /** The writer functions of the outside-log module, by the subject each writes; naming one anywhere but its import is a write of that subject. */
@@ -1367,7 +1375,8 @@ describe('log-callers — agents and usage are written through the run handle, o
     expect(SUBJECT_OWNERS.person).toEqual([
       OUTSIDE_LOG_PATH,
       DEV_REVIEW_LOOP_PAUSE_RESUME_PATH,
-      DEV_REVIEW_BATCH_CONTROLLER_PATH
+      DEV_REVIEW_BATCH_CONTROLLER_PATH,
+      DEV_REVIEW_MERGE_WAIT_NOTICE_PATH
     ])
   })
 
