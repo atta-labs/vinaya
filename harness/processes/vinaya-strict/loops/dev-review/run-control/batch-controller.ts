@@ -92,6 +92,7 @@ import {
   type StartRefusal,
   type StartRefusalInputs
 } from './batch-record'
+import { recordStart, type StartRecorder, startAlreadyRecorded, startRefusalKind } from './start-refusal'
 import { type AgentVendor, getProcessSnapshot } from '../dispatch/dispatch'
 import {
   isAutomaticRecoveryPause,
@@ -235,6 +236,8 @@ export type BatchControllerDeps = {
   askPerson?: (record: PersonAskedRecord, scope: RecordScope) => void
   /** Records a person question's answer. Absent: none is recorded. */
   answerPerson?: (record: PersonAnsweredRecord, scope: RecordScope) => void
+  /** Records a start the batch refused before or around the start tool. Absent, nothing is recorded. */
+  recordStart?: StartRecorder
   isPidAlive?: (pid: number) => boolean
   /** Removes a task's driver lock only if it still names this process id and token. Absent: no lock is removed. */
   releaseDriverLock?: (task: number, pid: number, token: string) => void | Promise<void>
@@ -1504,13 +1507,23 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     }
   }
 
+  /** Whether the task's kept refusal is this same one. A record that cannot be read is another. */
+  function isKeptRefusal(task: BatchTask, message: string): boolean {
+    try {
+      return readStartRefusal(deps.runtimeDir, scope, task.id)?.message === message
+    } catch {
+      return false
+    }
+  }
+
   const hostPaused = (): boolean => (deps.hostPause?.() ?? null) !== null
 
   async function refuseDispatch(
     task: BatchTask,
     category: TaskToolErrorKind,
     message: string,
-    source: StartRefusalSource
+    source: StartRefusalSource,
+    thrown?: unknown
   ): Promise<DispatchOutcome> {
     // A start the pause of this computer refused is no refusal to keep: no comment, no question.
     if (hostPaused() || message.includes(HOST_PAUSED_PHRASE)) return { task: task.id, outcome: 'held_by_pause' }
@@ -1525,8 +1538,14 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         event: { kind: 'startRefused', reason: `Task ${task.id} (Issue #${task.issue}): ${category}` }
       })
     }
+    const kept = runnerStopLine(message) ?? message
+    // The start tool records what it returns, and marks what it recorded before it threw. The rest is recorded here,
+    // the same refusal of a task once rather than at every look.
+    if (source !== 'returned' && !startAlreadyRecorded(thrown) && !isKeptRefusal(task, kept)) {
+      deps.recordStart?.({ tranche: batch.tranche, n: task.id, issue: task.issue }, startRefusalKind(thrown ?? message))
+    }
     // The sort reads the launch's whole output; only what is kept, posted and compared shrinks to the runner's stop line.
-    await keepStartRefusal(task, classifyStartRefusal(source, category, message), runnerStopLine(message) ?? message)
+    await keepStartRefusal(task, classifyStartRefusal(source, category, message), kept)
     return { task: task.id, outcome: 'refused', message }
   }
 
@@ -1606,7 +1625,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         task,
         'infrastructure',
         error instanceof Error ? error.message : String(error),
-        error instanceof LaunchChoiceRefused ? 'chooser' : 'thrown'
+        error instanceof LaunchChoiceRefused ? 'chooser' : 'thrown',
+        error
       )
     } finally {
       lock.release()
@@ -2721,6 +2741,7 @@ export function createDefaultBatchController(
     startHandler: createBatchStartHandler(batch, undefined, undefined, chooseLaunch),
     readRateLimitReset: readGraphqlRateLimitReset,
     postIssueComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
+    recordStart,
     readCommentCreatedAt: createCommentTimeReader(base.repo),
     askPerson: writePersonAsked,
     answerPerson: writePersonAnswered,

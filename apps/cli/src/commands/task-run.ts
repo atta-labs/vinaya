@@ -23,6 +23,10 @@
  * the gate. With `--background`, the widening happens in this process before
  * the detached controller is launched, never in the controller.
  *
+ * A start refused here, before the Engine is launched, leaves one record with the task and the kind of the refusal
+ * (`start-refusal.ts`): in the foreground, and in the parent of a `--background` start. The record that a task did
+ * start is `runTask`'s own, so the parent of a background start writes none for it.
+ *
  * Exit codes: the Engine runner's own exit code once it ran, `2` a usage/argv
  * error, `3` any failure before it ran (a refused preparation, an open-PR
  * refusal, an Engine that cannot start, a task recorded on the removed
@@ -39,10 +43,19 @@ import {
 import { DISPATCH_AGENTS, type DispatchAgent } from '@harness/workflow/tools/task-contract/dispatch-task.js'
 import { loadConfig, loadTaskRunner, type TaskRunner } from '@harness/workflow/integration/config/compose.js'
 import {
+  defaultRunTaskDeps,
   engineStartRefusal,
   runTask,
+  type RunTaskDeps,
   type RunTaskOutcome
 } from '@harness/workflow/loops/dev-review/run-control/task-run.js'
+import {
+  recordStart,
+  startAlreadyRecorded,
+  type StartRecorder,
+  startRefusalKind,
+  type StartSubject
+} from '@harness/workflow/loops/dev-review/run-control/start-refusal.js'
 import { startBackgroundRun } from '@harness/workflow/loops/dev-review/run-control/task-run-background.js'
 
 /** Any failure before the Engine ran, other than a usage/argv error — see the module doc comment's exit-code table. */
@@ -278,10 +291,32 @@ export function engineStartRefusalForStart(
   return engineStartRefusal(engine.script, engine.exists, engine.findBun)
 }
 
-function engineStartOrExit(): void {
-  const refusal = engineStartRefusalForStart()
+/** What the command starts a run with, and records the start with; a test hands in its own. */
+export type TaskRunCommandDeps = {
+  engineRefusal: () => string | null
+  runDeps: RunTaskDeps
+  startBackground: typeof startBackgroundRun
+  recordStart: StartRecorder
+}
+
+const defaultTaskRunCommandDeps: TaskRunCommandDeps = {
+  engineRefusal: () => engineStartRefusalForStart(),
+  runDeps: defaultRunTaskDeps,
+  startBackground: startBackgroundRun,
+  recordStart
+}
+
+/** The task as the record of its start names it: what the caller typed, and the Issue once it is known. */
+function subjectOf(input: Parameters<typeof runTask>[0], issue?: number): StartSubject {
+  if (!('tranche' in input)) return { issue: input.issue }
+  return { tranche: input.tranche, n: input.n, ...(issue === undefined ? {} : { issue }) }
+}
+
+function engineStartOrExit(input: Parameters<typeof runTask>[0], deps: TaskRunCommandDeps): void {
+  const refusal = deps.engineRefusal()
   if (refusal === null) return
   process.stderr.write(`Error: ${refusal}\n`)
+  deps.recordStart(subjectOf(input), 'program_missing')
   process.exit(TASK_RUN_FAILURE_EXIT_CODE)
 }
 
@@ -324,16 +359,52 @@ export function attachedRunNotice(input: Parameters<typeof runTask>[0], stdinIsT
   return `vinaya task run: this run is attached to this terminal and stops when the terminal closes. To keep it running after the terminal closes, use: vinaya task run ${address} --agent ${input.agent}${model}${effort}${runner} --background`
 }
 
-async function runAndReport(input: Parameters<typeof runTask>[0]): Promise<void> {
+async function runAndReport(input: Parameters<typeof runTask>[0], deps: TaskRunCommandDeps): Promise<void> {
   const notice = attachedRunNotice(input, process.stdin.isTTY === true)
   if (notice !== null) process.stderr.write(`${notice}\n`)
+  let issue: number | undefined
+  // Set once the start has its one record, whether it went on or was refused.
+  let recorded = false
+  const refused = (error: unknown): void => {
+    if (recorded) return
+    recorded = true
+    deps.recordStart(subjectOf(input, issue), startRefusalKind(error))
+  }
+  // A preparation that ends the process itself (a write it could not make) never reaches the catch below.
+  const onExit = (code: number): void => {
+    if (code !== 0) refused(undefined)
+  }
+  const { findTaskIssue } = deps.runDeps
+  const runDeps: RunTaskDeps = {
+    ...deps.runDeps,
+    ...(findTaskIssue
+      ? {
+          findTaskIssue: (of) => {
+            const found = findTaskIssue(of)
+            if (found !== null) issue = found
+            return found
+          }
+        }
+      : {}),
+    resolvedIssue: (resolved) => {
+      issue = resolved
+    },
+    recordStart: (subject, refusal) => {
+      recorded = true
+      deps.recordStart(subject, refusal)
+    }
+  }
   let result: RunTaskOutcome
+  process.on('exit', onExit)
   try {
-    result = await runTask(input)
+    result = await runTask(input, runDeps)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     process.stderr.write(`Error: ${message}\n`)
+    refused(err)
     process.exit(TASK_RUN_FAILURE_EXIT_CODE)
+  } finally {
+    process.off('exit', onExit)
   }
   process.exitCode = result.exitCode
 }
@@ -347,9 +418,12 @@ async function runAndReport(input: Parameters<typeof runTask>[0]): Promise<void>
  * exit `1` (reserved for a policy `pause`, which a background start never
  * itself decides).
  */
-async function runBackgroundAndReport(input: Parameters<typeof startBackgroundRun>[0]): Promise<void> {
+async function runBackgroundAndReport(
+  input: Parameters<typeof startBackgroundRun>[0],
+  deps: TaskRunCommandDeps
+): Promise<void> {
   try {
-    const handle = await startBackgroundRun(input)
+    const handle = await deps.startBackground(input)
     process.stdout.write(
       `${colourLoopLine(`vinaya task run: task ${handle.task} — background controller acknowledged (pid ${handle.pid}, run ${handle.runId})`, process.stdout)}\n`
     )
@@ -358,6 +432,8 @@ async function runBackgroundAndReport(input: Parameters<typeof startBackgroundRu
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     process.stderr.write(`Error: ${message}\n`)
+    // A launched process that ended already recorded its own refusal.
+    if (!startAlreadyRecorded(err)) deps.recordStart(subjectOf(input), startRefusalKind(err))
     process.exit(TASK_RUN_FAILURE_EXIT_CODE)
   }
 }
@@ -368,7 +444,10 @@ async function runBackgroundAndReport(input: Parameters<typeof startBackgroundRu
  * one frozen brief, one developer on `task/issue-<n>`, the same loop and
  * gate. Mutually exclusive with the `<tranche> <n>` positional form.
  */
-export async function taskRunCommand(args: string[]): Promise<void> {
+export async function taskRunCommand(
+  args: string[],
+  deps: TaskRunCommandDeps = defaultTaskRunCommandDeps
+): Promise<void> {
   const usesIssueFlag = args.includes('--issue')
   const firstLooksPositional = args[0] !== undefined && !args[0].startsWith('--')
 
@@ -400,13 +479,14 @@ export async function taskRunCommand(args: string[]): Promise<void> {
     const flow = flowOrExit(parsed)
     const widen = widenSurfaceOrExit(parsed)
     const effort = effortOrExit(parsed)
-    engineStartOrExit()
+    const input = { issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort }
+    engineStartOrExit(input, deps)
     applyQuiet(parsed)
     if (parsed.background) {
-      await runBackgroundAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort })
+      await runBackgroundAndReport(input, deps)
       return
     }
-    await runAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort })
+    await runAndReport(input, deps)
     return
   }
 
@@ -436,31 +516,14 @@ export async function taskRunCommand(args: string[]): Promise<void> {
   const flow = flowOrExit(parsed)
   const widen = widenSurfaceOrExit(parsed)
   const effort = effortOrExit(parsed)
-  engineStartOrExit()
+  const input = { tranche: trancheSlug, n, agent, model: parsed.model, runner, ...flow, ...widen, ...effort }
+  engineStartOrExit(input, deps)
   applyQuiet(parsed)
   if (parsed.background) {
-    await runBackgroundAndReport({
-      tranche: trancheSlug,
-      n,
-      agent,
-      model: parsed.model,
-      runner,
-      ...flow,
-      ...widen,
-      ...effort
-    })
+    await runBackgroundAndReport(input, deps)
     return
   }
-  await runAndReport({
-    tranche: trancheSlug,
-    n,
-    agent,
-    model: parsed.model,
-    runner,
-    ...flow,
-    ...widen,
-    ...effort
-  })
+  await runAndReport(input, deps)
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'

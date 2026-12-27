@@ -58,6 +58,7 @@ import {
   takeSupervisor,
   writeHandoverRequest
 } from './batch-source-copies'
+import { recordStart, type StartRecorder, startAlreadyRecorded, startRefusalKind } from './start-refusal'
 import { DEFAULT_BATCH_CAPACITY, startBatch } from './batch-start'
 
 type BatchRunInput = {
@@ -325,6 +326,8 @@ export async function runBatch(
     source?: BatchSourceDeps
     startBatch?: typeof startBatch
     startBatchInBackground?: typeof startBatchInBackground
+    /** Records that the batch could not start; absent, the Log's own record. */
+    recordStart?: StartRecorder
   } = {}
 ): Promise<{ record: BatchRecord | null; exitCode: number }> {
   const { publishedIssues: handedOn, ...options } = input
@@ -359,6 +362,12 @@ export async function runBatch(
       // Resolving or opening telemetry is independent of starting the batch.
       return undefined
     }
+  }
+
+  /** The one record of a batch that cannot start: its name and the kind, unless the process it launched wrote its own. */
+  function refused(error: unknown): void {
+    if (startAlreadyRecorded(error)) return
+    ;(hooks.recordStart ?? recordStart)({ batch: input.tranche }, startRefusalKind(error))
   }
 
   function deliveryFor(batchId: string): BatchLogDelivery {
@@ -437,6 +446,7 @@ export async function runBatch(
         batchId,
         reason: 'batch start refused'
       })
+      refused(error)
       throw error
     }
 
@@ -446,7 +456,11 @@ export async function runBatch(
     const scope = { batch: input.tranche, repo }
     const held = readLiveBatchProcess(runtimeDir, scope)
     const claim = claimBatchProcess(runtimeDir, scope, record.id, held?.logFile ?? logFile)
-    if (claim.kind === 'live') throw new Error(liveBatchRefusal(input.tranche, claim.record))
+    if (claim.kind === 'live') {
+      const error = new Error(liveBatchRefusal(input.tranche, claim.record))
+      refused(error)
+      throw error
+    }
     claimed = true
     // A move onto new source removes nothing here; a failure to look never ends the start.
     removeLeftoversUnlessMoved(claim.moved)

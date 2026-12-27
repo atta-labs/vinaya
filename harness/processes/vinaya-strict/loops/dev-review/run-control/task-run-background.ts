@@ -46,6 +46,7 @@ import {
   writeRun
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { launchSelfDetached } from './detached-launch.js'
+import { markStartRecorded } from './start-refusal.js'
 import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
 import type { TaskHold } from './task-hold.js'
 import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
@@ -533,8 +534,11 @@ export async function startBackgroundRun(
       detail: 'background controller exited before startup readiness',
       at: deps.controlStore.now().toISOString()
     })
-    throw new Error(
-      `vinaya task run --background: detached controller for task ${task} exited before startup readiness; inspect ${logPath}`
+    // The launched `task run` ran, and records why its own start ended: marked, so no second record is written here.
+    throw markStartRecorded(
+      new Error(
+        `vinaya task run --background: detached controller for task ${task} exited before startup readiness; inspect ${logPath}`
+      )
     )
   }
   return handleFromRun(run, epoch, logPath)

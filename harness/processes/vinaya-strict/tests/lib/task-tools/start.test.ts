@@ -41,6 +41,7 @@ import {
   type StartRecord
 } from '@harness/workflow/loops/dev-review/run-control/start.js'
 import type { TaskToolCallResult } from '@harness/workflow/loops/dev-review/run-control/handlers.js'
+import type { StartRecorder } from '@harness/workflow/loops/dev-review/run-control/start-refusal.js'
 
 /**
  * `task_start` driven in-process with injected deps: an in-memory idempotency
@@ -120,12 +121,14 @@ function harness(
     hostPause?: () => HostPause | null
     taskHold?: (issue: number) => TaskHold | null
     waitingStart?: (issue: number) => RoomRunWait | null
+    recordStart?: StartRecorder
   } = {}
 ) {
   const launches: LaunchRecord[] = []
   const resumes: { task: TaskToolRef }[] = []
   const { store, map } = memStore()
   const handler = createTaskStartHandler({
+    ...(overrides.recordStart ? { recordStart: overrides.recordStart } : {}),
     ...(overrides.readiness ? { readiness: overrides.readiness } : {}),
     ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
     ...(overrides.taskHold ? { taskHold: overrides.taskHold } : {}),
@@ -2109,5 +2112,44 @@ describe('task_start of a start that waits for room', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('task_start: the record of a start', () => {
+  function recording(overrides: Parameters<typeof harness>[0] = {}) {
+    const records: unknown[] = []
+    const made = harness({ ...overrides, recordStart: (subject, refusal) => void records.push([subject, refusal]) })
+    return { ...made, records }
+  }
+
+  it('a paused computer leaves one record with the task and the kind', async () => {
+    const { handler, records } = recording({
+      hostPause: () => ({ kind: 'paused', pausedBy: 'ada', pausedAt: '2026-12-20T10:00:00.000Z', reason: 'x' })
+    })
+    await handler({ issue: ISSUE }, CALLER)
+    expect(records).toEqual([[{ issue: ISSUE }, 'host_paused']])
+  })
+
+  it('a held task leaves one record', async () => {
+    const { handler, records } = recording({ taskHold: () => ({ kind: 'held', setBy: null, setAt: null }) })
+    await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    expect(records).toEqual([[{ tranche: 'task-operator-v1', n: '2', issue: ISSUE }, 'task_held']])
+  })
+
+  it('a task that is not ready leaves one record', async () => {
+    const { handler, records } = recording({ readiness: readinessOf(NOT_READY_OUTPUT).deps })
+    await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    expect(records).toEqual([[{ tranche: 'task-operator-v1', n: '2', issue: ISSUE }, 'task_not_ready']])
+  })
+
+  it('writes none when the launched command ended by itself, for wrong input, or for a resume it handed over', async () => {
+    const ended = recording({ launch: () => ({ status: 'exited', error: new Error('the command refused') }) })
+    expect((await ended.handler({ issue: ISSUE }, CALLER)).ok).toBe(false)
+    const wrong = recording()
+    expect((await wrong.handler({} as never, CALLER)).ok).toBe(false)
+    const resumed = recording({ pauseDisposition: () => 'ruled' })
+    await resumed.handler({ issue: ISSUE }, CALLER)
+    expect(resumed.resumes).toHaveLength(1)
+    expect([ended.records, wrong.records, resumed.records]).toEqual([[], [], []])
   })
 })

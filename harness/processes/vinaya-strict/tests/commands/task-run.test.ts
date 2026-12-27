@@ -16,6 +16,16 @@ import {
   parseWidenSurface,
   runnerForFlags
 } from '../../../../../apps/cli/src/commands/task-run.js'
+import { spyOn } from 'bun:test'
+import {
+  markStartRecorded,
+  recordStart,
+  type StartRefusalKind,
+  type StartSubject
+} from '@harness/workflow/loops/dev-review/run-control/start-refusal.js'
+import type { RunTaskDeps } from '@harness/workflow/loops/dev-review/run-control/task-run.js'
+import { DispatchTaskError } from '@harness/workflow/tools/task-contract/dispatch-task.js'
+import { type TaskRunCommandDeps, taskRunCommand } from '../../../../../apps/cli/src/commands/task-run.js'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
@@ -421,5 +431,115 @@ describe('vinaya task run --effort — argv parsing', () => {
     expect(attachedRunNotice({ issue: 9, agent: 'claude', effort: 'low' }, true)).toContain(
       '--agent claude --effort low --background'
     )
+  })
+})
+
+describe('vinaya task run: the record of a start', () => {
+  const ARGS = ['--issue', '41', '--agent', 'claude']
+
+  function commandDeps(overrides: Partial<TaskRunCommandDeps> = {}, run: Partial<RunTaskDeps> = {}) {
+    const records: [StartSubject, StartRefusalKind | null][] = []
+    const deps: TaskRunCommandDeps = {
+      engineRefusal: () => null,
+      runDeps: {
+        prepareIssueTask: async () => {
+          throw new DispatchTaskError('cannot dispatch — brief_render refused: missing Objectives')
+        },
+        ...run
+      } as unknown as RunTaskDeps,
+      startBackground: (async () => {
+        throw new Error('a driver is already running for it')
+      }) as TaskRunCommandDeps['startBackground'],
+      recordStart: (subject, refusal) => void records.push([subject, refusal]),
+      ...overrides
+    }
+    return { deps, records }
+  }
+
+  /** Runs the command with the process's exit and output caught. */
+  async function run(args: string[], deps: TaskRunCommandDeps): Promise<{ exit: number | null; output: string }> {
+    let exit: number | null = null
+    let output = ''
+    const exited = spyOn(process, 'exit').mockImplementation(((code: number) => {
+      exit = code
+      throw new Error('exited')
+    }) as never)
+    const stderr = spyOn(process.stderr, 'write').mockImplementation(((text: string) => {
+      output += text
+      return true
+    }) as never)
+    const stdout = spyOn(process.stdout, 'write').mockImplementation((() => true) as never)
+    try {
+      await taskRunCommand(args, deps)
+    } catch (error) {
+      if ((error as Error).message !== 'exited') throw error
+    } finally {
+      exited.mockRestore()
+      stderr.mockRestore()
+      stdout.mockRestore()
+    }
+    return { exit, output }
+  }
+
+  it('a missing program leaves one record with the task and the kind', async () => {
+    const { deps, records } = commandDeps({ engineRefusal: () => 'the Engine runner cannot start' })
+    await run(ARGS, deps)
+    expect(records).toEqual([[{ issue: 41 }, 'program_missing']])
+  })
+
+  it('a refused preparation leaves one record with the task and the kind', async () => {
+    const { deps, records } = commandDeps()
+    const { exit } = await run(ARGS, deps)
+    expect(exit).not.toBeNull()
+    expect(records).toEqual([[{ issue: 41 }, 'task_not_ready']])
+  })
+
+  it('a held task leaves one record with the task and the kind', async () => {
+    const { deps, records } = commandDeps(
+      {},
+      { findTaskIssue: () => 41, taskHold: () => ({ kind: 'held', setBy: null, setAt: null }) }
+    )
+    await run(['plan', '2', '--agent', 'claude'], deps)
+    expect(records).toEqual([[{ tranche: 'plan', n: 2, issue: 41 }, 'task_held']])
+  })
+
+  it('a background start this process refuses leaves one record', async () => {
+    const { deps, records } = commandDeps()
+    await run([...ARGS, '--background'], deps)
+    expect(records).toEqual([[{ issue: 41 }, 'task_running']])
+  })
+
+  it('a background start whose launched process ended leaves none here: that process recorded it', async () => {
+    const { deps, records } = commandDeps({
+      startBackground: (async () => {
+        throw markStartRecorded(new Error('exited before startup readiness'))
+      }) as TaskRunCommandDeps['startBackground']
+    })
+    await run([...ARGS, '--background'], deps)
+    expect(records).toEqual([])
+  })
+
+  it('a background start that goes on leaves none here: the launched process records it', async () => {
+    const { deps, records } = commandDeps({
+      startBackground: (async () => ({
+        task: 41,
+        pid: 1,
+        runId: 'run',
+        logPath: '/log'
+      })) as unknown as TaskRunCommandDeps['startBackground']
+    })
+    await run([...ARGS, '--background'], deps)
+    expect(records).toEqual([])
+  })
+
+  it('a record that cannot be written changes neither the message nor the exit code', async () => {
+    const recorded = await run(ARGS, commandDeps().deps)
+    const unwritable = commandDeps({
+      recordStart: (subject, refusal) =>
+        recordStart(subject, refusal, () => {
+          throw new Error('the Log is not writable')
+        })
+    })
+    expect(await run(ARGS, unwritable.deps)).toEqual(recorded)
   })
 })

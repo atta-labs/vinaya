@@ -52,6 +52,7 @@ const LOG_SYNC_FOLDER_SOURCE_PATH = 'harness/kernel/log/client/log-sync-folder-s
 const TASK_TOOLS_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/resume.ts'
 const TASK_TOOLS_CANCEL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/cancel.ts'
 const RUNNER_PATH = 'harness/kernel/gates/checks/runner.ts'
+const START_REFUSAL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/start-refusal.ts'
 const FLOW_V2_EVENTS_PATH = 'harness/processes/vinaya-strict/loops/dev-review/flow-v2-events.ts'
 /**
  * The webhook destination is the sink's own delivery mechanism for a
@@ -1067,7 +1068,8 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   // outside-log writer; the earlier `effect` `verified` line is never written for it.
   action: [OUTSIDE_LOG_PATH, EFFECTS_PATH],
   // A command that finished: the dispatch sandbox probes (the handle, directly), the broker's authentication and
-  // effects, the task tools' resume and cancel, and the one record per CLI invocation (its exit handler and the
+  // effects, the task tools' resume and cancel, a start of a task or batch (refused or gone on, written by one
+  // function every start goes through), and the one record per CLI invocation (its exit handler and the
   // registration that points it at the writer); the earlier `operation` lines are never written for them.
   command: [
     OUTSIDE_LOG_PATH,
@@ -1075,6 +1077,7 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
     BROKER_PATH,
     TASK_TOOLS_RESUME_PATH,
     TASK_TOOLS_CANCEL_PATH,
+    START_REFUSAL_PATH,
     CLI_OPERATION_LOG_PATH,
     CLI_SERVICES_PATH,
     LOG_CUSTOM_PATH

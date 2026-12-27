@@ -9,6 +9,7 @@ import {
   unknown
 } from '../statistics/summary'
 import { computeFindings, DEFAULT_THRESHOLDS, type Finding, type FindingsThresholds } from './findings'
+import type { StartFact } from '../statistics/store'
 
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
 
@@ -980,5 +981,57 @@ describe('computeFindings', () => {
     const first = computeFindings(runs, {}, thresholds)
     expect(computeFindings(runs, {}, thresholds)).toEqual(first)
     expect(computeFindings([...runs].reverse(), {}, thresholds)).toEqual(first)
+  })
+})
+
+describe('refused starts', () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 0, 1) + minutes * 60_000).toISOString()
+  let count = 0
+  const fact = (minutes: number, target: string, extra: Partial<StartFact> = {}): StartFact => ({
+    eventId: `start-${count++}`,
+    at: at(minutes),
+    action: 'task_start',
+    target,
+    result: 'refused',
+    kind: 'task_held',
+    ...extra
+  })
+  const went = (minutes: number, target: string) => fact(minutes, target, { result: 'ok', kind: null })
+  const refusedOf = (starts: StartFact[], filter = {}) =>
+    computeFindings([], filter, DEFAULT_THRESHOLDS, false, starts).findings.filter((f) => f.kind === 'refused-start')
+
+  test('one refusal is listed with its kind, its task and the minutes until the start', () => {
+    const [finding] = refusedOf([fact(0, 'issue:41'), went(7, 'issue:41')])
+    expect(finding).toMatchObject({
+      key: 'refused-start:task_held',
+      count: 1,
+      tasks: ['41'],
+      firstSeen: at(0),
+      lastSeen: at(0),
+      loss: { knownMinutes: 7, missingTimes: 0 }
+    })
+  })
+
+  test('three refusals before one start count the minutes once', () => {
+    const [finding] = refusedOf([fact(0, 'issue:41'), fact(2, 'issue:41'), fact(4, 'issue:41'), went(10, 'issue:41')])
+    expect([finding?.count, finding?.loss?.knownMinutes]).toEqual([3, 10])
+  })
+
+  test('a refusal that names the plan and number is ended by a start that also names the Issue', () => {
+    const [finding] = refusedOf([fact(0, 'task:plan/2'), went(5, 'task:plan/2 issue:41')])
+    expect([finding?.tasks, finding?.loss]).toEqual([['41'], { knownMinutes: 5, missingTimes: 0 }])
+  })
+
+  test('a task that did not start and a refused batch are missing times, never zero', () => {
+    const [finding] = refusedOf([fact(0, 'issue:41'), fact(1, 'plan', { action: 'batch_start' })])
+    expect(finding?.loss).toEqual({ knownMinutes: 0, missingTimes: 2 })
+    expect(finding?.cost.minutes.known).toBe(false)
+    expect(finding?.detail).toContain('batch plan')
+  })
+
+  test('a filter on a model leaves them out, and without starts the result is as before', () => {
+    expect(refusedOf([fact(0, 'issue:41')], { model: 'm' })).toEqual([])
+    const runs = [run('a'), run('b')]
+    expect(computeFindings(runs, {}, DEFAULT_THRESHOLDS, false, [])).toEqual(computeFindings(runs))
   })
 })

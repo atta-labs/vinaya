@@ -1,0 +1,135 @@
+import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import type { CommandRecord, RecordScope } from '@harness/kernel/log/outside-log'
+import {
+  dispatchPremiseRefusals,
+  reviewRecordReason,
+  checkStaleAgainstRemote
+} from '../../../tools/task-contract/brief-assembly.js'
+import { liveBatchRefusal } from './batch-background.js'
+import { hostPauseRefusalText } from './host-pause.js'
+import { freshStartReadinessRefusal } from './start-readiness.js'
+import { recordStart, type StartRefusalKind, startRefusalKind } from './start-refusal.js'
+import { taskHoldStartRefusal } from './task-hold.js'
+import { engineStartRefusal } from './task-run-engine.js'
+import { RunTaskRefusedError } from './task-run.js'
+
+const HEAD = 'a'.repeat(40)
+const TIP = 'b'.repeat(40)
+
+const held = taskHoldStartRefusal(
+  () => 7,
+  () => ({ kind: 'held', setBy: 'ada', setAt: '2026-12-01T00:00:00.000Z' })
+)
+const unread = taskHoldStartRefusal(
+  () => {
+    throw new Error('boom')
+  },
+  () => null
+)
+
+const cases: [string, unknown, StartRefusalKind][] = [
+  [
+    'a paused computer',
+    hostPauseRefusalText({ kind: 'paused', pausedBy: 'ada', pausedAt: '2026-12-01T00:00:00.000Z', reason: 'x' }),
+    'host_paused'
+  ],
+  ['a held task', held?.message, 'task_held'],
+  ['an Issue that cannot be read', unread?.message, 'code_host_unanswered'],
+  [
+    'a live batch',
+    liveBatchRefusal('plan', {
+      id: 'batch',
+      first: { pid: 1 },
+      current: { pid: 1 },
+      logFile: null
+    } as unknown as Parameters<typeof liveBatchRefusal>[1]),
+    'task_running'
+  ],
+  ['a missing Engine program', engineStartRefusal('/nowhere', () => false), 'program_missing'],
+  [
+    'a missing runtime',
+    engineStartRefusal(
+      '/engine',
+      () => true,
+      () => null
+    ),
+    'program_missing'
+  ],
+  ['a program that does not spawn', spawnSync('vinaya-no-such-program').error, 'program_missing'],
+  ['a code host limit', new Error('gh: API rate limit exceeded'), 'code_host_rate_limit'],
+  ['a stale review record', reviewRecordReason({ state: 'stale', changed: ['the Surface'] }), 'review_record_stale'],
+  ['a missing review record', reviewRecordReason({ state: 'missing' }), 'review_record_missing'],
+  [
+    'a review record that cannot be read',
+    reviewRecordReason({ state: 'unread', reason: 'timed out' }),
+    'code_host_unanswered'
+  ],
+  [
+    'a checkout behind the default branch',
+    checkStaleAgainstRemote(HEAD, () => ({ branch: 'main', sha: TIP }))[0],
+    'checkout_not_current'
+  ],
+  ['a remote that does not answer', checkStaleAgainstRemote(HEAD, () => null)[0], 'code_host_unanswered'],
+  [
+    'a stated fact that no longer holds',
+    dispatchPremiseRefusals('## Premises\n- `src/gone.ts` contains `created`\n', 'revision', 'all', () => null).join(
+      '\n'
+    ),
+    'stated_fact_stale'
+  ],
+  [
+    'a task that is not ready, quoting a code host failure in its check',
+    freshStartReadinessRefusal({ ready: false, output: 'dispatch-gate depends-on: an ambiguous edge' }),
+    'task_not_ready'
+  ],
+  ['an error that carries its kind', new RunTaskRefusedError('any words at all', 'run_cancelled'), 'run_cancelled'],
+  ['an error nothing names', new Error('something unforeseen'), 'other']
+]
+
+describe('the kind of a refused start', () => {
+  for (const [name, error, kind] of cases) {
+    test(`${name} is ${kind}`, () => {
+      expect(error).toBeTruthy()
+      expect(startRefusalKind(error)).toBe(kind)
+    })
+  }
+})
+
+describe('the record of a start', () => {
+  function written(run: (write: (record: CommandRecord, scope?: RecordScope) => void) => void) {
+    const records: [CommandRecord, RecordScope | undefined][] = []
+    run((record, scope) => records.push([record, scope]))
+    return records
+  }
+
+  test('names the task and the kind, and no word of the error', () => {
+    const error = new Error('secret words of the refusal')
+    const records = written((write) =>
+      recordStart({ tranche: 'plan', n: 2, issue: 41 }, startRefusalKind(error), write)
+    )
+    expect(records).toEqual([
+      [{ action: 'task_start', target: 'task:plan/2 issue:41', result: 'refused', errorType: 'other' }, { task: 41 }]
+    ])
+    expect(JSON.stringify(records)).not.toContain('secret')
+  })
+
+  test('a start that goes on has no kind, and a batch is named by itself', () => {
+    expect(written((write) => recordStart({ issue: 41 }, null, write))[0]?.[0]).toEqual({
+      action: 'task_start',
+      target: 'issue:41',
+      result: 'ok'
+    })
+    expect(written((write) => recordStart({ batch: 'plan' }, 'task_held', write))).toEqual([
+      [{ action: 'batch_start', target: 'plan', result: 'refused', errorType: 'task_held' }, undefined]
+    ])
+  })
+
+  test('a Log that cannot be written throws nothing', () => {
+    expect(() =>
+      recordStart({ issue: 1 }, 'other', () => {
+        throw new Error('the Log is not writable')
+      })
+    ).not.toThrow()
+  })
+})
