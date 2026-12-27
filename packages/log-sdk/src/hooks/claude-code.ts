@@ -143,8 +143,11 @@ const events = new Set([
 
 type Location = { repoRoot: string; repository?: string; folder?: string }
 
-/** What a hook leaves for the caller: the run whose turn ended on a recorded branch, for the forge sync. */
-export type HookOutcome = { turnEnded: string } | undefined
+/**
+ * What a hook leaves for the caller at the end of the session's own turn, for the forge sync: the run whose turn ended,
+ * and whether it recorded a branch. A subagent's turn leaves nothing.
+ */
+export type HookOutcome = { turnEnded: string; onBranch: boolean } | undefined
 
 export async function recordClaudeCodeHook(input: string, location: () => Location): Promise<HookOutcome> {
   const hook = object(JSON.parse(input))
@@ -201,7 +204,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         transcript: (offset, progress) => transcriptUsage(text(hook.transcript_path), deadline, offset, progress)
       }
     )
-    return branch === undefined ? undefined : { turnEnded: runId }
+    return agentId === undefined ? { turnEnded: runId, onBranch: branch !== undefined } : undefined
   }
   if (event === 'SubagentStart') {
     await withHookSession(runId, directory, host, (session) => session.startAgent(agentId, seat), { agentId })
@@ -242,7 +245,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
       },
       { agentId, ...transcript, ...(agentId === undefined ? { live: true } : {}) }
     )
-    return branch === undefined ? undefined : { turnEnded: runId }
+    return agentId === undefined ? { turnEnded: runId, onBranch: branch !== undefined } : undefined
   }
   if (event === 'PostToolBatch') {
     if (!Array.isArray(hook.tool_calls)) return
