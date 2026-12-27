@@ -47,11 +47,28 @@ A finding of a pause or a ruling also carries the reported cause and the verifie
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:readonly unverified: number -->
 
+## One trouble, one name
+
+Before anything is counted, two forms of a recorded check name are joined, and only these two:
+
+- `vinaya check <name>` is the check `<name>`. When one run records both, that is one result: the larger of the run's two numbers counts, not their sum, for the failures and for the runs of the check alike.
+- The shards of one test job are that job: `Test (suite, shard 3)` is `Test (suite)`. Each shard is a result of its own, so a run's numbers for its shards add.
+
+A job that runs other checks, such as `vinaya check --all`, keeps its own name. A finding whose check was recorded under another name, or under several, lists every recorded name in `names`. A name recorded only when it fails can outnumber the runs of its check in a run: that run stands outside the rate of a joined finding, so a rate never passes one.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:const byCheck = merged(entries, checkOf, larger) -->
+
 ## What each finding carries
 
-Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects, its cost, the first and last time seen (the earliest and latest run start behind it), the reported and verified causes where relevant, the threshold it was judged against, a one-line detail and the run ids behind it. The cost states rounds, stops (runs behind the finding that ended on a stop rule other than `approved`) and minutes, each known only when every run behind the finding recorded it, else unknown with a reason.
+Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects, the number of tasks kept (`keptTasks`), since when it is quiet (`quiet`), its cost, the first and last time seen (the earliest and latest run start behind it), the reported and verified causes where relevant, the threshold it was judged against, a one-line detail and the run ids behind it. The cost states rounds, stops (runs behind the finding that ended on a stop rule other than `approved`) and minutes, each known only when every run behind the finding recorded it, else unknown with a reason.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export type FindingCost = { -->
+
+## Quiet
+
+`quiet` states the start of the finding's newest run (`since`) and how many kept runs that could have shown it started after that (`laterRuns`). A run could have shown a finding when it holds the figure the finding is counted from and its denominator is not zero; every run could have shown a severe run. Quiet is a date and a number, not a verdict: a finding can be quiet and not fixed, and the text says so.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:return c.count !== null && c.denominator !== 0 -->
 
 ## The honesty rules
 
@@ -70,7 +87,19 @@ Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:kind: 'severe-run', -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:bySeat.security?.blocking -->
 
-- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order: kind, then count descending, then key; severe runs, whose count mixes reverts, incidents and blocking security findings, order by key alone, and the verified causes of a finding are listed by name.
+- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order, and the verified causes of a finding are listed by name.
+
+## The order
+
+Severe runs come first, by key. Then come the findings that hit a task, ordered by the share of the kept tasks they hit, largest first, then by kind and key; a task is a work reference, and runs with none are left out of both sides of the share. Findings with no task have no share and come next, and single slow tasks (`task-over-threshold`) come last, each group by kind and key.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:if (tierOf(a) === WITH_TASKS && a.tasks.length !== b.tasks.length) return b.tasks.length - a.tasks.length -->
+
+## The short list
+
+`vinaya findings` prints the first ten findings in a few lines each and says how many more there are. Slow tasks are not among the ten: they are one line with their number. `--all` prints every finding in full, slow tasks and run ids included. `--json` holds every finding whether or not `--all` is given.
+
+<!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:const SHORT_LIST = 10 -->
 
 ## Coverage
 

@@ -115,7 +115,7 @@ async function harness(
 describe('vinaya findings', () => {
   test('prints each finding with its denominator, the runs behind it and the coverage', async () => {
     const h = await harness([refused('a'), refused('b'), run('c')])
-    expect(await runFindings([], h.deps)).toBe(0)
+    expect(await runFindings(['--all'], h.deps)).toBe(0)
     const text = h.out.join('')
     expect(text).toContain('Every finding is observed, not a diagnosis.')
     expect(text).toContain('check-refusal')
@@ -144,6 +144,61 @@ describe('vinaya findings', () => {
     expect(parsed.thresholds).toMatchObject({ minRuns: 2, refusals: 2, taskMinutes: 120 })
     expect(parsed.coverage.runsKept).toBe(3)
     expect(parsed.coverage.sources.map((s) => s.state)).toEqual(['read', 'not-read'])
+  })
+
+  /** Twelve checks not passing in both runs, and both tasks over the round threshold. */
+  const twelve = () =>
+    ['a', 'b'].map((id) =>
+      run(id, {
+        rounds: known(9),
+        checkJudged: known(
+          Object.fromEntries(
+            Array.from({ length: 12 }, (_, i) => [
+              `check-${String(i).padStart(2, '0')}`,
+              { ...judged(0), notPassed: known(1) }
+            ])
+          )
+        )
+      })
+    )
+
+  test('the short list prints ten findings, says two more and gives slow tasks one line', async () => {
+    const h = await harness(twelve())
+    expect(await runFindings([], h.deps)).toBe(0)
+    const text = h.out.join('')
+    expect(text).toContain('14 findings.')
+    expect(text.match(/^check-not-passing {2}/gm)).toHaveLength(10)
+    expect(text).toContain('2 more findings; --all prints every one.')
+    expect(text).toContain('Tasks over the round or time threshold: 2; --all lists them.')
+    expect(text).not.toContain('task-over-threshold')
+    expect(text).not.toContain('runs: a, b')
+    expect(text).toContain('2 of 2 tasks')
+    expect(text).toContain(
+      'quiet since 2026-12-03T00:00:00.000Z: 0 kept runs that could have shown it started after that; quiet is not fixed'
+    )
+  })
+
+  test('--all prints every finding in full, slow tasks and run ids included', async () => {
+    const h = await harness(twelve())
+    expect(await runFindings(['--all'], h.deps)).toBe(0)
+    const text = h.out.join('')
+    expect(text.match(/^check-not-passing {2}/gm)).toHaveLength(12)
+    expect(text.match(/^task-over-threshold {2}/gm)).toHaveLength(2)
+    expect(text.match(/^ {2}runs: a, b$/gm)).toHaveLength(12)
+    expect(text).toContain('quiet is not fixed')
+    expect(text).not.toContain('more findings')
+  })
+
+  test('--json holds every finding with and without --all', async () => {
+    const documents: string[] = []
+    for (const args of [['--json'], ['--json', '--all']]) {
+      const h = await harness(twelve(), { server: false })
+      expect(await runFindings(args, h.deps)).toBe(0)
+      const parsed = JSON.parse(h.out.join('')) as { findings: Finding[] }
+      expect(parsed.findings).toHaveLength(14)
+      documents.push(JSON.stringify(parsed.findings))
+    }
+    expect(documents[0]).toBe(documents[1] as string)
   })
 
   test('--process-version keeps the runs of one version', async () => {

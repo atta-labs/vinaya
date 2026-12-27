@@ -25,6 +25,7 @@ It reads your machine's copy of the Log and, when one is set, your Log server. I
 | `--tranche <name>` | Runs of this tranche |
 | `--since <date>`, `--until <date>` | Runs started in this window |
 | `--json` | Prints everything as one JSON document |
+| `--all` | Prints every finding in full; without it, the text is a short list of the first ten |
 
 ## What it looks for
 

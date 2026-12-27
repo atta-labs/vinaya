@@ -473,4 +473,103 @@ describe('computeFindings', () => {
     expect(computeFindings(runs, {}, thresholds)).toEqual(first)
     expect(computeFindings([...runs].reverse(), {}, thresholds)).toEqual(first)
   })
+
+  const failed = (notPassed: number, checkRuns: number) =>
+    judged({ notPassed: known(notPassed), checkRuns: known(checkRuns) })
+  const notPassingOf = (...runs: RunSummary[]) =>
+    findingsOf(computeFindings(runs, {}, thresholds)).filter((f) => f.kind === 'check-not-passing')
+
+  test('two names of one check are one finding and one failed result counts once', () => {
+    const r = (id: string) =>
+      run(id, {
+        checkJudged: known({ fresh: failed(1, 4), 'vinaya check fresh': failed(1, 1), other: failed(0, 4) })
+      })
+    const out = notPassingOf(r('a'), r('b'), r('c'))
+    expect(out.map((f) => f.key)).toEqual(['check-not-passing:fresh'])
+    expect(out[0]?.count).toBe(3)
+    expect(out[0]?.denominator).toEqual(known(12))
+    expect(out[0]?.names).toEqual(['fresh', 'vinaya check fresh'])
+  })
+
+  test('the shards of one test job join, and a job that runs other checks keeps its own name', () => {
+    const r = (id: string) =>
+      run(id, {
+        checkJudged: known({
+          'Test (apps/cli, shard 1)': failed(1, 0),
+          'Test (apps/cli, shard 3)': failed(1, 0),
+          'vinaya check --all --diff-only': failed(1, 0)
+        })
+      })
+    const out = notPassingOf(r('a'), r('b'), r('c'))
+    expect(out.map((f) => [f.key, f.count])).toEqual([
+      ['check-not-passing:Test (apps/cli)', 6],
+      ['check-not-passing:vinaya check --all --diff-only', 3]
+    ])
+    expect(out[0]?.names).toEqual(['Test (apps/cli, shard 1)', 'Test (apps/cli, shard 3)'])
+    expect(out[1] !== undefined && 'names' in out[1]).toBe(false)
+  })
+
+  test('a joined rate never passes one', () => {
+    const both = (id: string) => run(id, { checkJudged: known({ fresh: failed(1, 1) }) })
+    const commandOnly = (id: string) => run(id, { checkJudged: known({ 'vinaya check fresh': failed(5, 0) }) })
+    const [finding] = notPassingOf(both('a'), commandOnly('b'))
+    expect(finding?.count).toBe(6)
+    expect(finding?.rate).toBe(1)
+    expect(finding?.runsOutsideRate).toBe(1)
+  })
+
+  test('severe runs come first, then the share of tasks hit, then findings with no task, then slow tasks', () => {
+    const both = (id: string, extra: Partial<RunSummary> = {}) =>
+      run(id, { checkJudged: known({ wide: failed(1, 2), narrow: failed(id === 'a' ? 9 : 0, 9) }), ...extra })
+    const untasked = (id: string) => run(id, { workRef: U(), checkJudged: known({ adrift: failed(9, 9) }) })
+    const out = findingsOf(
+      computeFindings(
+        [both('a', { rounds: known(9) }), both('b'), both('c', { reverts: 1 }), untasked('d')],
+        {},
+        thresholds
+      )
+    )
+    expect(out.map((f) => f.key)).toEqual([
+      'severe-run:c',
+      'check-not-passing:wide',
+      'check-not-passing:narrow',
+      'check-not-passing:adrift',
+      'task-over-threshold:task-a'
+    ])
+    expect([out[1]?.tasks.length, out[1]?.keptTasks]).toEqual([3, 3])
+    expect([out[3]?.tasks.length, out[3]?.keptTasks, out[3]?.runsWithoutTask]).toEqual([0, 3, 1])
+  })
+
+  test('quiet counts only the later runs that hold the figure', () => {
+    const at = (day: number) => known(`2026-01-0${day}T00:00:00.000Z`)
+    const r = (id: string, day: number, notPassed: number, checkRuns: number) =>
+      run(id, { startedAt: at(day), checkJudged: known({ lint: failed(notPassed, checkRuns) }) })
+    const [finding] = notPassingOf(
+      r('before', 1, 0, 2),
+      r('a', 2, 2, 2),
+      r('newest', 3, 1, 2),
+      r('later', 4, 0, 2),
+      r('never-ran', 5, 0, 0),
+      run('no-figure', { startedAt: at(6) })
+    )
+    expect(finding?.quiet).toEqual({ since: '2026-01-03T00:00:00.000Z', laterRuns: 1 })
+    const [unstarted] = notPassingOf(run('a', { startedAt: U(), checkJudged: known({ lint: failed(3, 3) }) }), run('b'))
+    expect(unstarted?.quiet).toEqual({ since: null, laterRuns: null })
+  })
+
+  test('joined names give the same output in any order', () => {
+    const runs = ['a', 'b', 'c'].map((id) =>
+      run(id, {
+        checkJudged: known({
+          'vinaya check lint': failed(1, 1),
+          'Test (shard 2)': failed(1, 1),
+          lint: failed(1, 3),
+          'Test (shard 1)': failed(1, 1)
+        })
+      })
+    )
+    const first = computeFindings(runs, {}, thresholds)
+    expect(computeFindings(runs, {}, thresholds)).toEqual(first)
+    expect(computeFindings([...runs].reverse(), {}, thresholds)).toEqual(first)
+  })
 })
