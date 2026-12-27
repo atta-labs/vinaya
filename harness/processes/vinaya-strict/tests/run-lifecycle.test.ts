@@ -90,7 +90,6 @@ import {
   currentEngineSource,
   isRemoteUnreachable,
   markRemoteTimeout,
-  SOURCE_RETRY_BOUND_MS,
   SOURCE_RETRY_WAIT_MS,
   prepareDetachedEngineSource,
   ENGINE_REPLACE_EXIT,
@@ -3229,6 +3228,173 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
   })
 })
 
+describe('the ruling watch and a code host that cannot be reached', () => {
+  const TASK = 67
+  const PR = 670
+  const ESCALATION = 'esc-offline'
+  const HOUR = 3_600_000
+  const POLL = 600_000
+  const START = Date.parse('2026-12-27T08:00:00.000Z')
+
+  const offline = (caller: string) =>
+    new Error(
+      `${caller}: could not read: Command failed: gh api\nerror connecting to api.github.com\ncheck your internet connection or https://githubstatus.com`
+    )
+
+  /**
+   * A watch over an infrastructure pause on a test's own clock, each sleep advancing it. `issueRead` and `prRead`
+   * answer the two forge reads by their number; `onPoll` runs on each sleep.
+   */
+  async function watchOffline(scene: {
+    prNumber: number | null
+    issueRead?: (n: number) => Error | null
+    prRead?: (n: number) => Error | null
+    onPoll?: (poll: number, stop: AbortController, cancel: () => void) => void
+  }) {
+    const pause: PauseState = {
+      task: TASK,
+      round: 1,
+      head: 'abc',
+      branch: `task/issue-${TASK}`,
+      prNumber: scene.prNumber,
+      reason: 'infrastructure',
+      pausedAt: '2026-12-27T07:59:00.000Z',
+      agent: 'claude',
+      escalationId: ESCALATION,
+      detail: 'a hiccup',
+      infrastructureRetries: 2
+    }
+    const claims: Array<{ by: string; from: string; issueReads: number; prReads: number }> = []
+    const narrated: string[] = []
+    let issueReads = 0
+    let prReads = 0
+    let resolution: ResolutionRecord | null = null
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      readPauseState: () => pause,
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+      readResolution: () => resolution,
+      infrastructureRetries: () => 2,
+      resolveEscalation: (_task, _id, _pr, _decision, by, from) => {
+        claims.push({ by, from, issueReads, prReads })
+        return { escalation: {} as EscalationRecord, resolution: {} as ResolutionRecord, epoch: 1 }
+      },
+      fetchNewestIssueRulingOrdinal: () => {
+        issueReads += 1
+        const failure = scene.issueRead?.(issueReads) ?? null
+        if (failure) throw failure
+        return 0
+      },
+      fetchPrState: () => {
+        prReads += 1
+        const failure = scene.prRead?.(prReads) ?? null
+        if (failure) throw failure
+        return 'OPEN'
+      }
+    }
+    const stop = new AbortController()
+    let clock = START
+    let polls = 0
+    const watch: RulingWatch = {
+      deps,
+      pollMs: POLL,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+        polls += 1
+        scene.onPoll?.(polls, stop, () => {
+          resolution = { decision: 'cancel' } as ResolutionRecord
+        })
+        if (polls > 100) stop.abort()
+      }
+    }
+    const result = await watchForRuling(fixtureDir('offline-wait-'), TASK, watch, stop.signal, (line) =>
+      narrated.push(line)
+    )
+    const lines = () => narrated.filter((line) => line.startsWith('the code host'))
+    return { result, claims, narrated, lines, issueReads, prReads }
+  }
+
+  /** Fails the first thirty reads: five hours of polls, many more than there are retries. */
+  const thirtyTimes = (caller: string) => (n: number) => (n <= 30 ? offline(caller) : null)
+
+  describe('the watch resumes only when the code host answers', () => {
+    test('a pause with no pull request is not resumed until the Issue read reaches the host', async () => {
+      const run = await watchOffline({ prNumber: null, issueRead: thirtyTimes('issue') })
+      expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+      expect(run.claims).toEqual([
+        { by: 'driver-self', from: `issue-${TASK}-infrastructure-retry`, issueReads: 31, prReads: 0 }
+      ])
+      expect(run.narrated.filter((line) => line.startsWith('automatic retry'))).toEqual([
+        'automatic retry 2 of 5: resuming the infrastructure pause with no ruling'
+      ])
+    })
+
+    test('a pause with a pull request is not resumed until its state reaches the host, and reads no Issue', async () => {
+      const run = await watchOffline({ prNumber: PR, prRead: thirtyTimes('pr') })
+      expect(run.claims).toEqual([
+        { by: 'driver-self', from: `${PR}-infrastructure-retry`, issueReads: 0, prReads: 31 }
+      ])
+    })
+
+    for (const prNumber of [null, PR])
+      test(`the log holds the start, one line per hour and the answer, none per poll (pull request ${prNumber})`, async () => {
+        const run = await watchOffline({ prNumber, issueRead: thirtyTimes('issue'), prRead: thirtyTimes('pr') })
+        expect(run.lines()).toHaveLength(6)
+        expect(run.lines()[0]).toContain('waiting since 2026-12-27T08:10:00.000Z')
+        expect(run.lines()[0]).toContain('the run goes on by itself')
+        expect(run.lines()[0]).toEndWith('Last reason: error connecting to api.github.com')
+        expect(run.lines()[4]).toStartWith('the code host still cannot be reached (waiting since 2026-12-27T08:10')
+        expect(run.lines()[5]).toStartWith('the code host answers again')
+        expect(run.narrated.filter((line) => line.startsWith('a forge read failed'))).toEqual([])
+      })
+
+    for (const prNumber of [null, PR])
+      test(`a read stopped at its time limit neither ends nor restarts the wait (pull request ${prNumber})`, async () => {
+        const stopped = new Error('could not read: gh pr view gave no answer within 60000 ms and was stopped')
+        const read = (n: number) => (n > 30 ? null : n % 2 === 0 ? stopped : offline('read'))
+        const run = await watchOffline({ prNumber, issueRead: read, prRead: read })
+        expect(run.claims).toHaveLength(1)
+        expect(prNumber === null ? run.claims[0]!.issueReads : run.claims[0]!.prReads).toBe(31)
+        expect(run.lines()).toHaveLength(6)
+        for (const line of run.lines()) expect(line).toContain('waiting since 2026-12-27T08:10:00.000Z')
+        expect(run.lines().filter((line) => line.startsWith('the code host answers again'))).toHaveLength(1)
+        expect(run.narrated.filter((line) => line.startsWith('a forge read failed'))).toEqual([])
+      })
+
+    test('a read that fails for another reason does not hold a pause with no pull request back', async () => {
+      const run = await watchOffline({ prNumber: null, issueRead: () => new Error('gh: Bad credentials (HTTP 401)') })
+      expect(run.claims).toEqual([expect.objectContaining({ issueReads: 1 })])
+      expect(run.lines()).toEqual([])
+    })
+
+    test('a pause with a pull request never reads the Issue', async () => {
+      const run = await watchOffline({ prNumber: PR, issueRead: () => offline('issue') })
+      expect(run.claims).toEqual([expect.objectContaining({ issueReads: 0, prReads: 1 })])
+    })
+  })
+
+  describe('a cancel ends the wait for the code host', () => {
+    for (const prNumber of [null, PR])
+      for (const mode of ['cancel', 'stop signal'] as const)
+        test(`a ${mode} ends the watch's wait with nothing claimed (pull request ${prNumber})`, async () => {
+          const run = await watchOffline({
+            prNumber,
+            issueRead: () => offline('issue'),
+            prRead: () => offline('pr'),
+            onPoll: (poll, stop, cancel) => {
+              if (poll !== 20) return
+              if (mode === 'cancel') cancel()
+              else stop.abort()
+            }
+          })
+          expect(run.result).toEqual({ kind: mode === 'cancel' ? 'cancelled' : 'stopped' })
+          expect(run.claims).toEqual([])
+          expect(prNumber === null ? run.issueReads : run.prReads).toBe(19)
+        })
+  })
+})
+
 describe('the self-hosted Engine source checkout', () => {
   test('an unrelated commit prepares only a verified detached checkout', () => {
     const remote = fixtureDir('engine-source-')
@@ -3661,27 +3827,139 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       expect(slept).toEqual(Array(12).fill(SOURCE_RETRY_WAIT_MS))
       expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(2)
       expect(run.calls).not.toContain('record')
-      expect(run.calls.filter((call) => call.startsWith('say:the remote'))).toHaveLength(2)
+      expect(run.calls.filter((call) => call.startsWith('say:the code host'))).toHaveLength(2)
     })
 
-    test('stops at 30 minutes of waiting with the original reason', async () => {
-      const { run, slept } = replacing()
-      run.deps.prepareChild = async (replace, waitForRemote) => {
-        if (replace)
-          await waitForRemote(() => {
-            throw unreachable
-          })
-        return replace
+    describe('the restart waits for the code host with no limit', () => {
+      const HOUR = 3_600_000
+      const START = Date.parse('2026-12-27T08:00:00.000Z')
+      const sshFailure = (line: string) =>
+        gitFailure(`${line}\r\nfatal: Could not read from remote repository.\n\nPlease make sure you have access`)
+
+      /** A restart on a test's own clock: each sleep advances it by the wait, or by `step`; `read` sees the clock. */
+      const onClock = (read: (clock: number) => Error | null, step?: (ms: number) => number) => {
+        const { run, slept } = replacing()
+        let clock = START
+        run.deps.sourceWait = {
+          now: () => clock,
+          sleep: async (ms) => {
+            slept.push(ms)
+            clock += step?.(ms) ?? ms
+          }
+        }
+        run.deps.prepareChild = async (replace, waitForRemote) => {
+          if (replace)
+            await waitForRemote(() => {
+              const failure = read(clock)
+              if (failure) throw failure
+              return null
+            })
+          return replace
+        }
+        const lines = () =>
+          run.calls.filter((call) => call.startsWith('say:the code host')).map((call) => call.slice('say:'.length))
+        return { run, slept, lines }
       }
-      const result = await superviseEngine(run.deps)
-      expect(result).toMatchObject({ outcome: 'refresh_failed', exitCode: 2, restarts: 0 })
-      expect(slept).toHaveLength(SOURCE_RETRY_BOUND_MS / SOURCE_RETRY_WAIT_MS)
-      expect(
-        run.calls.some(
-          (call) => call.includes('Engine source refresh failed') && call.includes('SSL certificate problem')
+      const awayFor = (ms: number) => (clock: number) => (clock < START + ms ? unreachable : null)
+
+      test('a host away for five hours is waited for, and the run then goes on with no restart spent', async () => {
+        const { run, slept } = onClock(awayFor(5 * HOUR))
+        expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+        expect(slept).toHaveLength((5 * HOUR) / SOURCE_RETRY_WAIT_MS)
+        expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(2)
+        expect(run.calls).not.toContain('record')
+      })
+
+      test('one line at the start, one after each full hour and one when the host answers', async () => {
+        const { run, lines } = onClock(awayFor(5 * HOUR))
+        await superviseEngine(run.deps)
+        const since = 'waiting since 2026-12-27T08:00:00.000Z'
+        const reason = "fatal: unable to access 'https://example.test/r.git/': SSL certificate problem: self-signed"
+        expect(lines()).toEqual([
+          `the code host cannot be reached (${since}); the run goes on by itself once it answers. Last reason: ${reason}`,
+          ...Array(4).fill(
+            `the code host still cannot be reached (${since}); the run goes on by itself once it answers. Last reason: ${reason}`
+          ),
+          'the code host answers again (waiting since 2026-12-27T08:00:00.000Z); the run goes on'
+        ])
+      })
+
+      test('a jump of five hours in the clock gives one line', async () => {
+        let reads = 0
+        const { run, lines } = onClock(
+          () => (++reads <= 3 ? unreachable : null),
+          (ms) => (reads === 1 ? 5 * HOUR : ms)
         )
-      ).toBe(true)
-      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+        await superviseEngine(run.deps)
+        expect(lines()).toHaveLength(3)
+        expect(lines()[1]).toStartWith('the code host still cannot be reached')
+      })
+
+      test('a host that cannot be resolved or connected to over SSH is waited for', async () => {
+        for (const line of [
+          'ssh: Could not resolve hostname github.com: nodename nor servname provided, or not known',
+          'ssh: connect to host github.com port 22: Network is unreachable',
+          'ssh: connect to host github.com port 22: Operation timed out'
+        ]) {
+          let reads = 0
+          const { run, slept, lines } = onClock(() => (++reads <= 2 ? sshFailure(line) : null))
+          expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+          expect(slept).toHaveLength(2)
+          expect(lines()[0]).toEndWith(`Last reason: ${line}`)
+        }
+      })
+
+      for (const [name, refusal, reason] of [
+        [
+          'a refused access over HTTPS',
+          gitFailure("fatal: unable to access 'https://example.test/r.git/': The requested URL returned error: 403"),
+          'The requested URL returned error: 403'
+        ],
+        [
+          'a refused SSH key',
+          sshFailure('git@github.com: Permission denied (publickey).'),
+          'Permission denied (publickey)'
+        ]
+      ] as const)
+        test(`${name} during the wait stops the run at once with that reason`, async () => {
+          let reads = 0
+          const { run, slept } = onClock(() => (++reads <= 3 ? unreachable : refusal))
+          expect(await superviseEngine(run.deps)).toMatchObject({ outcome: 'refresh_failed', exitCode: 2 })
+          expect(slept).toHaveLength(3)
+          expect(run.calls.some((call) => call.includes('Engine source refresh failed') && call.includes(reason))).toBe(
+            true
+          )
+          expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+        })
+    })
+
+    describe('a cancel ends the wait for the code host', () => {
+      for (const mode of ['cancel', 'stop signal'] as const)
+        test(`a ${mode} after hours of the restart's wait starts nothing`, async () => {
+          let cancelled = false
+          const stop = new AbortController()
+          const run = fake({ exits: [{ code: ENGINE_REPLACE_EXIT, signal: null }], cancelled: () => cancelled })
+          let sleeps = 0
+          run.deps.sourceWait = {
+            signal: stop.signal,
+            sleep: async () => {
+              if (++sleeps < 200) return
+              if (mode === 'cancel') cancelled = true
+              else stop.abort()
+            }
+          }
+          run.deps.prepareChild = async (replace, waitForRemote) => {
+            if (replace)
+              await waitForRemote(() => {
+                throw unreachable
+              })
+            return replace
+          }
+          expect(await superviseEngine(run.deps)).toEqual({ outcome: 'cancelled', exitCode: 130, restarts: 0 })
+          expect(sleeps).toBe(200)
+          expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+          expect(run.calls).not.toContain('record')
+        })
     })
 
     test('any other failure stops at once, with no wait', async () => {
