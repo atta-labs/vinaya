@@ -1242,12 +1242,12 @@ process.exit(0)`
 
   it('the unresolved destination never picks a server, and is never a folder in CI', () => {
     expect(unresolvedLogDestination({ GITHUB_ACTIONS: 'true' }).kind).toBe('none')
-    // This checkout's own config declares a `logs.url` server: with the
-    // repository unknown, the queue a drain reads cannot be named, so the
-    // line goes to the default folder instead.
-    const local = unresolvedLogDestination({})
-    expect(local.kind).toBe('folder')
-    if (local.kind === 'folder') expect(local.folder.endsWith('logs')).toBe(true)
+    // This checkout's own config declares a `logs.url` server off this machine, and this is a test run: nothing
+    // is kept, not even in the folder a later `vinaya log send` would deliver from.
+    expect(unresolvedLogDestination({})).toEqual({
+      kind: 'none',
+      reason: 'a test run sends nothing to a Log server off this machine'
+    })
   })
 })
 

@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { Glob } from 'bun'
 
 const ROOT = resolve(import.meta.dir, '../../..')
 
 /** The folders a test run starts in: the root, the two halves of the tooling and every workspace with a test. */
 function testFolders(): string[] {
   const found = new Set(['.', 'harness', 'harness/kernel', 'scripts'])
-  for (const file of new Glob('{apps,packages}/*/{src,scripts,test}/**/*.test.{ts,tsx}').scanSync(ROOT)) {
+  for (const file of new Bun.Glob('{apps,packages}/*/{src,scripts,test}/**/*.test.{ts,tsx}').scanSync(ROOT)) {
     found.add(file.split('/').slice(0, 2).join('/'))
   }
   // the log server's tests run under another runner, inside the server's own sandbox

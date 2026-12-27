@@ -7,6 +7,7 @@ afterAll(() => {
 })
 
 test('switched off, the terminal route gives no line, and the board has no reader to open one with', async () => {
+  mock.module('server-only', () => ({}))
   mock.module('@/lib/live/public-terminal', () => ({ TERMINAL_IS_PUBLIC: false }))
   const { GET } = await import('@/app/api/live/terminal/route')
   const reply = await GET(new Request('https://site.example/api/live/terminal?task=1&after=0'))
