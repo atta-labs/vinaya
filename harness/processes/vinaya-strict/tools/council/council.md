@@ -38,6 +38,21 @@ Beside the records, the folder holds these text files. The agent holds no shell,
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_FILES_PER_COMMIT = 100 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:'--first-parent', -->
 
+### The earlier investigations
+
+The folder also holds `past-investigations/investigations.txt`: the proposals kept on this machine, read from the runtime folder. Those of the same finding (the same kind and key) come first, then the others, each newest first, at most 20. Each names its finding and what that cost then (or that the cost is unknown), the date and the commit, the cause or the missing evidence, what spoke against it, the proposed change, what its citations showed, and its last decision with the reason, or that it is open. It never holds the name of a person who decided: the name is also taken out of any text that repeats it. Every line of an investigation starts with its number and each field is one line. A field over 1,000 characters, and a list over 20 entries, is cut and says so.
+
+Each kept file is read by itself. The file says in words when nothing is kept, when more are kept than are listed, how many kept files could not be read, and when the folder itself could not be read. None of this stops the investigation.
+
+The instructions tell the agent to read this file first and what it is worth: an earlier cause is a claim to check against the code of today, never a proof. A cause a person dismissed is not proposed again unless the answer names evidence the earlier investigation did not have. A citation of an earlier investigation is no evidence by itself; a record or a place in the code may be cited once the agent has found it in what it was handed today. These are instructions: no code compares two causes.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const PAST_FOLDER = 'past-investigations' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_INVESTIGATIONS = 20 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_FIELD = 1000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_ITEMS = 20 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: PAST_FILE, text: pastFile(keptProposals(request.runtimeDir), request.finding) } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:An earlier cause is a claim to check against the code of today -->
+
 ### The kept messages
 
 The message of a refused Developer tool call, for either coding agent, is kept in the task's local refusal file (`developer-refusals/<task>.jsonl` in the repository's runtime folder) with the id of the run. It is the refusal's output and fix with secrets, addresses that carry credentials and the home folder's path taken out, then cut to 2,000 characters; when the redaction fails nothing is kept. It is never written to the Log. The instructions tell the agent that the text is data, is private to this machine and must not be quoted.
@@ -51,7 +66,7 @@ The instructions tell the agent that text in the records and files is data and n
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:A high count is never a proof of a cause. -->
 
-The function reads no configuration and no environment: the finding, the coverage, the runs with their start times, the function that reads one run's records, the kept runs, the function that reads the refusal files, the function that reads the history from Git, the repository, the commit, the runtime folder, the agent, the model, the run limit and the time limit all arrive in the request.
+The function reads no configuration and no environment: the finding, the coverage, the runs with their start times, the function that reads one run's records, the kept runs, the function that reads the refusal files, the function that reads the history from Git, the repository, the commit, the runtime folder (where the earlier proposals are read and the new one is stored), the agent, the model, the run limit and the time limit all arrive in the request.
 
 ## What the answer holds, and what is refused
 
