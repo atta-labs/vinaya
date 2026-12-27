@@ -33,7 +33,9 @@ If you cannot open the live site, say so in your report. A description is not a 
 9. **One accent.** The accent is the theme's `ring`: page eyebrows, the current step, a spark on a wire, a decision that is a person's. The main button is `primary`. Green, amber and red mean passed, waiting and failed, never decoration.
 10. **A process is drawn as icon tiles on one thin wire**: square tiles with a thin border and one outlined icon, the name under each, dashed lines for the ways back, one tile lit at a time, one short caption.
 
-### Shared lines
+#**A picture of a built Brain screen is the screen.** It is drawn by the `@vinaya/ui` components the app uses, over data the app's own reading works out; only the Log records are made up (`@vinaya/mission-control`'s demo board, `@vinaya/statistics/demo`). Where a picture needs one part of a screen, take that part out into its own component and use it in both. Screens that are not built yet, and drawings that explain rather than picture a screen, are exempt.
+
+## Shared lines
 
 In a row of cards, the same things sit on the same lines: icon beside icon, title beside title, text beside text. No card is stretched past its content unless something is pinned to its foot. Four shapes in `ui/shared-lines.tsx` do this and bring their own spacing: `RuleStrip` for short equal items, `PairedLists` for lists side by side, `RowPanel` for texts of very different length, `FootedCards` for separate cards. Never hand-build a card grid.
 

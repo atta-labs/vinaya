@@ -2009,12 +2009,10 @@
                       "turns": { "@": { "0": { "state": "no_verdict", "endedAt": 351257 } } }
                     }
                   }
-                },
-                "tokens": { "security": { "input": 27893, "output": 3159, "unknownTurns": 0 } }
+                }
               }
             }
-          },
-          "tokens": { "security": { "input": 89629, "output": 8966 } }
+          }
         }
       ],
       [

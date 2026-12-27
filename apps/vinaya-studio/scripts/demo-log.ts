@@ -106,15 +106,16 @@ function writesOf({ run, process, version, startedAt, returns, after }: DemoRun)
     const { input, output, cached } = mockTokens(run, round, n, seat)
     const price = PRICES[modelOf(run, seat)]
     const cost = price ? (input * price[0] + output * price[1] + cached * price[2]) / 1_000_000 : null
-    log.usage.recorded({
-      agent,
-      inputTokens: input,
-      outputTokens: output,
-      cacheReadInputTokens: cached,
-      ...(cost === null
-        ? { costUnknownReason: 'no_price' }
-        : { cost: { amount: Math.round(cost * 100) / 100, kind: 'estimated' } })
-    })
+    if (round.uncounted !== seat)
+      log.usage.recorded({
+        agent,
+        inputTokens: input,
+        outputTokens: output,
+        cacheReadInputTokens: cached,
+        ...(cost === null
+          ? { costUnknownReason: 'no_price' }
+          : { cost: { amount: Math.round(cost * 100) / 100, kind: 'estimated' } })
+      })
     if (strict && seat === 'developer' && round.confidence !== undefined)
       log.agent.confidenceStated({
         agent,

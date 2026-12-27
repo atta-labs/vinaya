@@ -1,591 +1,145 @@
-import type { MissionControlState, RepositoryState, RoundView, SeatStateName, TaskView } from '@vinaya/mission-control'
-import { ArrowUpRight, ChevronDown, Hand } from 'lucide-react'
+'use client'
+
+import { MOCK_REPOSITORY, mockMissionControl, type TaskView } from '@vinaya/mission-control'
 import {
-  ActivityGlyph,
-  type ActivityGlyphState,
-  Badge,
-  Button,
+  boardStatus,
   ChromeFrame,
+  ClockContext,
+  ConnectionNotice,
+  LineRow,
   LiveList,
+  RoundCard,
+  roundLasted,
+  TaskTokens,
   Text,
-  type TextProps,
-  type TypeTone,
-  cn
+  useReconnect,
+  WaitingNotice
 } from '@vinaya/ui'
-import { Fragment } from 'react'
-import { Waiting } from './Waiting'
 
-/* The crops of Mission Control the pages show, all from the same sample data. The board is the
-   app's own, fed that data and drawn inert; the needs-you card, the last-sign-of-life legend, the round cards
-   with their tokens and the connection states are drawn from the library's text, badge and window, because no part
-   the library exports draws them alone. On a wide screen the board is drawn at the app's own size
-   and the tile around it scales and cuts it; on a phone each crop is the tile's width at full size, its content
-   reflowed. */
+/* The pictures of Mission Control the pages show. Only the Log records are made up: the demo's runs are read by the
+   code the live board uses, and the app's own parts draw what it says. Every picture is inert: drawn, never pressed. */
 
-/** A small round dot, in the colour of its text. */
-function Dot({ className }: { className?: string }) {
-  return <span aria-hidden className={cn('size-2 shrink-0 rounded-full bg-current', className)} />
+/** The moment the pictures show: the demo's board with a task in each state a picture needs. */
+const AT = Date.UTC(2026, 0, 1, 12, 1, 20)
+/** A moment a little earlier, when the run that goes silent is only late. */
+const LATE_AT = AT - 70_000
+
+const BOARD = mockMissionControl(AT)
+
+/** The tasks the pictures open: one approved after a round sent back, one waiting on a person, one gone silent. */
+const [REVIEWED, WAITING, SILENT, WORKING] = [2592, 2588, 2602, 2604]
+
+function taskAt(task: number, at = AT): TaskView {
+  const found = (at === AT ? BOARD : mockMissionControl(at)).repositories.mock?.tasks[task]
+  if (!found) throw new Error(`the demo holds no task ${task}`)
+  return found
 }
 
-/** A crop's small label: a window's or a column's name, in mono capitals, quiet. */
-function Caps({ className, ...props }: Omit<TextProps, 'family' | 'size' | 'tracking' | 'caps'>) {
-  return (
-    <Text as='span' family='mono' size='2xs' tracking='widest' caps tone='muted' className={className} {...props} />
-  )
-}
-
-/** A crop's figure or identifier: a time, a count, a repository, set in mono. */
-function Mono(props: Omit<TextProps, 'family'>) {
-  return <Text as='span' size='xs' family='mono' {...props} />
-}
+const nothing = () => {}
 
 /* ---------- 1 · The board ---------- */
 
-/** The page's clock for every crop: the board's ages count back from it. */
-const NOW = Date.UTC(2026, 0, 1, 11, 6, 42)
-const MINUTE = 60_000
-
-const V = 'atta-labs/vinaya'
-const O = 'atta-labs/onchain-rewind'
-
-/** The seats of a round by their recorded names: the developer, then the two reviewers. */
-const SEATS = [
-  { mark: 'developer', name: 'developer', seat: 'Developer' },
-  { mark: 'reviewer', name: 'code-reviewer', seat: 'Code review' },
-  { mark: 'security-reviewer', name: 'security', seat: 'Security' }
-] as const
-
-type SeatStates = readonly [SeatStateName, SeatStateName, SeatStateName]
-
-/** One round of a task, its three seats in the states given. */
-function round(n: number, states: SeatStates): RoundView {
-  return {
-    n,
-    startedAt: null,
-    endedAt: null,
-    wallMs: null,
-    outcome: null,
-    checksGreen: null,
-    agents: {},
-    seats: SEATS.map((seat, i) => ({ seat: seat.name, state: states[i] ?? 'not_started' })),
-    confidence: null,
-    reviewers: [],
-    findings: null
-  }
-}
-
-type SampleTask = Pick<TaskView, 'task' | 'title' | 'state' | 'nowLine' | 'model' | 'machine'> &
-  Partial<Pick<TaskView, 'amber' | 'attentionSince' | 'readyAt' | 'prState' | 'prStateSince'>> & {
-    lastSignAgoMs: number
-    rounds: SeatStates[]
-  }
-
-/** A task of the sample day, with every field the board does not draw left empty. */
-function sampleTask({ lastSignAgoMs, rounds, ...task }: SampleTask): TaskView {
-  return {
-    amber: false,
-    reason: null,
-    decision: null,
-    pr: task.task,
-    prState: null,
-    prStateSince: null,
-    lastSign: NOW - lastSignAgoMs,
-    whoActs: '',
-    command: null,
-    reviewerRoles: ['code-reviewer', 'security'],
-    attentionSince: null,
-    story: [],
-    tokens: {},
-    ...task,
-    rounds: rounds.map((states, i) => round(i + 1, states))
-  }
-}
-
-/** A repository of the sample day, live and complete. */
-function sampleRepository(id: string, tasks: TaskView[]): RepositoryState {
-  return {
-    id,
-    remote: id,
-    status: { live: true, connection: 'live', reason: null },
-    coverage: { complete: true, limits: [] },
-    tasks: Object.fromEntries(tasks.map((task) => [task.task, task]))
-  }
-}
-
-/** The board's sample day, busy: a task waiting on a person, one gone silent, one stopped, five at work, and work ready
- * to merge or merged, in two repositories. */
-const BOARD: MissionControlState = {
-  phase: 'open',
-  generation: 1,
-  lastUpdateAt: NOW,
-  attempts: 0,
-  repositories: {
-    [V]: sampleRepository(V, [
-      sampleTask({
-        task: 903,
-        title: 'Retention policy',
-        state: 'needs_you',
-        model: 'sonnet',
-        machine: 'mac',
-        nowLine: 'Security wants a ruling on a flagged finding',
-        amber: true,
-        attentionSince: NOW - 6 * MINUTE,
-        lastSignAgoMs: 6 * MINUTE,
-        rounds: [
-          ['done', 'changes_requested', 'done'],
-          ['done', 'done', 'needs_you']
-        ]
-      }),
-      sampleTask({
-        task: 901,
-        title: 'Backpressure on the stream',
-        state: 'presumed_dead',
-        model: 'opus',
-        machine: 'vps',
-        nowLine: 'Code review never came back',
-        lastSignAgoMs: 14 * MINUTE,
-        rounds: [['done', 'no_word', 'done']]
-      }),
-      sampleTask({
-        task: 893,
-        title: 'Custom events for the review loop, with one typed payload per family',
-        state: 'running',
-        model: 'opus',
-        machine: 'mac',
-        nowLine: 'Developer addressing 2 findings',
-        lastSignAgoMs: 40_000,
-        rounds: [
-          ['done', 'changes_requested', 'done'],
-          ['working', 'not_started', 'not_started']
-        ]
-      }),
-      sampleTask({
-        task: 907,
-        title: 'Report export',
-        state: 'ready_to_merge',
-        model: 'opus',
-        machine: 'vps',
-        nowLine: 'Both approved · waiting for your merge',
-        readyAt: NOW - 120 * MINUTE,
-        prState: 'approved',
-        lastSignAgoMs: 120 * MINUTE,
-        rounds: [['done', 'done', 'done']]
-      }),
-      sampleTask({
-        task: 889,
-        title: 'Rate limits per API key',
-        state: 'stopped_itself',
-        model: 'codex',
-        machine: 'mac',
-        nowLine: 'Stopped: round limit, 3 of 3',
-        prState: 'in_review',
-        lastSignAgoMs: 9 * MINUTE,
-        rounds: [
-          ['done', 'changes_requested', 'done'],
-          ['done', 'changes_requested', 'changes_requested'],
-          ['done', 'changes_requested', 'done']
-        ]
-      }),
-      sampleTask({
-        task: 896,
-        title: 'Audit log for role changes',
-        state: 'running',
-        model: 'opus',
-        machine: 'mac',
-        nowLine: 'Reviewers are reading round 3',
-        prState: 'in_review',
-        lastSignAgoMs: 6_000,
-        rounds: [
-          ['done', 'done', 'changes_requested'],
-          ['done', 'changes_requested', 'done'],
-          ['done', 'working', 'working']
-        ]
-      }),
-      sampleTask({
-        task: 911,
-        title: 'Export runs as CSV',
-        state: 'running',
-        model: 'sonnet',
-        machine: 'vps',
-        nowLine: 'Developer is working on round 1',
-        lastSignAgoMs: 21_000,
-        rounds: [['working', 'not_started', 'not_started']]
-      }),
-      sampleTask({
-        task: 897,
-        title: 'Index the events table online',
-        state: 'merged',
-        model: 'codex',
-        machine: 'vps',
-        nowLine: 'Merged',
-        prState: 'merged',
-        prStateSince: NOW - 22 * MINUTE,
-        lastSignAgoMs: 22 * MINUTE,
-        rounds: [
-          ['done', 'changes_requested', 'done'],
-          ['done', 'done', 'done']
-        ]
-      })
-    ]),
-    [O]: sampleRepository(O, [
-      sampleTask({
-        task: 903,
-        title: 'Streaming parser',
-        state: 'running',
-        model: 'sonnet',
-        machine: 'vps',
-        nowLine: 'Code review working · security passed',
-        lastSignAgoMs: 12_000,
-        rounds: [['done', 'working', 'done']]
-      }),
-      sampleTask({
-        task: 899,
-        title: 'Webhook retries with backoff',
-        state: 'running',
-        model: 'opus',
-        machine: 'mac',
-        nowLine: 'Round 2: the checks passed',
-        prState: 'in_review',
-        lastSignAgoMs: 33_000,
-        rounds: [
-          ['done', 'changes_requested', 'done'],
-          ['done', 'not_started', 'not_started']
-        ]
-      }),
-      sampleTask({
-        task: 905,
-        title: 'Cursor pagination on lists',
-        state: 'ready_to_merge',
-        model: 'sonnet',
-        machine: 'vps',
-        nowLine: 'Both approved · waiting for your merge',
-        readyAt: NOW - 14 * MINUTE,
-        prState: 'approved',
-        lastSignAgoMs: 14 * MINUTE,
-        rounds: [
-          ['done', 'done', 'changes_requested'],
-          ['done', 'done', 'done']
-        ]
-      })
-    ])
-  }
-}
-
-/** Studio's header over the board: the brand, the repository picker and the tabs, and the clock of the last update. */
-function BoardHeader() {
-  return (
-    <ChromeFrame
-      variant='bar'
-      className='justify-between gap-3 px-4 py-3 [background:var(--header-background)] lg:justify-start lg:gap-6 lg:px-6 lg:py-3.5'
-    >
-      <Text as='span' family='mono' size='sm' weight='bold' tracking='widest' className='whitespace-nowrap'>
-        VINAYA BRAIN
-      </Text>
-      <span className='hidden items-center gap-2 rounded-md border border-input px-3 py-2 lg:inline-flex'>
-        <Mono size='sm'>All repositories</Mono>
-        <ChevronDown aria-hidden className='size-3 text-muted-foreground' />
-      </span>
-      <span className='ml-4 hidden gap-1 lg:flex'>
-        <span className='rounded-md border border-input bg-secondary px-3 py-2'>
-          <Mono size='sm'>Mission Control</Mono>
-        </span>
-        {['Statistics', 'Findings', 'Proposals'].map((tab) => (
-          <Mono key={tab} size='sm' tone='muted' className='px-3 py-2'>
-            {tab}
-          </Mono>
-        ))}
-      </span>
-      <span className='hidden grow lg:block' />
-      <span className='flex items-center gap-2 whitespace-nowrap'>
-        <Dot className='text-success' />
-        <Mono size='sm'>
-          live<span className='hidden lg:inline'> · 11:06:42 UTC</span>
-        </Mono>
-      </span>
-    </ChromeFrame>
-  )
-}
-
-/** The board: Studio's header over the app's own board, fed the sample day. Drawn, never pressed: the board is inert,
- * so its counts, rows and feed button take no focus and no click. On a phone the board stacks its rows; on a wide
- * screen it is the app's own table, drawn smaller and cut at the right. */
+/** The app's board, with no header: the picture sits inside a card that is a link, and the header's screens are
+ * links too. On a phone the board stacks its rows; on a wide screen it is drawn smaller and cut at the right. */
 export function BoardShot() {
   return (
     <ChromeFrame variant='window' className='lg:zoom-90 lg:w-300'>
-      <BoardHeader />
       <div inert>
-        <LiveList state={BOARD} now={NOW} />
+        <LiveList state={BOARD} now={AT} />
       </div>
     </ChromeFrame>
   )
 }
 
-/* ---------- 2 · The needs-you card ---------- */
+/* ---------- 2 · What a waiting task says ---------- */
 
 export function NeedsYouShot() {
+  const task = taskAt(WAITING)
   return (
-    <ChromeFrame variant='window' className='bg-popover'>
-      <div className='flex flex-wrap items-start gap-3 border-b border-border px-4 pb-4 pt-4.5 lg:flex-nowrap lg:px-6 lg:pb-4.5 lg:pt-5.5'>
-        <div className='flex min-w-0 grow flex-col gap-1.5'>
-          <Mono as='div' tone='muted'>
-            <span className='text-foreground'>atta-labs/vinaya</span> ·{' '}
-            <span className='text-success'>
-              #903 <ArrowUpRight aria-hidden className='inline size-3' />
-            </span>{' '}
-            · sonnet · mac
-          </Mono>
-          <Text as='div' size='xl' weight='medium'>
-            Retention policy
-          </Text>
-        </div>
-        <Button inert className='pointer-events-none lg:self-center'>
-          Open task page
-          <ArrowUpRight aria-hidden />
-        </Button>
-      </div>
-      <div className='m-4 flex flex-col gap-2.5 rounded-lg border border-warning/50 bg-warning/8 p-4 lg:mx-6 lg:mb-6 lg:mt-4.5 lg:px-4.5'>
-        <Text as='div' variant='eyebrow' size='2xs' tone='warning' className='flex items-center gap-2'>
-          <Hand aria-hidden className='size-3' />
-          NEEDS YOU · WAITING <Waiting from={372} />
-        </Text>
-        <Text as='div' size='md' leading='normal'>
-          Security flagged a finding it cannot decide alone and asked for a ruling. The loop is paused until one is
-          posted.
-        </Text>
-        <div className='break-words rounded-sm border border-border bg-background px-3 py-2.5'>
-          <Mono size='sm'>
-            vinaya pr rule 1912 <span className='whitespace-nowrap'>--file ruling.md</span>
-          </Mono>
-        </div>
-        <Text as='div' size='sm' leading='normal' tone='muted'>
-          Vinaya Brain only reads. Run it from a checkout of atta-labs/vinaya; the row moves on when the loop picks it
-          up.
-        </Text>
-      </div>
-    </ChromeFrame>
+    <div inert className='flex flex-col gap-2'>
+      <Text as='span' size='md' weight='semibold' tone='foreground'>
+        {task.title}
+      </Text>
+      <WaitingNotice picture repository={MOCK_REPOSITORY} task={task} now={AT} />
+    </div>
   )
 }
 
 /* ---------- 3 · Last sign of life ---------- */
 
-const SIGNS: { span: string; words: string; tone: TypeTone; fill?: string }[] = [
-  { span: '12s · 4m', words: 'Normal. A loop reports at least every five minutes.', tone: 'muted' },
-  {
-    span: '5m – 10m',
-    words: 'Amber. A heartbeat was missed; the stall shows before anything is declared.',
-    tone: 'warning',
-    fill: 'bg-warning/6'
-  },
-  {
-    span: 'silent 10m+',
-    words: 'Presumed dead. Joins "waiting on you". Never drawn like a pause.',
-    tone: 'destructive',
-    fill: 'bg-destructive/6'
-  }
-]
-
+/** The board's own rows: a task at work, one whose run is late, and the same one later, presumed dead. */
 export function SilenceShot() {
+  const rows = [
+    { task: taskAt(WORKING), moment: 'working', at: AT },
+    { task: taskAt(SILENT, LATE_AT), moment: 'late', at: LATE_AT },
+    { task: taskAt(SILENT), moment: 'silent', at: AT }
+  ]
   return (
-    <ChromeFrame variant='window'>
-      <div className='border-b border-border px-4 py-3.5'>
-        <Caps>Last sign of life</Caps>
-      </div>
-      {SIGNS.map((sign) => (
-        <div
-          key={sign.span}
-          className={cn(
-            'grid grid-cols-1 gap-1 border-b border-border px-4 py-3.5 last:border-b-0 lg:grid-cols-[104px_1fr] lg:gap-3',
-            sign.fill
-          )}
-        >
-          <Mono size='sm' leading='snug' tone={sign.tone}>
-            {sign.span}
-          </Mono>
-          <Text as='span' size='sm' leading='snug'>
-            {sign.words}
-          </Text>
-        </div>
+    <ul inert aria-label='Tasks' className='@container/board flex w-full flex-col gap-2'>
+      {rows.map(({ task, moment, at }) => (
+        // the row counts its age from the clock it is given: the moment its picture was read
+        <ClockContext.Provider key={moment} value={{ now: at, ages: 'seconds' }}>
+          <LineRow
+            task={task}
+            repositoryId='mock'
+            repository={MOCK_REPOSITORY}
+            selected={false}
+            animated={false}
+            compact
+            onOpen={nothing}
+          />
+        </ClockContext.Provider>
       ))}
-    </ChromeFrame>
+    </ul>
   )
 }
 
 /* ---------- 4 · Rounds and tokens ---------- */
 
-type AgentTurn = {
-  seat: (typeof SEATS)[number]
-  state: ActivityGlyphState
-  detail: string
-  verdict: string
-  tone: TypeTone
-}
-
-const ROUND_CARDS: { name: string; span: string; outcome: string; tone: TypeTone; turns: AgentTurn[] }[] = [
-  {
-    name: 'R1',
-    span: '10:25 · 18m',
-    outcome: 'changes requested',
-    tone: 'destructive',
-    turns: [
-      { seat: SEATS[0], state: 'done', detail: '10:25 → 10:34 · 9m', verdict: 'done', tone: 'success' },
-      {
-        seat: SEATS[1],
-        state: 'changes_requested',
-        detail: '10:34 → 10:41 · 7m',
-        verdict: '2 high · 1 low',
-        tone: 'destructive'
-      },
-      { seat: SEATS[2], state: 'done', detail: '10:34 → 10:43 · 9m', verdict: '0', tone: 'success' }
-    ]
-  },
-  {
-    name: 'R2',
-    span: '10:43 · 17m',
-    outcome: 'paused for a ruling',
-    tone: 'warning',
-    turns: [
-      {
-        seat: SEATS[0],
-        state: 'done',
-        detail: '10:43 → 10:49 · 6m · confidence 82',
-        verdict: 'done',
-        tone: 'success'
-      },
-      { seat: SEATS[1], state: 'done', detail: '10:49 → 10:54 · 5m', verdict: '0', tone: 'success' },
-      { seat: SEATS[2], state: 'needs_you', detail: '10:49 → 11:00 · 11m', verdict: '1 flagged', tone: 'warning' }
-    ]
-  }
-]
-
-const TOKENS: { seat: string; r1: string; r2: string }[] = [
-  { seat: 'Developer', r1: '640k', r2: '410k' },
-  { seat: 'Code review', r1: '280k', r2: '190k' },
-  { seat: 'Security', r1: '230k', r2: 'unknown' }
-]
-
-export function RoundsShot({ all }: { all?: boolean }) {
+export function RoundsShot() {
+  const task = taskAt(REVIEWED)
   return (
-    <div className='flex flex-col gap-3'>
-      {(all ? ROUND_CARDS : ROUND_CARDS.slice(-1)).map((card) => (
-        <ChromeFrame
-          variant='window'
-          key={card.name}
-          className={card.tone === 'warning' ? 'border-warning/60' : undefined}
-        >
-          <div className='flex flex-wrap items-baseline gap-x-2.5 gap-y-1 border-b border-border px-3.5 py-3'>
-            <Mono size='md' weight='bold'>
-              {card.name}
-            </Mono>
-            <Mono tone='muted' className='whitespace-nowrap'>
-              {card.span}
-            </Mono>
-            <span className='grow' />
-            <Mono tone={card.tone} className='whitespace-nowrap'>
-              {card.outcome}
-            </Mono>
-          </div>
-          {card.turns.map((turn) => (
-            <div
-              key={turn.seat.mark}
-              className='grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-border px-3.5 py-2 last:border-b-0'
-            >
-              <ActivityGlyph mark={turn.seat.mark} seat={turn.seat.seat} state={turn.state} className='zoom-72' />
-              <div className='flex min-w-0 flex-col gap-0.5'>
-                <Text as='span' size='sm'>
-                  {turn.seat.seat}
-                </Text>
-                <Mono tone='muted'>{turn.detail}</Mono>
-              </div>
-              <Mono tone={turn.tone}>{turn.verdict}</Mono>
-            </div>
-          ))}
-        </ChromeFrame>
+    <div inert className='flex flex-col gap-2'>
+      {task.rounds.map((round) => (
+        <RoundCard
+          key={round.n}
+          picture
+          round={round}
+          lasted={roundLasted(task, round, AT)}
+          runStartedAt={task.startedAt}
+          timeZone={task.timeZone}
+        />
       ))}
     </div>
   )
 }
 
-/** Each role's tokens in each round, read from the Log; a figure the Log does not hold is written "unknown". */
 export function TokensShot() {
   return (
-    <ChromeFrame variant='window' className='grid grid-cols-[1fr_auto_auto] gap-x-5 gap-y-3 px-5 py-4'>
-      <Caps className='whitespace-nowrap'>Tokens</Caps>
-      <Caps className='text-right'>R1</Caps>
-      <Caps className='text-right'>R2</Caps>
-      {TOKENS.map((row) => (
-        <Fragment key={row.seat}>
-          <Text as='span'>{row.seat}</Text>
-          <Mono size='md' className='text-right'>
-            {row.r1}
-          </Mono>
-          <Mono size='md' tone={row.r2 === 'unknown' ? 'muted' : undefined} className='text-right'>
-            {row.r2}
-          </Mono>
-        </Fragment>
-      ))}
-    </ChromeFrame>
+    <div inert className='w-full'>
+      <TaskTokens picture task={taskAt(REVIEWED)} />
+    </div>
   )
 }
 
 /* ---------- 5 · Connection states ---------- */
 
-const LINKS: { line: string; card: string; tone: TypeTone; solid: boolean }[] = [
-  {
-    line: 'catching up · last update 11:06:42 UTC',
-    card: 'Catching up. Reading the Log; the list below is not complete yet.',
-    tone: 'warning',
-    solid: false
-  },
-  {
-    line: 'reconnecting · last update 11:06:42 UTC',
-    card: 'Disconnected. Reconnecting; the picture below is the last one received.',
-    tone: 'warning',
-    solid: false
-  },
-  {
-    line: 'credential refused · last update 11:06:42 UTC',
-    card: 'Credential refused. The Log refused the read credential.',
-    tone: 'destructive',
-    solid: true
-  }
-]
+/** The board's own notice, for a connection that is catching up and one that dropped. A connection is the reader's
+ * link to the Log, not a record, so these two standings are named here. */
+function Notice({ connection }: { connection: 'catching-up' | 'reconnecting' }) {
+  const { mock } = BOARD.repositories
+  const status = boardStatus({
+    ...BOARD,
+    repositories: mock ? { mock: { ...mock, status: { live: false, connection, reason: null } } } : BOARD.repositories
+  })
+  return <ConnectionNotice status={status} reconnect={useReconnect(status, undefined)} />
+}
 
 export function ConnectionShot() {
   return (
-    <ChromeFrame variant='window'>
-      <div className='flex flex-col gap-2 border-b border-border px-4.5 py-3.5'>
-        <div className='flex items-center gap-3'>
-          <Badge variant='status' size='sm' tone='success'>
-            LIVE
-          </Badge>
-          <Text as='span' size='sm' tone='muted'>
-            Following the Log.
-          </Text>
-        </div>
-        <Mono as='div' size='sm' tone='muted' className='flex flex-wrap gap-x-7 gap-y-1.5'>
-          <span>atta-labs/vinaya: live</span>
-          <span>atta-labs/onchain-rewind: live</span>
-        </Mono>
-      </div>
-      <div className='flex flex-col gap-3 px-4.5 py-3.5'>
-        {LINKS.slice(1, 2).map((link) => (
-          <div key={link.line} className='flex flex-col gap-0.5'>
-            <Mono as='div' size='sm' tone={link.tone} className='flex items-baseline gap-2 lg:items-center'>
-              <span
-                aria-hidden
-                className={cn(
-                  'size-2 shrink-0 rounded-full border border-current max-lg:translate-y-px',
-                  link.solid && 'bg-current'
-                )}
-              />
-              {link.line}
-            </Mono>
-            <Text as='div' size='sm' leading='snug' tone='muted' className='pl-4'>
-              {link.card}
-            </Text>
-          </div>
-        ))}
-      </div>
-    </ChromeFrame>
+    <div inert className='flex w-full flex-col gap-2'>
+      <Notice connection='catching-up' />
+      <Notice connection='reconnecting' />
+    </div>
   )
 }

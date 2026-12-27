@@ -72,7 +72,7 @@ export function MissionControlGrid() {
             title='Every turn, timed'
             picture={
               <ShowcaseTilePicture>
-                <RoundsShot all />
+                <RoundsShot />
               </ShowcaseTilePicture>
             }
           >

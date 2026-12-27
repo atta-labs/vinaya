@@ -4,10 +4,6 @@ import { isPullRequestUrl, seatTitle, type TaskView, type TerminalFetch } from '
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { createContext, memo, type ReactNode, useContext, useState } from 'react'
 import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbLink,
@@ -15,35 +11,27 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
   Card,
-  DescriptionItem,
-  DescriptionList,
   Flex,
   Frame,
   FrameSurface,
   Heading,
   StatePanel,
   StatusMark,
-  TerminalCommand,
   Text
 } from '../components'
 import type { HeadingProps } from '../types'
-import {
-  durationText,
-  elapsedBetween,
-  elapsedSince,
-  tokenText,
-  UNKNOWN_WORD as UNKNOWN,
-  updateTimeText
-} from '../lib/format'
+import { durationText, elapsedBetween, UNKNOWN_WORD as UNKNOWN, updateTimeText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
 import { KeepPlace } from '../lib/keep-place'
 import { cn } from '../lib/utils'
 import { type BoardStatus, ConnectionNotice, taskSentence } from './live-list'
 import { useMotion } from './motion'
+import { type Detail, Details, Panel } from './task-panel'
+import { TaskTokens } from './task-tokens'
+import { WaitingNotice } from './waiting-notice'
 import { confidenceText, RoundCard } from './round-card'
 import { PERSON_NEEDED_STATES } from './task-drawer'
-import { roundLasted, roundTokens, runningMs, taskTokens, type TokenCount, trackerHref, waitedMs } from './task-facts'
-import { waitingHead } from './task-words'
+import { roundLasted, runningMs, trackerHref, waitedMs } from './task-facts'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
 import { type Reconnect, useReconnect } from './use-reconnect'
 
@@ -136,44 +124,6 @@ function TaskFactsLine({ repository, task, now }: { repository: string; task: Ta
   )
 }
 
-function WaitingNotice({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
-  const picture = useContext(PictureContext)
-  return (
-    // its clock runs, so it is a named place, not something spoken again every second
-    <Alert
-      role='region'
-      aria-label='What to do'
-      variant={task.state === 'needs_you' ? 'warning' : 'destructive'}
-      emphasis='strong'
-    >
-      <AlertTitle level={picture ? undefined : 2}>
-        {task.state === 'needs_you'
-          ? `WAITING ON YOU · ${durationText(elapsedSince(now, task.attentionSince))}`
-          : waitingHead(task, now)}
-        {task.state !== 'needs_you' && task.attentionSince === null
-          ? null
-          : ` · SINCE ${updateTimeText(task.attentionSince, task.timeZone)}`}
-      </AlertTitle>
-      {task.reason ? (
-        <Text size='md' leading='normal' tone='foreground' className='wrap-anywhere'>
-          {task.reason}
-        </Text>
-      ) : null}
-      {task.command ? (
-        <>
-          <AlertAction>
-            <TerminalCommand size='sm' command={task.command} />
-          </AlertAction>
-          <AlertDescription>
-            Vinaya Brain only reads. Run it from a checkout of {repository}; this page moves on when the loop picks it
-            up.
-          </AlertDescription>
-        </>
-      ) : null}
-    </Alert>
-  )
-}
-
 /** The run's rounds; the clock reaches them for the open round's length. */
 const Rounds = memo(function Rounds({
   task,
@@ -234,33 +184,6 @@ const Rounds = memo(function Rounds({
   )
 })
 
-type Detail = [label: string, value: string]
-
-function Details({ rows, className }: { rows: Detail[]; className?: string }) {
-  return (
-    <DescriptionList className={className}>
-      {rows.map(([label, value]) => (
-        <DescriptionItem key={label} term={label}>
-          {value}
-        </DescriptionItem>
-      ))}
-    </DescriptionList>
-  )
-}
-
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section aria-label={title}>
-      <FrameSurface className='flex flex-col gap-3 px-5 py-4'>
-        <PageHeading level={2} size='sm' weight='semibold' tone='foreground' className='m-0'>
-          {title}
-        </PageHeading>
-        {children}
-      </FrameSurface>
-    </section>
-  )
-}
-
 function timeByRole(task: TaskView, now: number): Detail[] {
   const byRole = new Map<string, number | null>([['developer', null]])
   for (const role of task.reviewerRoles) byRole.set(role, null)
@@ -281,29 +204,6 @@ function timeByRole(task: TaskView, now: number): Detail[] {
   return rows
 }
 
-const tokenWords = ({ known, partial }: TokenCount) => tokenText(known, { partial: partial ? ' + unknown' : '' })
-
-function Tokens({ task }: { task: TaskView }) {
-  const counts = task.rounds.map((round) => ({ n: round.n, rows: roundTokens(round) }))
-  return (
-    <Panel title='Tokens'>
-      {counts.map(({ n, rows }) => (
-        <Flex key={n} direction='column' gap={1}>
-          <PageHeading level={3} size='xs' family='mono' tone='muted'>
-            Round {n}
-          </PageHeading>
-          {rows.length ? (
-            <Details className='gap-1' rows={rows.map(({ role, count }) => [seatTitle(role), tokenWords(count)])} />
-          ) : (
-            <Fact>{UNKNOWN}</Fact>
-          )}
-        </Flex>
-      ))}
-      <Details rows={[['Total', tokenWords(taskTokens(task))]]} />
-    </Panel>
-  )
-}
-
 /** What ran the task, as recorded. A run whose start was not read is unknown; a name its start left out was not recorded. */
 function whatRan({ ran }: TaskView): Detail[] {
   const said = (value: string | null | undefined) => (ran ? (value ?? 'not recorded') : UNKNOWN)
@@ -316,24 +216,25 @@ function whatRan({ ran }: TaskView): Detail[] {
 }
 
 function SidePanels({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
+  const picture = useContext(PictureContext)
   return (
     <Frame className='min-w-0'>
       <Flex role='complementary' aria-label='Task details' direction='column' gap={2}>
-        <Panel title='What ran'>
+        <Panel picture={picture} title='What ran'>
           <Details rows={whatRan(task)} />
         </Panel>
-        <Panel title='Where the time went'>
+        <Panel picture={picture} title='Where the time went'>
           <Details rows={timeByRole(task, now)} />
         </Panel>
-        <Tokens task={task} />
-        <Panel title='Stated confidence'>
+        <TaskTokens task={task} picture={picture} />
+        <Panel picture={picture} title='Stated confidence'>
           {task.rounds.length ? (
             <Details rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
           ) : (
             <Fact>{UNKNOWN}</Fact>
           )}
         </Panel>
-        <Panel title='Facts'>
+        <Panel picture={picture} title='Facts'>
           <Details
             rows={[
               ['Repository', repository],
@@ -460,7 +361,7 @@ function TaskPageBody({
         {status && task ? <ConnectionNotice status={status} reconnect={reconnect} /> : null}
         {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
         {task && PERSON_NEEDED_STATES.includes(task.state) && (
-          <WaitingNotice repository={repository} task={task} now={now} />
+          <WaitingNotice picture={picture} repository={repository} task={task} now={now} />
         )}
         <div className={cn('grid items-start gap-2 sm:gap-4', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}>
           <div className='flex min-w-0 flex-col gap-2 sm:gap-4'>

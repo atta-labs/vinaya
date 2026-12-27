@@ -36,7 +36,7 @@ import { clockText, countText, durationText, percentText, tokenText, updateTimeT
 import { cn } from '../lib/utils'
 import { NextLink } from '../lib/next-link'
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
-import { type RefObject, useMemo } from 'react'
+import { type RefObject, useMemo, type ReactNode } from 'react'
 import type { ReviewerView, StoryEntryView, TaskStateName, TaskView } from '@vinaya/mission-control'
 import { isPullRequestUrl, type MissionControlLinks } from '@vinaya/mission-control'
 import { taskSentence } from './live-list'
@@ -264,8 +264,46 @@ type TaskDrawerProps = {
   links?: MissionControlLinks
 }
 
+/** What a task is, at the head of its drawer: its repository and number, model, title and where it stands. */
+export function TaskSummary({
+  repository,
+  task,
+  title
+}: {
+  repository: string
+  task: TaskView
+  /** The title, drawn by whoever holds the summary: a dialog names itself with it. */
+  title: ReactNode
+}) {
+  const href = trackerHrefOf(task.trackerUrl)
+  return (
+    <div className='flex min-w-0 flex-1 flex-col gap-2 pt-1.5'>
+      <span className='min-w-0 truncate font-mono text-xs text-muted-foreground'>
+        <span className='text-foreground'>{repository}</span> ·{' '}
+        {href ? (
+          <NextLink
+            href={href}
+            variant='link'
+            target='_blank'
+            rel='noopener noreferrer'
+            prefetch={false}
+            title={`Open task ${task.task} in the tracker`}
+            className='inline-flex items-center gap-0.5'
+          >
+            #{task.task} <ArrowUpRight aria-hidden className='size-3' />
+          </NextLink>
+        ) : (
+          <span>#{task.task}</span>
+        )}{' '}
+        · {task.model ?? 'model unknown'}
+      </span>
+      {title}
+      <Standing task={task} />
+    </div>
+  )
+}
+
 export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, links }: TaskDrawerProps) {
-  const trackerHref = trackerHrefOf(task.trackerUrl)
   const taskHref = links?.taskHref?.(repository, task.task) ?? null
   const readFor = links?.readTerminal
   const taskNumber = task.task
@@ -287,31 +325,15 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
         <SheetHeader className='shrink-0 gap-2 border-b border-border px-6 pt-4 pb-4'>
           {/* Left, what the task is; right, the way to its page and the way out, side by side. */}
           <div className='flex items-start gap-3'>
-            <div className='flex min-w-0 flex-1 flex-col gap-2 pt-1.5'>
-              <span className='min-w-0 truncate font-mono text-xs text-muted-foreground'>
-                <span className='text-foreground'>{repository}</span> ·{' '}
-                {trackerHref ? (
-                  <NextLink
-                    href={trackerHref}
-                    variant='link'
-                    target='_blank'
-                    rel='noopener noreferrer'
-                    prefetch={false}
-                    title={`Open task ${task.task} in the tracker`}
-                    className='inline-flex items-center gap-0.5'
-                  >
-                    #{task.task} <ArrowUpRight aria-hidden className='size-3' />
-                  </NextLink>
-                ) : (
-                  <span>#{task.task}</span>
-                )}{' '}
-                · {task.model ?? 'model unknown'}
-              </span>
-              <SheetTitle className='wrap-anywhere font-sans text-xl font-medium leading-snug'>
-                {taskSentence(task.title)}
-              </SheetTitle>
-              <Standing task={task} />
-            </div>
+            <TaskSummary
+              repository={repository}
+              task={task}
+              title={
+                <SheetTitle className='wrap-anywhere font-sans text-xl font-medium leading-snug'>
+                  {taskSentence(task.title)}
+                </SheetTitle>
+              }
+            />
             <div className='flex shrink-0 items-center gap-2'>
               {taskHref ? (
                 <Button asChild variant='outline' size='sm'>

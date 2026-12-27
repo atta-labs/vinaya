@@ -55,7 +55,7 @@
           "tone": "foreground"
         },
         {
-          "value": "13",
+          "value": "16",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -176,50 +176,58 @@
             {
               "label": "developer",
               "value": "246M",
-              "share": 0.5507025839059133,
+              "share": 0.5514908785600202,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "code-reviewer",
               "value": "119M",
-              "share": 0.2672657601937646,
+              "share": 0.26764833361205553,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "security",
-              "value": "81M",
-              "share": 0.1820316559003221,
+              "value": "81M · 1 left out",
+              "share": 0.18086078782792425,
               "tone": "primary",
               "state": "known"
             }
           ],
           "unknowns": [
             {
-              "what": "Cost in money for 76 seats",
+              "what": "Tokens of 1 seat on a task",
+              "why": "the seat recorded no input, output or cache-read count there, so its bar leaves the task out"
+            },
+            {
+              "what": "Cost in money for 77 seats",
               "why": "some of their turns recorded no price"
+            },
+            {
+              "what": "Security cache-read tokens",
+              "why": "1 of 1 runs record no complete cache-read tokens"
             }
           ],
           "note": null,
-          "coverage": "53 runs · 53 of 53 tasks recorded every seat",
+          "coverage": "53 runs · 52 of 53 tasks recorded every seat",
           "cardLabel": "tokens for the median task",
           "segments": [
             {
-              "share": 0.5507025839059133,
+              "share": 0.5514908785600202,
               "tone": "primary"
             },
             {
-              "share": 0.2672657601937646,
+              "share": 0.26764833361205553,
               "tone": "muted"
             },
             {
-              "share": 0.1820316559003221,
+              "share": 0.18086078782792425,
               "tone": "muted"
             }
           ],
           "line": "Developers used 246M in all, code review 119M, security 81M",
-          "notKnown": 3
+          "notKnown": 6
         },
         {
           "id": "q4",
@@ -582,7 +590,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 13 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 16 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "7d|superpowers": {
@@ -1648,7 +1656,7 @@
           "tone": "foreground"
         },
         {
-          "value": "11",
+          "value": "14",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -1768,50 +1776,58 @@
             {
               "label": "developer",
               "value": "1.2B",
-              "share": 0.5600277485480428,
+              "share": 0.5602003357747821,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "code-reviewer",
               "value": "533M",
-              "share": 0.2571393098986567,
+              "share": 0.25721855411556577,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "security",
-              "value": "379M",
-              "share": 0.18283294155330046,
+              "value": "378M · 1 left out",
+              "share": 0.18258111010965208,
               "tone": "primary",
               "state": "known"
             }
           ],
           "unknowns": [
             {
-              "what": "Cost in money for 264 seats",
+              "what": "Tokens of 1 seat on a task",
+              "why": "the seat recorded no input, output or cache-read count there, so its bar leaves the task out"
+            },
+            {
+              "what": "Cost in money for 265 seats",
               "why": "some of their turns recorded no price"
+            },
+            {
+              "what": "Security cache-read tokens",
+              "why": "1 of 1 runs record no complete cache-read tokens"
             }
           ],
           "note": null,
-          "coverage": "185 runs · 185 of 185 tasks recorded every seat",
+          "coverage": "185 runs · 184 of 185 tasks recorded every seat",
           "cardLabel": "tokens for the median task",
           "segments": [
             {
-              "share": 0.5600277485480428,
+              "share": 0.5602003357747821,
               "tone": "primary"
             },
             {
-              "share": 0.2571393098986567,
+              "share": 0.25721855411556577,
               "tone": "muted"
             },
             {
-              "share": 0.18283294155330046,
+              "share": 0.18258111010965208,
               "tone": "muted"
             }
           ],
-          "line": "Developers used 1.2B in all, code review 533M, security 379M",
-          "notKnown": 3
+          "line": "Developers used 1.2B in all, code review 533M, security 378M",
+          "notKnown": 6
         },
         {
           "id": "q4",
@@ -2190,7 +2206,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 11 reasons are not known. 6 escapes recorded.",
+      "footLine": "11 answers from 1 process. 14 reasons are not known. 6 escapes recorded.",
       "gap": null
     },
     "30d|superpowers": {
@@ -3256,7 +3272,7 @@
           "tone": "foreground"
         },
         {
-          "value": "11",
+          "value": "14",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -3376,50 +3392,58 @@
             {
               "label": "developer",
               "value": "2.5B",
-              "share": 0.563386204035681,
+              "share": 0.5634674894190255,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "code-reviewer",
               "value": "1.1B",
-              "share": 0.2550780425779917,
+              "share": 0.2551148452478569,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "security",
-              "value": "804M",
-              "share": 0.1815357533863273,
+              "value": "803M · 1 left out",
+              "share": 0.18141766533311765,
               "tone": "primary",
               "state": "known"
             }
           ],
           "unknowns": [
             {
-              "what": "Cost in money for 520 seats",
+              "what": "Tokens of 1 seat on a task",
+              "why": "the seat recorded no input, output or cache-read count there, so its bar leaves the task out"
+            },
+            {
+              "what": "Cost in money for 521 seats",
               "why": "some of their turns recorded no price"
+            },
+            {
+              "what": "Security cache-read tokens",
+              "why": "1 of 1 runs record no complete cache-read tokens"
             }
           ],
           "note": null,
-          "coverage": "370 runs · 370 of 370 tasks recorded every seat",
+          "coverage": "370 runs · 369 of 370 tasks recorded every seat",
           "cardLabel": "tokens for the median task",
           "segments": [
             {
-              "share": 0.563386204035681,
+              "share": 0.5634674894190255,
               "tone": "primary"
             },
             {
-              "share": 0.2550780425779917,
+              "share": 0.2551148452478569,
               "tone": "muted"
             },
             {
-              "share": 0.1815357533863273,
+              "share": 0.18141766533311765,
               "tone": "muted"
             }
           ],
-          "line": "Developers used 2.5B in all, code review 1.1B, security 804M",
-          "notKnown": 3
+          "line": "Developers used 2.5B in all, code review 1.1B, security 803M",
+          "notKnown": 6
         },
         {
           "id": "q4",
@@ -3805,7 +3829,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 11 reasons are not known. 13 escapes recorded.",
+      "footLine": "11 answers from 1 process. 14 reasons are not known. 13 escapes recorded.",
       "gap": null
     },
     "90d|superpowers": {
@@ -4885,7 +4909,7 @@
           "tone": "foreground"
         },
         {
-          "value": "11",
+          "value": "14",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -5005,50 +5029,58 @@
             {
               "label": "developer",
               "value": "2.5B",
-              "share": 0.563386204035681,
+              "share": 0.5634674894190255,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "code-reviewer",
               "value": "1.1B",
-              "share": 0.2550780425779917,
+              "share": 0.2551148452478569,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "security",
-              "value": "804M",
-              "share": 0.1815357533863273,
+              "value": "803M · 1 left out",
+              "share": 0.18141766533311765,
               "tone": "primary",
               "state": "known"
             }
           ],
           "unknowns": [
             {
-              "what": "Cost in money for 520 seats",
+              "what": "Tokens of 1 seat on a task",
+              "why": "the seat recorded no input, output or cache-read count there, so its bar leaves the task out"
+            },
+            {
+              "what": "Cost in money for 521 seats",
               "why": "some of their turns recorded no price"
+            },
+            {
+              "what": "Security cache-read tokens",
+              "why": "1 of 1 runs record no complete cache-read tokens"
             }
           ],
           "note": null,
-          "coverage": "370 runs · 370 of 370 tasks recorded every seat",
+          "coverage": "370 runs · 369 of 370 tasks recorded every seat",
           "cardLabel": "tokens for the median task",
           "segments": [
             {
-              "share": 0.563386204035681,
+              "share": 0.5634674894190255,
               "tone": "primary"
             },
             {
-              "share": 0.2550780425779917,
+              "share": 0.2551148452478569,
               "tone": "muted"
             },
             {
-              "share": 0.1815357533863273,
+              "share": 0.18141766533311765,
               "tone": "muted"
             }
           ],
-          "line": "Developers used 2.5B in all, code review 1.1B, security 804M",
-          "notKnown": 3
+          "line": "Developers used 2.5B in all, code review 1.1B, security 803M",
+          "notKnown": 6
         },
         {
           "id": "q4",
@@ -5434,7 +5466,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 11 reasons are not known. 13 escapes recorded.",
+      "footLine": "11 answers from 1 process. 14 reasons are not known. 13 escapes recorded.",
       "gap": null
     },
     "all|superpowers": {
@@ -7184,50 +7216,58 @@
           {
             "label": "developer",
             "value": "1.2B",
-            "share": 0.5600277485480428,
+            "share": 0.5602003357747821,
             "tone": "primary",
             "state": "known"
           },
           {
             "label": "code-reviewer",
             "value": "533M",
-            "share": 0.2571393098986567,
+            "share": 0.25721855411556577,
             "tone": "primary",
             "state": "known"
           },
           {
             "label": "security",
-            "value": "379M",
-            "share": 0.18283294155330046,
+            "value": "378M · 1 left out",
+            "share": 0.18258111010965208,
             "tone": "primary",
             "state": "known"
           }
         ],
         "unknowns": [
           {
-            "what": "Cost in money for 264 seats",
+            "what": "Tokens of 1 seat on a task",
+            "why": "the seat recorded no input, output or cache-read count there, so its bar leaves the task out"
+          },
+          {
+            "what": "Cost in money for 265 seats",
             "why": "some of their turns recorded no price"
+          },
+          {
+            "what": "Security cache-read tokens",
+            "why": "1 of 1 runs record no complete cache-read tokens"
           }
         ],
         "note": null,
-        "coverage": "185 runs · 185 of 185 tasks recorded every seat",
+        "coverage": "185 runs · 184 of 185 tasks recorded every seat",
         "cardLabel": "tokens for the median task",
         "segments": [
           {
-            "share": 0.5600277485480428,
+            "share": 0.5602003357747821,
             "tone": "primary"
           },
           {
-            "share": 0.2571393098986567,
+            "share": 0.25721855411556577,
             "tone": "muted"
           },
           {
-            "share": 0.18283294155330046,
+            "share": 0.18258111010965208,
             "tone": "muted"
           }
         ],
-        "line": "Developers used 1.2B in all, code review 533M, security 379M",
-        "notKnown": 3
+        "line": "Developers used 1.2B in all, code review 533M, security 378M",
+        "notKnown": 6
       },
       "summary": "Tokens per task and seat (input, with its cache reads, and output), added over the task’s runs. A task’s total counts only when every seat recorded its usage.",
       "coverage": [
@@ -7254,7 +7294,7 @@
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
-          "value": "3",
+          "value": "6",
           "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -7410,11 +7450,11 @@
           "cells": [
             {
               "kind": "text",
-              "text": "379M",
+              "text": "378M · 1 left out",
               "tone": "foreground"
             }
           ],
-          "runCount": 185,
+          "runCount": 184,
           "runs": [
             {
               "id": "demo-0000-2640",
