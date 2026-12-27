@@ -319,6 +319,7 @@ describe('switchTask', () => {
     seedCheckpoint(7)
     const live = {
       ...liveSwitchDeps(root, () => false),
+      taskHold: () => null,
       logLine: () => {},
       startBackground: async () => 'acknowledged'
     }
@@ -349,6 +350,7 @@ describe('switchTask', () => {
     } as Parameters<typeof writePauseState>[1])
     const live = {
       ...liveSwitchDeps(root, () => true),
+      taskHold: () => null,
       readRunner: () => 'vinaya-engine' as const,
       logLine: () => {},
       startBackground: async () => 'acknowledged'
@@ -365,6 +367,7 @@ describe('switchTask', () => {
   it('leaves no pause record behind when none was held', async () => {
     const live = {
       ...liveSwitchDeps(root, () => false),
+      taskHold: () => null,
       readRunner: () => 'vinaya-engine' as const,
       logLine: () => {},
       startBackground: async () => 'acknowledged'
@@ -411,6 +414,7 @@ function answerPause(decision: 'resume' | 'cancel', escalationId = 'esc-7'): voi
 function wired(started: unknown[] = []): SwitchTaskDeps {
   return {
     ...liveSwitchDeps(root, () => false),
+    taskHold: () => null,
     startBackground: async (...args) => {
       started.push(args)
       return 'acknowledged'
@@ -780,6 +784,47 @@ describe('a switch on a paused computer', () => {
     const switched = await switchTask({ task: 7, agent: 'claude' }, { ...wired, rewritePauseAgent: () => false })
     expect(switched.kind).toBe('switched')
     expect(stopped).toEqual([4242])
+    expect(started).toEqual(['start'])
+  })
+})
+
+describe('a switch of a labelled task', () => {
+  it('hold label: no waiting run is stopped and no checkpoint moved; without the label it goes through', async () => {
+    seedCheckpoint(7)
+    let hold: ReturnType<NonNullable<SwitchTaskDeps['taskHold']>> = {
+      kind: 'held',
+      setBy: 'ada',
+      setAt: '2026-12-20T10:00:00Z'
+    }
+    let alive = true
+    const stopped: number[] = []
+    const started: string[] = []
+    const wired = deps({
+      ...ended,
+      taskHold: () => hold,
+      liveDriverPid: () => (alive ? 4242 : null),
+      holdsPause: () => true,
+      stopDriver: (pid) => {
+        stopped.push(pid)
+        alive = false
+      },
+      rewritePauseAgent: () => false,
+      startBackground: async () => {
+        started.push('start')
+        return 'acknowledged'
+      }
+    })
+    for (const read of [hold, { kind: 'unreadable', detail: 'offline' } as const]) {
+      hold = read
+      const refused = await switchTask({ task: 7, agent: 'claude' }, wired)
+      expect(refused.kind).toBe('refused')
+      expect(refused.message).toContain('vinaya/blocked')
+    }
+    expect({ stopped, started, lines }).toEqual({ stopped: [], started: [], lines: [] })
+    for (const name of CHECKPOINT_FILES) expect(existsSync(join(runDir(7), name))).toBe(true)
+
+    hold = null
+    expect((await switchTask({ task: 7, agent: 'claude' }, wired)).kind).toBe('switched')
     expect(started).toEqual(['start'])
   })
 })

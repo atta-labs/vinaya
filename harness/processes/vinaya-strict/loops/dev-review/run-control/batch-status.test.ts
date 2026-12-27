@@ -951,3 +951,11 @@ test('a paused computer shows each task it would start as held with the pause as
   expect(rows[0]?.reason).toContain('disk is full')
   expect(renderBatchStatus(rows, false)).toContain('held')
 })
+
+test('hold label: a labelled task shows as held with the label as the reason', async () => {
+  const w = world([task(1), task(2)])
+  w.forge.set('1', { pullRequest: 'none', remoteBranch: false, blocked: true })
+  const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'waiting', reasons: [] }))
+  expect(rows.map((row) => row.disposition)).toEqual(['held', 'ready_to_dispatch'])
+  expect(rows[0]?.reason).toContain('Issue #101 carries the label `vinaya/blocked`')
+})

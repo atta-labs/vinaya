@@ -47,6 +47,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { launchSelfDetached } from './detached-launch.js'
 import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
+import type { TaskHold } from './task-hold.js'
 import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
 import { markProcessUnattended, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import {
@@ -60,7 +61,13 @@ import {
 import { fenceStartedEffectsAsUncertain, isDriverPidAlive, readDriverLock } from '../driver/pause-resume.js'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { processStartedAfterRecord } from './process-start.js'
-import { defaultRunTaskDeps, resolveIssueForRunTask, type RunTaskInput } from './task-run.js'
+import {
+  defaultRunTaskDeps,
+  resolveIssueForRunTask,
+  runTaskHoldRefusal,
+  type RunTaskDeps,
+  type RunTaskInput
+} from './task-run.js'
 
 /** `bg-<task>-<epoch>` — a single path-safe segment (`control-store/local.ts`'s `SAFE_ID_SEGMENT`), unique per epoch so a restart's fresh `writeRun` never collides with a prior, now-stale attempt's own record. */
 function runIdFor(task: number, epoch: number): string {
@@ -309,6 +316,9 @@ function defaultSpawnDetached(argv: string[], opts: { stdioFd: number }): Spawne
 export type StartBackgroundRunDeps = {
   /** The pause of this computer, read before the task is prepared. */
   hostPause?: () => HostPause | null
+  /** The task's Issue, found by reading only, and its blocked label, read before the task is prepared. */
+  findTaskIssue?: RunTaskDeps['findTaskIssue']
+  taskHold?: (issue: number) => TaskHold | null
   resolveIssue: (input: RunTaskInput) => Promise<number>
   controlStore: ControlStoreDeps
   isPidAlive: (pid: number) => boolean
@@ -332,6 +342,8 @@ function defaultStartBackgroundRunDeps(): StartBackgroundRunDeps {
   const controlStore = defaultControlStoreDeps(controlStoreRoot)
   return {
     hostPause: () => readHostPause(),
+    findTaskIssue: defaultRunTaskDeps.findTaskIssue,
+    taskHold: defaultRunTaskDeps.taskHold,
     resolveIssue: (input) => resolveIssueForRunTask(input, defaultRunTaskDeps),
     controlStore,
     isPidAlive: defaultIsPidAlive,
@@ -387,6 +399,9 @@ export async function startBackgroundRun(
   // Read before the preparation: this process also fences effects, takes an epoch and records the run.
   const pause = deps.hostPause?.() ?? null
   if (pause !== null) throw new Error(`vinaya task run --background: ${hostPauseRefusalText(pause)}`)
+
+  const held = runTaskHoldRefusal(input, deps)
+  if (held !== null) throw new Error(`vinaya task run --background: ${held}`)
 
   const task = await deps.resolveIssue(input)
   const logPath = await deps.resolveLoopLogPath(task)

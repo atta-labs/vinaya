@@ -22,6 +22,7 @@ import {
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
+import type { TaskHold } from '@harness/workflow/loops/dev-review/run-control/task-hold.js'
 import {
   createTaskStartHandler,
   type PauseDisposition,
@@ -116,6 +117,7 @@ function harness(
     now?: () => string
     readiness?: StartReadinessDeps
     hostPause?: () => HostPause | null
+    taskHold?: (issue: number) => TaskHold | null
   } = {}
 ) {
   const launches: LaunchRecord[] = []
@@ -124,6 +126,7 @@ function harness(
   const handler = createTaskStartHandler({
     ...(overrides.readiness ? { readiness: overrides.readiness } : {}),
     ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
+    ...(overrides.taskHold ? { taskHold: overrides.taskHold } : {}),
     repoRoot: () => overrides.repoRoot ?? REPO_ROOT,
     store,
     agent: () => (overrides.agent === undefined ? 'claude' : overrides.agent),
@@ -2022,6 +2025,42 @@ describe('task_start on a paused computer', () => {
     const { handler, launches } = harness({ hostPause: () => pause })
     const started = await handler({ issue: ISSUE }, CALLER)
     expect(started.ok).toBe(true)
+    expect(launches).toHaveLength(1)
+  })
+})
+
+describe('task_start of a labelled task', () => {
+  it('hold label: the start is refused by Issue and by tranche, claiming nothing; without the label it starts', async () => {
+    let hold: TaskHold | null = { kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' }
+    let pruned = 0
+    const refs = [{ issue: ISSUE }, { tranche: 'task-run-v1', id: '2' }]
+    for (const read of [hold, { kind: 'unreadable', detail: 'offline' } as TaskHold]) {
+      hold = read
+      for (const ref of refs) {
+        const { handler, launches, resumes, map } = harness({
+          taskHold: () => hold,
+          pauseDisposition: () => 'ruled',
+          pruneClaims: () => {
+            pruned += 1
+          }
+        })
+        const refused = await handler(ref, CALLER)
+        expect(refused.ok).toBe(false)
+        if (!refused.ok) {
+          expect(refused.error.message).toContain(read.kind === 'held' ? 'set by ada' : 'could not be read')
+          expect(refused.error.message).toContain('vinaya/blocked')
+        }
+        expect({ claims: map.size, launches, resumes, pruned }).toEqual({
+          claims: 0,
+          launches: [],
+          resumes: [],
+          pruned: 0
+        })
+      }
+    }
+    hold = null
+    const { handler, launches } = harness({ taskHold: () => hold })
+    expect((await handler({ issue: ISSUE }, CALLER)).ok).toBe(true)
     expect(launches).toHaveLength(1)
   })
 })

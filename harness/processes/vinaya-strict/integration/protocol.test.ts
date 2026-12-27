@@ -90,9 +90,11 @@ if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
 JSON
   exit 0
 fi
+# The labels answer the hold read. The branch read finds a tranche label and no title, so the fresh-start readiness
+# check, which needs a forge token, is skipped as a failed read.
 if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
   cat <<'JSON'
-{"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}]}
+{"comments":[{"body":"<!-- vinaya:brief:v1 -->\\nBrief hash: deadbeef\\n\\nA brief body.","author":{"login":"daniboomerang"}}],"labels":[{"name":"vinaya/tranche:demo"}]}
 JSON
   exit 0
 fi
@@ -321,7 +323,7 @@ describe('task-tools MCP server — protocol fixtures on the adapter command', (
 
   it('invokes task_start end to end and returns the durable run identity, launching once', async () => {
     const { isError, structured } = await client.callTool('task_start', { tranche: 'demo', id: '1' })
-    expect(isError).toBe(false)
+    expect(isError, JSON.stringify(structured)).toBe(false)
     expect(structured.started).toBe(true)
     expect(structured.mode).toBe('attended')
     expect(structured.run).toEqual({ tranche: 'demo', id: '1' })

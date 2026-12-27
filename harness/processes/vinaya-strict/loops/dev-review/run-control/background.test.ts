@@ -529,3 +529,42 @@ describe('a background start on a paused computer', () => {
     })
   }
 })
+
+describe('a background start of a labelled task', () => {
+  const widenings = [undefined, { globs: ['apps/cli'], reason: 'why' }]
+  for (const widenSurface of widenings) {
+    const form = widenSurface ? 'with a widened Surface' : 'without a widened Surface'
+    it(`hold label: a background start ${form} is refused before anything is prepared`, async () => {
+      // A dead controller is on record, so an unheld start would fence its effects and take the next epoch.
+      const first = await startBackgroundRun({ issue: 42, agent: 'claude' }, makeDeps())
+      liveness.set(first.pid, false)
+      let hold: ReturnType<NonNullable<StartBackgroundRunDeps['taskHold']>> = {
+        kind: 'held',
+        setBy: 'ada',
+        setAt: '2026-12-20T10:00:00Z'
+      }
+      let prepared = 0
+      const deps = makeDeps({
+        findTaskIssue: () => 42,
+        taskHold: () => hold,
+        resolveIssue: async () => {
+          prepared += 1
+          return 42
+        }
+      })
+      const input: RunTaskInput = { issue: 42, agent: 'claude', ...(widenSurface ? { widenSurface } : {}) }
+      const refused = await startBackgroundRun(input, deps).catch((error: Error) => error.message)
+      expect(refused).toContain('Issue #42 carries the label `vinaya/blocked`, set by ada')
+      expect(prepared).toBe(0)
+      expect(fenced).toEqual([])
+      expect(readCurrentOwnership(deps.controlStore, 42).epoch).toBe(first.epoch)
+      expect(spawnedPids).toEqual([first.pid])
+      expect(readRun(deps.controlStore, 42, 'bg-42-2').status).toBe('absent')
+
+      hold = null
+      const started = await startBackgroundRun(input, deps)
+      expect(started.epoch).toBe(first.epoch + 1)
+      expect(spawnedPids).toEqual([first.pid, started.pid])
+    })
+  }
+})

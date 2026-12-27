@@ -14,6 +14,7 @@ import {
 import type { AgentVendor } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
+import type { TaskHold } from '@harness/workflow/loops/dev-review/run-control/task-hold.js'
 import {
   createTaskResumeHandler,
   defaultResumeLaunch,
@@ -201,6 +202,7 @@ function harness(
     /** Replaces the capturing writer, so a test can write through the run's own handle. */
     record?: (record: CommandRecord, scope: RecordScope) => void
     hostPause?: () => HostPause | null
+    taskHold?: (issue: number) => TaskHold | null
   } = {}
 ) {
   const launches: Array<{ pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string }> = []
@@ -209,6 +211,7 @@ function harness(
   const { store, map } = memClaimStore()
   const handler = createTaskResumeHandler({
     ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
+    ...(overrides.taskHold ? { taskHold: overrides.taskHold } : {}),
     runtimeDir: () => outbox,
     resolveIssueForRef: (overrides.resolveIssue as never) ?? (() => ISSUE),
     fetchRulings: (pr) => {
@@ -1168,5 +1171,30 @@ describe('task_resume on a paused computer', () => {
     expect(resumed.ok).toBe(true)
     expect(launches).toHaveLength(1)
     expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('ok')
+  })
+})
+
+describe('task_resume of a labelled task', () => {
+  it('hold label: the resume is refused and uses up no ruling; without the label it resumes', async () => {
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    let hold: TaskHold | null = { kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' }
+    const { handler, launches, map } = harness({
+      taskHold: () => hold,
+      issueRulings: ['resume'],
+      newestIssueRulingOrdinal: 1
+    })
+    const refused = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) expect(refused.error.message).toContain('set by ada at 2026-12-20T10:00:00Z')
+    hold = { kind: 'unreadable', detail: 'offline' }
+    expect((await handler({ task: { issue: ISSUE } }, CALLER)).ok).toBe(false)
+    expect(launches).toEqual([])
+    expect(map.size).toBe(0)
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('absent')
+
+    hold = null
+    expect((await handler({ task: { issue: ISSUE } }, CALLER)).ok).toBe(true)
+    expect(launches).toHaveLength(1)
   })
 })
