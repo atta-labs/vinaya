@@ -7,6 +7,7 @@ import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attala
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { type ExamKey, parseKey, replayFindings, scoreReplay, zonedTime } from './exam'
 import { freezeSet, scoreSet } from './exam-run'
+import { stretchesOf } from '../statistics/summary'
 
 /** An invented set: five runs on one day, `hour` counted from its first midnight in UTC. */
 const DAY = Date.parse('2026-01-05T00:00:00.000Z')
@@ -160,6 +161,38 @@ describe('the score of a replay', () => {
     expect(zonedTime('2026-01-05 03:00:30', 'America/New_York')).toBe(Date.parse('2026-01-05T08:00:30Z'))
     expect(zonedTime('2026-02-30 03:00', 'UTC')).toBeNull()
     expect(zonedTime('2026-01-05 03:00', 'Nowhere/City')).toBeNull()
+  })
+})
+
+describe('a replay keeps the stretches of the whole records', () => {
+  const alive = (hour: number) => record(1, hour, E.alive)
+  const step = (hour: number) => record(1, hour, E.stepStarted, {}, { kind: 'started' })
+  const call = (hour: number) => record(1, hour, `${S.step} Bash`, {}, { kind: 'span', startTime: ns(hour) })
+  /** Signs of life at 01:06 and 01:18; between them, twelve minutes, only what a replay leaves out. */
+  const base = [started(1), alive(1.1), alive(1.3)]
+  const busy = [...base, step(1.14), call(1.18), step(1.22), call(1.26)]
+  const at = (run: OtelRecord[], hour: number) => replayFindings([run], [DAY + hour * 3_600_000])[0]?.findings ?? []
+  const stood = (run: OtelRecord[], hour: number) => at(run, hour).find((f) => f.kind === 'stood-still')
+
+  test('a run at work that wrote only step starts and tool calls gives no stretch and no finding', () => {
+    expect(stretchesOf(busy)).toEqual({ known: true, value: [] })
+    expect(stood(busy, 6)).toBeUndefined()
+  })
+
+  test('the same run without them gives both', () => {
+    const found = stretchesOf(base)
+    expect(found.known && found.value.length).toBe(1)
+    expect(stood(base, 6)).toMatchObject({ key: 'stood-still:alone', count: 1, loss: { knownMinutes: 12 } })
+  })
+
+  test('a step written after a moment does not count at that moment', () => {
+    const later = [started(1), alive(1.1), alive(5.9), step(6.05), step(6.2), call(5.95)]
+    const before = [started(1), alive(1.1), alive(5.9), call(5.95)]
+    expect(at(later, 6)).toEqual(at(before, 6))
+    expect(stood(later, 6)).toBeDefined()
+    // A step inside the silence, written after the moment, leaves the stretch as it was at the moment.
+    const gap = [started(1), alive(1.1), step(7), alive(8)]
+    expect(stood([...gap, alive(5)], 6)?.loss?.knownMinutes).toBeCloseTo(234, 5)
   })
 })
 

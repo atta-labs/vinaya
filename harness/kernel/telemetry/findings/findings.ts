@@ -19,6 +19,7 @@ import {
   type SendBackSummary,
   type RunSummary,
   type SecurityVerdict,
+  STRETCH_MS,
   unknown
 } from '../statistics/summary'
 import type { StartFact } from '../statistics/store'
@@ -36,6 +37,9 @@ export type FindingKind =
   | 'approved-send-back'
   | 'stop-time'
   | 'merge-wait'
+  | 'stood-still'
+  | 'stops-at-once'
+  | 'slow-publication'
   | 'refused-start'
 
 /** The runs the findings are computed over. A field left out keeps every run. A set filter drops a run whose figure is unknown. */
@@ -206,7 +210,8 @@ const EVIDENCE: readonly (readonly [string, (run: RunSummary) => boolean])[] = [
   ['reviews', (r) => r.reviews !== undefined],
   ['approvedAt', (r) => r.approvedAt?.known === true],
   ['publishedAt', (r) => r.publishedAt?.known === true],
-  ['mergedAt', (r) => r.mergedAt?.known === true]
+  ['mergedAt', (r) => r.mergedAt?.known === true],
+  ['stretches', (r) => r.stretches?.known === true]
 ]
 
 /** `vinaya check <name>` records the check `<name>`; a job that runs other checks (`vinaya check --all`) does not match. */
@@ -874,7 +879,14 @@ function severeRuns(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Find
   return out
 }
 
-type LossKind = 'review-send-back' | 'approved-send-back' | 'stop-time' | 'merge-wait'
+type LossKind =
+  | 'review-send-back'
+  | 'approved-send-back'
+  | 'stop-time'
+  | 'merge-wait'
+  | 'stood-still'
+  | 'stops-at-once'
+  | 'slow-publication'
 
 type LossOccurrence = {
   readonly kind: LossKind
@@ -884,14 +896,24 @@ type LossOccurrence = {
   readonly at: string | null
   readonly ms: number | null
   readonly blockingKinds?: readonly string[]
+  /** The finding's line, when it is read from all its occurrences rather than the first one. */
+  readonly describe?: (group: readonly LossOccurrence[]) => string
+  /** The causes of the stops of one moment. */
+  readonly causes?: readonly string[]
 }
 
 const MINUTE = 60_000
 const LOSS_MINUTES = 10
 const WAIT_MINUTES = 5
+/** A publication slower than this, outside stops and stretches, is a loss; the usual one takes its tests' time. */
+const PUBLICATION_MINUTES = 30
+/** Stretches overlapping this long, or infrastructure stops begun this close, are one moment. */
+const MOMENT_MINUTES = 5
+const INFRASTRUCTURE = 'infrastructure'
 
 type Stop = {
   readonly run: RunSummary
+  readonly why: string
   readonly cause: string
   readonly start: number | null
   readonly end: number | null
@@ -903,13 +925,15 @@ function stopsOf(runs: readonly RunSummary[]): Stop[] {
     const recorded = chainsOf(entries, (entry) => JSON.stringify([entry.round, entry.why, entry.cause])).map(
       (entry) => ({
         run,
+        why: entry.why,
         cause: entry.verifiedCause ?? entry.cause,
         start: timestamp(figureValue(entry.startedAt)),
         end: timestamp(figureValue(entry.end)?.at)
       })
     )
     const missing = Math.max(0, run.pauses - entries.length)
-    return [...recorded, ...Array.from({ length: missing }, () => ({ run, cause: UNRECORDED, start: null, end: null }))]
+    const unrecorded = { run, why: UNKNOWN, cause: UNRECORDED, start: null, end: null }
+    return [...recorded, ...Array.from({ length: missing }, () => unrecorded)]
   })
 }
 
@@ -1100,24 +1124,240 @@ function mergeLosses(runs: readonly RunSummary[]): LossOccurrence[] {
   })
 }
 
+/** The clock time `mine` adds to what `covered` already holds; `mine` is then held too. */
+function addedMs(covered: Interval[], mine: readonly Interval[]): number {
+  const before = clockOf(covered)
+  covered.push(...mine)
+  return clockOf(covered) - before
+}
+
+const coveredOf = (held: Map<string, Interval[]>, key: string): Interval[] => {
+  const covered = held.get(key) ?? []
+  held.set(key, covered)
+  return covered
+}
+
+/** What is left of `whole` outside the stops, in time order. */
+function outsideStops(whole: Interval, stops: readonly Stop[]): Interval[] {
+  let left = [whole]
+  for (const { start, end } of stops) {
+    if (start === null || end === null || end <= start) continue
+    left = left.flatMap((piece) => {
+      if (end <= piece.startMs || start >= piece.endMs) return [piece]
+      return [
+        ...(start > piece.startMs ? [{ startMs: piece.startMs, endMs: start }] : []),
+        ...(end < piece.endMs ? [{ startMs: end, endMs: piece.endMs }] : [])
+      ]
+    })
+  }
+  return left
+}
+
+/** One stretch of a run as far as it lies outside its task's stops. */
+type Still = {
+  readonly run: RunSummary
+  readonly task: string
+  /** `null` when no host was recorded: the stretch then shares no moment. */
+  readonly host: string | null
+  readonly pieces: readonly Interval[]
+}
+
+const startOf = (still: Still): number => still.pieces[0]?.startMs ?? 0
+
+/** Whether two stretches overlap for long enough to be one moment. */
+function together(a: Still, b: Still): boolean {
+  if (a.host === null || a.host !== b.host || a.task === b.task) return false
+  const shared = clockOf(a.pieces) + clockOf(b.pieces) - clockOf([...a.pieces, ...b.pieces])
+  return shared >= MOMENT_MINUTES * MINUTE
+}
+
+/** The stretches that are linked by their overlaps, each group in time order. */
+function momentsOfStills(stills: readonly Still[]): Still[][] {
+  let groups: Still[][] = []
+  for (const still of stills) {
+    const linked = groups.filter((group) => group.some((other) => together(still, other)))
+    groups = [...groups.filter((group) => !linked.includes(group)), [...linked.flat(), still]]
+  }
+  return groups.map((group) => group.sort((a, b) => startOf(a) - startOf(b)))
+}
+
+const describeTogether = (group: readonly LossOccurrence[]): string =>
+  `Runs of different tasks on one host stood still at the same moment, ${group.length} moment(s). The records do not say why.`
+
+/**
+ * The minutes runs stood still outside a stop of their task: the moments several tasks share, and apart from them each
+ * stretch of a run alone. Minutes of one moment, or of one task's runs alone, are counted once.
+ */
+function stillLosses(grouped: ReadonlyMap<string, RunSummary[]>): LossOccurrence[] {
+  const stills: Still[] = []
+  const unmeasured: LossOccurrence[] = []
+  const alone = (run: RunSummary, atMs: number, ms: number | null): LossOccurrence => ({
+    kind: 'stood-still',
+    key: 'stood-still:alone',
+    detail: 'A run stood still alone. The records do not say why.',
+    runs: [run],
+    at: new Date(atMs).toISOString(),
+    ms
+  })
+  for (const [task, runs] of grouped) {
+    const stops = stopsOf(runs)
+    for (const run of runs) {
+      for (const stretch of figureValue(run.stretches) ?? []) {
+        // A stop with a missing end may or may not hold the stretch: its time outside stops is unknown.
+        if (excludingStops(stretch.startMs, stretch.endMs, stops) === null) {
+          unmeasured.push(alone(run, stretch.startMs, null))
+          continue
+        }
+        const pieces = outsideStops(stretch, stops)
+        if (clockOf(pieces) < STRETCH_MS) continue
+        stills.push({ run, task, host: figureValue(run.hostId), pieces })
+      }
+    }
+  }
+  stills.sort((a, b) => startOf(a) - startOf(b) || a.task.localeCompare(b.task))
+  const covered = new Map<string, Interval[]>()
+  const measured = momentsOfStills(stills)
+    .sort((a, b) => startOf(a[0] as Still) - startOf(b[0] as Still))
+    .map((moment): LossOccurrence => {
+      const first = moment[0] as Still
+      const pieces = moment.flatMap((still) => still.pieces)
+      // A group of one task is no common moment.
+      if (new Set(moment.map((still) => still.task)).size < 2)
+        return alone(first.run, startOf(first), addedMs(coveredOf(covered, first.task), pieces))
+      return {
+        kind: 'stood-still',
+        key: 'stood-still:together',
+        detail: '',
+        describe: describeTogether,
+        runs: [...new Set(moment.map((still) => still.run))],
+        at: new Date(startOf(first)).toISOString(),
+        ms: clockOf(pieces)
+      }
+    })
+  return [...measured, ...unmeasured]
+}
+
+/** An infrastructure stop whose start and host are recorded, so it can share a moment. */
+type Outage = Stop & { readonly task: string; readonly host: string; readonly start: number }
+
+function describeOutages(group: readonly LossOccurrence[]): string {
+  const listed = (values: readonly string[]): string => [...new Set(values)].sort().join(', ')
+  const tasks = group.flatMap(({ runs }) => runs.map((run) => figureValue(run.workRef) ?? runIdOf(run)))
+  const causes = group.flatMap((occurrence) => occurrence.causes ?? [])
+  return `Infrastructure stops began in different tasks on one host at the same moment, ${group.length} moment(s); tasks ${listed(tasks)}; causes ${listed(causes)}.`
+}
+
+/**
+ * Infrastructure stops of different tasks on one host that began within `MOMENT_MINUTES` of each other, one occurrence
+ * for each such moment: from its first stop to its last end.
+ */
+function outageLosses(grouped: ReadonlyMap<string, RunSummary[]>): LossOccurrence[] {
+  const byHost = new Map<string, Outage[]>()
+  for (const [task, runs] of grouped) {
+    for (const stop of stopsOf(runs)) {
+      const host = figureValue(stop.run.hostId)
+      const { start } = stop
+      if (stop.why !== INFRASTRUCTURE || start === null || host === null) continue
+      const outages = byHost.get(host) ?? []
+      outages.push({ ...stop, task, host, start })
+      byHost.set(host, outages)
+    }
+  }
+  return [...byHost.values()].flatMap((outages) => {
+    outages.sort((a, b) => a.start - b.start || a.task.localeCompare(b.task))
+    const covered: Interval[] = []
+    const out: LossOccurrence[] = []
+    let i = 0
+    while (i < outages.length) {
+      const first = outages[i] as Outage
+      const moment = outages.slice(i).filter((o) => o.start - first.start <= MOMENT_MINUTES * MINUTE)
+      if (new Set(moment.map((o) => o.task)).size < 2) {
+        i += 1
+        continue
+      }
+      i += moment.length
+      const open = moment.some((o) => o.end === null || o.end < o.start)
+      const end = Math.max(...moment.map((o) => o.end ?? o.start))
+      out.push({
+        kind: 'stops-at-once',
+        key: 'stops-at-once:infrastructure',
+        detail: '',
+        describe: describeOutages,
+        causes: moment.map((o) => o.cause),
+        runs: [...new Set(moment.map((o) => o.run))],
+        at: new Date(first.start).toISOString(),
+        ms: open ? null : addedMs(covered, [{ startMs: first.start, endMs: end }])
+      })
+    }
+    return out
+  })
+}
+
+/**
+ * Approved changes whose publication, from the last approval to the end of the publication step, took more than
+ * `PUBLICATION_MINUTES` outside the task's stops and the change's stretches without a record.
+ */
+function publicationLosses(runs: readonly RunSummary[], stops: readonly Stop[]): LossOccurrence[] {
+  const changes = new Map<string | number, RunSummary>()
+  for (const run of runs) changes.set(figureValue(run.pullRequestNumber) ?? run.traceId, run)
+  return [...changes.values()].flatMap((run): LossOccurrence[] => {
+    const matching = runsOfChange(run, runs)
+    const timesOf = (of: (run: RunSummary) => Figure<string> | undefined) =>
+      matching
+        .flatMap((other) => {
+          const time = timestamp(figureValue(of(other)))
+          return time === null ? [] : [{ time, run: other }]
+        })
+        .sort((a, b) => a.time - b.time)
+    const published = timesOf((other) => other.publishedAt).at(-1)
+    if (published === undefined) return []
+    const approved = timesOf((other) => other.approvedAt)
+      .filter(({ time }) => time <= published.time)
+      .at(-1)
+    const limit = PUBLICATION_MINUTES * MINUTE
+    if (approved === undefined || published.time - approved.time <= limit) return []
+    const stretches = matching.flatMap((other) =>
+      (figureValue(other.stretches) ?? []).map(
+        ({ startMs, endMs }): Stop => ({ run: other, why: UNKNOWN, cause: UNKNOWN, start: startMs, end: endMs })
+      )
+    )
+    const ms = excludingStops(approved.time, published.time, [...stops, ...stretches])
+    if (ms !== null && ms <= limit) return []
+    return [
+      {
+        kind: 'slow-publication',
+        key: 'slow-publication:approval-to-publication',
+        detail: `Approved changes took more than ${PUBLICATION_MINUTES} minutes to publish.`,
+        runs: [...new Set([approved.run, published.run])],
+        at: new Date(published.time).toISOString(),
+        ms
+      }
+    ]
+  })
+}
+
 /** Whether a run holds the records its kind of loss is measured from. */
 const COULD_SHOW_LOSS: Readonly<Record<LossKind, (run: RunSummary) => boolean>> = {
   'review-send-back': (run) => reviewsOf(run).length > 0,
   'approved-send-back': (run) => reviewsOf(run).length > 0,
   'stop-time': (run) => run.pauses === 0 || run.pauseEntries?.known === true,
-  'merge-wait': (run) => figureValue(run.pullRequestState) === 'merged'
+  'merge-wait': (run) => figureValue(run.pullRequestState) === 'merged',
+  'stood-still': (run) => run.stretches?.known === true,
+  'stops-at-once': (run) => run.hostId?.known === true && (run.pauses === 0 || run.pauseEntries?.known === true),
+  'slow-publication': (run) => run.approvedAt?.known === true && run.publishedAt?.known === true
 }
 
 function lossFindings(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Finding[] {
   const byKey = new Map<string, LossOccurrence[]>()
-  for (const runs of grouped.values()) {
+  const perTask = [...grouped.values()].flatMap((runs) => {
     const stops = stopsOf(runs)
-    const occurrences = [...reviewLosses(runs, stops), ...stopLosses(stops), ...mergeLosses(runs)]
-    for (const occurrence of occurrences) {
-      const group = byKey.get(occurrence.key) ?? []
-      group.push(occurrence)
-      byKey.set(occurrence.key, group)
-    }
+    return [...reviewLosses(runs, stops), ...stopLosses(stops), ...mergeLosses(runs), ...publicationLosses(runs, stops)]
+  })
+  // A moment is shared across tasks, so these are read over all of them at once.
+  for (const occurrence of [...perTask, ...stillLosses(grouped), ...outageLosses(grouped)]) {
+    const group = byKey.get(occurrence.key) ?? []
+    group.push(occurrence)
+    byKey.set(occurrence.key, group)
   }
   const out: Finding[] = []
   for (const group of byKey.values()) {
@@ -1133,7 +1373,7 @@ function lossFindings(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Fi
       kinds.size === 0 ? undefined : Object.fromEntries([...kinds].sort(([a], [b]) => a.localeCompare(b)))
     const detail =
       blockingKinds === undefined
-        ? sample.detail
+        ? (sample.describe?.(group) ?? sample.detail)
         : `${sample.detail} Blocking remarks by kind: ${Object.entries(blockingKinds)
             .map(([kind, n]) => `${kind} ${n}`)
             .join(', ')}.`
@@ -1173,6 +1413,9 @@ const KIND_ORDER: readonly FindingKind[] = [
   'approved-send-back',
   'stop-time',
   'merge-wait',
+  'stood-still',
+  'stops-at-once',
+  'slow-publication',
   'refused-start',
   'check-refusal',
   'pause',

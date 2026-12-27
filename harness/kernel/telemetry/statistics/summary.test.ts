@@ -512,8 +512,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     expect(judged.value['command-guard']?.refusalReasons).toEqual({ known: true, value: { 'hook-bypass': 4 } })
   })
 
-  test('the summary version is 19', () => {
-    expect(SUMMARY_VERSION).toBe(19)
+  test('the summary version is 20', () => {
+    expect(SUMMARY_VERSION).toBe(20)
   })
 })
 
@@ -1320,6 +1320,72 @@ describe('summarizeRun: checks, phases and the change', () => {
     const summary = summarizeRun(records)
     expect(summary?.reverts).toBe(1)
     expect(summary?.incidents).toBe(2)
+  })
+})
+
+describe('summarizeRun: a stretch without records', () => {
+  const MINUTE = 60
+  /** A run that starts at minute 1 and writes a record at each minute given, by one process. */
+  const written = (minutes: number[], extra: OtelRecord[] = []): OtelRecord[] => [
+    writer(event(E.runStarted, MINUTE, { [A.runId]: 'run-1' }, 'started', RUN), 'runner'),
+    ...minutes.map((minute) => writer(event(E.alive, minute * MINUTE), 'runner')),
+    ...extra
+  ]
+  const stretches = (records: OtelRecord[]) => summarizeRun(records)?.stretches
+  const between = (from: number, to: number) => ({ startMs: from * 60_000, endMs: to * 60_000 })
+
+  test('eleven minutes between two records give one stretch with its start and end', () => {
+    expect(stretches(written([2, 13, 14]))).toEqual(known([between(2, 13)]))
+  })
+
+  test('nine minutes give none', () => {
+    expect(stretches(written([2, 11]))).toEqual(known([]))
+  })
+
+  test('signs of life every two minutes give none', () => {
+    expect(stretches(written([3, 5, 7, 9, 11, 13, 15, 17, 19, 21]))).toEqual(known([]))
+  })
+
+  test('records in a wrong order give the same result', () => {
+    const records = written([2, 13, 14, 30])
+    expect(stretches([...records].reverse())).toEqual(stretches(records))
+    expect(stretches(records)).toEqual(known([between(2, 13), between(14, 30)]))
+  })
+
+  test('the time after the last record is no stretch', () => {
+    const open = written([2])
+    const ended = written([2], [writer(span(S.run, MINUTE, 3 * MINUTE, {}, null, RUN), 'runner')])
+    expect(stretches(open)).toEqual(known([]))
+    expect(stretches(ended)).toEqual(known([]))
+  })
+
+  test('a span shows the run writing at its start and at its end', () => {
+    const turn = writer(span(`${S.agent} developer`, 11 * MINUTE, 19 * MINUTE), 'runner')
+    expect(stretches(written([2, 27], [turn]))).toEqual(known([]))
+  })
+
+  test('a chat session without a sign of life reads unknown, however long it was quiet', () => {
+    const session = [
+      event(E.runStarted, MINUTE, {}, 'started', RUN),
+      event(E.stepStarted, 2 * MINUTE),
+      event(E.stepStarted, 600 * MINUTE)
+    ]
+    expect(stretches(session)).toEqual({ known: false, reason: expect.any(String) })
+  })
+
+  test('a merge and a check written hours later give none', () => {
+    const later = (writerId: string) => [
+      writer(event(E.changeMerged, 300 * MINUTE), writerId),
+      writer(span(S.checks, 301 * MINUTE, 302 * MINUTE), writerId),
+      writer(event(E.stopRuleMet, 303 * MINUTE, { [A.rule]: 'approved' }), writerId)
+    ]
+    expect(stretches(written([2, 3], later('sync')))).toEqual(known([]))
+    expect(stretches(written([2, 3], later('runner')))).toEqual(known([]))
+  })
+
+  test('a record after the run end gives none', () => {
+    const end = writer(span(S.run, MINUTE, 4 * MINUTE, {}, null, RUN), 'runner')
+    expect(stretches(written([2, 3], [end, writer(event(E.exited, 90 * MINUTE), 'runner')]))).toEqual(known([]))
   })
 })
 
