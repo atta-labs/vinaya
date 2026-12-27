@@ -53,7 +53,7 @@ const EVIDENCE: [string, string][] = [
 
 export function ProposalShot() {
   return (
-    <ChromeFrame variant='window' className='w-full lg:zoom-90 lg:w-270'>
+    <ChromeFrame variant='window' className='w-full lg:zoom-90'>
       <Bar
         label={
           <>
@@ -197,7 +197,7 @@ export function ApproveShot() {
           </Text>
         </Bar>
         <div className='flex flex-col items-start gap-3 px-4 py-4 lg:flex-row lg:items-center lg:gap-4 lg:px-5'>
-          <Text as='span' size='sm' className='min-w-0 grow lg:truncate'>
+          <Text as='span' size='sm' className='min-w-0 grow'>
             Run the documentation check before push
           </Text>
           <SketchButton>
@@ -214,7 +214,7 @@ export function ApproveShot() {
           </Text>
         </Bar>
         <div className='flex flex-col items-start gap-3 px-4 py-4 lg:flex-row lg:items-center lg:gap-4 lg:px-5'>
-          <Text as='span' size='sm' tone='muted' className='min-w-0 grow lg:truncate'>
+          <Text as='span' size='sm' tone='muted' className='min-w-0 grow'>
             Run the documentation check before push
           </Text>
           <SketchButton off>
