@@ -179,6 +179,11 @@
         "reason": "The driver's git-defaults block, moved over the per-run context without changing its behavior."
       },
       {
+        "path": "harness/processes/vinaya-strict/loops/dev-review/driver/own-history.ts",
+        "kind": "implementation",
+        "reason": "The controller's own copy of a task's history, over which the live Developer context decides whose change a protected path is; loop.md's paragraphs on that decision describe it."
+      },
+      {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-defaults.ts",
         "kind": "implementation",
         "reason": "The driver's developer-defaults block, moved over the per-run context without changing its behavior."
@@ -2309,6 +2314,10 @@
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts",
           "symbol": "createLiveDeveloperContext"
+        },
+        {
+          "path": "harness/processes/vinaya-strict/loops/dev-review/driver/own-history.ts",
+          "symbol": "judgeOwnHistory"
         }
       ],
       "tests": ["harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts"],
