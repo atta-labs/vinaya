@@ -77,7 +77,7 @@ export const LineRow = memo(function LineRow({
       <li data-task-row='' data-repository={repositoryId} data-task={task.task} data-state={task.state}>
         <FrameSurface
           className={cn(
-            'grid grid-cols-[2rem_minmax(0,1.2fr)_minmax(0,1fr)_6rem] items-center gap-x-4 px-4 py-2.5',
+            'grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5 @min-[600px]/board:grid-cols-[2rem_minmax(0,1.2fr)_minmax(0,1fr)_6rem] @min-[600px]/board:gap-x-4 @min-[600px]/board:px-4',
             ROW_EDGES[task.state]
           )}
         >
@@ -92,7 +92,17 @@ export const LineRow = memo(function LineRow({
               {repository} #{task.task} {task.model ?? 'model unknown'}
             </Text>
           </div>
-          <Text as='p' size='sm' leading='snug' className={cn('line-clamp-2', nowClass(task))} data-cell='now'>
+          {/* on a narrow board the line about now goes under the task, so its title stays readable */}
+          <Text
+            as='p'
+            size='sm'
+            leading='snug'
+            className={cn(
+              'col-span-2 col-start-2 row-start-2 line-clamp-2 @min-[600px]/board:col-span-1 @min-[600px]/board:col-start-auto @min-[600px]/board:row-start-auto',
+              nowClass(task)
+            )}
+            data-cell='now'
+          >
             {task.nowLine || 'unknown'}
           </Text>
           <Text

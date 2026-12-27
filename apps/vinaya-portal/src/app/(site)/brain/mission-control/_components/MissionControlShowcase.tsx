@@ -53,6 +53,18 @@ export function BoardPanel() {
   )
 }
 
+/** The board alone, for a panel another page draws: the Brain's picture on the home page. Nothing is laid over it, and
+ * it stands clear of the panel's carved mark. On a phone, with no part to leave room for, it takes the panel's width. */
+export function BoardAlone() {
+  return (
+    <MotionProvider>
+      <OnScreen>
+        <AloneBoard />
+      </OnScreen>
+    </MotionProvider>
+  )
+}
+
 /** One task's page, its rounds and agents and its terminal, alone on its panel. */
 export function TaskPanel() {
   return (
@@ -80,7 +92,8 @@ function OnScreen({ children }: { children: ReactNode }) {
   const place = useRef<HTMLDivElement>(null)
   const live = useInView(place)
   return (
-    <div ref={place}>
+    // as tall as what holds it: pieces placed against a panel give this box no height of their own
+    <div ref={place} className='h-full'>
       <LiveProvider value={live}>{children}</LiveProvider>
     </div>
   )
@@ -163,6 +176,15 @@ function Board() {
         <MockFeed state={state} />
       </Part>
     </ShowcasePanel>
+  )
+}
+
+function AloneBoard() {
+  const { state, now, links } = useMockMissionControl()
+  return (
+    <Part live place={{ height: 'h-full md:h-150', at: 'w-full md:left-[5%] md:top-24 md:w-[90%]' }}>
+      <LiveList state={state} now={now} links={links} ages='seconds' compact />
+    </Part>
   )
 }
 

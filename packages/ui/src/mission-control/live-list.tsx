@@ -764,7 +764,11 @@ export function LiveList({
         {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
         {view === 'console' ? null : (
           <Frame
-            className={compact ? 'flex' : 'grid grid-cols-2 @min-[500px]/board:grid-cols-3 @min-[1180px]/board:flex'}
+            className={
+              compact
+                ? 'grid grid-cols-2 @min-[600px]/board:flex'
+                : 'grid grid-cols-2 @min-[500px]/board:grid-cols-3 @min-[1180px]/board:flex'
+            }
           >
             <div role='group' aria-label='Counts' className='contents' data-board-part='counts'>
               {COUNT_STATES.map((name) => {

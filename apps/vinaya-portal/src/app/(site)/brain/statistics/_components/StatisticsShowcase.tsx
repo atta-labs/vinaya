@@ -87,36 +87,17 @@ export function StatisticsBoardPanel() {
   )
 }
 
-/** The board's parts for any showcase panel, this page's and the landing's Brain section alike: the board behind, and the
- * answer a card opens in front of it; `opened` names the answer open to begin with. */
-export function StatisticsBoardPieces({
-  opened: first = null,
-  at = { board: 'md:left-[5%] md:top-12 md:w-[90%]', answer: 'md:right-0 md:top-37.5 md:w-[60%]' },
-  scroll = true,
-  stack = false
-}: {
-  opened?: StatisticsAnswerId | null
-  /** Where the board and the opened answer sit on a wide screen (ShowcasePiece's `at`). */
-  at?: { board: string; answer: string }
-  /** Whether each piece scrolls its own content; when not, each shows its top, cut at its foot. */
-  scroll?: boolean
-  /** On a phone, the opened answer under the board rather than over it (ShowcasePiece's `stack`). */
-  stack?: boolean
-}) {
+/** The board behind, and the answer a card opens in front of it. */
+function StatisticsBoardPieces() {
   const [filters, setFilters] = useState<StatisticsFilters>(DEFAULT_STATISTICS_FILTERS)
-  const [opened, setOpened] = useState<StatisticsAnswerId | null>(first)
+  const [opened, setOpened] = useState<StatisticsAnswerId | null>(null)
   const picture = useMemo(() => demoStatisticsPicture(filters), [filters])
   const detail = opened ? demoStatisticsDetail(opened) : null
   return (
     <>
-      <ShowcasePiece
-        stack={stack}
-        at={at.board}
-        height='md:h-[640px]'
-        className={stack ? 'max-md:h-110' : 'max-md:h-[720px]'}
-      >
+      <ShowcasePiece at='md:left-[5%] md:top-12 md:w-[90%]' height='md:h-[640px]' className='max-md:h-[720px]'>
         <Window className='h-full'>
-          <div className={cn('h-full lg:[zoom:0.85]', scroll ? 'overflow-y-auto' : 'overflow-hidden')}>
+          <div className='h-full overflow-y-auto lg:[zoom:0.85]'>
             <StatisticsBoard
               picture={picture}
               links={LINKS}
@@ -128,15 +109,9 @@ export function StatisticsBoardPieces({
         </Window>
       </ShowcasePiece>
       {detail ? (
-        <ShowcasePiece
-          front
-          stack={stack}
-          at={at.answer}
-          height='md:h-[540px]'
-          className={stack ? 'max-md:h-115' : undefined}
-        >
+        <ShowcasePiece front at='md:right-0 md:top-37.5 md:w-[60%]' height='md:h-[540px]'>
           <Window className='h-full'>
-            <div className={cn('h-full lg:[zoom:0.85]', scroll ? 'overflow-y-auto' : 'overflow-hidden')}>
+            <div className='h-full overflow-y-auto lg:[zoom:0.85]'>
               <StatisticsAnswerPage
                 picture
                 key={detail.answer.id}

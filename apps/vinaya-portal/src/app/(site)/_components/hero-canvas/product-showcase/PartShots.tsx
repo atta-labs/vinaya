@@ -4,7 +4,7 @@ import { ArrowRight, Check } from 'lucide-react'
 import { ChromeFrame, CodeBlock, CodeWindow, FadeSwap, ShowcasePiece, Text, cn } from '@vinaya/ui'
 import { useInView, useReducedMotion } from 'motion/react'
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
-import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components/StatisticsShowcase'
+import { BoardAlone } from '@/app/(site)/brain/mission-control/_components/MissionControlShowcase'
 import { EngineEditor } from './EngineEditor'
 import { EngineGraph } from './EngineGraph'
 
@@ -401,18 +401,7 @@ export function SdkShot() {
 
 /* ---------- Brain ---------- */
 
-/** Statistics' board with one answer opened over it, as the Statistics page shows them. */
+/** Mission Control's board alone, in its wide line layout, running on the demo, as the Mission Control page shows it. */
 export function BrainShot() {
-  // opened on where the time goes: a question the demo's own Log answers in full
-  return (
-    <StatisticsBoardPieces
-      opened='q4'
-      scroll={false}
-      // on a phone the answer stands under the board, so the board's own answers show rather than lie under it
-      stack
-      // the board on the right, filling most of the panel so little bare background shows; the answer low on the left,
-      // over as little of the board's first column of answers as still reads as one laid on the other
-      at={{ board: 'md:right-0 md:top-8 md:w-[78%]', answer: 'md:left-[1%] md:top-[44%] md:w-[44%]' }}
-    />
-  )
+  return <BoardAlone />
 }
