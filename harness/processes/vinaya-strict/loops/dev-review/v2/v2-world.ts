@@ -112,6 +112,8 @@ export interface Scenario {
   failingTests?: (readyAttempt: number) => string[]
   /** Whether the ready push at this attempt (1-based) runs past its deadline; default never. */
   readyTimesOut?: (readyAttempt: number) => boolean
+  /** The output of a ready push its hook refused before any test ran (1-based attempt), or null to run the tests. */
+  hookRefuses?: (readyAttempt: number) => string | null
   /** Whether the ready push's hook runs no local tests (the repository declares no test runner); default it runs them. */
   noLocalTests?: boolean
   /** The test files the changes since a refused push affect; default none. */
@@ -897,6 +899,12 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
             wallMs: 5,
             localTests: 'none' as const
           }
+        }
+        const refusal = scenario.hookRefuses?.(world.readyRuns.length + 1) ?? null
+        if (refusal !== null) {
+          // The hook stopped ahead of its tests: nothing selected, no record written.
+          world.readyRuns.push([])
+          return { passed: false, output: refusal, selection: null, failed: 'all' as const, wallMs: 5 }
         }
         const note = chooseTests({
           record,

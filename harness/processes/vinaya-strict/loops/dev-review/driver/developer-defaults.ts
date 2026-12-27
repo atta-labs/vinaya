@@ -450,6 +450,38 @@ const PUSH_MODE_READ_FAILED = /vinaya pre-push: refused — .*that read failed:/
 /** The hook's human line for a check that did not pass: `✗ <name>: <status> (<ms>)`, with ` — advisory` after it for an advisory check. */
 const HOOK_CHECK_FAILURE_LINE = /^\s*✗ (\S+): (fail|error|timeout)\b(.*)$/
 
+/** The hook's own last line for a step that stopped the push, naming the step. */
+const HOOK_STOP_LINE = /^\S.*? pre-push: the ([a-z][a-z -]{0,40}) step stopped this push\b/
+
+/** What a refused push's output says stopped it. */
+export interface PushHookStop {
+  /** The part of the hook its last line names, or null when the output holds no such line. */
+  part: string | null
+  /** The blocking checks that read `fail` or `error`, in the order printed. */
+  failed: string[]
+  /** The blocking checks that ran out of their time, in the order printed. */
+  timedOut: string[]
+}
+
+/**
+ * Reads which part of the pre-push hook stopped a push, and which blocking checks failed or ran out of time, from the
+ * push's whole output. The last stop line wins, since the hook's own follows anything a step printed. A check whose
+ * mark line says advisory blocks nothing and is left out.
+ */
+export function readPushHookStop(output: string): PushHookStop {
+  let part: string | null = null
+  const failed = new Set<string>()
+  const timedOut = new Set<string>()
+  for (const line of output.split('\n')) {
+    const stop = HOOK_STOP_LINE.exec(line)
+    if (stop) part = stop[1] as string
+    const check = HOOK_CHECK_FAILURE_LINE.exec(line)
+    if (!check || /— advisory\s*$/.test(line)) continue
+    ;(check[2] === 'timeout' ? timedOut : failed).add(check[1] as string)
+  }
+  return { part, failed: [...failed], timedOut: [...timedOut] }
+}
+
 /**
  * Whether a refused push's whole output shows that only the code host's outage stopped it, judged before the output
  * is cut down for the Developer (the cut keeps failing lines and drops the `gh:` line that names the status). It is
