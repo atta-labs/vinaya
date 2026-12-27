@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { GUARD_REASONS, type GuardReason } from '@harness/kernel/isolation/guard-reasons'
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
 import type { ReviewPolicy } from '../tools/task-contract/review-policy'
 import type { StepNodeResult } from '@attalabs/vinaya-engine'
@@ -82,26 +83,89 @@ export interface DeveloperPromptFacts {
   heldReview: string | null
   /** The flow key the run chose; version 2 tells the Developer how its pushes and pull request work. */
   flow?: string
+  /** The `SCRATCH` value of the role's grants: the folder both the shell and the file tool may write to. */
+  scratch: string
+  /** The platform the agent's commands run on, as `process.platform` names it. */
+  platform: string
 }
 
 /**
- * Version 2's test-run rule, alone: what a Developer does when it runs a test file. `FLOW_V2_NOTE` ends with it, and
- * a resumed session on the revision path carries it by itself, since a resumed session reads neither the note nor the
- * reference's injected sections.
+ * Version 2's test-run rule, alone: what a Developer does when it runs a test file, naming the scratch folder its
+ * output is saved in. `flowV2Note` ends with it, and a resumed session on the revision path carries it by itself,
+ * since a resumed session reads neither the note nor the reference's injected sections.
  */
-export const TEST_RUN_RULE_V2 =
-  'Test runs: while you work on one failing case, run its file with `-t "<the case’s name>"`. When you run a file, write its whole output once to a file under `$TMPDIR` and read slices of that file; never run the file again on unchanged inputs to see a different part of the output. Each set of inputs gets exactly one run: a `-t "<the case’s name>"` run while you are still fixing one case, or the whole file once on your final inputs; if you want the whole-file run on a set of inputs, do not spend that set’s run on `-t`. A failing-round-test handoff asks for no repetition: the Engine has already rerun the failing file at the exact head and at the base commit and reports what it observed.'
+export const testRunRuleV2 = (scratch: string): string =>
+  `Test runs: while you work on one failing case, run its file with \`-t "<the case’s name>"\`. When you run a file, write its whole output once to a file under \`${scratch}\` and read slices of that file; never run the file again on unchanged inputs to see a different part of the output. Each set of inputs gets exactly one run: a \`-t "<the case’s name>"\` run while you are still fixing one case, or the whole file once on your final inputs; if you want the whole-file run on a set of inputs, do not spend that set’s run on \`-t\`. A failing-round-test handoff asks for no repetition: the Engine has already rerun the failing file at the exact head and at the base commit and reports what it observed.`
 
 /**
  * Version 2's publishing note: every commit is pushed as a storage push (cheap checks, no tests, no CI) while no
  * pull request is open, and `open_pull_request` only saves the body; the driver opens the pull request once both
  * reviewers approve and the ready push's tests pass. The Developer runs no evidence refresh in this flow; it may run
- * one plain focused test per set of inputs, under `TEST_RUN_RULE_V2`; a failing round test's handoff carries the
+ * one plain focused test per set of inputs, under `testRunRuleV2`; a failing round test's handoff carries the
  * Engine's own reruns and asks for no repetition.
  */
-export const FLOW_V2_NOTE =
+export const flowV2Note = (scratch: string): string =>
   'This run uses review locally, push once: publish every commit with `publish_changes` — while no pull request is open each push is a storage push (cheap checks only, no tests, no CI), so publish often. Call `open_pull_request` once with the full PR-report body: in this flow it saves the body, and the driver opens the pull request itself after both reviewers approve and the ready push passes. Do not wait for CI: the reviewers judge your local commit each round. You may run one plain focused test invocation per distinct set of code and test inputs: a single `bun test` (or the repository’s equivalent) naming the explicit test files that cover the behavior you changed — never a whole directory or package suite, and never again on unchanged inputs; after you change code or tests, one more focused run is allowed. The brief’s mandatory commands and live checks still apply. Write no test receipts and do not call `pr report --write` or `refresh_evidence`: the driver owns publication verification — the ready push, the approved Test Plan commands on the published head, and the Evidence block once the pull request opens — and your own focused run counts as neither a receipt nor a required CI result. ' +
-  TEST_RUN_RULE_V2
+  testRunRuleV2(scratch)
+
+/**
+ * Where each reason of the command guard's table goes in the shell rules: the reason whose permitted way its line
+ * quotes, `never` for a protected act, or `unlisted` for a refusal that no shell construct of this role meets (it
+ * writes files; the rest are tool refusals). A new reason does not compile until it is placed.
+ */
+const SHELL_RULE_PLACES: Readonly<Record<GuardReason, GuardReason | 'never' | 'unlisted'>> = {
+  'here-document': 'here-document',
+  'inline-program': 'here-document',
+  'command-substitution': 'command-substitution',
+  'process-substitution': 'process-substitution',
+  'open-quote': 'open-quote',
+  'background-work': 'background-work',
+  'indirect-command': 'indirect-command',
+  'variable-command': 'indirect-command',
+  'protected-git-place': 'protected-git-place',
+  'hidden-git-options': 'hidden-git-options',
+  'outside-writable-folders': 'outside-writable-folders',
+  'command-not-allowed': 'command-not-allowed',
+  'denied-command': 'command-not-allowed',
+  'force-push': 'never',
+  'hook-bypass': 'never',
+  'default-branch': 'never',
+  'output-into-file': 'unlisted',
+  'tool-not-allowed': 'unlisted',
+  subagent: 'unlisted',
+  other: 'unlisted',
+  unknown: 'unlisted'
+}
+
+/** A table text's permitted way for a role that writes files: the condition on writing, and the other case, dropped. */
+const permittedWay = (instead: string): string =>
+  instead
+    .replace(/; (?:where this role may write files|otherwise)\b.*$/, '')
+    .replace(/^where this role may write files, /, '')
+
+/**
+ * What a new Developer session is told about its shell before it is refused: the guard's refused constructs with the
+ * permitted way for each, made from the guard's own table, the scratch folder, and on a Mac the two habits of bash
+ * that fail in zsh.
+ */
+export function shellRulesBlock(scratch: string, platform: string): string {
+  const reasons = Object.keys(GUARD_REASONS) as GuardReason[]
+  const placed = (place: GuardReason | 'never'): string =>
+    reasons.filter((reason) => SHELL_RULE_PLACES[reason] === place).join(', ')
+  return [
+    'Shell rules. The command guard refuses these; use the permitted way:',
+    ...reasons
+      .filter((reason) => SHELL_RULE_PLACES[reason] === reason)
+      .map((lead) => `- ${placed(lead)}: ${permittedWay(GUARD_REASONS[lead].instead)}`),
+    `- ${placed('never')}: never permitted`,
+    `Scratch folder, writable by both the shell and the file tool: \`${scratch}\`. Save temporary files and test output there.`,
+    ...(platform === 'darwin'
+      ? [
+          'Commands run in zsh, not bash: a file pattern that matches nothing stops the command, and an unquoted variable is not split into words.'
+        ]
+      : [])
+  ].join('\n')
+}
 
 /**
  * Version 2's assumptions instruction: a `completed` turn result carries `assumptions`, every point the turn took as
@@ -516,7 +580,7 @@ function answerPromptText(
           : 'Your previous turn left no commit on this branch yet, and no open pull request.',
         issueRulingsBlock(issueRulings),
         doctrineLine,
-        facts.flow === 'v2' ? FLOW_V2_NOTE : null
+        facts.flow === 'v2' ? flowV2Note(facts.scratch) : null
       ])
     case 'unpushed':
       return commitAndPushPrompt(quotableRefusal(facts), publishingInstructionLine())
@@ -578,7 +642,7 @@ function revisionPromptText(
               ? (latestSendBack(results)?.detail ?? '')
               : `Round ${facts.round} review findings:\n\n${facts.heldReview ?? '(no held review was found for the previous round)'}\n`,
     kind === 'review' ? (roundTestFailureOf(results) ?? '') : '',
-    facts.flow === 'v2' ? TEST_RUN_RULE_V2 : '',
+    facts.flow === 'v2' ? testRunRuleV2(facts.scratch) : '',
     handoff.length > 0
       ? `Finding ids in this handoff — cite the ones you address in your turn result's \`addressedFindingIds\`:\n${handoff.map((f) => `- ${f.id}: ${f.description}`).join('\n')}`
       : '',
@@ -590,7 +654,7 @@ function revisionPromptText(
 
 /**
  * The Developer's complete prompt, assembled as the loop's \`dispatchDeveloper\` assembles it:
- * - first turn: required sources, then the round-1 preamble (doctrine, the publishing line, the Issue
+ * - first turn: required sources, then the round-1 preamble (doctrine, the publishing line, the shell rules, the Issue
  *   rulings, the kept-work note, the turn-result instruction), the full context packet, the frozen brief;
  * - later turns: required sources, the delta context packet (naming the continued session), the resume
  *   context, the revision text, the turn-result instruction.
@@ -658,7 +722,8 @@ export function developerPromptWithRulings(
             : (answerPromptText(kind, facts, results) ?? revisionPromptText(kind, facts, results)),
       facts.doctrine ? renderDeveloperDoctrineBlock(facts.doctrine) : null,
       `When your work is ready, ${publishingInstructionLine()}`,
-      facts.flow === 'v2' ? FLOW_V2_NOTE : null,
+      facts.flow === 'v2' ? flowV2Note(facts.scratch) : null,
+      shellRulesBlock(facts.scratch, facts.platform),
       issueRulingsBlock(facts.issueRulings),
       keptWorkNote(facts.keptWork, facts.openMergeFiles != null),
       pushRefusalPrompt(facts),

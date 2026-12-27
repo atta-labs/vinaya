@@ -5173,8 +5173,12 @@ export function liveDeveloperFacts(input: {
       // No record means no comparison: the turn gets the delta packet as before.
     }
     const remoteHead = remoteHeadOf(forge, branch)
+    const scratch = grantVariables(worktreePath, runDirectory(runtimeDir, task), repoRoot).SCRATCH as string
     return {
       brief,
+      scratch,
+      // The agent's commands run as this process's children: in a Linux container on a Mac this reads `linux`.
+      platform: process.platform,
       deliveredBriefHash,
       objectives: forge.resolveIssueObjectives(task),
       rulings,

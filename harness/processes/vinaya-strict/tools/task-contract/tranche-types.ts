@@ -186,6 +186,8 @@ export type ForgeFactsSnapshot = {
   unavailable: boolean
   /** Diagnostic — logged, not user-facing. Empty when `unavailable` is false. */
   reason?: string
+  /** Present only when the request got no answer because the connection failed. */
+  noResponse?: true
 }
 
 /**

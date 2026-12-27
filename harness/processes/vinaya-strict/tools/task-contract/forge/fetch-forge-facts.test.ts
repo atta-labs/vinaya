@@ -52,10 +52,17 @@ type TaskFixture = {
 }
 
 let fixtures: Record<string, TaskFixture> = {}
+/** Given, the next request is answered by this instead of by the fixtures. */
+let failNext: (() => unknown) | null = null
 
 mock.module('@octokit/graphql', () => ({
   graphql: {
     defaults: () => async (query: string) => {
+      if (failNext) {
+        const answer = failNext
+        failNext = null
+        return answer()
+      }
       // Inspect the outgoing query text — do not assume which end of the
       // timeline the caller asked for. This is what makes the test actually
       // exercise `buildBatchQuery`'s `first`/`last` choice: if the source
@@ -101,6 +108,44 @@ const { fetchForgeFacts } = await import('./fetch-forge-facts')
 
 beforeEach(() => {
   fixtures = {}
+  failNext = null
+})
+
+describe('fetchForgeFacts — says that no answer came only when none did', () => {
+  const read = () =>
+    fetchForgeFacts({
+      owner: 'owner',
+      repo: 'repo',
+      tranche: 'iter',
+      tasks: [{ id: '1', issue: 524 }],
+      token: 'test-token'
+    })
+  const throwing = (err: Error) => () => {
+    throw err
+  }
+
+  it('reports no answer came for a connection code on the cause, with no host name', async () => {
+    const cause = Object.assign(new Error('reset'), { code: 'ECONNRESET' })
+    failNext = throwing(Object.assign(new Error('read failed'), { status: 500, cause }))
+
+    const snapshot = await read()
+
+    expect(snapshot.unavailable).toBe(true)
+    expect(snapshot.noResponse).toBe(true)
+  })
+
+  it('does not report that no answer came for a server error, a bad token or a repository out of sight', async () => {
+    for (const answer of [
+      throwing(Object.assign(new Error('502 Bad Gateway'), { status: 502 })),
+      throwing(Object.assign(new Error('Bad credentials'), { status: 401 })),
+      () => ({ repository: null })
+    ]) {
+      failNext = answer
+      const snapshot = await read()
+      expect(snapshot.unavailable).toBe(true)
+      expect('noResponse' in snapshot).toBe(false)
+    }
+  })
 })
 
 describe('fetchForgeFacts — squash-merge closer fact loss', () => {

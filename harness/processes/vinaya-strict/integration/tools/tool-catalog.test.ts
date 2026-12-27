@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { validatesJsonSchema } from '@harness/kernel/tools/json-schema-check.js'
 import {
   AGENT_TOOL_CATALOG,
+  COMMIT_HEADER_MAX_LENGTH,
   DEV_TOOL_CATALOG,
   describeTool,
   serveTool,
@@ -11,6 +12,7 @@ import {
 } from '@harness/kernel/tools/tool-catalog.js'
 import { createDevToolsMcpServer, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import { projectPrChecks, projectPrReviews } from '../../loops/dev-review/driver/developer-defaults'
+import { validateCommitHeader } from '../../loops/dev-review/driver/developer-publication'
 import { vinayaToolGrantPolicy } from '../policies/vinaya-policies.js'
 
 const required = [
@@ -57,6 +59,15 @@ describe('canonical agent tool catalog', () => {
     expect(DEV_TOOL_CATALOG).toHaveLength(8)
     expect(AGENT_TOOL_CATALOG.at(-1)?.name).toBe('read_source')
     for (const tool of AGENT_TOOL_CATALOG) for (const field of required) expect(tool[field]).toBeDefined()
+  })
+
+  it('states the publish header’s shape and the limit the publication check uses', () => {
+    const purpose = DEV_TOOL_CATALOG.find((entry) => entry.name === 'publish_changes')!.purpose
+    expect(purpose).toContain('`Type(scope): Description`')
+    expect(purpose).toContain(`at most ${COMMIT_HEADER_MAX_LENGTH} characters`)
+    const header = (length: number) => `Fix(cli): ${'a'.repeat(length - 'Fix(cli): '.length)}`
+    expect(validateCommitHeader(header(COMMIT_HEADER_MAX_LENGTH)).ok).toBe(true)
+    expect(validateCommitHeader(header(COMMIT_HEADER_MAX_LENGTH + 1))).toMatchObject({ ok: false, code: 'too-long' })
   })
 
   it('gives repair_plan no caller-controlled scope and a strict repaired-brief result', () => {

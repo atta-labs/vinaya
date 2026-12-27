@@ -34,6 +34,8 @@ const note = (event: string, extra: Record<string, unknown> = {}): void =>
 const flagged = (name: string): boolean => existsSync(join(world, name))
 
 const FACTS: DeveloperPromptFacts = {
+  scratch: '/scratch',
+  platform: 'linux',
   brief: '# Frozen brief\nDo the one thing.',
   objectives: { objectives: [{ id: 'O1', text: 'It works' }], version: 'v1' },
   rulings: [],

@@ -19,6 +19,7 @@
  */
 
 import { graphql } from '@octokit/graphql'
+import { carriesNoResponseCode } from '@harness/workflow/loops/dev-review/driver/round-assess'
 import type { ForgeIssue } from '../tranche-types'
 import { trancheLabel } from './labels'
 
@@ -33,9 +34,12 @@ type LabeledIssuesResponse = {
  * The outcome of one read of a tranche's open Issues: the Issues by slug when
  * the forge answered, or a failed read with its reason. The reason is the
  * error's message only, never the request's headers, and is `null` when that
- * message holds the token's text.
+ * message holds the token's text. `noResponse` is present only on a request
+ * that got no answer because the connection failed.
  */
-export type OpenIssuesRead = { ok: true; issues: Map<string, ForgeIssue[]> } | { ok: false; reason: string | null }
+export type OpenIssuesRead =
+  | { ok: true; issues: Map<string, ForgeIssue[]> }
+  | { ok: false; reason: string | null; noResponse?: true }
 
 /** The error's message as a reason, or `null` when the message holds the token. */
 function failureReason(err: unknown, token: string): string | null {
@@ -110,7 +114,8 @@ export async function readOpenIssuesByLabel(
   try {
     response = await client<LabeledIssuesResponse>(query, { owner, repo })
   } catch (err) {
-    return { ok: false, reason: failureReason(err, token) }
+    const reason = failureReason(err, token)
+    return { ok: false, reason, ...(carriesNoResponseCode(err) ? { noResponse: true as const } : {}) }
   }
 
   if (!response.repository) {

@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
 
 import type { StepNodeResult } from '@attalabs/vinaya-engine'
+import { GUARD_REASONS, type GuardReason } from '@harness/kernel/isolation/guard-reasons'
 import {
   buildDeveloperDeltaPacket,
   buildDeveloperFullPacket,
@@ -21,15 +22,22 @@ import {
   developerPromptWithRulings,
   rulingEntries,
   ASSUMPTIONS_NOTE_V2,
-  FLOW_V2_NOTE,
-  TEST_RUN_RULE_V2,
+  testRunRuleV2,
+  flowV2Note,
+  shellRulesBlock,
   roundTestFailureOf,
   withDefaultMergeConflict
 } from '../executing/developer-prompt'
 import type { TaskInput } from '../executing/actions'
 import { runRoundTestsStep } from '../loops/dev-review/v2/v2-actions'
 
+const SCRATCH = '/runtime/engine-runs/7/scratch'
+const TEST_RUN_RULE_V2 = testRunRuleV2(SCRATCH)
+const FLOW_V2_NOTE = flowV2Note(SCRATCH)
+
 const FACTS: DeveloperPromptFacts = {
+  scratch: SCRATCH,
+  platform: 'linux',
   brief: '# Frozen brief\nDo the one thing.\n\n**Revision:** abc',
   objectives: { objectives: [{ id: 'O1', text: 'It works' }], version: 'v1' },
   rulings: ['PR ruling: keep going.'],
@@ -95,6 +103,7 @@ function loopRound1(f: DeveloperPromptFacts): string {
   const round1Prompt = [
     renderDeveloperDoctrineBlock(f.doctrine as string),
     `When your work is ready, ${publishingInstructionLine()}`,
+    shellRulesBlock(f.scratch, f.platform),
     `Principal ruling on this pause:\n\n${f.issueRulings.map((r, i) => `${i + 1}. ${r}`).join('\n')}\n`,
     `Kept work: this task's worktree holds work left unpublished by an earlier pause, kept as it is by the driver — dirty file(s): ${f.keptWork?.dirtyFiles.join(', ')}; ${f.keptWork?.aheadCount} commit(s) ahead of the remote. It is this task's own earlier work. Continue it and publish it through \`publish_changes\`; do not discard it, and do not refuse the task because of it. Pre-flight item 1 ("Clean status") accepts exactly this kept work: any other uncommitted change still fails it.`,
     turnResultInstruction(f.round),
@@ -986,5 +995,53 @@ describe('a ruling not yet given, after its list restarted', () => {
     const after = { ...before, issueRulings: [], pullRequest: 71, givenRulings: given() }
     const built = developerPromptWithRulings('x', after, reviewResults, resumed)
     expect(built.prompt).toContain('Principal rulings on this pull request:\n\n1. Proceed.')
+  })
+})
+
+describe('the shell rules a new Developer session is told', () => {
+  const block = shellRulesBlock(SCRATCH, 'darwin')
+  const never = ['force-push', 'hook-bypass', 'default-branch']
+  const unlisted = ['output-into-file', 'tool-not-allowed', 'subagent', 'other', 'unknown']
+  const reasons = Object.keys(GUARD_REASONS) as GuardReason[]
+  const lines = block.split('\n').filter((line) => line.startsWith('- '))
+  const namesOf = (line: string) => line.slice(2, line.indexOf(':')).split(', ')
+
+  test('holds one permitted way from the guard’s table for each group of its reasons', () => {
+    const listed = lines.flatMap(namesOf)
+    expect([...listed].sort()).toEqual(reasons.filter((reason) => !unlisted.includes(reason)).sort())
+    for (const line of lines.filter((line) => !line.endsWith(': never permitted'))) {
+      const way = line.slice(line.indexOf(':') + 2)
+      expect(namesOf(line).some((name) => GUARD_REASONS[name as GuardReason].instead.includes(way))).toBe(true)
+      expect(way).not.toContain('where this role may write files')
+    }
+    const protectedLine = lines.filter((line) => line.endsWith(': never permitted'))
+    expect(protectedLine).toHaveLength(1)
+    expect(namesOf(protectedLine[0] as string).sort()).toEqual([...never].sort())
+  })
+
+  test('names the scratch folder and stays short with a long one', () => {
+    expect(block).toContain(`\`${SCRATCH}\``)
+    const long = '/Users/someone/.vinaya/runtime/an-owner-a-repository-name/engine-runs/12345/scratch'
+    expect(shellRulesBlock(long, 'darwin').length).toBeLessThanOrEqual(1500)
+  })
+
+  test('names zsh and its two habits for a Mac, and no shell for Linux', () => {
+    expect(block).toContain('Commands run in zsh')
+    expect(block).toContain('a file pattern that matches nothing stops the command')
+    expect(block).toContain('an unquoted variable is not split into words')
+    const linux = shellRulesBlock(SCRATCH, 'linux')
+    expect(linux).not.toMatch(/zsh|bash|shell:/)
+    expect(linux).toContain(SCRATCH)
+  })
+
+  test('is in the first prompt of a session and no prompt names $TMPDIR', () => {
+    const first = developerPrompt('x', { ...FACTS, flow: 'v2', platform: 'darwin' }, {})
+    expect(first.split(shellRulesBlock(SCRATCH, 'darwin')).length - 1).toBe(1)
+    const sessionless = developerPrompt('x', { ...ROUND2, flow: 'v2' }, reviewResults)
+    expect(sessionless).toContain(shellRulesBlock(SCRATCH, 'linux'))
+    const resumed = developerPrompt('x', { ...ROUND2, flow: 'v2' }, reviewResults, { resumeSessionId: SESSION })
+    expect(resumed).toContain(`write its whole output once to a file under \`${SCRATCH}\``)
+    expect(resumed).not.toContain('Shell rules.')
+    for (const prompt of [first, sessionless, resumed]) expect(prompt).not.toContain('TMPDIR')
   })
 })
