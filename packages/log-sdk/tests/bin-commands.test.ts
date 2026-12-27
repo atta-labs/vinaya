@@ -74,8 +74,6 @@ test('a time field that is not a date is refused', () => {
   }
 })
 
-const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
-
 /** How long a detached run is waited for, and how long none is watched for. */
 const STARTED_MS = 20_000
 const NONE_MS = 2500
@@ -86,6 +84,9 @@ const NONE_MS = 2500
  */
 function following(entries: Record<number, { ended?: 'merged' | 'closed'; askedAt?: number }>) {
   const repo = fixture()
+  // Bound here, not at the top level: a top-level repository path beside this file's folder reads would make the
+  // test selector take it for a folder-scanning test.
+  const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
   const bin = join(repo.cwd, '..', 'bin')
   const calls = join(repo.cwd, '..', 'gh-calls')
   const starts = join(repo.cwd, '..', 'starts')
