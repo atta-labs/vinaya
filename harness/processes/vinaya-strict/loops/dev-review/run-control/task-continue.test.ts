@@ -8,7 +8,7 @@ import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import { resolveModelForDispatch } from '@harness/workflow/tools/task-contract/dispatch-task'
 import { checkpointPath, runDirectory } from '@harness/workflow/bin/run-engine.js'
-import { runIdentityOfTask } from '@harness/workflow/bin/run-lifecycle.js'
+import { liveStartTime, runIdentityOfTask } from '@harness/workflow/bin/run-lifecycle.js'
 import type { ProcessSnapshot } from '../dispatch/dispatch'
 import { readDriverLock, writeDriverLock, writePauseState } from '../driver/pause-resume'
 import { batchProcessRecordPath } from './batch-background'
@@ -184,6 +184,7 @@ function deps(overrides: Partial<TaskContinueDeps> = {}): TaskContinueDeps {
     },
     pid: ME,
     snapshot,
+    startTime: (pid) => snapshot(pid)?.startedAt ?? null,
     isPidAlive: (pid) => alive.has(pid),
     startedAfterRecord: (pid) => reused.has(pid),
     room: () => room(),
@@ -646,6 +647,20 @@ describe('leaves alone', () => {
     expect(output()).toContain('run #12: not started: it is still running (its Engine process 6001 is alive)')
     expect(output()).toContain('run #13: not started: a start of it is running and waits for room')
     nothingStarted()
+  })
+
+  test('a recorded Engine child is compared by the start time the runner wrote, not the one `ps` reports', async () => {
+    const lock = { pid: 9012, startedAt: '2020-01-01T00:00:00.000Z', childPid: 6001, childStart: 'ticks:42' }
+    writeDriverLock(root, 12, lock)
+    writeDriverLock(root, 13, { ...lock, pid: 9013, childPid: 6002 })
+    alive.add(6001)
+    alive.add(6002)
+    recorded.set(13, { agent: 'claude' })
+    // 6001 is the child the runner recorded; 6002 is another program's process by now.
+    await list({ startTime: (pid) => (pid === 6001 ? 'ticks:42' : 'ticks:99') })
+    expect(output()).toContain('run #12: not started: it is still running (its Engine process 6001 is alive)')
+    expect(output()).toContain('run #13: will continue it')
+    expect(defaultTaskContinueDeps(root, REPO).startTime).toBe(liveStartTime)
   })
 
   test('a run whose agent cannot be read, with the command that continues it', async () => {

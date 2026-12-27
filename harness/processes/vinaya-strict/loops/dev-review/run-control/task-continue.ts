@@ -27,6 +27,7 @@ import {
 } from '@harness/kernel/run-paths'
 import type { TaskStartResult, TaskToolRef } from '@harness/kernel/tools/catalog/task-tools'
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import { liveStartTime, type StartTimeOf } from '@harness/workflow/bin/run-lifecycle.js'
 import { programFile } from '@harness/workflow/tools/programs'
 import { type AgentVendor, getProcessSnapshot, isAgentVendor, type ProcessSnapshot } from '../dispatch/dispatch'
 import { developerBranchFor } from '../driver/developer-dispatch'
@@ -86,6 +87,8 @@ export type TaskContinueDeps = {
   sleep: (ms: number) => Promise<void>
   pid: number
   snapshot: (pid: number) => ProcessSnapshot | null
+  /** A process's start time as the runner records it beside its Engine child. */
+  startTime: StartTimeOf
   isPidAlive: (pid: number) => boolean
   /** Whether the process holding the pid started well after the record was written: another program's. */
   startedAfterRecord: (pid: number, recordedAt: string) => boolean
@@ -237,7 +240,7 @@ function stillRunning(issue: number, lock: Lock, deps: TaskContinueDeps): string
   if (driverIsLive(issue, deps)) return `it is still running (process ${lock.pid})`
   const child = lock.childPid
   if (child !== undefined && deps.isPidAlive(child)) {
-    const started = deps.snapshot(child)?.startedAt
+    const started = deps.startTime(child)
     // The same reading the runner's own lock makes: only a start time that differs says the pid is another program's.
     if (!lock.childStart || !started || lock.childStart === started) {
       return `it is still running (its Engine process ${child} is alive)`
@@ -573,6 +576,7 @@ export function defaultTaskContinueDeps(runtimeDir: string, repo: BatchScope['re
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     pid: process.pid,
     snapshot: getProcessSnapshot,
+    startTime: liveStartTime,
     isPidAlive: isDriverPidAlive,
     startedAfterRecord: processStartedAfterRecord,
     room: () => createRoomReaders([process.cwd(), runtimeDir]),
