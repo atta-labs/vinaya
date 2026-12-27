@@ -689,7 +689,8 @@ first tick after the lift merges it.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:notice: createMergeWaitNotice() -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_LIMIT_MS = 5 * 60_000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_UNFINISHED_LIMIT_MS = 60 * 60_000 -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_MAX_GAP_MS = 2 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_MAX_COUNTED_GAP_MS = 6 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_LONG_GAP_MS = 2 * 60_000 -->
 An approved change that does not merge is told to a person. With factory mode
 on, when both reviews and the review gate approve the published head, the run has
 no work of its own left, and the same reasons have stood at that head for five
@@ -701,8 +702,11 @@ mention, and each call to the code host for the comment has a time bound. A
 reading that is not settled, such as an unknown mergeability, neither answers the
 question nor starts the time again, unless such readings last five minutes. While a check or a
 workflow run on the head has not finished, or a required check has not reported,
-the time is sixty minutes. The time is counted over the readings, each gap
-between two counting as at most two minutes; another reason or another head
+the time is sixty minutes. The time is counted over the readings: a gap of up to
+six minutes between two counts in full, since a quiet batch waits up to five
+minutes between its readings, and a longer one, as after a computer slept, counts
+as two minutes. The comment comes with the first reading past the time, so in a
+quiet batch up to one such wait later. Another reason or another head
 starts it again. With the comment one question to a person, of kind
 `authority`, is recorded in the Log under the task's Issue. When the reasons
 change or are gone, or the step merges, the process that asked records the

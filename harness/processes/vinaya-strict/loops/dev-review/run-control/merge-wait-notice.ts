@@ -29,8 +29,13 @@ export const MERGE_WAIT_MARKER = '<!-- vinaya:merge-waiting -->'
 export const MERGE_WAIT_LIMIT_MS = 5 * 60_000
 /** The same, while something on the head has not finished or a required check has not reported. */
 export const MERGE_WAIT_UNFINISHED_LIMIT_MS = 60 * 60_000
-/** The most one gap between two readings counts: a computer that slept has not waited. */
-export const MERGE_WAIT_MAX_GAP_MS = 2 * 60_000
+/**
+ * The longest gap between two readings that counts in full: a quiet batch waits up to five minutes between its
+ * readings, and the reading itself takes some time.
+ */
+export const MERGE_WAIT_MAX_COUNTED_GAP_MS = 6 * 60_000
+/** What a longer gap counts as: a computer that slept has not waited. */
+export const MERGE_WAIT_LONG_GAP_MS = 2 * 60_000
 
 /** One outcome of the merge step, as the notice is handed it. */
 export type MergeNoticeSeen = {
@@ -131,7 +136,9 @@ type Reading = { head: string; reasons: string[]; unfinished: boolean; unsettled
 
 /** The time one reading adds to the one before it. */
 function gap(readAt: number | null, now: number): number {
-  return readAt === null ? 0 : Math.min(Math.max(now - readAt, 0), MERGE_WAIT_MAX_GAP_MS)
+  if (readAt === null) return 0
+  const passed = Math.max(now - readAt, 0)
+  return passed > MERGE_WAIT_MAX_COUNTED_GAP_MS ? MERGE_WAIT_LONG_GAP_MS : passed
 }
 
 /**
@@ -259,7 +266,9 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWa
     let current = wait
     if (current?.name !== name) {
       if (current) answer(pr, current, 'changed')
-      current = { name, head: reading.head, unsettled, waitedMs: 0, readAt: now, told: false }
+      // Unsettled readings that lasted have already stood for that long.
+      const waitedMs = current?.passing?.waitedMs ?? 0
+      current = { name, head: reading.head, unsettled, waitedMs, readAt: now, told: false }
       waits.set(pr, current)
     } else {
       current.waitedMs += gap(current.readAt, now)

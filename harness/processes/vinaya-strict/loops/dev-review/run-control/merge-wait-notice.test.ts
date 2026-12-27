@@ -109,6 +109,32 @@ describe('the merge notice tells a person once', () => {
     expect(state.posted).toHaveLength(1)
   })
 
+  test('a quiet batch’s backed-off readings count in full', () => {
+    for (const [unfinished, limit] of [
+      [false, 300],
+      [true, 3600]
+    ] as const) {
+      const { state, notice } = world()
+      const seen = {
+        task: { id: '5', issue: 41 },
+        pr: 77,
+        outcome: waiting(REASONS, HEAD, unfinished),
+        held: false
+      }
+      // The batch's wait doubles from its tick interval up to five minutes, and each tick takes a little more.
+      let wait = 30
+      notice(seen)
+      while (state.posted.length === 0 && state.now < 4 * 60 * MINUTE) {
+        state.now += wait * 1000 + 5_000
+        wait = Math.min(wait * 2, 300)
+        notice(seen)
+      }
+      // Never early, and late by no more than one of the batch's waits.
+      expect(state.now / 1000).toBeGreaterThanOrEqual(limit)
+      expect(state.now / 1000).toBeLessThanOrEqual(limit + 305)
+    }
+  })
+
   test('one long gap between two readings counts as two minutes', () => {
     const { state, read } = world()
     read(0, waiting())
@@ -226,7 +252,13 @@ describe('the merge notice and an unsettled reading', () => {
   test('one that lasts answers the question and is told as its own reason', () => {
     const { state, read } = world()
     read(5, waiting())
-    read(20, unsettled)
+    state.now += MINUTE
+    read(4, unsettled)
+    expect(state.answered).toEqual([])
+    expect(state.posted).toHaveLength(1)
+    // Five minutes of them: answered and told at once, not after five minutes more.
+    state.now += MINUTE
+    read(0, unsettled)
     expect(state.answered.map((one) => one.record.answer)).toEqual(['changed'])
     expect(state.posted).toHaveLength(2)
   })

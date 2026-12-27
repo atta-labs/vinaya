@@ -3880,9 +3880,9 @@ export function postMarkedCommentOrThrow(
     const out = execFileSync('gh', [kind, 'comment', ref, '--body-file', tmp], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
-      // A caller inside a tick bounds the wait: a `gh` that never answers throws instead of holding it.
-      ...(timeoutMs === undefined ? {} : { timeout: timeoutMs })
+      // A caller inside a tick bounds the wait: a `gh` that never answers throws instead of holding it. `env` is
+      // passed with it for the reason `reconcileGhComment` gives.
+      ...(timeoutMs === undefined ? {} : { timeout: timeoutMs, env: process.env })
     })
     return out.trim()
   } finally {
