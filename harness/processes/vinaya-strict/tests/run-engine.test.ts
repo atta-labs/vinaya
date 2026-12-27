@@ -1,4 +1,3 @@
-import { resetRuntimeDirCache } from '@harness/kernel/run-paths'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -58,7 +57,7 @@ import { ENGINE_RUNNERS } from './recovery/runners'
 import { recordedHandoff } from './handoff-fakes'
 import { LaunchContinuityLost } from '../loops/dev-review/driver/developer-dispatch'
 import { DispatchSignInRefused, DispatchUsageLimit } from '../loops/dev-review/driver/round-assess'
-import { PASSING_FORGE_GATES, testForge } from './round-fakes'
+import { PASSING_FORGE_GATES, testForge, useRuntimeDir } from './round-fakes'
 import { Database } from 'bun:sqlite'
 import { execFileSync, spawn } from 'node:child_process'
 import {
@@ -6180,8 +6179,7 @@ describe('the end of a supervised run and its worktree', () => {
   test('a run that ends removes its finished worktree: a cancel that ends it with code 130 and no signal', async () => {
     const run = exiting(`process.exit(${ENGINE_STARTUP_RATE_LIMIT_EXIT})`)
     const saved = process.env.VINAYA_RUNTIME_DIR
-    process.env.VINAYA_RUNTIME_DIR = run.dir
-    resetRuntimeDirCache()
+    useRuntimeDir(run.dir)
     let calls = 0
     try {
       const { escalationId } = writeEscalationRecord({
@@ -6220,7 +6218,7 @@ describe('the end of a supervised run and its worktree', () => {
     } finally {
       if (saved === undefined) delete process.env.VINAYA_RUNTIME_DIR
       else process.env.VINAYA_RUNTIME_DIR = saved
-      resetRuntimeDirCache()
+      useRuntimeDir(null)
     }
     expect(calls).toBe(1)
   })
