@@ -9,7 +9,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, renameSync, unlinkSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { assembleAndRenderBrief } from '@harness/workflow/tools/task-contract/brief-assembly.js'
@@ -307,29 +307,38 @@ function checkpointRecordIn(db: DatabaseSync): CheckpointRecord | null {
 }
 
 /**
+ * Whether the file's header marks it a database in write-ahead mode with no log, shared memory or journal beside it.
+ * Throws when there is no file to read.
+ */
+function leftInWriteAheadAlone(file: string): boolean {
+  if (['-wal', '-shm', '-journal'].some((suffix) => existsSync(`${file}${suffix}`))) return false
+  const header = Buffer.alloc(20)
+  const fd = openSync(file, 'r')
+  try {
+    readSync(fd, header, 0, header.length, 0)
+  } finally {
+    closeSync(fd)
+  }
+  // Bytes 18 and 19 are the file format's write and read versions; both are 2 in write-ahead mode.
+  return header.subarray(0, 16).toString('latin1') === 'SQLite format 3\0' && header[18] === 2 && header[19] === 2
+}
+
+/**
  * Reads the newest checkpoint's agent and model; null when the file cannot be read. The handle is read-only, except for
- * a file with nothing beside it that a read-only handle cannot open: one left in write-ahead mode, whose side files such
- * a handle cannot recreate. That one is opened for writing and only read. It is never tried over a log or a journal,
- * which a writing handle would merge into the file, nor at a path with no file, where it would create one.
+ * a file left in write-ahead mode with nothing beside it. A read-only handle on such a file either cannot open it or,
+ * in other SQLite builds, opens it and leaves `-wal` and `-shm` files behind, so that one is opened for writing and only
+ * read. The choice is made before the file is opened. A writing handle is never chosen over a log or a journal, which it
+ * would merge into the file, nor at a path with no file, where it would create one.
  */
 export async function readCheckpointRecordFromFile(file: string): Promise<CheckpointRecord | null> {
   try {
     // Loaded here: only a switch that finds a checkpoint needs a database.
     const { DatabaseSync } = await import('node:sqlite')
-    const read = (readOnly: boolean) => {
-      const db = new DatabaseSync(file, { readOnly })
-      try {
-        return checkpointRecordIn(db)
-      } finally {
-        db.close()
-      }
-    }
+    const db = new DatabaseSync(file, { readOnly: !leftInWriteAheadAlone(file) })
     try {
-      return read(true)
-    } catch (err) {
-      const beside = ['-wal', '-shm', '-journal'].some((suffix) => existsSync(`${file}${suffix}`))
-      if (beside || !existsSync(file)) throw err
-      return read(false)
+      return checkpointRecordIn(db)
+    } finally {
+      db.close()
     }
   } catch {
     return null
