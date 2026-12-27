@@ -195,6 +195,9 @@ const TOOL_CATALOG = [
   'read_pull_request'
 ]
 
+export const TESTS_FIRST_RED_HEADER =
+  "The round's small selection of tests ran before any reviewer started, and it is red."
+
 /** The findings and failing gate output the step's earlier results hand a later round. */
 export function revisionFacts(results: Readonly<Record<string, StepNodeResult>>): {
   unresolvedFindings: { id: string; description: string }[]
@@ -223,7 +226,8 @@ export function revisionFacts(results: Readonly<Record<string, StepNodeResult>>)
       ? [
           {
             reference: 'run-mechanical-gates',
-            summary: gates.stdout.slice(-4000)
+            // The tests-first report already bounds diagnostic excerpts and keeps its recorded paths whole.
+            summary: gates.stdout.startsWith(TESTS_FIRST_RED_HEADER) ? gates.stdout : gates.stdout.slice(-4000)
           }
         ]
       : ci?.conclusion === 'red'
@@ -435,11 +439,10 @@ export function flakyRoundTestSummary(
     const byPasses = new Map<number, string[]>()
     for (const { test, atHead } of files) {
       const passes = atHead?.attempts.length ?? 0
-      const name = test.length > 48 ? `${test.slice(0, 12)}…${test.slice(-35)}` : test
-      byPasses.set(passes, [...(byPasses.get(passes) ?? []), name])
+      byPasses.set(passes, [...(byPasses.get(passes) ?? []), test])
     }
     return [
-      'Flaky files cleared at the base (long paths shortened). Do not try to fix them in this task.',
+      'Flaky files that also passed at the base. Do not try to fix them in this task.',
       ...Array.from(
         byPasses,
         ([passes, names]) => `- Passed ${passes} isolated attempts at the head: ${names.join(', ')}`

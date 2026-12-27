@@ -1694,6 +1694,8 @@ export function failedRoundTest(results: Results): {
   firstFailure?: RecordedRoundTestFailure
   otherFailures: RecordedRoundTestFailure[]
   otherFailuresOmitted: number
+  /** First retained test, used to distinguish omitted-only findings across rounds without assigning blame. */
+  firstRetainedTest: string
   /** The failing files that fail at the base commit too, each with its location: named, never blocking. */
   preExisting: Array<{ test: string; location: string }>
   /** The unchanged failing files whose every failing case only outran a subprocess budget, each with its location: named, never blocking. */
@@ -1714,6 +1716,7 @@ export function failedRoundTest(results: Results): {
     ...(first === undefined ? {} : { firstFailure: first }),
     otherFailures: others,
     otherFailuresOmitted: omitted,
+    firstRetainedTest: result.firstFailure.test,
     preExisting: shared.map(({ test, location }) => ({ test, location })),
     environment: slow.map(({ test, location }) => ({ test, location })),
     ...(result.baseCommit !== undefined ? { baseCommit: result.baseCommit } : {})
@@ -1918,7 +1921,9 @@ function foldRoundTestFailure(
               location: first?.location ?? '',
               description,
               // The same failing test is the same finding in the next round, whatever its failure line says.
-              fingerprint: findingFingerprint(first ? `selected test ${first.test}` : 'omitted round test failures'),
+              fingerprint: first
+                ? findingFingerprint(`selected test ${first.test}`)
+                : `omitted round test failures beside ${failure.firstRetainedTest}`,
               state: null,
               severityScale: 'code-review',
               policyTreatment: 'blocking'

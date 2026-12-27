@@ -10,7 +10,11 @@ import {
   writePreReviewTests,
   writeRoundTestsSection
 } from '../driver/reviewer-dispatch'
-import { flakyRoundTestSummary, roundTestFailureOf } from '@harness/workflow/executing/developer-prompt'
+import {
+  flakyRoundTestSummary,
+  roundTestFailureOf,
+  TESTS_FIRST_RED_HEADER
+} from '@harness/workflow/executing/developer-prompt'
 import { reviewOrderOf } from './review-order'
 import {
   checkPremiseAtHead,
@@ -614,7 +618,7 @@ function redBeforeReviewersText(recorded: RecordedRoundTests): string {
       includeFlaky
     )
     return [
-      "The round's small selection of tests ran before any reviewer started, and it is red.",
+      TESTS_FIRST_RED_HEADER,
       (told ?? '')
         .replace('on the head both reviewers judged', 'on this head')
         .replace(` (finding ${ROUND_TEST_FINDING_ID})`, '')
@@ -645,7 +649,8 @@ function redBeforeReviewersText(recorded: RecordedRoundTests): string {
   const summary = flakyRoundTestSummary(recorded.result, false, true)
   const suffix = summary ? `\n\n${summary}` : ''
   const truncated = '\nAdditional details about recorded files were shortened for this handoff.'
-  const budget = GATE_OUTPUT_QUOTED_CHARS - suffix.length - truncated.length
+  // Allow space for a blocking file and the true omissions even when the full flaky paths use the rest of the budget.
+  const budget = Math.max(1200, GATE_OUTPUT_QUOTED_CHARS - suffix.length - truncated.length)
   const blocking = new Set(blockingRoundTests(result))
   const files = [...(result.firstFailure ? [result.firstFailure] : []), ...(result.otherFailures ?? [])].sort(
     (a, b) => Number(blocking.has(b.test)) - Number(blocking.has(a.test))
@@ -658,6 +663,15 @@ function redBeforeReviewersText(recorded: RecordedRoundTests): string {
     shortenedText = render()
   }
   return `${shortenedText.slice(0, budget)}${truncated}${suffix}`
+}
+
+/** Keeps reviewer-facing test evidence independently of the result the local checks can reuse. */
+function saveRoundTestsSection(task: TaskInput, recorded: RecordedRoundTests, kind?: 'before-review-refusal'): void {
+  try {
+    writeRoundTestsSection(task.runtimeDir, task.issueNumber, recorded.round, renderRoundTestsSection(recorded), kind)
+  } catch (error) {
+    v2Of(task).log?.(`round tests: the section for the next reviewers was not written: ${String(error)}`)
+  }
 }
 
 /**
@@ -692,7 +706,10 @@ async function testsBeforeReviewers(
   const result = reusable ? earlier : await runSelection(task, context, head)
   const recorded: RecordedRoundTests = { round: task.reviewRound(), head, result }
   fns.log?.(`round tests: ${describeRoundTests(result, 'the head before its reviewers', head)}`)
-  if (blocks(result)) return { exitCode: 1, stdout: redBeforeReviewersText(recorded) }
+  if (blocks(result)) {
+    saveRoundTestsSection(task, recorded, 'before-review-refusal')
+    return { exitCode: 1, stdout: redBeforeReviewersText(recorded) }
+  }
   try {
     writePreReviewTests(task.runtimeDir, task.issueNumber, {
       head,
@@ -884,18 +901,9 @@ export async function runRoundTestsStep(
   const dispatch = recordedDispatch(context.results)
   const round = dispatch?.round ?? task.reviewRound()
   const head = dispatch?.inputs?.manifest.headSha ?? worktreeHeadOf(task)
-  // The recorded result also goes to the round's run folder, beside its held verdicts, for the next round's reviewers.
-  // A write that fails costs the reviewers that section only: the step's own record stands.
-  const writeSection = (recorded: RecordedRoundTests): void => {
-    try {
-      writeRoundTestsSection(task.runtimeDir, task.issueNumber, recorded.round, renderRoundTestsSection(recorded))
-    } catch (error) {
-      fns.log?.(`round tests: the section for the next round's reviewers was not written: ${String(error)}`)
-    }
-  }
   const record = (result: RecordedRoundTests['result'], head: string): { exitCode: number; stdout: string } => {
     fns.log?.(`round tests: ${describeRoundTests(result, `round ${round}`, head)}`)
-    writeSection({ round, head, result })
+    saveRoundTestsSection(task, { round, head, result })
     return ok(JSON.stringify({ round, head, result } satisfies RecordedRoundTests))
   }
   if (head === null)
@@ -911,7 +919,7 @@ export async function runRoundTestsStep(
     (previous.result.outcome === 'passed' || previous.result.outcome === 'failed')
   ) {
     fns.log?.(`round tests: reusing the ${previous.result.outcome} result for round ${round} at ${head.slice(0, 12)}`)
-    writeSection(previous)
+    saveRoundTestsSection(task, previous)
     return ok(JSON.stringify(previous))
   }
   // In the new order the required check runs beside the reviewers on a draft pull request, and decides the tests.
