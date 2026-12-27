@@ -25,7 +25,8 @@ export type CountedState = (typeof COUNTED_STATES)[number]
 /** A tile with something in it takes a faint wash and edge of its state's colour. */
 const HELD: Record<CountedState, string> = {
   needs_you: '',
-  running: 'inset-ring-1 inset-ring-foreground/30',
+  // its ink is white, and a white edge reads as a picked tile: the mark's moving pulse says it instead
+  running: '',
   stopped_itself: 'inset-ring-1 inset-ring-destructive/50',
   presumed_dead: 'inset-ring-1 inset-ring-destructive/50',
   needs_a_look: 'inset-ring-1 inset-ring-warning/50',

@@ -713,7 +713,7 @@ export function LiveList({
       data-motion={motionPaused ? 'paused' : 'running'}
     >
       {/* The board scrolls on its own under the header on a wide screen; a phone scrolls the page. */}
-      {reading ? <ReadingLog label={empty.title} /> : null}
+      {reading ? <ReadingLog label='Reading the Log' /> : null}
       <KeepPlace
         hidden={reading}
         pending={reconnect.retrying}

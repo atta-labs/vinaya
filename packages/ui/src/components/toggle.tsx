@@ -22,11 +22,11 @@ const toggleVariants = cva(
           'border border-destructive/40 bg-transparent font-normal text-destructive hover:text-destructive data-[state=on]:border-destructive data-[state=on]:bg-destructive data-[state=on]:text-destructive-foreground',
         // A count in a strip of tiles that filters what is shown, edged in ink while pressed. A zero count is disabled but
         // stays at full strength in quiet ink, as a reading. The page lays the tile's material over it.
-        tile: 'h-auto rounded-xl text-foreground hover:text-foreground disabled:text-muted-foreground disabled:opacity-100 data-[state=on]:inset-ring-2 data-[state=on]:inset-ring-foreground data-[state=on]:text-foreground',
+        tile: 'h-auto rounded-xl text-foreground hover:text-foreground disabled:text-muted-foreground disabled:opacity-100 data-[state=on]:ring-2 data-[state=on]:ring-foreground data-[state=on]:ring-offset-2 data-[state=on]:ring-offset-secondary data-[state=on]:text-foreground',
         // The same tile when its count calls for a person: filled with the warning colour, too near the accent for the focus
         // line to show on it, so a band of the page's colour stands under the line.
         'tile-alert':
-          '-outline-offset-2 focus-visible:inset-ring-4 focus-visible:inset-ring-background h-auto rounded-xl bg-warning text-[var(--warning-foreground)] hover:bg-warning/90 hover:text-[var(--warning-foreground)] data-[state=on]:inset-ring-2 data-[state=on]:inset-ring-foreground data-[state=on]:text-[var(--warning-foreground)]'
+          '-outline-offset-2 focus-visible:inset-ring-4 focus-visible:inset-ring-background h-auto rounded-xl bg-warning text-[var(--warning-foreground)] hover:bg-warning/90 hover:text-[var(--warning-foreground)] data-[state=on]:ring-2 data-[state=on]:ring-foreground data-[state=on]:ring-offset-2 data-[state=on]:ring-offset-secondary data-[state=on]:text-[var(--warning-foreground)]'
       },
       size: {
         default: 'h-9 min-w-9 px-2',
