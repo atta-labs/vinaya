@@ -167,3 +167,19 @@ describe('thresholdsOf', () => {
     expect(thresholdsOf({ count: 7, rounds: 9 })).toMatchObject({ refusals: 7, pauses: 7, taskRounds: 9 })
   })
 })
+
+describe('readFindings: refused starts', () => {
+  test('a kept record of a refused start is listed', async () => {
+    const { options, place } = await setup({})
+    await createStatisticsStore(place.storeDir).putStart({
+      eventId: 'start-1',
+      at: '2026-01-02T00:00:00.000Z',
+      action: 'task_start',
+      target: 'issue:41',
+      result: 'refused',
+      kind: 'task_held'
+    })
+    const live = await readFindings(options)
+    expect(live.result.findings.map((finding) => finding.key)).toContain('refused-start:task_held')
+  })
+})

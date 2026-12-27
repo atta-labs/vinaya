@@ -89,6 +89,10 @@
  *     arrives where confirmation is actually observable — the driver lock
  *     `task_status` reads on the next call.
  *
+ * A start this handler refuses before it launches the command leaves one record with the task and the kind of the
+ * refusal (`start-refusal.ts`). It writes none for a wrong input, a missing caller, a resume it handed over, or a
+ * launched command that ended by itself: that command wrote its own.
+ *
  * Attended mode only, the caller's own credentials: the detached run inherits
  * this server's environment, which in attended mode is the operator's own. There
  * is no unattended path and no attended bypass — an unattended start waits on
@@ -161,6 +165,14 @@ import {
   findOpenPrForBranch
 } from '../driver/developer-dispatch.js'
 import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
+import {
+  markStartRecorded,
+  recordStart,
+  type StartRecorder,
+  startRefusalKind,
+  type StartSubject,
+  launchWithStartMark
+} from './start-refusal.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { repoRoot as gitRepoRoot } from '@harness/kernel/connectors/git/diff-evidence.js'
 import {
@@ -315,6 +327,8 @@ export type TaskStartDeps = {
     meta: { requestId: string; caller: string }
   ) => Promise<LaunchResult>
   now: () => string
+  /** Records a start this handler refused. Absent, nothing is recorded. */
+  recordStart?: StartRecorder
 }
 
 // --- default durable file store ---------------------------------------------
@@ -622,7 +636,7 @@ export const START_STALE_CLAIM_GRACE_MS = START_CONFIRM_TIMEOUT_MS + 15_000
 function resolveStartTarget(
   ref: TaskToolRef,
   deps: TaskStartDeps
-): { ok: true; issue: number } | { ok: false; error: TaskToolError } {
+): { ok: true; issue: number } | { ok: false; error: TaskToolError; wrongAddress?: true } {
   if (!('issue' in ref)) {
     const issue = deps.resolveIssue(ref)
     if (issue === null) {
@@ -666,6 +680,7 @@ function resolveStartTarget(
   if (facts.tranche !== null) {
     return {
       ok: false,
+      wrongAddress: true,
       error: taskToolError(
         'precondition',
         `task_start: Issue #${ref.issue} belongs to tranche \`${facts.tranche}\`, which addresses it as { tranche, id } — start it that way instead. A task has one address: starting it by Issue number too would give it a second request identity, and so a second claim.`
@@ -1279,19 +1294,28 @@ export function defaultLaunch(
   // note where this launch begins, and report only what follows.
   const stderrOffset = capturedStderrSize(stderrPath)
   const stderrFd = openSync(stderrPath, 'a')
-  let child: ChildProcess
+  let launched: { child: ChildProcess; recorded: () => boolean }
   try {
-    child = launchDetached(
-      program,
-      [...lead, ...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)],
-      ['ignore', 'ignore', stderrFd]
+    launched = launchWithStartMark(() =>
+      launchDetached(
+        program,
+        [...lead, ...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)],
+        ['ignore', 'ignore', stderrFd]
+      )
     )
   } finally {
     // Spawn dup's the fd into the child; our own copy is safe to close
     // immediately, whether spawn succeeded or threw synchronously.
     closeSync(stderrFd)
   }
-  return waitForLiveDriver(child, root, target.issue, stderrPath, timeoutMs, START_CONFIRM_POLL_MS, stderrOffset)
+  const { child, recorded } = launched
+  return waitForLiveDriver(child, root, target.issue, stderrPath, timeoutMs, START_CONFIRM_POLL_MS, stderrOffset).then(
+    (outcome) => {
+      // Asked once the race is decided, which also clears the mark of a command that went on.
+      const left = recorded()
+      return outcome.status === 'exited' && !left ? { ...outcome, unrecorded: true as const } : outcome
+    }
+  )
 }
 
 function defaultAgent(): AgentVendor | null {
@@ -1351,7 +1375,8 @@ export const defaultTaskStartDeps: TaskStartDeps = {
     pruneDeadStartClaims()
   },
   launch: defaultLaunch,
-  now: () => new Date().toISOString()
+  now: () => new Date().toISOString(),
+  recordStart
 }
 
 // --- the handler ------------------------------------------------------------
@@ -1407,273 +1432,296 @@ export function createTaskStartHandler(
       }
     }
 
-    // Read before anything is claimed or pruned: a paused computer refuses every start, also of a run already going.
-    const pause = deps.hostPause?.() ?? null
-    if (pause !== null) {
-      return { ok: false, error: taskToolError('precondition', `task_start: ${hostPauseRefusalText(pause)}`) }
-    }
-
-    // The task's Issue is read once for the two checks below.
+    const target = parsed.data
     let found: number | null = null
-    const issueOf = () => (found ??= deps.resolveIssue(parsed.data))
-
-    // Beside it, the task's own hold: the Issue's labels, read before anything is claimed or pruned.
-    const { taskHold } = deps
-    const held = taskHold ? taskHoldStartRefusal(issueOf, taskHold) : null
-    if (held !== null) {
-      const kind = held.blocked ? 'precondition' : 'infrastructure'
-      return { ok: false, error: taskToolError(kind, `task_start: ${held.message}`) }
+    const record = (error: unknown): void => {
+      const subject: StartSubject = {
+        ...('issue' in target ? { issue: target.issue } : { tranche: target.tranche, n: target.id }),
+        ...(found === null ? {} : { issue: found })
+      }
+      deps.recordStart?.(subject, startRefusalKind(error))
+    }
+    const refuse = (error: TaskToolError): { ok: false; error: TaskToolError } => {
+      record(error)
+      return { ok: false, error }
     }
 
-    // A start that waits for room is the task's one start, with or without a claim and whatever state it reads.
-    if (deps.waitingStart) {
-      const issue = issueOf()
-      const waiting = issue === null ? null : deps.waitingStart(issue)
-      if (issue !== null && waiting !== null) {
-        return {
-          ok: false,
-          error: taskToolError('precondition', `task_start: ${roomWaitRefusalText(issue, waiting)}`)
+    try {
+      // Read before anything is claimed or pruned: a paused computer refuses every start, also of a run already going.
+      const pause = deps.hostPause?.() ?? null
+      if (pause !== null) {
+        return refuse(taskToolError('precondition', `task_start: ${hostPauseRefusalText(pause)}`))
+      }
+
+      // The task's Issue is read once for the two checks below.
+      const issueOf = () => (found ??= deps.resolveIssue(target))
+
+      // Beside it, the task's own hold: the Issue's labels, read before anything is claimed or pruned.
+      const { taskHold } = deps
+      const held = taskHold ? taskHoldStartRefusal(issueOf, taskHold) : null
+      if (held !== null) {
+        const kind = held.blocked ? 'precondition' : 'infrastructure'
+        return refuse(taskToolError(kind, `task_start: ${held.message}`))
+      }
+
+      // A start that waits for room is the task's one start, with or without a claim and whatever state it reads.
+      if (deps.waitingStart) {
+        const issue = issueOf()
+        const waiting = issue === null ? null : deps.waitingStart(issue)
+        if (issue !== null && waiting !== null) {
+          return refuse(taskToolError('precondition', `task_start: ${roomWaitRefusalText(issue, waiting)}`))
         }
       }
-    }
 
-    const agent = deps.agent()
-    if (agent === null) {
-      return {
-        ok: false,
-        error: taskToolError(
-          'precondition',
-          'task_start requires `dispatch.agent` to be configured (vinaya.config.json) — none is set, and this tool carries no agent input field of its own to fall back from. Set `dispatch.agent` to `claude` or `codex`.'
+      const agent = deps.agent()
+      if (agent === null) {
+        return refuse(
+          taskToolError(
+            'precondition',
+            'task_start requires `dispatch.agent` to be configured (vinaya.config.json) — none is set, and this tool carries no agent input field of its own to fall back from. Set `dispatch.agent` to `claude` or `codex`.'
+          )
         )
       }
-    }
 
-    const target = parsed.data
-    const caller = ctx.caller
-    const requestId = taskStartRequestIdentity({
-      caller: caller.id,
-      repo: deps.repoRoot(),
-      target,
-      payloadDigest: payloadDigestOf(target)
-    })
-    const buildRecord = (): StartRecord => ({ requestId, caller: caller.id, target, startedAt: deps.now() })
+      const caller = ctx.caller
+      const requestId = taskStartRequestIdentity({
+        caller: caller.id,
+        repo: deps.repoRoot(),
+        target,
+        payloadDigest: payloadDigestOf(target)
+      })
+      const buildRecord = (): StartRecord => ({ requestId, caller: caller.id, target, startedAt: deps.now() })
 
-    // Before writing one more claim, drop the ones already proven dead: the
-    // folder is otherwise append-only for the life of the checkout, and every
-    // status read that reaches a claim parses all of it.
-    deps.pruneClaims()
+      // Before writing one more claim, drop the ones already proven dead: the
+      // folder is otherwise append-only for the life of the checkout, and every
+      // status read that reaches a claim parses all of it.
+      deps.pruneClaims()
 
-    // A fresh start is read for dispatch readiness BEFORE its claim is written, so a not-ready task never holds a
-    // claim, a lock or a pause. A request that already holds a claim is a replay and is answered from it, never
-    // checked again.
-    let resolvedAhead: ReturnType<typeof resolveStartTarget> | null = null
-    if (deps.readiness !== undefined && (deps.store.existing?.(requestId) ?? null) === null) {
-      resolvedAhead = resolveStartTarget(target, deps)
-      if (!resolvedAhead.ok) return { ok: false, error: resolvedAhead.error }
-      const notReady = freshStartRefusal(target, resolvedAhead.issue, deps.readiness)
-      if (notReady !== null) return { ok: false, error: notReady }
-    }
+      // A fresh start is read for dispatch readiness BEFORE its claim is written, so a not-ready task never holds a
+      // claim, a lock or a pause. A request that already holds a claim is a replay and is answered from it, never
+      // checked again.
+      let resolvedAhead: ReturnType<typeof resolveStartTarget> | null = null
+      if (deps.readiness !== undefined && (deps.store.existing?.(requestId) ?? null) === null) {
+        resolvedAhead = resolveStartTarget(target, deps)
+        if (!resolvedAhead.ok) {
+          return resolvedAhead.wrongAddress ? { ok: false, error: resolvedAhead.error } : refuse(resolvedAhead.error)
+        }
+        found = resolvedAhead.issue
+        const notReady = freshStartRefusal(target, resolvedAhead.issue, deps.readiness)
+        if (notReady !== null) return refuse(notReady)
+      }
 
-    let claim = deps.store.claim(buildRecord())
+      let claim = deps.store.claim(buildRecord())
 
-    // O3: a claim old enough that its own launch must already have concluded
-    // one way or the other, naming a task with no live driver AND no live
-    // launched process, is dead — it never replays as a started run forever
-    // after. Superseded: released and re-claimed, so this call launches again
-    // exactly as a fresh claim would. A claim still within its own confirm
-    // window is never touched here — it may simply not have written its
-    // driver lock yet, and is not thereby dead (Traps to avoid: idempotency
-    // against a live run is the point).
-    if (!claim.claimed && claimIsStale(claim.record, deps.now)) {
-      // The process that claim's own launch spawned, asked FIRST and on its
-      // own: a launch whose preparation outlasts even the stale grace is a
-      // run still coming up — no driver lock yet, and a live pid saying so.
-      // Superseding it would put a second developer on one branch, the exact
-      // duplicate this tool exists to rule out (O2).
-      // Identity-checked, not just alive: a recycled pid answering for an
-      // unrelated process would refuse this supersede forever, which is the
-      // same claim the status reader would be reporting as a start still
-      // coming up. One predicate, so the two can never disagree.
-      const childAlive = claimLaunchIsAlive(claim.record, deps.isPidAlive, deps.processSnapshot)
-      if (!childAlive) {
-        const staleIssue = deps.resolveIssue(claim.record.target)
-        // An Issue that fails to resolve here is a transient forge read, not
-        // proof of death — treated as alive so a glitch never doubles a launch.
-        const staleAlive = staleIssue === null || deps.isRunAlive(staleIssue)
-        if (!staleAlive) {
-          // The superseding start is a fresh one: the task is read for readiness before the dead claim is replaced.
-          const notReady = staleIssue === null ? null : freshStartRefusal(target, staleIssue, deps.readiness)
-          if (notReady !== null) {
+      // O3: a claim old enough that its own launch must already have concluded
+      // one way or the other, naming a task with no live driver AND no live
+      // launched process, is dead — it never replays as a started run forever
+      // after. Superseded: released and re-claimed, so this call launches again
+      // exactly as a fresh claim would. A claim still within its own confirm
+      // window is never touched here — it may simply not have written its
+      // driver lock yet, and is not thereby dead (Traps to avoid: idempotency
+      // against a live run is the point).
+      if (!claim.claimed && claimIsStale(claim.record, deps.now)) {
+        // The process that claim's own launch spawned, asked FIRST and on its
+        // own: a launch whose preparation outlasts even the stale grace is a
+        // run still coming up — no driver lock yet, and a live pid saying so.
+        // Superseding it would put a second developer on one branch, the exact
+        // duplicate this tool exists to rule out (O2).
+        // Identity-checked, not just alive: a recycled pid answering for an
+        // unrelated process would refuse this supersede forever, which is the
+        // same claim the status reader would be reporting as a start still
+        // coming up. One predicate, so the two can never disagree.
+        const childAlive = claimLaunchIsAlive(claim.record, deps.isPidAlive, deps.processSnapshot)
+        if (!childAlive) {
+          const staleIssue = deps.resolveIssue(claim.record.target)
+          // An Issue that fails to resolve here is a transient forge read, not
+          // proof of death — treated as alive so a glitch never doubles a launch.
+          const staleAlive = staleIssue === null || deps.isRunAlive(staleIssue)
+          if (!staleAlive) {
+            // The superseding start is a fresh one: the task is read for readiness before the dead claim is replaced.
+            const notReady = staleIssue === null ? null : freshStartRefusal(target, staleIssue, deps.readiness)
+            if (notReady !== null) {
+              deps.store.release(claim.record.requestId)
+              found = staleIssue
+              return refuse(notReady)
+            }
             deps.store.release(claim.record.requestId)
-            return { ok: false, error: notReady }
+            claim = deps.store.claim(buildRecord())
           }
-          deps.store.release(claim.record.requestId)
-          claim = deps.store.claim(buildRecord())
         }
       }
-    }
 
-    if (claim.claimed) {
-      const resolved = resolvedAhead ?? resolveStartTarget(target, deps)
-      if (!resolved.ok) {
-        // Refused before launching, so the claim this call just wrote must not
-        // outlive it — a released identity is one a corrected retry can reclaim.
-        deps.store.release(requestId)
-        return { ok: false, error: resolved.error }
-      }
-      const issue = resolved.issue
-      // The state gate, after the Issue is known and before anything is
-      // launched. A refusal releases this call's own claim for the same
-      // reason a target refusal does: the identity must stay reclaimable by
-      // the call that finally does own this state.
-      //
-      // Both reads happen for every state but `running`, the disposition
-      // included: a pause whose driver was killed derives `exited` while its
-      // record still holds the run, so asking only when the state reads
-      // `paused` is how that hold went unseen.
-      let refusal: TaskToolError | null
-      let disposition: PauseDisposition = 'none'
-      try {
-        const state = deps.loopState(issue, target, requestId)
-        disposition = state.kind === 'running' ? 'none' : deps.pauseDisposition(issue)
-        // O2: only a still-unruled pause needs its placement, so the refusal
-        // can name where the ruling goes, the marker and the command.
-        const placement = disposition === 'awaiting_ruling' ? deps.rulingPlacement(issue) : null
-        refusal = startRefusalForState(state, target, disposition, placement)
-      } catch (err) {
-        // Neither read is allowed to escape past the claim this call already
-        // wrote: an identity claimed with nothing launched replays
-        // `started: false` for every retry inside the stale window, reporting
-        // a run that never began. Release it, and say what failed.
-        deps.store.release(requestId)
-        return {
-          ok: false,
-          error: taskToolError(
-            'infrastructure',
-            `task_start could not read ${describeTaskRef(target)}'s current state: ${(err as Error).message}`
-          )
-        }
-      }
-      if (refusal !== null) {
-        deps.store.release(requestId)
-        return { ok: false, error: refusal }
-      }
-
-      // O1: a `ruled` pause is one a Principal ruling already posted
-      // authorizes — the continuation is `task_resume`'s own, and this tool
-      // HANDS it there rather than relaunching through `launch`. That is what
-      // keeps the ordinal-freshness check the loop's bare `--resume` omits
-      // (the driver's own resume gate checks ruling PRESENCE only),
-      // and what records the same resolution and the same `operation:
-      // task_resume` Log event a resume records — never a second copy. The
-      // start claim this call already wrote STAYS (so a repeat of the same
-      // request replays `started: false` rather than handing the same pause to
-      // a second continuation) and is marked confirmed (so no later status read
-      // calls it a start still coming up — the run `task_resume` launched is
-      // the one with a driver lock). A refusal from the hand-off releases the
-      // claim, so a corrected retry reclaims it.
-      if (disposition === 'ruled') {
-        const resumed = await deps.resume({ task: target }, ctx)
-        if (!resumed.ok) {
+      if (claim.claimed) {
+        const resolved = resolvedAhead ?? resolveStartTarget(target, deps)
+        if (!resolved.ok) {
+          // Refused before launching, so the claim this call just wrote must not
+          // outlive it — a released identity is one a corrected retry can reclaim.
           deps.store.release(requestId)
-          return { ok: false, error: resumed.error }
+          return resolved.wrongAddress ? { ok: false, error: resolved.error } : refuse(resolved.error)
         }
-        claim = { claimed: true, record: { ...claim.record, confirmedAt: deps.now() } }
-        deps.store.update(claim.record)
-        return {
-          ok: true,
-          result: {
-            requestId: claim.record.requestId,
-            run: claim.record.target,
-            // `already_resumed` means the continuation was already launched by
-            // an earlier call — this one started nothing new.
-            started: resumed.result.outcome === 'started',
-            startedAt: claim.record.startedAt,
-            mode: 'attended'
-          }
-        }
-      }
-
-      // Continuing a pause is not the same as starting fresh. `runTask` takes
-      // its resume path for any task with a pause record, and the loop
-      // refuses outright when the agent it is handed is not the one that
-      // pause was dispatched with — so relaunching a held run under whatever
-      // `dispatch.agent` the repository configures TODAY kills it on arrival,
-      // and `task_resume` answers `already_resumed` without launching for a
-      // ruled pause, leaving that state with nothing that moves it. The run's
-      // own record is what says which agent it belongs to, the same source
-      // `task_resume` reads; config is the fallback for a pause that records
-      // none, which the loop accepts.
-      const launchAgent =
-        disposition === 'resolved_resume' || disposition === 'self_resuming' ? (deps.heldAgent(issue) ?? agent) : agent
-      let outcome: LaunchResult
-      try {
-        outcome = await deps.launch({ ref: target, agent: launchAgent, issue }, { requestId, caller: caller.id })
-      } catch (err) {
-        // A synchronous launch failure (a missing launcher binary) must not
-        // leave a claimed-but-never-started identity that blocks every
-        // retry — release it and report an infrastructure failure.
-        deps.store.release(requestId)
-        return {
-          ok: false,
-          error: taskToolError('infrastructure', `task_start could not launch the run: ${(err as Error).message}`)
-        }
-      }
-      if (outcome.status === 'exited') {
-        // The ONLY failed start: the launched process is gone. Release the
-        // claim so an identical retry, once the underlying problem is fixed,
-        // launches again instead of replaying a start that never happened.
-        // A wait that merely ran out never reaches here — a live process is a
-        // started run, and releasing its claim is what let a repeat call put
-        // a second developer on the same branch.
-        deps.store.release(requestId)
-        return {
-          ok: false,
-          error: taskToolError(
-            'infrastructure',
-            `task_start: ${describeTaskRef(target)} did not confirm alive: ${outcome.error.message}`,
-            outcome.error.message
+        const issue = resolved.issue
+        found = issue
+        // The state gate, after the Issue is known and before anything is
+        // launched. A refusal releases this call's own claim for the same
+        // reason a target refusal does: the identity must stay reclaimable by
+        // the call that finally does own this state.
+        //
+        // Both reads happen for every state but `running`, the disposition
+        // included: a pause whose driver was killed derives `exited` while its
+        // record still holds the run, so asking only when the state reads
+        // `paused` is how that hold went unseen.
+        let refusal: TaskToolError | null
+        let disposition: PauseDisposition = 'none'
+        try {
+          const state = deps.loopState(issue, target, requestId)
+          disposition = state.kind === 'running' ? 'none' : deps.pauseDisposition(issue)
+          // O2: only a still-unruled pause needs its placement, so the refusal
+          // can name where the ruling goes, the marker and the command.
+          const placement = disposition === 'awaiting_ruling' ? deps.rulingPlacement(issue) : null
+          refusal = startRefusalForState(state, target, disposition, placement)
+        } catch (err) {
+          // Neither read is allowed to escape past the claim this call already
+          // wrote: an identity claimed with nothing launched replays
+          // `started: false` for every retry inside the stale window, reporting
+          // a run that never began. Release it, and say what failed.
+          deps.store.release(requestId)
+          return refuse(
+            taskToolError(
+              'infrastructure',
+              `task_start could not read ${describeTaskRef(target)}'s current state: ${(err as Error).message}`
+            )
           )
         }
-      }
-      // Alive — confirmed, or still starting. Either way the claim STAYS, and
-      // the launched pid joins it so a later call can re-check liveness
-      // against the process itself while its driver lock is still unwritten.
-      // `confirmed` also lands its own timestamp: that outcome means the driver
-      // lock appeared, so this claim has stopped describing a start coming up
-      // and the status reader must stop reading it as one.
-      const confirmedAt = outcome.status === 'confirmed' ? { confirmedAt: deps.now() } : {}
-      if (outcome.pid !== null) {
-        // The child's identity, captured beside its pid at the one moment it is
-        // certainly still that child, so a later liveness read can tell the
-        // process apart from whatever inherits its number.
-        const snapshot = deps.captureChildSnapshot(outcome.pid)
-        claim = {
-          claimed: true,
-          record: {
-            ...claim.record,
-            pid: outcome.pid,
-            childStartedAt: snapshot?.startedAt ?? null,
-            childCommand: snapshot?.command ?? null,
-            ...confirmedAt
+        if (refusal !== null) {
+          deps.store.release(requestId)
+          return refuse(refusal)
+        }
+
+        // O1: a `ruled` pause is one a Principal ruling already posted
+        // authorizes — the continuation is `task_resume`'s own, and this tool
+        // HANDS it there rather than relaunching through `launch`. That is what
+        // keeps the ordinal-freshness check the loop's bare `--resume` omits
+        // (the driver's own resume gate checks ruling PRESENCE only),
+        // and what records the same resolution and the same `operation:
+        // task_resume` Log event a resume records — never a second copy. The
+        // start claim this call already wrote STAYS (so a repeat of the same
+        // request replays `started: false` rather than handing the same pause to
+        // a second continuation) and is marked confirmed (so no later status read
+        // calls it a start still coming up — the run `task_resume` launched is
+        // the one with a driver lock). A refusal from the hand-off releases the
+        // claim, so a corrected retry reclaims it.
+        if (disposition === 'ruled') {
+          const resumed = await deps.resume({ task: target }, ctx)
+          if (!resumed.ok) {
+            deps.store.release(requestId)
+            return { ok: false, error: resumed.error }
+          }
+          claim = { claimed: true, record: { ...claim.record, confirmedAt: deps.now() } }
+          deps.store.update(claim.record)
+          return {
+            ok: true,
+            result: {
+              requestId: claim.record.requestId,
+              run: claim.record.target,
+              // `already_resumed` means the continuation was already launched by
+              // an earlier call — this one started nothing new.
+              started: resumed.result.outcome === 'started',
+              startedAt: claim.record.startedAt,
+              mode: 'attended'
+            }
           }
         }
-        deps.store.update(claim.record)
-      } else if (outcome.status === 'confirmed') {
-        claim = { claimed: true, record: { ...claim.record, ...confirmedAt } }
-        deps.store.update(claim.record)
-      }
-    }
 
-    return {
-      ok: true,
-      result: {
-        requestId: claim.record.requestId,
-        run: claim.record.target,
-        started: claim.claimed,
-        startedAt: claim.record.startedAt,
-        mode: 'attended'
+        // Continuing a pause is not the same as starting fresh. `runTask` takes
+        // its resume path for any task with a pause record, and the loop
+        // refuses outright when the agent it is handed is not the one that
+        // pause was dispatched with — so relaunching a held run under whatever
+        // `dispatch.agent` the repository configures TODAY kills it on arrival,
+        // and `task_resume` answers `already_resumed` without launching for a
+        // ruled pause, leaving that state with nothing that moves it. The run's
+        // own record is what says which agent it belongs to, the same source
+        // `task_resume` reads; config is the fallback for a pause that records
+        // none, which the loop accepts.
+        const launchAgent =
+          disposition === 'resolved_resume' || disposition === 'self_resuming'
+            ? (deps.heldAgent(issue) ?? agent)
+            : agent
+        let outcome: LaunchResult
+        try {
+          outcome = await deps.launch({ ref: target, agent: launchAgent, issue }, { requestId, caller: caller.id })
+        } catch (err) {
+          // A synchronous launch failure (a missing launcher binary) must not
+          // leave a claimed-but-never-started identity that blocks every
+          // retry — release it and report an infrastructure failure.
+          deps.store.release(requestId)
+          record(err)
+          return {
+            ok: false,
+            error: taskToolError('infrastructure', `task_start could not launch the run: ${(err as Error).message}`)
+          }
+        }
+        if (outcome.status === 'exited') {
+          // The ONLY failed start: the launched process is gone. Release the
+          // claim so an identical retry, once the underlying problem is fixed,
+          // launches again instead of replaying a start that never happened.
+          // A wait that merely ran out never reaches here — a live process is a
+          // started run, and releasing its claim is what let a repeat call put
+          // a second developer on the same branch.
+          deps.store.release(requestId)
+          // A command that recorded its own start needs no second record. One that ended first left none.
+          if (outcome.unrecorded) record(outcome.error)
+          return {
+            ok: false,
+            error: taskToolError(
+              'infrastructure',
+              `task_start: ${describeTaskRef(target)} did not confirm alive: ${outcome.error.message}`,
+              outcome.error.message
+            )
+          }
+        }
+        // Alive — confirmed, or still starting. Either way the claim STAYS, and
+        // the launched pid joins it so a later call can re-check liveness
+        // against the process itself while its driver lock is still unwritten.
+        // `confirmed` also lands its own timestamp: that outcome means the driver
+        // lock appeared, so this claim has stopped describing a start coming up
+        // and the status reader must stop reading it as one.
+        const confirmedAt = outcome.status === 'confirmed' ? { confirmedAt: deps.now() } : {}
+        if (outcome.pid !== null) {
+          // The child's identity, captured beside its pid at the one moment it is
+          // certainly still that child, so a later liveness read can tell the
+          // process apart from whatever inherits its number.
+          const snapshot = deps.captureChildSnapshot(outcome.pid)
+          claim = {
+            claimed: true,
+            record: {
+              ...claim.record,
+              pid: outcome.pid,
+              childStartedAt: snapshot?.startedAt ?? null,
+              childCommand: snapshot?.command ?? null,
+              ...confirmedAt
+            }
+          }
+          deps.store.update(claim.record)
+        } else if (outcome.status === 'confirmed') {
+          claim = { claimed: true, record: { ...claim.record, ...confirmedAt } }
+          deps.store.update(claim.record)
+        }
       }
+
+      return {
+        ok: true,
+        result: {
+          requestId: claim.record.requestId,
+          run: claim.record.target,
+          started: claim.claimed,
+          startedAt: claim.record.startedAt,
+          mode: 'attended'
+        }
+      }
+    } catch (error) {
+      // A refusal the tool throws never reaches its own answer: it is recorded here, and marked so no caller does it again.
+      record(error)
+      throw markStartRecorded(error)
     }
   }
 }

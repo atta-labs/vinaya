@@ -35,7 +35,14 @@ import {
   runBatchProcess
 } from './batch-controller'
 import type { BatchRunReading } from './batch-eligibility'
-import { claimBatchProcess, liveBatchRefusal, readLiveBatchProcess, releaseBatchProcess } from './batch-background'
+import {
+  claimBatchProcess,
+  liveBatchRefusal,
+  readLiveBatchProcess,
+  releaseBatchProcess,
+  startBatchInBackground
+} from './batch-background'
+import { START_MARK_ENV, startAlreadyRecorded } from './start-refusal'
 import { recordBatch } from './batch-record'
 import { OPEN_ISSUE_LIMIT, type QueueDeps } from './batch-queue'
 import { defaultBatchSource, replacementCommand, runQueueDryRun } from './batch-run'
@@ -1014,4 +1021,90 @@ describe('the dry run over every plan', () => {
     ).rejects.toThrow(`reached its ${OPEN_ISSUE_LIMIT}-Issue limit`)
     expect(tables).toEqual([])
   })
+})
+
+describe('a batch run: the record of a start', () => {
+  test('a batch that cannot start leaves its name and the kind, once', () => {
+    const checkout = join(scratch, 'checkout')
+    git(scratch, 'init', checkout)
+    git(checkout, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git')
+    const script = join(scratch, 'refused.ts')
+    writeFileSync(
+      script,
+      `import { runBatch } from ${JSON.stringify(join(import.meta.dir, 'batch-run'))}
+const records = []
+try {
+  await runBatch({ tranche: 'published-plan', agent: 'codex' }, {
+    startBatch: async () => { throw new Error('the task has no review record') },
+    recordStart: (subject, refusal) => records.push([subject, refusal])
+  })
+} catch {}
+console.log(JSON.stringify(records))
+process.exit(0)
+`
+    )
+    const env: NodeJS.ProcessEnv = { ...process.env, VINAYA_RUNTIME_DIR: join(scratch, 'refused-runtime') }
+    delete env.VINAYA_REPO
+    const out = execFileSync(process.execPath, [script], { cwd: checkout, env, encoding: 'utf8', timeout: 30_000 })
+    expect(JSON.parse(out.trim().split('\n').pop() as string)).toEqual([
+      [{ batch: 'published-plan' }, 'review_record_missing']
+    ])
+  }, 60_000)
+})
+
+describe('a background batch that ends before it is running', () => {
+  async function refusalOf(childRecords: boolean): Promise<unknown> {
+    const scope = { batch: 'published-plan', repo: { owner: 'acme', repo: 'widgets' } }
+    return startBatchInBackground(runtimeDir, scope, [], {
+      checkHost: () => ({ supported: true }),
+      isAlive: () => false,
+      launch: (_argv, stdio) => {
+        if (childRecords) writeFileSync(process.env[START_MARK_ENV] as string, '')
+        return spawn('true', [], { stdio })
+      }
+    }).catch((error: unknown) => error)
+  }
+
+  test('is marked recorded only when that process recorded why', async () => {
+    expect(startAlreadyRecorded(await refusalOf(true))).toBe(true)
+    expect(startAlreadyRecorded(await refusalOf(false))).toBe(false)
+    expect(process.env[START_MARK_ENV]).toBeUndefined()
+  })
+})
+
+describe('a batch run that fails after its batch is recorded', () => {
+  test('a claim of the batch process that fails leaves one record', () => {
+    const checkout = join(scratch, 'checkout')
+    git(scratch, 'init', checkout)
+    git(checkout, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git')
+    const script = join(scratch, 'unclaimed.ts')
+    writeFileSync(
+      script,
+      `import { rmSync, writeFileSync } from 'node:fs'
+import { runBatch } from ${JSON.stringify(join(import.meta.dir, 'batch-run'))}
+const records = []
+let failed = false
+try {
+  await runBatch({ tranche: 'published-plan', agent: 'codex' }, {
+    startBatch: async (_input, deps) => {
+      // A runtime folder that is now a file: the batch is recorded, and its process cannot be claimed.
+      rmSync(deps.runtimeDir, { recursive: true, force: true })
+      writeFileSync(deps.runtimeDir, '')
+      return { id: 'batch' }
+    },
+    recordStart: (subject, refusal) => records.push([subject, refusal])
+  })
+} catch { failed = true }
+console.log(JSON.stringify({ failed, records }))
+process.exit(0)
+`
+    )
+    const env: NodeJS.ProcessEnv = { ...process.env, VINAYA_RUNTIME_DIR: join(scratch, 'unclaimed-runtime') }
+    delete env.VINAYA_REPO
+    const out = execFileSync(process.execPath, [script], { cwd: checkout, env, encoding: 'utf8', timeout: 30_000 })
+    expect(JSON.parse(out.trim().split('\n').pop() as string)).toEqual({
+      failed: true,
+      records: [[{ batch: 'published-plan' }, 'other']]
+    })
+  }, 60_000)
 })

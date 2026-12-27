@@ -46,6 +46,7 @@ import {
   writeRun
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { launchSelfDetached } from './detached-launch.js'
+import { launchWithStartMark, markStartRecorded } from './start-refusal.js'
 import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
 import type { TaskHold } from './task-hold.js'
 import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
@@ -475,12 +476,13 @@ export async function startBackgroundRun(
   if (input.runner) argv.push('--runner', input.runner)
   if (input.flow) argv.push('--flow', input.flow)
   const fd = openLoopLogAppendFd(logPath)
-  let child: SpawnedController
+  let launched: { child: SpawnedController; recorded: () => boolean }
   try {
-    child = deps.spawnDetached(argv, { stdioFd: fd })
+    launched = launchWithStartMark(() => deps.spawnDetached(argv, { stdioFd: fd }))
   } finally {
     closeSync(fd)
   }
+  const { child } = launched
   if (!child.pid) {
     throw new Error(`vinaya task run --background: failed to spawn the detached controller for task ${task}`)
   }
@@ -533,9 +535,13 @@ export async function startBackgroundRun(
       detail: 'background controller exited before startup readiness',
       at: deps.controlStore.now().toISOString()
     })
-    throw new Error(
+    const failure = new Error(
       `vinaya task run --background: detached controller for task ${task} exited before startup readiness; inspect ${logPath}`
     )
+    // Marked only when the launched `task run` recorded its own start: one that ended before that is the caller's.
+    throw launched.recorded() ? markStartRecorded(failure) : failure
   }
+  // The launched command records its own start from here on; a mark it already left is cleared.
+  launched.recorded()
   return handleFromRun(run, epoch, logPath)
 }

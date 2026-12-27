@@ -49,6 +49,7 @@ import {
   writePauseState
 } from '../driver/pause-resume.js'
 import { engineRateLimitPauseDetail, usageLimitPauseDetail } from '../driver/round-assess.js'
+import { markStartRecorded } from './start-refusal'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'published-plan'
@@ -2827,5 +2828,125 @@ describe('the code host readers over every plan', () => {
     expect(calls).toHaveLength(2)
     expect(calls[1]).toContain(`b0=task/${tranche}/1`)
     expect(prefixes[1]).toBe(`refs/heads/task/${tranche}/`)
+  })
+})
+
+describe('batch controller: the record of a start', () => {
+  function recording(overrides: Partial<BatchControllerDeps>, launch?: () => never) {
+    const records: unknown[] = []
+    const fx = fixture()
+    const startDeps = fx.startDeps
+    if (launch) fx.startDeps = (delay) => ({ ...startDeps(delay), launch })
+    const controller = controllerFor(makeBatch([{ id: '1' }]), fx, {
+      recordStart: (subject, refusal) => void records.push([subject, refusal]),
+      ...overrides
+    })
+    return { controller, records }
+  }
+  const subject = { tranche, n: '1', issue: ISSUES['1'] }
+
+  test('a model name refused before the start leaves one record, and the next look none', async () => {
+    const { controller, records } = recording({
+      chooseLaunch: async () => {
+        throw new LaunchChoiceRefused('the Issue names a model that is not a plain model name: "--yolo"')
+      }
+    })
+    await controller.tick()
+    await controller.tick()
+    expect(records).toEqual([[subject, 'task_not_ready']])
+  })
+
+  test('an Issue that cannot be read before the start leaves one record with the task and the kind', async () => {
+    const { controller, records } = recording({
+      chooseLaunch: async () => {
+        throw new Error('could not fetch Issue #1: error connecting to api.github.com')
+      }
+    })
+    await controller.tick()
+    expect(records).toEqual([[subject, 'code_host_unanswered']])
+  })
+
+  test('a refusal the start tool returned leaves none here: the tool recorded it', async () => {
+    const { controller, records } = recording({
+      startHandler: async () => ({ ok: false, error: { kind: 'precondition', message: 'write gate refused' } })
+    })
+    await controller.tick()
+    expect(records).toEqual([])
+  })
+
+  test('a thrown error that already has its record leaves no second', async () => {
+    const { controller, records } = recording({
+      startHandler: async () => {
+        throw markStartRecorded(new Error('the handler broke'))
+      }
+    })
+    await controller.tick()
+    expect(records).toEqual([])
+  })
+})
+
+describe('batch controller: the record of a start the tool refused', () => {
+  function looking(extra: Partial<TaskStartDeps>, launch?: TaskStartDeps['launch']) {
+    const records: unknown[] = []
+    const fx = fixture()
+    const startDeps = fx.startDeps
+    fx.startDeps = (delay) => ({
+      ...startDeps(delay),
+      ...extra,
+      ...(launch ? { launch } : {}),
+      recordStart: () => {
+        throw new Error('the tool writes nothing of its own under a batch')
+      }
+    })
+    const batch = makeBatch([{ id: '1' }])
+    const run = { live: false }
+    const make = () =>
+      controllerFor(batch, fx, {
+        readRun: () => (run.live ? { ...NO_RUN, recorded: true, driverLive: true } : NO_RUN),
+        recordStart: (subject, refusal) => void records.push([subject, refusal])
+      })
+    return { make, records, run }
+  }
+  const subject = { tranche, n: '1', issue: ISSUES['1'] }
+
+  test('a task whose start by a person waits for room leaves no record, however many looks', async () => {
+    const { make, records } = looking({
+      waitingStart: () => ({
+        schemaVersion: 1,
+        reason: 'room',
+        since: '2026-12-20T10:00:00.000Z',
+        short: [],
+        pid: 4242,
+        childStartedAt: null,
+        childCommand: null
+      })
+    })
+    const controller = make()
+    await controller.tick()
+    await controller.tick()
+    expect(records).toEqual([])
+  })
+
+  test('a held task leaves one record over many looks and a restart', async () => {
+    const { make, records } = looking({ taskHold: () => ({ kind: 'held', setBy: null, setAt: null }) })
+    const controller = make()
+    await controller.tick()
+    await controller.tick()
+    await make().tick()
+    expect(records).toEqual([[subject, 'task_held']])
+  })
+
+  test('a task refused again after it ran is recorded again', async () => {
+    const { make, records, run } = looking({ taskHold: () => ({ kind: 'held', setBy: null, setAt: null }) })
+    const controller = make()
+    await controller.tick()
+    run.live = true
+    await controller.tick()
+    run.live = false
+    await controller.tick()
+    expect(records).toEqual([
+      [subject, 'task_held'],
+      [subject, 'task_held']
+    ])
   })
 })

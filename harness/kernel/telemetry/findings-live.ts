@@ -21,7 +21,7 @@ import {
   computeFindings
 } from './findings/findings'
 import { type CollectReport, type CollectServer, collectSummaries } from './statistics/collect'
-import { createStatisticsStore } from './statistics/store'
+import { createStatisticsStore, type StartFact } from './statistics/store'
 import type { RunSummary } from './statistics/summary'
 import type { StatsPlace } from './statistics-live'
 
@@ -178,6 +178,7 @@ export async function readFindings(options: FindingsLiveOptions): Promise<Findin
 
   let collected: CollectReport
   let summaries: RunSummary[]
+  let starts: StartFact[]
   try {
     collected = await collectSummaries({
       folder: place.folder,
@@ -185,12 +186,13 @@ export async function readFindings(options: FindingsLiveOptions): Promise<Findin
       ...(server ? { server } : {})
     })
     summaries = await storedSummaries(place.storeDir)
+    starts = await createStatisticsStore(place.storeDir).starts()
   } catch (error) {
     throw new FindingsReadError('collect', withoutValues(errorText(error), names, env), place.storeDir)
   }
 
   const thresholds = thresholdsOf(options.config())
-  const result = computeFindings(summaries, options.filter, thresholds, options.recent)
+  const result = computeFindings(summaries, options.filter, thresholds, options.recent, starts)
   const sources = sourcesOf(place, collected, serverNote).map((source) =>
     source.why === undefined ? source : { ...source, why: withoutValues(source.why, names, env) }
   )
