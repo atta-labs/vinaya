@@ -14,7 +14,9 @@ import {
   effortForFlags,
   parseFlags,
   parseWidenSurface,
-  runnerForFlags
+  runnerForFlags,
+  type TaskRunCommandDeps,
+  taskRunCommand
 } from '../../../../../apps/cli/src/commands/task-run.js'
 import { spyOn } from 'bun:test'
 import {
@@ -25,7 +27,6 @@ import {
 } from '@harness/workflow/loops/dev-review/run-control/start-refusal.js'
 import type { RunTaskDeps } from '@harness/workflow/loops/dev-review/run-control/task-run.js'
 import { DispatchTaskError } from '@harness/workflow/tools/task-contract/dispatch-task.js'
-import { type TaskRunCommandDeps, taskRunCommand } from '../../../../../apps/cli/src/commands/task-run.js'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')

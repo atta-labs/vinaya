@@ -6,7 +6,7 @@ import {
   dispatchPremiseRefusals,
   reviewRecordReason,
   checkStaleAgainstRemote
-} from '../../../tools/task-contract/brief-assembly.js'
+} from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { liveBatchRefusal } from './batch-background.js'
 import { hostPauseRefusalText } from './host-pause.js'
 import { freshStartReadinessRefusal } from './start-readiness.js'

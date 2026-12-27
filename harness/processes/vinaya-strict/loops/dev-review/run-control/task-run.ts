@@ -100,7 +100,6 @@ type OpenPrRef = NonNullable<ReturnType<typeof realFindOpenPrForBranch>>
  * command lets it propagate to `index.ts`'s own top-level catch. */
 export class RunTaskError extends Error {}
 
-/** A refusal that says its own kind for the record of the start (`start-refusal.ts`), rather than leaving it to be read from the sentence. */
 /** The record of a start, re-exported for the `task run` command, which composes it around `runTask`. */
 export {
   recordStart,
@@ -111,6 +110,7 @@ export {
   type StartSubject
 }
 
+/** A refusal that says its own kind for the record of the start (`start-refusal.ts`), rather than leaving it to be read from the sentence. */
 export class RunTaskRefusedError extends RunTaskError {
   constructor(
     message: string,
