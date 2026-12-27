@@ -1309,6 +1309,9 @@ function startHeroScene(
         field.setFade(...FABRIC.far.map((share) => dist * share))
         cosmos.face(camera)
         reframe?.()
+        /* one starfield once the page moves: this scene scrolls away with the page and the sky under it barely moves, so
+           the stars are left to the sky, which draws the same ones from this camera */
+        if (skyUnder) cosmos.flow.points.visible = track.getBoundingClientRect().top > -1
         if (step) return
         if (hidden) {
           /* nothing to draw */
