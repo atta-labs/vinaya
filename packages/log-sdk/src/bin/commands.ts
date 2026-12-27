@@ -29,7 +29,7 @@ export const subjects = {
     stopRuleMet: true,
     exited: true
   },
-  round: { started: true, ended: true },
+  round: { started: true, ended: true, sentBack: true },
   phase: { ended: true },
   agent: { sent: true, stepStarted: true, stepEnded: true, returned: true, failed: true, confidenceStated: true },
   usage: { recorded: true },

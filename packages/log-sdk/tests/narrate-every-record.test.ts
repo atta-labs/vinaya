@@ -71,6 +71,11 @@ const cases: Case[] = [
   { type: E.stepStarted, record: record(E.stepStarted, { [A.stepKind]: 'reading' }), kind: 'working' },
   { type: E.pauseStarted, record: record(E.pauseStarted, { [A.pauseWhy]: 'max_rounds' }), kind: 'blocked' },
   { type: E.personAsked, record: record(E.personAsked, { [A.personDecision]: 'ruling' }), kind: 'waiting' },
+  {
+    type: E.roundSentBack,
+    record: record(E.roundSentBack, { [A.roundNumber]: 1, [A.sendBackCause]: 'conflict' }),
+    kind: 'working'
+  },
   { type: E.alive, record: record(E.alive, { [A.roundNumber]: 1 }), kind: 'working' },
   { type: E.stageChanged, record: record(E.stageChanged, { [A.stageTo]: 'review' }), kind: 'information' },
   {

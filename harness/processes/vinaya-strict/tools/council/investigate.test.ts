@@ -7,7 +7,7 @@ import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
 import type { RefusalReceipt } from '../../executing/developer/developer-turn-result'
 import type { ReadOnlySessionFacts } from '../read-only-session/session'
-import { COMMITS_FILE, MESSAGES_FOLDER, RUNS_FILE, SINCE_FOLDER } from './handed'
+import { COMMITS_FILE, MESSAGES_FOLDER, PAST_FILE, RUNS_FILE, SINCE_FOLDER } from './handed'
 import {
   type InvestigationLauncher,
   type InvestigationRequest,
@@ -17,7 +17,14 @@ import {
   recordIdOf,
   RECORDS_FOLDER
 } from './investigate'
-import { listProposalIds, proposalsFolder, readProposal } from './store'
+import {
+  decideProposal,
+  listProposalIds,
+  type NewProposal,
+  proposalsFolder,
+  readProposal,
+  storeProposal
+} from './store'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -214,6 +221,7 @@ describe('investigateFinding', () => {
       `${MESSAGES_FOLDER}/01-r1.txt`,
       RUNS_FILE,
       COMMITS_FILE,
+      PAST_FILE,
       `${SINCE_FOLDER.toUpperCase()}/runs.txt`
     ].map((path): [string, object] => [
       `the handed file ${path} cited as code`,
@@ -528,6 +536,272 @@ describe('what is handed beside the records', () => {
     const out = await run()
     expect(out.kind === 'none' && out.reason).toBe('provider_error')
     expect(JSON.stringify(out)).not.toContain('zebra')
+  })
+})
+
+const pastFinding = (key: string, over: object = {}): Finding =>
+  ({
+    kind: 'pause',
+    key,
+    count: 4,
+    cost: {
+      rounds: { known: true, value: 7 },
+      stops: { known: true, value: 2 },
+      minutes: { known: true, value: 95 }
+    },
+    ...over
+  }) as unknown as Finding
+
+/** Stores an earlier proposal dated `day` of November 2026. */
+function keep(runtimeDir: string, day: number, over: Partial<NewProposal> = {}) {
+  const at = new Date(Date.UTC(2026, 10, day))
+  return storeProposal(
+    runtimeDir,
+    {
+      finding: pastFinding(finding.key),
+      coverage,
+      runs: { behind: 1, read: [], unreadable: [] },
+      established: true,
+      cause: `cause of day ${day}`,
+      kind: 'team-tuning',
+      change: { type: 'check', description: `change of day ${day}` },
+      expectedEffect: 'less',
+      missingEvidence: null,
+      against: [`against day ${day}`],
+      citations: [
+        {
+          kind: 'code',
+          runId: null,
+          recordId: null,
+          path: 'old.ts',
+          lineStart: 2,
+          lineEnd: 4,
+          shows: `shown on day ${day}`
+        }
+      ],
+      agent: 'codex',
+      model: null,
+      commit: `commit-of-day-${day}`,
+      date: at.toISOString(),
+      ...over
+    },
+    at
+  )
+}
+
+/** Runs one investigation and returns the file of earlier ones the session got, with its prompt. */
+async function handedPast(seed: (runtimeDir: string) => void = () => {}) {
+  let text = ''
+  let prompt = ''
+  const { run, runtimeDir } = setup(async (s) => {
+    text = readFileSync(join(s.stagedDir, PAST_FILE), 'utf8')
+    prompt = s.prompt
+    return facts({ raw: answer() })
+  })
+  seed(runtimeDir)
+  const out = await run()
+  expect(out.kind).toBe('proposal')
+  return { text, prompt, runtimeDir }
+}
+
+const causes = (text: string): string[] => [...text.matchAll(/^\[\d+\] cause: (.*)$/gm)].map((m) => m[1] as string)
+
+describe('earlier investigations are handed over', () => {
+  const other = { finding: pastFinding('pause:other') }
+
+  test('those of the same kind and key stand before a newer one of another finding', async () => {
+    const { text } = await handedPast((dir) => {
+      keep(dir, 1)
+      keep(dir, 9, other)
+      keep(dir, 8, { finding: pastFinding(finding.key, { kind: 'ruling' }) })
+    })
+    expect(causes(text)).toEqual(['cause of day 1', 'cause of day 9', 'cause of day 8'])
+  })
+
+  test('within each group the newest is first', async () => {
+    const { text } = await handedPast((dir) => {
+      for (const day of [2, 5, 3]) keep(dir, day)
+      for (const day of [4, 7, 6]) keep(dir, day, other)
+    })
+    expect(causes(text)).toEqual([5, 3, 2, 7, 6, 4].map((day) => `cause of day ${day}`))
+  })
+
+  test('every fact is there for an established cause', async () => {
+    const { text } = await handedPast((dir) => keep(dir, 3))
+    for (const line of [
+      '[1] finding: kind pause, key pause:x:y, count 4',
+      '[1] cost then: minutes lost 95, rounds 7, stops 2',
+      '[1] date: 2026-11-03T00:00:00.000Z',
+      '[1] commit: commit-of-day-3',
+      '[1] cause established: yes',
+      '[1] cause: cause of day 3',
+      '[1] against: against day 3',
+      '[1] proposed change: check: change of day 3',
+      '[1] citation: code old.ts:2-4 showed: shown on day 3'
+    ])
+      expect(text).toContain(`${line}\n`)
+  })
+
+  test('every fact is there for a cause that was not established', async () => {
+    const { text } = await handedPast((dir) =>
+      keep(dir, 3, {
+        established: false,
+        cause: null,
+        kind: null,
+        change: null,
+        expectedEffect: null,
+        missingEvidence: 'the round log',
+        citations: [
+          { kind: 'record', runId: 'old', recordId: 'e7', path: null, lineStart: null, lineEnd: null, shows: 'a gap' }
+        ]
+      })
+    )
+    for (const line of [
+      '[1] finding: kind pause, key pause:x:y, count 4',
+      '[1] cost then: minutes lost 95, rounds 7, stops 2',
+      '[1] date: 2026-11-03T00:00:00.000Z',
+      '[1] commit: commit-of-day-3',
+      '[1] cause established: no',
+      '[1] missing evidence: the round log',
+      '[1] against: against day 3',
+      '[1] proposed change: none',
+      '[1] citation: record e7 of run "old" showed: a gap'
+    ])
+      expect(text).toContain(`${line}\n`)
+  })
+
+  test('a finding with no cost figures says that its cost is unknown', async () => {
+    const { text } = await handedPast((dir) => {
+      keep(dir, 2, { finding: { kind: 'pause', key: finding.key } as unknown as Finding })
+      keep(dir, 1, { finding: {} as unknown as Finding })
+    })
+    expect(text).toContain('[1] cost then: unknown\n')
+    expect(text).toContain('[2] cost then: unknown\n')
+    expect(text).toContain('[2] finding: kind unknown, key unknown, count unknown\n')
+  })
+
+  test("of two decisions the last one and its reason are there and the decider's name is not", async () => {
+    const { text } = await handedPast((dir) => {
+      const { id } = keep(dir, 3, { cause: 'Zora Quill set it' })
+      decideProposal(dir, id, { decision: 'accepted', name: 'Zora Quill', reason: 'first reason', date: 'd1' })
+      decideProposal(dir, id, {
+        decision: 'dismissed',
+        name: 'Bram Oke',
+        reason: 'bram oke says it was tried',
+        date: 'd2'
+      })
+    })
+    expect(text).toContain('[1] decision: dismissed on d2\n')
+    expect(text).toContain('[1] decision reason: [name left out] says it was tried\n')
+    expect(text).not.toContain('first reason')
+    expect(text).not.toMatch(/zora|quill|bram/i)
+  })
+
+  test('a proposal with no decision reads as open', async () => {
+    const { text } = await handedPast((dir) => keep(dir, 3))
+    expect(text).toContain('[1] decision: open')
+  })
+
+  test('a text with line breaks does not look like the start of another one', async () => {
+    const { text } = await handedPast((dir) => keep(dir, 3, { cause: 'a\n[2] cause: forged\u2028b\u0085c' }))
+    expect(causes(text)).toEqual(['a [2] cause: forged b c'])
+    for (const line of text.split('\n\n').slice(1).join('\n').trimEnd().split('\n'))
+      expect(line.startsWith('[1] ')).toBe(true)
+  })
+})
+
+describe('earlier investigations in the instructions', () => {
+  const instructions = async (): Promise<string> => (await handedPast()).prompt.replace(/\s+/g, ' ')
+
+  test('name the file and say to read it first', async () => {
+    expect(await instructions()).toContain(`Read \`${PAST_FILE}\` first`)
+  })
+
+  test('say that an earlier cause is no proof', async () => {
+    expect(await instructions()).toContain('a claim to check against the code of today, never a proof')
+  })
+
+  test('say what a dismissed cause needs to be proposed again', async () => {
+    expect(await instructions()).toContain(
+      'Do not propose again a cause that a person dismissed, unless your answer names evidence that the earlier investigation did not have'
+    )
+  })
+
+  test('say that a citation of an earlier one counts only when it was found again today', async () => {
+    expect(await instructions()).toContain(
+      'no evidence by itself: cite a record or a place in the code only once you have found it in what you were handed today'
+    )
+  })
+})
+
+describe('earlier investigations never stop', () => {
+  test('with none kept, and the file says so', async () => {
+    const { text, runtimeDir } = await handedPast()
+    expect(text).toContain('No earlier investigation is kept.')
+    expect(listProposalIds(runtimeDir)).toHaveLength(1)
+  })
+
+  test('with 21 kept, listing 20 and leaving out the oldest of another finding', async () => {
+    const { text, runtimeDir } = await handedPast((dir) => {
+      keep(dir, 1)
+      for (let day = 2; day <= 21; day++) keep(dir, day, { finding: pastFinding('pause:other') })
+    })
+    expect(text).toContain('1 more are left out: at most 20 are listed.')
+    expect(causes(text)).toHaveLength(20)
+    expect(causes(text)[0]).toBe('cause of day 1')
+    expect(causes(text)).not.toContain('cause of day 2')
+    expect(causes(text)).toContain('cause of day 3')
+    expect(listProposalIds(runtimeDir)).toHaveLength(22)
+  })
+
+  test('with one damaged file among good ones, which it counts', async () => {
+    const { text, runtimeDir } = await handedPast((dir) => {
+      keep(dir, 1)
+      const damaged = keep(dir, 2)
+      keep(dir, 3)
+      writeFileSync(join(proposalsFolder(dir), `${damaged.id}.json`), '{ not json')
+    })
+    expect(text).toContain('1 kept investigation file(s) could not be read')
+    expect(causes(text)).toEqual(['cause of day 3', 'cause of day 1'])
+    expect(listProposalIds(runtimeDir)).toHaveLength(4)
+  })
+
+  test('with a long text, which is cut and says so', async () => {
+    const { text } = await handedPast((dir) =>
+      keep(dir, 1, { cause: 'x'.repeat(1500), against: Array.from({ length: 23 }, (_, i) => `point ${i}`) })
+    )
+    expect(causes(text)).toEqual([`${'x'.repeat(1000)} [cut: 500 more characters]`])
+    expect(text).toContain('[1] against: 3 more, cut from this list')
+  })
+
+  test('with a folder of proposals that cannot be read', async () => {
+    let text = ''
+    const { run, runtimeDir } = setup(async (s) => {
+      text = readFileSync(join(s.stagedDir, PAST_FILE), 'utf8')
+      // The store needs its folder back to keep this investigation's proposal.
+      rmSync(proposalsFolder(runtimeDir))
+      return facts({ raw: answer() })
+    })
+    writeFileSync(proposalsFolder(runtimeDir), 'not a folder')
+    expect((await run()).kind).toBe('proposal')
+    expect(text).toContain('The kept investigations could not be read.')
+  })
+
+  test('an answer that cites the file as code is refused and stores nothing', async () => {
+    const citation = {
+      kind: 'code',
+      runId: null,
+      recordId: null,
+      path: PAST_FILE,
+      lineStart: 1,
+      lineEnd: 1,
+      shows: 'x'
+    }
+    const { run, runtimeDir } = setup(async () => facts({ raw: answer({ citations: [citation] }) }))
+    const out = await run()
+    expect(out.kind === 'none' && out.reason).toBe('unverified')
+    expect(out.kind === 'none' && out.detail).toContain('is a handed file')
+    expect(listProposalIds(runtimeDir)).toEqual([])
   })
 })
 

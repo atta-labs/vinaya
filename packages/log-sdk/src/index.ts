@@ -137,4 +137,4 @@ export type {
 export type { PersonAnswered, PersonAsked, PersonKind } from './writer/person.js'
 export type { FindingsCompared, ReviewVerdicts } from './writer/review.js'
 export type { EndRun, ExitKind, Pause, Resume, Stage, StartRun, StopRule, SweptRun, Timers } from './writer/run.js'
-export type { EndRound, PhaseEnded, StartRound } from './writer/round.js'
+export type { EndRound, PhaseEnded, SentBack, StartRound } from './writer/round.js'

@@ -292,6 +292,27 @@ export function driverExitedLine(detail: {
   }
 }
 
+const SEND_BACK_WORDS: Readonly<Record<string, string>> = {
+  'review-remark': "a reviewer's remark",
+  'round-test': "a test of the round's own run failed",
+  'local-checks': 'the local checks failed before any review',
+  'refused-push': 'the push was refused',
+  'red-ci': 'a check on the code host failed',
+  conflict: 'it conflicts with the default branch',
+  'live-check': 'a live check failed',
+  'person-decision': 'a person sent it back',
+  'no-result': 'the turn gave no usable result'
+}
+
+export function sentBackLine(round: number | null, cause: string | null): NarrationLine {
+  const words =
+    cause !== null && Object.hasOwn(SEND_BACK_WORDS, cause) ? SEND_BACK_WORDS[cause] : 'the cause is not known'
+  return {
+    kind: 'working',
+    text: `${round === null ? 'The round' : `Round ${round}`} was sent back to the Developer: ${words}.`
+  }
+}
+
 export function conflictReentryLine(detail: {
   pr: number | null
   attempt: number | null

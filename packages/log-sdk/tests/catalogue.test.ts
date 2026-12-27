@@ -57,6 +57,7 @@ test('every name a handle function writes is in the catalogue', () => {
   handle.agent.confidenceStated({ confidence: 80 })
   handle.usage.recorded({ inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3 })
   handle.agent.returned()
+  handle.round.sentBack({ round: 1, cause: 'conflict' })
   handle.round.ended()
   handle.run.retried({ failed: 'x', tries: 2 })
   handle.run.stopRuleMet({ rule: 'approved' })

@@ -5,7 +5,8 @@ import {
   LOG_RULING_KINDS,
   PAUSE_CAUSES,
   REFUSAL_REASONS,
-  refusalReasonsFor
+  refusalReasonsFor,
+  SEND_BACK_CAUSES
 } from '../src/contract/vocabulary.js'
 import * as contract from '../src/contract-entry.js'
 
@@ -13,6 +14,7 @@ const lists: Record<string, readonly string[]> = {
   PAUSE_CAUSES,
   LOG_RULING_KINDS,
   FINDING_CATEGORIES,
+  SEND_BACK_CAUSES,
   ...Object.fromEntries(Object.entries(REFUSAL_REASONS).map(([check, list]) => [`REFUSAL_REASONS.${check}`, list]))
 }
 
@@ -21,6 +23,22 @@ test('every list ends in other and unknown and holds no duplicate', () => {
     expect(list.slice(-2), name).toEqual(['other', 'unknown'])
     expect(new Set(list).size, name).toBe(list.length)
   }
+})
+
+test('the causes a round is sent back for are a closed list that tells each one apart', () => {
+  expect([...SEND_BACK_CAUSES]).toEqual([
+    'review-remark',
+    'round-test',
+    'local-checks',
+    'refused-push',
+    'red-ci',
+    'conflict',
+    'live-check',
+    'person-decision',
+    'no-result',
+    'other',
+    'unknown'
+  ])
 })
 
 test('the lists hold the first version exactly', () => {
