@@ -9,7 +9,7 @@ import {
   stoppedWithWorkReason,
   workLeftOf
 } from './batch-controller'
-import { compareTaskIds, decideBatch, type PauseAddressee, type TaskDisposition } from './batch-eligibility'
+import { compareTaskIds, decideBatch, type PauseAddressee, roomHold, type TaskDisposition } from './batch-eligibility'
 import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-merge'
 import {
   type BatchRecord,
@@ -95,6 +95,8 @@ export async function readBatchRows(
         if (work !== undefined && snapshotTask?.labelHold !== undefined) {
           return [{ ...row, disposition: 'held', reason: snapshotTask.labelHold }]
         }
+        const short = work !== undefined ? roomHold(gathered.snapshot) : null
+        if (short?.kind === 'held') return [{ ...row, disposition: 'held', reason: short.reason }]
         if (work !== undefined) {
           return [{ ...row, disposition: 'stopped', reason: stoppedWithWorkReason(work) }]
         }

@@ -15,6 +15,7 @@ import type { AgentVendor } from '@harness/workflow/loops/dev-review/dispatch/di
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
 import type { TaskHold } from '@harness/workflow/loops/dev-review/run-control/task-hold.js'
+import { liveRoomWait, type RoomRunWait, runWaitPath } from '@harness/workflow/loops/dev-review/run-control/run-wait.js'
 import {
   createTaskResumeHandler,
   defaultResumeLaunch,
@@ -203,6 +204,7 @@ function harness(
     record?: (record: CommandRecord, scope: RecordScope) => void
     hostPause?: () => HostPause | null
     taskHold?: (issue: number) => TaskHold | null
+    waitingStart?: (root: string, issue: number) => RoomRunWait | null
   } = {}
 ) {
   const launches: Array<{ pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string }> = []
@@ -212,6 +214,7 @@ function harness(
   const handler = createTaskResumeHandler({
     ...(overrides.hostPause ? { hostPause: overrides.hostPause } : {}),
     ...(overrides.taskHold ? { taskHold: overrides.taskHold } : {}),
+    ...(overrides.waitingStart ? { waitingStart: overrides.waitingStart } : {}),
     runtimeDir: () => outbox,
     resolveIssueForRef: (overrides.resolveIssue as never) ?? (() => ISSUE),
     fetchRulings: (pr) => {
@@ -1196,5 +1199,38 @@ describe('task_resume of a labelled task', () => {
     hold = null
     expect((await handler({ task: { issue: ISSUE } }, CALLER)).ok).toBe(true)
     expect(launches).toHaveLength(1)
+  })
+})
+
+describe('task_resume of a start that waits for room', () => {
+  it('a start that waits for room refuses a resume before a ruling is used up, naming the waiting process', async () => {
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    mkdirSync(dirname(runWaitPath(outbox, ISSUE)), { recursive: true })
+    writeFileSync(
+      runWaitPath(outbox, ISSUE),
+      JSON.stringify({
+        schemaVersion: 1,
+        reason: 'room',
+        since: '2026-12-20T10:00:00.000Z',
+        short: [{ amount: 'disk', availableBytes: 1, neededBytes: 2, folder: '/repo' }],
+        pid: process.pid,
+        childStartedAt: null,
+        childCommand: null
+      })
+    )
+    const { handler, launches, map } = harness({
+      waitingStart: (root, issue) => liveRoomWait(root, issue),
+      issueRulings: ['resume'],
+      newestIssueRulingOrdinal: 1
+    })
+    const refused = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      expect(refused.error.message).toContain('already waits for room')
+      expect(refused.error.message).toContain(`process ${process.pid}`)
+    }
+    expect({ launches, claims: map.size }).toEqual({ launches: [], claims: 0 })
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID).status).toBe('absent')
   })
 })
