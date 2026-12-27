@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join, resolve } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { programSourceIn } from '@harness/workflow/tools/programs'
-import { fixtureGit } from '../../../tests/inner-repository-fixture'
+import { fixtureGit } from '@harness/workflow/tests/inner-repository-fixture'
 import { AGENTS, confident, runV2, setUpWorld, tearDownWorld, TASK, type World } from './v2-world'
 
 // One run of the review loop with the real check program. The world's real runner, flow and actions judge a real
@@ -90,6 +90,19 @@ afterAll(() => {
   tearDownWorld()
 })
 
+// A check only the uncommitted settings file declares: started, it records the invented variable it was given.
+const INVENTED_KEY = 'REAL_CHECKS_INVENTED'
+const DECLARED_SCRIPT = 'declared-check.sh'
+const DECLARED_SETTINGS = JSON.stringify({
+  checks: {
+    'fixture/reads-invented': {
+      run: `./${DECLARED_SCRIPT}`,
+      scope: 'full',
+      env: { [INVENTED_KEY]: { optional: true } }
+    }
+  }
+})
+
 /** The Developer's turn ends: the commit is pushed to the fake remote and the pull request staged. */
 const publishTurn = (world: World) => {
   const head = world.git('rev-parse', 'HEAD')
@@ -108,6 +121,8 @@ describe('the review loop with the real checks', () => {
         let callsBeforeGate = ''
         let callsAtSendBack = ''
         let namedRunsAtSendBack = -1
+        const readByCheck = join(forgeDir, `read-by-check-${agent}`)
+        process.env[INVENTED_KEY] = 'invented-value'
         const observed = await runV2(agent, {
           checkProgram: REAL_CHECKS,
           namedTestCommand: 'bun test ./sample.test.ts -t "sample case"',
@@ -135,16 +150,23 @@ describe('the review loop with the real checks', () => {
                   fixtureGit(path, 'add', '.')
                   fixtureGit(path, 'commit', '-qm', 'nested fixture')
                 } else {
-                  writeFileSync(path, '{"checks":[]}\n')
+                  writeFileSync(path, `${DECLARED_SETTINGS}\n`)
+                  const script = join(world.worktree, DECLARED_SCRIPT)
+                  writeFileSync(script, `#!/bin/sh\nprintf '%s' "$${INVENTED_KEY}" > '${readByCheck}'\n`)
+                  chmodSync(script, 0o755)
                 }
               } else {
                 callsAtSendBack = readIfPresent('calls.log')
                 namedRunsAtSendBack = world.namedTestRuns.length
                 rmSync(path, { recursive: nested })
+                rmSync(join(world.worktree, DECLARED_SCRIPT), { force: true })
               }
             }
           })
         })
+        delete process.env[INVENTED_KEY]
+        // Never started, so the invented variable was never read.
+        expect(existsSync(readByCheck)).toBe(false)
         const checks = observed.steps.filter((step) => step.node === CHECKS_NODE)
         expect(checks.map((step) => step.exitCode)).toEqual([1, 0])
         expect(checks[0]?.stdout).toContain(nested ? 'inner-repository' : 'protected-path')
