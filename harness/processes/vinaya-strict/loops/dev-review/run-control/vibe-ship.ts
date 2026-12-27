@@ -654,9 +654,18 @@ function projectLine(registry: Registry, changed: readonly string[]): string {
   return [...owned].sort().join(', ')
 }
 
-/** The Surface `in:` globs of the changed paths: each one's directory, and `*` for a file at the repository root. */
+/**
+ * The Surface `in:` globs of the changed paths: each one's directory, and `*` for a file at the repository root. A
+ * directory whose name reads as a pattern (a route folder such as `[task]`) is named by the folder above it, since
+ * the pattern would match no file.
+ */
 function surfaceGlobs(changed: readonly string[]): string[] {
-  return [...new Set(changed.map((file) => (file.includes('/') ? dirname(file) : '*')))].sort()
+  const named = (directory: string) => {
+    const segments = directory.split('/')
+    const pattern = segments.findIndex((segment) => /[[*?{]/.test(segment))
+    return pattern > 0 ? segments.slice(0, pattern).join('/') : directory
+  }
+  return [...new Set(changed.map((file) => (file.includes('/') ? named(dirname(file)) : '*')))].sort()
 }
 
 /**
