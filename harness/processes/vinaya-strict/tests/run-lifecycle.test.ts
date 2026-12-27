@@ -4448,3 +4448,340 @@ describe('the ruling watch waits for the sign-in', () => {
     expect(run.claims).toEqual([{ by: 'driver-self', from: `${PR}-sign-in` }])
   })
 })
+
+// --- a waiting run asks again ---------------------------------------------------------------
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+interface AskScene {
+  held: PauseState
+  resolution: ResolutionRecord | null
+  ordinal: number
+  prState: 'OPEN' | 'MERGED' | 'CLOSED' | Error
+  signedIn: boolean
+  /** Runs after each sleep, with the minutes now waited since the pause; may move the clock further. */
+  onSleep: (scene: AskScene, minutes: number, jump: (ms: number) => void) => void
+}
+
+const ASK_TASK = 46
+const ASK_PR = 460
+const ASK_START = Date.parse('2026-12-27T08:00:00.000Z')
+
+const askPause = (detail: string | undefined, change: Partial<PauseState> = {}): PauseState => ({
+  task: ASK_TASK,
+  round: 1,
+  head: 'abc',
+  branch: `task/issue-${ASK_TASK}`,
+  prNumber: ASK_PR,
+  reason: 'infrastructure',
+  pausedAt: new Date(ASK_START).toISOString(),
+  agent: 'claude',
+  escalationId: 'esc-ask',
+  ...(detail === undefined ? {} : { detail }),
+  ...change
+})
+
+const limitDetail = async (resetAfterMs: number | null): Promise<string> => {
+  const { usageLimitPauseDetail } = await import('../loops/dev-review/driver/round-assess')
+  const resetAtMs = resetAfterMs === null ? null : ASK_START + resetAfterMs
+  return usageLimitPauseDetail({ agent: 'claude', resetAtMs, message: 'limit' } as never, ASK_START, { engine: true })
+}
+
+/**
+ * Watches one held pause on the test's own clock until the watch ends by itself or `forMs` passed since the pause,
+ * and keeps the minute of the pause at which each repeated question was asked.
+ */
+async function watchAsking(
+  held: PauseState,
+  change: Partial<Omit<AskScene, 'held'>> = {},
+  options: {
+    forMs?: number
+    startsAfterMs?: number
+    deps?: Partial<ResumeDeps>
+    lateEscalation?: (scene: AskScene) => LateEscalation
+  } = {}
+) {
+  const scene: AskScene = {
+    held,
+    resolution: null,
+    ordinal: 0,
+    prState: 'OPEN',
+    signedIn: false,
+    onSleep: () => {},
+    ...change
+  }
+  let clock = ASK_START + (options.startsAfterMs ?? 0)
+  const minutes = () => (clock - ASK_START) / MINUTE
+  const asked: Array<{ minute: number; id: string }> = []
+  const narrated: string[] = []
+  const deps: ResumeDeps = {
+    ...liveResumeDeps,
+    askPersonAgain: (_task, id) => {
+      asked.push({ minute: Math.floor(minutes()), id })
+    },
+    infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
+    readPauseState: () => scene.held,
+    readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+    readResolution: () => scene.resolution,
+    resolveEscalation: (_task, _id, _pr, decision) => {
+      scene.resolution = { decision } as ResolutionRecord
+      return { escalation: {} as EscalationRecord, resolution: scene.resolution, epoch: 1 }
+    },
+    fetchPrState: () => {
+      if (scene.prState instanceof Error) throw scene.prState
+      return scene.prState
+    },
+    fetchNewestRulingOrdinal: () => scene.ordinal,
+    fetchNewestIssueRulingOrdinal: () => scene.ordinal,
+    fetchNewestRulingAuthor: () => 'principal-1',
+    fetchNewestIssueRulingAuthor: () => 'principal-1',
+    ...options.deps
+  }
+  const stop = new AbortController()
+  const watch: RulingWatch = {
+    deps,
+    pollMs: 10 * MINUTE,
+    now: () => clock,
+    signedInAgain: () => scene.signedIn,
+    ...(options.lateEscalation ? { lateEscalation: options.lateEscalation(scene) } : {}),
+    sleep: async (ms) => {
+      clock += ms
+      scene.onSleep(scene, minutes(), (jumped) => {
+        clock += jumped
+      })
+      if (clock - ASK_START > (options.forMs ?? 4 * HOUR + 5 * MINUTE)) stop.abort()
+    }
+  }
+  const result = await watchForRuling(fixtureDir('ask-again-'), ASK_TASK, watch, stop.signal, (line) =>
+    narrated.push(line)
+  )
+  return { result, asked, minutes: () => asked.map((one) => one.minute), narrated }
+}
+
+describe('a waiting run asks again every hour', () => {
+  test('a usage limit that resets in three and a half hours asks three times', async () => {
+    const run = await watchAsking(askPause(await limitDetail(3.5 * HOUR)))
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(run.minutes()).toEqual([60, 120, 180])
+    expect(run.asked.every((one) => one.id === 'esc-ask')).toBe(true)
+  })
+
+  test('a usage limit with no reset asks at every full hour', async () => {
+    const run = await watchAsking(askPause(await limitDetail(null)))
+    expect(run.result).toEqual({ kind: 'stopped' })
+    expect(run.minutes()).toEqual([60, 120, 180, 240])
+  })
+
+  test('a wait for a sign-in asks at every full hour', async () => {
+    const run = await watchAsking(askPause(signInPauseDetail('claude')))
+    expect(run.minutes()).toEqual([60, 120, 180, 240])
+  })
+
+  test('a clock that jumps five hours gives one question', async () => {
+    let jumped = false
+    const run = await watchAsking(
+      askPause(signInPauseDetail('claude')),
+      {
+        onSleep: (_scene, _minutes, jump) => {
+          if (!jumped) jump(5 * HOUR)
+          jumped = true
+        }
+      },
+      { forMs: 5 * HOUR + 40 * MINUTE }
+    )
+    expect(run.minutes()).toEqual([310])
+  })
+
+  test('a watch started forty minutes into the wait asks first after twenty more', async () => {
+    const run = await watchAsking(
+      askPause(signInPauseDetail('claude')),
+      {},
+      { startsAfterMs: 40 * MINUTE, forMs: 100 * MINUTE }
+    )
+    expect(run.minutes()).toEqual([60])
+    const later = await watchAsking(
+      askPause(signInPauseDetail('claude')),
+      {},
+      { startsAfterMs: 100 * MINUTE, forMs: 170 * MINUTE }
+    )
+    expect(later.minutes()).toEqual([120])
+  })
+
+  test('a wait that ends at the full hour asks nothing at its end', async () => {
+    const signIn = await watchAsking(askPause(signInPauseDetail('claude')), {
+      onSleep: (scene, minutes) => {
+        scene.signedIn = minutes >= 180
+      }
+    })
+    expect(signIn.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(signIn.minutes()).toEqual([60, 120])
+    // The wait adds five seconds of slack to the reset.
+    const limit = await watchAsking(askPause(await limitDetail(3 * HOUR - 5_000)))
+    expect(limit.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(limit.minutes()).toEqual([60, 120])
+  })
+
+  test('a wait for the code host and a pause for another reason ask nothing again', async () => {
+    const unreached = Object.assign(new Error('gh failed'), { stderr: 'error connecting to api.github.com' })
+    const host = await watchAsking(
+      askPause(undefined),
+      { prState: unreached },
+      { deps: { infrastructureRetries: () => 0 } }
+    )
+    expect(host.narrated.some((line) => line.includes('cannot be reached'))).toBe(true)
+    const other = await watchAsking(askPause('a person is asked', { reason: 'escalation' }))
+    const switched = await watchAsking(askPause(await limitDetail(3 * HOUR), { agent: 'codex' }), {
+      prState: unreached
+    })
+    expect([host.asked, other.asked, switched.asked]).toEqual([[], [], []])
+  })
+
+  test('a question that cannot be written leaves the wait and its result as they were', async () => {
+    let tries = 0
+    const run = await watchAsking(
+      askPause(await limitDetail(3.5 * HOUR)),
+      {},
+      {
+        deps: {
+          askPersonAgain: () => {
+            tries += 1
+            throw new Error('the record could not be read')
+          }
+        }
+      }
+    )
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(tries).toBe(3)
+    expect(run.narrated.filter((line) => line.includes('the record could not be read'))).toHaveLength(3)
+  })
+
+  test('a pause with no escalation id asks nothing until late.write has given it its own', async () => {
+    const natural = `${ASK_TASK}-1-abc`
+    let now = 0
+    const run = await watchAsking(
+      askPause(signInPauseDetail('claude'), { escalationId: undefined }),
+      {
+        onSleep: (_scene, minutes) => {
+          now = minutes
+        }
+      },
+      {
+        forMs: 2 * HOUR + 30 * MINUTE,
+        deps: {
+          // An earlier pause at the same head left its record under the natural id.
+          readEscalationRecord: (_task, id) => (id === natural ? ({ rulingOrdinal: 0 } as EscalationRecord) : null),
+          fetchRulingOrdinalsAround: () => {
+            if (now < 90) throw new Error('gh: Service Unavailable (HTTP 503)')
+            return { atPause: 0, newest: 0 }
+          }
+        },
+        lateEscalation: (scene) => ({
+          versions: () => ({ briefHash: null, objectivesVersion: null, policyDigest: 'policy' }),
+          write: (held) => {
+            scene.held = { ...held, escalationId: `${natural}-2` }
+            return scene.held
+          }
+        })
+      }
+    )
+    expect(run.asked).toEqual([{ minute: 120, id: `${natural}-2` }])
+  })
+})
+
+describe('a wait asks no more once it ends', () => {
+  // Each end comes ninety minutes into the wait, and the clock then moves on by ten hours.
+  const endingAt = (end: (scene: AskScene) => void): AskScene['onSleep'] => {
+    let ended = false
+    return (scene, minutes, jump) => {
+      if (ended || minutes < 90) return
+      ended = true
+      end(scene)
+      jump(10 * HOUR)
+    }
+  }
+  // A sign-in wait under the end, with room on the test's clock for the jump.
+  const watchEnd = (end: (scene: AskScene) => void) =>
+    watchAsking(askPause(signInPauseDetail('claude')), { onSleep: endingAt(end) }, { forMs: 30 * HOUR })
+
+  test('after a cancel', async () => {
+    const run = await watchEnd((scene) => (scene.resolution = { decision: 'cancel' } as ResolutionRecord))
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.minutes()).toEqual([60])
+  })
+
+  test('after a ruling', async () => {
+    const run = await watchEnd((scene) => (scene.ordinal = 1))
+    expect(run.result).toEqual({ kind: 'ruled', escalationId: 'esc-ask' })
+    expect(run.minutes()).toEqual([60])
+  })
+
+  test('after a merged pull request', async () => {
+    const run = await watchEnd((scene) => (scene.prState = 'MERGED'))
+    expect(run.result).toEqual({ kind: 'ended', state: 'merged', pr: ASK_PR })
+    expect(run.minutes()).toEqual([60])
+  })
+
+  test('after the reset', async () => {
+    const run = await watchAsking(askPause(await limitDetail(90 * MINUTE)))
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: 'esc-ask' })
+    expect(run.minutes()).toEqual([60])
+  })
+})
+
+describe('the live watch asks again', () => {
+  test('a stored escalation gets a second question in the Log after a full hour', async () => {
+    const harness = await import('./driver/dev-review-loop-harness')
+    const support = await import('./driver/person-span-support')
+    const { escalationIdFor, writePauseState } = await import('../loops/dev-review/driver/pause-resume')
+    const world = harness.makeWorld()
+    try {
+      const detail = await limitDetail(null)
+      const facts = support.escalationFactsFor(world, { reason: 'infrastructure', detail })
+      const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+      const start = Date.now()
+      let clock = start
+      const result = await harness.withWorldEnv(world, async () => {
+        support.raiseInAnotherProcess(facts)
+        writePauseState(world.runtimeDir, {
+          task: facts.task,
+          round: facts.round,
+          head: facts.head,
+          branch: facts.branch,
+          prNumber: facts.pr,
+          reason: 'infrastructure',
+          pausedAt: new Date(start).toISOString(),
+          agent: 'claude',
+          escalationId,
+          detail
+        })
+        const stop = new AbortController()
+        const watched = await watchForRuling(
+          world.runtimeDir,
+          facts.task,
+          {
+            deps: {
+              ...liveResumeDeps,
+              fetchPrState: () => 'OPEN' as const,
+              fetchNewestRulingOrdinal: () => 0,
+              fetchNewestIssueRulingOrdinal: () => 0
+            },
+            pollMs: 10 * MINUTE,
+            now: () => clock,
+            sleep: async (ms) => {
+              clock += ms
+              if (clock - start > HOUR + 15 * MINUTE) stop.abort()
+            }
+          },
+          stop.signal
+        )
+        await (await import('@harness/kernel/log/run-recorder')).runRecorder().drain()
+        return watched
+      })
+      expect(result).toEqual({ kind: 'stopped' })
+      expect(support.personRecordsOf(world).asked()).toHaveLength(2)
+    } finally {
+      harness.cleanupWorlds()
+    }
+  })
+})
