@@ -36,7 +36,8 @@ import {
   type TaskIssueValidationDeps,
   upsertDeferredFindingsIssue,
   validateForgeWrite,
-  validateIssueContent
+  validateIssueContent,
+  validateRenderedBriefForIssue
 } from '../../tools/task-contract/forge/forge-write'
 import { readFileSync } from 'node:fs'
 import { resolveMilestoneAttachTarget } from '../../tools/task-contract/forge/fetch-milestone'
@@ -2763,5 +2764,67 @@ if (args[0] === 'label' && args[1] === 'list') {
     expect(errors.map((e) => e.check)).toEqual(['forge-fetch'])
     expect(errors[0]?.message).toContain('HTTP 500')
     expect(creations()).toEqual([])
+  })
+})
+
+describe('a task list that cannot be read, at the check before a change of a published task', () => {
+  const REASON = 'error connecting to api.github.com'
+  const RETRY = 'vinaya issue edit 501 --body-file body.md'
+  const LABELS = ['vinaya/tranche:fixture-tranche']
+  let originalRepo: string | undefined
+
+  beforeEach(() => {
+    originalRepo = process.env.VINAYA_REPO
+    process.env.VINAYA_REPO = 'test-owner/test-repo'
+  })
+
+  afterEach(() => {
+    if (originalRepo === undefined) delete process.env.VINAYA_REPO
+    else process.env.VINAYA_REPO = originalRepo
+  })
+
+  const gate = (tranche: () => Promise<{ tasks: [] }>, scope?: 'pull-requests') =>
+    collectTaskIssueErrors(
+      'A body.',
+      '[fixture-tranche] 1 — Fix(cli): x',
+      LABELS,
+      RETRY,
+      501,
+      undefined,
+      {
+        computeRenderedBriefErrors: (input) => validateRenderedBriefForIssue({ ...input, forgeReads: { tranche } }),
+        runIssueChecks: async () => []
+      },
+      scope
+    )
+  const unreadable = async (): Promise<{ tasks: [] }> => {
+    throw new Error(REASON)
+  }
+  const briefFindings = (errors: CheckError[]) => errors.filter((e) => e.check === 'brief-render')
+
+  it('refuses the change with the reason and the step to run again, and no skip reason', async () => {
+    const { errors, renderSkipped } = await gate(unreadable)
+    const findings = briefFindings(errors)
+    expect(findings).toHaveLength(1)
+    expect(findings[0]?.severity).toBe('error')
+    expect(findings[0]?.message).toContain('could not be read')
+    expect(findings[0]?.message).toContain(REASON)
+    expect(findings[0]?.message).toContain('Run the same step again')
+    expect(findings[0]?.agent_recovery_prompt).toContain(RETRY)
+    expect(renderSkipped).toBeNull()
+  })
+
+  it('skips a task the list was read for and does not hold, with the same reason as before', async () => {
+    const { errors, renderSkipped } = await gate(async () => ({ tasks: [] }))
+    expect(briefFindings(errors)).toEqual([])
+    expect(renderSkipped).toContain('is not yet in tranche')
+  })
+
+  it('skips the check under the `pull-requests` scope and says the list could not be read', async () => {
+    const { errors, renderSkipped } = await gate(unreadable, 'pull-requests')
+    expect(briefFindings(errors)).toEqual([])
+    expect(renderSkipped).toContain('could not be read')
+    expect(renderSkipped).toContain(REASON)
+    expect(renderSkipped).not.toContain('is not yet in tranche')
   })
 })

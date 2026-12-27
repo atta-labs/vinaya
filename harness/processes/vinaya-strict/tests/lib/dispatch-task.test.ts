@@ -20,6 +20,8 @@ import {
   DispatchTaskError,
   dispatchTask,
   extractAgentClass,
+  gradeWidenedSurface,
+  runIssueWriteGate,
   type IssueAssignmentDeps,
   type PrepareIssueTaskDeps,
   type PrepareTaskDeps,
@@ -1550,6 +1552,42 @@ describe('validateIssueWriteGate (O2) — the real Issue write gate, exercised a
       )
     ).rejects.toThrow(MISSING_SOURCE)
     expect(posted).toEqual([])
+  })
+
+  describe('a widening with an unreadable task list', () => {
+    const REASON = 'error connecting to api.github.com'
+    const RETRY = 'vinaya task run 427'
+    const reads = {
+      tranche: async (): Promise<never> => {
+        throw new Error(REASON)
+      }
+    }
+    const liveBody = bodyWithWholeSuiteTestPlan.replace(
+      'bun test\n',
+      'bun test harness/processes/vinaya-strict/tests/lib/dispatch-task.test.ts → 0 fail (O1)\n'
+    )
+    const written: string[] = []
+    const ops = {
+      fetchIssueBody: async () => liveBody,
+      fetchIssueLabels: async () => ['vinaya/tranche:demo'],
+      writeBody: async (_issue: number, body: string) => {
+        written.push(body)
+      }
+    } as unknown as ReturnType<typeof createDispatchTrackerOps>
+
+    it('refuses the grading of the widened Surface with the reader’s reason', async () => {
+      await expect(gradeWidenedSurface(427, ['docs'], RETRY, ops, reads)).rejects.toThrow(REASON)
+    })
+
+    it('refuses the widening itself and sends no edit', async () => {
+      const { widenSurface } = createDispatchTrackerDeps(ops, undefined, reads)
+      await expect(widenSurface(427, ['docs'], RETRY)).rejects.toThrow(REASON)
+      expect(written).toEqual([])
+    })
+
+    it('does not refuse the start’s gate over the live text', async () => {
+      await runIssueWriteGate(427, RETRY, ops, reads)
+    })
   })
 })
 

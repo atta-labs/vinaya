@@ -160,7 +160,8 @@ import {
   expandGlob,
   listTrackedFiles,
   resolveBoundaryPaths,
-  resolveTrancheTaskId
+  resolveTrancheTaskId,
+  type TrancheForgeReads
 } from '../brief-assembly'
 import {
   findMilestoneAttachTargetForSlug,
@@ -3059,6 +3060,10 @@ const INFORMATIONAL_DISPATCH_BLOCKER_CLASSES: ReadonlySet<DispatchBlockerClass> 
  * that reason rather than printing a plan-time pass for a render that never
  * happened. A real `vinaya` invocation inside a cloned repo always renders.
  *
+ * **A task list that cannot be read is not a skip by default.** The edit's
+ * lookup learned nothing, so it refuses with the read's reason and the step to
+ * run again, unless the caller asks to `skip` (`onUnreadTaskList`).
+ *
  * No partition-by-rollout (`partitionBriefErrorsByRollout`): a pre-write
  * gate has no PR number to grandfather against, and `partitionBriefErrorsByRollout`'s
  * own contract treats `prNumber === null` as NOT grandfathered — every
@@ -3095,6 +3100,13 @@ function taskIdFromTitle(title: string): string | null {
  */
 export type DraftRenderContext = { tasks: readonly { id: string; issue: number | null }[] }
 
+/**
+ * What the render gate does when a published task's tranche task list cannot be
+ * read: `refuse` the change, or `skip` the check for a caller that writes no new
+ * text of its own and builds the brief itself afterwards.
+ */
+export type UnreadTaskList = 'refuse' | 'skip'
+
 export async function validateRenderedBriefForIssue(input: {
   issueNumber: number | null
   title: string
@@ -3102,6 +3114,10 @@ export async function validateRenderedBriefForIssue(input: {
   labels: string[]
   retryCommand: string
   draft?: DraftRenderContext
+  /** What a failed read of the task list does; defaults to `refuse`. */
+  onUnreadTaskList?: UnreadTaskList
+  /** The reader of the task list; defaults to the live forge. */
+  forgeReads?: Pick<TrancheForgeReads, 'tranche'>
 }): Promise<RenderedBriefValidation> {
   const renderable = canRenderBriefFromHere()
   if (!renderable.ok) return { errors: [], skipped: renderable.reason }
@@ -3151,7 +3167,29 @@ export async function validateRenderedBriefForIssue(input: {
         }
       )
     } else {
-      const taskId = await resolveTrancheTaskId(trancheSlug, input.issueNumber)
+      let taskId: string | null
+      try {
+        taskId = await resolveTrancheTaskId(trancheSlug, input.issueNumber, input.forgeReads)
+      } catch (err) {
+        const unread = `the task list of tranche \`${trancheSlug}\` could not be read from the code host (${err instanceof Error ? err.message : String(err)})`
+        if (input.onUnreadTaskList === 'skip') {
+          return {
+            errors: [],
+            skipped: `${unread}, so the brief of Issue #${input.issueNumber} could not be rendered to grade it`
+          }
+        }
+        const message = `brief-render: ${unread}, so this change to Issue #${input.issueNumber} could not be graded. Run the same step again.`
+        return {
+          errors: [
+            makeCheckError(
+              CHECK_BRIEF_RENDER,
+              message,
+              nameTheFix(message, `Run the same step again: \`${input.retryCommand}\`.`)
+            )
+          ],
+          skipped: null
+        }
+      }
       if (taskId === null) {
         return {
           errors: [],
@@ -3377,7 +3415,9 @@ export async function collectTaskIssueErrors(
   issueNumber: number | null,
   milestoneSource?: MilestoneSource,
   depsIn: TaskIssueValidationDeps = defaultTaskIssueValidationDeps,
-  collisionScope: CollisionScope = 'issues-and-pull-requests'
+  collisionScope: CollisionScope = 'issues-and-pull-requests',
+  // The `pull-requests` scope is the start's gate and a run's repairs of its own task.
+  onUnreadTaskList: UnreadTaskList = collisionScope === 'pull-requests' ? 'skip' : 'refuse'
 ): Promise<{ errors: CheckError[]; renderSkipped: string | null }> {
   const deps = { ...defaultTaskIssueValidationDeps, ...depsIn }
   const errors: CheckError[] = []
@@ -3520,7 +3560,8 @@ export async function collectTaskIssueErrors(
     title: effectiveTitle,
     body,
     labels,
-    retryCommand
+    retryCommand,
+    onUnreadTaskList
   })
   errors.push(...rendered.errors)
 
