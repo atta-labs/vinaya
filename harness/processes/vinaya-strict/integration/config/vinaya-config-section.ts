@@ -581,6 +581,12 @@ export const VINAYA_CONFIG_FRAGMENT = {
       collisionThreshold: z.number().int().nonnegative().optional(),
       reviewRoundLimit: z.number().int().positive().optional(),
       reviewAgent: z.enum(['same', 'different']).optional(),
+      // The model of a plan review round, per agent. Strict: an unknown agent
+      // is refused rather than dropped and left unused in silence.
+      reviewModel: z
+        .object({ claude: z.string().trim().min(1).optional(), codex: z.string().trim().min(1).optional() })
+        .strict()
+        .optional(),
       autoApprove: z.boolean().optional()
     })
     .optional(),
@@ -1046,6 +1052,18 @@ export function resolveReviewRoundLimit(config: VinayaSectionConfig | null): num
 /** The resolved `planning.reviewAgent`: the declared value when set, else `DEFAULT_REVIEW_AGENT`. */
 export function resolveReviewAgent(config: VinayaSectionConfig | null): ReviewAgentSetting {
   return config?.planning?.reviewAgent ?? DEFAULT_REVIEW_AGENT
+}
+
+/**
+ * The model `planning.reviewModel` names for the agent that reviews, or
+ * `undefined` when it names none for it. The review calls Claude Code
+ * `claude-code`; the configuration calls it `claude`.
+ */
+export function resolveReviewModel(
+  config: VinayaSectionConfig | null,
+  reviewer: 'claude-code' | 'codex'
+): string | undefined {
+  return config?.planning?.reviewModel?.[reviewer === 'claude-code' ? 'claude' : 'codex']
 }
 
 /** Whether `planning.autoApprove` is on: only a declared `true`. Every caller passes the default branch's configuration. */

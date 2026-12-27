@@ -63,6 +63,7 @@ import {
   resolveLocalPacingOverride,
   resolveReleaseActor as sectionResolveReleaseActor,
   resolveReviewAgent as sectionResolveReviewAgent,
+  resolveReviewModel as sectionResolveReviewModel,
   resolveReviewRoundLimit as sectionResolveReviewRoundLimit,
   resolveRoundTests as sectionResolveRoundTests,
   resolveReviewPolicy as sectionResolveReviewPolicy,
@@ -406,6 +407,10 @@ export const resolveCollisionThreshold: (config: VinayaConfig | null) => number 
 export const resolveReviewRoundLimit: (config: VinayaConfig | null) => number = sectionResolveReviewRoundLimit
 export const resolveRoundTests: (config: VinayaConfig | null) => 'change' | 'selection' = sectionResolveRoundTests
 export const resolveReviewAgent: (config: VinayaConfig | null) => 'same' | 'different' = sectionResolveReviewAgent
+export const resolveReviewModel: (
+  config: VinayaConfig | null,
+  reviewer: 'claude-code' | 'codex'
+) => string | undefined = sectionResolveReviewModel
 export const resolveRuntimeDirSetting: (config: VinayaConfig | null) => string | null = kernelResolveRuntimeDirSetting
 export const resolveTrustAnchorRuntimeDir: (
   localRuntimeDir: string,

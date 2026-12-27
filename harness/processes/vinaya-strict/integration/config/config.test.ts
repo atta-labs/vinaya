@@ -20,6 +20,7 @@ import {
   loadTrustAnchorConfigStrict,
   readPlanAutoApprove,
   resolvePlanAutoApprove,
+  resolveReviewModel,
   isCanonicalHookBlockPath,
   lintEnvDeclarations,
   loadConfigChecked as loadConfigCheckedStatic,
@@ -41,6 +42,7 @@ import {
   VinayaConfigSchema
 } from './compose'
 import type { TokensCollectTrustEntry } from './compose'
+import { CONFIG_REFERENCE } from '../config-reference'
 
 // We test config.ts functions by changing process.cwd() via chdir
 // and by testing the config path logic with temp dirs.
@@ -2113,5 +2115,33 @@ describe('planning.autoApprove', () => {
         throw new Error('no network')
       })
     ).toEqual({ on: false, unread: 'no network' })
+  })
+})
+
+describe('planning.reviewModel', () => {
+  const parse = (reviewModel: unknown) => VinayaConfigSchema.safeParse({ planning: { reviewModel } })
+
+  it('parses one or both agents, or none', () => {
+    for (const reviewModel of [{ claude: 'a' }, { codex: 'b' }, { claude: 'a', codex: 'b' }, {}])
+      expect(parse(reviewModel).success).toBe(true)
+  })
+
+  it('refuses an empty name, a name that is not text and an unknown agent', () => {
+    for (const reviewModel of [{ claude: '' }, { codex: '  ' }, { claude: 1 }, { gemini: 'a' }, 'a'])
+      expect(parse(reviewModel).success).toBe(false)
+  })
+
+  it("resolves the reviewing agent's name, and no model when nothing names one", () => {
+    const config = { planning: { reviewModel: { claude: 'a', codex: 'b' } } }
+    expect(resolveReviewModel(config, 'claude-code')).toBe('a')
+    expect(resolveReviewModel(config, 'codex')).toBe('b')
+    for (const none of [null, {}, { planning: {} }, { planning: { reviewModel: {} } }]) {
+      expect(resolveReviewModel(none, 'claude-code')).toBeUndefined()
+      expect(resolveReviewModel(none, 'codex')).toBeUndefined()
+    }
+  })
+
+  it('has a row in the configuration reference', () => {
+    expect(CONFIG_REFERENCE.some((f) => f.key === 'planning.reviewModel')).toBe(true)
   })
 })
