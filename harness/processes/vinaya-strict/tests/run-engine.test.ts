@@ -27,6 +27,8 @@ import {
   V2_NODE_STAGES
 } from '../bin/run-engine'
 import { EventEmitter } from 'node:events'
+import { dispatchDevTool, reviewerDevToolContext } from '@harness/kernel/tools/dev-tools-server'
+import { vinayaToolGrantPolicy } from '../integration/policies/vinaya-policies'
 import { generateClaudeSettings } from '@harness/kernel/adapters/agents/claude-code/settings'
 import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
 import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest'
@@ -404,7 +406,7 @@ describe('the dry run', () => {
         'bound publish-ready-for-merge harness.publish: publishRound, upsertDeferredFindingsIssue'
       )
       expect(bound).toContain(
-        'bound validate-reviewer-outputs vinaya.validate-reviewer-outputs: classifyReviewOutcome, writeHeldVerdict, buildManifestRecord'
+        'bound validate-reviewer-outputs vinaya.validate-reviewer-outputs: classifyReviewOutcome, writeHeldVerdict, buildManifestRecord, cleanupReviewerIsolationForRound'
       )
       const launches = lines.filter((line) => line.startsWith('launch '))
       expect(launches.map((line) => line.split(':')[0])).toEqual([
@@ -4889,6 +4891,74 @@ describe('the Developer refusal ledger stores each refusal reason', () => {
       expect(readRefusalReceipts(withSink.path)).toEqual(readRefusalReceipts(withoutEvent.path))
       expect(readRefusalReceipts(withSink.path)).toHaveLength(1)
     })
+  })
+
+  test('a refusal keeps its message locally, shortened and cleaned, and its Log event does not hold it', () => {
+    const home = '/Users/planted-person'
+    const token = `ghp_${'A1b2C3d4'.repeat(5)}`
+    const message = [
+      'the hook refused the push',
+      `token ${token}`,
+      `log at ${home}/work/hook.log and \`${home}\``,
+      'remote https://user:hunter2pass@example.com/x.git and postgres://admin:s3cretpass@db/x',
+      'detail '.repeat(600)
+    ].join('\n')
+    const path = ledger()
+    const events: unknown[] = []
+    recordDeveloperOutcome(
+      {
+        callId: 'm1',
+        tool: 'publish_changes',
+        outcome: {
+          ok: false,
+          errorClass: 'policy_refusal',
+          check: 'pre-push-hook',
+          retryDisposition: 'same_attempt',
+          message
+        }
+      },
+      {
+        ledgerPath: path,
+        round: 1,
+        loopId: 'loop-m',
+        runId: 'run-m',
+        home,
+        log: (event) => events.push(event),
+        narrate: () => {}
+      }
+    )
+    const [line] = readRefusalReceipts(path)
+    expect(line?.runId).toBe('run-m')
+    expect(line?.message).toContain('the hook refused the push')
+    expect(line?.message).toContain('~/work/hook.log')
+    expect(line?.message?.length).toBe(2000)
+    for (const planted of [token, home, 'hunter2pass', 's3cretpass']) expect(line?.message).not.toContain(planted)
+    expect(events).toHaveLength(1)
+    expect(JSON.stringify(events)).not.toContain('the hook refused the push')
+    expect(JSON.stringify(events)).not.toContain('detail detail')
+
+    // A line stored before a message was kept still reads.
+    appendRefusalReceipt(path, { id: 'm0', kind: 'tool_refusal', tool: 'publish_changes', check: 'commit-header' })
+    expect(readRefusalReceipts(path).map((r) => [r.id, r.message === undefined])).toEqual([
+      ['m1', false],
+      ['m0', true]
+    ])
+  })
+
+  test('the tool server hands the observer the words of a refusal', async () => {
+    let seen: string | undefined
+    await dispatchDevTool(
+      vinayaToolGrantPolicy(),
+      reviewerDevToolContext(async () => ({ ok: true, result: undefined as never })),
+      'developer',
+      'run_checks',
+      {},
+      undefined,
+      (observation) => {
+        seen = observation.outcome.ok ? undefined : observation.outcome.message
+      }
+    )
+    expect(seen).toBe('a reviewer is granted read_source only\nCall read_source, or finish the turn.')
   })
 
   test('a body refusal takes the group of its first failing error, else other', () => {

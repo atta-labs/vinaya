@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
@@ -12,7 +12,12 @@ import type { StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import type { ReadOnlySessionFacts } from '@harness/workflow/tools/read-only-session/session'
 import type { InvestigationSession } from '@harness/workflow/tools/council/investigate'
 import { decideProposal, listProposalIds, readProposal, storeProposal } from '@harness/workflow/tools/council/store'
-import { type CouncilConfig, type CouncilDeps, runCouncil } from '@harness/workflow/integration/council-command'
+import {
+  type CouncilConfig,
+  type CouncilDeps,
+  readCommitsSince,
+  runCouncil
+} from '@harness/workflow/integration/council-command'
 import { runFindings } from '../src/commands/findings'
 
 const root = mkdtempSync(join(tmpdir(), 'council-command-'))
@@ -183,6 +188,7 @@ async function harness(
       throw new Error(`connect ECONNREFUSED with ${SECRET}`)
     },
     commit: () => commit,
+    commits: readCommitsSince,
     gitUserName: () => ('gitUser' in options ? options.gitUser : 'Ada Lovelace'),
     now: () => new Date('2026-12-23T01:02:03.004Z'),
     readRecords: (runId) => [rec(`span-${runId}`, 'e1'), rec(`span-${runId}-b`, null)],
@@ -229,6 +235,78 @@ describe('vinaya council investigate', () => {
     expect(text).toContain('Expected effect: fewer refusals')
     expect(text).toContain('Decision: open')
     expect(readProposal(h.runtimeDir, id as string).commit).toBe(commit)
+  })
+
+  test('hands the kept messages, the versions and the commits over, and prints no message', async () => {
+    const message = 'the zebra hook refused the push: the branch is protected here and nowhere else, so rebase it first'
+    const files: Record<string, string> = {}
+    let repeat = false
+    const h = await harness({
+      summaries: [refused('a'), refused('b'), run('c', { processVersion: known('2') })],
+      launch: (session) => {
+        for (const path of ['log-messages/01-b.txt', 'since-finding/runs.txt', 'since-finding/commits.txt'])
+          files[path] = readFileSync(join(session.stagedDir, path), 'utf8')
+        return facts({ raw: established(repeat ? { cause: message } : {}) })
+      }
+    })
+    // `c` started when the newest run behind the finding did, so only a later one is counted.
+    await createStatisticsStore((await h.deps.place()).storeDir).put(
+      run('d', { startedAt: known('2026-12-05T00:00:00.000Z'), processVersion: known('3') })
+    )
+    mkdirSync(join(h.runtimeDir, 'developer-refusals'))
+    writeFileSync(
+      join(h.runtimeDir, 'developer-refusals', '7.jsonl'),
+      `${JSON.stringify({ id: 'x', kind: 'tool_refusal', tool: 'publish_changes', check: 'no-push', runId: 'b', message })}\n`
+    )
+
+    expect(await runCouncil('investigate', [h.key], h.deps)).toBe(0)
+    expect(files['log-messages/01-b.txt']).toContain(message)
+    expect(files['since-finding/runs.txt']).toContain('run "b", started 2026-12-02T00:00:00.000Z, process version 1')
+    expect(files['since-finding/runs.txt']).toContain('(started 2026-12-02T00:00:00.000Z): 1.\n')
+    expect(files['since-finding/runs.txt']).toContain('- 3: 1 run(s)')
+    expect(files['since-finding/commits.txt']).toContain(`first-parent history of ${commit}`)
+    await runCouncil('list', [], h.deps)
+    await runCouncil('show', [listProposalIds(h.runtimeDir)[0] as string], h.deps)
+
+    repeat = true
+    expect(await runCouncil('investigate', [h.key], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('No proposal was stored (repeats_message)')
+    expect(listProposalIds(h.runtimeDir)).toHaveLength(1)
+    expect(everything(h)).not.toContain('zebra')
+  })
+
+  test('the history is the first-parent commits since the run, newest first, with date, subject and files', () => {
+    const dir = join(root, 'history')
+    mkdirSync(dir)
+    const git = (date: string, ...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+        { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } }
+      ).trim()
+    const change = (date: string, file: string, subject: string) => {
+      writeFileSync(join(dir, file), `${subject}\n`)
+      git(date, 'add', '.')
+      git(date, 'commit', '-q', '-m', subject)
+    }
+    git('2026-01-01T00:00:00Z', 'init', '-q', '-b', 'main')
+    change('2026-01-01T00:00:00Z', 'old.txt', 'before the run')
+    git('2026-01-02T00:00:00Z', 'checkout', '-q', '-b', 'side')
+    change('2026-03-01T00:00:00Z', 'side.txt', 'on the side branch')
+    git('2026-03-01T00:00:00Z', 'checkout', '-q', 'main')
+    change('2026-03-02T00:00:00Z', 'main.txt', 'on main')
+    git('2026-03-03T00:00:00Z', 'merge', '-q', '--no-ff', '-m', 'merge the side', 'side')
+    const head = git('2026-03-03T00:00:00Z', 'rev-parse', 'HEAD')
+
+    const { commits, shallow } = readCommitsSince(dir, '2026-02-01T00:00:00.000Z', head)
+    expect(shallow).toBe(false)
+    expect(commits.map((c) => [c.subject, c.files])).toEqual([
+      ['merge the side', ['side.txt']],
+      ['on main', ['main.txt']]
+    ])
+    expect(commits[0]?.id).toBe(head)
+    expect(Date.parse(commits[0]?.date ?? '')).toBe(Date.parse('2026-03-03T00:00:00Z'))
+    expect(() => readCommitsSince(dir, '2026-02-01T00:00:00.000Z', 'f'.repeat(40))).toThrow()
   })
 
   test('says once, before the session, that it started', async () => {

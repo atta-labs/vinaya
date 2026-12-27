@@ -97,8 +97,8 @@ export function investigationJsonSchema(): Record<string, unknown> {
 export type InvestigationBinding = {
   /** The records handed over, by run id, each record by its id (event id, else span id). */
   readonly handed: ReadonlyMap<string, ReadonlySet<string>>
-  /** The folder of the copy that holds the handed record files; a code citation never points into it. */
-  readonly recordsFolder: string
+  /** The folders of the copy that hold handed files (records, messages, history); a code citation never points into one. */
+  readonly handedFolders: readonly string[]
   /** The number of lines of a file of the commit, or `null` when the path is not a file of it. */
   readonly lineCount: (path: string) => number | null
 }
@@ -174,8 +174,10 @@ export function citationErrors(citation: Citation, binding: InvestigationBinding
       }
       const path = insidePath(citation.path)
       if (path === null) return [`${citation.path} is not a path inside the commit`]
-      if (path === binding.recordsFolder || path.startsWith(`${binding.recordsFolder}/`)) {
-        return [`${citation.path} is a handed record file, not code of the commit`]
+      // Folded, because a file system that ignores case opens a handed file under any spelling.
+      const folded = path.toLowerCase()
+      if (binding.handedFolders.some((folder) => folded === folder || folded.startsWith(`${folder}/`))) {
+        return [`${citation.path} is a handed file, not code of the commit`]
       }
       const lines = binding.lineCount(path)
       if (lines === null) return [`${citation.path} is not a file of the commit`]
