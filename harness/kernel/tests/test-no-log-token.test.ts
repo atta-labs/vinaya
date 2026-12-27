@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Glob } from 'bun'
 
-const ROOT = resolve(import.meta.dir, '..')
+const ROOT = resolve(import.meta.dir, '../../..')
 
 /** The folders a test run starts in: the root, the two halves of the tooling and every workspace with a test. */
 function testFolders(): string[] {

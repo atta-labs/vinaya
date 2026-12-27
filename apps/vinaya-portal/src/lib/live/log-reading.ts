@@ -18,7 +18,7 @@ import {
   type LivePictureReply,
   type LiveTerminalReply
 } from './wire'
-import { withoutHomeName } from './home-name'
+import { withoutHomeName, withoutHomeNames } from './home-name'
 
 /* The live page's one way to the Log. It holds a single Mission Control picture of a single repository per server
    instance, read with Studio's own reading, and brings it up to date when a request finds it old. It keeps no timer, so
@@ -198,8 +198,8 @@ export function createLiveReading({
         type: 'snapshot',
         generation: 1,
         // A source failure's own words name this server's settings: the page is told only that the Log is not followed.
-        repositories: [{ ...view, status: { ...view.status, reason: null } }],
-        finished: (snapshot.left ?? []).map((task) => taskView(task, SERVER_TIME_ZONE)),
+        repositories: [withoutHomeNames({ ...view, status: { ...view.status, reason: null } })],
+        finished: withoutHomeNames((snapshot.left ?? []).map((task) => taskView(task, SERVER_TIME_ZONE))),
         readAt: reading.readAt
       }
     },

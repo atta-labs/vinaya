@@ -464,11 +464,17 @@ function summarizeSeats(
       .split(',')
       .map((m) => m.trim())
       .filter((m) => m !== '' && !codingAgents.has(m))
-  const exact = new Map<string, string>()
+  const reportedFor = new Map<string, Set<string>>()
   for (const span of spans) {
     const asked = str(span.attributes, A.requestModel)
     const [reported, ...more] = namedIn(str(span.attributes, A.responseModel))
-    if (asked !== null && reported !== undefined && more.length === 0) exact.set(asked, reported)
+    if (asked !== null && reported !== undefined && more.length === 0)
+      reportedFor.set(asked, (reportedFor.get(asked) ?? new Set()).add(reported))
+  }
+  // A name two turns reported as different exact models says nothing about a third: it stays as asked.
+  const exact = (asked: string): string => {
+    const reported = [...(reportedFor.get(asked) ?? [])]
+    return reported.length === 1 ? (reported[0] as string) : asked
   }
   const seats: SeatSummary[] = []
   const all: Interval[] = []
@@ -495,7 +501,7 @@ function summarizeSeats(
     const ofTurns = own.flatMap((r) => {
       const reported = namedIn(str(r.attributes, A.responseModel))
       if (reported.length > 0) return reported
-      return namedIn(str(r.attributes, A.requestModel)).map((asked) => exact.get(asked) ?? asked)
+      return namedIn(str(r.attributes, A.requestModel)).map(exact)
     })
     const models = new Set<string>(ofTurns.length > 0 ? ofTurns : namedIn(fromStart))
     for (const span of mine) {

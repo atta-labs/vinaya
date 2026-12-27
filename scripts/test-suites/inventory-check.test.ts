@@ -116,7 +116,7 @@ describe('the committed inventory validates against this repository', () => {
         'harness/processes/vinaya-strict',
         'harness/processes/vinaya-strict/integration/test-preload.ts'
       ],
-      ['packages/cms/src/logo/brand-logo.test.ts', 'cms', 'bun', 'packages/cms', null]
+      ['packages/cms/src/logo/brand-logo.test.ts', 'cms', 'bun', 'packages/cms', 'scripts/test-no-log-token.ts']
     ]
     for (const [id, suite, runner, cwd, preload] of expectations)
       expect(byId.get(id), id).toMatchObject({ suite, runner, cwd, preload })

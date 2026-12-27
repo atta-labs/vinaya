@@ -863,6 +863,15 @@ describe('summarizeRun: seats', () => {
         agent('seat-a', 120, 130, { [A.requestModel]: 'sonnet', [A.responseModel]: 'claude-sonnet-5-5' })
       ])
     ).toEqual(['claude-sonnet-5-5', 'model-x'])
+    // Asked for one name and reported as two exact models, the turn that reported none keeps the name.
+    expect(
+      seatA([
+        ...named('claude'),
+        agent('seat-a', 110, 120, { [A.requestModel]: 'sonnet', [A.responseModel]: 'claude-sonnet-5-5' }),
+        agent('seat-a', 120, 130, { [A.requestModel]: 'sonnet', [A.responseModel]: 'claude-sonnet-5-6' }),
+        agent('seat-a', 130, 140, { [A.requestModel]: 'sonnet' })
+      ])
+    ).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-6', 'sonnet'])
     // One turn that used two models reports both in one value.
     expect(seatA([...named('claude'), agent('seat-a', 110, 120, { [A.responseModel]: 'model-x,model-y' })])).toEqual([
       'model-x',
