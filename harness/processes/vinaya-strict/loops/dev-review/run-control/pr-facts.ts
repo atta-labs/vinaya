@@ -511,6 +511,26 @@ function loggedCheckError(line: string): LoggedCheckError | null {
   }
 }
 
+/** A line of a job's log or of a hook's output, without color codes and the runner's prefix. */
+const plainLogLine = (raw: string): string => stripVTControlCharacters(raw).replace(RUNNER_LINE_PREFIX, '').trimEnd()
+
+/** The errors (never the warnings) printed for each check, by its name. */
+function loggedErrorsByCheck(log: string): Map<string, LoggedCheckError[]> {
+  const byCheck = new Map<string, LoggedCheckError[]>()
+  for (const raw of log.split('\n')) {
+    const error = loggedCheckError(plainLogLine(raw))
+    if (error?.severity !== 'error') continue
+    const own = byCheck.get(error.check)
+    if (own) own.push(error)
+    else byCheck.set(error.check, [error])
+  }
+  return byCheck
+}
+
+/** Whether one check's errors, at least one, all report the code host's silence. */
+const reportsSilentHost = (errors: readonly LoggedCheckError[]): boolean =>
+  errors.length > 0 && errors.every((error) => HOST_SILENT_REPORT.test(error.message))
+
 /**
  * Whether a failed job's log shows it is red only because the code host gave no answer: at least one blocking check
  * printed `✗`, and every one of them has at least one error line, all labelled `severity:infra`. An advisory check, and
@@ -518,24 +538,32 @@ function loggedCheckError(line: string): LoggedCheckError | null {
  * can write, so a yes may only ever lead to a rerun or a pause, never to a pass.
  */
 export function logShowsSilentHost(log: string): boolean {
-  const failed: { check: string; advisory: boolean }[] = []
-  const errors: LoggedCheckError[] = []
-  for (const raw of log.split('\n')) {
-    const line = stripVTControlCharacters(raw).replace(RUNNER_LINE_PREFIX, '').trimEnd()
-    const result = FAILED_CHECK_RESULT_LINE.exec(line)
-    if (result) failed.push({ check: result[1] ?? '', advisory: line.endsWith('— advisory') })
-    const error = loggedCheckError(line)
-    if (error?.severity === 'error') errors.push(error)
-  }
+  const errors = loggedErrorsByCheck(log)
   let blocking = 0
-  for (const { check, advisory } of failed) {
-    if (advisory) continue
-    const own = errors.filter((error) => error.check === check)
+  for (const raw of log.split('\n')) {
+    const line = plainLogLine(raw)
+    const result = FAILED_CHECK_RESULT_LINE.exec(line)
+    if (!result || line.endsWith('— advisory')) continue
+    const own = errors.get(result[1] ?? '') ?? []
     if (own.length > 0 && own.every((error) => error.pending === true)) continue
-    if (own.length === 0 || !own.every((error) => HOST_SILENT_REPORT.test(error.message))) return false
+    if (!reportsSilentHost(own)) return false
     blocking++
   }
   return blocking > 0
+}
+
+/**
+ * Whether each of these blocking checks of a refused push failed only because the code host gave no answer, read from
+ * the push's whole output. Unlike a red job, an error that waits for a person is no silence here: nothing leaves its
+ * check out. The output is text the change under test can write, so a yes may only ever lead to a second push or a
+ * pause, never to a pass.
+ */
+export function checksShowSilentHost(output: string, checks: readonly string[]): boolean {
+  const errors = loggedErrorsByCheck(output)
+  return checks.every((check) => {
+    const own = errors.get(check) ?? []
+    return reportsSilentHost(own) && !own.some((error) => error.pending === true)
+  })
 }
 
 /** `logShowsSilentHost` over the job's whole log, never a shortened excerpt; false when the log cannot be read. */

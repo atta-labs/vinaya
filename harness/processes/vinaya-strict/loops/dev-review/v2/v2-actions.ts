@@ -29,6 +29,7 @@ import {
   MAX_FAILURE_EXCERPT_TOTAL_CHARS,
   readFailedCheckExcerpt,
   readJobRedOnlyForSilentHost,
+  checksShowSilentHost,
   renderFailureExcerpt,
   sanitizeForgeText
 } from '../run-control/pr-facts'
@@ -1060,14 +1061,27 @@ function namedChecks(names: readonly string[]): string {
   return `${shown.join(', ')}${names.length > shown.length ? `, and ${names.length - shown.length} more` : ''}`
 }
 
+/** The blocking checks of a refused push that judged nothing: out of their time, or without an answer from the host. */
+type UnjudgedStop = { timedOut: string[]; silent: string[] }
+
 /**
- * The checks that ran out of their time, when nothing else stopped this refused push: it was not stopped at its own
- * limit, it names no test file, the hook's last line names the checks, and no blocking check failed. Null otherwise.
+ * The checks that stopped this refused push without judging the code, when nothing else stopped it: it was not stopped
+ * at its own limit, it names no test file, the hook's last line names the checks, and every blocking check that failed
+ * did so only because the code host gave no answer. Null otherwise.
  */
-function onlySlowChecks(gate: ReadyGateResult): string[] | null {
+function unjudgedStop(gate: ReadyGateResult): UnjudgedStop | null {
   if (gate.passed || gate.timedOut || (gate.failed !== 'all' && gate.failed.length > 0)) return null
   const stop = readPushHookStop(gate.output)
-  return stop.part === 'checks' && stop.failed.length === 0 && stop.timedOut.length > 0 ? stop.timedOut : null
+  if (stop.part !== 'checks' || stop.failed.length + stop.timedOut.length === 0) return null
+  return checksShowSilentHost(gate.output, stop.failed) ? { timedOut: stop.timedOut, silent: stop.failed } : null
+}
+
+/** What an unjudged stop's checks met, each kind with its names. */
+function unjudgedChecksText({ timedOut, silent }: UnjudgedStop): string {
+  return [
+    ...(silent.length > 0 ? [`GitHub gave no answer to checks (${namedChecks(silent)})`] : []),
+    ...(timedOut.length > 0 ? [`checks ran out of their time (${namedChecks(timedOut)})`] : [])
+  ].join(' and ')
 }
 
 /**
@@ -1301,16 +1315,17 @@ export async function readyPush(
     })
   let started = now()
   let rawGate = await runGate()
-  let slowChecks = onlySlowChecks(rawGate)
-  // A push that only slow checks stopped says nothing about the code: the same push is made once more.
-  if (slowChecks !== null) {
+  let unjudged = unjudgedStop(rawGate)
+  const firstUnjudged = unjudged
+  // A push stopped only by checks that judged nothing says nothing about the code: the same push is made once more.
+  if (unjudged !== null) {
     context.signal?.throwIfAborted()
     fns.log?.(
-      `ready push: only checks that ran out of their time stopped the push of ${head.slice(0, 12)} (${namedChecks(slowChecks)}); pushing it once more`
+      `ready push: the push of ${head.slice(0, 12)} was stopped without judging the code: ${unjudgedChecksText(unjudged)}; pushing it once more`
     )
     started = now()
     rawGate = await runGate()
-    slowChecks = onlySlowChecks(rawGate)
+    unjudged = unjudgedStop(rawGate)
   }
   // A refused push whose failing files all rule flaky, pre-existing or environment is no send-back: the file-level test rule.
   const ruled = await ruleReadyFailures(fns, rawGate, head, started, context.signal)
@@ -1461,10 +1476,16 @@ export async function readyPush(
       })
     }
   }
-  if (slowChecks !== null) {
+  if (unjudged !== null) {
     // Stopped the same way twice: the approved head and both verdicts stay, and the failure count is not raised.
-    const detail = `checks ran out of their time (${namedChecks(slowChecks)}) on both ready pushes of ${head}; the approved code was not changed, and the same head is pushed again on the retry.`
-    pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'other' })
+    const silent = unjudged.silent.length > 0
+    const pushes = silent || (firstUnjudged?.silent.length ?? 0) > 0 ? 'the second ready push' : 'both ready pushes'
+    const detail = `${unjudgedChecksText(unjudged)} on ${pushes} of ${head}; the approved code was not changed, and the same head is pushed again on the retry.`
+    pauseThrough(task, 'ready-push', {
+      reason: 'infrastructure',
+      detail,
+      cause: silent ? 'forge-unreadable' : 'other'
+    })
     // A refusal leaves this step unrecorded, so the retry runs it again on the same head: a recorded result would
     // send the run on to a Developer turn for a failure that is no code's.
     return {
@@ -1473,7 +1494,7 @@ export async function readyPush(
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
         readyPushFailures: latestRecord(results)?.readyPushFailures ?? 0,
         decision: { type: 'pause', reason: 'infrastructure', detail },
-        outcome: 'checks-timed-out',
+        outcome: silent ? 'checks-unanswered' : 'checks-timed-out',
         head,
         events
       })
