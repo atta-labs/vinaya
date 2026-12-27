@@ -602,8 +602,9 @@ moment this run is about to write into that same folder.
 
 The same sweep also removes finished task **worktrees** from the repository's
 `.worktrees/` folder — every task run gets its own checkout with its own
-installed dependencies, and nothing else ever removes it, so a busy machine
-fills its disk. The branch is read from `git worktree list --porcelain`,
+installed dependencies, and a worktree its own run did not remove as it ended
+("A run removes its own finished worktree when it ends", below) stays until this
+sweep. The branch is read from `git worktree list --porcelain`,
 never from the folder's name; worktrees outside `.worktrees/` are never
 looked at. A worktree is removed only when its branch's pull request is
 merged or closed AND its branch has no commit the remote lacks (its HEAD is
@@ -663,6 +664,39 @@ records, then returns the signal's exit code, and the process's exit cuts the
 unfinished sweep. A later run does what was left, in its own start-of-run
 sweep: it judges a folder left half removed again, and settles the old runs'
 records that are still open.
+
+## A run removes its own finished worktree when it ends
+
+A run of flow version 2 whose task's pull request is merged or closed removes
+the task's worktree itself, without waiting for another task's start. The
+supervising process does it (`superviseLive`, `run-engine.ts`), as its last
+step: after its child has exited and after it released its driver reservation,
+since the child's own live lock would keep the worktree and its agents may still
+be ending. A start and a resume both hand the removal in, from the runner's own
+entry; a supervised run handed none removes nothing.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:removeWorktree: liveRemoveWorktree -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-sweep.ts contains:export async function removeFinishedTaskWorktree( -->
+`removeFinishedTaskWorktree` (`run-control/task-sweep.ts`) takes that one task
+and decides the worktree of its branch by the same rules as the sweep above,
+read a second time immediately before the removal. It is kept when it has
+uncommitted changes or a commit the remote lacks, is locked, its pull request is
+open or missing, a live driver lock names the task (another run of it), or any
+of this cannot be read. The pull request's state decides, not how the run ended:
+a pull request merged while its run was halted counts. The removal is never
+forced.
+
+Only the worktree goes. The task folder and the Engine run folder, with the
+driver log, the control records and the agents' sessions, stay for the sweep at
+the next start, and so does everything else that is left. A run that `SIGINT`
+or `SIGTERM` stopped, whether the signal reached the supervisor or the child,
+removes nothing. The removal never changes the run's exit code and is waited for
+two minutes at most. The driver log gets one line: the worktree was removed, or
+it was kept or could not be removed, with the reason.
+
+A run of flow version 1 has no supervising process, and a pull request merged
+after its run has ended has no run left to act: both worktrees wait for the
+sweep at the next start.
 
 ## One driver per task
 
