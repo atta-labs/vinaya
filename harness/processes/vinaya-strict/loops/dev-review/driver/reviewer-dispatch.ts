@@ -621,14 +621,21 @@ export function writeHeldVerdict(
 }
 
 /** The round's recorded round tests section, in that round's own run folder beside its held verdicts — never in a reviewer's candidate copy or the worktree. */
-export function roundTestsPath(root: string, task: number, round: number): string {
-  return runPath(root, task, { area: 'round', round, file: 'round-tests.md' })
+export function roundTestsPath(root: string, task: number, round: number, kind?: 'before-review-refusal'): string {
+  const file = kind === 'before-review-refusal' ? 'round-tests-before-review-refusal.md' : 'round-tests.md'
+  return runPath(root, task, { area: 'round', round, file })
 }
 
 /** Writes the round's round tests section for the next round's reviewers; the caller renders it from the recorded result. */
-export function writeRoundTestsSection(root: string, task: number, round: number, section: string): void {
+export function writeRoundTestsSection(
+  root: string,
+  task: number,
+  round: number,
+  section: string,
+  kind?: 'before-review-refusal'
+): void {
   ensureRunDir(runPath(root, task, { area: 'round', round }), root)
-  writeFileSync(roundTestsPath(root, task, round), section, 'utf8')
+  writeFileSync(roundTestsPath(root, task, round, kind), section, 'utf8')
 }
 
 /** The small selection a head's local checks ran before any reviewer, with the section the reviewers read of it. */
@@ -681,18 +688,29 @@ export function readPreReviewTests(root: string, task: number): PreReviewTests |
  * avoid: never guess).
  */
 export function buildPriorRoundFindingsText(root: string, task: number, round: number): string {
-  if (round <= 1) return 'This is round 1 — there is no prior round.'
+  // A red local check sends the Developer back within the same review round.
+  const refused = readIfExists(roundTestsPath(root, task, round, 'before-review-refusal'))
+  const redLocalCheck = refused ? `## Earlier tests that blocked before review\n\n${refused.trimEnd()}` : null
+  if (round <= 1)
+    return ['This is round 1 — there is no prior round.', redLocalCheck].filter(Boolean).join('\n\n---\n\n')
   const reviewerBody = readIfExists(heldVerdictPath(root, task, round - 1, 'reviewer'))
   const securityBody = readIfExists(heldVerdictPath(root, task, round - 1, 'security'))
   // The loop's own test record for the previous round, when its round test step recorded one: the same text for both roles.
   const roundTests = readIfExists(roundTestsPath(root, task, round - 1))
   if (!reviewerBody && !securityBody) {
-    return `No held verdict survives on disk from round ${round - 1} — its findings could not be recovered.${roundTests ? `\n\n---\n\n${roundTests.trimEnd()}` : ''}`
+    return [
+      `No held verdict survives on disk from round ${round - 1} — its findings could not be recovered.`,
+      roundTests?.trimEnd(),
+      redLocalCheck
+    ]
+      .filter(Boolean)
+      .join('\n\n---\n\n')
   }
   return [
     reviewerBody ? `## Code-reviewer verdict — round ${round - 1}\n\n${reviewerBody}` : null,
     securityBody ? `## Security verdict — round ${round - 1}\n\n${securityBody}` : null,
-    roundTests ? roundTests.trimEnd() : null
+    roundTests ? roundTests.trimEnd() : null,
+    redLocalCheck
   ]
     .filter((s): s is string => s !== null)
     .join('\n\n---\n\n')

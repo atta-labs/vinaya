@@ -92,6 +92,7 @@ import {
 import {
   changedReviewInputs,
   classifyRoundTestFailure,
+  ROUND_TEST_FILE_BUDGET_MS,
   type RecordedRoundTestFailure
 } from '@harness/workflow/executing/actions'
 import { briefHash, type ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
@@ -3526,6 +3527,7 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       cfg: {
         headLock?: boolean
         baseFile?: string
+        stableTest?: string
         noStartLine?: boolean
         /** The runner groups the run's recorded selection carries. */
         groups?: { runner: string; cwd: string; tests: string[] }[]
@@ -3536,7 +3538,10 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       } = {}
     ) => {
       const dir = repo()
-      for (const [path, text] of Object.entries(BASE_FILES)) {
+      for (const [path, text] of Object.entries({
+        ...BASE_FILES,
+        ...(cfg.stableTest !== undefined ? { 'stable.test.ts': cfg.stableTest } : {})
+      })) {
         mkdirSync(dirname(join(dir, path)), { recursive: true })
         writeFileSync(join(dir, path), text)
       }
@@ -3769,6 +3774,141 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       )
       expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
     }, 120_000)
+
+    // Let real isolated test processes run while controlling only their shared file budget.
+    const timeAfterThreePasses = (stop: 'during attempt' | 'between attempts') => {
+      const start = Date.now()
+      let now = start
+      let fileRuns = 0
+      return {
+        now: () => now,
+        deadlineAt: start + 4 * ROUND_TEST_FILE_BUDGET_MS,
+        deadlineMs: 4 * ROUND_TEST_FILE_BUDGET_MS,
+        startDeadline: (fire: () => void, ms: number) => {
+          if (ms === ROUND_TEST_FILE_BUDGET_MS) {
+            fileRuns++
+            if (stop === 'during attempt' && fileRuns === 4) fire()
+            if (stop === 'between attempts' && fileRuns === 3) now += ROUND_TEST_FILE_BUDGET_MS
+          }
+          return () => {}
+        }
+      }
+    }
+
+    test.each(['during attempt', 'between attempts'] as const)(
+      'three isolated passes until the time ran out are recorded and logged when time runs out %s',
+      async (stop) => {
+        const { dir, head, base } = repoAtBase(['stable.test.ts'])
+        const logs: string[] = []
+        const result = await runRoundTestsLive({
+          ...common(dir),
+          ...timeAfterThreePasses(stop),
+          head,
+          log: (line) => logs.push(line)
+        })
+        expect(result.outcome).toBe('failed')
+        expect(result.firstFailure).toMatchObject({
+          changed: false,
+          atHead: { attempts: Array.from({ length: 3 }, () => ({ outcome: 'passed' })), timedOut: true },
+          atBase: { outcome: 'passed' }
+        })
+        expect(logs.at(-1)).toContain(
+          `flaky, passing 3 isolated head attempts and the base ${base.slice(0, 12)} run: stable.test.ts`
+        )
+      },
+      60_000
+    )
+
+    test.each(['passed', 'failed'] as const)(
+      'three isolated passes until the time ran out cannot hide a fourth attempt that reported a failure with a %s base',
+      async (baseOutcome) => {
+        const marker = join(fixtureDir('reported-before-timeout-'), 'reported')
+        const { dir, head } = repoAtBase(['stable.test.ts'], {
+          noCaseLines: true,
+          stableTest: `
+import { expect, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
+const report = process.env.VINAYA_JUNIT_REPORT
+const fourth = report?.endsWith('/round-head-junit/0-4.xml')
+const redBase = ${baseOutcome === 'failed'} && report?.includes('/round-base-junit/')
+test('stable', () => expect(fourth || redBase).toBe(false))
+test('hang after the first case reported its result', async () => {
+  if (!fourth) return
+  writeFileSync(${JSON.stringify(marker)}, '')
+  await Bun.sleep(120_000)
+}, 300_000)
+`
+        })
+        const start = Date.now()
+        let fileRuns = 0
+        const logs: string[] = []
+        const result = await runRoundTestsLive({
+          ...common(dir),
+          head,
+          now: () => start,
+          deadlineMs: 4 * ROUND_TEST_FILE_BUDGET_MS,
+          startDeadline: (fire, ms) => {
+            if (ms !== ROUND_TEST_FILE_BUDGET_MS || ++fileRuns !== 4) return () => {}
+            const poll = setInterval(() => {
+              if (existsSync(marker)) fire()
+            }, 50)
+            const fallback = setTimeout(fire, 10_000)
+            return () => {
+              clearInterval(poll)
+              clearTimeout(fallback)
+            }
+          },
+          log: (line) => logs.push(line)
+        })
+        expect(result.firstFailure).toMatchObject({
+          changed: false,
+          names: [],
+          atHead: {
+            timedOut: true,
+            attempts: [
+              ...Array.from({ length: 3 }, () => ({ outcome: 'passed' })),
+              { outcome: 'failed', failedNames: ['stable'] }
+            ]
+          },
+          atBase: { outcome: baseOutcome }
+        })
+        expect(logs.at(-1)).not.toContain('flaky')
+        expect(logs.at(-1)).not.toContain('pre-existing')
+      },
+      60_000
+    )
+
+    test('the ready push keeps five isolated passes even when an unchanged file runs out of time', async () => {
+      const tests = ['stable.test.ts']
+      const { dir, head, base } = repoAtBase(tests)
+      const gate = {
+        passed: false,
+        output: 'stable.test.ts:\n(fail) stable [0.10ms]\n',
+        selection: {
+          version: 1,
+          head,
+          selected: [join(dir, 'stable.test.ts')],
+          mode: 'full',
+          fullCount: 1,
+          native: { base, baseKind: 'merge-base', groups: [{ tests, runner: 'bun', cwd: '.' }] }
+        },
+        failed: [join(dir, 'stable.test.ts')],
+        wallMs: 1
+      } as unknown as Parameters<typeof classifyReadyFailuresLive>[0]['gate']
+      const ruling = await classifyReadyFailuresLive({
+        ...common(dir),
+        ...timeAfterThreePasses('between attempts'),
+        head,
+        gate
+      })
+      expect(ruling.files).toHaveLength(1)
+      expect(ruling.files[0]).toMatchObject({
+        classification: 'blocking',
+        changed: false,
+        atHead: { attempts: Array.from({ length: 3 }, () => ({ outcome: 'passed' })), timedOut: true },
+        atBase: { outcome: 'passed' }
+      })
+    }, 60_000)
 
     test('the ready gate rules each failing file at the exact head and the recorded selection base', async () => {
       const { dir, head, base } = repoAtBase(['stable.test.ts'])
@@ -4096,6 +4236,47 @@ describe('classifying a failing round test file from its reruns', () => {
 
   test('five green head attempts and a green base run are flaky', () => {
     expect(classOf({ atHead: fiveGreen, atBase: green })).toBe('flaky')
+  })
+
+  const threeGreen = { attempts: fiveGreen.attempts.slice(0, 3), timedOut: true as const }
+
+  test('three isolated passes until the time ran out take precedence over a round budget kill', () => {
+    const file = failure({ changed: false, budgetKilled: ['case one'], atHead: threeGreen, atBase: green })
+    expect(classifyRoundTestFailure(file, BASE, { environment: true, allowTimeLimitedFlakes: true })).toMatchObject({
+      classification: 'flaky',
+      reason: 'it passed 3 isolated attempts at the head and passes at the base commit'
+    })
+    expect(classifyRoundTestFailure(file, BASE, { environment: true }).classification).toBe('environment')
+    expect(classifyRoundTestFailure(file, BASE).classification).toBe('blocking')
+  })
+
+  test.each([3, 4])('three isolated passes until the time ran out clear the round with %i passes', (count) => {
+    const file = failure({
+      changed: false,
+      atHead: { ...threeGreen, attempts: fiveGreen.attempts.slice(0, count) },
+      atBase: green
+    })
+    const options = { allowTimeLimitedFlakes: true }
+    expect(classifyRoundTestFailure(file, BASE, options).classification).toBe('flaky')
+    expect(classifyRoundTestFailure(file, BASE).classification).toBe('blocking')
+  })
+
+  const stillBlocking: Array<[string, Partial<RecordedRoundTestFailure>]> = [
+    ['only two passes', { atHead: { ...threeGreen, attempts: threeGreen.attempts.slice(0, 2) } }],
+    ['a failed attempt', { atHead: { ...threeGreen, attempts: [...threeGreen.attempts, { outcome: 'failed' }] } }],
+    [
+      'an attempt with no verdict',
+      { atHead: { ...threeGreen, attempts: [...threeGreen.attempts, { outcome: 'none' }] } }
+    ],
+    ['a cancel', { atHead: { attempts: threeGreen.attempts, detail: 'cancelled' } }],
+    ['a changed file', { changed: true }],
+    ['an unread change set', { changed: undefined }],
+    ['a base run without a verdict', { atBase: { outcome: 'none' } }],
+    ['an older record without the time field', { atHead: { attempts: threeGreen.attempts } }]
+  ]
+  test.each(stillBlocking)('three isolated passes until the time ran out do not clear %s', (_label, extra) => {
+    const file = failure({ changed: false, atHead: threeGreen, atBase: green, ...extra })
+    expect(classifyRoundTestFailure(file, BASE, { allowTimeLimitedFlakes: true }).classification).toBe('blocking')
   })
 
   test('a changed or added file blocks whatever its reruns say', () => {

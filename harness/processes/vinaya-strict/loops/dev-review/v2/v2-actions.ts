@@ -10,7 +10,11 @@ import {
   writePreReviewTests,
   writeRoundTestsSection
 } from '../driver/reviewer-dispatch'
-import { roundTestFailureOf } from '@harness/workflow/executing/developer-prompt'
+import {
+  flakyRoundTestSummary,
+  roundTestFailureOf,
+  TESTS_FIRST_RED_HEADER
+} from '@harness/workflow/executing/developer-prompt'
 import { reviewOrderOf } from './review-order'
 import {
   checkPremiseAtHead,
@@ -138,6 +142,7 @@ import {
   blockingRoundTests,
   environmentRoundTests,
   flakyRoundTests,
+  hasTimeLimitedRoundFlake,
   preExistingRoundTests,
   recordedDispatch,
   recordedRoundTests,
@@ -525,6 +530,7 @@ function recordedRerunFacts(failure: RoundTestFailure): {
       ? {
           atHead: {
             attempts,
+            ...(failure.atHead.timedOut === true ? { timedOut: true } : {}),
             ...(failure.atHead.detail !== undefined ? { detail: sanitizeForgeText(failure.atHead.detail, 300) } : {})
           }
         }
@@ -593,15 +599,26 @@ const GATE_OUTPUT_QUOTED_CHARS = 4000
  * each long line, then the list of further failing files (the blocking ones kept longest).
  */
 function redBeforeReviewersText(recorded: RecordedRoundTests): string {
-  const text = (result: RecordedRoundTests['result'], lineLimit: number = GATE_OUTPUT_QUOTED_CHARS): string => {
-    const told = roundTestFailureOf({
-      'dispatch-reviewers': {
-        stdout: JSON.stringify({ round: recorded.round, attempt: 1, inputs: { manifest: { headSha: recorded.head } } })
-      },
-      'run-round-tests': { stdout: JSON.stringify({ ...recorded, result }) }
-    } as unknown as Results)
+  const text = (
+    result: RecordedRoundTests['result'],
+    lineLimit: number = GATE_OUTPUT_QUOTED_CHARS,
+    includeFlaky = true
+  ): string => {
+    const told = roundTestFailureOf(
+      {
+        'dispatch-reviewers': {
+          stdout: JSON.stringify({
+            round: recorded.round,
+            attempt: 1,
+            inputs: { manifest: { headSha: recorded.head } }
+          })
+        },
+        'run-round-tests': { stdout: JSON.stringify({ ...recorded, result }) }
+      } as unknown as Results,
+      includeFlaky
+    )
     return [
-      "The round's small selection of tests ran before any reviewer started, and it is red.",
+      TESTS_FIRST_RED_HEADER,
       (told ?? '')
         .replace('on the head both reviewers judged', 'on this head')
         .replace(` (finding ${ROUND_TEST_FINDING_ID})`, '')
@@ -628,19 +645,33 @@ function redBeforeReviewersText(recorded: RecordedRoundTests): string {
         : {})
     }
   }
-  const lineLimit = 300
+  if (fits(text(result))) return text(result)
+  const summary = flakyRoundTestSummary(recorded.result, false, true)
+  const suffix = summary ? `\n\n${summary}` : ''
+  const truncated = '\nAdditional details about recorded files were shortened for this handoff.'
+  // Allow space for a blocking file and the true omissions even when the full flaky paths use the rest of the budget.
+  const budget = Math.max(1200, GATE_OUTPUT_QUOTED_CHARS - suffix.length - truncated.length)
   const blocking = new Set(blockingRoundTests(result))
-  const others = [...(result.otherFailures ?? [])].sort(
+  const files = [...(result.firstFailure ? [result.firstFailure] : []), ...(result.otherFailures ?? [])].sort(
     (a, b) => Number(blocking.has(b.test)) - Number(blocking.has(a.test))
   )
-  let omitted = result.otherFailuresOmitted ?? 0
-  result = { ...result, otherFailures: others }
-  while (!fits(text(result, lineLimit)) && others.length > 0) {
+  const [first, ...others] = files
+  const render = () => text({ ...result, ...(first ? { firstFailure: first } : {}), otherFailures: others }, 300, false)
+  let shortenedText = render()
+  while (shortenedText.length > budget && others.length > 0) {
     others.pop()
-    omitted += 1
-    result = { ...result, otherFailures: others, otherFailuresOmitted: omitted }
+    shortenedText = render()
   }
-  return text(result, lineLimit).slice(0, GATE_OUTPUT_QUOTED_CHARS)
+  return `${shortenedText.slice(0, budget)}${truncated}${suffix}`
+}
+
+/** Keeps reviewer-facing test evidence independently of the result the local checks can reuse. */
+function saveRoundTestsSection(task: TaskInput, recorded: RecordedRoundTests, kind?: 'before-review-refusal'): void {
+  try {
+    writeRoundTestsSection(task.runtimeDir, task.issueNumber, recorded.round, renderRoundTestsSection(recorded), kind)
+  } catch (error) {
+    v2Of(task).log?.(`round tests: the section for the next reviewers was not written: ${String(error)}`)
+  }
 }
 
 /**
@@ -665,14 +696,20 @@ async function testsBeforeReviewers(
   if (order !== 'tests-first') return passed
   const blocks = (result: RecordedRoundTests['result']): boolean =>
     result.outcome === 'failed' && (blockingRoundTests(result).length > 0 || (result.otherFailuresOmitted ?? 0) > 0)
-  // A head already run keeps a decided result that does not block; a red one is run again when the head is judged again.
+  // A time-limited flake clears this check only. A later local check must run the selection again.
   const earlier = kept?.head === head ? (kept.result as RecordedRoundTests['result']) : null
   const reusable =
-    earlier !== null && (earlier.outcome === 'passed' || earlier.outcome === 'failed') && !blocks(earlier)
+    earlier !== null &&
+    (earlier.outcome === 'passed' || earlier.outcome === 'failed') &&
+    !blocks(earlier) &&
+    !hasTimeLimitedRoundFlake(earlier)
   const result = reusable ? earlier : await runSelection(task, context, head)
   const recorded: RecordedRoundTests = { round: task.reviewRound(), head, result }
   fns.log?.(`round tests: ${describeRoundTests(result, 'the head before its reviewers', head)}`)
-  if (blocks(result)) return { exitCode: 1, stdout: redBeforeReviewersText(recorded) }
+  if (blocks(result)) {
+    saveRoundTestsSection(task, recorded, 'before-review-refusal')
+    return { exitCode: 1, stdout: redBeforeReviewersText(recorded) }
+  }
   try {
     writePreReviewTests(task.runtimeDir, task.issueNumber, {
       head,
@@ -752,11 +789,11 @@ function describeRoundTests(result: RecordedRoundTests['result'], judged: string
     shared.length > 0 && result.baseCommit !== undefined
       ? `; pre-existing, failing at the base ${result.baseCommit.slice(0, 12)} too: ${shared.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file is new, so the round is assessed as passed)' : ''}`
       : ''
-  // A failing file that passed five isolated head attempts and the base run is logged as flaky and spends no turn.
+  // Each flaky file is logged with the number of head attempts it passed.
   const unstable = result.outcome === 'failed' ? flakyRoundTests(result) : []
   const flaky =
     unstable.length > 0
-      ? `; flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated attempts at the head and at the base ${(result.baseCommit ?? '').slice(0, 12)}: ${unstable.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
+      ? `${unstable.map(({ test, atHead }) => `; flaky, passing ${atHead?.attempts.length ?? 0} isolated attempts at the head and at the base ${(result.baseCommit ?? '').slice(0, 12)}: ${test}`).join('')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
       : ''
   // An unchanged failing file whose every failing case only outran a subprocess budget is named apart too.
   const slow = result.outcome === 'failed' ? environmentRoundTests(result) : []
@@ -864,18 +901,9 @@ export async function runRoundTestsStep(
   const dispatch = recordedDispatch(context.results)
   const round = dispatch?.round ?? task.reviewRound()
   const head = dispatch?.inputs?.manifest.headSha ?? worktreeHeadOf(task)
-  // The recorded result also goes to the round's run folder, beside its held verdicts, for the next round's reviewers.
-  // A write that fails costs the reviewers that section only: the step's own record stands.
-  const writeSection = (recorded: RecordedRoundTests): void => {
-    try {
-      writeRoundTestsSection(task.runtimeDir, task.issueNumber, recorded.round, renderRoundTestsSection(recorded))
-    } catch (error) {
-      fns.log?.(`round tests: the section for the next round's reviewers was not written: ${String(error)}`)
-    }
-  }
   const record = (result: RecordedRoundTests['result'], head: string): { exitCode: number; stdout: string } => {
     fns.log?.(`round tests: ${describeRoundTests(result, `round ${round}`, head)}`)
-    writeSection({ round, head, result })
+    saveRoundTestsSection(task, { round, head, result })
     return ok(JSON.stringify({ round, head, result } satisfies RecordedRoundTests))
   }
   if (head === null)
@@ -891,7 +919,7 @@ export async function runRoundTestsStep(
     (previous.result.outcome === 'passed' || previous.result.outcome === 'failed')
   ) {
     fns.log?.(`round tests: reusing the ${previous.result.outcome} result for round ${round} at ${head.slice(0, 12)}`)
-    writeSection(previous)
+    saveRoundTestsSection(task, previous)
     return ok(JSON.stringify(previous))
   }
   // In the new order the required check runs beside the reviewers on a draft pull request, and decides the tests.
@@ -1419,6 +1447,7 @@ function recordedFailureRuling(ruling: ReadyFailureRuling): ReadyFailureRuling {
               attempts: file.atHead.attempts
                 .slice(0, ROUND_TEST_HEAD_ATTEMPTS)
                 .flatMap((attempt) => recordedAttempt(attempt) ?? []),
+              ...(file.atHead.timedOut === true ? { timedOut: true } : {}),
               ...(file.atHead.detail !== undefined ? { detail: sanitizeForgeText(file.atHead.detail, 300) } : {})
             }
           }
