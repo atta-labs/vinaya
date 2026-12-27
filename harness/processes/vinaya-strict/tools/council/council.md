@@ -25,12 +25,13 @@ The newest runs are the ones with the latest start; a run whose start is unknown
 
 Beside the records, the folder holds these text files. The agent holds no shell, so all of it is written there.
 
-- `log-messages/`, one file per handed run, named as its records file: the messages the Developer got when a tool refused a call in that run. At most 40 for a run, those of the finding's own check first, then newest first. A refusal stored with no message is counted as such, and a run with none says that no message was kept.
+- `log-messages/`, one file per handed run, named as its records file. It first lists the words of the run's stops and of its rounds returned to the Developer, oldest first, at most 40 (the newest, the others counted), and says when none was kept. Then come the messages the Developer got when a tool refused a call in that run. At most 40 messages for a run, those of the finding's own check first, then newest first. A refusal stored with no message is counted as such, and a run with none says that no message was kept.
 - `since-finding/runs.txt`: the process version each handed run used, how many kept runs started after the finding's newest run, and which process versions those used.
 - `since-finding/commits.txt`: the commits on the first-parent history of the investigated commit since the finding's newest run started, newest first, each with its date, subject and changed files. The investigated commit is the local one, named in the file, and may be behind the default branch. At most 200 commits and 100 files of one commit are listed, and the file says when there are more, when the history is shallow and when it could not be read.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MESSAGES_FOLDER = 'log-messages' -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:const kept = messagesFile(run.runId, receipts, checks) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:const kept = messagesFile(run.runId, receipts, words, checks) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_WORDS_PER_RUN = 40 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_MESSAGES_PER_RUN = 40 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:path: RUNS_FILE, -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: COMMITS_FILE, text: commitsFile(history, request.commit, newestStart) } -->
@@ -52,6 +53,15 @@ The instructions tell the agent to read this file first and what it is worth: an
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_ITEMS = 20 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: PAST_FILE, text: pastFile(keptProposals(request.runtimeDir), request.finding) } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:An earlier cause is a claim to check against the code of today -->
+
+### The kept words of stops and returns
+
+The words of every stop of a run, and of every return of a round to the Developer that the Log records, are kept in the task's local file `run-words/<task>.jsonl` in the repository's runtime folder, one line each, with the id of the run as its Log records carry it, the round, the time and the kind. A stop's words are its pause detail. A return's are the text its record holds, else the failures of a rejected answer, else the files a conflict names, else what a failed live check recorded; a return for review remarks keeps its kind alone. They are cleaned and cut by the rule of the kept messages below; when the cleaning fails the line holds no text and says so. A stop raised again by the same handoff and a step repeated after a restart are kept once. A write that fails changes nothing in the run. None of the words is written to the Log. An answer that repeats 80 characters of them is refused, as for the messages.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/run-words.ts contains:export function keepRunWords( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/handoff.ts contains:run.keepWords?.({ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/log-events.ts contains:config.keepWords?.({ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:readWords: () => readRunWords(runtimeDir), -->
 
 ### The kept messages
 

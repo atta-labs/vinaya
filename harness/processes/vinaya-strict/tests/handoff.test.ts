@@ -2,8 +2,8 @@ import { initialLoopState, type VerdictObservation } from '../tools/dev-review-p
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { createRunControl } from '@attalabs/vinaya-engine'
 import {
@@ -33,6 +33,7 @@ import {
   type PauseRequest
 } from '../executing/handoff'
 import { createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
+import { keepRunWords, readRunWords, runWordsPath, type WordsToKeep } from '../executing/run-words'
 import { heldReviews } from './round-fakes'
 import {
   askAboutHeldPause,
@@ -77,6 +78,8 @@ function setup(options: {
   restarts?: number
   /** The checkpoint generation the run names; absent, the run names none. */
   generation?: () => number | null
+  /** How the run keeps the words of a stop, when the test keeps them. */
+  keep?: Parameters<typeof keepRunWords>[2]
 }) {
   const runtimeDir = options.runtimeDir ?? fixtureDir('handoff-run-')
   const control = createRunControl()
@@ -110,7 +113,13 @@ function setup(options: {
     versions:
       options.versions ??
       (() => ({ briefHash: 'brief', objectivesVersion: 'objectives', rulingOrdinal: 3, policyDigest: 'policy' })),
-    halt: (reason) => control.halt(handoffHaltReason(reason))
+    halt: (reason) => control.halt(handoffHaltReason(reason)),
+    ...(options.keep
+      ? {
+          keepWords: (words: WordsToKeep) =>
+            keepRunWords(runWordsPath(runtimeDir, TASK), { ...words, runId: 'log-run' }, options.keep)
+        }
+      : {})
   }
   const handoff = createHandoff(run, 'loop-1', deps)
   return {
@@ -848,5 +857,64 @@ describe('a pause a person can act on asks at once', () => {
 
   test('a pause a person can act on asks at once: an escalation', async () => {
     await asksOnce({ reason: 'escalation', detail: 'needs a call', error: new Error('plain') })
+  })
+})
+
+describe('the words of a stop are kept', () => {
+  const stop = (detail: string) => ({ reason: 'escalation' as const, detail })
+
+  test('one line with the run, round, time, kind and text', () => {
+    const { handoff, runtimeDir } = setup({ agent: 'claude', keep: {} })
+    handoff.pause(stop('the coherence check got no answer from the code host'))
+    expect(readRunWords(runtimeDir)).toEqual([
+      {
+        id: expect.stringMatching(/^stop:/),
+        runId: 'log-run',
+        round: 2,
+        type: 'stop',
+        kind: 'escalation',
+        time: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+        text: 'the coherence check got no answer from the code host'
+      }
+    ])
+  })
+
+  test('a second call of the same handoff leaves no other', () => {
+    const { handoff, runtimeDir } = setup({ agent: 'claude', keep: {} })
+    handoff.pause(stop('first'))
+    expect(handoff.pause(stop('second')).repeated).toBe(true)
+    expect(readRunWords(runtimeDir).map((w) => w.text)).toEqual(['first'])
+  })
+
+  test('a secret, an address with credentials and the home folder are gone, and a long text is cut', () => {
+    const { handoff, runtimeDir } = setup({ agent: 'claude', keep: { home: '/Users/someone' } })
+    const token = `ghp_${'a1B2'.repeat(9)}`
+    handoff.pause(
+      stop(`token ${token} at postgres://admin:hunter2@db.example/x in /Users/someone/work ${'y'.repeat(3000)}`)
+    )
+    const [kept] = readRunWords(runtimeDir)
+    expect(kept?.text).not.toContain(token)
+    expect(kept?.text).not.toContain('hunter2')
+    expect(kept?.text).not.toContain('/Users/someone')
+    expect(kept?.text).toHaveLength(2000)
+  })
+
+  test('when the cleaning fails the line holds no text and says so', () => {
+    const { handoff, runtimeDir } = setup({ agent: 'claude', keep: { clean: () => undefined } })
+    handoff.pause(stop('raw words'))
+    const [kept] = readRunWords(runtimeDir)
+    expect(kept).toMatchObject({ kind: 'escalation', notKept: true })
+    expect(kept).not.toHaveProperty('text')
+    expect(readFileSync(runWordsPath(runtimeDir, TASK), 'utf8')).not.toContain('raw words')
+  })
+
+  test('a folder that cannot be written leaves the stop, its record and its comment as they were', () => {
+    const broken = setup({ agent: 'claude', keep: {} })
+    writeFileSync(dirname(runWordsPath(broken.runtimeDir, TASK)), 'a file where the folder belongs')
+    const whole = setup({ agent: 'claude' })
+    expect(broken.handoff.pause(stop('words'))).toEqual(whole.handoff.pause(stop('words')))
+    expect(broken.recorded.calls).toEqual(whole.recorded.calls)
+    expect(broken.control.haltReason).toBe(handoffHaltReason('escalation'))
+    expect(readPauseState(broken.runtimeDir, TASK)).toMatchObject({ reason: 'escalation', detail: 'words' })
   })
 })
