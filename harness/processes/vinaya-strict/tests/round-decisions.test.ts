@@ -437,6 +437,8 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   const assumptionFields: boolean[] = []
   const contestFields: boolean[] = []
   const facts = (): DeveloperPromptFacts => ({
+    scratch: '/scratch',
+    platform: 'linux',
     brief,
     objectives: { objectives: world.objectives, version: objectivesVersion(world.objectives) },
     rulings: [],

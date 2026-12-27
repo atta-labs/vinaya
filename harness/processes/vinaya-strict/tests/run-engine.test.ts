@@ -939,6 +939,8 @@ describe('a stub run on the Engine path', () => {
 // --- the Developer's prompt and the Linux sandbox opt-in ---------------------
 
 const FACTS: DeveloperPromptFacts = {
+  scratch: '/scratch',
+  platform: 'linux',
   brief: '# Frozen brief\nDo the one thing.\n\n**Revision:** abc',
   objectives: { objectives: [{ id: 'O1', text: 'It works' }], version: 'v1' },
   rulings: ['Principal ruling: go on.'],
