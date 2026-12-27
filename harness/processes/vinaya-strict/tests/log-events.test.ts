@@ -1898,6 +1898,16 @@ describe('the words of a return are kept', () => {
     expect(readRunWords(runtimeDir)).toHaveLength(1)
   })
 
+  test('a run that starts over keeps its return, though its run ids and sequence number repeat', () => {
+    const runtimeDir = fixtureDir('return-words-')
+    const from = (loopId: string, detail: string) =>
+      returning(runtimeDir)('read-ci-once', { state: { config: { loopId } }, sendBack: { kind: 'ci-red', detail } })
+    from('first-checkpoint', 'red before')
+    from('second-checkpoint', 'red after')
+    from('second-checkpoint', 'red after')
+    expect(readRunWords(runtimeDir).map((w) => w.text)).toEqual(['red before', 'red after'])
+  })
+
   test('a writer that throws leaves the event as it is', () => {
     const producers = createVinayaLogProducers({
       loopId: 'loop-1',

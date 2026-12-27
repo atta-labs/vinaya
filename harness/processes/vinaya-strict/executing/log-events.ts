@@ -139,6 +139,13 @@ function blockingTests(red: NonNullable<ReturnType<typeof failedRoundTest>>): {
 }
 
 /**
+ * The id the checkpoint's own loop state carries: it stays with the checkpoint across restarts, and a run that starts
+ * over, whose sequence numbers begin again under the same run id, has another one.
+ */
+const checkpointLoopOf = (stdout: string | undefined): string =>
+  String((JSON.parse(stdout ?? '{}') as { state?: { config?: { loopId?: unknown } } }).state?.config?.loopId ?? '')
+
+/**
  * The words of a return, from its step result: the text its record holds, else the failures of a rejected answer, else
  * the files a conflict names, else what a failed live check recorded. A return for review remarks has none: they stand
  * in the review.
@@ -419,7 +426,7 @@ export function createVinayaLogProducers(
     try {
       const text = returnWords(record.kind, own?.stdout)
       config.keepWords?.({
-        id: `return:${key}`,
+        id: `return:${checkpointLoopOf(own?.stdout)}:${key}`,
         round: sentRound,
         type: 'return',
         kind: record.kind,
