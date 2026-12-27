@@ -179,6 +179,14 @@ export const ASSUMPTIONS_NOTE_V2 =
   'Assumptions: a completed turn result must carry `assumptions` — a list of at most 8 short statements (each under 400 characters) of what you took as true without proof while doing this work, such as a reading of an ambiguous objective or a behavior you did not run. Report an empty list when you made none. Both reviewers read the list as your own claims, to check against the change.'
 
 /**
+ * Version 2's look at the cases beside a change. It asks for no new field: the entries ride in `assumptions`, which
+ * both reviewers already read as claims to check, and a turn that skipped the look shows it by having no `Beside:`
+ * entry. No result is refused for that. It also reaches a turn that may only answer, hence the sentence about one.
+ */
+export const BESIDE_NOTE_V2 =
+  'Cases beside the change: before you report `completed`, look at the cases beside your change: who else reads, writes or starts what you changed, and what each of them meets when it fails, gets no answer, happens twice, or starts again after a restart. For example: another reader still gets the old value; a read that got no answer is taken for one; the same input arrives again after a restart. In a turn that changes the work, repair a case that does not hold and give it a test; a turn which may only answer repairs nothing and reports what it already looked at. Report the look in `assumptions`: one entry per case and at most four, each starting with `Beside:` and naming the file, the case and the test or line that shows it holds. With no such case, report one entry `Beside: none` with how you looked. These entries stand beside your assumptions, within the same limits of the list: with no assumption to report, the list holds these entries alone.'
+
+/**
  * Version 2's contest instruction. A result carries `contestedFindings` with an id, a file and a line per entry and no
  * prose: the fresh reviewer for the finding receives the finding and the cited code, never the Developer's reasons.
  */
@@ -767,6 +775,7 @@ export function developerPromptWithRulings(
       pushRefusalPrompt(facts),
       turnResultInstruction(facts.round),
       facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null,
+      facts.flow === 'v2' ? BESIDE_NOTE_V2 : null,
       facts.flow === 'v2' ? CONTESTS_NOTE_V2 : null,
       renderContextPacket(retained),
       facts.brief
@@ -813,6 +822,7 @@ export function developerPromptWithRulings(
     ...(answer === null ? [pushRefusalPrompt(facts), revisionPromptText(kind, facts, results)] : [answer]),
     turnResultInstruction(facts.round),
     facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null,
+    facts.flow === 'v2' ? BESIDE_NOTE_V2 : null,
     facts.flow === 'v2' ? CONTESTS_NOTE_V2 : null
   ])
   return { prompt, heldRulings: [...owedIssue, ...owedList].map((entry) => entry.key) }

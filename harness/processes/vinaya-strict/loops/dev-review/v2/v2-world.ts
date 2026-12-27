@@ -1017,6 +1017,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
   const sessionIds: Record<Role, string[]> = { developer: [], 'code-reviewer': [], 'security-reviewer': [] }
   const rawEvents: Array<Record<string, unknown>> = []
   const facts = (): DeveloperPromptFacts => ({
+    flow: 'v2',
     scratch: '/scratch',
     platform: 'linux',
     brief,
