@@ -12,6 +12,9 @@
  * The investigation is also handed the refusal messages kept on this machine, the runs' process versions and the
  * commits since the finding's newest run. No message is printed.
  *
+ * `next` chooses the finding itself, when the setting `council.automatic` turns it on and an investigation is due,
+ * and records each start beside the proposals.
+ *
  * The folders, the server, the session, the clock, the Git user name, the commit and the history come in through
  * `CouncilDeps`, so a fake session and temporary folders prove every behaviour without starting an agent.
  */
@@ -29,6 +32,15 @@ import { readRunRecords } from '@harness/kernel/telemetry/statistics/collect'
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import type { RefusalReceipt } from '../executing/developer/developer-turn-result'
 import { readRefusalReceipts, refusalLedgerPath } from '../executing/actions'
+import {
+  describeHostPause,
+  type HostPause,
+  hostPauseFolder,
+  readHostPause
+} from '../loops/dev-review/run-control/host-pause'
+import { readProcessStart } from '../loops/dev-review/run-control/process-start'
+import { chooseFinding } from '../tools/council/next'
+import { loadTrustAnchorConfigStrict } from './config/compose'
 import { type CommitHistory, MAX_COMMITS } from '../tools/council/handed'
 import {
   type InvestigationAgent,
@@ -42,10 +54,17 @@ import {
   DECISIONS,
   type DecisionKind,
   decideProposal,
+  findingId,
   listProposalIds,
+  type LockProcesses,
+  newestProposalTimes,
   type Proposal,
   proposalStatus,
-  readProposal
+  readProposal,
+  readStarts,
+  recordStart,
+  recordStartOutcome,
+  takeStartLock
 } from '../tools/council/store'
 
 /** How many runs one investigation reads when `council.maxRuns` is not set. */
@@ -56,7 +75,10 @@ export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000
 /** The configuration keys the command reads. */
 export type CouncilConfig = {
   findings?: FindingsConfig
-  council?: { maxRuns?: number }
+  council?: {
+    maxRuns?: number
+    automatic?: { agent: AgentFlag; model: string; merges: number; minutes: number; perDay: number }
+  }
   dispatch?: { agent?: 'claude' | 'codex' }
 }
 
@@ -65,6 +87,12 @@ export type CouncilDeps = {
   /** The repository's runtime folder, where proposals are kept. */
   runtimeDir: () => Promise<string>
   config: () => CouncilConfig | undefined
+  /** The default branch's configuration, `null` when it has none; throws when it cannot be read. `next` alone asks. */
+  trustedConfig: () => CouncilConfig | null
+  /** The pause of this computer, found beside the repository's runtime folder. */
+  pause: (runtimeDir: string) => HostPause | null
+  /** This process as the lock of `next` names it, and whether another one still runs. */
+  processes: LockProcesses
   env: NodeJS.ProcessEnv
   fetch: (input: string, init?: RequestInit) => Promise<Response>
   /** The full commit id the investigation reads the repository at. */
@@ -87,7 +115,8 @@ const USAGE = {
   investigate: 'usage: vinaya council investigate <finding key> [--agent <claude|codex>] [--model <model>]',
   list: 'usage: vinaya council list',
   show: 'usage: vinaya council show <proposal>',
-  decide: 'usage: vinaya council decide <proposal> --accept|--dismiss --reason <text>'
+  decide: 'usage: vinaya council decide <proposal> --accept|--dismiss --reason <text>',
+  next: 'usage: vinaya council next'
 } as const
 
 const AGENT_FLAGS = ['claude', 'codex'] as const
@@ -249,8 +278,39 @@ async function investigate(args: readonly string[], deps: CouncilDeps): Promise<
     return 1
   }
 
+  const prepared = await prepareSession(live, deps)
+  if (prepared === null) return 1
   const agentFlag: AgentFlag = flags.agent ?? config?.dispatch?.agent ?? 'claude'
-  const agent = AGENT_OF[agentFlag]
+  const outcome = await runSession(found, live, prepared, config, deps, {
+    agent: AGENT_OF[agentFlag],
+    ...(flags.model === undefined ? {} : { model: flags.model })
+  })
+  return report(outcome, live, deps)
+}
+
+type Live = Awaited<ReturnType<typeof readFindings>>
+type Prepared = { repoRoot: string; runtimeDir: string; commit: string }
+
+/** The folders and the commit a session needs; `null`, with a message, when they cannot be had. */
+async function prepareSession(live: Live, deps: CouncilDeps): Promise<Prepared | null> {
+  const repoRoot = live.place.repoRoot ?? process.cwd()
+  try {
+    return { repoRoot, runtimeDir: await deps.runtimeDir(), commit: deps.commit(repoRoot) }
+  } catch (error) {
+    deps.stderr(`vinaya council: ${withoutCredential(errorText(error), live.place, deps.env)}\n`)
+    return null
+  }
+}
+
+/** Says that the investigation started, then runs its one session. */
+function runSession(
+  found: Finding,
+  live: Live,
+  { repoRoot, runtimeDir, commit }: Prepared,
+  config: CouncilConfig | undefined,
+  deps: CouncilDeps,
+  chosen: { agent: InvestigationAgent; model?: string }
+): ReturnType<typeof investigateFinding> {
   const runLimit = config?.council?.maxRuns ?? DEFAULT_MAX_RUNS
   const kept = new Map<string, RunBehind>()
   for (const summary of live.summaries) {
@@ -261,23 +321,13 @@ async function investigate(args: readonly string[], deps: CouncilDeps): Promise<
       processVersion: summary.processVersion.known ? summary.processVersion.value : null
     })
   }
-  const repoRoot = live.place.repoRoot ?? process.cwd()
-  let runtimeDir: string
-  let commit: string
-  try {
-    runtimeDir = await deps.runtimeDir()
-    commit = deps.commit(repoRoot)
-  } catch (error) {
-    deps.stderr(`vinaya council: ${withoutCredential(errorText(error), live.place, deps.env)}\n`)
-    return 1
-  }
-
   deps.stdout(
-    `Investigating ${found.kind} ${found.key} with ${agent}${flags.model === undefined ? '' : ` (${flags.model})`}: reading up to ${runLimit} runs; this can take minutes.\n`
+    `Investigating ${found.kind} ${found.key} with ${chosen.agent}${chosen.model === undefined ? '' : ` (${chosen.model})`}: reading up to ${runLimit} runs; this can take minutes.\n`
   )
-  const outcome = await investigateFinding(
+  return investigateFinding(
     {
       finding: found,
+      // The findings are computed over every run, whichever of them made this one due.
       coverage: live.result.coverage,
       runs: found.runIds.map((runId) => kept.get(runId) ?? { runId, startedAt: null, processVersion: null }),
       keptRuns: [...kept.values()],
@@ -293,20 +343,166 @@ async function investigate(args: readonly string[], deps: CouncilDeps): Promise<
       repoRoot,
       commit,
       runtimeDir,
-      agent,
-      ...(flags.model === undefined ? {} : { model: flags.model }),
+      agent: chosen.agent,
+      ...(chosen.model === undefined ? {} : { model: chosen.model }),
       runLimit,
       timeoutMs: deps.timeoutMs ?? INVESTIGATION_TIMEOUT_MS,
       now: deps.now
     },
     deps.launcher ?? engineInvestigationLauncher
   )
+}
+
+/** Prints what an investigation came to and returns the exit code. */
+function report(outcome: Awaited<ReturnType<typeof investigateFinding>>, live: Live, deps: CouncilDeps): number {
   if (outcome.kind === 'none') {
     deps.stderr(withoutCredential(noProposalText(outcome.reason, outcome.detail), live.place, deps.env))
     return 1
   }
   deps.stdout(renderProposal(outcome.proposal))
   return 0
+}
+
+// ── The automatic command ───────────────────────────────────────────────────
+
+/** The setting `council.automatic`, as the default branch's configuration holds it. */
+type Automatic = NonNullable<NonNullable<CouncilConfig['council']>['automatic']>
+
+/**
+ * `vinaya council next`. The cheap questions come first (the setting, the pause, the daily limit, the lock), because
+ * reading the records takes minutes and a run may call this each time it stops. The lock is held from before that read
+ * until the investigation ends.
+ */
+async function next(args: readonly string[], deps: CouncilDeps): Promise<number> {
+  if (args.length > 0) {
+    deps.stderr(`vinaya council: unexpected argument ${JSON.stringify(args[0])}; ${USAGE.next}\n`)
+    return 1
+  }
+  let setting: Automatic | undefined
+  try {
+    setting = deps.trustedConfig()?.council?.automatic
+  } catch (error) {
+    deps.stderr(
+      `vinaya council: \`council.automatic\` cannot be read from the default branch's configuration, so no session was started — ${errorText(error)}\n`
+    )
+    return 1
+  }
+  if (setting === undefined) {
+    deps.stdout("`council.automatic` is not set in the default branch's configuration, so no session was started.\n")
+    return 0
+  }
+  const runtimeDir = await deps.runtimeDir()
+  if (heldByPause(runtimeDir, deps) || heldByLimit(runtimeDir, setting, deps)) return 0
+  const release = takeStartLock(runtimeDir, deps.processes)
+  if (release === null) {
+    deps.stdout('Another `vinaya council next` is running, so no session was started.\n')
+    return 0
+  }
+  try {
+    // A command that held the lock before this one may have just used up the limit.
+    if (heldByLimit(runtimeDir, setting, deps)) return 0
+    return await investigateDue(runtimeDir, setting, deps)
+  } finally {
+    release()
+  }
+}
+
+function heldByPause(runtimeDir: string, deps: CouncilDeps): boolean {
+  const pause = deps.pause(runtimeDir)
+  if (pause !== null) deps.stdout(`No session was started: ${describeHostPause(pause)}.\n`)
+  return pause !== null
+}
+
+/** Whether the starts of the last 24 hours have reached the limit; a started investigation counts, however it ended. */
+function heldByLimit(runtimeDir: string, setting: Automatic, deps: CouncilDeps): boolean {
+  const since = deps.now().getTime() - 24 * 60 * 60 * 1000
+  const started = readStarts(runtimeDir).filter((start) => Date.parse(start.at) > since).length
+  const held = started >= setting.perDay
+  if (held)
+    deps.stdout(`The limit of ${setting.perDay} investigation(s) in 24 hours is reached, so no session was started.\n`)
+  return held
+}
+
+async function investigateDue(runtimeDir: string, setting: Automatic, deps: CouncilDeps): Promise<number> {
+  const config = deps.config()
+  const starts = readStarts(runtimeDir)
+  // The moment the read begins: a run whose end is written during it still counts the next time.
+  const readAt = deps.now()
+  let live: Live
+  try {
+    live = await readFindings({
+      place: deps.place,
+      config: () => config?.findings,
+      env: deps.env,
+      fetch: deps.fetch,
+      filter: {}
+    })
+  } catch (error) {
+    if (!(error instanceof FindingsReadError)) throw error
+    deps.stderr(`vinaya council: the findings could not be read — ${error.detail}\n`)
+    return 1
+  }
+
+  const lookedInto = newestProposalTimes(runtimeDir)
+  let lastStart: number | null = null
+  for (const start of starts) {
+    const at = Date.parse(start.at)
+    const id = findingId(start.kind, start.key)
+    lookedInto.set(id, Math.max(at, lookedInto.get(id) ?? at))
+    lastStart = Math.max(at, lastStart ?? at)
+  }
+  const choice = chooseFinding({
+    summaries: live.summaries,
+    thresholds: live.thresholds,
+    now: readAt.getTime(),
+    lastStart,
+    lookedInto,
+    merges: setting.merges,
+    minutes: setting.minutes
+  })
+  if (choice.kind === 'not-due') {
+    const period = lastStart === null ? 'in the last seven days' : 'since the last start'
+    deps.stdout(
+      `Not due: ${choice.merged} of ${setting.merges} tasks merged ${period} (${choice.missing} missing) and no finding lost ${setting.minutes} minutes, so no session was started.\n`
+    )
+    return 0
+  }
+  const found =
+    choice.kind === 'pick'
+      ? live.result.findings.find((f) => f.kind === choice.finding && f.key === choice.key)
+      : undefined
+  if (choice.kind === 'nothing' || found === undefined) {
+    deps.stdout(
+      `No finding lost ${setting.minutes} minutes since it was last looked into, so no session was started.\n`
+    )
+    return 0
+  }
+
+  const prepared = await prepareSession(live, deps)
+  if (prepared === null) return 1
+  // The read takes minutes, and the computer may have been paused meanwhile.
+  if (heldByPause(runtimeDir, deps)) return 0
+
+  const at = readAt.toISOString()
+  recordStart(runtimeDir, { at, kind: found.kind, key: found.key, outcome: 'started' })
+  deps.stdout(`${found.key} lost ${Math.floor(choice.minutes)} minutes since it was last looked into.\n`)
+  let outcome: Awaited<ReturnType<typeof investigateFinding>>
+  try {
+    outcome = await runSession(found, live, prepared, config, deps, {
+      agent: AGENT_OF[setting.agent],
+      model: setting.model
+    })
+  } catch (error) {
+    recordStartOutcome(runtimeDir, at, found.key, 'failed')
+    throw error
+  }
+  recordStartOutcome(
+    runtimeDir,
+    at,
+    found.key,
+    outcome.kind === 'none' ? `no proposal: ${outcome.reason}` : `proposal ${outcome.proposal.id}`
+  )
+  return report(outcome, live, deps)
 }
 
 /** The stored proposals, newest first; an id whose file cannot be read is kept as a line saying so. */
@@ -400,6 +596,8 @@ async function dispatchSubcommand(subcommand: string, args: readonly string[], d
   switch (subcommand) {
     case 'investigate':
       return investigate(args, deps)
+    case 'next':
+      return next(args, deps)
     case 'list':
       return list(args, deps)
     case 'show':
@@ -482,12 +680,33 @@ export function newestProposals(runtimeDir: string): Map<string, NewestProposal>
   return newest
 }
 
+/**
+ * The lock's processes on this computer. A process that exists but whose start time cannot be read is taken as the
+ * one that wrote the lock.
+ */
+export const liveLockProcesses: LockProcesses = {
+  self: () => ({ pid: process.pid, startedAt: readProcessStart(process.pid)?.toISOString() ?? null }),
+  alive: ({ pid, startedAt }) => {
+    try {
+      process.kill(pid, 0)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false
+    }
+    const started = readProcessStart(pid)?.toISOString()
+    return startedAt === null || started === undefined || started === startedAt
+  }
+}
+
 /** Runs one `vinaya council` subcommand against this repository and sets the process exit code. */
 export async function runCouncilLive(subcommand: string, args: string[]): Promise<void> {
   process.exitCode = await runCouncil(subcommand, args, {
     place: () => resolveStatsPlace(),
     runtimeDir: async () => runtimeDirForRepoAsync(await resolveRepo(undefined, { quiet: true })),
     config: () => configProvider().loadConfig() ?? undefined,
+    // The setting spends the person's subscription, so it is read from the default branch and never the checkout.
+    trustedConfig: () => loadTrustAnchorConfigStrict(),
+    pause: (runtimeDir) => readHostPause(hostPauseFolder(runtimeDir)),
+    processes: liveLockProcesses,
     env: process.env,
     fetch: (input, init) => fetch(input, init),
     commit: (repoRoot) => {
