@@ -2163,6 +2163,27 @@ describe('the record reading — the end of a vibe review', () => {
 
   /** One review run of the task, its end written as the vibe review writes it. `errorType` `null` records no word. */
   async function review(task: number, errorType: string | null, verdicts?: Verdicts): Promise<RecordEvent[]> {
+    return await vibeRun(task, (log) => {
+      if (verdicts) postVerdicts(log, verdicts)
+      const word = errorType === null ? {} : { errorType }
+      log.run.ended({ outcome: 'stopped', ...word })
+      log.run.exited({ kind: 'error', code: 1, ...word })
+    })
+  }
+
+  function postVerdicts(log: LogHandle, verdicts: Verdicts) {
+    log.review.verdicts({
+      seats: [
+        { seat: 'code-reviewer', verdict: verdicts.words[0] },
+        { seat: 'security', verdict: verdicts.words[1] }
+      ],
+      blockingCount: verdicts.blocking,
+      findings: []
+    })
+  }
+
+  /** One vibe run of the task on its own trace: its start, its pull request with green checks, then what `write` adds. */
+  async function vibeRun(task: number, write: (log: LogHandle) => void): Promise<RecordEvent[]> {
     runCounter += 1
     const runId = `vibe-end-${task}-${runCounter}`
     const log = connect({
@@ -2178,19 +2199,7 @@ describe('the record reading — the end of a vibe review', () => {
     })
     log.run.started({ process: 'vibe' })
     passed(log)
-    if (verdicts) {
-      log.review.verdicts({
-        seats: [
-          { seat: 'code-reviewer', verdict: verdicts.words[0] },
-          { seat: 'security', verdict: verdicts.words[1] }
-        ],
-        blockingCount: verdicts.blocking,
-        findings: []
-      })
-    }
-    const word = errorType === null ? {} : { errorType }
-    log.run.ended({ outcome: 'stopped', ...word })
-    log.run.exited({ kind: 'error', code: 1, ...word })
+    write(log)
     await log.shutdown()
     return await recordsOf(runId)
   }
@@ -2275,6 +2284,47 @@ describe('the record reading — the end of a vibe review', () => {
       }))
       expect(shown(read([...delivered(before), ...written]))).toEqual(expected)
     }
+  })
+
+  it('gives one picture of a ready review in every order of the verdicts and the two ends', async () => {
+    const events = await vibeRun(69, (log) => {
+      postVerdicts(log, { words: ['approve', 'approve'], blocking: 0 })
+      log.run.ended({ outcome: 'ready' })
+      log.run.exited({ kind: 'finished', code: 0 })
+    })
+    const parts = [events.find(isVerdicts), events.find(isRunEnd), events.find((e) => e.record.name === E.exited)]
+    const [v, end, exit] = parts as [RecordEvent, RecordEvent, RecordEvent]
+    const before = events.filter((e) => !isVerdicts(e) && !isEnd(e))
+    for (const order of [
+      [v, end, exit],
+      [v, exit, end],
+      [end, v, exit],
+      [end, exit, v],
+      [exit, v, end],
+      [exit, end, v]
+    ]) {
+      expect(shown(read(delivered([...before, ...order])))).toEqual({
+        state: 'ready_to_merge',
+        reason: null,
+        whoActs: 'the Principal',
+        command: 'gh pr merge 9 --squash',
+        nowLine: 'Ready to merge.'
+      })
+    }
+  })
+
+  it('reads a crashed review after a stopped one as an error, not as the earlier stop', async () => {
+    const stoppedRun = await review(70, 'review_refused', ONE_CHANGE)
+    const crashed = await vibeRun(70, (log) => log.run.exited({ kind: 'error', code: 1 }))
+    const after = [
+      ...delivered(stoppedRun),
+      ...delivered(crashed, T0 + 10 * MIN).map((e) => ({ ...e, position: e.position + 1e7 }))
+    ]
+    expect(read(after)).toMatchObject({
+      state: 'needs_a_look',
+      reason: 'the driver exited with an error',
+      whoActs: 'the Principal'
+    })
   })
 
   it.each([

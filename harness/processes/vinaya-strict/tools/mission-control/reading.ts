@@ -398,7 +398,8 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
       }
       return latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':
-      return latest ?? 'Ready to merge.'
+      // A vibe review's end writes several records, so here too the story's latest line depends on their order.
+      return task.signals.reviewEnd ? 'Ready to merge.' : (latest ?? 'Ready to merge.')
     case 'merged':
       return latest ?? 'Merged.'
     case 'closed':
@@ -1325,7 +1326,13 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.endedReady = true
       signals.over = true
     }
-    if (vibe) noteReviewEnd()
+    if (vibe) {
+      // A newer review that crashed wrote no end of its own: the earlier review's stop no longer says where the task is.
+      const earlier = signals.stop?.review
+      const crashed = reason !== 'finished' && !isSessionRecord(record)
+      if (crashed && earlier && earlier.run !== record.traceId) signals.stop = null
+      noteReviewEnd()
+    }
     markEnd()
   } else if (isSpanOf(record, S.run) && vibe) {
     // A vibe task is reviewed by separate review runs, none of which writes a round: the newest review's end replaces
@@ -1335,7 +1342,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.endedReady = outcome === 'ready'
       signals.over = outcome === 'ready'
       signals.stop = outcome === 'stopped' ? { condition: 'stopped', review: { run: record.traceId, word } } : null
-      // A vibe review writes no verdict record; it ends ready only once both approvals are posted.
+      // A vibe review ends ready only once both approvals are posted, so a reviewer's finished turn here approved.
       if (outcome === 'ready') next = { ...next, rounds: next.rounds.map(withApprovals) }
       markEnd()
     }
