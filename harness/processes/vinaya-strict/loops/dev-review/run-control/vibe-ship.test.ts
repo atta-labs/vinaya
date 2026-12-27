@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
+import { boundaryAccount } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
@@ -1263,6 +1264,95 @@ describe('the body vibe ship composes passes the real whole-draft check', () => 
       rmSync(root, { recursive: true, force: true })
       rmSync(bin, { recursive: true, force: true })
     }
+  })
+})
+
+describe('file names in the account no longer stop a ship', () => {
+  const composed = (summary: string, accountApproved?: boolean) =>
+    composeVibeBody({
+      record: { title: 'Fix(lib): A reader keeps the path', summary, objectives: ['The reader keeps the path.'] },
+      registry: [{ name: 'app', path: '.' }],
+      changed: ['src/lib/a.ts'],
+      accountApproved
+    })
+  const accountOf = (body: string) => boundaryAccount(body)
+
+  it('file names in the account: a text and an XML file the tree does not hold pass the real whole-draft check', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-vibe-names-'))
+    const before = process.cwd()
+    try {
+      git(root, 'init', '-q', '-b', 'main')
+      git(root, 'config', 'user.email', 'a@example.com')
+      git(root, 'config', 'user.name', 'A')
+      mkdirSync(join(root, 'src', 'lib'), { recursive: true })
+      writeFileSync(join(root, 'src', 'lib', 'a.ts'), 'export const a = 1\n')
+      git(root, 'add', '.')
+      git(root, 'commit', '-q', '-m', 'seed')
+      process.chdir(root)
+
+      const body = composed('The site serves a `robots.txt` and a ``sitemap.xml``.')
+      expect(accountOf(body)).toBe('The site serves a robots.txt and a sitemap.xml.')
+      const { checkDraft } = await import('@harness/workflow/tools/plan-draft/check.js')
+      const report = await checkDraft(
+        {
+          schemaVersion: 1,
+          tranche: 'vibe-sample',
+          revision: git(root, 'rev-parse', 'HEAD'),
+          reviewQuestionVersion: 'q1',
+          singleIssue: true,
+          tasks: [{ number: 1, issue: null, title: 'Fix(lib): A reader', body, labels: ['vinaya/vibe'] }],
+          scope: []
+        } as PlanDraft,
+        {
+          milestoneSource: null,
+          gate: { runIssueChecks: async () => [] },
+          readPeers: () => ({ ok: true, value: { peers: [], capHit: false } })
+        }
+      )
+      const blocking = [...report.tasks.flatMap((t) => t.findings), ...report.cross, ...report.coverage].filter(
+        (e) => e.severity !== 'warning'
+      )
+      expect(blocking.map((e) => `${e.check}: ${e.message}`)).toEqual([])
+    } finally {
+      process.chdir(before)
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('file names in the account: a path with a folder and a folder alone lose their backticks', () => {
+    expect(accountOf(composed('It moves `public/robots.txt` into `src/app/`.'))).toBe(
+      'It moves public/robots.txt into src/app/.'
+    )
+  })
+
+  it('file names in the account: a call, a dotted identifier and a version keep their backticks', () => {
+    const account = 'It calls `parse()` with `process.env` since `v1.5` and reads README.md.'
+    expect(accountOf(composed(account.replace('README.md', '`README.md`')))).toBe(account)
+  })
+
+  it('file names in the account: composing again from the published account gives the same text', () => {
+    const first = composed('A `` `robots.txt` `` and `a b` then `sitemap.xml`, `src/app` and `parse()`.')
+    expect(composed(accountOf(first))).toBe(first)
+  })
+
+  it('file names in the account: an approved account is kept as published', () => {
+    const account = 'The guide in `README.md` explains it.'
+    expect(accountOf(composed(account, true))).toBe(account)
+  })
+
+  it('file names in the account: ship again keeps the account of an Issue published with a backticked file', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    const published = w.issues.get(ISSUE)
+    if (!published) throw new Error('no published Issue')
+    w.issues.set(ISSUE, {
+      ...published,
+      body: published.body.replace('It reads no configuration.', 'It reads no `package.json`.')
+    })
+    commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    expect(w.issues.get(ISSUE)?.body).toContain('It reads no `package.json`.')
   })
 })
 

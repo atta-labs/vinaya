@@ -71,12 +71,17 @@ export async function newestProposals(runtimeDir: string) {
   const { newestProposals: read } = await import('./council-command.js')
   return read(runtimeDir)
 }
+type BatchRun = typeof import('../loops/dev-review/run-control/batch-run.js')
+
+/** Start or continue one tranche's batch, or, for `all`, print the list across plans and start nothing. */
 export async function runBatch(
-  input: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runBatch>[0],
-  hooks?: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runBatch>[1]
+  input: Parameters<BatchRun['runBatch']>[0] | { all: true; capacity?: number },
+  hooks?: Parameters<BatchRun['runBatch']>[1] & { onTable?: (table: string) => void }
 ) {
-  const { runBatch: run } = await import('../loops/dev-review/run-control/batch-run.js')
-  return run(input, hooks)
+  const run = await import('../loops/dev-review/run-control/batch-run.js')
+  if (!('all' in input)) return run.runBatch(input, hooks)
+  await run.runQueueDryRun(input, { onTable: hooks?.onTable ?? ((table) => console.log(table)) })
+  return { record: null, exitCode: 0 }
 }
 
 export async function runPause(

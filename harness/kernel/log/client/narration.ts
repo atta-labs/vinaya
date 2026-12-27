@@ -34,7 +34,8 @@ const WORDED: Readonly<Record<string, ReadonlySet<string>>> = {
     'paused',
     'stop_condition_met',
     'driver_exited',
-    'conflict_reentry'
+    'conflict_reentry',
+    'sent_back'
   ]),
   dispatch: new Set(['dispatched', 'outcome_received'])
 }

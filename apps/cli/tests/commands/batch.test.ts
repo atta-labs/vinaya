@@ -59,3 +59,34 @@ describe('batch run command', () => {
     expect(process.exitCode).toBe(3)
   })
 })
+
+describe('batch run over every plan', () => {
+  test('every plan: --all --dry-run is accepted without a plan name and prints the table', async () => {
+    const inputs: unknown[] = []
+    await batchRunCommand(['--all', '--dry-run', '--capacity', '2'], async (input, hooks) => {
+      inputs.push(input)
+      hooks.onTable('the table')
+      return { exitCode: 0 }
+    })
+    expect(inputs).toEqual([{ all: true, capacity: 2 }])
+    expect(out).toEqual(['the table'])
+    expect(process.exitCode ?? 0).toBe(0)
+  })
+
+  for (const [args, message] of [
+    [['plan', '--agent', 'claude', '--dry-run'], '--dry-run works only together with --all.'],
+    [['--all', '--agent', 'claude'], '--all works only together with --dry-run'],
+    [['plan', '--all', '--dry-run'], '--all lists every plan: it takes no tranche slug.']
+  ] as const) {
+    test(`every plan: ${args.join(' ')} is refused and names what is wrong`, async () => {
+      let ran = false
+      await batchRunCommand([...args], async () => {
+        ran = true
+        return { exitCode: 0 }
+      })
+      expect(err.join('\n')).toContain(message)
+      expect(process.exitCode).toBe(2)
+      expect(ran).toBe(false)
+    })
+  }
+})

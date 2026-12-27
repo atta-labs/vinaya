@@ -64,6 +64,7 @@ import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
+import { BACKTICKED_SPAN_RE, filePathOf } from '@harness/workflow/tools/task-contract/prose-facts.js'
 import {
   boundaryAccount,
   checkSurfaceScope,
@@ -659,6 +660,18 @@ function surfaceGlobs(changed: readonly string[]): string[] {
 }
 
 /**
+ * The account with the backticks taken off each name the whole-draft check reads as a file, and off each name with a
+ * slash it does not (a folder). Spans are paired as the check pairs them, and the pass repeats until nothing changes,
+ * since a name in double backticks is left in single ones by one pass.
+ */
+function plainFileNames(account: string): string {
+  const next = account.replace(BACKTICKED_SPAN_RE, (span, name: string) =>
+    filePathOf(name) !== null || /^[^\s]*\/[^\s]*$/.test(name) ? name : span
+  )
+  return next === account ? account : plainFileNames(next)
+}
+
+/**
  * The light vibe Issue's body, composed from the Planner's short record and the
  * branch diff: the Project line, the objectives, the Surface, and the Boundary
  * holding the record's account and the pinned files.
@@ -667,13 +680,13 @@ export function composeVibeBody(input: {
   record: ShortRecord
   registry: Registry
   changed: readonly string[]
+  /** The account is the published, approved one: it is kept as it is, since an update may not change it. */
+  accountApproved?: boolean
 }): string {
-  // The pinned files come from the diff alone: a path the Planner backticks in its account (an example, a
+  // The pinned files come from the diff alone: a name the Planner backticks in its account (an example, a
   // neighbour) is left as plain text, so the Boundary never pins a file the branch does not change.
-  const account = input.record.summary
-    .replace(/`([^`\s]*\/[^`\s]*)`/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim()
+  const folded = input.record.summary.replace(/\s+/g, ' ').trim()
+  const account = input.accountApproved ? folded : plainFileNames(folded)
   const boundary = /[.!?]$/.test(account) ? account : `${account}.`
   return [
     `**Project:** ${projectLine(input.registry, input.changed)}`,
@@ -1229,7 +1242,8 @@ async function levelledIssue(
   const body = composeVibeBody({
     record: { title: published.title, summary: boundaryAccount(published.body), objectives: outcomes },
     registry: deps.projects(deps.cwd),
-    changed
+    changed,
+    accountApproved: true
   })
   const pinned = new Set(listedFiles(published.body))
   const newlyProtected = changed.filter((path) => isProtectedAdminPath(path) && !pinned.has(path))

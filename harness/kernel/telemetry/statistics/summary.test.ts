@@ -512,8 +512,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     expect(judged.value['command-guard']?.refusalReasons).toEqual({ known: true, value: { 'hook-bypass': 4 } })
   })
 
-  test('the summary version is 18', () => {
-    expect(SUMMARY_VERSION).toBe(18)
+  test('the summary version is 19', () => {
+    expect(SUMMARY_VERSION).toBe(19)
   })
 })
 

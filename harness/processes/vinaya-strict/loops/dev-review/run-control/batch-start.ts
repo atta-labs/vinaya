@@ -54,11 +54,11 @@ type BatchStartDeps = {
 type OpenTask = Task & { issue: number }
 type TrancheSnapshot = Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
 
-function escapeDiagnostic(text: string): string {
+export function escapeDiagnostic(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`)
 }
 
-function validatePlan(tranche: string, snapshot: TrancheSnapshot) {
+export function validatePlan(tranche: string, snapshot: TrancheSnapshot) {
   const { openIssues } = snapshot
   const open = (task: Task): task is OpenTask => task.issue !== null && openIssues.has(task.issue)
   const { tasks, conflicts } = resolveDuplicateTasks(snapshot.tranche.tasks, (issue) => openIssues.has(issue))

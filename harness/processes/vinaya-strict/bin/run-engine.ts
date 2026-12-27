@@ -361,6 +361,7 @@ import {
 import {
   loadConfig,
   loadTrustAnchorConfigOrThrow,
+  loadTrustAnchorConfigStrict,
   resolveAgentLocalPorts,
   resolveRoundTests,
   resolveScopeBoundary,
@@ -2067,6 +2068,138 @@ function readTrialIssue(task: number, repository: string): TrialIssue {
   ) as TrialIssue
 }
 
+/** What one ask for the next investigation came to; `off` starts no process. */
+export type NextInvestigationStart = { kind: 'off' } | { kind: 'started' } | { kind: 'failed'; reason: string }
+
+/** The file in the runtime folder that takes everything the started command prints. */
+export const NEXT_INVESTIGATION_OUTPUT = 'council-next.log'
+
+/** How long the read of the setting may take before it counts as unreadable. */
+const NEXT_INVESTIGATION_READ_LIMIT_MS = 10_000
+
+/** What names this run, its task or its roles; a command given them would file its records under this run. */
+const RUN_MARKS = [
+  CLI_ENTRY_ENV,
+  'VINAYA_DRIVER_PID',
+  'VINAYA_ROLE',
+  'VINAYA_HOST',
+  'VINAYA_TASK',
+  'VINAYA_ROUND',
+  'VINAYA_PR',
+  'VINAYA_RUN_ID',
+  'VINAYA_RUN',
+  'VINAYA_ATTEMPT',
+  'VINAYA_PARENT_EVENT',
+  'VINAYA_WORK_REF',
+  'VINAYA_FLOW',
+  'VINAYA_FLOW_VERSION',
+  'VINAYA_PROCESS_ID',
+  'VINAYA_PROCESS_VERSION',
+  'VINAYA_PROCESS_DIGEST',
+  'VINAYA_RUNNER_ID',
+  'VINAYA_RUNNER_VERSION'
+]
+
+/** The environment the next investigation starts with: the run's own, without what marks it. */
+function nextInvestigationEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(source).filter(([name]) => !name.startsWith('VINAYA_ENGINE_') && !RUN_MARKS.includes(name))
+  )
+}
+
+/**
+ * The installed program's entry. A supervised child of a source checkout may run from a replaced copy of the source,
+ * which is removed when the run ends, so it takes the entry of the target repository's checkout.
+ */
+export function nextInvestigationEntry(repoRoot: string, env: NodeJS.ProcessEnv): string {
+  const fromSourceCheckout = env[ENGINE_CHILD_ENV] === '1' && Boolean(env[ENGINE_SOURCE_LOCK_ENV])
+  return fromSourceCheckout ? join(repoRoot, 'apps', 'cli', 'src', 'index.ts') : cliEntryFor()
+}
+
+/**
+ * The live start of `vinaya council next`: the default branch's `council.automatic` is asked first, and only when it
+ * is set is the command started, detached and never waited for. A setting that cannot be read starts nothing. Whether
+ * an investigation is due is the command's own decision.
+ */
+export function liveNextInvestigation(input: {
+  repoRoot: string
+  runtimeDir: string
+  /** `owner/repo`; `null` leaves the default branch unreadable. */
+  repository: string | null
+  /** The default branch's configuration file, base64; the forge's unless a test supplies its own. */
+  fetchConfig?: () => string
+  env?: NodeJS.ProcessEnv
+  spawn?: typeof spawnProcess
+}): () => NextInvestigationStart {
+  const fetchConfig =
+    input.fetchConfig ??
+    (() => {
+      if (input.repository === null) throw new Error('no repository')
+      return execFileSync('gh', ['api', `repos/${input.repository}/contents/vinaya.config.json`, '--jq', '.content'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: NEXT_INVESTIGATION_READ_LIMIT_MS,
+        killSignal: 'SIGKILL'
+      })
+    })
+  return () => {
+    try {
+      if (loadTrustAnchorConfigStrict(fetchConfig)?.council?.automatic === undefined) return { kind: 'off' }
+    } catch {
+      return { kind: 'off' }
+    }
+    try {
+      const env = input.env ?? process.env
+      const output = openSync(join(input.runtimeDir, NEXT_INVESTIGATION_OUTPUT), 'a')
+      try {
+        const child = (input.spawn ?? spawnProcess)(
+          process.execPath,
+          [nextInvestigationEntry(input.repoRoot, env), 'council', 'next'],
+          {
+            cwd: input.repoRoot,
+            detached: true,
+            stdio: ['ignore', output, output],
+            env: nextInvestigationEnv(env)
+          }
+        )
+        // A start the system refuses is reported after this returns; unheard, it would end the run's process.
+        child.on('error', () => {})
+        child.unref()
+        return child.pid === undefined
+          ? { kind: 'failed', reason: 'the system started no process' }
+          : { kind: 'started' }
+      } finally {
+        closeSync(output)
+      }
+    } catch (error) {
+      return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
+}
+
+/** Asks for the next investigation and says in the run's log what became of a start. Never throws. */
+function askForNextInvestigation(options: EngineRunOptions, logPath: string): void {
+  if (options.trial !== undefined || options.nextInvestigation === undefined) return
+  try {
+    let start: NextInvestigationStart
+    try {
+      start = options.nextInvestigation()
+    } catch (error) {
+      start = { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
+    }
+    if (start.kind === 'started')
+      appendDriverLine(
+        logPath,
+        `Started the next investigation; its output is in ${NEXT_INVESTIGATION_OUTPUT}.`,
+        'done'
+      )
+    else if (start.kind === 'failed')
+      appendDriverLine(logPath, `The next investigation could not be started: ${start.reason}`, 'failed')
+  } catch {
+    // The next investigation is never a reason to fail the run.
+  }
+}
+
 export interface EngineRunOptions {
   /** Present only for an evaluation trial. */
   trial?: EngineTrial
@@ -2113,6 +2246,11 @@ export interface EngineRunOptions {
    * more as it ends, however it ends. Version 2 ends its storage pushes here, so no later push skips the tests.
    */
   onRunHalted?: () => void
+  /**
+   * Starts the next investigation, asked at the same two moments as `onRunHalted` and never for an evaluation trial
+   * or a shadow run. Only the live run supplies it.
+   */
+  nextInvestigation?: () => NextInvestigationStart
   /** Whether the pull request a held verdict would publish is in conflict; the live forge read unless a test supplies its own. */
   heldPullRequestConflicts?: () => Promise<boolean>
   /** Reads a checkpoint's recorded agent before a resume; the checkpoint's own provenance unless a test supplies its own. */
@@ -3698,6 +3836,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       )
         break
       options.onRunHalted?.()
+      askForNextInvestigation(options, logPath)
       const held = readPauseState(options.runtimeDir, args.task)
       if (!isSelfResumingPauseDetail(held?.detail))
         narrate('the run is halted; watching for a newer ruling or a cancel')
@@ -3776,6 +3915,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
   } finally {
     stopSignals()
     options.onRunHalted?.()
+    askForNextInvestigation(options, logPath)
     // No agent outlives the run: whatever a halted or finished launch left running is ended with its group.
     await reaper.reap(lifecycle.killGraceMs)
     // The exit is recorded once, before the sink drains, and the lock is kept or cleared by the shared rule.
@@ -4441,7 +4581,7 @@ export function retryForgeRead<T>(read: () => T, sleep: (ms: number) => void = b
         const spent =
           attempts > 0
             ? `after ${attempts} retries (the bound of ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} attempts is spent)`
-            : 'at once, with no retry (the forge refused it, not a connection failure)'
+            : 'at once, with no retry (it is not recognised as a connection failure)'
         throw new Error(
           `forge read ${name} failed ${spent}, so its answer is unknown — never read as a result: ${message}`,
           {
@@ -4525,24 +4665,48 @@ export function remoteHeadOf(forge: Pick<EngineForge, 'resolveHead'>, branch: st
   }
 }
 
+/**
+ * The host an address names, never its user name or token: a URL's host name, or the host of git's `[user@]host:path`
+ * form. `null` for a local path, which reaches no host.
+ */
+function hostOfRemote(remoteUrl: string): string | null {
+  if (remoteUrl.includes('://')) return URL.canParse(remoteUrl) ? new URL(remoteUrl).hostname || null : null
+  // Two characters at least, so a drive letter stays a local path.
+  return /^(?:[^@/:]+@)?([^/:@]{2,}):/.exec(remoteUrl)?.[1] ?? null
+}
+
 /** Read one full ref from the controller's URL, outside the worker's Git configuration. */
 export function readPublicationRef(
   remoteUrl: string,
   branch: string,
-  git?: { gitDir: string; env: NodeJS.ProcessEnv }
+  git?: { gitDir: string; env: NodeJS.ProcessEnv },
+  timeoutMs = 30_000
 ): string {
   const ref = `refs/heads/${branch}`
-  const result = execFileSync(
-    'git',
-    [...(git ? [`--git-dir=${git.gitDir}`] : []), 'ls-remote', '--refs', '--', remoteUrl, ref],
-    {
-      cwd: tmpdir(),
-      env: { ...(git?.env ?? process.env), GIT_TERMINAL_PROMPT: '0' },
-      encoding: 'utf8',
-      timeout: 30_000,
-      stdio: ['ignore', 'pipe', 'pipe']
-    }
-  ).trim()
+  let output: string
+  try {
+    output = execFileSync(
+      'git',
+      [...(git ? [`--git-dir=${git.gitDir}`] : []), 'ls-remote', '--refs', '--', remoteUrl, ref],
+      {
+        cwd: tmpdir(),
+        env: { ...(git?.env ?? process.env), GIT_TERMINAL_PROMPT: '0' },
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        stdio: ['ignore', 'pipe', 'pipe']
+      }
+    )
+  } catch (err) {
+    const host = hostOfRemote(remoteUrl)
+    if ((err as { code?: unknown }).code !== 'ETIMEDOUT' || host === null) throw err
+    // A stopped git names only the program, so the host is named here, where the address is known: the connection rule
+    // reads it. The original error stays off the `cause` chain, since its arguments hold the whole address.
+    throw Object.assign(new Error(`no answer from ${host} within ${timeoutMs / 1000}s while reading ${ref}`), {
+      code: 'ETIMEDOUT',
+      host
+    })
+  }
+  const result = output.trim()
   const rows = result === '' ? [] : result.split('\n').map((line) => line.split('\t'))
   if (rows.some(([head, name, ...extra]) => !head || !name?.startsWith('refs/') || extra.length !== 0))
     throw new Error(`invalid remote response for ${ref} on the controller repository`)
@@ -6128,7 +6292,8 @@ async function runLive(
       endReadyDeferral(taskInput.worktreePath)
     },
     beginDeveloperTurn: liveContext.beginTurn,
-    completeDeveloperTurn: liveContext.completeTurn
+    completeDeveloperTurn: liveContext.completeTurn,
+    nextInvestigation: liveNextInvestigation({ repoRoot, runtimeDir, repository })
   })
   // The handoff's escalation record logs through the default sink, which nothing else drains.
   await drainLogSink()
@@ -6157,6 +6322,7 @@ export async function runShadowEngine(
   run.taskInput.bound = shadowBoundFunctions(run.taskInput.bound, recorder)
   const result = await runEngine({
     ...run,
+    nextInvestigation: undefined,
     devToolsContext: shadowDevToolContext(run.devToolsContext, recorder),
     handoffDeps: shadowHandoffDeps(run.handoffDeps ?? liveHandoffDeps(() => {}), recorder),
     hostKey: run.hostKey ?? `engine-shadow-${run.args.task}`

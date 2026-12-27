@@ -17,7 +17,7 @@ import {
   recordDispatchClaim,
   recordStartRefusal
 } from './batch-record'
-import { readBatchRows, renderBatchStatus } from './batch-status'
+import { OWN_START_NOTE, readBatchRows, renderBatchStatus, renderPlanTable } from './batch-status'
 import { readRunOnThisHost } from './batch-controller'
 import { writeDriverLock, writePauseState } from '../driver/pause-resume.js'
 import { batchLogRecordExists } from './batch-run'
@@ -977,4 +977,33 @@ test('a task held for too little room reads held with what is short', async () =
     disposition: 'held',
     reason: 'too little room: disk space: 1 GB available at /repo, 5 GB needed'
   })
+})
+
+test('plan table: each row carries the plan, task, Issue, whether it would start and why not', () => {
+  const lines = renderPlanTable({
+    rows: [
+      { plan: 'a-plan', task: '1', issue: 10, starts: true, reason: '' },
+      { plan: 'b-plan', task: '2', issue: 20, starts: false, reason: 'waiting on #10' }
+    ],
+    invalidPlans: [],
+    unreadableFolders: []
+  }).split('\n')
+  expect(lines.map((line) => line.split(/ {2,}/))).toEqual([
+    ['Plan', 'Task', 'Issue', 'Starts now', 'Why not'],
+    ['a-plan', '1', '#10', 'yes'],
+    ['b-plan', '2', '#20', 'no', 'waiting on #10'],
+    [OWN_START_NOTE]
+  ])
+})
+
+test('plan table: no control character from a title or a reason is printed', () => {
+  const text = renderPlanTable({
+    rows: [{ plan: 'a-plan', task: '1', issue: 10, starts: false, reason: 'held\u001b[2J\nby a title' }],
+    invalidPlans: [{ plan: 'a-plan', findings: ['task 1: bad title \u001b]0;x\u0007\u202e'] }],
+    unreadableFolders: [90]
+  })
+  expect(text).toContain('Task folder 90 cannot be read: it counts as a used place.')
+  expect(text).toContain('Plan a-plan does not validate:')
+  expect(text.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  expect(text.split('\n')).toHaveLength(6)
 })
