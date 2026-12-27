@@ -81,7 +81,9 @@ function RoundWire({ done, lit, tight }: { done: boolean; lit: boolean; tight: b
 function RoundDuration({ round, open }: { round: RoundView; open: boolean }) {
   const { now } = useContext(ClockContext)
   const sofar = open && round.startedAt !== null ? now - round.startedAt : null
-  return durationText(round.wallMs ?? sofar)
+  const lasted = round.wallMs ?? sofar
+  // A round with no length to give, such as one waiting on a person, says only its number and state.
+  return lasted === null ? null : durationText(lasted)
 }
 
 /** One round: the Developer, the wire, the reviewers, and its number, time and outcome. */

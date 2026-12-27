@@ -103,6 +103,7 @@ export function StatisticsBoard({
     <div data-slot='statistics-board' data-state={state} className='@container flex flex-1 flex-col'>
       <div className='flex flex-1 flex-col gap-2 p-2 @min-[701px]:gap-4 @min-[701px]:px-7 @min-[701px]:pt-5'>
         <StatisticsHead
+          reading={picture.kind === 'reading'}
           filters={picture.filters}
           shown={shown}
           summary={summaryOf(picture, shown, fixedPeriod)}
@@ -173,7 +174,7 @@ export function StatisticsBoard({
           />
         ) : null}
       </div>
-      <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>
+      <footer hidden={picture.kind === 'reading'} className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>
         <Text size='md' tone='muted' className='m-0'>
           {STATISTICS_DESCRIBE_ONLY}
         </Text>

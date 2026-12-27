@@ -364,9 +364,7 @@ function MissingTask({ status, reconnect }: { status: BoardStatus; reconnect: Re
     case 'connecting':
     case 'catching-up':
       return (
-        <StatePanel state='loading' title='Reading this task' retrying={reconnect.retrying} retryLabel='Reconnect'>
-          {status.detail}
-        </StatePanel>
+        <StatePanel state='loading' title='Reading this task' retrying={reconnect.retrying} retryLabel='Reconnect' />
       )
     case 'disconnected':
       return (

@@ -265,8 +265,13 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
       const waiting = task.signals.pause?.cause === GITHUB_LIMIT_PAUSE_CAUSE
       return (waiting ? GITHUB_LIMIT_LINE : (stageLineOf(task, newest?.position ?? null) ?? latest)) ?? 'Running.'
     }
-    case 'needs_you':
+    case 'needs_you': {
+      // The driver leaving because it paused says nothing about why: the line says what the pause waits for.
+      const why = standing.reason?.startsWith('paused: ') ? standing.reason.slice('paused: '.length) : null
+      if (why !== null && latest?.startsWith('The driver stopped because the loop paused'))
+        return `The loop paused for a person: ${why}.`
       return latest ?? 'Waiting for a person.'
+    }
     case 'stopped_itself':
       return latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':

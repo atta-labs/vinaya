@@ -102,6 +102,7 @@ export function StatisticsHead({
   hasVibe,
   onFiltersChange,
   onShownChange,
+  reading = false,
   picture = false
 }: {
   filters: StatisticsFilters
@@ -117,6 +118,8 @@ export function StatisticsHead({
   hasVibe: boolean
   onFiltersChange: (filters: StatisticsFilters) => void
   onShownChange: (shown: StatisticsShown) => void
+  /** Nothing is read yet: no choice of what to show is offered over it. */
+  reading?: boolean
   picture?: boolean
 }) {
   const vibe = shown.kind === 'vibe'
@@ -156,7 +159,7 @@ export function StatisticsHead({
               ))}
             </ToggleGroup>
           </div>
-          <div className='flex flex-wrap items-center gap-3'>
+          <div className={reading ? 'hidden' : 'flex flex-wrap items-center gap-3'}>
             {hasVibe ? (
               <ToggleGroup
                 type='single'

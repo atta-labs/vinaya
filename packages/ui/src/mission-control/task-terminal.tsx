@@ -249,7 +249,13 @@ export function TerminalView({
         </>
       )}
       {/* One row, every control the library's default height: two menus (seats, round), the failures toggle and the find box. */}
-      <div role='toolbar' aria-label='Terminal filters' className='flex flex-wrap items-center gap-2'>
+      <div
+        role='toolbar'
+        aria-label='Terminal filters'
+        // nothing to filter before the first lines are read
+        hidden={reading === 'loading' && lines.length === 0}
+        className='flex flex-wrap items-center gap-2'
+      >
         <Select<string[]> value={[...seats]} onValueChange={(next) => filter(() => setSeats(next))}>
           <SelectTrigger variant='code' chosen={seats.length > 0} aria-label='Seats' data-terminal-filter='seats'>
             <SelectValue>

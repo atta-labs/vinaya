@@ -17,6 +17,7 @@ import {
 } from '../components'
 import { countText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
+import { PLACEHOLDER } from '../lib/placeholder'
 import { cn } from '../lib/utils'
 
 /**
@@ -34,8 +35,6 @@ export function statisticsBoardState(picture: StatisticsPicture): StatisticsBoar
   if (picture.kind !== 'empty' || picture.gap === null) return picture.kind
   return picture.gap.sources.some((source) => source.reached) ? 'partial' : 'failed'
 }
-
-const PLACEHOLDER = 'rounded-sm bg-muted-foreground/15 animate-pulse motion-reduce:animate-none'
 
 /** One card's place while its runs are read: placeholders, never a partial figure. */
 function StatisticsReadingCard() {
@@ -67,8 +66,7 @@ export function StatisticsReading({ progress }: { progress: { read: number; tota
         title='Reading the Log'
         className='border-b border-border px-4 py-4 @min-[701px]:px-6'
       >
-        {progress ? `${countText(progress.read)} of ${countText(progress.total)} runs. ` : null}
-        No figure shows until its runs are read; nothing half-counted.
+        {progress ? `${countText(progress.read)} of ${countText(progress.total)} runs` : null}
       </StatePanel>
       <div aria-busy className='grid grid-cols-1 gap-2 @min-[701px]:grid-cols-2 @min-[1101px]:grid-cols-3'>
         {Array.from({ length: PLACEHOLDER_CARDS }, (_, index) => (
