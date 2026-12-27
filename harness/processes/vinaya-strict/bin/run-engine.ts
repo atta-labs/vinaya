@@ -282,6 +282,7 @@ import {
   watchForRuling,
   watchPublishedPullRequest,
   batchHoldsTask,
+  everyPlanBatchHoldsRun,
   withUsageLimitWatch,
   writeEngineContinuation,
   writeEngineReentry,
@@ -6277,8 +6278,11 @@ async function runLive(
                 ...defaultMergeStepDeps(repo),
                 hostPause: () => readHostPause(hostPauseFolder(runtimeDir))
               }
-              const mergeStep = (pr: number) =>
-                stepMerge(mergeDeps, '', { id: String(args.task) }, pr, taskInput.branch)
+              // Asked at each step, not once: the batch over every plan marks a run only after its start answered.
+              const mergeStep = async (pr: number) =>
+                everyPlanBatchHoldsRun({ runtimeDir, repo, branch: taskInput.branch, issue: args.task })
+                  ? null
+                  : stepMerge(mergeDeps, '', { id: String(args.task) }, pr, taskInput.branch)
               return { mergeStep }
             })()
           : {}),

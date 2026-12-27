@@ -30,6 +30,9 @@ import { releaseEngineReservation } from '@harness/workflow/bin/run-lifecycle.js
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import type { StartRecord, TaskStartDeps } from './start'
+import type { PlanTask } from './batch-controller'
+import { EVERY_PLAN_BATCH, readBatchRecord, readDispatchClaim } from './batch-record'
+import { foregroundArgv, replacementCommand } from './batch-run'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'published-plan'
@@ -122,7 +125,7 @@ function world(batch: BatchRecord) {
     })
     return { controller, lines }
   }
-  return { forge, runs, launches, flags, process, startFails, startClock, beforeLaunch }
+  return { forge, runs, launches, flags, process, startFails, startClock, beforeLaunch, startDeps }
 }
 
 const merged = (pr: number): ForgeTaskReading => ({ pullRequest: 'merged', remoteBranch: true, mergedPullRequest: pr })
@@ -1116,5 +1119,95 @@ describe('a paused run that no process holds', () => {
     expect(await controller.run(stop.signal)).toBe(BATCH_EXIT.paused)
     expect(lines.some((line) => line.includes('waits for the answer'))).toBe(false)
     expect(w.launches).toEqual([])
+  })
+})
+
+describe('the batch over every plan, restarted', () => {
+  const scopeOfAll = { batch: EVERY_PLAN_BATCH, repo }
+  const planTasks: PlanTask[] = [101, 102].map((issue) => ({
+    id: String(issue),
+    issue,
+    dependsOn: [],
+    conflictsWith: [],
+    plan: { tranche: `plan-${issue}`, number: '1', unfinishedBatch: false }
+  }))
+
+  function everyWorld() {
+    recordBatch(runtimeDir, repo, { tranche: EVERY_PLAN_BATCH, agent: 'claude', capacity: 2 }, [])
+    const w = world(makeBatch())
+    /** A new process of the batch: the record read from disk, the plans read again. */
+    const newProcess = (overrides: Partial<BatchControllerDeps> = {}) => {
+      const record = readBatchRecord(runtimeDir, scopeOfAll) as BatchRecord
+      const startDeps: TaskStartDeps = {
+        ...w.startDeps,
+        resolveIssue: (ref) => ('id' in ref ? Number(ref.tranche.replace('plan-', '')) : ref.issue)
+      }
+      const lines: string[] = []
+      const controller = createBatchController(record, {
+        runtimeDir,
+        repo,
+        readForge: async (_, tasks) =>
+          new Map<string, ForgeTaskReading>(
+            tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])
+          ),
+        readOutsideMerged: async () => false,
+        readRun: (task) => w.runs.get(String(task.issue)) ?? NO_RUN,
+        launchedProcessAlive: () => false,
+        engineRunInFlight: () => false,
+        startHandler: createBatchStartHandler(record, startDeps, () => startDeps.launch),
+        everyPlan: { plans: { read: async () => planTasks, setAside: () => false }, otherLoops: (read) => [...read] },
+        sleep: async () => {},
+        log: (line) => lines.push(line),
+        ...overrides
+      })
+      return { controller, lines }
+    }
+    return { ...w, newProcess }
+  }
+
+  const live: BatchRunReading = { ...NO_RUN, recorded: true, driverLive: true }
+
+  test('every plan: a new process of the batch finds the runs it started and starts none twice', async () => {
+    const w = everyWorld()
+    await w.newProcess().controller.tick()
+    expect([...w.launches].sort()).toEqual(['101', '102'])
+    w.runs.set('101', live)
+    w.runs.set('102', live)
+    const again = await w.newProcess().controller.tick()
+    expect(again.dispatched).toEqual([])
+    expect(again.decisions.map(({ disposition }) => disposition.kind)).toEqual(['running', 'running'])
+    expect(w.launches).toHaveLength(2)
+    expect(readDispatchClaim(runtimeDir, scopeOfAll, '101')?.startedAt).toBeDefined()
+  })
+
+  test('every plan: a new process of the batch continues a stopped run it started', async () => {
+    const w = everyWorld()
+    w.startClock.step = 60 * 60 * 1000
+    await w.newProcess().controller.tick()
+    w.runs.set('101', { ...NO_RUN, recorded: true, stopped: true })
+    w.runs.set('102', live)
+    const stop = new AbortController()
+    let slept = 0
+    const { controller, lines } = w.newProcess({
+      sleep: async () => {
+        slept += 1
+        if (slept >= MINUTE_WAITS + 2) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(w.launches.filter((issue) => issue === '101')).toHaveLength(2)
+    expect(w.launches.filter((issue) => issue === '102')).toHaveLength(1)
+    expect(lines).toContain('dispatch 101: started (continuation 1 of 3)')
+  })
+
+  test('every plan: the replacement on new loop source is started with --all', () => {
+    const input = { tranche: EVERY_PLAN_BATCH, agent: 'codex' as const, everyPlan: true }
+    const { argv } = replacementCommand('/checkout', 'origin', input, {
+      capacity: 2,
+      model: undefined,
+      effort: undefined
+    })
+    expect(argv.slice(argv.indexOf('batch'))).toEqual(['batch', 'run', '--all', '--agent', 'codex', '--capacity', '2'])
+    expect(foregroundArgv(input)).toEqual(['batch', 'run', '--all', '--agent', 'codex'])
   })
 })

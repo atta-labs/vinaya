@@ -38,7 +38,13 @@ const recordSchema = z.object({
 export type BatchProcessRecord = z.infer<typeof recordSchema>
 type ProcessIdentity = z.infer<typeof processSchema>
 
-export type BatchHandle = { pid: number; logFile: string | null; started: boolean }
+export type BatchHandle = {
+  pid: number
+  logFile: string | null
+  started: boolean
+  /** Set when the batch over every plan answered a start of one plan's batch: the agent that batch runs on. */
+  everyPlan?: { agent: 'claude' | 'codex' }
+}
 
 export type BatchProcessDeps = {
   pid: number

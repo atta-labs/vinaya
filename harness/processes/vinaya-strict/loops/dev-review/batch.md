@@ -5,7 +5,10 @@ Status: draft
 <!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:onRecord: (record) => console.log(JSON.stringify(record, null, 2)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:return recordBatch(deps.runtimeDir, deps.repo, identity, planned, deps.onCreated) -->
 Run `vinaya batch run <tranche> --agent <claude|codex>` to validate a published
-tranche and record a batch on this host. The command prints the record as JSON,
+tranche and record a batch on this host. This batch is one plan's; one batch over
+every published plan is described under "The batch over every plan", and what
+this page says of a batch holds for it except where that section says otherwise.
+The command prints the record as JSON,
 then keeps running: it dispatches the tranche's tasks until the batch ends (see
 Dispatch). Pass `--model` and `--effort` to record those choices; they reach
 every task run the batch starts, except that a task whose Issue names an agent
@@ -22,7 +25,7 @@ included. The log file is private to the user and lives in the batch's runtime
 folder.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const DEFAULT_BATCH_CAPACITY = 1 -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:maxCapacity: loaded.config?.batch?.maxCapacity -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:const maxCapacity = loaded.config?.batch?.maxCapacity -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:loadConfigChecked('repo-local') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:VINAYA_REPO does not match the checkout origin -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (capacityError) throw new Error(capacityError) -->
@@ -310,7 +313,7 @@ taken waits on it. The rest wait for capacity.
 
 ## The list across plans
 
-<!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:if (all && !dryRun) throw new Error('--all works only together with --dry-run: it starts nothing yet.') -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:if (dryRun && !all) throw new Error('--dry-run works only together with --all.') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:const { snapshot } = await gatherBatchSnapshot(batch, { ...deps.reads, readRun }, true) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:const rows = decideBatch(decided).flatMap((decision): QueueRow[] => { -->
 `bun apps/cli/src/index.ts batch run --all --dry-run` lists every open task of
@@ -318,7 +321,7 @@ every published plan of the repository: its plan, task number and Issue, whether
 it would start now, and when not, why. A plan is published when an open Issue
 carries its `vinaya/tranche:<slug>` label. The command starts nothing, merges
 nothing, posts nothing and writes no batch record. It takes no plan name;
-`--all` and `--dry-run` work only together, and `--capacity` sets the number of
+`--dry-run` works only together with `--all`, and `--capacity` sets the number of
 places with the same default and maximum as for one plan.
 
 **Order.** All tasks are decided together by the eligibility decision above,
@@ -349,6 +352,73 @@ number of plans. The open Issues are listed with one read of at most 1000; an
 answer that reaches it, or a plan that cannot be read, ends the command with that
 message and no table. The list does not run the checks a start runs, so a listed
 task can still be refused by its own start.
+
+## The batch over every plan
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:export const EVERY_PLAN_BATCH = 'all-plans' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (everyPlan) markStarted(task) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return everyPlanClaim(deps.runtimeDir, deps.repo, task)?.startedAt !== undefined -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:export function createPlanReader( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:export function everyPlanBatchHoldsRun( -->
+`bun apps/cli/src/index.ts batch run --all --agent <claude|codex>` works through
+the open tasks of every published plan. It starts only when a person runs it, and
+takes the options of a batch of one plan (`--model`, `--effort`, `--capacity`,
+`--background`). It starts the tasks the list across plans names, up to its
+number of places, and the next one when a place becomes free. A plan published
+while it runs is taken up at its next reading of the code host. It never
+completes: with nothing left to start, with a task paused and with a task
+cancelled it goes on and waits for more, until a person stops it with
+`kill <process id>`.
+
+**Record.** One record per repository on this computer, under the reserved name
+`all-plans` in the batches folder, so only one such batch runs. No plan may use
+that name: `batch run all-plans` is refused, and a plan published under it starts
+nothing and is named. Each task has its Issue number as its id, and carries its
+plan's name and task number. The branch, the start, the merge step, the refused
+start record and the records on the Log use that pair. The record changes as the
+batch reads the plans: a new task is added, and a task whose Issue is closed is
+dropped once the batch has no unfinished run of it. A task it started stays until
+its pull request is merged. A start with other options than the recorded ones is
+refused, as for a batch of one plan.
+
+**Places and waits.** Every working loop of this repository on this computer uses
+a place, as in the list across plans. A refused start that waits for a time, a
+start a person made that waits for room, a task marked blocked and a plan that
+holds its tasks use none, so the next ready task starts. The hold label, a paused
+computer, too little room, a refused start, the continuation of a stopped run,
+the wait for the code host and the move onto new loop source behave as below; the
+replacement process is started with `--all`.
+
+**Merge.** It merges only the tasks it started itself, by the merge step of a
+batch of one plan, and only while `factoryMode` is on. One record decides who
+merges: its dispatch claim for the task's Issue, marked as started. The claim is
+written before the start is asked for, and the mark when the start tool answers
+that it started the run. A batch that ended, or whose call failed, before that
+answer marks the claim at its next reading only when a start claim of its own
+request, not older than the dispatch claim, names a process, and only while the
+task has no open pull request. A claim without the mark, as after a refusal or an
+answer that the start was already claimed, leaves the merge to the run. The run
+asks the same record at each of its merge steps (`loop.md`), so a run started by
+hand merges its own pull request whether this batch runs or not, and no pull
+request has two owners. Whether a process is alive never decides it.
+
+**Beside a batch of one plan.** A task whose plan has an unfinished batch on this
+computer belongs to that batch: this one neither starts nor merges it, and its
+claim counts for nothing. While this batch runs, `batch run <tranche>` for a plan
+without an unfinished batch of its own starts no second batch: with
+`--background` it answers with this batch, and without it the command is refused
+and names it. `vinaya build --approve` publishes the plan, does the same and
+names this batch, its agent and `vinaya batch status --all`.
+
+**Restart.** A new start of the same command continues it from its record, and
+`vinaya task continue` starts it again with `--all`. The command leaves to it
+only the runs it claimed with the mark; a cut-off run for which it holds a claim
+without the mark is continued as a single run.
+
+**Status.** `bun apps/cli/src/index.ts batch status --all` shows every task it
+started that is not merged yet and every open task, with the columns of one plan
+and the plan's name before them; `--json` carries the same rows. It needs this
+batch's record on the host, and writes and starts nothing.
 
 ## Dispatch
 
@@ -631,7 +701,7 @@ batch only reads: it never starts or resumes the exited run.
 
 ## Merge
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest || !mayMerge(task)) continue -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pullRequest = publishedPullRequest(gathered, id) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(read: MergeInput): MergeDecision { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (run?.publishedRound == null && run?.ended !== true) return undefined -->
@@ -866,7 +936,7 @@ never count as done.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'task', file: 'completed.json' }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:wallTimeMs: Math.max(0, completedAt.getTime() - Date.parse(batch.createdAt)), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return onIssue + onPullRequest -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const done = readBatchCompletion(deps.runtimeDir, scope) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const done = everyPlan ? null : readBatchCompletion(deps.runtimeDir, scope) -->
 The completed record is `completed.json` beside the batch record, written once:
 a later write returns the record already there. It holds each task's outcome
 (merged with its pull request number, or cancelled with its cause), the number
@@ -1070,7 +1140,7 @@ tries again after the next tick.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:claim = readDispatchClaim(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, id, true) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, true) -->
 Run `vinaya batch status <tranche>` from the checkout on the host that holds
-the batch record. The table shows each task and Issue, the agent and model it
+the batch record (`--all` for the batch over every plan, above). The table shows each task and Issue, the agent and model it
 runs on (the batch's own until the task starts, so a task whose Issue names
 another agent shows the batch's until it starts; `default` when the agent's own
 configured default applies), its disposition, its reason when known, and the
@@ -1084,7 +1154,7 @@ the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:inspectMerge(mergeDeps, tranche, task, pr, false) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:inspectMerge(mergeDeps, plan, task, pr, false) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome.checksGreen ? 'waiting_to_merge' : 'waiting_on_ci' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const pr = publishedPullRequest(gathered, id) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.facts.head === publishedHead -->

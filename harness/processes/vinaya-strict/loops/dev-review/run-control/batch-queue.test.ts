@@ -8,6 +8,7 @@ import type { BatchReadDeps, ForgeTaskReading } from './batch-controller'
 import { type BatchRunReading, NO_RUN } from './batch-eligibility'
 import { recordBatch } from './batch-record'
 import { type OpenIssue, type QueueDeps, readQueue } from './batch-queue'
+import { createPlanReader } from './batch-queue'
 
 type Snapshot = Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
 type Planned = { id: string; issue: number; dependsOn?: string[]; conflictsWith?: string[] }
@@ -285,6 +286,39 @@ describe('the list across every plan', () => {
     expect(summary(queue.rows)).toEqual([
       [10, false, `held by the unfinished batch ${batch.id} of its plan`],
       [20, true, '']
+    ])
+  })
+})
+
+describe('the plans as the batch over every plan reads them', () => {
+  test('every plan: a known task is closed when its Issue is, and held when its plan no longer lists it', async () => {
+    const world: World = { plans: { 'a-plan': [{ id: '1', issue: 10 }], 'b-plan': [{ id: '1', issue: 20 }] } }
+    const queue = deps(world)
+    const reader = createPlanReader(queue)
+    const known = await reader.read([])
+    expect(known.map((task) => [task.issue, task.plan?.tranche, task.closed])).toEqual([
+      [10, 'a-plan', undefined],
+      [20, 'b-plan', undefined]
+    ])
+
+    // Issue 10 is closed; Issue 20 stays open and loses its plan's label.
+    queue.listOpenIssues = async () => [{ number: 20, labels: [] }]
+    const after = await reader.read(known)
+    expect(after.map((task) => [task.issue, task.closed, task.plan?.hold])).toEqual([
+      [10, true, undefined],
+      [20, undefined, 'its plan no longer lists it']
+    ])
+  })
+
+  test('every plan: a plan published under the reserved name starts nothing and is named', async () => {
+    const lines: string[] = []
+    const reader = createPlanReader(deps({ plans: { 'all-plans': [{ id: '1', issue: 10 }] } }), (line) =>
+      lines.push(line)
+    )
+    expect(await reader.read([])).toEqual([])
+    await reader.read([])
+    expect(lines).toEqual([
+      'plan all-plans starts nothing: its name all-plans is reserved for the batch over every plan'
     ])
   })
 })

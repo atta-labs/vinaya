@@ -125,8 +125,8 @@ type BuildRecord = {
   publishing?: boolean
   /** The Issue of each task, once every task is published. */
   issues?: { task: number; issue: number }[]
-  /** The process of the batch the command last started. */
-  batch?: { pid: number; logFile: string | null }
+  /** The process of the batch the command last started, and which batch answered when it was not the plan's own. */
+  batch?: { pid: number; logFile: string | null; everyPlan?: { agent: Agent } }
   /** The corrections of whole-plan check findings so far: they spend no review round, and count against the limit. */
   checkCorrections?: number
   /** Set while a revision runs, so a run interrupted during it revises again from the same findings. */
@@ -696,9 +696,12 @@ function publishedStanding(record: BuildRecord): string {
       `  vinaya build --approve ${record.fingerprint}`
     ].join('\n')
   }
+  const { everyPlan, pid } = record.batch
   return [
-    `${published} Its batch was started on ${record.agent} as process ${record.batch.pid}. To see where it stands, run:`,
-    `  vinaya batch status ${record.tranche}`
+    everyPlan
+      ? `${published} The batch over every plan takes its tasks, on ${everyPlan.agent}, as process ${pid}. To see where it stands, run:`
+      : `${published} Its batch was started on ${record.agent} as process ${pid}. To see where it stands, run:`,
+    `  vinaya batch status ${everyPlan ? '--all' : record.tranche}`
   ].join('\n')
 }
 
@@ -892,15 +895,18 @@ async function startPublished(deps: BuildDeps, record: BuildRecord, again: strin
       `${published} Its batch did not start: ${error instanceof Error ? error.message : String(error)}\nWhen that is fixed, run \`${again}\` again: nothing is published twice.`
     )
   }
-  record.batch = { pid: handle.pid, logFile: handle.logFile }
+  const { everyPlan } = handle
+  record.batch = { pid: handle.pid, logFile: handle.logFile, ...(everyPlan ? { everyPlan } : {}) }
   writeRecord(deps, record)
   return {
     kind: 'started',
     message: [
       published,
-      `${handle.started ? 'Its batch is running in the background' : 'Its batch was already running'} on ${agent}: process ${handle.pid}.`,
+      everyPlan
+        ? `The batch over every plan was already running and takes its tasks, on ${everyPlan.agent}: process ${handle.pid}.`
+        : `${handle.started ? 'Its batch is running in the background' : 'Its batch was already running'} on ${agent}: process ${handle.pid}.`,
       ...(handle.logFile === null ? [] : [`Log file: ${handle.logFile}`]),
-      `To see where it stands, run: vinaya batch status ${tranche}`
+      `To see where it stands, run: vinaya batch status ${everyPlan ? '--all' : tranche}`
     ].join('\n')
   }
 }

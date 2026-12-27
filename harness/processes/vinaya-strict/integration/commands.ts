@@ -199,7 +199,7 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'batch run',
     needs: ['forge'],
-    description: 'Validate a published tranche and record a batch on this host',
+    description: 'Validate a published tranche, or take every published plan, and run its batch on this host',
     flags: [
       { flag: '--agent <claude|codex>', description: 'Required agent vendor for the batch' },
       { flag: '--model <model>', description: 'Optional model for the batch' },
@@ -212,7 +212,7 @@ export const COMMANDS: readonly Command[] = [
       },
       {
         flag: '--all',
-        description: 'With --dry-run, take every published plan of this repository instead of one tranche'
+        description: 'Take every published plan of this repository instead of one tranche'
       },
       {
         flag: '--dry-run',
@@ -220,7 +220,8 @@ export const COMMANDS: readonly Command[] = [
       }
     ],
     details: [
-      'Run `bun apps/cli/src/index.ts batch run --all --dry-run` to list every open task of every published plan with its plan, task number, Issue, whether it would start now and, when not, why. The oldest Issue comes first and tasks would start in that order, up to `--capacity` places less the loops already working on this computer. It takes no tranche name and needs no `--agent`; `--all` and `--dry-run` work only together.',
+      'Run `vinaya batch run --all --agent <claude|codex>` to run one batch over every published plan: it starts the tasks the dry run lists, the next one when a place is free, takes plans published while it runs, and does not end when nothing is left to start, a task pauses or a task is cancelled. It merges only the runs it started itself, and only with `factoryMode` on; every other run merges its own pull request. Only one runs for a repository on this computer: while it does, `vinaya batch run <tranche>` for a tranche without an unfinished batch starts no second batch, and is refused, or with `--background` answers with the running one. The name `all-plans` is reserved for it.',
+      'Run `bun apps/cli/src/index.ts batch run --all --dry-run` to list every open task of every published plan with its plan, task number, Issue, whether it would start now and, when not, why. The oldest Issue comes first and tasks would start in that order, up to `--capacity` places less the loops already working on this computer. It takes no tranche name and needs no `--agent`.',
       'Run `vinaya batch run <tranche> --agent <claude|codex>`. It prints the batch record as JSON, then keeps dispatching the tranche tasks until every task is merged, cancelled or paused. It exits 0 when all are merged, 3 when any is paused, 4 when none is paused and any is cancelled, and 1 when the batch cannot move.',
       'While this computer is paused (`vinaya pause`) the batch starts no task and continues none: it shows each task it would start as held with who paused, when and why, merges nothing, does not end, and goes on by itself after the lift.',
       'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID. With `--background` the command returns once the batch is running and prints its process id and log file; while a batch process of the tranche is live, a second start in the background prints the same ones and a second start in the foreground is refused.'
@@ -231,8 +232,14 @@ export const COMMANDS: readonly Command[] = [
     name: 'batch status',
     needs: ['forge'],
     description: 'Show the disposition of every task in a batch',
-    flags: [{ flag: '--json', description: 'Print the same rows as JSON' }],
-    details: ['Run `vinaya batch status <tranche>` from the repository checkout that holds the batch record.'],
+    flags: [
+      { flag: '--all', description: 'Show the batch over every plan' },
+      { flag: '--json', description: 'Print the same rows as JSON' }
+    ],
+    details: [
+      'Run `vinaya batch status <tranche>` from the repository checkout that holds the batch record.',
+      'Run `vinaya batch status --all` for the batch over every plan: every open task of every published plan and every task it started that is not merged yet, with the plan of each. It writes nothing.'
+    ],
     status: 'shipped'
   },
   {

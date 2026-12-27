@@ -33,7 +33,14 @@ import { type AgentVendor, getProcessSnapshot, isAgentVendor, type ProcessSnapsh
 import { developerBranchFor } from '../driver/developer-dispatch'
 import { isDriverPidAlive, readDriverLock, readPauseState } from '../driver/pause-resume'
 import { type BatchHandle, batchProcessRecordPath, identityIsLive, readLiveBatchProcess } from './batch-background'
-import { type BatchRecord, readBatchCompletion, readBatchRecord, readDispatchClaim } from './batch-record'
+import {
+  type BatchRecord,
+  EVERY_PLAN_BATCH,
+  readBatchCompletion,
+  readBatchRecord,
+  readDispatchClaim,
+  readUnfinishedBatch
+} from './batch-record'
 import { foregroundArgv, resolveBatchRepo } from './batch-run'
 import {
   createRoomReaders,
@@ -149,7 +156,10 @@ function folderNames(path: string): string[] {
   }
 }
 
-/** The Issues the dispatch claims of a batch's folder name. */
+/**
+ * The Issues the dispatch claims of a batch's folder name. The batch over every plan owns only what it marked as
+ * started, and nothing of a plan with an unfinished batch of its own.
+ */
 function claimedIssues(deps: TaskContinueDeps, scope: BatchScope, record: BatchRecord | null): number[] {
   const control = dirname(batchProcessRecordPath(deps.runtimeDir, scope))
   return readdirSync(control).flatMap((file) => {
@@ -157,7 +167,13 @@ function claimedIssues(deps: TaskContinueDeps, scope: BatchScope, record: BatchR
     if (id === undefined || !isSafeRepoSegment(id)) return []
     let issue: number | undefined
     try {
-      issue = readDispatchClaim(deps.runtimeDir, scope, id, true)?.issue
+      const claim = readDispatchClaim(deps.runtimeDir, scope, id, true)
+      if (scope.batch === EVERY_PLAN_BATCH) {
+        if (claim?.startedAt === undefined) return []
+        const plan = record?.tasks.find((task) => task.id === id)?.plan?.tranche
+        if (plan && readUnfinishedBatch(deps.runtimeDir, { batch: plan, repo: scope.repo }) !== null) return []
+      }
+      issue = claim?.issue
     } catch {
       // A claim that cannot be read still stands for a dispatch: the batch's record says of which Issue.
       issue = record?.tasks.find((task) => task.id === id)?.issue
