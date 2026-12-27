@@ -1,0 +1,208 @@
+import { describe, expect, test } from 'bun:test'
+import type { PersonAnsweredRecord, PersonAskedRecord, RecordScope } from '@harness/kernel/log/outside-log.js'
+import type { MergeStepOutcome } from './batch-merge'
+import { createMergeWaitNotice, MERGE_WAIT_MARKER, type MergeNoticeSeen } from './merge-wait-notice'
+
+const HEAD = 'a'.repeat(40)
+const MOVED = 'b'.repeat(40)
+const MINUTE = 60_000
+const REASONS = ['a Principal ruling is newer than the publication', 'required check unit is completed failure']
+
+function world(comments: string[] = []) {
+  const state = {
+    now: 0,
+    comments,
+    posted: [] as string[],
+    asked: [] as { record: PersonAskedRecord; scope: RecordScope }[],
+    answered: [] as { record: PersonAnsweredRecord; scope: RecordScope }[],
+    unreadable: false,
+    failPost: false
+  }
+  const notice = createMergeWaitNotice({
+    now: () => state.now,
+    findComment: (_pr, marker, body) => {
+      if (state.unreadable) return 'unknown'
+      return state.comments.includes(`${marker}\n${body}\n`) ? 'there' : 'absent'
+    },
+    postComment: (_pr, marker, body) => {
+      if (state.failPost) throw new Error('forge down')
+      state.comments.push(`${marker}\n${body}\n`)
+      state.posted.push(`${marker}\n${body}\n`)
+    },
+    askPerson: (record, scope) => {
+      state.asked.push({ record, scope })
+    },
+    answerPerson: (record, scope) => {
+      state.answered.push({ record, scope })
+    },
+    log: () => {}
+  })
+  /** One reading each minute, for `minutes` minutes after the first. */
+  const read = (minutes: number, outcome: MergeStepOutcome, extra: Partial<MergeNoticeSeen> = {}) => {
+    const seen = { task: { id: '5', issue: 41 }, pr: 77, outcome, held: false, ...extra }
+    notice(seen)
+    for (let minute = 0; minute < minutes; minute++) {
+      state.now += MINUTE
+      notice(seen)
+    }
+  }
+  return { state, notice, read }
+}
+
+function waiting(reasons = REASONS, head = HEAD, unfinished = false): MergeStepOutcome {
+  return { kind: 'waiting', reasons, work: { kind: 'none' }, notice: { head, unfinished } }
+}
+
+describe('the merge notice tells a person once', () => {
+  test('five minutes give one comment that names each reason and says the loop merges by itself', () => {
+    const { state, read } = world()
+    read(20, waiting())
+    expect(state.posted).toHaveLength(1)
+    const [comment = ''] = state.posted
+    expect(comment.startsWith(`${MERGE_WAIT_MARKER}\n`)).toBe(true)
+    for (const reason of REASONS) expect(comment).toContain(`- ${reason}`)
+    expect(comment).toContain('merges by itself')
+  })
+
+  test('four minutes give none', () => {
+    const { state, read } = world()
+    read(4, waiting())
+    expect(state.posted).toEqual([])
+    expect(state.asked).toEqual([])
+  })
+
+  test('something unfinished gives none before sixty minutes', () => {
+    const { state, read } = world()
+    read(59, waiting(REASONS, HEAD, true))
+    expect(state.posted).toEqual([])
+    state.now += MINUTE
+    read(0, waiting(REASONS, HEAD, true))
+    expect(state.posted).toHaveLength(1)
+  })
+
+  test('another reason and another head each start the time again', () => {
+    const { state, read } = world()
+    read(4, waiting())
+    state.now += MINUTE
+    read(4, waiting(['another reason']))
+    state.now += MINUTE
+    read(4, waiting(['another reason'], MOVED))
+    expect(state.posted).toEqual([])
+    state.now += MINUTE
+    read(0, waiting(['another reason'], MOVED))
+    expect(state.posted).toHaveLength(1)
+  })
+
+  test('the order of the reasons starts nothing again', () => {
+    const { state, read } = world()
+    read(3, waiting())
+    state.now += MINUTE
+    read(1, waiting([...REASONS].reverse()))
+    expect(state.posted).toHaveLength(1)
+  })
+
+  test('one long gap between two readings counts as two minutes', () => {
+    const { state, read } = world()
+    read(0, waiting())
+    state.now += 60 * MINUTE
+    read(2, waiting())
+    expect(state.posted).toEqual([])
+    state.now += MINUTE
+    read(0, waiting())
+    expect(state.posted).toHaveLength(1)
+  })
+
+  test('the time does not count on while the computer is held or the reading cannot tell', () => {
+    const { state, read } = world()
+    read(3, waiting())
+    read(30, waiting(), { held: true })
+    read(30, { kind: 'waiting', reasons: ['the pull request could not be read'], work: { kind: 'unknown' } })
+    state.now += MINUTE
+    read(1, waiting())
+    expect(state.posted).toEqual([])
+    state.now += MINUTE
+    read(0, waiting())
+    expect(state.posted).toHaveLength(1)
+  })
+
+  test('a refused merge call counts as a reason', () => {
+    const { state, read } = world()
+    read(5, { kind: 'refused', message: 'rule violations\nfound' }, { refusedHead: HEAD })
+    expect(state.posted).toHaveLength(1)
+    expect(state.posted[0]).toContain('- merge refused: rule violations found')
+  })
+
+  test('a name in a reason mentions nobody', () => {
+    const { state, read } = world()
+    read(5, waiting(['required check @someone is failed']))
+    expect(state.posted[0]).not.toContain('@someone')
+  })
+})
+
+describe('the merge notice asks and answers', () => {
+  test('one question under the task’s Issue follows the comment, for a batch’s task and a lone run’s', () => {
+    for (const [task, issue] of [
+      [{ id: '5', issue: 41 }, 41],
+      [{ id: '7' }, 7]
+    ] as const) {
+      const { state, read } = world()
+      read(20, waiting(), { task })
+      expect(state.asked).toHaveLength(1)
+      expect(state.asked[0]?.scope).toEqual({ task: issue })
+      expect(state.asked[0]?.record.kind).toBe('authority')
+      expect(state.answered).toEqual([])
+    }
+  })
+
+  test('the answer carries the same span id when the reasons go, change or the change merges', () => {
+    const ends: [MergeStepOutcome, string][] = [
+      [{ kind: 'waiting', reasons: ['conflicts'], work: { kind: 'left', reason: 'conflicts' } }, 'changed'],
+      [waiting(['another reason']), 'changed'],
+      [{ kind: 'merged', head: HEAD }, 'merged']
+    ]
+    for (const [end, how] of ends) {
+      const { state, read } = world()
+      read(5, waiting())
+      read(3, end)
+      expect(state.answered).toHaveLength(1)
+      expect(state.answered[0]?.record.spanId).toBe(state.asked[0]?.record.spanId as string)
+      expect(state.answered[0]?.record.answer).toBe(how)
+      expect(state.answered[0]?.scope).toEqual({ task: 41 })
+    }
+  })
+
+  test('a comment that failed asks nothing and is tried again on the next reading', () => {
+    const { state, read } = world()
+    state.failPost = true
+    read(6, waiting())
+    expect(state.asked).toEqual([])
+    state.failPost = false
+    state.now += MINUTE
+    read(0, waiting())
+    expect(state.posted).toHaveLength(1)
+    expect(state.asked).toHaveLength(1)
+  })
+})
+
+describe('the merge notice of a restarted process repeats nothing', () => {
+  test('a new notice that finds its own comment posts nothing and asks nothing', () => {
+    const first = world()
+    first.read(5, waiting())
+    const second = world([...first.state.comments])
+    second.read(20, waiting([...REASONS].reverse()))
+    expect(second.state.posted).toEqual([])
+    expect(second.state.asked).toEqual([])
+  })
+
+  test('one that cannot read the comments posts nothing on this tick', () => {
+    const { state, read } = world()
+    state.unreadable = true
+    read(8, waiting())
+    expect(state.posted).toEqual([])
+    expect(state.asked).toEqual([])
+    state.unreadable = false
+    state.now += MINUTE
+    read(0, waiting())
+    expect(state.posted).toHaveLength(1)
+  })
+})
