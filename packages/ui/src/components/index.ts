@@ -199,6 +199,7 @@ export {
   SidebarProvider
 } from './sidebar'
 export { Stat, type StatProps, type StatTone } from './stat'
+export { COUNTED_STATES, type CountedState, StateCounts } from './state-counts'
 export {
   STATE_PANEL_STATES,
   StatePanel,

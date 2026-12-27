@@ -71,7 +71,7 @@ export function Stat({
           {label}
         </Text>
       ) : large ? (
-        <Text as='span' size='md' tone='muted' leading='snug' data-slot='stat-label'>
+        <Text as='span' size='md' tone={emphasis ? undefined : 'muted'} leading='snug' data-slot='stat-label'>
           {label}
         </Text>
       ) : (

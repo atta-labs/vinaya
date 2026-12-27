@@ -11,6 +11,7 @@ import { Figures } from './brain/Figures'
 import { ScreenStates } from './brain/ScreenStates'
 import { Stats } from './brain/Stats'
 import { StatusMarks } from './brain/StatusMarks'
+import { StateCountsSample } from './brain/StateCountsSample'
 import { Rounds, TaskHead, Tokens, Waiting } from './brain/TaskParts'
 import { TaskRows } from './brain/TaskRows'
 import { Terminal } from './brain/Terminal'
@@ -71,6 +72,7 @@ export const PIECES: Record<PieceId, ComponentType> = {
   'waiting-notice': Waiting,
   'round-card': Rounds,
   'task-tokens': Tokens,
+  'state-counts': StateCountsSample,
   terminal: Terminal,
   'answer-card': AnswerCards,
   'question-list': Questions,

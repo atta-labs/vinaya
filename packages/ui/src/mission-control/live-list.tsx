@@ -9,22 +9,19 @@ import {
   Sheet,
   SheetContent,
   SheetTitle,
-  Stat,
   STATUS_TABLE,
   StatePanel,
   type StatePanelState,
-  TaskStateIcon,
   Text,
   Toggle,
   ToggleGroup,
   ToggleGroupItem,
   toneClasses
 } from '../components'
+import { COUNTED_STATES, type CountedState, StateCounts } from '../components/state-counts'
 import { ReadingLog } from '../brain/reading-log'
 import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
 import { KeepPlace } from '../lib/keep-place'
-import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
-import { cn } from '../lib/utils'
 import { SquareTerminal, X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MissionControlLinks, MissionControlState, RepositoryState } from '@vinaya/mission-control'
@@ -320,26 +317,16 @@ export function ConnectionNotice({
   )
 }
 
-/** The six counts the board leads with, in the product's order. Merged and closed have no count. */
-const COUNT_STATES = [
-  'needs_you',
-  'running',
-  'stopped_itself',
-  'presumed_dead',
-  'needs_a_look',
-  'ready_to_merge'
-] as const satisfies readonly TaskStateName[]
-
 /** A count's words, in running text: the state's own word, in small letters. */
-function countLabel(name: (typeof COUNT_STATES)[number]): string {
+function countLabel(name: CountedState): string {
   return STATUS_TABLE.task[name].word.toLowerCase()
 }
 
 /** Counts of the server's states as they arrive; the page never works a state out. */
-function stateCounts(rows: Row[]): Record<(typeof COUNT_STATES)[number], number> {
+function stateCounts(rows: Row[]): Record<CountedState, number> {
   const counts = { needs_you: 0, running: 0, stopped_itself: 0, presumed_dead: 0, needs_a_look: 0, ready_to_merge: 0 }
   for (const { task } of rows) {
-    if ((COUNT_STATES as readonly string[]).includes(task.state)) counts[task.state as keyof typeof counts] += 1
+    if ((COUNTED_STATES as readonly string[]).includes(task.state)) counts[task.state as keyof typeof counts] += 1
   }
   return counts
 }
@@ -446,7 +433,7 @@ export type LiveFeedProps = {
   /** The header's chosen repository (`owner/repo`); `null` or absent shows every repository's lines. */
   repository?: string | null
   /** The board's pressed count: the feed shows only that state's tasks, and its head names the state. */
-  taskState?: (typeof COUNT_STATES)[number] | null
+  taskState?: CountedState | null
   /** Shown as a close control in the feed's head when the feed sits in a drawer. */
   onClose?: () => void
 }
@@ -691,7 +678,7 @@ export function LiveList({
   const state = filterByRepository(full, chosen)
   const allRows = orderedRows(state, now)
   const counts = stateCounts(allRows)
-  const [pick, setShown] = useState<(typeof COUNT_STATES)[number] | null>(null)
+  const [pick, setShown] = useState<CountedState | null>(null)
   // A pressed count shows only its own state's rows; the counts themselves always count every row. A count of zero is
   // no filter: it cannot be pressed, and a pressed count that falls to zero lets go, so the board is never filtered empty.
   const shown = pick !== null && counts[pick] > 0 ? pick : null
@@ -738,60 +725,12 @@ export function LiveList({
       >
         {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
         {view === 'console' ? null : (
-          <Frame
-            className={
-              compact
-                ? 'grid grid-cols-2 @min-[600px]/board:flex'
-                : 'grid grid-cols-2 @min-[500px]/board:grid-cols-3 @min-[1180px]/board:flex'
-            }
-          >
-            <div role='group' aria-label='Counts' className='contents' data-board-part='counts'>
-              {COUNT_STATES.map((name) => {
-                const count = counts[name]
-                const pressed = shown === name
-                const bright = name === 'needs_you' && count > 0
-                return (
-                  <Toggle
-                    key={name}
-                    variant={bright ? 'tile-alert' : 'tile'}
-                    pressed={pressed}
-                    disabled={count === 0}
-                    onPressedChange={(on) => setShown(on ? name : null)}
-                    aria-label={
-                      !counted
-                        ? `${countLabel(name)}: not known`
-                        : count === 0
-                          ? `0 ${countLabel(name)}`
-                          : `${count} ${countLabel(name)}: ${pressed ? 'show every task' : 'show only these'}`
-                    }
-                    data-count={name}
-                    data-bright={bright ? '' : undefined}
-                    data-texture={bright ? undefined : CONTAINER_MATERIAL}
-                    className={cn(
-                      'h-12 min-w-0 justify-start gap-1 px-2 @min-[1180px]/board:h-15 @min-[1180px]/board:flex-1 @min-[1180px]/board:gap-2 @min-[1180px]/board:px-5 [&_[data-slot=stat-label]]:text-sm',
-                      !bright && textureClass(CONTAINER_MATERIAL, CONTAINER_TONE),
-                      compact && 'flex-auto gap-1 px-2'
-                    )}
-                  >
-                    <TaskStateIcon
-                      state={name}
-                      size='md'
-                      animated={false}
-                      className='border-transparent text-current'
-                    />
-                    <Stat
-                      layout='row'
-                      size='md'
-                      emphasis
-                      value={counted ? count : null}
-                      label={STATUS_TABLE.task[name].word}
-                      className='min-w-0 gap-1 @min-[1180px]/board:gap-2.5'
-                    />
-                  </Toggle>
-                )
-              })}
-            </div>
-          </Frame>
+          <StateCounts
+            counts={counted ? counts : null}
+            picked={shown}
+            onPickedChange={setShown}
+            compact={compact || narrow}
+          />
         )}
         <ConnectionNotice
           status={status}
@@ -887,7 +826,7 @@ export function LiveList({
                     repository: repositoryName(repository),
                     task
                   }))}
-                  zeroStates={COUNT_STATES.filter((name) => counts[name] === 0)}
+                  zeroStates={COUNTED_STATES.filter((name) => counts[name] === 0)}
                   now={now}
                   links={links}
                   animated={!motionPaused}

@@ -128,7 +128,7 @@ function TaskList({
         <ul aria-label='States with no task' className='m-0 mt-1 list-none border-t border-border p-0 pt-2'>
           {zeroStates.map((state) => (
             <li key={state} className='flex items-center gap-2 px-3 py-1 text-muted-foreground'>
-              <TaskStateIcon state={state} animated={false} className='border-transparent text-current' />
+              <TaskStateIcon state={state} animated={false} size='md' className='text-current' />
               <Text as='span' size='sm' tone='muted' className='flex-1'>
                 {STATUS_TABLE.task[state].word}
               </Text>

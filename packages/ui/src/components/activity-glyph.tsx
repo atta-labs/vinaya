@@ -195,15 +195,15 @@ function StateIconDrawing({ state, still }: { state: TaskStateIconName; still: b
       // A person in the loop; the frame's slow ping goes out to call them.
       return (
         <>
-          <circle {...STATE_LINE} cx={12} cy={9.9} r={2.6} />
-          <path {...STATE_LINE} d='M7.7 17.3c.9-2.2 2.4-3.3 4.3-3.3s3.4 1.1 4.3 3.3' />
+          <circle {...STATE_LINE} {...WASH} cx={12} cy={7.6} r={3.8} />
+          <path {...STATE_LINE} {...WASH} d='M4.6 20.4c.7-4.4 3.5-6.6 7.4-6.6s6.7 2.2 7.4 6.6z' />
         </>
       )
     case 'stopped_itself':
       // The rule sign: the loop halted on one of its own rules.
       return (
         <>
-          <path {...STATE_LINE} d='M8.48 3.5h7.04l4.98 4.98v7.04l-4.98 4.98H8.48L3.5 15.52V8.48z' />
+          <path {...STATE_LINE} {...WASH} d='M8.48 3.5h7.04l4.98 4.98v7.04l-4.98 4.98H8.48L3.5 15.52V8.48z' />
           <path {...STATE_LINE} d='M8.6 12h6.8' />
         </>
       )
@@ -218,6 +218,7 @@ function StateIconDrawing({ state, still }: { state: TaskStateIconName; still: b
         >
           <path
             {...STATE_LINE}
+            {...WASH}
             d='M2.8 12c2.1-3.8 5.3-5.7 9.2-5.7s7.1 1.9 9.2 5.7c-2.1 3.8-5.3 5.7-9.2 5.7S4.9 15.8 2.8 12z'
           />
           <motion.g
@@ -263,16 +264,41 @@ function StateIconDrawing({ state, still }: { state: TaskStateIconName; still: b
 }
 
 export type IconRingSize = 'sm' | 'md' | 'lg'
-const TASK_RING: Record<IconRingSize, string> = { sm: 'size-5', md: 'size-6.5', lg: 'size-8' }
-const TASK_DRAWING: Record<IconRingSize, string> = { sm: 'size-3.5', md: 'size-4.5', lg: 'size-5' }
+/** `xl` is the mark of a count tile; the three others stand in rows and beside words. */
+export type TaskIconSize = IconRingSize | 'xl'
+const TASK_RING: Record<TaskIconSize, string> = { sm: 'size-6', md: 'size-8', lg: 'size-10', xl: 'size-14' }
+const TASK_DRAWING: Record<TaskIconSize, string> = { sm: 'size-3.5', md: 'size-4.5', lg: 'size-6', xl: 'size-8' }
+
+/** The frame of a task's state: the hexagon the agents' glyphs stand in, in the state's ink with a wash of it inside. */
+const TASK_HEXAGON = 'M28 2.5L50.5 15.25v25.5L28 53.5 5.5 40.75v-25.5z'
+function TaskHexagon({ dashed = false, wash = true }: { dashed?: boolean; wash?: boolean }) {
+  return (
+    <svg aria-hidden viewBox='0 0 56 56' fill='none' className='size-full'>
+      <path
+        d={TASK_HEXAGON}
+        stroke='currentColor'
+        strokeOpacity={0.6}
+        strokeWidth={1.5}
+        strokeLinejoin='round'
+        strokeDasharray={dashed ? '5 4' : undefined}
+        fill={wash ? 'currentColor' : 'none'}
+        fillOpacity={0.12}
+        vectorEffect='non-scaling-stroke'
+      />
+    </svg>
+  )
+}
+
+/** The part of a drawing that is filled: a light wash of the ink its line is drawn in. */
+const WASH = { fill: 'currentColor', fillOpacity: 0.22 } as const
 
 /** The states whose icon moves: Running's pulse, Presumed dead's flat line, Needs you's ping and Needs a look's eye. */
 const MOVING_STATES: ReadonlySet<TaskStateIconName> = new Set(['running', 'presumed_dead', 'needs_you', 'needs_a_look'])
 
 /**
  * One line icon naming a task's state on hover and to assistive technology, with no word beside it. Every state sits in
- * the same round frame in its state's colour — dashed for Presumed dead — as a seat's glyph always sits in its hexagon,
- * so the board's state column reads as one set. Four states move —
+ * the same hexagon in its state's colour — dashed for Presumed dead — as a seat's glyph does, so the board's counts,
+ * state column and agents read as one set. Four states move —
  * Running, Presumed dead, Needs you and Needs a look — and only while `animated` allows it and the reader has not asked
  * for reduced motion; still, each shows its resting drawing.
  */
@@ -285,8 +311,8 @@ export function TaskStateIcon({
 }: Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'> & {
   state: TaskStateIconName
   animated?: boolean
-  /** The ring's size: `lg` in a table's own column, `md` and `sm` beside words. */
-  size?: IconRingSize
+  /** The hexagon's size: `xl` in a count tile, `lg` in a table's own column, `md` and `sm` beside words. */
+  size?: TaskIconSize
 }) {
   const { name: label, ink } = statusOf('task', state)
   const still = useIconStill(!animated)
@@ -298,27 +324,26 @@ export function TaskStateIcon({
       title={label}
       data-state-icon={state}
       data-state-motion={MOVING_STATES.has(state) ? (still ? 'still' : 'moving') : undefined}
-      className={cn(
-        'relative inline-flex shrink-0 items-center justify-center rounded-full border border-current/35',
-        TASK_RING[size],
-        state === 'presumed_dead' && 'border-dashed',
-        ink,
-        className
-      )}
+      className={cn('relative inline-flex shrink-0 items-center justify-center', TASK_RING[size], ink, className)}
     >
       {state === 'needs_you' && !still ? (
         <motion.span
           aria-hidden
-          className='absolute -inset-px rounded-full border border-current/35'
+          className='absolute inset-0'
           initial={{ scale: 1, opacity: 0.55 }}
           animate={{ scale: [1, 1, 1.45, 1.45], opacity: [0.55, 0.55, 0, 0] }}
           transition={{ duration: 2.4, times: [0, 0.2, 0.8, 1], ease: SIGNATURE, repeat: FOREVER }}
-        />
+        >
+          <TaskHexagon wash={false} />
+        </motion.span>
       ) : null}
+      <span aria-hidden className='absolute inset-0'>
+        <TaskHexagon dashed={state === 'presumed_dead'} />
+      </span>
       {state === 'closed' ? (
-        <GitPullRequestClosed aria-hidden className={size === 'sm' ? 'size-2.5' : 'size-4'} strokeWidth={1.75} />
+        <GitPullRequestClosed aria-hidden className={cn('relative', TASK_DRAWING[size])} strokeWidth={1.75} />
       ) : (
-        <span className={cn('inline-flex', TASK_DRAWING[size])}>
+        <span className={cn('relative inline-flex', TASK_DRAWING[size])}>
           <Glyph size='fill' viewBox='0 0 24 24'>
             <StateIconDrawing state={state} still={still} />
           </Glyph>

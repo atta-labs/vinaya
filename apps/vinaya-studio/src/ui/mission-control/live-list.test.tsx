@@ -490,7 +490,7 @@ const countsOf = (out: string) =>
   [...out.matchAll(/data-count="(\w+)"[^>]*>.*?data-slot="stat-value"[^>]*>(\d+)</g)].map((m) => `${m[1]}:${m[2]}`)
 
 describe('the counts bar', () => {
-  it('shows six counts in the product order, with no count for merged or closed', () => {
+  it('shows six counts, those with something first, with no count for merged or closed', () => {
     const out = html(
       stateOf([
         repo('widgets', [
@@ -507,10 +507,10 @@ describe('the counts bar', () => {
     expect(countsOf(out)).toEqual([
       'needs_you:1',
       'running:2',
-      'stopped_itself:0',
-      'presumed_dead:0',
       'needs_a_look:1',
-      'ready_to_merge:1'
+      'ready_to_merge:1',
+      'stopped_itself:0',
+      'presumed_dead:0'
     ])
     expect(out).not.toContain('data-count="merged"')
     expect(out.indexOf('needs you')).toBeLessThan(out.indexOf('ready to merge'))
@@ -522,7 +522,7 @@ describe('the counts bar', () => {
     expect(some).toMatch(/data-count="needs_you" data-bright=""/)
     const none = html(stateOf([repo('widgets', [task(1)])]))
     expect(none).not.toContain('data-bright')
-    expect(countsOf(none)[0]).toBe('needs_you:0')
+    expect(countsOf(none)).toContain('needs_you:0')
     expect(none).not.toMatch(/data-count="needs_you"[^>]*bg-warning/)
   })
 })
