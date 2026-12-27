@@ -47,7 +47,8 @@ mock.module('../../tools/task-contract/forge/list-tasks', () => ({
   fetchTrancheIssuesAsync: async () => []
 }))
 mock.module('../../tools/task-contract/forge/fetch-open-issues', () => ({
-  fetchOpenIssuesByLabel: async () => new Map()
+  fetchOpenIssuesByLabel: async () => new Map(),
+  readOpenIssuesByLabel: async () => ({ ok: true, issues: new Map() })
 }))
 mock.module('../forge/fetch-provenance', () => ({
   fetchProvenance: async () => new Map()

@@ -373,9 +373,9 @@ const tasks = [
   { id: '2', issue: 102, title: 'Repair', projects: ['cli'], dependsOn: ['1'], conflictsWith: [] }
 ]
 mock.module(sourcePath, () => ({ ...source, createForgeSource: () => ({ getTranche: async () => ({ tasks }) }) }))
-mock.module(issuesPath, () => ({ ...issues, fetchOpenIssuesByLabel: async () => new Map([
+mock.module(issuesPath, () => ({ ...issues, readOpenIssuesByLabel: async () => ({ ok: true, issues: new Map([
   ['repair-fixture', [{ number: 102, body, labels: ['vinaya/tranche:repair-fixture'] }]]
-]) }))
+]) }) }))
 mock.module(factsPath, () => ({ ...facts, fetchForgeFacts: async () => ({
   facts: new Map([['1', { prState: merged ? 'merged' : 'open' }]]), unavailable: false
 }) }))

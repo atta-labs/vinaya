@@ -118,6 +118,29 @@ describe('readOpenIssuesByLabel — a failed read is reported apart from a read 
   })
 })
 
+describe('readOpenIssuesByLabel — says that no answer came only when none did', () => {
+  /** What `@octokit/request` throws for a `fetch` that failed: status 500, the transport error as its `cause`. */
+  const requestError = (cause: unknown) => Object.assign(new Error('read failed'), { status: 500, cause })
+  const read = () => readOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token')
+
+  it('reports no answer came for a connection code on the cause, with no host name', async () => {
+    graphqlClient.mockRejectedValueOnce(requestError(Object.assign(new Error('reset'), { code: 'ECONNRESET' })))
+
+    expect(await read()).toEqual({ ok: false, reason: 'read failed', noResponse: true })
+  })
+
+  it('does not report that no answer came for a server error, a bad token or a repository out of sight', async () => {
+    graphqlClient.mockRejectedValueOnce(Object.assign(new Error('502 Bad Gateway'), { status: 502 }))
+    graphqlClient.mockRejectedValueOnce(Object.assign(new Error('Bad credentials'), { status: 401 }))
+    graphqlClient.mockResolvedValueOnce({ repository: null })
+
+    for (const outcome of [await read(), await read(), await read()]) {
+      expect(outcome.ok).toBe(false)
+      expect('noResponse' in outcome).toBe(false)
+    }
+  })
+})
+
 describe('fetchOpenIssuesByLabel — the failure callback beside the empty map', () => {
   it('calls the callback with the reason and still returns an empty map on a failed read', async () => {
     graphqlClient.mockRejectedValueOnce(new Error('502 Bad Gateway'))

@@ -44,7 +44,8 @@ import {
   type SurfaceFileFact
 } from './brief-render'
 import { fetchForgeFacts } from './forge/fetch-forge-facts'
-import { fetchOpenIssuesByLabel, type OpenIssuesRead } from './forge/fetch-open-issues'
+import { readOpenIssuesByLabel, type OpenIssuesRead } from './forge/fetch-open-issues'
+import { isGitHubConnectionFailure } from '../../loops/dev-review/driver/round-assess'
 import { objectivesOf } from './objectives'
 import { trancheLabel } from './forge/labels'
 import { projectsFromBody, TITLE_PATTERN } from './forge/list-tasks'
@@ -285,21 +286,81 @@ export type TrancheForgeReads = {
   taskFacts: (slug: string, tasks: EdgeTaskRef[]) => Promise<Map<string, EdgeFactsSubset>>
 }
 
-/** The forge reads of the repository `repo`, through the forge's own API. */
-function forgeReadsOf(repo: { owner: string; repo: string }): TrancheForgeReads {
-  const source = createForgeSource({ owner: repo.owner, repo: repo.repo })
+/** The waits before the second, third and fourth attempt of a read that got no answer. */
+const UNANSWERED_READ_WAITS_MS = [2_000, 5_000, 15_000] as const
+
+/** `TrancheForgeReads` with the merge facts' own word that no answer came still on them. */
+export type RepeatableForgeReads = Pick<TrancheForgeReads, 'tranche' | 'openIssues'> & {
+  taskFacts: (slug: string, tasks: EdgeTaskRef[]) => Promise<{ facts: Map<string, EdgeFactsSubset>; noResponse?: true }>
+}
+
+/**
+ * The same three reads, each made again after two, five and fifteen seconds
+ * while it gets no answer because the connection to the code host failed. An
+ * answer is returned or thrown as it is, and the fourth attempt's outcome is
+ * final. The tranche read throws, so its failure is judged from the error; the
+ * other two return a value that says no answer came.
+ */
+export function repeatUnansweredReads(
+  reads: RepeatableForgeReads,
+  wait: (ms: number) => Promise<void>
+): RepeatableForgeReads {
+  const repeating = async <T>(read: () => Promise<T>, unanswered: (value: T) => boolean): Promise<T> => {
+    for (const ms of UNANSWERED_READ_WAITS_MS) {
+      try {
+        const value = await read()
+        if (!unanswered(value)) return value
+      } catch (err) {
+        if (!isGitHubConnectionFailure(err)) throw err
+      }
+      await wait(ms)
+    }
+    return read()
+  }
   return {
-    tranche: (slug) => source.getTranche(slug),
-    openIssues: async (slug) => {
-      const token = (await resolveToken()) ?? ''
-      const failedReads: Array<string | null> = []
-      const issues = await fetchOpenIssuesByLabel([slug], repo.owner, repo.repo, token, (reason) => {
-        failedReads.push(reason)
-      })
-      return failedReads.length > 0 ? { ok: false, reason: failedReads[0] ?? null } : { ok: true, issues }
+    tranche: (slug) =>
+      repeating(
+        () => reads.tranche(slug),
+        () => false
+      ),
+    openIssues: (slug) =>
+      repeating(
+        () => reads.openIssues(slug),
+        (read) => !read.ok && read.noResponse === true
+      ),
+    taskFacts: (slug, tasks) =>
+      repeating(
+        () => reads.taskFacts(slug, tasks),
+        (read) => read.noResponse === true
+      )
+  }
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** The forge reads of the repository `repo`, through the forge's own API, repeating an unanswered one. */
+export function forgeReadsOf(
+  repo: { owner: string; repo: string },
+  wait: (ms: number) => Promise<void> = pause
+): TrancheForgeReads {
+  const source = createForgeSource({ owner: repo.owner, repo: repo.repo })
+  const reads = repeatUnansweredReads(
+    {
+      tranche: (slug) => source.getTranche(slug),
+      openIssues: async (slug) => {
+        const token = (await resolveToken()) ?? ''
+        return readOpenIssuesByLabel([slug], repo.owner, repo.repo, token)
+      },
+      taskFacts: (slug, tasks) => fetchForgeFacts({ owner: repo.owner, repo: repo.repo, tranche: slug, tasks })
     },
-    taskFacts: async (slug, tasks) =>
-      (await fetchForgeFacts({ owner: repo.owner, repo: repo.repo, tranche: slug, tasks })).facts
+    wait
+  )
+  return {
+    tranche: reads.tranche,
+    openIssues: reads.openIssues,
+    taskFacts: async (slug, tasks) => (await reads.taskFacts(slug, tasks)).facts
   }
 }
 
