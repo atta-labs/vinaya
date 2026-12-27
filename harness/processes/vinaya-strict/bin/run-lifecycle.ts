@@ -119,6 +119,7 @@ import {
   isUsageLimitPauseDetail,
   isGitHubRateLimitError,
   isForgeOutagePauseDetail,
+  isGitHubConnectionFailure,
   isSelfResumingPauseDetail,
   engineUsageLimitWaitMs,
   engineRateLimitWaitMs,
@@ -865,6 +866,59 @@ export type WatchResult =
 /** The longest one sleep of a usage-limit wait lasts; the pause's resolution is read after each. */
 export const USAGE_LIMIT_WAIT_SLICE_MS = 30_000
 
+/** How long a wait for the code host goes before it says again that it is still waiting. */
+export const HOST_WAIT_LINE_MS = 3_600_000
+
+/** The line of a failed read that says what git or the forge answered, else its first line that is no command echo. */
+function hostFailureReason(error: unknown): string {
+  const { stderr, message } = (error ?? {}) as { stderr?: unknown; message?: unknown }
+  const lines = `${stderr ?? ''}\n${message ?? String(error)}`
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+  return (
+    lines.find((line) => /fatal: unable to access|^ssh: |error connecting to |dial tcp/.test(line)) ??
+    lines.find((line) => !line.startsWith('Command failed:')) ??
+    String(error)
+  )
+}
+
+/** A forge read stopped at its time limit (the gate reads' own words for it): no answer came from the host. */
+const isStoppedRead = (error: unknown): boolean =>
+  error instanceof Error && /gave no answer within \d+ ms and was stopped/.test(error.message)
+
+/**
+ * What one wait for the code host says: a line when it begins, one after each full hour and one when the host
+ * answers. Hours that passed unseen, while the computer slept, make one line between them.
+ */
+function codeHostWait(now: () => number, narrate: (line: string) => void) {
+  let since: number | null = null
+  let hoursSaid = 0
+  return {
+    /** True from the first unreached read until the host answers. */
+    running: (): boolean => since !== null,
+    /** A read did not reach the host. */
+    unreached(error: unknown): void {
+      const at = now()
+      const first = since === null
+      since ??= at
+      const hours = Math.floor((at - since) / HOST_WAIT_LINE_MS)
+      if (!first && hours <= hoursSaid) return
+      hoursSaid = hours
+      narrate(
+        `the code host ${first ? '' : 'still '}cannot be reached (waiting since ${new Date(since).toISOString()}); the run goes on by itself once it answers. Last reason: ${hostFailureReason(error)}`
+      )
+    },
+    /** A read reached the host; says so only when a wait was running. */
+    answered(): void {
+      if (since === null) return
+      narrate(`the code host answers again (waiting since ${new Date(since).toISOString()}); the run goes on`)
+      since = null
+      hoursSaid = 0
+    }
+  }
+}
+
 /** The pull request a held pause's ruling belongs to: null for a pause whose ruling is on the task Issue. */
 const rulingOrdinalOf = (deps: ResumeDeps, held: PauseState, task: number): number => {
   const pr = escalationPrOf(held)
@@ -1131,6 +1185,8 @@ export async function watchForRuling(
       )
       // One wait before the retry, so a cancel or a merge during it is read before anything is claimed.
       await watch.sleep(watch.pollMs, stop)
+      // A code host that cannot be reached is waited for, with no limit: nothing is claimed until it answers.
+      const hostWait = codeHostWait(now, narrate)
       while (!stop.aborted) {
         let record: ResolutionRecord | null
         try {
@@ -1157,12 +1213,33 @@ export async function watchForRuling(
           try {
             state = deps.fetchPrState(pr)
           } catch (error) {
-            narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+            // A read stopped at its time limit is no answer, so it never ends a running wait.
+            if (isGitHubConnectionFailure(error) || (hostWait.running() && isStoppedRead(error)))
+              hostWait.unreached(error)
+            else {
+              hostWait.answered()
+              narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+            }
             await watch.sleep(watch.pollMs, stop)
             continue
           }
+          hostWait.answered()
           if (state === 'MERGED' || state === 'CLOSED')
             return { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr }
+        } else {
+          // No pull request to read: the task Issue is read, only to learn that the code host answers.
+          try {
+            deps.fetchNewestIssueRulingOrdinal(task)
+          } catch (error) {
+            // Only a connection failure begins this wait: any other failure of this read, a first read stopped at
+            // its time limit included, leaves the resume to go on. A stopped read never ends a wait already running.
+            if (isGitHubConnectionFailure(error) || (hostWait.running() && isStoppedRead(error))) {
+              hostWait.unreached(error)
+              await watch.sleep(watch.pollMs, stop)
+              continue
+            }
+          }
+          hostWait.answered()
         }
         try {
           deps.resolveEscalation(
@@ -1943,8 +2020,9 @@ export function markRemoteTimeout(error: unknown, args: readonly string[]): unkn
 
 /**
  * True when git could not reach the remote: the failure carries git's own `fatal: unable to access` line (a
- * connection, name or certificate failure) whose cause is not an answer the remote sent, or the tip read or the
- * fetch hit its time limit. An access refusal, a missing repository and every local failure are not.
+ * connection, name or certificate failure) whose cause is not an answer the remote sent, or `ssh`'s own line for a
+ * host it could not resolve or connect to, or the tip read or the fetch hit its time limit. An access refusal (a
+ * refused SSH key included), a missing repository and every local failure are not.
  */
 export function isRemoteUnreachable(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false
@@ -1953,15 +2031,17 @@ export function isRemoteUnreachable(error: unknown): boolean {
   const text =
     typeof stderr === 'string' ? stderr : Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(message ?? '')
   for (const line of text.split('\n')) {
-    const cause = /fatal: unable to access '.*': (.*)$/.exec(line.trim())?.[1]
+    const trimmed = line.trim()
+    const cause = /fatal: unable to access '.*': (.*)$/.exec(trimmed)?.[1]
     if (cause !== undefined && !cause.startsWith('The requested URL returned error')) return true
+    // Never `Could not read from remote repository`: git prints it after a refused key too.
+    if (/^ssh: (Could not resolve hostname \S+:|connect to host \S+ port \d+:) /.test(trimmed)) return true
   }
   return false
 }
 
-/** The wait between two tries of the source copy while the remote cannot be reached, and the most one run waits. */
+/** The wait between two tries of the source copy while the remote cannot be reached; the tries have no limit. */
 export const SOURCE_RETRY_WAIT_MS = 30_000
-export const SOURCE_RETRY_BOUND_MS = 1_800_000
 
 /** Thrown inside the supervisor's wait for the remote when a cancel or a stop signal arrives. */
 export class EngineSourceWaitCancelled extends Error {
@@ -1970,7 +2050,7 @@ export class EngineSourceWaitCancelled extends Error {
   }
 }
 
-/** Runs one source read with the supervisor's bounded, cancellable wait for the remote. */
+/** Runs one source read with the supervisor's cancellable wait for the remote. */
 export type EngineSourceWait = <T>(read: () => T) => Promise<T>
 
 const DIRTY_PATHS_NAMED = 5
@@ -2330,12 +2410,13 @@ export interface SuperviseDeps {
   spawnChild: (retryingStartup: boolean) => SupervisedChild
   /** Checks the trusted source and prepares a fresh child before a continuation can run. */
   prepareChild?: (replacing: boolean, waitForRemote: EngineSourceWait) => boolean | Promise<boolean>
-  /** The wait while the remote cannot be reached; absent, an abort-free wait with the default bounds. */
+  /** The wait while the remote cannot be reached; absent, an abort-free wait at the default pace. */
   sourceWait?: {
     signal?: AbortSignal
     sleep?: typeof abortableSleep
     waitMs?: number
-    boundMs?: number
+    /** The clock the wait's log lines are timed on; absent, the system clock. */
+    now?: () => number
   }
   startupRateLimit?: {
     readReset: (signal: AbortSignal) => number | null | Promise<number | null>
@@ -2429,32 +2510,23 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
     }
     return { outcome, exitCode, restarts }
   }
-  // Only the source copy is read again while the remote cannot be reached; the waits the loop itself makes are
-  // added up, not the clock time.
+  // Only the source copy is read again while the remote cannot be reached, for as long as that takes.
   const waitForRemote: EngineSourceWait = async (read) => {
     const config = deps.sourceWait
     const signal = config?.signal ?? new AbortController().signal
     const sleep = config?.sleep ?? abortableSleep
     const waitMs = config?.waitMs ?? SOURCE_RETRY_WAIT_MS
-    const boundMs = config?.boundMs ?? SOURCE_RETRY_BOUND_MS
-    let waited = 0
-    let waiting = false
+    const hostWait = codeHostWait(config?.now ?? Date.now, deps.narrate)
     for (;;) {
       try {
         const value = read()
-        if (waiting) deps.narrate(`the remote answered again after ${Math.round(waited / 1000)} seconds of waiting`)
+        hostWait.answered()
         return value
       } catch (error) {
-        if (!isRemoteUnreachable(error) || waited >= boundMs) throw error
+        if (!isRemoteUnreachable(error)) throw error
         if (signal.aborted || deps.cancelled()) throw new EngineSourceWaitCancelled()
-        if (!waiting) {
-          waiting = true
-          deps.narrate(
-            `the remote cannot be reached; trying again every ${Math.round(waitMs / 1000)} seconds for up to ${Math.round(boundMs / 60_000)} minutes`
-          )
-        }
+        hostWait.unreached(error)
         await sleep(waitMs, signal)
-        waited += waitMs
         if (signal.aborted || deps.cancelled()) throw new EngineSourceWaitCancelled()
       }
     }
