@@ -113,7 +113,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 19
+export const SUMMARY_VERSION = 20
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -238,6 +238,11 @@ export type RunSummary = {
   /** Time waited on a person, from the pause spans. */
   readonly waitedMs: Figure<number>
   readonly seats: readonly SeatSummary[]
+  /**
+   * Each stretch of `STRETCH_MS` or more in which the run's own processes wrote no record, in time order. Unknown for a
+   * run whose records hold no sign of life. Optional: older summaries have none.
+   */
+  readonly stretches?: Figure<readonly Interval[]>
   /** The clock time while any seat's agent span was open, overlap counted once. */
   readonly agentClockMs: Figure<number>
   readonly roundSummaries: readonly RoundSummary[]
@@ -842,6 +847,40 @@ function runWritersOf(records: readonly OtelRecord[]): Set<string | null> {
   return new Set(records.filter((r) => !forgeFact(r)).map((r) => r.writerId))
 }
 
+/** The shortest silence of a run's own processes that is kept as a stretch. */
+export const STRETCH_MS = 10 * 60 * 1000
+
+/**
+ * The stretches without a record: from one record of the run's own writers to the next, `STRETCH_MS` or more apart.
+ * Only a process that keeps a run open writes signs of life, so without one among them a silence says nothing and the
+ * stretches are unknown. Facts the forge sync writes are left out, as is every time after the run's end. A span's
+ * start and end both show the run writing. A stretch never reaches past the last record.
+ */
+export function stretchesOf(records: readonly OtelRecord[]): Figure<readonly Interval[]> {
+  const writers = runWritersOf(records)
+  const own = records.filter((r) => writers.has(r.writerId) && !forgeFact(r))
+  let end: bigint | null = null
+  for (const r of records) {
+    if (!isSpan(r, S.run) || r.parentSpanId !== null) continue
+    const at = ns(r.time)
+    if (at !== null && (end === null || at > end)) end = at
+  }
+  const within = (at: bigint | null): at is bigint => at !== null && (end === null || at <= end)
+  if (!own.some((r) => isEvent(r, E.alive) && within(ns(r.time))))
+    return unknown('no sign of life recorded, so a silence says nothing')
+  const times = own
+    .flatMap((r) => (r.kind === 'span' ? [ns(r.startTime), ns(r.time)] : [ns(r.time)]))
+    .filter(within)
+    .map(ms)
+    .sort((a, b) => a - b)
+  return known(
+    times.slice(1).flatMap((next, i) => {
+      const previous = times[i] as number
+      return next - previous >= STRETCH_MS ? [{ startMs: previous, endMs: next }] : []
+    })
+  )
+}
+
 /** The highest round number any of a run's records names, by its round number or its round stamp; `null` for none. */
 function highestRoundNamed(records: readonly OtelRecord[]): number | null {
   let highest: number | null = null
@@ -1304,6 +1343,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     waitedMs:
       pauses.length === 0 ? known(0) : openPauses > 0 ? unknown(`${openPauses} pause(s) not ended`) : known(waited),
     seats,
+    stretches: stretchesOf(records),
     agentClockMs: intervals.length === 0 ? unknown('no agent span ended') : known(clockOf(intervals)),
     roundSummaries: roundRecords,
     checks:

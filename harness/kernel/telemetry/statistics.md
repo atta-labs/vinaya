@@ -48,6 +48,19 @@ A run whose records hold no run start, neither the `vinaya.run.started` event no
 
 Review pairs come from verdict event identities. The reader keeps distinct verdict events even when their round ends share one span identity. A missing verdict time leaves its pair's time unknown. An absent log timestamp for approval, publication or merge reads unknown. Stored summaries produced before these fields existed may lack them and keep their previous data until collection can rebuild the run.
 
+## Stretches without a record
+
+`stretches` holds each stretch of ten minutes or more (`STRETCH_MS`) in which the run's own processes wrote no record, with its start and its end in epoch milliseconds, in time order. While a process keeps a run open it writes at least one record every two minutes, the last resort being a sign of life (`vinaya.run.alive`), so such a stretch means that the process did not run.
+
+- **Only a run with a sign of life has stretches.** A chat session that hooks record has no process that stays: it writes no sign of life, and a silence there means nothing. Without one the figure reads unknown, never an empty list.
+- **Only the run's own writers count**, without the facts the forge sync writes (pull request, CI and stop-rule records): the sync writes them hours after the run's end.
+- **Nothing after the run's end counts**, and a stretch reaches from one record to the next, never past the last one. A span's start and end both show the run writing. Records are ordered by their own times, not by their arrival.
+- Each run is read alone: the time between a run and a later run of the same task is no stretch.
+
+A stretch says only that the run wrote nothing. It does not say why: the computer may have slept or been off, or the process may have been stopped or blocked. It may lie inside a stop, or between a process's exit and the one that took the run up. A summary stored before the field existed has none, and counts as unknown until it is read again.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/summary.ts contains:export function stretchesOf(records: readonly OtelRecord[]): Figure<readonly Interval[]> { -->
+
 ## Pauses
 
 The Log gives each pause its own span id. A run recorded before it did gave the pauses of one round one id, so their ends overwrote each other and at most one span survives; their start events all survive. So a pause is counted from its start: one per `vinaya.pause.started` event, told apart by event identity, so a start read from both the local copy and the server is one. A `vinaya.pause` span with no start is one pause too. Where one start holds an id, the id's span is its end. Where several share an id, the span ends the one whose start time is the span's start time, and nothing is guessed for the others: their end and ruling read unknown with the reason `no end of the pause recorded`.
