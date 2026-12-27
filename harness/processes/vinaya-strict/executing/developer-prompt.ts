@@ -123,7 +123,7 @@ const SHELL_RULE_PLACES: Readonly<Record<GuardReason, GuardReason | 'never' | 'u
   'indirect-command': 'indirect-command',
   'variable-command': 'indirect-command',
   'protected-git-place': 'protected-git-place',
-  'hidden-git-options': 'protected-git-place',
+  'hidden-git-options': 'hidden-git-options',
   'outside-writable-folders': 'outside-writable-folders',
   'command-not-allowed': 'command-not-allowed',
   'denied-command': 'command-not-allowed',
