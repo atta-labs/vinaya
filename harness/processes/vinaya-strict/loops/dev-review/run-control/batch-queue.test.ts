@@ -131,7 +131,7 @@ describe('the list across every plan', () => {
   test("every plan: a conflict named only by the other plan's task holds the task", async () => {
     const queue = await readQueue(
       deps({
-        plans: { 'a-plan': [{ id: '1', issue: 10 }], 'b-plan': [{ id: '1', issue: 20, conflictsWith: ['#10'] }] }
+        plans: { 'a-plan': [{ id: '1', issue: 10, conflictsWith: ['#20'] }], 'b-plan': [{ id: '1', issue: 20 }] }
       }),
       4
     )
@@ -223,6 +223,53 @@ describe('the list across every plan', () => {
     ])
     expect(queue.invalidPlans.map(({ plan }) => plan)).toEqual(['a-plan'])
     expect(queue.invalidPlans[0]?.findings.join('\n')).toContain('Depends-on names 7')
+  })
+
+  test('every plan: an edge naming no Issue is a finding of its plan and the others go on', async () => {
+    const world = deps({
+      plans: {
+        'a-plan': [{ id: '1', issue: 10, dependsOn: ['#999'], conflictsWith: ['#998'] }],
+        'b-plan': [{ id: '1', issue: 20 }]
+      }
+    })
+    const { readForge } = world.reads
+    let reads = 0
+    world.reads.readForge = async (batch, tasks) => {
+      reads++
+      const named = tasks.flatMap((task) => [...task.dependsOn, ...task.conflictsWith])
+      const missing = ['#999', '#998'].filter((edge) => named.includes(edge))
+      if (missing.length > 0) {
+        throw new Error(
+          missing.map((edge) => `gh: Could not resolve to an Issue with the number of ${edge.slice(1)}.`).join('\n')
+        )
+      }
+      return readForge(batch, tasks)
+    }
+    const queue = await readQueue(world, 4)
+    expect(reads).toBe(2)
+    expect(summary(queue.rows)).toEqual([
+      [10, false, 'its plan does not validate'],
+      [20, true, '']
+    ])
+    expect(queue.invalidPlans).toEqual([
+      {
+        plan: 'a-plan',
+        findings: [
+          'task 1 (Issue #10): names #999, which is no Issue',
+          'task 1 (Issue #10): names #998, which is no Issue'
+        ]
+      }
+    ])
+  })
+
+  test('every plan: the failure of a plan read carries no control character', async () => {
+    const world = deps({ plans: { 'a-plan': [{ id: '1', issue: 10 }] } })
+    world.source = {
+      getTrancheSnapshot: async () => {
+        throw new Error('bad \u001b[2J\u202e answer')
+      }
+    }
+    await expect(readQueue(world, 1)).rejects.toThrow('Cannot read plan a-plan: bad \\u{1b}[2J\\u{202e} answer')
   })
 
   test('every plan: a plan with an unfinished batch is listed as held by it', async () => {

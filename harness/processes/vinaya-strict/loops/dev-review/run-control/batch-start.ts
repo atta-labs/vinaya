@@ -54,7 +54,7 @@ type BatchStartDeps = {
 type OpenTask = Task & { issue: number }
 type TrancheSnapshot = Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
 
-function escapeDiagnostic(text: string): string {
+export function escapeDiagnostic(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`)
 }
 

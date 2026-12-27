@@ -1,6 +1,5 @@
 import { parseArgs } from 'node:util'
 import { isSafeRepoSegment } from '@harness/kernel/run-paths'
-import { runQueueDryRun } from '@harness/workflow/integration/cli-services.js'
 import { type BatchStatusReader, printBatchStatus } from '../lib/batch-status.js'
 
 type BatchRunInput = {
@@ -19,8 +18,6 @@ const USAGE =
 
 /** The list across plans: it starts nothing, so it takes no plan name and no agent. */
 type QueueInput = { all: true; capacity?: number }
-
-type QueueDryRun = (input: { capacity?: number }, hooks: { onTable: (table: string) => void }) => Promise<void>
 
 function parseCapacity(raw: string | undefined): number | undefined {
   if (raw === undefined) return undefined
@@ -90,10 +87,13 @@ function printHandle(handle: BatchHandle): void {
 export async function batchRunCommand(
   args: string[],
   runBatch: (
-    input: BatchRunInput,
-    hooks: { onRecord: (record: unknown) => void; onBackground: (handle: BatchHandle) => void }
-  ) => Promise<{ exitCode: number }>,
-  dryRun: QueueDryRun = runQueueDryRun
+    input: BatchRunInput | QueueInput,
+    hooks: {
+      onRecord: (record: unknown) => void
+      onBackground: (handle: BatchHandle) => void
+      onTable: (table: string) => void
+    }
+  ) => Promise<{ exitCode: number }>
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(USAGE)
@@ -108,20 +108,11 @@ export async function batchRunCommand(
     process.exitCode = 2
     return
   }
-  if ('all' in input) {
+  const onTable = (table: string) => console.log(table)
+  // Neither of these prints a record first, so a failure is one message.
+  if ('all' in input || input.background) {
     try {
-      await dryRun(input.capacity === undefined ? {} : { capacity: input.capacity }, {
-        onTable: (table) => console.log(table)
-      })
-    } catch (error) {
-      console.error(`vinaya batch run: ${error instanceof Error ? error.message : String(error)}`)
-      process.exitCode = 1
-    }
-    return
-  }
-  if (input.background) {
-    try {
-      const { exitCode } = await runBatch(input, { onRecord: () => undefined, onBackground: printHandle })
+      const { exitCode } = await runBatch(input, { onRecord: () => undefined, onBackground: printHandle, onTable })
       process.exitCode = exitCode
     } catch (error) {
       console.error(`vinaya batch run: ${error instanceof Error ? error.message : String(error)}`)
@@ -131,7 +122,8 @@ export async function batchRunCommand(
   }
   const { exitCode } = await runBatch(input, {
     onRecord: (record) => console.log(JSON.stringify(record, null, 2)),
-    onBackground: printHandle
+    onBackground: printHandle,
+    onTable
   })
   process.exitCode = exitCode
 }

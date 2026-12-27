@@ -338,7 +338,8 @@ declares is not read.
 
 **Held plans.** A plan whose text does not validate, checked as a batch start
 checks it, has none of its tasks start; its findings are listed once under the
-table. A task of a plan with an unfinished batch on this computer — a batch
+table. So is a plan with an edge naming a number that is no Issue: the read is
+then made once more without that number. A task of a plan with an unfinished batch on this computer — a batch
 record with no completed record, whether its process is alive or not — is held
 by that batch. A task marked as blocked and a paused computer read as held, as in
 a batch of one plan.

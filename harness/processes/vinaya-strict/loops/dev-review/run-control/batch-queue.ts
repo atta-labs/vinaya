@@ -21,7 +21,7 @@ import {
   NO_RUN
 } from './batch-eligibility'
 import { type BatchRecord, readUnfinishedBatch } from './batch-record'
-import { validatePlan } from './batch-start'
+import { escapeDiagnostic, validatePlan } from './batch-start'
 
 /**
  * The list across plans: every open task of every published plan of this repository, decided together by the decision
@@ -110,7 +110,8 @@ async function readPlans(deps: QueueDeps): Promise<Plan[]> {
       validated = validatePlan(name, await deps.source.getTrancheSnapshot(name))
     } catch (error) {
       // A plan that cannot be read may hold a conflict nothing else names, so no list is given without it.
-      throw new Error(`Cannot read plan ${name}: ${error instanceof Error ? error.message : String(error)}`)
+      const cause = error instanceof Error ? error.message : String(error)
+      throw new Error(escapeDiagnostic(`Cannot read plan ${name}: ${cause}`))
     }
     const { findings, planned } = validated
     const safe = isSafeRepoSegment(name)
@@ -195,8 +196,46 @@ function reasonOf({ disposition }: BatchDecision): string {
   }
 }
 
+/** The numbers the code host answered are no Issue: a mistyped edge, or the number of a pull request. */
+function numbersThatAreNoIssue(error: unknown): number[] {
+  const message = error instanceof Error ? error.message : String(error)
+  return [...message.matchAll(/Could not resolve to an Issue with the number of (\d+)/g)].map((m) => Number(m[1]))
+}
+
+/**
+ * Give each plan that names one of these numbers a finding, and take the number out of what is asked: a dependency on
+ * it stays unmet. Returns whether an edge named one, so the read is worth repeating.
+ */
+function setAsideEdges(plans: readonly Plan[], numbers: readonly number[]): boolean {
+  let found = false
+  for (const number of numbers) {
+    const edge = `#${number}`
+    for (const plan of plans) {
+      for (const task of plan.tasks) {
+        if (!task.dependsOn.includes(edge) && !task.conflictsWith.includes(edge)) continue
+        found = true
+        plan.findings.push(`task ${task.id} (Issue #${task.issue}): names ${edge}, which is no Issue`)
+        task.dependsOn = task.dependsOn.map((named) => (named === edge ? `?${edge}` : named))
+        task.conflictsWith = task.conflictsWith.filter((named) => named !== edge)
+      }
+    }
+  }
+  return found
+}
+
 export async function readQueue(deps: QueueDeps, capacity: number): Promise<Queue> {
   const plans = await readPlans(deps)
+  // One request reads every task. It is made again only when it named a number that is no Issue.
+  for (;;) {
+    try {
+      return await decideQueue(deps, capacity, plans)
+    } catch (error) {
+      if (!setAsideEdges(plans, numbersThatAreNoIssue(error))) throw error
+    }
+  }
+}
+
+async function decideQueue(deps: QueueDeps, capacity: number, plans: readonly Plan[]): Promise<Queue> {
   const { runtimeDir, repo } = deps.reads
   const listed = new Map<number, { plan: Plan; task: PlanTask }>()
   for (const plan of plans) {

@@ -61,17 +61,14 @@ describe('batch run command', () => {
 })
 
 describe('batch run over every plan', () => {
-  const never = (async () => {
-    throw new Error('a batch must not start')
-  }) as Run
-
   test('every plan: --all --dry-run is accepted without a plan name and prints the table', async () => {
     const inputs: unknown[] = []
-    await batchRunCommand(['--all', '--dry-run', '--capacity', '2'], never, async (input, hooks) => {
+    await batchRunCommand(['--all', '--dry-run', '--capacity', '2'], async (input, hooks) => {
       inputs.push(input)
       hooks.onTable('the table')
+      return { exitCode: 0 }
     })
-    expect(inputs).toEqual([{ capacity: 2 }])
+    expect(inputs).toEqual([{ all: true, capacity: 2 }])
     expect(out).toEqual(['the table'])
     expect(process.exitCode ?? 0).toBe(0)
   })
@@ -82,13 +79,14 @@ describe('batch run over every plan', () => {
     [['plan', '--all', '--dry-run'], '--all lists every plan: it takes no tranche slug.']
   ] as const) {
     test(`every plan: ${args.join(' ')} is refused and names what is wrong`, async () => {
-      let listed = false
-      await batchRunCommand([...args], never, async () => {
-        listed = true
+      let ran = false
+      await batchRunCommand([...args], async () => {
+        ran = true
+        return { exitCode: 0 }
       })
       expect(err.join('\n')).toContain(message)
       expect(process.exitCode).toBe(2)
-      expect(listed).toBe(false)
+      expect(ran).toBe(false)
     })
   }
 })
