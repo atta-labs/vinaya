@@ -3,18 +3,35 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
-import { type CheckJudged, known, type RunSummary, unknown } from '@harness/kernel/telemetry/statistics/summary'
+import {
+  type CheckJudged,
+  known,
+  type PauseEntry,
+  type RunSummary,
+  unknown
+} from '@harness/kernel/telemetry/statistics/summary'
 import type { StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import type { ReadOnlySessionFacts } from '@harness/workflow/tools/read-only-session/session'
 import type { InvestigationSession } from '@harness/workflow/tools/council/investigate'
-import { decideProposal, listProposalIds, readProposal, storeProposal } from '@harness/workflow/tools/council/store'
+import {
+  decideProposal,
+  listProposalIds,
+  readProposal,
+  readStarts,
+  recordStart,
+  type Start,
+  storeProposal
+} from '@harness/workflow/tools/council/store'
 import {
   type CouncilConfig,
   type CouncilDeps,
+  liveLockProcesses,
   readCommitsSince,
   runCouncil
 } from '@harness/workflow/integration/council-command'
@@ -191,6 +208,9 @@ async function harness(
     commits: readCommitsSince,
     gitUserName: () => ('gitUser' in options ? options.gitUser : 'Ada Lovelace'),
     now: () => new Date('2026-12-23T01:02:03.004Z'),
+    trustedConfig: () => null,
+    pause: () => null,
+    processes: { self: () => ({ pid: 1, startedAt: null }), alive: () => true },
     readRecords: (runId) => [rec(`span-${runId}`, 'e1'), rec(`span-${runId}-b`, null)],
     launcher: async (session) => {
       sessions.push(session)
@@ -521,5 +541,469 @@ describe('vinaya council list, show and decide', () => {
     const h = await harness()
     expect(await runCouncil('decide', ['20261201T000000000Z-deadbeef', '--accept', '--reason', 'x'], h.deps)).toBe(1)
     expect(h.err.join('')).toContain('20261201T000000000Z-deadbeef')
+  })
+})
+
+// ── `vinaya council next` ───────────────────────────────────────────────────
+
+const NOW = Date.parse('2026-12-23T01:02:03.004Z')
+const HOUR = 60 * 60 * 1000
+/** The time `hours` before now. */
+const ago = (hours: number): string => new Date(NOW - hours * HOUR).toISOString()
+
+/** One pause of `cause`: it began `from` hours ago and ended `to` hours ago, or has not ended. */
+const stop = (cause: string, from: number, to: number | null): PauseEntry => ({
+  why: 'w',
+  cause,
+  verifiedCause: null,
+  round: 1,
+  startedAt: known(ago(from)),
+  end: to === null ? unknown('no end of the pause recorded') : known({ at: ago(to), by: 'person' })
+})
+
+/** A run that ended `ended` hours ago after a stop of `minutes` minutes for `cause`. */
+const lost = (id: string, cause: string, minutes: number, ended = 2): RunSummary =>
+  run(id, {
+    startedAt: known(ago(ended + minutes / 60)),
+    endedAt: known(ago(ended)),
+    pauses: 1,
+    pauseEntries: known([stop(cause, ended + minutes / 60, ended)])
+  })
+
+/** A run with no recorded end. */
+const open = (id: string, entries: PauseEntry[]): RunSummary =>
+  run(id, {
+    startedAt: known(entries[0]?.startedAt?.known ? entries[0].startedAt.value : ago(1)),
+    endedAt: unknown('run span not ended'),
+    finished: false,
+    pauses: entries.length,
+    pauseEntries: known(entries)
+  })
+
+/** `count` runs whose tasks' changes merged `hours` hours ago. */
+const merged = (count: number, hours = 1): RunSummary[] =>
+  Array.from({ length: count }, (_, i) =>
+    run(`m${hours}-${i}`, {
+      endedAt: known(ago(hours)),
+      mergedAt: known(ago(hours)),
+      pullRequestState: known('merged')
+    })
+  )
+
+const SETTING = { agent: 'codex' as const, model: 'm-next', merges: 3, minutes: 30, perDay: 5 }
+type Setting = typeof SETTING
+
+const codeOnly = () => facts({ raw: established({ citations: [established().investigation.citations[1]] }) })
+
+type NextHarness = Harness & { reads: () => number; clock: (at: number) => void; next: () => Promise<number> }
+
+async function nextHarness(
+  summaries: RunSummary[],
+  options: {
+    setting?: Partial<Setting>
+    config?: CouncilConfig
+    launch?: (session: InvestigationSession) => ReadOnlySessionFacts
+  } = {}
+): Promise<NextHarness> {
+  const h = await harness({
+    summaries,
+    launch: options.launch ?? codeOnly,
+    ...(options.config === undefined ? {} : { config: options.config })
+  })
+  const automatic = { ...SETTING, ...options.setting }
+  h.deps.trustedConfig = () => ({ council: { automatic } })
+  let now = NOW
+  h.deps.now = () => new Date(now)
+  let reads = 0
+  const place = h.deps.place
+  h.deps.place = () => {
+    reads++
+    return place()
+  }
+  return {
+    ...h,
+    reads: () => reads,
+    clock: (at) => {
+      now = at
+    },
+    next: () => runCouncil('next', [], h.deps)
+  }
+}
+
+const investigated = (h: Harness): string[] =>
+  listProposalIds(h.runtimeDir).map((id) => readProposal(h.runtimeDir, id).finding.key)
+
+const startedAt = (h: Harness, hours: number, key = 'stop-time:other'): void =>
+  recordStart(h.runtimeDir, { at: ago(hours), kind: 'stop-time', key, outcome: 'started' })
+
+const proposalOf = (h: Harness, key: string, at: string): void => {
+  storeProposal(
+    h.runtimeDir,
+    {
+      finding: { ...finding, kind: 'stop-time', key },
+      coverage,
+      runs: { behind: 1, read: [], unreadable: [] },
+      established: false,
+      cause: null,
+      kind: null,
+      change: null,
+      expectedEffect: null,
+      missingEvidence: 'more',
+      against: [],
+      citations: [],
+      agent: 'codex',
+      model: null,
+      commit,
+      date: at
+    },
+    new Date(at)
+  )
+}
+
+/** Runs `next` once and returns the key the session was started on, or `null`. */
+async function pickedBy(h: NextHarness): Promise<string | null> {
+  expect(await h.next()).toBe(0)
+  if (h.sessions.length === 0) return null
+  const [last] = readStarts(h.runtimeDir).slice(-1)
+  return last?.key ?? null
+}
+
+describe('council next picks', () => {
+  test('the costliest finding of lost time, and stores its proposal', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 40), lost('y', 'beta', 90)])
+    expect(await pickedBy(h)).toBe('stop-time:beta')
+    expect(investigated(h)).toEqual(['stop-time:beta'])
+    expect(h.out.join('')).toContain('stop-time:beta lost 90 minutes')
+    expect(readStarts(h.runtimeDir)).toEqual([
+      {
+        at: ago(0),
+        kind: 'stop-time',
+        key: 'stop-time:beta',
+        outcome: `proposal ${listProposalIds(h.runtimeDir)[0]}`
+      }
+    ])
+  })
+
+  test('one with a proposal counts only runs that ended after that was stored', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 40), lost('y', 'beta', 90, 10)])
+    proposalOf(h, 'stop-time:beta', ago(5))
+    expect(await pickedBy(h)).toBe('stop-time:alpha')
+
+    const later = await nextHarness([lost('x', 'alpha', 40), lost('y', 'beta', 90, 10), lost('z', 'beta', 50, 1)])
+    proposalOf(later, 'stop-time:beta', ago(5))
+    expect(await pickedBy(later)).toBe('stop-time:beta')
+    expect(later.out.join('')).toContain('stop-time:beta lost 50 minutes')
+  })
+
+  test('one whose investigation started and stored nothing counts from that start', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 40), lost('y', 'beta', 90)], {
+      launch: () => facts({ hasResult: false, raw: null })
+    })
+    expect(await h.next()).toBe(1)
+    expect(readStarts(h.runtimeDir)[0]).toMatchObject({ key: 'stop-time:beta', outcome: 'no proposal: missing' })
+    h.clock(NOW + 2 * HOUR)
+    const store = createStatisticsStore((await h.deps.place()).storeDir)
+    await store.put(lost('z', 'alpha', 40, -1))
+    expect(await h.next()).toBe(1)
+    expect(readStarts(h.runtimeDir).map((s) => s.key)).toEqual(['stop-time:beta', 'stop-time:alpha'])
+  })
+
+  test('a loss of time although too few runs are left for findings of other kinds', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 40)], { config: { findings: { minRuns: 100 } } })
+    expect(await pickedBy(h)).toBe('stop-time:alpha')
+  })
+
+  test('not one below the set minutes', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 20), ...merged(3)])
+    startedAt(h, 24 * 6)
+    expect(await pickedBy(h)).toBeNull()
+    expect(h.out.join('')).toContain('No finding lost 30 minutes')
+  })
+
+  test('never one without lost time', async () => {
+    const h = await nextHarness([refused('a'), refused('b'), ...merged(3)])
+    startedAt(h, 24 * 6)
+    expect(await pickedBy(h)).toBeNull()
+    expect(h.out.join('')).toContain('No finding lost 30 minutes')
+  })
+
+  test('with nothing to pick, no session starts and no start is recorded', async () => {
+    const h = await nextHarness(merged(3))
+    startedAt(h, 24 * 6)
+    expect(await pickedBy(h)).toBeNull()
+    expect(readStarts(h.runtimeDir)).toHaveLength(1)
+    expect(listProposalIds(h.runtimeDir)).toEqual([])
+  })
+
+  test('a stop that has not ended by the time since it began', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90), open('o', [stop('beta', 5, null)])])
+    expect(await pickedBy(h)).toBe('stop-time:beta')
+    expect(h.out.join('')).toContain('stop-time:beta lost 300 minutes')
+  })
+
+  test('a stop that has not ended at most until 24 hours after it began', async () => {
+    const beaten = await nextHarness([lost('x', 'alpha', 1441), open('o', [stop('beta', 72, null)])])
+    expect(await pickedBy(beaten)).toBe('stop-time:alpha')
+    const picked = await nextHarness([lost('x', 'alpha', 1439), open('o', [stop('beta', 72, null)])])
+    expect(await pickedBy(picked)).toBe('stop-time:beta')
+  })
+
+  test('a stop that has not ended also when a newer stop of the same kind has ended', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 400), open('o', [stop('beta', 10, null), stop('beta', 1, 0.5)])])
+    expect(await pickedBy(h)).toBe('stop-time:beta')
+    expect(h.out.join('')).toContain('stop-time:beta lost 600 minutes')
+  })
+
+  test('a stop that has not ended, once looked into, only from then on', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 40, 3), open('o', [stop('beta', 10, null)])])
+    proposalOf(h, 'stop-time:beta', ago(1 / 3))
+    expect(await pickedBy(h)).toBe('stop-time:alpha')
+    const again = await nextHarness([open('o', [stop('beta', 10, null)])])
+    proposalOf(again, 'stop-time:beta', ago(1))
+    expect(await pickedBy(again)).toBe('stop-time:beta')
+    expect(again.out.join('')).toContain('stop-time:beta lost 60 minutes')
+  })
+
+  test('nothing for a missing stop time of a run that ended', async () => {
+    const unended = run('u', {
+      endedAt: known(ago(1)),
+      pauses: 1,
+      pauseEntries: known([stop('beta', 20, null)])
+    })
+    const h = await nextHarness([lost('x', 'alpha', 40), lost('y', 'beta', 20), unended])
+    expect(await pickedBy(h)).toBe('stop-time:alpha')
+  })
+})
+
+describe('council next is due', () => {
+  test('not one merge short of the number, and says how many are missing', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 60, 50), ...merged(2)])
+    startedAt(h, 40)
+    expect(await pickedBy(h)).toBeNull()
+    expect(h.out.join('')).toContain('Not due: 2 of 3 tasks merged since the last start (1 missing)')
+  })
+
+  test('with the set number of merged tasks', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 60, 50), ...merged(3)])
+    startedAt(h, 40)
+    expect(await pickedBy(h)).toBe('stop-time:alpha')
+  })
+
+  test('with the set minutes lost before that', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 40)])
+    startedAt(h, 40)
+    expect(await pickedBy(h)).toBe('stop-time:alpha')
+  })
+
+  test('not by a merge from before the last start', async () => {
+    const h = await nextHarness(merged(3, 50))
+    startedAt(h, 40)
+    expect(await pickedBy(h)).toBeNull()
+    expect(h.out.join('')).toContain('0 of 3')
+  })
+
+  test('not by a finding nobody looked into, which lost the set minutes only before the last start', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 600, 50)])
+    startedAt(h, 40)
+    expect(await pickedBy(h)).toBeNull()
+    expect(h.out.join('')).toContain('Not due')
+  })
+
+  test('before any start by the last seven days, and not by an older loss', async () => {
+    const older = await nextHarness([lost('x', 'alpha', 90, 24 * 8), ...merged(3, 24 * 8)])
+    expect(await pickedBy(older)).toBeNull()
+    expect(older.out.join('')).toContain('0 of 3 tasks merged in the last seven days')
+    const recent = await nextHarness([lost('x', 'alpha', 90, 24 * 6)])
+    expect(await pickedBy(recent)).toBe('stop-time:alpha')
+  })
+
+  test('not due ends with exit code 0, no session and no start recorded', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 20)])
+    expect(await h.next()).toBe(0)
+    expect(h.sessions).toEqual([])
+    expect(h.err).toEqual([])
+    expect(readStarts(h.runtimeDir)).toEqual([])
+  })
+})
+
+/** Types `council next` through the router in a repository whose default branch a stand-in forge client serves. */
+function typedNext(checkout: object, defaultBranch: object): { status: number | null; stdout: string } {
+  const base = join(root, `typed-${counter++}`)
+  const dir = join(base, 'repo')
+  const bin = join(base, 'bin')
+  const home = join(base, 'home')
+  for (const folder of [dir, bin, home]) mkdirSync(folder, { recursive: true })
+  execFileSync('git', ['-C', dir, 'init', '-q'])
+  execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://github.com/o/r.git'])
+  writeFileSync(join(dir, 'vinaya.config.json'), JSON.stringify(checkout))
+  const content = Buffer.from(JSON.stringify(defaultBranch)).toString('base64')
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho ${content}\n`, { mode: 0o755 })
+  const result = spawnSyncBudgeted(
+    'bun',
+    [fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'council', 'next'],
+    {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...stripVinayaEnv(), HOME: home, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r' }
+    }
+  )
+  return { status: result.status, stdout: String(result.stdout) }
+}
+
+const NOT_SET = "`council.automatic` is not set in the default branch's configuration, so no session was started."
+
+describe('council next setting', () => {
+  const nothing = async (h: NextHarness, status: number): Promise<void> => {
+    expect(await h.next()).toBe(status)
+    expect(h.sessions).toEqual([])
+    expect(h.reads()).toBe(0)
+    expect(everything(h)).toContain('no session was started')
+  }
+
+  test('no setting starts nothing, reads no Log and says so', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)])
+    h.deps.trustedConfig = () => ({ council: { maxRuns: 3 } })
+    await nothing(h, 0)
+  })
+
+  test('an unreadable default branch starts nothing, reads no Log and says so', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)])
+    h.deps.trustedConfig = () => {
+      throw new Error('the forge did not answer')
+    }
+    await nothing(h, 1)
+    expect(h.err.join('')).toContain('the forge did not answer')
+  })
+
+  test('a setting only in the checkout starts nothing', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)])
+    h.deps.config = () => ({ council: { automatic: SETTING } })
+    h.deps.trustedConfig = () => null
+    await nothing(h, 0)
+  })
+
+  test('the agent and the model of the setting reach the session; the run limit is council.maxRuns', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90), lost('y', 'alpha', 90)], {
+      config: { council: { maxRuns: 1 }, dispatch: { agent: 'claude' } }
+    })
+    expect(await h.next()).toBe(0)
+    expect(h.sessions[0]?.agent).toBe('codex')
+    expect(h.sessions[0]?.model).toBe('m-next')
+    expect(h.out.join('')).toContain('reading up to 1 runs')
+  })
+
+  test('with the live dependencies, a setting only in the checkout starts nothing', () => {
+    const typed = typedNext({ council: { automatic: SETTING } }, {})
+    expect(typed.stdout).toContain(NOT_SET)
+    expect(typed.status).toBe(0)
+  })
+})
+
+describe('council next route', () => {
+  test('the command typed through the router reaches this code', () => {
+    const typed = typedNext({}, {})
+    expect(typed.stdout).toContain(NOT_SET)
+    expect(typed.status).toBe(0)
+  })
+})
+
+describe('council next limit', () => {
+  test('the start after the limit is refused until 24 hours have passed, and reads no records', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90), lost('y', 'beta', 60)], { setting: { perDay: 1 } })
+    expect(await h.next()).toBe(0)
+    h.clock(NOW + 23 * HOUR)
+    expect(await h.next()).toBe(0)
+    expect(h.sessions).toHaveLength(1)
+    expect(h.reads()).toBe(1)
+    expect(h.out.join('')).toContain('The limit of 1 investigation(s) in 24 hours is reached')
+    h.clock(NOW + 24 * HOUR)
+    const store = createStatisticsStore((await h.deps.place()).storeDir)
+    await store.put(lost('z', 'gamma', 60, -20))
+    expect(await h.next()).toBe(0)
+    expect(h.sessions).toHaveLength(2)
+  })
+
+  test('an investigation that stored nothing counts', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)], {
+      setting: { perDay: 1 },
+      launch: () => facts({ hasResult: false, raw: null })
+    })
+    expect(await h.next()).toBe(1)
+    expect(await h.next()).toBe(0)
+    expect(h.sessions).toHaveLength(1)
+    expect(h.reads()).toBe(1)
+  })
+
+  test('one whose process was killed counts: the start is written before the session', async () => {
+    let written: unknown
+    const first = await nextHarness([lost('x', 'alpha', 90)], {
+      launch: () => {
+        written = readStarts(first.runtimeDir)[0]
+        return codeOnly()
+      }
+    })
+    await first.next()
+    expect(written).toMatchObject({ key: 'stop-time:alpha', outcome: 'started' })
+
+    const after = await nextHarness([lost('x', 'alpha', 90)], { setting: { perDay: 1 } })
+    recordStart(after.runtimeDir, written as Start)
+    expect(await after.next()).toBe(0)
+    expect(after.sessions).toEqual([])
+    expect(after.reads()).toBe(0)
+  })
+
+  test('two commands at once start one session, and the second reads no records', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)])
+    expect(await Promise.all([h.next(), h.next()])).toEqual([0, 0])
+    expect(h.sessions).toHaveLength(1)
+    expect(h.reads()).toBe(1)
+    expect(h.out.join('')).toContain('Another `vinaya council next` is running')
+    // The lock is released when the command ends.
+    h.clock(NOW + HOUR)
+    expect(await h.next()).toBe(0)
+    expect(h.reads()).toBe(2)
+  })
+
+  test('a lock whose process is gone does not block, and a running one does', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)])
+    mkdirSync(join(h.runtimeDir, 'council-lock'))
+    writeFileSync(join(h.runtimeDir, 'council-lock', '4.json'), JSON.stringify({ pid: 4242, startedAt: null }))
+    expect(await h.next()).toBe(0)
+    expect(h.sessions).toEqual([])
+    h.deps.processes = { self: () => ({ pid: 1, startedAt: null }), alive: () => false }
+    expect(await h.next()).toBe(0)
+    expect(h.sessions).toHaveLength(1)
+  })
+
+  test('the live lock tells a running process from one that is gone', () => {
+    expect(liveLockProcesses.alive(liveLockProcesses.self())).toBe(true)
+    // Above the highest process id either macOS or Linux hands out.
+    expect(liveLockProcesses.alive({ pid: 4_194_305, startedAt: null })).toBe(false)
+  })
+
+  test('a paused computer starts none', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)])
+    h.deps.pause = () => ({ kind: 'paused', pausedBy: 'Ada', pausedAt: ago(1) })
+    expect(await h.next()).toBe(0)
+    expect(h.sessions).toEqual([])
+    expect(h.reads()).toBe(0)
+    expect(h.out.join('')).toContain('this computer is paused')
+  })
+
+  test('a computer paused while the records were read starts none and records no start', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)])
+    let asked = 0
+    h.deps.pause = () => (asked++ === 0 ? null : { kind: 'paused', pausedBy: 'Ada', pausedAt: ago(0) })
+    expect(await h.next()).toBe(0)
+    expect(h.sessions).toEqual([])
+    expect(readStarts(h.runtimeDir)).toEqual([])
+  })
+
+  test('a record of starts that cannot be read starts nothing', async () => {
+    const h = await nextHarness([lost('x', 'alpha', 90)])
+    writeFileSync(join(h.runtimeDir, 'council-starts.json'), '{')
+    expect(await h.next()).toBe(1)
+    expect(h.sessions).toEqual([])
+    expect(h.reads()).toBe(0)
   })
 })

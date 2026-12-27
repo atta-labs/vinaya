@@ -112,9 +112,42 @@ A decision is `accepted` or `dismissed`, stored on a proposal with a name, a rea
 
 ## The commands
 
-`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person four commands over the investigation and the store. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every stored proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding.
+`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person five commands over the investigation and the store. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every stored proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The fifth, `next`, chooses the finding itself.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export async function runCouncil( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export const DEFAULT_MAX_RUNS = 20 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:give exactly one of --accept and --dismiss -->
+
+## The automatic command
+
+`vinaya council next` chooses one finding of lost time and investigates it once, as `investigate` does, with the agent and the model of the setting `council.automatic` and the same `council.maxRuns`. The setting turns the command on and is read from the default branch's configuration only. Without it, or when it cannot be read, no session starts and the command says so. Its fields are `agent`, `model`, `merges`, `minutes` and `perDay`.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:trustedConfig: () => loadTrustAnchorConfigStrict(), -->
+
+### What a finding cost
+
+Only findings of lost time are picked, and only their measured minutes count; a missing time adds nothing. A finding was last looked into when its newest proposal was stored or its newest automatic investigation started, whichever is later. Its cost is the loss measured over the runs that ended after that moment and in the last seven days. Every such run counts whole, also one that began before the moment.
+
+A run with no recorded end adds only its stops that have not ended, under `stop-time:<cause>`. Such a stop counts from when it began, or from when the finding was last looked into when that is later, and at most to 24 hours after it began, because a killed run never records an end.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/next.ts contains:const OPEN_STOP_MS = DAY_MS -->
+
+The finding with the largest cost is picked; one that lost fewer than `minutes` is skipped. With none left, no session starts.
+
+### When it is due
+
+It is due when `merges` tasks merged since the last automatic start, or when one finding lost `minutes` since then and since it was last looked into. Before the first start, both count over the last seven days. A task counts once, and a change counts from its first recorded merge. When it is not due, the command says why in one line, starts no session and exits 0.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/next.ts contains:export function chooseFinding( -->
+
+### The limits
+
+The command asks the cheap questions first: the setting, the pause of the computer (`vinaya pause`), the daily limit and the lock. Only then does it read the records, which can take minutes. It never limits that time.
+
+- At most `perDay` investigations start in any 24 hours. Each start is written to `council-starts.json` in the repository's runtime folder before the session, with the time the read began, the finding and what came of it. A start counts whether it stored a proposal or not, and also when its process was killed. Once the limit is reached no records are read. A record of starts that cannot be read starts nothing.
+- One command runs at a time. The lock names the process and its start time; it is held from before the read until the investigation ends, and a lock whose process is gone is taken over.
+- A paused computer starts none; the pause is asked again after the read.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:const STARTS_FILE = 'council-starts.json' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function takeStartLock( -->

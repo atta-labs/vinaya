@@ -5,10 +5,13 @@
  * atomically when a decision is added. Two investigations of one finding store two proposals: a proposal's id is
  * its own, never the finding's. A decision is `accepted` or `dismissed`, with a name, a reason and the date;
  * earlier decisions are kept and the last one counts. A proposal with none reads as `open`.
+ *
+ * Beside the proposals' folder, and never in it, are the record of the investigations `vinaya council next` started
+ * and the lock that lets only one of those commands run.
  */
 
 import { randomBytes } from 'node:crypto'
-import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { linkSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureRunDir } from '@harness/kernel/run-paths'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
@@ -155,6 +158,151 @@ export function listProposalIds(runtimeDir: string): string[] {
     .map((n) => n.slice(0, -'.json'.length))
     .filter((id) => PROPOSAL_ID.test(id))
     .sort()
+}
+
+/** When the newest proposal of each finding was stored, by `findingId`; a proposal that cannot be read is left out. */
+export function newestProposalTimes(runtimeDir: string): Map<string, number> {
+  const newest = new Map<string, number>()
+  for (const id of listProposalIds(runtimeDir)) {
+    try {
+      const { finding, date } = readProposal(runtimeDir, id)
+      const at = Date.parse(date)
+      const key = findingId(finding.kind, finding.key)
+      if (Number.isFinite(at) && at > (newest.get(key) ?? Number.NEGATIVE_INFINITY)) newest.set(key, at)
+    } catch {
+      // A damaged file is not a proposal of any finding.
+    }
+  }
+  return newest
+}
+
+/** One finding by its kind and key, as one string. */
+export const findingId = (kind: string, key: string): string => `${kind}\u0000${key}`
+
+// ── The record of automatic starts ──────────────────────────────────────────
+
+/** Beside the proposals' folder, never in it. */
+const STARTS_FILE = 'council-starts.json'
+/** Starts older than this say nothing to the daily limit or to the seven days a finding is counted over. */
+const STARTS_KEPT_MS = 8 * 86_400_000
+
+const StartSchema = z
+  .object({
+    /** When the command began to read the records for this start. */
+    at: z.string().datetime(),
+    kind: z.string().min(1),
+    key: z.string().min(1),
+    /** `started` until the investigation ends, and for good when its process was killed. */
+    outcome: z.string().min(1)
+  })
+  .strict()
+
+export type Start = z.infer<typeof StartSchema>
+
+/** Every recorded start, oldest first; none when no record was written. A record that cannot be read is an error. */
+export function readStarts(runtimeDir: string): Start[] {
+  let text: string
+  try {
+    text = readFileSync(join(runtimeDir, STARTS_FILE), 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  try {
+    return z.array(StartSchema).parse(JSON.parse(text))
+  } catch {
+    throw new Error(`the record of starts ${join(runtimeDir, STARTS_FILE)} is not valid, so no limit can be told`)
+  }
+}
+
+function writeStarts(runtimeDir: string, starts: readonly Start[]): void {
+  ensureRunDir(runtimeDir, runtimeDir)
+  const file = join(runtimeDir, STARTS_FILE)
+  const staging = `${file}.${process.pid}.tmp`
+  writeFileSync(staging, `${JSON.stringify(starts, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  renameSync(staging, file)
+}
+
+/** Adds one start, dropping the old ones; the newest of the earlier ones is always kept. */
+export function recordStart(runtimeDir: string, start: Start): void {
+  const earlier = readStarts(runtimeDir)
+  const since = Date.parse(start.at) - STARTS_KEPT_MS
+  const kept = earlier.filter((s, i) => i === earlier.length - 1 || Date.parse(s.at) > since)
+  writeStarts(runtimeDir, [...kept, StartSchema.parse(start)])
+}
+
+/** Writes what came of the start recorded at `at` for `key`. */
+export function recordStartOutcome(runtimeDir: string, at: string, key: string, outcome: string): void {
+  writeStarts(
+    runtimeDir,
+    readStarts(runtimeDir).map((s) => (s.at === at && s.key === key ? { ...s, outcome } : s))
+  )
+}
+
+// ── The lock of the automatic start ─────────────────────────────────────────
+
+/** A process as the lock names it: its id and, when it can be read, the time it started. */
+export type LockOwner = { pid: number; startedAt: string | null }
+
+export type LockProcesses = {
+  self: () => LockOwner
+  /** Whether the process that wrote `owner` still runs. */
+  alive: (owner: LockOwner) => boolean
+}
+
+const LOCK_FOLDER = 'council-lock'
+const LOCK_NAME = /^([0-9]+)\.json$/
+
+const lockNumbers = (folder: string): number[] =>
+  readdirSync(folder)
+    .flatMap((name) => {
+      const match = LOCK_NAME.exec(name)
+      return match ? [Number(match[1])] : []
+    })
+    .sort((a, b) => a - b)
+
+/** The owner a lock file names; `null` when it was released or cannot be read. */
+function lockOwner(file: string): LockOwner | null {
+  try {
+    const value = JSON.parse(readFileSync(file, 'utf8')) as Partial<LockOwner>
+    if (typeof value.pid !== 'number') return null
+    return { pid: value.pid, startedAt: typeof value.startedAt === 'string' ? value.startedAt : null }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Takes the lock and returns the function that releases it, or `null` while a running process holds it. The lock is
+ * the file with the highest number: a new holder creates the next number, which only one process can, so a lock whose
+ * process is gone is taken over without any file being removed under another holder. A release empties the file.
+ */
+export function takeStartLock(runtimeDir: string, processes: LockProcesses): (() => void) | null {
+  const folder = join(runtimeDir, LOCK_FOLDER)
+  ensureRunDir(folder, runtimeDir)
+  const file = (n: number): string => join(folder, `${n}.json`)
+  const top = lockNumbers(folder).at(-1) ?? 0
+  const holder = top === 0 ? null : lockOwner(file(top))
+  if (holder !== null && processes.alive(holder)) return null
+
+  const mine = top + 1
+  const staging = join(folder, `${process.pid}-${randomBytes(4).toString('hex')}.tmp`)
+  writeFileSync(staging, `${JSON.stringify(processes.self())}\n`, { encoding: 'utf8', mode: 0o600 })
+  try {
+    // A link never replaces a file, and the file it makes is already whole.
+    linkSync(staging, file(mine))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return null
+    throw error
+  } finally {
+    rmSync(staging, { force: true })
+  }
+  if ((lockNumbers(folder).at(-1) ?? 0) > mine) {
+    rmSync(file(mine), { force: true })
+    return null
+  }
+  for (const n of lockNumbers(folder)) if (n < mine) rmSync(file(n), { force: true })
+  return () => writeFileSync(file(mine), '{}\n', { encoding: 'utf8', mode: 0o600 })
 }
 
 /** The proposal's status: its last decision, or `open` when it has none. */
