@@ -218,6 +218,51 @@ test('an agent span and every record inside it carry the seat', () => {
   }
 })
 
+/** Two agents open at once, the second started after the first. */
+function sideBySide() {
+  const h = harness()
+  h.handle.run.started()
+  h.handle.round.started({ number: 1 })
+  const first = h.handle.agent.sent({ seat: 'code-reviewer' })
+  const second = h.handle.agent.sent({ seat: 'security' })
+  const seatOfSpan = (name: string) =>
+    h.spans.getFinishedSpans().find((s) => s.name === name)?.attributes['vinaya.seat']
+  const seatsOfEvents = (name: string) =>
+    h.logs
+      .getFinishedLogRecords()
+      .filter((e) => e.eventName === name)
+      .map((e) => e.attributes['vinaya.seat'])
+  return { h, first, second, seatOfSpan, seatsOfEvents }
+}
+
+test("side by side, an agent's span ends with its own seat after another agent started", () => {
+  const { h, first, second, seatOfSpan } = sideBySide()
+  h.handle.agent.returned({ agent: first })
+  h.handle.agent.returned({ agent: second })
+  expect(seatOfSpan('invoke_agent code-reviewer')).toBe('code-reviewer')
+  expect(seatOfSpan('invoke_agent security')).toBe('security')
+})
+
+test('side by side, a step under the first agent and every event on either carry the first seat', () => {
+  const { h, first, seatOfSpan, seatsOfEvents } = sideBySide()
+  const step = h.handle.agent.stepStarted({ tool: 'Bash', parent: first })
+  h.handle.agent.confidenceStated({ agent: first, confidence: 70 })
+  h.handle.agent.confidenceStated({ agent: step, confidence: 60 })
+  h.handle.agent.stepEnded(step)
+  expect(seatsOfEvents('vinaya.step.started')).toEqual(['code-reviewer'])
+  expect(seatsOfEvents('vinaya.agent.confidence_stated')).toEqual(['code-reviewer', 'code-reviewer'])
+  expect(seatOfSpan('execute_tool Bash')).toBe('code-reviewer')
+})
+
+test('side by side, an agent that ends after the other one ended still carries its own seat', () => {
+  const { h, first, second, seatOfSpan, seatsOfEvents } = sideBySide()
+  h.handle.agent.returned({ agent: second })
+  h.handle.agent.confidenceStated({ agent: first, confidence: 70 })
+  h.handle.agent.failed({ agent: first, errorType: 'timeout' })
+  expect(seatsOfEvents('vinaya.agent.confidence_stated')).toEqual(['code-reviewer'])
+  expect(seatOfSpan('invoke_agent code-reviewer')).toBe('code-reviewer')
+})
+
 test('resource attributes are recorded once per handle', () => {
   const h = harness({ processName: 'driver', serviceVersion: '9.9.9' })
   drive(h)

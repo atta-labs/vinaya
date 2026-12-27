@@ -18,6 +18,10 @@ It is telemetry, never authority. Nothing in a run waits on the Log to decide, a
 - **Every span start writes a started event** of its own (`vinaya.run.started`, `vinaya.round.started`, `vinaya.agent.started`, `vinaya.pause.started`, `vinaya.person.asked` and the like), so a reader sees a span that never ended. A call that ends a span the process did not start writes the span whole, from that started event.
 - **Names come from the catalogue.** Standard names are the OpenTelemetry and GenAI ones (`gen_ai.agent.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `error.type`); every other name is `vinaya.*`.
 - **The resource is set once per run:** the repository, the SDK's own version as `vinaya.sdk.version`, `os.type`, `vinaya.ci`, and each part of the identity the caller gave (`vinaya.runner.name`, `vinaya.runner.version`, `vinaya.cli.version`, `vinaya.flow.id`, `vinaya.flow.version`, `vinaya.process.digest`, `vinaya.settings.digest`). A part not given is not written.
+- **Each open agent keeps its own seat** (`vinaya.seat`). Its start sets it, and a span started under an open span takes it over. A record on an open span that has a seat carries that one, so agents that run side by side each keep theirs on their span, their steps and the events on either. Every other record, such as one of the run itself or one on a span the handle did not open, carries the seat of the moment: that of the agent that started last, until that agent's span ends.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/attributes.ts contains:[ATTRIBUTE_NAMES.seat]: seat ?? moment.seat, -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/attributes.ts contains:const seat = input.seat ?? openSeat(core, input.parent) -->
 
 The GenAI conventions version the SDK stamps on its records is:
 

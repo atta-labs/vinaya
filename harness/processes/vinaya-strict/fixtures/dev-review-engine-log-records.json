@@ -1,14 +1,6 @@
 {
   "description": "The Log records each scenario of dev-review-engine-scenarios.json writes when it runs on the Engine, in their stated form: the record kind and name, then every field sorted by key. A field whose value names the run is stated as <present>; a commit sha and the agent name inside a value are masked. dev-review-log-parity.test.ts runs each scenario with each agent and compares its records with this list.",
-  "knownDefects": [
-    {
-      "record": "span invoke_agent code-reviewer",
-      "field": "vinaya.seat",
-      "stated": "\"code-reviewer\"",
-      "recorded": "\"security\"",
-      "reason": "The code reviewer's agent span carries the security seat when the two reviewers run side by side: the Log SDK writer keeps the open agent's seat in one shared moment (packages/log-sdk/src/writer/agent.ts), and the security reviewer's start overwrites it before the code reviewer's span ends. The matching agent-started event carries the right seat. The stated records give the right seat; the check accepts this recorded value only for this record and fails once no run records it."
-    }
-  ],
+  "knownDefects": [],
   "scenarios": {
     "clean-completion": [
       "event vinaya.agent.started | gen_ai.agent.name=\"code-reviewer\" | gen_ai.operation.name=\"invoke_agent\" | gen_ai.provider.name=\"<agent>\" | vinaya.agent.coding_agent=\"<agent>\" | vinaya.agent.effort=\"medium\" | vinaya.event.id=<present> | vinaya.input.brief=<present> | vinaya.input.objectives=<present> | vinaya.input.policy=<present> | vinaya.input.ruling=\"0\" | vinaya.provenance=\"governed\" | vinaya.round.number=1 | vinaya.run.id=<present> | vinaya.seat=\"code-reviewer\" | vinaya.seq=<present> | vinaya.span.parent_id=<present> | vinaya.trust=\"parent_attributed\" | vinaya.work.ref=\"9001\" | vinaya.writer.id=<present>",
