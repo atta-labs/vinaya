@@ -384,11 +384,13 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'findings',
     needs: [],
-    description:
-      "Print the findings observed in this repository's run summaries, each with its denominator and the runs behind it, then what was read to find them; read-only",
+    description: "Show damage after merge and the biggest losses of time observed in this repository's run summaries",
     flags: [
-      { flag: '--json', description: 'Print the findings, thresholds and coverage as one JSON document' },
-      { flag: '--all', description: 'Print every finding in full, with slow tasks and run ids' },
+      {
+        flag: '--json',
+        description: 'Print the period and all its findings with exact minutes, thresholds and coverage'
+      },
+      { flag: '--all', description: 'Print every finding in full and lift the default seven-day window' },
       { flag: '--project <name>', description: 'Keep runs that name this project' },
       { flag: '--process-version <version>', description: 'Keep runs of this process version' },
       { flag: '--model <model>', description: 'Keep runs where any seat used this model' },
@@ -403,7 +405,8 @@ export const COMMANDS: readonly Command[] = [
     details: [
       "Collects from the Log's local copy and, when `logs.otlp.url` is set, from the Log server (read with `logs.readHeaders`) through the statistics layer, then computes the findings. Every finding is observed, never a diagnosis.",
       "Read only: it never runs the forge facts sync and never writes an Issue, a comment, a Log event or a repository file; the only file it writes is the statistics layer's local summary store. The `findings` key of `vinaya.config.json` sets the thresholds.",
-      'The text lists the first ten findings, says how many more there are and gives the slow tasks as one line; `--all` prints every finding in full. `--json` always holds every finding.',
+      'The text shows damage after merge first, then up to five losses of time, the largest first, followed by the security stops, immediate agent refusals and the number of remaining findings.',
+      'The default period is the seven days ending at the newest matching run start. Dates set another period, and `--all` without dates covers all matching runs.',
       'The coverage report names each source read, a source that could not be read and why, and the time range covered.',
       'A finding with stored council proposals also shows the id and decision of the newest one, in the text and in the `--json` document; a decision never hides or changes a finding.'
     ],

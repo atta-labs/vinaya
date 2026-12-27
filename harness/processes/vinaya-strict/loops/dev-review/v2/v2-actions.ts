@@ -96,6 +96,8 @@ import {
   rerunFailedWorkflowJobs
 } from '../driver/gate-reading'
 import { findOpenPrForBranch } from '../driver/developer-dispatch'
+import { boundedPushOutput, readPushHookStop } from '../driver/developer-defaults'
+import { sanitizePublicPauseDetail } from '../driver/pause-resume'
 import {
   BACK,
   carriedApprovals,
@@ -192,6 +194,8 @@ export interface ReadyGateResult {
   requiredCi?: { workflow: string; check: string; runId?: string }
   /** Absolute paths of the selected files no runner reported executed: no evidence about them, so a failure stays blocking. */
   unreported?: string[]
+  /** True when the push was refused before the hook ran; `output` is then the refusal itself. */
+  refusedBeforeHook?: boolean
 }
 
 /** The ruling the file-level test rule gives one failing file of a refused ready push, with the reruns behind it. */
@@ -1047,6 +1051,55 @@ function failingTestLines(gate: ReadyGateResult): string {
   return [...gate.failed.map((file) => `- ${file}`), ...(tail.length > 0 ? ['', ...tail] : [])].join('\n')
 }
 
+/** How many check names a send-back or a pause names. */
+const MAX_NAMED_CHECKS = 20
+
+/** Check names read from a hook's output, sanitized like a pause's text and bounded. */
+function namedChecks(names: readonly string[]): string {
+  const shown = names.slice(0, MAX_NAMED_CHECKS).map((name) => sanitizePublicPauseDetail(name))
+  return `${shown.join(', ')}${names.length > shown.length ? `, and ${names.length - shown.length} more` : ''}`
+}
+
+/**
+ * The checks that ran out of their time, when nothing else stopped this refused push: it was not stopped at its own
+ * limit, it names no test file, the hook's last line names the checks, and no blocking check failed. Null otherwise.
+ */
+function onlySlowChecks(gate: ReadyGateResult): string[] | null {
+  if (gate.passed || gate.timedOut || (gate.failed !== 'all' && gate.failed.length > 0)) return null
+  const stop = readPushHookStop(gate.output)
+  return stop.part === 'checks' && stop.failed.length === 0 && stop.timedOut.length > 0 ? stop.timedOut : null
+}
+
+/**
+ * Whether the tests are what refused a push: the hook's last line says so, or, with no such line (another repository's
+ * own hook), the push names failing test files.
+ */
+function testsRefused(gate: ReadyGateResult): boolean {
+  const { part } = readPushHookStop(gate.output)
+  return part === null ? gate.failed !== 'all' && gate.failed.length > 0 : part === 'tests'
+}
+
+/** The send-back's text for a refused ready push that no test failed in: the part that refused, and its checks. */
+function refusedByHookText(head: string, gate: ReadyGateResult): string {
+  const approved = `both reviewers approved ${head}, but the ready push refused it`
+  if (gate.refusedBeforeHook)
+    return `${approved} before the hook ran.\n\n${fenced(boundedPushOutput(gate.output, 'tail'))}\n\nResolve it, publish with publish_changes, then finish your turn.`
+  const stop = readPushHookStop(gate.output)
+  const checks =
+    stop.part === 'checks'
+      ? [
+          ...(stop.failed.length > 0 ? [`Failed checks: ${namedChecks(stop.failed)}.`] : []),
+          ...(stop.timedOut.length > 0 ? [`Checks that ran out of their time: ${namedChecks(stop.timedOut)}.`] : [])
+        ]
+      : []
+  const refusal =
+    stop.part === null
+      ? "the repository's pre-push hook refused the push."
+      : `the ${stop.part} step of the pre-push hook stopped the push.`
+  const output = boundedPushOutput(gate.output, stop.part === 'checks' ? 'failing' : 'tail')
+  return `${approved}: ${[refusal, ...checks].join('\n')}\n\nFrom the hook's output (untrusted):\n\n${fenced(output)}\n\nFix what stopped the push, publish with publish_changes, then finish your turn.`
+}
+
 /**
  * The approved Test Plan: the staged pull-request body the reviewers judged, never the live body (an edit there grants
  * no command authority). Null when it cannot be read.
@@ -1155,7 +1208,7 @@ function explicitCommandsRefused(
 export async function readyPush(
   task: TaskInput,
   context: ActionContext
-): Promise<{ exitCode: number; stdout: string }> {
+): Promise<{ exitCode: number; stdout: string; refused?: true }> {
   const { results } = context
   const fns = v2Of(task)
   const head = approvedHead(task, results, 'ready-push')
@@ -1240,12 +1293,25 @@ export async function readyPush(
       )
   }
   const now = nowOf(fns)
-  const started = now()
-  const rawGate = await fns.runReadyGate({
-    head,
-    ...(context.signal ? { signal: context.signal } : {}),
-    ...(deferTests ? { deferTests: true } : {})
-  })
+  const runGate = () =>
+    fns.runReadyGate({
+      head,
+      ...(context.signal ? { signal: context.signal } : {}),
+      ...(deferTests ? { deferTests: true } : {})
+    })
+  let started = now()
+  let rawGate = await runGate()
+  let slowChecks = onlySlowChecks(rawGate)
+  // A push that only slow checks stopped says nothing about the code: the same push is made once more.
+  if (slowChecks !== null) {
+    context.signal?.throwIfAborted()
+    fns.log?.(
+      `ready push: only checks that ran out of their time stopped the push of ${head.slice(0, 12)} (${namedChecks(slowChecks)}); pushing it once more`
+    )
+    started = now()
+    rawGate = await runGate()
+    slowChecks = onlySlowChecks(rawGate)
+  }
   // A refused push whose failing files all rule flaky, pre-existing or environment is no send-back: the file-level test rule.
   const ruled = await ruleReadyFailures(fns, rawGate, head, started, context.signal)
   const gate = ruled.gate
@@ -1395,10 +1461,35 @@ export async function readyPush(
       })
     }
   }
+  if (slowChecks !== null) {
+    // Stopped the same way twice: the approved head and both verdicts stay, and the failure count is not raised.
+    const detail = `checks ran out of their time (${namedChecks(slowChecks)}) on both ready pushes of ${head}; the approved code was not changed, and the same head is pushed again on the retry.`
+    pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'other' })
+    // A refusal leaves this step unrecorded, so the retry runs it again on the same head: a recorded result would
+    // send the run on to a Developer turn for a failure that is no code's.
+    return {
+      exitCode: BACK,
+      refused: true,
+      stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+        readyPushFailures: latestRecord(results)?.readyPushFailures ?? 0,
+        decision: { type: 'pause', reason: 'infrastructure', detail },
+        outcome: 'checks-timed-out',
+        head,
+        events
+      })
+    }
+  }
+  const testsFailed = testsRefused(gate)
   const failures = (latestRecord(results)?.readyPushFailures ?? 0) + 1
   if (failures >= READY_PUSH_FAILURE_LIMIT) {
     ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())
-    const detail = `the ready push failed ${failures} consecutive times; failing test files: ${gate.failed === 'all' ? 'all' : gate.failed.join(', ')}`
+    const stoppedPart = readPushHookStop(gate.output).part
+    const cause = testsFailed
+      ? `failing test files: ${gate.failed === 'all' ? 'all' : gate.failed.join(', ')}`
+      : stoppedPart === null
+        ? 'the last one was refused with no failing test named'
+        : `the last one was stopped by the ${stoppedPart} step`
+    const detail = `the ready push failed ${failures} consecutive times; ${cause}`
     pauseThrough(task, 'ready-push', { reason: 'ready_push_failed', detail })
     return {
       exitCode: BACK,
@@ -1416,7 +1507,9 @@ export async function readyPush(
     task,
     results,
     'ready-refused',
-    `both reviewers approved ${head}, but the ready push refused it: the selected tests failed.\n\n${failingTestLines(gate)}${failureRulingLines(failureRuling)}\n\nThe ready push runs the selected test files on the approved head through the repository's pre-push hook in ready mode. Run the named failing files before publishing your fix; when the files are unknown, run the full selection.`,
+    testsFailed
+      ? `both reviewers approved ${head}, but the ready push refused it: the selected tests failed.\n\n${failingTestLines(gate)}${failureRulingLines(failureRuling)}\n\nThe ready push runs the selected test files on the approved head through the repository's pre-push hook in ready mode. Run the named failing files before publishing your fix; when the files are unknown, run the full selection.`
+      : refusedByHookText(head, gate),
     {
       readyPushFailures: failures,
       outcome: 'refused',

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { type CheckJudged, known, type RunSummary, unknown } from '../statistics/summary'
+import {
+  type CheckJudged,
+  known,
+  type PauseEntry,
+  type ReviewSummary,
+  type RunSummary,
+  unknown
+} from '../statistics/summary'
 import { computeFindings, DEFAULT_THRESHOLDS, type Finding, type FindingsThresholds } from './findings'
 
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
@@ -56,6 +63,296 @@ function findingsOf(result: ReturnType<typeof computeFindings>): readonly Findin
   if (result.status !== 'findings') throw new Error('expected findings')
   return result.findings
 }
+
+describe('lost time', () => {
+  const date = (minutes: number) => new Date(Date.UTC(2026, 0, 1) + minutes * 60_000).toISOString()
+  const review = (minutes: number, blockingKinds: string[] = []): ReviewSummary => ({
+    at: known(date(minutes)),
+    allApproved: blockingKinds.length === 0,
+    blocking: blockingKinds.length,
+    blockingKinds
+  })
+  const pause = (start: number, end: number | null, extra: Partial<PauseEntry> = {}): PauseEntry => ({
+    why: 'infrastructure',
+    cause: 'evidence missing',
+    verifiedCause: null,
+    startedAt: known(date(start)),
+    end: end === null ? U() : known({ at: date(end), by: 'run' }),
+    ...extra
+  })
+  const merged = (id: string, start: number | null, end: number | null, extra: Partial<RunSummary> = {}) =>
+    run(id, {
+      pullRequestState: known('merged'),
+      approvedAt: known(date(1)),
+      publishedAt: start === null ? U() : known(date(start)),
+      mergedAt: end === null ? U() : known(date(end)),
+      ...extra
+    })
+  const resultOf = (...runs: RunSummary[]) => computeFindings(runs, {}, { ...thresholds, minRuns: 1 })
+  const losses = (...runs: RunSummary[]) => resultOf(...runs).findings.filter((finding) => finding.loss !== undefined)
+  const time = (finding: Finding | undefined) => finding?.cost.minutes
+  const blocked = (minutes: number) => ({ at: known(date(minutes)), approved: false, blocking: 2 })
+  const approved = (minutes: number) => ({ at: known(date(minutes)), approved: true, blocking: 0 })
+
+  test('reviewer send-back uses the whole gap, with count, tasks and occurrence time', () => {
+    const [finding] = losses(run('a', { reviews: [review(2, ['correctness']), review(27)] }))
+    expect(finding).toMatchObject({
+      key: 'review-send-back:blocking-remarks',
+      count: 1,
+      tasks: ['task-a'],
+      lastSeen: date(2),
+      cost: { minutes: known(25) }
+    })
+    expect(finding?.detail).toContain('Blocking review remarks sent rounds back.')
+  })
+
+  test('a new review of an approved round counts without relying on round numbers', () => {
+    const [finding] = losses(run('a', { rounds: known(1), reviews: [review(3), review(33)] }))
+    expect(finding).toMatchObject({
+      key: 'approved-send-back:cause-unrecorded',
+      count: 1,
+      cost: { minutes: known(30) }
+    })
+    expect(finding?.detail).toContain('cause was not recorded')
+  })
+
+  test('one review gives no loss', () => {
+    expect(losses(run('a', { reviews: [review(3)] }))).toEqual([])
+  })
+
+  test('a verdict without either approval or blockers gives no send-back', () => {
+    expect(losses(run('a', { reviews: [{ ...review(1), allApproved: false }, review(30)] }))).toEqual([])
+  })
+
+  test('reviews in separate runs of one task join in time order', () => {
+    const [finding] = losses(
+      run('b', { workRef: known('shared'), reviews: [review(40)] }),
+      run('a', { workRef: known('shared'), reviews: [review(10, ['security'])] })
+    )
+    expect(finding).toMatchObject({ count: 1, tasks: ['shared'], runIds: ['a', 'b'], cost: { minutes: known(30) } })
+  })
+
+  test('runs without work references do not borrow a review from another run', () => {
+    expect(
+      losses(run('a', { workRef: U(), reviews: [review(1)] }), run('b', { workRef: U(), reviews: [review(30)] }))
+    ).toEqual([])
+  })
+
+  test('pause intervals are clipped to each gap and overlapping intervals subtract once', () => {
+    const findings = losses(
+      run('a', {
+        reviews: [review(10, ['a']), review(35, ['b']), review(60)],
+        pauses: 3,
+        pauseEntries: known([pause(8, 14), pause(30, 40), pause(33, 43)])
+      })
+    )
+    expect(time(findings.find((finding) => finding.kind === 'review-send-back'))).toEqual(known(33))
+  })
+
+  test('a stop raised six times is one occurrence from the first start to the last end', () => {
+    const [finding] = losses(
+      run('a', {
+        pauses: 7,
+        pauseEntries: known(
+          Array.from({ length: 7 }, (_, index) => pause(index * 10, index * 10 + 9, { raisedAgain: index > 0 }))
+        )
+      })
+    )
+    expect(finding).toMatchObject({ count: 1, tasks: ['task-a'], lastSeen: date(0), cost: { minutes: known(69) } })
+  })
+
+  test('the latest verified cause names a repeated stop', () => {
+    const [finding] = losses(
+      run('a', {
+        pauses: 2,
+        pauseEntries: known([
+          pause(5, 10, { verifiedCause: 'reported wrong' }),
+          pause(10, 40, { raisedAgain: true, verifiedCause: 'evidence unwritten' })
+        ])
+      })
+    )
+    expect(finding?.key).toBe('stop-time:evidence unwritten')
+    expect(time(finding)).toEqual(known(35))
+  })
+
+  test('independent stops of the same cause count separately and share overlapping time once', () => {
+    const [finding] = losses(run('a', { pauses: 2, pauseEntries: known([pause(5, 20), pause(15, 30)]) }))
+    expect(finding).toMatchObject({ count: 2, cost: { minutes: known(25) } })
+  })
+
+  test('six minutes of known loss falls below the ten-minute total threshold', () => {
+    expect(losses(run('a', { reviews: [review(10), review(16)] }))).toEqual([])
+  })
+
+  test('a stop missing its end counts as unknown', () => {
+    const [finding] = losses(run('a', { pauses: 1, pauseEntries: known([pause(11, null)]) }))
+    expect(finding).toMatchObject({ count: 1, cost: { minutes: { known: false } }, loss: { missingTimes: 1 } })
+  })
+
+  test('an open repeat leaves its entire chain unknown', () => {
+    const [finding] = losses(
+      run('a', { pauses: 2, pauseEntries: known([pause(5, 25), pause(30, null, { raisedAgain: true })]) })
+    )
+    expect(finding).toMatchObject({ count: 1, loss: { knownMinutes: 0, missingTimes: 1 } })
+  })
+
+  test('a possible overlap with an undated pause leaves the gap unknown', () => {
+    const findings = losses(
+      run('a', { reviews: [review(10), review(40)], pauses: 1, pauseEntries: known([pause(15, null)]) })
+    )
+    expect(findings.find(({ kind }) => kind === 'approved-send-back')?.loss).toMatchObject({ missingTimes: 1 })
+  })
+
+  test('an undated verdict counts without a guessed gap', () => {
+    const [finding] = losses(run('a', { reviews: [{ ...review(15), at: U() }, review(40)] }))
+    expect(finding).toMatchObject({ count: 1, lastSeen: null, loss: { missingTimes: 1 } })
+  })
+
+  test('a merge taking four minutes is excluded and one taking twenty uses publication, not approval', () => {
+    const [finding] = losses(merged('a', 10, 14), merged('b', 20, 40))
+    expect(finding).toMatchObject({ count: 1, tasks: ['task-b'], lastSeen: date(40), cost: { minutes: known(20) } })
+  })
+
+  test('duplicate merge facts across runs of a task count once and can use an earlier run’s publication', () => {
+    const same = { workRef: known('same'), pullRequestNumber: known(13) }
+    const [finding] = losses(merged('a', 20, 40, same), merged('b', null, 40, same))
+    expect(finding).toMatchObject({ count: 1, tasks: ['same'], cost: { minutes: known(20) } })
+  })
+
+  test('an ended merge without a publication time is unknown and an open change contributes nothing', () => {
+    const [finding] = losses(merged('a', null, 40), merged('b', 20, null, { pullRequestState: known('open') }))
+    expect(finding).toMatchObject({ count: 1, tasks: ['task-a'], loss: { missingTimes: 1 } })
+  })
+
+  test('the reviewer finding counts the blocking kinds across the send-backs', () => {
+    const [finding] = losses(
+      run('a', { reviews: [review(2, ['correctness', 'security']), review(16, ['correctness']), review(30)] })
+    )
+    expect(finding).toMatchObject({ count: 2, loss: { blockingKinds: { correctness: 2, security: 1 } } })
+  })
+
+  test('the night’s losses of 339, 229 and 69 minutes come before a more widespread refusal', () => {
+    const refused = known({ check: judged({ toolRefused: known(3), refusalReasons: known({ denied: 3 }) }) })
+    const findings = resultOf(
+      run('a', { reviews: [review(1, ['correctness']), review(340)], checkJudged: refused }),
+      run('b', { reviews: [review(1), review(230)], checkJudged: refused }),
+      run('c', { pauses: 1, pauseEntries: known([pause(1, 70)]), checkJudged: refused })
+    ).findings
+    expect(findings.slice(0, 3).map(time)).toEqual([known(339), known(229), known(69)])
+    expect(findings[3]?.kind).toBe('check-refusal')
+    expect(findings[3]?.cost.minutes.known).toBe(false)
+  })
+
+  test('security corrected before merge is work done, not damage', () => {
+    const result = resultOf(merged('a', 20, 24, { securityVerdicts: [blocked(1), approved(15)] }))
+    expect(result.findings.some(({ kind }) => kind === 'severe-run')).toBe(false)
+    expect(result.security).toEqual({ stoppedTasks: 1, lastApprovedTasks: 1 })
+  })
+
+  test('merging under a blocking security verdict is damage even if a later verdict approves', () => {
+    const result = resultOf(merged('a', 20, 24, { securityVerdicts: [blocked(1), approved(30)] }))
+    expect(result.findings[0]).toMatchObject({ kind: 'severe-run', count: 2 })
+  })
+
+  test('a loss is quiet since it was last seen, counting the later runs that could have shown it', () => {
+    const later = (id: string, extra: Partial<RunSummary> = {}) => run(id, { startedAt: known(date(100)), ...extra })
+    const found = losses(
+      run('a', { reviews: [review(5), review(30)], pauses: 1, pauseEntries: known([pause(40, 60)]) }),
+      merged('b', 10, 40),
+      later('c', { reviews: [review(110)] }),
+      later('d')
+    )
+    const quiet = Object.fromEntries(found.map((finding) => [finding.kind, finding.quiet]))
+    expect(quiet).toEqual({
+      'approved-send-back': { since: date(5), laterRuns: 1 },
+      'stop-time': { since: date(40), laterRuns: 2 },
+      'merge-wait': { since: date(40), laterRuns: 0 }
+    })
+  })
+
+  test('an undated blocking verdict of an earlier run is damage when a later run merged the change', () => {
+    const task = { workRef: known('same'), pullRequestNumber: known(3) }
+    const older = run('a', { ...task, securityVerdicts: [{ at: U<string>(), approved: false, blocking: 1 }] })
+    const merge = merged('b', 20, 24, { ...task, startedAt: known(date(10)) })
+    expect(resultOf(older, merge).findings[0]).toMatchObject({ kind: 'severe-run', count: 1 })
+    const afterwards = run('c', {
+      ...task,
+      startedAt: known(date(50)),
+      securityVerdicts: [{ at: U<string>(), approved: true, blocking: 0 }]
+    })
+    expect(resultOf(older, merge, afterwards).findings[0]).toMatchObject({ kind: 'severe-run', count: 1 })
+  })
+
+  test('a seat that returned no verdict in an older summary neither clears a blocker nor ends a review', () => {
+    const round = (number: number, security: string, blocking: number): RunSummary['roundSummaries'][number] => ({
+      confidence: U(),
+      extraTurnSpent: U(),
+      comparison: U(),
+      number,
+      outcome: U<string>(),
+      filesChanged: U<number>(),
+      linesAdded: U<number>(),
+      linesRemoved: U<number>(),
+      timeMs: U<number>(),
+      verdicts: known({ code: 'approve', security }),
+      findings: known({
+        total: blocking,
+        bySeverity: {},
+        blocking,
+        notBlocking: 0,
+        bySeat: Object.fromEntries(blocking > 0 ? [['security', { total: blocking, blocking }]] : [])
+      })
+    })
+    const result = resultOf(
+      merged('a', 20, 24, { roundSummaries: [round(1, 'request_changes', 1), round(2, 'not_reviewed', 0)] })
+    )
+    expect(result.findings[0]).toMatchObject({ kind: 'severe-run', count: 1 })
+    expect(result.findings.some(({ kind }) => kind === 'review-send-back')).toBe(false)
+  })
+
+  test('a security verdict on another change of the task is no damage for this merge', () => {
+    const task = { workRef: known('same') }
+    const other = run('a', { ...task, pullRequestNumber: known(1), securityVerdicts: [blocked(5)] })
+    const unnumbered = run('b', { ...task, securityVerdicts: [blocked(6)] })
+    const change = merged('c', 20, 24, { ...task, pullRequestNumber: known(2) })
+    expect(resultOf(other, unnumbered, change).findings.some(({ kind }) => kind === 'severe-run')).toBe(false)
+  })
+
+  test('a pause with no entry is a stop with its time unknown', () => {
+    const [finding] = losses(run('a', { pauses: 2, pauseEntries: known([pause(1, 30)]) }))
+    expect(finding?.key).toBe('stop-time:evidence missing')
+    expect(losses(run('b', { pauses: 1 }))[0]).toMatchObject({ key: 'stop-time:unrecorded', loss: { missingTimes: 1 } })
+  })
+
+  test('an older summary counts its send-back from its rounds, with the time unknown', () => {
+    const round = (number: number, blocking: number): RunSummary['roundSummaries'][number] => ({
+      confidence: U(),
+      extraTurnSpent: U(),
+      comparison: U(),
+      number,
+      outcome: U<string>(),
+      filesChanged: U<number>(),
+      linesAdded: U<number>(),
+      linesRemoved: U<number>(),
+      timeMs: U<number>(),
+      verdicts: known({ code: blocking > 0 ? 'request_changes' : 'approve', security: 'approve' }),
+      findings: known({ total: blocking, bySeverity: {}, blocking, notBlocking: 0, bySeat: {} })
+    })
+    const [finding] = losses(run('a', { roundSummaries: [round(2, 0), round(1, 1)] }))
+    expect(finding).toMatchObject({ key: 'review-send-back:blocking-remarks', loss: { missingTimes: 1 } })
+  })
+
+  test('an approved end stands for the approval only in a summary with no approval time field', () => {
+    const times: Partial<RunSummary> = {
+      publishedAt: undefined,
+      mergedAt: undefined,
+      pullRequestState: known('merged')
+    }
+    const [older] = losses(run('a', times))
+    expect(older).toMatchObject({ key: 'merge-wait:after-publication', loss: { missingTimes: 1 } })
+    expect(losses(run('b', { ...times, approvedAt: U() }))).toEqual([])
+  })
+})
 
 describe('computeFindings', () => {
   test('repeated refusals carry refusals per judged call and the run ids', () => {
@@ -322,16 +619,19 @@ describe('computeFindings', () => {
   const severeOf = (...runs: RunSummary[]) =>
     findingsOf(computeFindings([...runs, run('y'), run('z')], {}, thresholds)).filter((f) => f.kind === 'severe-run')
 
-  test('a revert, an incident or a blocking finding of the security reviewer is listed below every threshold', () => {
-    const blocking = run('c', { roundSummaries: [roundWith(1, { security: { total: 1, blocking: 1 } })] })
+  test('a revert, an incident or a merge with outstanding security blockers is listed below every threshold', () => {
+    const blocking = run('c', {
+      pullRequestState: known('merged'),
+      securityVerdicts: [{ at: U(), approved: false, blocking: 1 }]
+    })
     const out = severeOf(run('a', { reverts: 1 }), run('b', { incidents: 1 }), blocking, run('d'))
     expect(out.map((f) => f.runIds[0])).toEqual(['a', 'b', 'c'])
     expect(out[0]?.threshold).toBeNull()
     expect(out[2]?.count).toBe(1)
-    expect(out[2]?.detail).toBe('run c: 1 blocking security finding(s) in its rounds')
+    expect(out[2]?.detail).toBe('run c: merged with 1 blocking security finding(s) in the last verdict')
   })
 
-  test('blocking security findings are summed over the rounds, and a round with unknown findings adds none', () => {
+  test('earlier security blockers alone add no damage to a revert', () => {
     const out = severeOf(
       run('a', {
         reverts: 1,
@@ -343,8 +643,8 @@ describe('computeFindings', () => {
       })
     )
     expect(out).toHaveLength(1)
-    expect(out[0]?.count).toBe(3)
-    expect(out[0]?.detail).toBe('run a: 1 revert(s), 2 blocking security finding(s) in its rounds')
+    expect(out[0]?.count).toBe(1)
+    expect(out[0]?.detail).toBe('run a: 1 revert(s)')
     expect(severeOf(run('b', { roundSummaries: [roundWith(1, null)] }))).toEqual([])
   })
 
@@ -366,8 +666,18 @@ describe('computeFindings', () => {
     expect(severeOf(r)).toEqual([])
   })
 
+  test('an older summary can report a security stop and its later approval without verdict times', () => {
+    const old = run('old', {
+      roundSummaries: [
+        roundWith(1, { security: { total: 1, blocking: 1 } }),
+        { ...roundWith(2, null), verdicts: known({ security: 'approve' }) }
+      ]
+    })
+    expect(computeFindings([old], {}, thresholds).security).toEqual({ stoppedTasks: 1, lastApprovedTasks: 1 })
+  })
+
   test('too few kept runs return not enough data', () => {
-    const result = computeFindings([run('a', { reverts: 1 })], {}, { ...DEFAULT_THRESHOLDS, minRuns: 2 })
+    const result = computeFindings([run('a')], {}, { ...DEFAULT_THRESHOLDS, minRuns: 2 })
     expect(result.status).toBe('not-enough-data')
     expect(result.coverage.runsKept).toBe(1)
   })
@@ -379,7 +689,7 @@ describe('computeFindings', () => {
     expect(findingsOf(one).map((f) => f.runIds[0])).toEqual(['a', 'b'])
     expect(one.coverage.runsRead).toBe(4)
     expect(one.coverage.runsKept).toBe(2)
-    expect(computeFindings(all, { processVersion: '2' }, thresholds).status).toBe('not-enough-data')
+    expect(computeFindings(all, { processVersion: '2' }, thresholds).findings.map((f) => f.runIds[0])).toEqual(['c'])
   })
 
   test('filters read the project, model, host, tranche and time window', () => {
@@ -457,7 +767,7 @@ describe('computeFindings', () => {
     expect(second?.cost.minutes.known).toBe(false)
     expect(second?.cost.stops.known).toBe(false)
     const first = finding.find((f) => f.runIds[0] === 'a')
-    expect(first?.cost).toEqual({ rounds: known(2), stops: known(0), minutes: known(10) })
+    expect(first?.cost).toMatchObject({ rounds: known(2), stops: known(0), minutes: { known: false } })
   })
 
   test('the same input twice, in any order, gives the same output', () => {

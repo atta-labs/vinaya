@@ -982,3 +982,234 @@ test('a ready-push pause leaves no held approval that resume could publish', asy
   for (const role of ['reviewer', 'security'] as const)
     expect(existsSync(heldVerdictPath(observed.world.runtimeDir, TASK, 1, role))).toBe(false)
 })
+
+const stopLine = (part: string) =>
+  `vinaya pre-push: the ${part} step stopped this push — its findings are printed above; with none above it did not start, so install the dependencies and try again`
+const slowOutput = [
+  '✓ doc-claims: pass (210ms)',
+  '✗ doc-coverage: timeout (11004ms)',
+  '✗ surface-scope: timeout (11011ms)',
+  '✗ prose: fail (40ms) — advisory',
+  stopLine('checks')
+].join('\n')
+const checksOutput = (...marks: string[]) => [...marks, stopLine('checks')].join('\n')
+
+describe('a push only slow checks stopped', () => {
+  const firstOnly = (output: string) => (attempt: number) => (attempt === 1 ? output : null)
+
+  test('is made once more, and passing it finishes the run with no Developer turn', async () => {
+    const observed = await runV2('claude', { hookRefuses: firstOnly(slowOutput) })
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns.developer).toBe(1)
+    expect(observed.world.readyHeads).toHaveLength(2)
+    expect(new Set(observed.world.readyHeads).size).toBe(1)
+    expect(records(observed, 'ready-push').map((r) => r.outcome)).toEqual(['passed'])
+    const logged = observed.world.evidenceLogs.filter((line) => line.includes('ran out of their time'))
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain('doc-coverage, surface-scope')
+    expect(logged[0]).not.toContain('prose')
+  })
+
+  test('stopped the same way twice pauses as infrastructure, naming the checks, with no failure counted', async () => {
+    const observed = await runV2('claude', { hookRefuses: () => slowOutput })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(observed.spawns.developer).toBe(1)
+    expect(observed.world.readyHeads).toHaveLength(2)
+    const [paused] = records(observed, 'ready-push')
+    expect(paused?.outcome).toBe('checks-timed-out')
+    expect(paused?.readyPushFailures).toBe(0)
+    expect(paused?.sendBack ?? null).toBeNull()
+    expect(paused?.decision).toMatchObject({
+      type: 'pause',
+      reason: 'infrastructure',
+      detail: expect.stringContaining('doc-coverage, surface-scope')
+    })
+  })
+
+  test('a retry after that pause pushes the same head again with no new review', async () => {
+    let healed = false
+    const observed = await runV2('claude', {
+      hookRefuses: () => (healed ? null : slowOutput),
+      continueAfterPause: {
+        beforeResume: () => {
+          healed = true
+        }
+      }
+    })
+    expect(observed.driverLegs).toBe(2)
+    expect(observed.outcome).toBe('completed')
+    expect(observed.world.readyHeads).toHaveLength(3)
+    expect(new Set(observed.world.readyHeads).size).toBe(1)
+    expect(observed.spawns.developer).toBe(1)
+    expect(observed.spawns['code-reviewer']).toBe(1)
+    expect(observed.spawns['security-reviewer']).toBe(1)
+  })
+
+  test('a check that failed beside one that ran out of time goes to the Developer after one push', async () => {
+    const observed = await runV2('claude', {
+      hookRefuses: firstOnly(checksOutput('✗ doc-coverage: timeout (11004ms)', '✗ surface-scope: fail (12ms)'))
+    })
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns.developer).toBe(2)
+    // One refused push, then the passing one of the Developer's fix.
+    expect(records(observed, 'ready-push').map((r) => r.outcome)).toEqual(['refused', 'passed'])
+    expect(observed.world.readyHeads).toHaveLength(2)
+    expect(new Set(observed.world.readyHeads).size).toBe(2)
+  })
+
+  test('a check that errored is no reason to push again', async () => {
+    const observed = await runV2('claude', {
+      hookRefuses: firstOnly(checksOutput('✗ doc-coverage: timeout (11004ms)', '✗ surface-scope: error (12ms)'))
+    })
+    expect(observed.spawns.developer).toBe(2)
+    expect(new Set(observed.world.readyHeads).size).toBe(2)
+  })
+
+  test('an advisory check that ran out of time never leads to a repeat', async () => {
+    const observed = await runV2('claude', {
+      hookRefuses: firstOnly(checksOutput('✗ prose: timeout (11004ms) — advisory'))
+    })
+    expect(observed.spawns.developer).toBe(2)
+    expect(new Set(observed.world.readyHeads).size).toBe(2)
+    expect(observed.world.evidenceLogs.filter((line) => line.includes('ran out of their time'))).toEqual([])
+  })
+
+  test('a second push that stops another way is routed by what it shows', async () => {
+    const observed = await runV2('claude', {
+      hookRefuses: (attempt) =>
+        attempt === 1 ? slowOutput : attempt === 2 ? checksOutput('✗ surface-scope: fail (12ms)') : null
+    })
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns.developer).toBe(2)
+    expect(observed.prompts.developer[1]).toContain('Failed checks: surface-scope.')
+  })
+
+  test('a cancelled run makes no second push', async () => {
+    const observed = await runV2('claude')
+    const assess = observed.steps.find((step) => step.node === 'assess-round')!
+    const head = observed.world.remote
+    const cancel = new AbortController()
+    let pushes = 0
+    const unexpected = (): never => {
+      throw new Error('unexpected action after a cancel')
+    }
+    const context: Parameters<typeof readyPush>[1] = {
+      nodeId: 'ready-push',
+      action: 'vinaya.v2-ready-push',
+      signal: cancel.signal,
+      results: {
+        'assess-round': {
+          kind: 'mechanical',
+          nodeId: assess.node,
+          action: 'harness.assess-round',
+          command: 'harness.assess-round',
+          exitCode: assess.exitCode,
+          stdout: assess.stdout,
+          stderr: '',
+          durationMs: 0
+        }
+      }
+    }
+    const task: Parameters<typeof readyPush>[0] = {
+      issueNumber: TASK,
+      flow: 'v2',
+      branch: 'task/test/1',
+      runtimeDir: observed.world.runtimeDir,
+      worktreePath: observed.world.worktree,
+      checkProgram: 'vinaya-check',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      verdicts: unexpected,
+      publish: unexpected,
+      buildVerdict: unexpected,
+      loopState: decodeLoopState(JSON.stringify(JSON.parse(assess.stdout).state)),
+      reviewRound: () => 1,
+      remoteHead: () => head,
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      v2: {
+        stagedPullRequest: unexpected,
+        findOpenPullRequest: unexpected,
+        openPullRequest: unexpected,
+        endStoragePushes: unexpected,
+        runReadyGate: () => {
+          pushes += 1
+          cancel.abort()
+          return { passed: false, output: slowOutput, selection: null, failed: 'all', wallMs: 1 }
+        }
+      }
+    }
+    await expect(readyPush(task, context)).rejects.toThrow()
+    expect(pushes).toBe(1)
+  })
+})
+
+describe('a refused ready push names the part that refused', () => {
+  const sentBackWith = async (output: string) => {
+    const observed = await runV2('claude', { hookRefuses: (attempt) => (attempt === 1 ? output : null) })
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns.developer).toBe(2)
+    return observed.prompts.developer[1] ?? ''
+  }
+  const namesNoTest = (prompt: string) => {
+    expect(prompt).not.toContain('the selected tests failed')
+    expect(prompt).not.toContain('Run the named failing files')
+    expect(prompt).not.toContain('run the full selection')
+  }
+
+  for (const part of ['lint', 'typecheck']) {
+    test(`${part}`, async () => {
+      const prompt = await sentBackWith(['src/a.ts: something is wrong', stopLine(part)].join('\n'))
+      expect(prompt).toContain(`the ${part} step of the pre-push hook stopped the push`)
+      expect(prompt).toContain('src/a.ts: something is wrong')
+      namesNoTest(prompt)
+    })
+  }
+
+  test('failed checks and the ones that ran out of time, by name', async () => {
+    const prompt = await sentBackWith(
+      checksOutput(
+        '✗ surface-scope: fail (12ms)',
+        '    error: a path is outside the surface',
+        '✗ doc-coverage: timeout (11004ms)',
+        '✗ prose: fail (40ms) — advisory'
+      )
+    )
+    expect(prompt).toContain('the checks step of the pre-push hook stopped the push')
+    expect(prompt).toContain('Failed checks: surface-scope.')
+    expect(prompt).toContain('Checks that ran out of their time: doc-coverage.')
+    expect(prompt).toContain('a path is outside the surface')
+    namesNoTest(prompt)
+  })
+
+  test('an output without the hook’s last line says only that the hook refused, with the end of it', async () => {
+    const prompt = await sentBackWith('our own hook\nthe licence header is missing')
+    expect(prompt).toContain("the repository's pre-push hook refused the push")
+    expect(prompt).toContain('the licence header is missing')
+    namesNoTest(prompt)
+  })
+
+  test('a named failing test keeps the words of a test failure', async () => {
+    const observed = await runV2('claude', { failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []) })
+    const prompt = observed.prompts.developer[1] ?? ''
+    expect(prompt).toContain('the ready push refused it: the selected tests failed.')
+    expect(prompt).toContain('- /repo/b.test.ts')
+    expect(prompt).toContain('Run the named failing files before publishing')
+  })
+
+  test('a test run that named no file keeps the words of a test failure', async () => {
+    const prompt = await sentBackWith(['the runner crashed', stopLine('tests')].join('\n'))
+    expect(prompt).toContain('the ready push refused it: the selected tests failed.')
+    expect(prompt).toContain('the test run failed without naming a test file')
+    expect(prompt).toContain('run the full selection')
+  })
+
+  test('the pause at the failure limit names the part, not test files', async () => {
+    const observed = await runV2('claude', {
+      policy: { maxRounds: 1 },
+      hookRefuses: () => stopLine('lint')
+    })
+    expect(observed.outcome).toBe('pause:ready_push_failed')
+    const detail = records(observed, 'ready-push').at(-1)?.decision?.detail
+    expect(detail).toContain('stopped by the lint step')
+    expect(detail).not.toContain('failing test files')
+  })
+})

@@ -119,8 +119,8 @@ describe('the score of a replay', () => {
   })
 
   test('the findings no problem expects are counted', () => {
-    expect(score.unexpectedFindings).toEqual(['check-not-passing:types'])
-    expect(score.counts.unexpectedFindings).toBe(1)
+    expect(score.unexpectedFindings).toEqual(['check-not-passing:types', 'stop-time:red-check'])
+    expect(score.counts.unexpectedFindings).toBe(2)
   })
 
   test('a cause is named only by a noticing finding the key lists for it', () => {
