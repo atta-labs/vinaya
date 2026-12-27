@@ -236,11 +236,12 @@ below the capacity again.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return kind === 'running' || kind === 'stopped' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'stopped'; reason?: string } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.stopped) return task.pullRequest === 'open' ? { kind: 'running' } : { kind: 'stopped' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.pullRequest === 'open') return { kind: 'running' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.ended && task.pullRequest === 'open') return { kind: 'published' } -->
 A task the batch dispatched whose run is unfinished and has no live process
 reads stopped. It holds its capacity slot and its conflicts as a running task
-does, and it never ends the batch. A pause, a published round, a merge and a
+does, and it never ends the batch; one whose Issue is marked blocked reads held
+instead (below). A pause, a published round, a merge and a
 cancel outrank the stopped reading.
 
 A task the batch dispatched whose pull request is open, whose Engine run is on

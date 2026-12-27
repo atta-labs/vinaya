@@ -6650,8 +6650,8 @@ export async function main(
   const named = parseArgs(argv)
   const runtimeDir = await liveRuntimeDir(repoRoot, named.flow, named.task)
   // Only a start is checked, before anything is recorded or reserved: never a supervisor's child, nor a dry run.
+  if (!isChild && !named.dryRun) refuseOnPausedComputer(runtimeDir)
   if (!isChild && !named.dryRun) {
-    refuseOnPausedComputer(runtimeDir)
     const held = blockedStartRefusal(host.readTaskHold ?? readTaskHold, named.task)
     if (held !== null) throw new Error(`run-engine: ${held}`)
   }
