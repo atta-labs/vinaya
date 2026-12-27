@@ -103,6 +103,7 @@ describe('lost time', () => {
       lastSeen: date(2),
       cost: { minutes: known(25) }
     })
+    expect(finding?.detail).toContain('Blocking review remarks sent rounds back.')
   })
 
   test('a new review of an approved round counts without relying on round numbers', () => {

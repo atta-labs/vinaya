@@ -915,8 +915,8 @@ function reviewLosses(runs: readonly RunSummary[], stops: readonly Stop[]): Loss
         kind: sentBack ? 'review-send-back' : 'approved-send-back',
         key: sentBack ? 'review-send-back:blocking-remarks' : 'approved-send-back:cause-unrecorded',
         detail: sentBack
-          ? 'Reviewers sent rounds back.'
-          : 'Rounds were sent back after both reviewers approved. The cause was not recorded.',
+          ? 'Blocking review remarks sent rounds back.'
+          : 'Rounds were sent back after both review seats approved. The cause was not recorded.',
         ms,
         at,
         runs: [review.run, next.run],

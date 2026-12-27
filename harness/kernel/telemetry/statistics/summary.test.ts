@@ -536,6 +536,15 @@ describe('reviews of a run', () => {
     ])
   })
 
+  test('pairs distinct recorded seat names without requiring a particular process role', () => {
+    const first = verdict(150, { [A.seats]: ['quality'], [A.verdicts]: ['approve'] })
+    const repeated = verdict(155, { [A.seats]: ['quality'], [A.verdicts]: ['approve'] })
+    const second = verdict(160, { [A.seats]: ['correctness'], [A.verdicts]: ['approve'] })
+    const summary = summarizeRun([...baseRun(), first, repeated, second])
+    expect(summary?.reviews).toEqual([{ at: iso(160), allApproved: true, blocking: 0, blockingKinds: [] }])
+    expect(summary?.securityVerdicts).toEqual([])
+  })
+
   test('a lone security verdict is kept for security even when the review is incomplete', () => {
     const summary = summarizeRun([
       ...baseRun(),

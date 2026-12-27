@@ -792,7 +792,6 @@ function reviewsOf(records: readonly OtelRecord[]): {
   const reviews: ReviewSummary[] = []
   const securityVerdicts: SecurityVerdict[] = []
   const pending = new Map<string, { record: OtelRecord; verdict: string }>()
-  const roleOf = (seat: string) => (seat === 'code-review' ? 'code-reviewer' : seat)
   let previousRound: string | undefined
   // Unknown times preserve their position among the inputs, since they cannot be ordered by time.
   const ordered = [...events.values()]
@@ -804,18 +803,16 @@ function reviewsOf(records: readonly OtelRecord[]): {
     const seats = strings(a, A.seats) ?? []
     const verdicts = strings(a, A.verdicts) ?? []
     const round = String(num(a, A.roundNumber) ?? num(a, A.round) ?? record.spanId)
-    if (previousRound !== round || seats.some((seat) => pending.has(roleOf(seat)))) pending.clear()
+    if (previousRound !== round || seats.some((seat) => pending.has(seat))) pending.clear()
     previousRound = round
     const at = timeOf(record.time, 'no verdict time recorded')
     const blocking = list(a, A.findingBlocking) ?? []
     const findingSeats = strings(a, A.findingSeats) ?? []
     seats.forEach((seat, i) => {
       const verdict = verdicts[i]
-      if (verdict === undefined || verdict === '') return
-      const role = roleOf(seat)
-      if (role !== 'code-reviewer' && role !== 'security') return
-      pending.set(role, { record, verdict })
-      if (role === 'security') {
+      if (seat === '' || verdict === undefined || verdict === '') return
+      pending.set(seat, { record, verdict })
+      if (seat === 'security') {
         const count = blocking.filter(
           (blocks, index) =>
             blocks === true && (findingSeats[index] === seat || (!findingSeats[index] && seats.length === 1))
