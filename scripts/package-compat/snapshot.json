@@ -571,7 +571,6 @@
             "logHookHost",
             "mergeCommandHooks",
             "narrate",
-            "pauseWords",
             "processAndRunnerOf",
             "readFields",
             "readOtlpDocument",
@@ -686,7 +685,6 @@
             "logHookHost",
             "mergeCommandHooks",
             "narrate",
-            "pauseWords",
             "processAndRunnerOf",
             "readFields",
             "readOtlpDocument",
@@ -1146,9 +1144,6 @@
             ],
             "narrate": [
               "function narrate(record: unknown, seatNames?: SeatNames, earlier?: readonly unknown[]): NarrationLine | null;"
-            ],
-            "pauseWords": [
-              "function pauseWords(reasonCode: string | null, fallbackReason?: string | null, cause?: string | null): string | null;"
             ],
             "processAndRunnerOf": [
               "function processAndRunnerOf(meta: z.infer<typeof HeaderMetaSchema>): Pick<HeaderMetaV4, 'process' | 'runner'>;"
@@ -1745,10 +1740,9 @@
             "NarrationLine",
             "SeatNames",
             "narrate",
-            "pauseWords",
             "reasonWaitsOn"
           ],
-          "runtimeExports": ["NARRATION_KINDS", "narrate", "pauseWords", "reasonWaitsOn"],
+          "runtimeExports": ["NARRATION_KINDS", "narrate", "reasonWaitsOn"],
           "declarations": {
             "NARRATION_KINDS": [
               "const NARRATION_KINDS: readonly [\"starting\", \"working\", \"done\", \"failed\", \"waiting\", \"paused\", \"blocked\", \"information\"]"
@@ -1763,9 +1757,6 @@
             ],
             "narrate": [
               "function narrate(record: unknown, seatNames?: SeatNames, earlier?: readonly unknown[]): NarrationLine | null;"
-            ],
-            "pauseWords": [
-              "function pauseWords(reasonCode: string | null, fallbackReason?: string | null, cause?: string | null): string | null;"
             ],
             "reasonWaitsOn": [
               "function reasonWaitsOn(reasonCode: string | null, fallbackReason?: string | null, cause?: string | null): 'person' | 'loop' | null;"
