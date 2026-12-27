@@ -118,7 +118,12 @@ export const PRODUCT_GROUPS = [
     name: 'Brain',
     line: 'The app: Mission Control and Statistics, on the demo’s data.',
     pieces: [
-      { id: 'status-mark', name: 'Status mark', line: 'One icon, one word and one colour for each state', wide: true },
+      {
+        id: 'status-mark',
+        name: 'Status mark',
+        line: 'One icon, word and colour a state: a thing in a hexagon, a result on its own',
+        wide: true
+      },
       { id: 'state-counts', name: 'State counts', line: 'Tasks in each state, atop Mission Control', wide: true },
       { id: 'stat', name: 'Stat', line: 'One figure and what it counts, on every screen of the app', wide: true },
       { id: 'description-list', name: 'Description list', line: 'Facts about one task or one record' },

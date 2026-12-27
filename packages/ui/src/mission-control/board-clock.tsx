@@ -234,7 +234,7 @@ function MergedAt({ task, window }: { task: TaskView; window: ClockWindow }) {
         style={placeOf(window, task.prStateSince) > 0.8 ? { right: 0 } : { left: at(window, task.prStateSince) }}
         data-clock-part='merged'
       >
-        <PullRequestIcon state='merged' className='border-transparent' />
+        <PullRequestIcon state='merged' size='sm' />
         <Text as='span' size='xs' family='mono' tone='muted'>
           PR {task.pr}
         </Text>

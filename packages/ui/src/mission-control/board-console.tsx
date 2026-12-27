@@ -14,7 +14,6 @@ import {
   DescriptionList,
   FrameSurface,
   Heading,
-  PullRequestIcon,
   STATUS_TABLE,
   StationTile,
   StatusMark,
@@ -27,6 +26,7 @@ import { NextLink } from '../lib/next-link'
 import { ScrollBox } from '../lib/scroll-box'
 import { cn } from '../lib/utils'
 import type { BoardRow } from './board-clock'
+import { PullRequestTile } from './line-rounds'
 import { RoundCard } from './round-card'
 import { countedTo, roundLasted, runningMs, taskTokens, tokenWords, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
@@ -241,13 +241,7 @@ function Stations({ task, now, animated }: { task: TaskView; now: number; animat
         words={task.prState === null ? 'none yet' : PULL_REQUEST_WORDS[task.prState].toLowerCase()}
         last
       >
-        <StationTile
-          at={task.prState === 'merged' || task.prState === 'approved' ? 'done' : 'idle'}
-          size='lg'
-          pulse={false}
-        >
-          <PullRequestIcon state={task.prState} className='border-transparent [&>svg]:size-6' />
-        </StationTile>
+        <PullRequestTile state={task.prState} size='lg' />
       </Step>
     </ol>
   )

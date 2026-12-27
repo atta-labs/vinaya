@@ -230,6 +230,19 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
   )
 }
 
+/** The pull request as the last station on the wire: its sign in its state's colour, the tile's edge in the same one. */
+export function PullRequestTile({ state, size }: { state: TaskView['prState']; size: 'lg' | 'md' }) {
+  return (
+    <StationTile
+      at={state === 'approved' ? 'done' : 'idle'}
+      size={size}
+      className={cn(!state && 'border-dashed border-muted-foreground/45', state === 'merged' && 'border-chart-5/45')}
+    >
+      <PullRequestIcon state={state ?? null} framed={false} />
+    </StationTile>
+  )
+}
+
 /** The rest of the wire, with the rounds left under it, and the pull request at its end. */
 export function LineEnd({ task }: { task: TaskView }) {
   const budget = roundBudget(task)
@@ -262,10 +275,10 @@ export function LineEnd({ task }: { task: TaskView }) {
         data-cell='pr'
         data-pr={task.pr ?? undefined}
       >
-        <PullRequestIcon
-          state={state}
-          className='@min-[1100px]/board:size-13 @min-[1100px]/board:rounded-xl @min-[1100px]/board:bg-card @min-[1100px]/board:[&>svg]:size-5'
-        />
+        <PullRequestIcon state={state} size='md' className='@min-[1100px]/board:hidden' />
+        <span className='hidden @min-[1100px]/board:inline-flex'>
+          <PullRequestTile state={state} size='md' />
+        </span>
         <span className='flex gap-1.5 @min-[1100px]/board:flex-col @min-[1100px]/board:items-center @min-[1100px]/board:gap-0'>
           <Text as='span' size='xs' weight='medium' tone='foreground'>
             {task.pr === null ? 'Pull request' : `PR ${task.pr}`}

@@ -1,6 +1,6 @@
 'use client'
 
-import { GitMerge, GitPullRequest, GitPullRequestClosed } from 'lucide-react'
+import { GitMerge, GitPullRequest, GitPullRequestClosed, type LucideIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import type * as React from 'react'
 import { cn } from '../lib/utils'
@@ -161,7 +161,7 @@ function StateIconDrawing({ state, still }: { state: TaskStateIconName; still: b
         </>
       )
     case 'presumed_dead':
-      // No sign of life: the frame's ring is broken, one last beat weakens to a flat line, then a monitor's dot runs
+      // No sign of life: the frame is broken, one last beat weakens to a flat line, then a monitor's dot runs
       // along the flat line, left to right, forever. Still, it is the flat line alone.
       return (
         <>
@@ -264,18 +264,26 @@ function StateIconDrawing({ state, still }: { state: TaskStateIconName; still: b
 }
 
 export type IconRingSize = 'sm' | 'md' | 'lg'
-/** `xl` is the mark of a count tile; the three others stand in rows and beside words. */
+/** The hexagon's size and its drawing's. `xl` is the mark of a count tile; the three others stand in rows and beside words. */
 export type TaskIconSize = IconRingSize | 'xl'
-const TASK_RING: Record<TaskIconSize, string> = { sm: 'size-6', md: 'size-8', lg: 'size-10', xl: 'size-14' }
-const TASK_DRAWING: Record<TaskIconSize, string> = { sm: 'size-3.5', md: 'size-4.5', lg: 'size-6', xl: 'size-8' }
+export const STATUS_FRAME: Record<TaskIconSize, string> = { sm: 'size-6', md: 'size-8', lg: 'size-10', xl: 'size-14' }
+export const STATUS_DRAWING: Record<TaskIconSize, string> = {
+  sm: 'size-3.5',
+  md: 'size-4.5',
+  lg: 'size-6',
+  xl: 'size-8'
+}
 
-/** The frame of a task's state: the hexagon the agents' glyphs stand in, in the state's ink with a wash of it inside. */
-const TASK_HEXAGON = 'M28 2.5L50.5 15.25v25.5L28 53.5 5.5 40.75v-25.5z'
-function TaskHexagon({ dashed = false, wash = true }: { dashed?: boolean; wash?: boolean }) {
+/**
+ * The frame of a status that belongs to a thing — a task, a pull request, a run: the hexagon the agents' glyphs stand in,
+ * in the state's ink with a wash of it inside. It fills the box around it.
+ */
+const HEXAGON = 'M28 2.5L50.5 15.25v25.5L28 53.5 5.5 40.75v-25.5z'
+export function StatusHexagon({ dashed = false, wash = true }: { dashed?: boolean; wash?: boolean }) {
   return (
-    <svg aria-hidden viewBox='0 0 56 56' fill='none' className='size-full'>
+    <svg aria-hidden viewBox='0 0 56 56' fill='none' className='absolute inset-0 size-full'>
       <path
-        d={TASK_HEXAGON}
+        d={HEXAGON}
         stroke='currentColor'
         strokeOpacity={0.6}
         strokeWidth={1.5}
@@ -324,7 +332,7 @@ export function TaskStateIcon({
       title={label}
       data-state-icon={state}
       data-state-motion={MOVING_STATES.has(state) ? (still ? 'still' : 'moving') : undefined}
-      className={cn('relative inline-flex shrink-0 items-center justify-center', TASK_RING[size], ink, className)}
+      className={cn('relative inline-flex shrink-0 items-center justify-center', STATUS_FRAME[size], ink, className)}
     >
       {state === 'needs_you' && !still ? (
         <motion.span
@@ -334,16 +342,14 @@ export function TaskStateIcon({
           animate={{ scale: [1, 1, 1.45, 1.45], opacity: [0.55, 0.55, 0, 0] }}
           transition={{ duration: 2.4, times: [0, 0.2, 0.8, 1], ease: SIGNATURE, repeat: FOREVER }}
         >
-          <TaskHexagon wash={false} />
+          <StatusHexagon wash={false} />
         </motion.span>
       ) : null}
-      <span aria-hidden className='absolute inset-0'>
-        <TaskHexagon dashed={state === 'presumed_dead'} />
-      </span>
+      <StatusHexagon dashed={state === 'presumed_dead'} />
       {state === 'closed' ? (
-        <GitPullRequestClosed aria-hidden className={cn('relative', TASK_DRAWING[size])} strokeWidth={1.75} />
+        <GitPullRequestClosed aria-hidden className={cn('relative', STATUS_DRAWING[size])} strokeWidth={1.75} />
       ) : (
-        <span className={cn('relative inline-flex', TASK_DRAWING[size])}>
+        <span className={cn('relative inline-flex', STATUS_DRAWING[size])}>
           <Glyph size='fill' viewBox='0 0 24 24'>
             <StateIconDrawing state={state} still={still} />
           </Glyph>
@@ -355,29 +361,34 @@ export function TaskStateIcon({
 
 export type PullRequestIconState = 'in_review' | 'approved' | 'merged' | 'closed'
 
-/** The ring round the pull request mark, a thin, soft border with no fill: dashed while there is none. */
-const PULL_REQUEST_RINGS: Record<PullRequestIconState | 'none', string> = {
-  in_review: 'border-muted-foreground/30',
-  approved: 'border-success/40',
-  merged: 'border-chart-5/40',
-  closed: 'border-muted-foreground/40',
-  none: 'border-dashed border-muted-foreground/40'
+/** What a pull request's hexagon holds, drawn at the size a task's is. */
+const PULL_REQUEST_DRAWINGS: Record<PullRequestIconState | 'none', LucideIcon> = {
+  none: GitPullRequest,
+  in_review: GitPullRequest,
+  approved: GitPullRequest,
+  merged: GitMerge,
+  closed: GitPullRequestClosed
 }
-const PULL_REQUEST_RING: Record<IconRingSize, string> = { sm: 'size-5', md: 'size-6.5', lg: 'size-7' }
 
-/** The pull request icon in its ring: dashed with none, dim in review, green once approved, purple when merged, grey when closed unmerged. */
+/**
+ * The pull request icon in the hexagon a task stands in, in its state's colour: dashed and empty with none, grey in
+ * review, green once approved, purple when merged, grey when closed unmerged.
+ */
 export function PullRequestIcon({
   state,
   size = 'lg',
+  framed = true,
   className,
   ...props
 }: Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'> & {
   state: PullRequestIconState | null
   size?: IconRingSize
+  /** `false` draws the sign alone, for a place that has a frame of its own. */
+  framed?: boolean
 }) {
   const key = state ?? 'none'
   const { name: label, ink } = statusOf('pull-request', key)
-  const mark = size === 'sm' ? 'size-3' : 'size-3.5'
+  const Drawing = PULL_REQUEST_DRAWINGS[key]
   return (
     <span
       {...props}
@@ -386,20 +397,14 @@ export function PullRequestIcon({
       title={label}
       data-pr-icon={key}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-full border',
-        PULL_REQUEST_RING[size],
-        PULL_REQUEST_RINGS[key],
+        'relative inline-flex shrink-0 items-center justify-center',
+        framed && STATUS_FRAME[size],
         ink,
         className
       )}
     >
-      {state === 'closed' ? (
-        <GitPullRequestClosed aria-hidden className={mark} />
-      ) : state === 'merged' ? (
-        <GitMerge aria-hidden className={mark} />
-      ) : (
-        <GitPullRequest aria-hidden className={mark} />
-      )}
+      {framed ? <StatusHexagon dashed={state === null} wash={state !== null} /> : null}
+      <Drawing aria-hidden className={cn('relative', STATUS_DRAWING[size])} strokeWidth={1.75} />
     </span>
   )
 }

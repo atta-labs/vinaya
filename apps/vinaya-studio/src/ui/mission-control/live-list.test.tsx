@@ -312,7 +312,7 @@ describe('seat glyphs', () => {
 })
 
 describe('pull request icon and leaving rows', () => {
-  it('is dashed with none, dim in review, green when approved, washed purple when merged, grey when closed', () => {
+  it('is dashed with none, grey in review, green when approved, purple when merged, grey when closed', () => {
     const out = html(
       stateOf([
         repo('widgets', [
@@ -323,9 +323,14 @@ describe('pull request icon and leaving rows', () => {
         ])
       ])
     )
-    for (const s of ['in_review', 'approved', 'merged', 'closed']) expect(out).toContain(`data-pr-icon="${s}"`)
-    expect(out).toContain('border-muted-foreground/30')
-    expect(out).toContain('border-chart-5/40')
+    const inks = {
+      in_review: 'text-muted-foreground',
+      approved: 'text-success',
+      merged: 'text-chart-5',
+      closed: 'text-muted-foreground'
+    }
+    for (const [state, ink] of Object.entries(inks))
+      expect(out).toMatch(new RegExp(`data-pr-icon="${state}" class="[^"]*${ink}`))
     expect(html(stateOf([repo('widgets', [task(1, { pr: null, prState: null })])]))).toContain('border-dashed')
   })
 

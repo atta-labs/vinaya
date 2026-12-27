@@ -46,8 +46,8 @@ export type StatusKind = keyof StatusStates
 
 export const STATUS_TABLE: { readonly [K in StatusKind]: Readonly<Record<StatusStates[K], StatusEntry>> } = {
   task: {
-    needs_you: { word: 'Needs you', role: 'warning', drawing: 'a person, a ping going out from the ring' },
-    presumed_dead: { word: 'Presumed dead', role: 'destructive', drawing: 'a flat line in a dashed ring' },
+    needs_you: { word: 'Needs you', role: 'warning', drawing: 'a person, a ping going out from the hexagon' },
+    presumed_dead: { word: 'Presumed dead', role: 'destructive', drawing: 'a flat line in a dashed hexagon' },
     stopped_itself: { word: 'Stopped itself', role: 'destructive', drawing: 'an octagon with a bar across it' },
     needs_a_look: { word: 'Needs a look', role: 'warning', drawing: 'an eye' },
     running: { word: 'Running', role: 'foreground', drawing: 'a heartbeat, a pulse running along it' },
@@ -56,25 +56,25 @@ export const STATUS_TABLE: { readonly [K in StatusKind]: Readonly<Record<StatusS
     closed: { word: 'Closed', role: 'muted-foreground', drawing: 'a closed pull request' }
   },
   'pull-request': {
-    none: { word: 'No pull request', role: 'muted-foreground', drawing: 'a pull request in a dashed ring' },
+    none: { word: 'No pull request', role: 'muted-foreground', drawing: 'a pull request in a dashed hexagon' },
     in_review: {
       word: 'In review',
       name: 'Pull request in review',
       role: 'muted-foreground',
-      drawing: 'a pull request in a ring'
+      drawing: 'a pull request in a hexagon'
     },
     approved: {
       word: 'Approved',
       name: 'Pull request approved by every reviewer',
       role: 'success',
-      drawing: 'a pull request in a ring'
+      drawing: 'a pull request in a hexagon'
     },
-    merged: { word: 'Merged', name: 'Pull request merged', role: 'chart-5', drawing: 'a merge in a ring' },
+    merged: { word: 'Merged', name: 'Pull request merged', role: 'chart-5', drawing: 'a merge in a hexagon' },
     closed: {
       word: 'Closed',
       name: 'Pull request closed without merging',
       role: 'muted-foreground',
-      drawing: 'a closed pull request in a ring'
+      drawing: 'a closed pull request in a hexagon'
     }
   },
   round: {
@@ -83,10 +83,15 @@ export const STATUS_TABLE: { readonly [K in StatusKind]: Readonly<Record<StatusS
     escalated: { word: 'Escalated', name: 'Escalated to a person', role: 'warning', drawing: 'a raised hand' }
   },
   run: {
-    green: { word: 'Green', role: 'success', drawing: 'a tick in a circle' },
-    escalated: { word: 'Escalated', name: 'Escalated to a person', role: 'warning', drawing: 'a raised hand' },
-    paused: { word: 'Paused', role: 'muted-foreground', drawing: 'a pause sign in a circle' },
-    stopped: { word: 'Stopped', role: 'destructive', drawing: 'a cross in a circle' }
+    green: { word: 'Green', role: 'success', drawing: 'a tick in a hexagon' },
+    escalated: {
+      word: 'Escalated',
+      name: 'Escalated to a person',
+      role: 'warning',
+      drawing: 'a raised hand in a hexagon'
+    },
+    paused: { word: 'Paused', role: 'muted-foreground', drawing: 'a pause sign in a hexagon' },
+    stopped: { word: 'Stopped', role: 'destructive', drawing: 'a cross in a hexagon' }
   },
   verdict: {
     approve: { word: 'Approved', role: 'success', drawing: 'a tick' },
