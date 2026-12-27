@@ -125,14 +125,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "27%",
+          "figure": "24%",
           "figureLabel": "of 228 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "code-reviewer",
-              "value": "49 of 114 sent back",
-              "share": 0.4298245614035088,
+              "value": "43 of 114 sent back",
+              "share": 0.37719298245614036,
               "tone": "destructive",
               "state": "known"
             },
@@ -158,11 +158,11 @@
           "coverage": "53 runs · 228 verdicts",
           "segments": [
             {
-              "share": 0.2675438596491228,
+              "share": 0.2412280701754386,
               "tone": "destructive"
             }
           ],
-          "line": "Code review sent back 49 of 114, security 12 of 114",
+          "line": "Code review sent back 43 of 114, security 12 of 114",
           "notKnown": 2
         },
         {
@@ -549,14 +549,14 @@
           "id": "confidence",
           "number": "Q11",
           "question": "Does stated confidence predict review outcome?",
-          "figure": "70%",
+          "figure": "68%",
           "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 10%",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "80 or more",
-              "value": "28 of 40 approved",
-              "share": 0.7,
+              "value": "27 of 40 approved",
+              "share": 0.675,
               "tone": "success",
               "state": "known"
             },
@@ -579,7 +579,7 @@
           "cardLabel": "of rounds with confidence 80 or more were approved",
           "segments": [
             {
-              "share": 0.7,
+              "share": 0.675,
               "tone": "success"
             }
           ],
@@ -715,14 +715,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "60%",
+          "figure": "50%",
           "figureLabel": "of 10 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "task-reviewer",
-              "value": "6 of 10 sent back",
-              "share": 0.6,
+              "value": "5 of 10 sent back",
+              "share": 0.5,
               "tone": "destructive",
               "state": "known"
             }
@@ -741,11 +741,11 @@
           "coverage": "4 runs · 10 verdicts",
           "segments": [
             {
-              "share": 0.6,
+              "share": 0.5,
               "tone": "destructive"
             }
           ],
-          "line": "Task reviewer sent back 6 of 10",
+          "line": "Task reviewer sent back 5 of 10",
           "notKnown": 2
         },
         {
@@ -1708,14 +1708,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "28%",
+          "figure": "26%",
           "figureLabel": "of 784 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "code-reviewer",
-              "value": "172 of 392 sent back",
-              "share": 0.4387755102040816,
+              "value": "154 of 392 sent back",
+              "share": 0.39285714285714285,
               "tone": "destructive",
               "state": "known"
             },
@@ -1741,11 +1741,11 @@
           "coverage": "185 runs · 784 verdicts",
           "segments": [
             {
-              "share": 0.28188775510204084,
+              "share": 0.25892857142857145,
               "tone": "destructive"
             }
           ],
-          "line": "Code review sent back 172 of 392, security 49 of 392",
+          "line": "Code review sent back 154 of 392, security 49 of 392",
           "notKnown": 2
         },
         {
@@ -2142,14 +2142,14 @@
           "id": "confidence",
           "number": "Q11",
           "question": "Does stated confidence predict review outcome?",
-          "figure": "62%",
+          "figure": "61%",
           "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 19%",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "80 or more",
-              "value": "59 of 95 approved",
-              "share": 0.6210526315789474,
+              "value": "58 of 95 approved",
+              "share": 0.6105263157894737,
               "tone": "success",
               "state": "known"
             },
@@ -2172,7 +2172,7 @@
           "cardLabel": "of rounds with confidence 80 or more were approved",
           "segments": [
             {
-              "share": 0.6210526315789474,
+              "share": 0.6105263157894737,
               "tone": "success"
             }
           ],
@@ -2308,14 +2308,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "42%",
+          "figure": "34%",
           "figureLabel": "of 38 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "task-reviewer",
-              "value": "16 of 38 sent back",
-              "share": 0.42105263157894735,
+              "value": "13 of 38 sent back",
+              "share": 0.34210526315789475,
               "tone": "destructive",
               "state": "known"
             }
@@ -2334,11 +2334,11 @@
           "coverage": "18 runs · 38 verdicts",
           "segments": [
             {
-              "share": 0.42105263157894735,
+              "share": 0.34210526315789475,
               "tone": "destructive"
             }
           ],
-          "line": "Task reviewer sent back 16 of 38",
+          "line": "Task reviewer sent back 13 of 38",
           "notKnown": 2
         },
         {
@@ -2805,14 +2805,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "54%",
+          "figure": "51%",
           "figureLabel": "of 35 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "gsd-verifier",
-              "value": "19 of 35 sent back",
-              "share": 0.5428571428571428,
+              "value": "18 of 35 sent back",
+              "share": 0.5142857142857142,
               "tone": "destructive",
               "state": "known"
             }
@@ -2831,11 +2831,11 @@
           "coverage": "11 runs · 35 verdicts",
           "segments": [
             {
-              "share": 0.5428571428571428,
+              "share": 0.5142857142857142,
               "tone": "destructive"
             }
           ],
-          "line": "Gsd verifier sent back 19 of 35",
+          "line": "Gsd verifier sent back 18 of 35",
           "notKnown": 2
         },
         {
@@ -3301,14 +3301,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "30%",
+          "figure": "27%",
           "figureLabel": "of 1,626 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "code-reviewer",
-              "value": "367 of 813 sent back",
-              "share": 0.45141451414514144,
+              "value": "330 of 813 sent back",
+              "share": 0.4059040590405904,
               "tone": "destructive",
               "state": "known"
             },
@@ -3334,11 +3334,11 @@
           "coverage": "370 runs · 1,626 verdicts",
           "segments": [
             {
-              "share": 0.2952029520295203,
+              "share": 0.27244772447724475,
               "tone": "destructive"
             }
           ],
-          "line": "Code review sent back 367 of 813, security 113 of 813",
+          "line": "Code review sent back 330 of 813, security 113 of 813",
           "notKnown": 2
         },
         {
@@ -3742,14 +3742,14 @@
           "id": "confidence",
           "number": "Q11",
           "question": "Does stated confidence predict review outcome?",
-          "figure": "59%",
+          "figure": "58%",
           "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 13%",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "80 or more",
-              "value": "110 of 187 approved",
-              "share": 0.5882352941176471,
+              "value": "109 of 187 approved",
+              "share": 0.5828877005347594,
               "tone": "success",
               "state": "known"
             },
@@ -3772,7 +3772,7 @@
           "cardLabel": "of rounds with confidence 80 or more were approved",
           "segments": [
             {
-              "share": 0.5882352941176471,
+              "share": 0.5828877005347594,
               "tone": "success"
             }
           ],
@@ -3908,14 +3908,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "43%",
+          "figure": "41%",
           "figureLabel": "of 127 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "task-reviewer",
-              "value": "55 of 127 sent back",
-              "share": 0.4330708661417323,
+              "value": "52 of 127 sent back",
+              "share": 0.4094488188976378,
               "tone": "destructive",
               "state": "known"
             }
@@ -3934,11 +3934,11 @@
           "coverage": "54 runs · 127 verdicts",
           "segments": [
             {
-              "share": 0.4330708661417323,
+              "share": 0.4094488188976378,
               "tone": "destructive"
             }
           ],
-          "line": "Task reviewer sent back 55 of 127",
+          "line": "Task reviewer sent back 52 of 127",
           "notKnown": 2
         },
         {
@@ -4412,14 +4412,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "47%",
+          "figure": "46%",
           "figureLabel": "of 74 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "gsd-verifier",
-              "value": "35 of 74 sent back",
-              "share": 0.47297297297297297,
+              "value": "34 of 74 sent back",
+              "share": 0.4594594594594595,
               "tone": "destructive",
               "state": "known"
             }
@@ -4438,11 +4438,11 @@
           "coverage": "30 runs · 74 verdicts",
           "segments": [
             {
-              "share": 0.47297297297297297,
+              "share": 0.4594594594594595,
               "tone": "destructive"
             }
           ],
-          "line": "Gsd verifier sent back 35 of 74",
+          "line": "Gsd verifier sent back 34 of 74",
           "notKnown": 2
         },
         {
@@ -4915,14 +4915,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "30%",
+          "figure": "27%",
           "figureLabel": "of 1,626 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "code-reviewer",
-              "value": "367 of 813 sent back",
-              "share": 0.45141451414514144,
+              "value": "330 of 813 sent back",
+              "share": 0.4059040590405904,
               "tone": "destructive",
               "state": "known"
             },
@@ -4948,11 +4948,11 @@
           "coverage": "370 runs · 1,626 verdicts",
           "segments": [
             {
-              "share": 0.2952029520295203,
+              "share": 0.27244772447724475,
               "tone": "destructive"
             }
           ],
-          "line": "Code review sent back 367 of 813, security 113 of 813",
+          "line": "Code review sent back 330 of 813, security 113 of 813",
           "notKnown": 2
         },
         {
@@ -5356,14 +5356,14 @@
           "id": "confidence",
           "number": "Q11",
           "question": "Does stated confidence predict review outcome?",
-          "figure": "59%",
+          "figure": "58%",
           "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 13%",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "80 or more",
-              "value": "110 of 187 approved",
-              "share": 0.5882352941176471,
+              "value": "109 of 187 approved",
+              "share": 0.5828877005347594,
               "tone": "success",
               "state": "known"
             },
@@ -5386,7 +5386,7 @@
           "cardLabel": "of rounds with confidence 80 or more were approved",
           "segments": [
             {
-              "share": 0.5882352941176471,
+              "share": 0.5828877005347594,
               "tone": "success"
             }
           ],
@@ -5522,14 +5522,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "43%",
+          "figure": "41%",
           "figureLabel": "of 127 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "task-reviewer",
-              "value": "55 of 127 sent back",
-              "share": 0.4330708661417323,
+              "value": "52 of 127 sent back",
+              "share": 0.4094488188976378,
               "tone": "destructive",
               "state": "known"
             }
@@ -5548,11 +5548,11 @@
           "coverage": "54 runs · 127 verdicts",
           "segments": [
             {
-              "share": 0.4330708661417323,
+              "share": 0.4094488188976378,
               "tone": "destructive"
             }
           ],
-          "line": "Task reviewer sent back 55 of 127",
+          "line": "Task reviewer sent back 52 of 127",
           "notKnown": 2
         },
         {
@@ -6026,14 +6026,14 @@
           "id": "q2",
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
-          "figure": "47%",
+          "figure": "46%",
           "figureLabel": "of 74 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "gsd-verifier",
-              "value": "35 of 74 sent back",
-              "share": 0.47297297297297297,
+              "value": "34 of 74 sent back",
+              "share": 0.4594594594594595,
               "tone": "destructive",
               "state": "known"
             }
@@ -6052,11 +6052,11 @@
           "coverage": "30 runs · 74 verdicts",
           "segments": [
             {
-              "share": 0.47297297297297297,
+              "share": 0.4594594594594595,
               "tone": "destructive"
             }
           ],
-          "line": "Gsd verifier sent back 35 of 74",
+          "line": "Gsd verifier sent back 34 of 74",
           "notKnown": 2
         },
         {
@@ -6898,14 +6898,14 @@
         "id": "q2",
         "number": "Q2",
         "question": "How often do reviewers ask for changes?",
-        "figure": "28%",
+        "figure": "26%",
         "figureLabel": "of 784 final round verdicts asked for changes",
         "figureTone": "foreground",
         "bars": [
           {
             "label": "code-reviewer",
-            "value": "172 of 392 sent back",
-            "share": 0.4387755102040816,
+            "value": "154 of 392 sent back",
+            "share": 0.39285714285714285,
             "tone": "destructive",
             "state": "known"
           },
@@ -6931,11 +6931,11 @@
         "coverage": "185 runs · 784 verdicts",
         "segments": [
           {
-            "share": 0.28188775510204084,
+            "share": 0.25892857142857145,
             "tone": "destructive"
           }
         ],
-        "line": "Code review sent back 172 of 392, security 49 of 392",
+        "line": "Code review sent back 154 of 392, security 49 of 392",
         "notKnown": 2
       },
       "summary": "Each review seat’s last verdict in each round, and how many asked for changes. A verdict replaced later in its round, and a review repeated after its round closed, are not counted. A seat is named as the run recorded it; findings that name no seat are counted apart.",
@@ -6983,7 +6983,7 @@
           "cells": [
             {
               "kind": "text",
-              "text": "172 of 392 sent back",
+              "text": "154 of 392 sent back",
               "tone": "foreground"
             }
           ],
@@ -9551,14 +9551,14 @@
         "id": "confidence",
         "number": "Q11",
         "question": "Does stated confidence predict review outcome?",
-        "figure": "62%",
+        "figure": "61%",
         "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 19%",
         "figureTone": "foreground",
         "bars": [
           {
             "label": "80 or more",
-            "value": "59 of 95 approved",
-            "share": 0.6210526315789474,
+            "value": "58 of 95 approved",
+            "share": 0.6105263157894737,
             "tone": "success",
             "state": "known"
           },
@@ -9581,7 +9581,7 @@
         "cardLabel": "of rounds with confidence 80 or more were approved",
         "segments": [
           {
-            "share": 0.6210526315789474,
+            "share": 0.6105263157894737,
             "tone": "success"
           }
         ],
@@ -9633,7 +9633,7 @@
           "cells": [
             {
               "kind": "text",
-              "text": "59 of 95 approved",
+              "text": "58 of 95 approved",
               "tone": "foreground"
             }
           ],
