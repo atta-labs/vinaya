@@ -45,6 +45,7 @@ import {
   pausedForValue,
   pausedLine,
   roundEndedLine,
+  sentBackLine,
   roundStartedLine,
   stoppedLine,
   subjectFor,
@@ -173,6 +174,8 @@ function nativeFields(record: NarratableRecord, event: string): Fields {
         error_class: a[A.errorType]
       }
     }
+    case 'sent_back':
+      return { round, cause: a[A.sendBackCause] }
     case 'conflict_reentry': {
       const change = textOf(a[A.change])
       return { pr: change !== null && /^\d+$/.test(change) ? Number(change) : null, attempt: a[A.changeReentry] }
@@ -200,6 +203,7 @@ function shapeOf(record: NarratableRecord): Shape | null {
   else if (name === E.stopRuleMet) event = 'stop_condition_met'
   else if (name === E.exited) event = 'driver_exited'
   else if (name === E.changeConflicted) event = 'conflict_reentry'
+  else if (name === E.roundSentBack) event = 'sent_back'
   else if (name === E.agentStarted) {
     kind = 'dispatch'
     event = 'dispatched'
@@ -219,7 +223,8 @@ function shapeOf(record: NarratableRecord): Shape | null {
   return {
     kind,
     event,
-    fields: earlier ?? nativeFields(record, event),
+    // A send-back's round and cause are catalogue attributes in a record of either format.
+    fields: event === 'sent_back' ? nativeFields(record, event) : (earlier ?? nativeFields(record, event)),
     native: earlier === null,
     cause: textOf(record.attributes[A.pauseCause])
   }
@@ -307,6 +312,8 @@ function build(shape: Shape, seatNames: SeatNames | undefined, earlier: readonly
         exitCode: wholeOf(f.exit_code),
         errorClass: codeOf(f.error_class)
       })
+    case 'sent_back':
+      return sentBackLine(wholeOf(f.round), textOf(f.cause))
     case 'conflict_reentry':
       return conflictReentryLine({ pr: wholeOf(f.pr), attempt: wholeOf(f.attempt), bound: wholeOf(f.bound) })
     case 'dispatched':

@@ -15,6 +15,7 @@ import { errorClassOf, isHandleEvent } from './round-assess.js'
 type Handle = NonNullable<ReturnType<ReturnType<typeof runRecorder>['handle']>>
 type RunPause = NonNullable<Parameters<Handle['run']['paused']>[0]>
 type RunResume = Parameters<Handle['run']['resumed']>[0]
+type SentBack = Parameters<Handle['round']['sentBack']>[0]
 
 // What a task driver does around its rounds, shared by the standalone review
 // loop and the Engine runner: the run's lifecycle as the run's Log handle
@@ -153,7 +154,7 @@ const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.map(S
  * for it: `run.started`, `run.ended`, `run.paused`, `run.resumed`, `run.cancelled`, `run.retried`, `run.stopRuleMet`
  * and `run.exited`; `round.started`, `round.ended` and `phase.ended`; `review.verdicts`, `review.findingsCompared`,
  * `checks.read`, `checks.judged`, `checks.local`, `checks.rerun`, `checks.ci` and `agent.confidenceStated`; `change.saved`,
- * `change.pushed`, `change.opened`, `change.conflicted` and `change.recovered`. Returns `true` when the event is
+ * `change.pushed`, `change.opened`, `change.conflicted`, `change.recovered` and `round.sentBack`. Returns `true` when the event is
  * one of these, and no earlier-format line is then written for it.
  * The handle writes the start once per run, whatever process asks, and a process that did not start a span ends it
  * whole from the start in the run's local copy.
@@ -434,6 +435,18 @@ export function writeRunLifecycleEvent(
     case 'unpushed_work_resume':
       log.change.recovered()
       break
+    case 'sent_back': {
+      if (round === undefined) break
+      const tests = (Array.isArray(e.tests) ? e.tests : []) as SentBack['tests'] & object
+      log.round.sentBack({
+        round,
+        // The handle reads a value outside the Log's send-back causes as `unknown`.
+        cause: textOf(e.cause) as SentBack['cause'],
+        ...(tests.length === 0 ? {} : { tests }),
+        ...(numberOf(e.tests_omitted) === undefined ? {} : { testsOmitted: numberOf(e.tests_omitted) as number })
+      })
+      break
+    }
     case 'driver_exited': {
       const kind = EXIT_KINDS[String(e.reason)]
       if (kind === undefined) break

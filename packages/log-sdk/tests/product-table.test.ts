@@ -179,6 +179,29 @@ const ROWS: Row[] = [
     finish: endRun
   },
   {
+    row: 'log.round.sentBack',
+    event: 'vinaya.round.sent_back',
+    fields: [
+      'vinaya.round.number',
+      'vinaya.send_back.cause',
+      'vinaya.send_back.test_files',
+      'vinaya.send_back.test_changed',
+      'vinaya.send_back.test_runs',
+      'vinaya.send_back.test_passed',
+      'vinaya.send_back.test_failed',
+      'vinaya.send_back.tests_omitted'
+    ],
+    setup: inRound,
+    call: (h) =>
+      h.round.sentBack({
+        round: 3,
+        cause: 'round-test',
+        tests: [{ file: 'a.test.ts', changed: false, runs: 2, passed: 2, failed: 0 }],
+        testsOmitted: 1
+      }),
+    finish: endRun
+  },
+  {
     row: 'log.phase.ended',
     span: 'vinaya.phase review',
     fields: ['vinaya.phase.name', 'vinaya.phase.step'],

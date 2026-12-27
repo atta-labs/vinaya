@@ -36,14 +36,17 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 | `task-over-threshold` | work reference | rounds of the task's runs | the task itself (rounds per task) |
 | `severe-run` | run id | reverts, incidents and blocking security remarks outstanding at merge | none |
 | `review-send-back` | `review-send-back:blocking-remarks` | reviews with blocking remarks followed by another review of the task | none |
-| `approved-send-back` | `approved-send-back:cause-unrecorded` | reviews where both seats approved and nothing blocked, followed by another review of the task | none |
+| `approved-send-back` | `approved-send-back:<cause>`, `approved-send-back:false-alarm`, or `approved-send-back:cause-unrecorded` | reviews followed by another review of the task, where both seats approved and nothing blocked, or where the round was sent back for a red test of its own | none |
 | `stop-time` | `stop-time:<cause>` | stops with this cause, counting each chain once | none |
 | `merge-wait` | `merge-wait:after-publication` | approved changes that merged more than five minutes after publication ended, plus eligible merges missing a time | none |
 
 ## How time is measured
 
 - **Sent back for review.** Time runs from the verdicts of one review to the verdicts of the next review of the task. Both seats' verdicts make up one review, even when they are written separately or the same round number is reviewed again. Runs of the same task contribute to one timeline. Each run without a work reference is treated as its own task. Stop intervals are clipped to the review gap and their overlap is subtracted once. The reviewer send-back also counts the blocking remarks by their recorded kinds.
-- **Sent back after both approvals.** The same gap is measured when both seats approved and nothing blocked. The cause is unrecorded. Repairs that keep their approvals and have no new review leave no such gap.
+- **Sent back after both approvals.** The same gap is measured when both seats approved and nothing blocked, and split by the cause the Log recorded. A record of a round sent back belongs to the newest review of the task before it, and the first one before the next review is the cause; later ones belong to the repair. A round number sent back twice has a review and a cause each time, so each is its own loss. A record whose cause is a red test of the round places the gap here even when the recorded verdicts carry a blocking finding, since the test's failure is folded into them. Such a red test is named a false alarm (`approved-send-back:false-alarm`) only when the record names every file that blocked, and each was not changed by the task, ran alone at least once and passed every time. A recorded cause outside the Log's closed list reads `unknown`. A gap with no record keeps `approved-send-back:cause-unrecorded`. Repairs that keep their approvals and have no new review leave no such gap.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function sendBackBetween( -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function isFalseAlarm(record: SendBackSummary): boolean { -->
 - **Stopped.** Time runs from the first pause's start to the end of its last repeat. The key uses the latest verified cause in the chain, or the reported cause when none was verified. Overlapping chains of the same cause within a task share the overlapping minutes. A chain with no recorded start or final end counts with unknown time.
 - **Waiting for a merge.** Time runs from the end of `publish-ready-for-merge` to the merge. A change still waiting has no occurrence. A change counts as approved when its publication ended, its last review before the merge approved with nothing blocking, or an approval was recorded by then. The same merge observed across a task's runs counts once.
 
