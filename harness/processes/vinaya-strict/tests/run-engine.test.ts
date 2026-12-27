@@ -57,7 +57,7 @@ import { ENGINE_RUNNERS } from './recovery/runners'
 import { recordedHandoff } from './handoff-fakes'
 import { LaunchContinuityLost } from '../loops/dev-review/driver/developer-dispatch'
 import { DispatchSignInRefused, DispatchUsageLimit } from '../loops/dev-review/driver/round-assess'
-import { PASSING_FORGE_GATES, testForge } from './round-fakes'
+import { PASSING_FORGE_GATES, testForge, useRuntimeDir } from './round-fakes'
 import { Database } from 'bun:sqlite'
 import { execFileSync, spawn } from 'node:child_process'
 import {
@@ -225,6 +225,7 @@ import {
   ENGINE_STARTUP_RATE_LIMIT_ENV,
   engineRejectionExitCode,
   superviseLive,
+  liveRemoveWorktree,
   runShadowEngine,
   selfHostedSourceOrigin,
   withReservedEngineChild
@@ -6013,5 +6014,259 @@ describe('the runner and a labelled task', () => {
 
   test('hold label: a replacement process of a going run is not stopped by the label', async () => {
     expect((await start(false)).branch).toBe('task/issue-7')
+  })
+})
+
+describe('the end of a supervised run and its worktree', () => {
+  const args = (task: number): EngineArgs => ({ task, agent: 'codex', dryRun: false, flow: 'v2' })
+  type Removal = Awaited<ReturnType<typeof liveRemoveWorktree>>
+  const removal = (outcome: Removal['outcome'], reason: string): Removal => ({
+    outcome,
+    folder: 'worktree .worktrees/task/issue-7',
+    reason
+  })
+
+  /** A runtime folder and a child script that records its pid, runs `body` and exits. */
+  function exiting(body = 'process.exit(0)') {
+    const dir = fixtureDir('end-of-run-')
+    const script = join(dir, 'child.ts')
+    const pidFile = join(dir, 'pid')
+    writeFileSync(
+      script,
+      `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid))\n${body}\n`
+    )
+    const childPid = () => Number(readFileSync(pidFile, 'utf8'))
+    const worktreeLines = () => {
+      const path = loopLogPathFor(null, 7, dir)
+      if (!existsSync(path)) return []
+      return readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('worktree'))
+    }
+    return { dir, script, childPid, worktreeLines }
+  }
+
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  for (const [name, opts, code] of [
+    ['a start', {}, 0],
+    ['a resume', { resumeBy: 'driver' }, 0],
+    ['a child that ended with code 2', {}, 2]
+  ] as const) {
+    test(`a run that ends removes its finished worktree: ${name}`, async () => {
+      const run = exiting(`process.exit(${code})`)
+      // A source checkout, so the supervisor takes the driver reservation it has to release first.
+      const remote = fixtureDir('end-remote-')
+      const checkout = fixtureDir('end-checkout-')
+      const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+      const git = (cwd: string, ...rest: string[]) => execFileSync('git', rest, { cwd, stdio: 'pipe' })
+      git(remote, 'init', '-q', '-b', 'stable')
+      mkdirSync(dirname(join(remote, file)), { recursive: true })
+      writeFileSync(join(remote, file), `import ${JSON.stringify(run.script)}\n`)
+      git(remote, 'add', '.')
+      git(remote, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-q', '-m', 'fixture')
+      git(checkout, 'clone', '-q', remote, '.')
+      const calls: unknown[] = []
+      const exit = await superviseLive(args(7), run.dir, {
+        ...opts,
+        scriptPath: join(checkout, file),
+        source: { root: checkout, origin: remote },
+        removeWorktree: async (task, runtimeDir) => {
+          calls.push({
+            task,
+            runtimeDir,
+            childAlive: alive(run.childPid()),
+            lock: readDriverLock(run.dir, 7)
+          })
+          return removal('removed', 'PR #9 is merged')
+        }
+      })
+      expect(exit).toBe(code)
+      expect(calls).toEqual([{ task: 7, runtimeDir: run.dir, childAlive: false, lock: null }])
+    }, 60_000)
+  }
+
+  for (const [outcome, said, reason] of [
+    ['removed', 'Removed worktree', 'PR #9 is merged'],
+    ['kept', 'Kept worktree', 'it has uncommitted changes'],
+    ['failed', 'Could not remove worktree', 'disk busy']
+  ] as const) {
+    test(`the driver log says what became of the worktree: ${outcome}`, async () => {
+      const run = exiting()
+      await superviseLive(args(7), run.dir, {
+        scriptPath: run.script,
+        removeWorktree: async () => removal(outcome, reason)
+      })
+      expect(run.worktreeLines()).toHaveLength(1)
+      expect(run.worktreeLines()[0]).toContain(said)
+      expect(run.worktreeLines()[0]).toContain(reason)
+    })
+  }
+
+  test('a removal that throws never changes how the run ended', async () => {
+    const run = exiting('process.exit(2)')
+    const exit = await superviseLive(args(7), run.dir, {
+      scriptPath: run.script,
+      removeWorktree: () => {
+        throw new Error('disk busy')
+      }
+    })
+    expect(exit).toBe(2)
+    expect(run.worktreeLines()).toHaveLength(1)
+    expect(run.worktreeLines()[0]).toContain('disk busy')
+  })
+
+  test('a removal that never answers is left after two minutes and never changes how the run ended', async () => {
+    const run = exiting()
+    const limits: number[] = []
+    let stopped = 0
+    const exit = await superviseLive(args(7), run.dir, {
+      scriptPath: run.script,
+      removeWorktree: () => new Promise<never>(() => {}),
+      removalTimer: (expire, ms) => {
+        limits.push(ms)
+        queueMicrotask(expire)
+        return () => {
+          stopped += 1
+        }
+      }
+    })
+    expect(exit).toBe(0)
+    expect(limits).toEqual([120_000])
+    expect(stopped).toBe(1)
+    expect(run.worktreeLines()).toHaveLength(1)
+    expect(run.worktreeLines()[0]).toContain('no answer within two minutes')
+  })
+
+  for (const [name, body] of [
+    ['the supervisor', "process.kill(process.ppid, 'SIGTERM')\nsetInterval(() => {}, 1000)"],
+    ['the child alone', 'process.exit(143)']
+  ] as const) {
+    test(`a run removes nothing after a signal to ${name}`, async () => {
+      const run = exiting(body)
+      // A held pause: the child holding it, stopped by a signal, ends the run and is not restarted.
+      writePauseState(run.dir, {
+        task: 7,
+        round: 1,
+        head: 'abc',
+        branch: 'task/issue-7',
+        prNumber: 70,
+        reason: 'escalation',
+        agent: 'codex',
+        escalationId: 'esc-end'
+      } as never)
+      let calls = 0
+      const exit = await superviseLive(args(7), run.dir, {
+        scriptPath: run.script,
+        removeWorktree: async () => {
+          calls += 1
+          return removal('removed', 'PR #9 is merged')
+        }
+      })
+      expect(exit).toBe(143)
+      expect(calls).toBe(0)
+      expect(run.worktreeLines()).toEqual([])
+    })
+  }
+
+  test('a run that ends removes its finished worktree: a cancel that ends it with code 130 and no signal', async () => {
+    const run = exiting(`process.exit(${ENGINE_STARTUP_RATE_LIMIT_EXIT})`)
+    const saved = process.env.VINAYA_RUNTIME_DIR
+    useRuntimeDir(run.dir)
+    let calls = 0
+    try {
+      const { escalationId } = writeEscalationRecord({
+        task: 7,
+        round: 1,
+        head: 'abc',
+        branch: 'task/issue-7',
+        pr: 70,
+        runId: 'run-end',
+        agent: 'codex',
+        reason: 'escalation',
+        briefHash: 'deadbeef',
+        objectivesVersion: null,
+        rulingOrdinal: 0,
+        policyDigest: 'policy'
+      })
+      resolveEscalation(7, escalationId, 70, 'cancel', 'principal', '70-1')
+      writePauseState(run.dir, {
+        task: 7,
+        round: 1,
+        head: 'abc',
+        branch: 'task/issue-7',
+        prNumber: 70,
+        reason: 'escalation',
+        agent: 'codex',
+        escalationId
+      } as never)
+      const exit = await superviseLive(args(7), run.dir, {
+        scriptPath: run.script,
+        removeWorktree: async () => {
+          calls += 1
+          return removal('removed', 'PR #70 is closed')
+        }
+      })
+      expect(exit).toBe(130)
+    } finally {
+      if (saved === undefined) delete process.env.VINAYA_RUNTIME_DIR
+      else process.env.VINAYA_RUNTIME_DIR = saved
+      useRuntimeDir(null)
+    }
+    expect(calls).toBe(1)
+  })
+
+  test("the runner's entry hands in the removal for a start and for a resume of flow version 2", async () => {
+    const runtimeDir = join(fixtureDir('end-entry-'), 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    const saved = new Map(['VINAYA_RUNTIME_DIR', ENGINE_CHILD_ENV].map((key) => [key, process.env[key]]))
+    process.env.VINAYA_RUNTIME_DIR = runtimeDir
+    delete process.env[ENGINE_CHILD_ENV]
+    const handed: unknown[] = []
+    const host = {
+      env: {},
+      platform: 'linux',
+      readTaskHold: () => null,
+      resumeDeps: {
+        ...liveResumeDeps,
+        fetchPrBody: () => 'Closes #7',
+        taskFromPrBody: () => 7,
+        removedRunnerRefusal: () => null,
+        liveDriver: () => null,
+        readPauseState: () =>
+          ({ task: 7, prNumber: 410, agent: 'codex', escalationId: 'esc', round: 1, head: 'abc' }) as never,
+        readResolution: () => ({ decision: 'resume', authenticatedBy: 'driver-self' }) as never
+      },
+      supervise: async (...[, , opts]: Parameters<typeof superviseLive>) => {
+        handed.push(opts?.removeWorktree)
+        return 0
+      }
+    }
+    try {
+      expect(await main(['--task', '7', '--agent', 'codex', '--flow', 'v2'], host)).toBe(0)
+      expect(await main(['--resume', '410', '--flow', 'v2'], host)).toBe(0)
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+    expect(handed).toEqual([liveRemoveWorktree, liveRemoveWorktree])
+  })
+
+  test("without what the runner's entry hands in the removal is not run and no code host is reached", async () => {
+    const run = exiting()
+    const calls = await ghCallsDuring(async () => {
+      expect(await superviseLive(args(7), run.dir, { scriptPath: run.script })).toBe(0)
+    })
+    expect(calls).toBe('')
+    expect(run.worktreeLines()).toEqual([])
   })
 })

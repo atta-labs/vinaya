@@ -3553,6 +3553,19 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
     }
   })
 
+  test('a signal that stops a child that is not restarted is reported, held pause or published watch', async () => {
+    for (const path of ['held pause', 'published watch'] as const) {
+      const run = fake({ exits: [{ code: 143, signal: null }], held: () => path === 'held pause' })
+      let reported = 0
+      run.deps.watchingPublished = () => path === 'published watch'
+      run.deps.childStoppedBySignal = () => {
+        reported += 1
+      }
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'cancelled', exitCode: 143, restarts: 0 })
+      expect(reported).toBe(1)
+    }
+  })
+
   test('a SIGKILL of a child holding a pause is still a crash: one restart is spent', async () => {
     const run = fake({
       exits: [
