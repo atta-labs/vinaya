@@ -1,12 +1,12 @@
 'use client'
 
 /**
- * The board's Console view: the tasks under their states, the picked one in full with its stations, rounds, facts and
- * terminal, and the live feed beside them.
+ * The board's Console view, two columns that fill the window and scroll each on its own: the tasks under their
+ * states, and the picked one in full with its stations, rounds, facts and terminal.
  */
 import { type MissionControlLinks, TASK_STATE_NAMES, type TaskStateName, type TaskView } from '@vinaya/mission-control'
 import { ArrowUpRight, ListChecks } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityGlyph,
   Button,
@@ -24,6 +24,7 @@ import {
 } from '../components'
 import { durationText, elapsedBetween, tokenText, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
 import { NextLink } from '../lib/next-link'
+import { ScrollBox } from '../lib/scroll-box'
 import { cn } from '../lib/utils'
 import type { BoardRow } from './board-clock'
 import { RoundCard } from './round-card'
@@ -64,7 +65,7 @@ function TaskList({
   onPick: (key: string) => void
 }) {
   return (
-    <FrameSurface className='flex min-w-0 flex-col gap-1 p-2'>
+    <FrameSurface className='flex min-h-full min-w-0 flex-col gap-1 p-2'>
       {TASK_STATE_NAMES.map((state) => {
         const held = rows.filter((row) => row.task.state === state)
         if (held.length === 0) return null
@@ -322,7 +323,7 @@ function Picked({
         </Text>
         <Stations task={task} now={now} animated={animated} />
       </FrameSurface>
-      <div className='grid grid-cols-1 items-start gap-2 @min-[1400px]/board:grid-cols-2'>
+      <div className='grid grid-cols-1 items-start gap-2 @min-[720px]/picked:grid-cols-2'>
         <div className='flex min-w-0 flex-col gap-2' aria-label='Rounds' role='group'>
           {rounds.length === 0 ? (
             <FrameSurface className='px-5 py-4'>
@@ -355,11 +356,43 @@ function Picked({
       </div>
       {read ? (
         <FrameSurface className='min-w-0 p-3'>
-          <TaskTerminal repository={repository} task={task.task} read={read} embedded timeZone={task.timeZone} />
+          <TaskTerminal repository={repository} task={task.task} read={read} embedded flow timeZone={task.timeZone} />
         </FrameSurface>
       ) : null}
     </div>
   )
+}
+
+/**
+ * The height from the element's top to the foot of the window, less the room the page keeps under it, so the page has
+ * nothing to scroll. A runtime measure: what stands above differs from page to page.
+ */
+function useRoomBelow() {
+  const box = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState<number>()
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const measure = () => {
+      let under = 0
+      for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        const style = getComputedStyle(parent)
+        under += Number.parseFloat(style.paddingBottom) || 0
+        under += Number.parseFloat(style.borderBottomWidth) || 0
+      }
+      setHeight(window.innerHeight - (el.getBoundingClientRect().top + window.scrollY) - under)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    // what stands above can change height after the first draw
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    watch?.observe(document.body)
+    return () => {
+      window.removeEventListener('resize', measure)
+      watch?.disconnect()
+    }
+  }, [])
+  return { box, height }
 }
 
 export function ConsoleView({
@@ -368,8 +401,7 @@ export function ConsoleView({
   now,
   links,
   animated,
-  onOpen,
-  feed
+  onOpen
 }: {
   rows: BoardRow[]
   zeroStates: readonly TaskStateName[]
@@ -377,24 +409,32 @@ export function ConsoleView({
   links?: MissionControlLinks
   animated: boolean
   onOpen: Open
-  /** The live feed, drawn beside the tasks where there is room for it. */
-  feed: ReactNode
 }) {
   const [pick, setPick] = useState<string | null>(null)
+  const { box, height } = useRoomBelow()
   const row = rows.find((each) => keyOf(each) === pick) ?? rows[0]
   if (!row) return null
   return (
     <div
-      className='grid grid-cols-1 items-start gap-2 @min-[900px]/board:grid-cols-[300px_minmax(0,1fr)] @min-[1280px]/board:grid-cols-[300px_minmax(0,1fr)_340px]'
+      ref={box}
+      // in a window too short for the two columns they keep a height to read in, and the page scrolls to the rest
+      className='grid min-h-120 grid-cols-[300px_minmax(0,1fr)] grid-rows-1 gap-2'
+      style={{ height }}
       data-board-part='console'
     >
-      <TaskList rows={rows} zeroStates={zeroStates} picked={keyOf(row)} now={now} onPick={setPick} />
-      <div className='min-w-0'>
-        <Picked key={keyOf(row)} row={row} now={now} links={links} animated={animated} onOpen={onOpen} />
-      </div>
-      <FrameSurface className='hidden h-screen min-w-0 flex-col overflow-hidden @min-[1280px]/board:flex [&_[data-feed-part=head]]:tracking-normal'>
-        {feed}
-      </FrameSurface>
+      <ScrollBox as='section' aria-label='Task list' className='min-h-0 overflow-y-auto rounded-xl -outline-offset-2'>
+        <TaskList rows={rows} zeroStates={zeroStates} picked={keyOf(row)} now={now} onPick={setPick} />
+      </ScrollBox>
+      {/* a box of its own for each task, so a pick shows it from the top */}
+      <ScrollBox
+        as='section'
+        key={keyOf(row)}
+        aria-label='Picked task'
+        className='@container/picked min-h-0 min-w-0 overflow-y-auto rounded-xl -outline-offset-2'
+        data-scroll-box=''
+      >
+        <Picked row={row} now={now} links={links} animated={animated} onOpen={onOpen} />
+      </ScrollBox>
     </div>
   )
 }

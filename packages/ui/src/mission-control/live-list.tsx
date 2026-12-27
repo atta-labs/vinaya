@@ -917,7 +917,6 @@ export function LiveList({
                   links={links}
                   animated={!motionPaused}
                   onOpen={open}
-                  feed={<LiveFeed state={state} />}
                 />
               ) : (
                 <ul aria-label='Tasks' className='flex flex-col gap-2' data-board-part='list'>

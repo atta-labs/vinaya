@@ -950,6 +950,26 @@ describe('the connected list', () => {
     }
   })
 
+  it('draws Console as two columns that scroll each on their own, with no live feed beside them', async () => {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', 'console')
+    try {
+      const state = stateOf([repo('widgets', [task(1, { story: [line(1)] })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
+      const console = container.querySelector('[data-board-part="console"]') as HTMLElement
+      expect([...console.children].map((column) => column.getAttribute('aria-label'))).toEqual([
+        'Task list',
+        'Picked task'
+      ])
+      expect(container.querySelector('[data-board-part="feed"]')).toBeNull()
+      expect(container.querySelector('[aria-label="Open the live feed"]')).not.toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      window.localStorage.clear()
+    }
+  })
+
   it('shows Line alone, with no view switch, in a narrow window that kept Console', async () => {
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
