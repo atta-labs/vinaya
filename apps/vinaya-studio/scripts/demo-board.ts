@@ -6,7 +6,7 @@ import { createFolderSource, createReader, type OtelRecord } from '@attalabs/vin
 import { emptyPicture } from '@harness/workflow/tools/mission-control/picture'
 import { reduceRecord, tick } from '@harness/workflow/tools/mission-control/reading'
 import { MOCK_PLACES, MOCK_REPOSITORY, type MockRun, mockTimes } from '@vinaya/mission-control'
-import { taskView, terminalPage } from '../../../packages/mission-control-reading/src/projection.ts'
+import { taskView, terminalPage } from '@vinaya/mission-control-reading'
 import { writeRun } from './demo-log.ts'
 
 /**
