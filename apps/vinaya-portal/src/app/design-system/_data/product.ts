@@ -133,6 +133,15 @@ export const PRODUCT_GROUPS = [
       { id: 'board', name: 'Board', line: 'Mission Control. Press a count to filter, a task to open it', wide: true },
       { id: 'live-feed', name: 'Live feed', line: 'Every task’s lines in one stream, beside the board', wide: true },
       { id: 'task-drawer', name: 'Task drawer', line: 'Opens from a row of the board' },
+      { id: 'task-head', name: 'Task head', line: 'What a task is and where it stands, atop its drawer' },
+      { id: 'waiting-notice', name: 'Waiting notice', line: 'Why a task stopped, and the command to run' },
+      {
+        id: 'round-card',
+        name: 'Round card',
+        line: 'Each agent’s turn in a round, timed, with its verdict',
+        wide: true
+      },
+      { id: 'task-tokens', name: 'Task tokens', line: 'Each role’s tokens in each round; unknown is not zero' },
       { id: 'terminal', name: 'Terminal', line: 'In the drawer and on a task’s own page', wide: true },
       {
         id: 'answer-card',

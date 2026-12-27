@@ -33,7 +33,7 @@ If you cannot open the live site, say so in your report. A description is not a 
 9. **One accent.** The accent is the theme's `ring`: page eyebrows, the current step, a spark on a wire, a decision that is a person's. The main button is `primary`. Green, amber and red mean passed, waiting and failed, never decoration.
 10. **A process is drawn as icon tiles on one thin wire**: square tiles with a thin border and one outlined icon, the name under each, dashed lines for the ways back, one tile lit at a time, one short caption.
 
-#**A picture of a built Brain screen is the screen.** It is drawn by the `@vinaya/ui` components the app uses, over data the app's own reading works out; only the Log records are made up (`@vinaya/mission-control`'s demo board, `@vinaya/statistics/demo`). Where a picture needs one part of a screen, take that part out into its own component and use it in both. Screens that are not built yet, and drawings that explain rather than picture a screen, are exempt.
+#**Mission Control and Statistics are never drawn twice.** Anything on the site or the design system that shows either, a whole screen or one small part of it, is the `@vinaya/ui` component the app uses, over data the app's own reading works out; only the Log records are made up (`@vinaya/mission-control`'s demo board, `@vinaya/statistics/demo`). Where one part of a screen is needed and is not a component of its own, take it out and use it in both. A new part of a screen gets its sample on `/design-system/product`. The building blocks' samples (notice, figure, fact list) say nothing the Brain says. Screens that are not built yet, and drawings that explain rather than picture a screen, are exempt.
 
 ## Shared lines
 

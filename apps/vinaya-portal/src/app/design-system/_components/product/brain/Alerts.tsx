@@ -9,29 +9,29 @@ export function Alerts() {
     <>
       <Row name='info'>
         <Alert role='group' aria-label='A notice'>
-          <AlertTitle>Findings is planned</AlertTitle>
-          <AlertDescription>Statistics answers from the same Log today.</AlertDescription>
+          <AlertTitle>A plain notice</AlertTitle>
+          <AlertDescription>Said beside what it is about.</AlertDescription>
         </Alert>
       </Row>
       <Row name='warning'>
         <Alert variant='warning' role='group' aria-label='A notice of something left out'>
-          <AlertTitle>One source was not reached</AlertTitle>
-          <AlertDescription>The answers come from the sources that were read.</AlertDescription>
+          <AlertTitle>Something was left out</AlertTitle>
+          <AlertDescription>What is shown comes from the rest.</AlertDescription>
         </Alert>
       </Row>
       <Row name='warning, strong'>
         <Alert variant='warning' emphasis='strong' role='group' aria-label='A notice that needs a person'>
-          <AlertTitle>Waiting on you</AlertTitle>
-          <AlertDescription>The reviewers disagree on one change.</AlertDescription>
+          <AlertTitle>This needs a person</AlertTitle>
+          <AlertDescription>Nothing goes on until someone answers.</AlertDescription>
           <AlertAction>
-            <TerminalCommand size='sm' command='vinaya task resume' />
+            <TerminalCommand size='sm' command='vinaya doctor' />
           </AlertAction>
         </Alert>
       </Row>
       <Row name='destructive'>
         <Alert variant='destructive' role='group' aria-label='A notice of a failure'>
-          <AlertTitle>The Log refused the read credential</AlertTitle>
-          <AlertDescription>The tasks shown are the last ones read.</AlertDescription>
+          <AlertTitle>The file could not be saved</AlertTitle>
+          <AlertDescription>The last saved copy is shown.</AlertDescription>
           <AlertAction>
             <Button variant='outline' size='sm'>
               Try again
