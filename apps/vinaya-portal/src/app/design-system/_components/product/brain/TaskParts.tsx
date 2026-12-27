@@ -1,5 +1,5 @@
 import { MOCK_REPOSITORY, mockMissionControl, type TaskView } from '@vinaya/mission-control'
-import { RoundCard, roundLasted, TaskSummary, TaskTokens, Text, WaitingNotice } from '@vinaya/ui'
+import { RoundCard, countedTo, roundLasted, TaskSummary, TaskTokens, Text, WaitingNotice } from '@vinaya/ui'
 import { Row } from '../../sheet'
 
 /* The parts of one task, as the drawer and the task page draw them, over the demo's board read at one moment. */
@@ -52,6 +52,7 @@ export function Rounds() {
               picture
               round={round}
               lasted={roundLasted(task, round, AT)}
+              now={countedTo(task, AT)}
               runStartedAt={task.startedAt}
               timeZone={task.timeZone}
             />

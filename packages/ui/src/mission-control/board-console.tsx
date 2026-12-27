@@ -28,7 +28,7 @@ import { ScrollBox } from '../lib/scroll-box'
 import { cn } from '../lib/utils'
 import type { BoardRow } from './board-clock'
 import { RoundCard } from './round-card'
-import { roundLasted, runningMs, taskTokens, waitedMs } from './task-facts'
+import { countedTo, roundLasted, runningMs, taskTokens, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
 import {
   lastSignClass,
@@ -345,6 +345,7 @@ function Picked({
               wide
               round={round}
               lasted={roundLasted(task, round, now)}
+              now={countedTo(task, now)}
               runStartedAt={task.startedAt}
               timeZone={task.timeZone}
             />

@@ -37,7 +37,7 @@ import { TaskTokens } from './task-tokens'
 import { WaitingNotice } from './waiting-notice'
 import { confidenceText, RoundCard } from './round-card'
 import { PERSON_NEEDED_STATES } from './task-drawer'
-import { roundLasted, runningMs, trackerHref, waitedMs } from './task-facts'
+import { countedTo, roundLasted, runningMs, trackerHref, waitedMs } from './task-facts'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
 import { type Reconnect, useReconnect } from './use-reconnect'
 import { useRoomBelow } from './use-room-below'
@@ -176,6 +176,7 @@ const Rounds = memo(function Rounds({
               className={cn('w-75 shrink-0 sm:w-90', column && 'lg:w-full')}
               round={round}
               lasted={roundLasted(task, round, now)}
+              now={countedTo(task, now)}
               runStartedAt={task.startedAt}
               timeZone={task.timeZone}
               onChoose={onChoose}
@@ -194,7 +195,7 @@ function timeByRole(task: TaskView, now: number): Detail[] {
   for (const round of task.rounds) {
     for (const { seat, state, startedAt, endedAt } of round.seats) {
       if (state === 'not_started') continue
-      const ms = elapsedBetween(startedAt, endedAt ?? (state === 'working' ? now : null))
+      const ms = elapsedBetween(startedAt, endedAt ?? (state === 'working' ? countedTo(task, now) : null))
       if (ms === null) incomplete.add(seat)
       byRole.set(seat, (byRole.get(seat) ?? 0) + (ms ?? 0))
     }

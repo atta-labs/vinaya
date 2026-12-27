@@ -31,6 +31,11 @@ export function roundLasted(task: TaskView, round: RoundView, now: number): numb
   return open && round.startedAt !== null ? elapsedSince(now, round.startedAt) : null
 }
 
+/** The moment a turn still at work is counted up to: now, or `null` once the task runs no more and no end will come. */
+export function countedTo(task: TaskView, now: number): number | null {
+  return task.state === 'running' ? now : null
+}
+
 /** How long the task has waited on a person: its finished waits and the one it is in. */
 export function waitedMs(task: TaskView, now: number): number | null {
   const waiting = task.state !== 'running' && task.state !== 'merged' && task.state !== 'closed'

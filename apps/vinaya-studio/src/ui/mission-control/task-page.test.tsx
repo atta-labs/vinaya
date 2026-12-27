@@ -337,7 +337,15 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
 
 test('counts the time of a turn still at work up to now', async () => {
   const working = { seat: 'developer', state: 'working' as const, startedAt: NOW - 3 * MIN, endedAt: null }
-  const root = await render({ ...waitingTask, rounds: [{ ...firstRound, seats: [working] }] })
+  const coming = { seat: 'code-reviewer', state: 'not_started' as const }
+  const root = await render({
+    ...waitingTask,
+    state: 'running',
+    rounds: [{ ...firstRound, reviewers: [], seats: [working, coming] }]
+  })
+  const row = (seat: string) => root.querySelector(`[data-seat-row="${seat}"]`)?.textContent
+  expect(row('developer')).toContain('10:09:00 → working, 3m 00s')
+  expect(row('code-reviewer')).toContain('not started yet')
   expect((await openDetails(root)).textContent).toContain('Developer3m 00s')
 })
 

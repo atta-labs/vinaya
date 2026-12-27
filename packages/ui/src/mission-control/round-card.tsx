@@ -15,6 +15,7 @@ import {
   clockText,
   durationText,
   elapsedBetween,
+  elapsedSince,
   percentText,
   UNKNOWN_WORD as UNKNOWN,
   updateTimeText
@@ -26,7 +27,28 @@ import type { TerminalTurn } from './task-terminal'
 
 export function confidenceText(round: RoundView): string {
   if (round.confidence != null) return percentText(round.confidence / 100)
-  return round.n === 1 ? 'not asked in round one' : UNKNOWN
+  if (round.n === 1) return 'not asked in round one'
+  const developer = round.seats.find(({ seat }) => seat === 'developer')?.state
+  return developer === 'working' || developer === 'not_started' ? 'not stated yet' : UNKNOWN
+}
+
+/** A turn's start, end and length, or in words what there is instead: a turn to come, one at work, a time not recorded. */
+function turnTimes(
+  { state, startedAt, endedAt }: RoundView['seats'][number],
+  now: number | null,
+  timeZone: TaskView['timeZone']
+): string {
+  if (startedAt == null && endedAt == null) {
+    if (state === 'not_started') return 'not started yet'
+    return state === 'working' && now !== null ? 'working, start not recorded' : 'times not recorded'
+  }
+  const start = startedAt == null ? 'start not recorded' : clockText(startedAt, timeZone)
+  if (endedAt == null) {
+    const working = state === 'working' && now !== null
+    return `${start} → ${working ? `working, ${durationText(elapsedSince(now, startedAt))}` : 'end not recorded'}`
+  }
+  const length = elapsedBetween(startedAt, endedAt)
+  return `${start} → ${clockText(endedAt, timeZone)}${length === null ? '' : ` · ${durationText(length)}`}`
 }
 
 /** A reviewer's blocking count and findings by severity, as one line; `null` when neither was recorded. */
@@ -47,6 +69,7 @@ const SEAT_ROW = 'grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-baseline
 export function RoundCard({
   round,
   lasted,
+  now,
   runStartedAt,
   timeZone,
   onChoose,
@@ -57,6 +80,8 @@ export function RoundCard({
   round: RoundView
   /** The round's length so far (`roundLasted`); `null` when there is none to give. */
   lasted: number | null
+  /** The moment a turn at work is counted up to (`countedTo`); `null` when the task no longer runs. */
+  now: number | null
   runStartedAt: TaskView['startedAt']
   timeZone: TaskView['timeZone']
   onChoose?: (turn: TerminalTurn) => void
@@ -85,7 +110,8 @@ export function RoundCard({
           wide && '@min-[900px]/picked:grid @min-[900px]/picked:auto-cols-fr @min-[900px]/picked:grid-flow-col'
         )}
       >
-        {round.seats.map(({ seat, state, startedAt, endedAt }) => {
+        {round.seats.map((turn) => {
+          const { seat, state, startedAt, endedAt } = turn
           const title = seatTitle(seat)
           const reviewer = round.reviewers.find((reviewer) => reviewer.role === seat)
           const counts = reviewer ? verdictCounts(reviewer) : null
@@ -109,8 +135,7 @@ export function RoundCard({
                 <span />
               )}
               <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
-                {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
-                {durationText(elapsedBetween(startedAt, endedAt))}
+                {turnTimes(turn, now, timeZone)}
               </Text>
               <Text
                 as='span'

@@ -9,6 +9,7 @@ import {
   LineRow,
   LiveList,
   RoundCard,
+  countedTo,
   roundLasted,
   TaskTokens,
   Text,
@@ -106,6 +107,7 @@ export function RoundsShot() {
           picture
           round={round}
           lasted={roundLasted(task, round, AT)}
+          now={countedTo(task, AT)}
           runStartedAt={task.startedAt}
           timeZone={task.timeZone}
         />
