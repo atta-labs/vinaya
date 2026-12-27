@@ -143,7 +143,7 @@ Each task has its own page under the shared Studio header, at `/mission-control/
 
 The page says where its source stands, by the standings of [the live list](#the-live-list). While it holds the task and the standing is not live, the facts stay and a line above them names the standing. Without the task, it says why:
 
-- **“Reading this task”** — connecting or catching up.
+- **“Reading this task”** — connecting or catching up. It is the Brain's mark at work in the middle of the page; the board's first read looks the same, with no counts or controls.
 - **“Disconnected; this task was not received”** — whether the task is running is not known.
 - **“This task could not be read”** — the Log refused the read credential.
 - **“This task is not in what was read”** — the Log source declares a limit, so the task may exist all the same.

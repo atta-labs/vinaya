@@ -102,7 +102,6 @@ export function StatisticsHead({
   hasVibe,
   onFiltersChange,
   onShownChange,
-  reading = false,
   picture = false
 }: {
   filters: StatisticsFilters
@@ -118,8 +117,6 @@ export function StatisticsHead({
   hasVibe: boolean
   onFiltersChange: (filters: StatisticsFilters) => void
   onShownChange: (shown: StatisticsShown) => void
-  /** Nothing is read yet: no choice of what to show is offered over it. */
-  reading?: boolean
   picture?: boolean
 }) {
   const vibe = shown.kind === 'vibe'
@@ -163,7 +160,7 @@ export function StatisticsHead({
           </div>
           {/* a picture keeps one row of filters: the process chips, and the period at its end */}
           <div className={picture ? 'flex flex-row-reverse flex-wrap items-center justify-between gap-3' : 'contents'}>
-            <div className={reading ? 'hidden' : 'flex flex-wrap items-center gap-3'}>
+            <div className='flex flex-wrap items-center gap-3'>
               {hasVibe && !picture ? (
                 <ToggleGroup
                   type='single'

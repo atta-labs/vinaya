@@ -11,6 +11,7 @@ import {
   type StatisticsShown
 } from '@vinaya/statistics'
 import { type ReactNode, useState } from 'react'
+import { ReadingLog } from '../brain/reading-log'
 import { FrameSurface, Text } from '../components'
 import { countText } from '../lib/format'
 import { StatisticsAbout } from './about'
@@ -20,7 +21,6 @@ import {
   StatisticsFailed,
   StatisticsGapNotice,
   StatisticsPartlyRead,
-  StatisticsReading,
   statisticsBoardState
 } from './states'
 import {
@@ -99,27 +99,39 @@ export function StatisticsBoard({
     picture.kind === 'answers' || (picture.kind === 'empty' && state === 'empty') ? picture.processRuns : null
   const open = { links, onOpenAnswer, picture: asPicture }
   const onPick = (picked: string) => change({ ...shown, picked })
+  // nothing read: no head, tab or filter stands over figures that are not there
+  if (picture.kind === 'reading') {
+    const { progress } = picture
+    return (
+      <div data-slot='statistics-board' data-state={state} className='flex flex-1 flex-col'>
+        <ReadingLog
+          label='Reading the Log'
+          detail={progress ? `${countText(progress.read)} of ${countText(progress.total)} runs` : undefined}
+        />
+      </div>
+    )
+  }
   return (
     <div data-slot='statistics-board' data-state={state} className='@container flex flex-1 flex-col'>
       <div className='flex flex-1 flex-col gap-2 p-2 @min-[701px]:gap-4 @min-[701px]:px-7 @min-[701px]:pt-5'>
-        <StatisticsHead
-          reading={picture.kind === 'reading'}
-          filters={picture.filters}
-          shown={shown}
-          summary={summaryOf(picture, shown, fixedPeriod)}
-          processRuns={processRuns}
-          projects={picture.kind === 'reading' ? undefined : picture.projects}
-          processChips={processChips}
-          fixedPeriod={fixedPeriod}
-          hasVibe={vibe !== undefined}
-          onFiltersChange={(filters) => onFiltersChange?.(filters)}
-          onShownChange={change}
-          picture={asPicture}
-        />
+        {state === 'failed' ? null : (
+          <StatisticsHead
+            filters={picture.filters}
+            shown={shown}
+            summary={summaryOf(picture, shown, fixedPeriod)}
+            processRuns={processRuns}
+            projects={picture.projects}
+            processChips={processChips}
+            fixedPeriod={fixedPeriod}
+            hasVibe={vibe !== undefined}
+            onFiltersChange={(filters) => onFiltersChange?.(filters)}
+            onShownChange={change}
+            picture={asPicture}
+          />
+        )}
         {picture.kind === 'answers' && picture.gap ? (
           <StatisticsGapNotice gap={picture.gap} onRetry={onRetry} retrying={retrying} />
         ) : null}
-        {picture.kind === 'reading' ? <StatisticsReading progress={picture.progress} /> : null}
         {picture.kind !== 'empty' ? null : (
           <FrameSurface className='flex flex-col'>
             {picture.gap === null ? (
@@ -174,7 +186,7 @@ export function StatisticsBoard({
           />
         ) : null}
       </div>
-      <footer hidden={picture.kind === 'reading'} className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>
+      <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>
         <Text size='md' tone='muted' className='m-0'>
           {STATISTICS_DESCRIBE_ONLY}
         </Text>

@@ -38,7 +38,7 @@ Under the cards or the list, "Not recorded yet" names what the Log does not hold
 
 ## States
 
-- **Reading** — placeholders where the cards go, while the Log is read, under the title, the view switch and one line saying the Log is being read; no filter, figure or footnote is offered. The first read of a Log server can take over a minute; later reads come from the kept summaries.
+- **Reading** — while the Log is read, the screen holds one thing in its middle: the Brain's mark at work, the words "Reading the Log" and, once known, how many runs have been read. No title, view switch, filter, figure or footnote stands round it. The first read of a Log server can take over a minute; later reads come from the kept summaries.
 - **Empty** — every source was read, and there is no run to answer from. It names the process and the period ("No finished Superpowers runs in the last 30 days"); for Superpowers or GSD it says that a run counts only when its run start names that workflow, not only the agent that ran it. It links to how a workflow connects to the Log.
 - **Could not be read** — no source was reached. It reads "Statistics could not be read", names each source and what came of it, and says that whether there are finished runs is not known. It shows no answer and no count, and never the Empty words.
 - **Partly read** — a source was not reached, and the ones that were read hold no run to answer from. It reads "No finished run in what was read", and says that the missing source may hold runs that would be counted. It shows no count either.

@@ -23,6 +23,7 @@ import {
   StatusMark,
   Text
 } from '../components'
+import { ReadingLog } from '../brain/reading-log'
 import type { HeadingProps } from '../types'
 import { durationText, elapsedBetween, UNKNOWN_WORD as UNKNOWN, updateTimeText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
@@ -290,8 +291,11 @@ function MissingTask({ status, reconnect }: { status: BoardStatus; reconnect: Re
   switch (status.kind) {
     case 'connecting':
     case 'catching-up':
-      return (
-        <StatePanel state='loading' title='Reading this task' retrying={reconnect.retrying} retryLabel='Reconnect' />
+      // a Reconnect under way keeps its button, so the focus it was pressed with stays on the page
+      return reconnect.retrying ? (
+        <StatePanel state='loading' title='Reading this task' retrying retryLabel='Reconnect' />
+      ) : (
+        <ReadingLog label='Reading this task' />
       )
     case 'disconnected':
       return (

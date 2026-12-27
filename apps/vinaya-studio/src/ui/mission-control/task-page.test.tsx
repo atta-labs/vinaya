@@ -248,7 +248,7 @@ test('says why it has no task to show, and says the connection dropped while it 
         />
       )
     )
-  const panel = () => container.querySelector('[data-slot="state-panel"]')
+  const panel = () => container.querySelector('[data-slot="state-panel"], [data-slot="reading-log"]')
   for (const [kind, state, words] of [
     ['connecting', 'loading', 'Reading this task'],
     ['disconnected', 'disconnected', 'this task was not received'],
@@ -257,7 +257,7 @@ test('says why it has no task to show, and says the connection dropped while it 
     ['live', 'not-found', 'This task is not on the board']
   ] as const) {
     await show(kind)
-    expect(panel()?.getAttribute('data-state')).toBe(state)
+    expect(panel()?.getAttribute('data-state') ?? 'loading').toBe(state)
     expect(panel()?.textContent).toContain(words)
   }
   await show('disconnected', waitingTask)

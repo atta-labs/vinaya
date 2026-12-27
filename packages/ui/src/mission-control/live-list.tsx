@@ -20,10 +20,10 @@ import {
   ToggleGroupItem,
   toneClasses
 } from '../components'
+import { ReadingLog } from '../brain/reading-log'
 import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
 import { KeepPlace } from '../lib/keep-place'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
-import { PLACEHOLDER } from '../lib/placeholder'
 import { cn } from '../lib/utils'
 import { SquareTerminal, X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -669,32 +669,6 @@ function useNarrow(): boolean {
   return narrow
 }
 
-/** How many task rows stand as placeholders before the first read. */
-const PLACEHOLDER_ROWS = 2
-
-/** The board before anything is read: the counts and two rows as shapes. Its words are for a screen reader only. */
-function BoardReading({ label }: { label: string }) {
-  return (
-    <div
-      aria-busy
-      className='flex min-w-0 flex-col gap-2 p-2 lg:gap-4 lg:px-7 lg:pt-5 lg:pb-7'
-      data-board-part='reading'
-    >
-      <span role='status' className='sr-only'>
-        {label}
-      </span>
-      <div aria-hidden className='grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6'>
-        {COUNT_STATES.map((name) => (
-          <div key={name} className={cn(PLACEHOLDER, 'h-12 rounded-xl xl:h-15')} />
-        ))}
-      </div>
-      {Array.from({ length: PLACEHOLDER_ROWS }, (_, index) => (
-        <div key={index} aria-hidden className={cn(PLACEHOLDER, 'h-48 rounded-xl')} />
-      ))}
-    </div>
-  )
-}
-
 /** The presentational list: the projected picture in, rows out. */
 export function LiveList({
   state: full,
@@ -732,7 +706,7 @@ export function LiveList({
   // With nothing received and the Log not read, a count of zero would be a figure nobody counted.
   const counted = allRows.length > 0 || aged || QUIET_STATUSES.includes(own.kind)
   const rows = shown === null ? allRows : allRows.filter(({ task }) => task.state === shown)
-  // Nothing read yet: the board's shape stands alone, with no count, notice or control over nothing.
+  // Nothing read yet: only that it is being read, with no count, notice or control over nothing.
   const reading = allRows.length === 0 && !aged && PANEL_STATES[own.kind] === 'loading'
   const { paused: motionPaused } = useMotion()
   const [selection, setSelection] = useState<{ repository: string; task: number; open: boolean } | null>(null)
@@ -752,7 +726,7 @@ export function LiveList({
       data-motion={motionPaused ? 'paused' : 'running'}
     >
       {/* The board scrolls on its own under the header on a wide screen; a phone scrolls the page. */}
-      {reading ? <BoardReading label={empty.title} /> : null}
+      {reading ? <ReadingLog label={empty.title} /> : null}
       <KeepPlace
         hidden={reading}
         pending={reconnect.retrying}

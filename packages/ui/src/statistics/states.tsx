@@ -15,13 +15,10 @@ import {
   DescriptionList,
   StatePanel
 } from '../components'
-import { countText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
-import { PLACEHOLDER } from '../lib/placeholder'
-import { cn } from '../lib/utils'
 
 /**
- * The board's states other than its answers: reading, an empty Log, a Log not read, and a source not reached. Each says
+ * The board's states other than its answers once read: an empty Log, a Log not read, and a source not reached. Each says
  * what it knows and draws no figure it does not have.
  */
 
@@ -34,47 +31,6 @@ type StatisticsBoardState = StatisticsPicture['kind'] | 'failed' | 'partial'
 export function statisticsBoardState(picture: StatisticsPicture): StatisticsBoardState {
   if (picture.kind !== 'empty' || picture.gap === null) return picture.kind
   return picture.gap.sources.some((source) => source.reached) ? 'partial' : 'failed'
-}
-
-/** One card's place while its runs are read: placeholders, never a partial figure. */
-function StatisticsReadingCard() {
-  return (
-    <div
-      aria-hidden
-      data-slot='statistics-reading-card'
-      className='flex min-h-64 flex-col gap-3.5 rounded-xl bg-card px-5 py-4.5'
-    >
-      <div className={cn(PLACEHOLDER, 'h-4 w-3/4')} />
-      <div className={cn(PLACEHOLDER, 'h-7 w-2/5')} />
-      <div className={cn(PLACEHOLDER, 'h-2 w-full')} />
-      <div className={cn(PLACEHOLDER, 'h-2 w-5/6')} />
-      <div className={cn(PLACEHOLDER, 'h-2 w-3/5')} />
-    </div>
-  )
-}
-
-/** How many placeholders stand while the answers are not known: the two rows a wide screen shows. */
-const PLACEHOLDER_CARDS = 6
-
-/** The board while runs are read: how far it has got, and a placeholder card per answer. */
-export function StatisticsReading({ progress }: { progress: { read: number; total: number } | null }) {
-  return (
-    <section aria-label='Reading the Log' data-slot='statistics-reading' className='@container'>
-      <StatePanel
-        size='line'
-        state='loading'
-        title='Reading the Log'
-        className='border-b border-border px-4 py-4 @min-[701px]:px-6'
-      >
-        {progress ? `${countText(progress.read)} of ${countText(progress.total)} runs` : null}
-      </StatePanel>
-      <div aria-busy className='grid grid-cols-1 gap-2 @min-[701px]:grid-cols-2 @min-[1101px]:grid-cols-3'>
-        {Array.from({ length: PLACEHOLDER_CARDS }, (_, index) => (
-          <StatisticsReadingCard key={index} />
-        ))}
-      </div>
-    </section>
-  )
 }
 
 /** What an empty board says: no runs of the chosen process in the period, named, or the whole Log empty. */
