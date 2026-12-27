@@ -41,7 +41,11 @@ import { signInPauseDetail } from '@harness/workflow/loops/dev-review/driver/sig
 import { cleanupWorlds, type LoopWorld, makeWorld, outboxLines, withWorldEnv } from './dev-review-loop-harness'
 import { escalationFactsFor, personRecordsOf, raiseInAnotherProcess } from './person-span-support'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { createLineReader, latestOpenStart, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { runRecorder } from '@harness/kernel/log/run-recorder'
 import {
+  askPersonAgain,
+  readEscalationRecord,
   effortForRun,
   type EscalationFacts,
   escalationIdFor,
@@ -1038,5 +1042,115 @@ describe('effort — held across every way a run continues', () => {
     expect(
       renderNoPushStopComment(631, 'task/issue-631', 'escalation', 'refused', { agent: 'claude', effort: 'xhigh' })
     ).toContain('vinaya task run --issue 631 --agent claude --effort xhigh --runner vinaya-engine')
+  })
+})
+
+describe('a repeated question', () => {
+  afterEach(cleanupWorlds)
+
+  /** Every record of a world's local copy, as the Log's own reader reads it. */
+  function recordsOf(world: LoopWorld): OtelRecord[] {
+    const logs = join(world.runtimeDir, 'logs')
+    const lines = createLineReader('local-copy')
+    return readdirSync(logs, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap((entry) =>
+        readdirSync(join(logs, entry.name))
+          .filter((name) => /\.(traces|logs)\.jsonl$/.test(name))
+          .flatMap((name) => readFileSync(join(logs, entry.name, name), 'utf8').split('\n'))
+      )
+      .filter((line) => line.trim() !== '')
+      .flatMap((line) => lines.readLine(line).records)
+  }
+  const askedOf = (world: LoopWorld) =>
+    recordsOf(world).filter((r) => r.kind === 'started' && r.name === 'vinaya.person.asked')
+  const spansOf = (world: LoopWorld) =>
+    recordsOf(world).filter((r) => r.kind === 'span' && r.name.startsWith('vinaya.person '))
+  const openIn = (world: LoopWorld, traceId: string) =>
+    latestOpenStart(recordsOf(world), 'vinaya.person.asked', traceId)
+
+  /** Raises the pause in another process, then repeats its question from this one, as the watch does. */
+  async function repeat(facts: EscalationFacts): Promise<string> {
+    raiseInAnotherProcess(facts)
+    const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+    const record = readEscalationRecord(facts.task, escalationId)
+    if (record === null) throw new Error('the escalation was not stored')
+    askPersonAgain(record)
+    await runRecorder().drain()
+    return escalationId
+  }
+
+  it('is not written for a pause the run retries by itself', async () => {
+    const world = makeWorld()
+    const facts = escalationFactsFor(world, { reason: 'infrastructure', retriedByItself: true })
+
+    await withWorldEnv(world, async () => {
+      await repeat(facts)
+    })
+
+    expect(personRecordsOf(world).asked()).toEqual([])
+  })
+
+  it('is a record of its own on the first question’s span, saying the same at the same time', async () => {
+    const world = makeWorld()
+
+    await withWorldEnv(world, async () => {
+      await repeat(escalationFactsFor(world, { reason: 'infrastructure' }))
+    })
+
+    const [first, second, ...more] = askedOf(world)
+    expect(more).toEqual([])
+    expect(second?.spanId).toBe(first?.spanId)
+    expect(second?.traceId).toBe(first?.traceId)
+    expect(second?.time).toBe(first?.time)
+    expect(second?.eventId).toBeTruthy()
+    expect(second?.eventId).not.toBe(first?.eventId)
+    for (const name of ['vinaya.person.why', 'vinaya.person.how_to_answer', 'vinaya.person.decision'])
+      expect(second?.attributes[name]).toBe(first?.attributes[name])
+  })
+
+  it.each(['the same process', 'another process'])('is closed by one answer from %s', async (where) => {
+    const world = makeWorld()
+    const facts = escalationFactsFor(world, { reason: 'infrastructure' })
+
+    await withWorldEnv(world, async () => {
+      const escalationId = await repeat(facts)
+      if (where === 'another process')
+        resolveInAnotherProcess(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang')
+      else resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await runRecorder().drain()
+    })
+
+    const first = askedOf(world)[0]
+    expect(askedOf(world)).toHaveLength(2)
+    expect(openIn(world, first?.traceId ?? '')).toBeUndefined()
+    expect(spansOf(world)).toHaveLength(1)
+    expect(spansOf(world)[0]?.startTime).toBe(first?.time)
+  })
+
+  it('belongs to the run of the second raise when the pause was raised twice', async () => {
+    const world = makeWorld()
+    const facts = escalationFactsFor(world, { reason: 'infrastructure', runId: 'run-1' })
+    let secondRaisedAt = ''
+
+    await withWorldEnv(world, async () => {
+      raiseInAnotherProcess(facts)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      const escalationId = await repeat({ ...facts, runId: 'run-2' })
+      secondRaisedAt = readEscalationRecord(facts.task, escalationId)?.recordedAt ?? ''
+      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+      await runRecorder().drain()
+    })
+
+    const [first, repeated, ...more] = [...askedOf(world)].sort((a, b) => (BigInt(a.time) < BigInt(b.time) ? -1 : 1))
+    expect(more).toEqual([])
+    expect(repeated?.traceId).not.toBe(first?.traceId)
+    expect(repeated?.time).toBe(String(BigInt(Date.parse(secondRaisedAt)) * 1_000_000n))
+    expect(openIn(world, repeated?.traceId ?? '')).toBeUndefined()
+    expect(spansOf(world)).toHaveLength(1)
+    expect(spansOf(world)[0]?.traceId).toBe(repeated?.traceId)
+    expect(spansOf(world)[0]?.startTime).toBe(repeated?.time)
+    // The first run's question stays open, as it does with no repeat.
+    expect(openIn(world, first?.traceId ?? '')?.time).toBe(first?.time)
   })
 })
