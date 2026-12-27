@@ -15,6 +15,11 @@
     "reason": "The target is a sibling folder of the same app; no alias covers the portal app."
   },
   {
+    "file": "apps/vinaya-portal/src/lib/live/log-reading.ts",
+    "specifier": "../../../../../vinaya.config.json",
+    "reason": "The repository's own config file at the root; no alias covers it."
+  },
+  {
     "file": "apps/vinaya-studio/src/server/repositories.ts",
     "specifier": "../../../../harness/kernel/config/loader/config-loader.ts",
     "reason": "The Studio app's own sources keep their relative imports; they are outside the alias rewrite."
@@ -106,12 +111,12 @@
   },
   {
     "file": "harness/processes/vinaya-strict/tests/commands/task-run.test.ts",
-    "specifier": "../../../../../apps/cli/src/commands/task-status.js",
+    "specifier": "../../../../../apps/cli/src/commands/task-run.js",
     "reason": "The target is a CLI package file; no alias covers the CLI package."
   },
   {
     "file": "harness/processes/vinaya-strict/tests/commands/task-run.test.ts",
-    "specifier": "../../../../../apps/cli/src/commands/task-run.js",
+    "specifier": "../../../../../apps/cli/src/commands/task-status.js",
     "reason": "The target is a CLI package file; no alias covers the CLI package."
   },
   {
