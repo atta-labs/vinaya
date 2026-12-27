@@ -330,9 +330,9 @@ export function createVinayaLogProducers(
   const nodeStarts = new Map<string, number>()
   // The round each node started in, which is the round a send-back it records sends back.
   const startRounds = new Map<string, number>()
-  // The newest sequence number recorded before this process ran a step: a result at or under it was already logged.
-  let loggedSeq = 0
-  const sentSeqs = new Set<number>()
+  // The records sent back already written here, each as its run id and sequence number: a later generation of the run
+  // numbers its records from the start again.
+  const sent = new Set<string>()
 
   /**
    * Version 2 only: the time the node spent, counted toward its phase, and the local checks' own event. Version 1's
@@ -359,18 +359,28 @@ export function createVinayaLogProducers(
     ({ kind: 'dev_review_loop', payload: {}, loop_id: config.loopId, ...fields }) as unknown as LogEventInput
 
   /**
-   * One `sent_back` event for a step result that carries a send-back, once per recorded sequence number: a step that
-   * completes again with the same result, in this process or a restarted one, writes none.
+   * One `sent_back` event for a step result that carries a send-back, once per run generation and recorded sequence
+   * number: a step that completes again with the same result, in this process or a restarted one, writes none.
+   * `prior` holds what that generation had recorded before the step ran, so it says both what was already written and
+   * what the step was decided on; `steps` may still hold an earlier generation's results.
    */
-  const sentBack = (nodeId: string, steps: RecordedSteps, prior: RecordedSteps): LogEventInput[] => {
+  const sentBack = (
+    nodeId: string,
+    runId: string,
+    steps: RecordedSteps,
+    prior: RecordedSteps | undefined
+  ): LogEventInput[] => {
     if (!(STATE_STEPS as readonly string[]).includes(nodeId)) return []
-    loggedSeq = Math.max(loggedSeq, newestSeq(prior))
     const record = sendBackOf(steps[nodeId]?.stdout)
     if (record === null || record.kind === null) return []
-    if (record.seq <= loggedSeq || sentSeqs.has(record.seq)) return []
+    const key = `${runId}:${record.seq}`
+    if (record.seq <= newestSeq(prior ?? {}) || sent.has(key)) return []
     if (record.paused && CARRYING_STEPS.has(nodeId)) return []
-    sentSeqs.add(record.seq)
-    const results = { ...prior, ...steps } as unknown as Results
+    sent.add(key)
+    const own = steps[nodeId]
+    const results = (prior === undefined || own === undefined
+      ? steps
+      : { ...prior, [nodeId]: own }) as unknown as Results
     return [loop({ event: 'sent_back', round: startRounds.get(nodeId) ?? round, ...causeOf(record.kind, results) })]
   }
 
@@ -544,10 +554,9 @@ export function createVinayaLogProducers(
       } else if (nodeId === DEVELOP_STEP) round = Math.max(1, started)
       nodeStarts.set(nodeId, now())
       startRounds.set(nodeId, config.reviewRound?.() ?? round)
-      loggedSeq = Math.max(loggedSeq, newestSeq(steps))
       return []
     },
-    nodeCompleted: ({ nodeId, steps, prior = {} }) => [
+    nodeCompleted: ({ nodeId, steps, runId, prior }) => [
       ...noteRecordedRounds(steps),
       ...restarted(steps, [
         ...(DECIDING_STEPS.includes(nodeId)
@@ -558,15 +567,15 @@ export function createVinayaLogProducers(
               ? published(steps)
               : []),
         // After the step's own events: a send-back follows the verdicts it answers.
-        ...sentBack(nodeId, steps, prior)
+        ...sentBack(nodeId, runId, steps, prior)
       ]),
       ...timed(nodeId, steps)
     ],
-    nodeFailed: ({ nodeId, steps, prior = {} }) => [
+    nodeFailed: ({ nodeId, steps, runId, prior }) => [
       ...noteRecordedRounds(steps),
       ...restarted(steps, [
         ...(DECIDING_STEPS.includes(nodeId) ? assessed(steps, nodeId) : nodeId === LIVE_STEP ? liveChecked(steps) : []),
-        ...sentBack(nodeId, steps, prior)
+        ...sentBack(nodeId, runId, steps, prior)
       ]),
       ...timed(nodeId, steps)
     ],

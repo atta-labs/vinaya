@@ -154,6 +154,16 @@ describe('lost time', () => {
     )
   })
 
+  test('a cause with no name of its own, or outside the list, reads in its own words', () => {
+    const detailOf = (cause: string) => {
+      const [finding] = losses(run('a', { reviews: [review(0), review(30)], sendBacks: [sentBackAt(1, cause)] }))
+      return [finding?.key, finding?.detail.split(': ')[1]]
+    }
+    expect(detailOf('other')).toEqual(['approved-send-back:other', 'a cause outside the named ones.'])
+    for (const cause of ['unknown', 'constructor', 'toString', 'false-alarm', 'something-new'])
+      expect(detailOf(cause)).toEqual(['approved-send-back:unknown', 'the cause is not known.'])
+  })
+
   test('one round number sent back twice gives each cause its own minutes', () => {
     const found = losses(
       run('a', {

@@ -1771,3 +1771,38 @@ describe('a round sent back writes one record with its cause', () => {
     ).not.toThrow()
   })
 })
+
+describe('a round sent back after a fresh run generation', () => {
+  test('a later generation sent back numbers its records again and each is written, on its own results', async () => {
+    const written: Array<Record<string, unknown>> = []
+    const translator = createLogTranslator(createVinayaLogProducers(config), (event) =>
+      written.push(event as unknown as Record<string, unknown>)
+    )
+    const gate = (exitCode: number) => ({ exitCode, stdout: '', stderr: '' })
+    const ran = async (runId: string, nodeId: string, result: object, results: object) => {
+      const actions = recordingActions({ step: async () => result as never }, translator)
+      translator.onEvent({ type: 'node:start', nodeId, runId } as never)
+      await actions.step?.({ nodeId, results } as never)
+      translator.onEvent({ type: 'node:complete', nodeId, runId } as never)
+    }
+    const sending = (seq: number, kind: string) => ({
+      exitCode: 1,
+      stdout: JSON.stringify({ seq, sendBack: { kind }, decision: { type: 'develop' }, events: [] }),
+      stderr: ''
+    })
+
+    await ran('run-g1', 'run-mechanical-gates', gate(1), {})
+    await ran('run-g1', 'assess-gate', sending(8, 'conflict'), {})
+    const ci = {
+      exitCode: 0,
+      stdout: JSON.stringify({ round: 1, head: 'h', conclusion: 'red', failing: [] }),
+      stderr: ''
+    }
+    await ran('run-g2', 'assess-gate', sending(1, 'gate-red'), { 'read-forge-ci': ci })
+
+    expect(written.filter((event) => event.event === 'sent_back').map((event) => event.cause)).toEqual([
+      'conflict',
+      'red-ci'
+    ])
+  })
+})

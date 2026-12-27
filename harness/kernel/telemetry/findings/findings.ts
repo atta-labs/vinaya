@@ -5,6 +5,7 @@
  * runs behind it. A figure the summaries do not hold reads unknown with a reason, never zero, and nothing is inferred.
  */
 
+import { SEND_BACK_CAUSES, type SendBackCause } from '@attalabs/vinaya-log-sdk/contract'
 import {
   type CheckJudged,
   clockOf,
@@ -948,7 +949,9 @@ function reviewsOf(run: RunSummary): readonly ReviewSummary[] {
 }
 
 /** What each recorded send-back cause reads as, after both review seats approved. */
-const APPROVED_SEND_BACK_WORDS: Readonly<Record<string, string>> = {
+const APPROVED_SEND_BACK_WORDS: Readonly<Record<SendBackCause | 'false-alarm', string>> = {
+  other: 'a cause outside the named ones',
+  unknown: 'the cause is not known',
   'review-remark': 'a blocking remark from review',
   'round-test': "a test of the round's own run failed",
   'local-checks': 'the local checks failed',
@@ -960,6 +963,10 @@ const APPROVED_SEND_BACK_WORDS: Readonly<Record<string, string>> = {
   'no-result': 'a turn gave no usable result',
   'false-alarm': "a test the task had not changed failed in the round's run and passed every time it ran alone"
 }
+
+/** A recorded cause as read back: a value outside the Log's closed list reads `unknown`. */
+const sendBackCauseOf = (recorded: string): SendBackCause =>
+  (SEND_BACK_CAUSES as readonly string[]).includes(recorded) ? (recorded as SendBackCause) : 'unknown'
 
 /** The record of why the round after a review was sent back: the first one between that review and the next. */
 function sendBackBetween(
@@ -997,7 +1004,8 @@ function reviewLosses(runs: readonly RunSummary[], stops: readonly Stop[]): Loss
     if (!redTest && review.blocking === 0 && !review.allApproved) return []
     const ms = excludingStops(timestamp(at), timestamp(figureValue(next.at)), stops)
     const sentBack = !redTest && review.blocking > 0
-    const cause = record === undefined ? undefined : isFalseAlarm(record) ? 'false-alarm' : record.cause
+    const cause =
+      record === undefined ? undefined : isFalseAlarm(record) ? 'false-alarm' : sendBackCauseOf(record.cause)
     return [
       {
         kind: sentBack ? 'review-send-back' : 'approved-send-back',
@@ -1005,9 +1013,7 @@ function reviewLosses(runs: readonly RunSummary[], stops: readonly Stop[]): Loss
         detail: sentBack
           ? 'Blocking review remarks sent rounds back.'
           : `Rounds were sent back after both review seats approved${
-              cause === undefined
-                ? '. The cause was not recorded.'
-                : `: ${APPROVED_SEND_BACK_WORDS[cause] ?? 'the recorded cause is not one the Log names'}.`
+              cause === undefined ? '. The cause was not recorded.' : `: ${APPROVED_SEND_BACK_WORDS[cause]}.`
             }`,
         ms,
         at,
