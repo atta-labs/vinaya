@@ -149,7 +149,7 @@ function Board() {
     // the feed begins, so its last column, each task's last sign, counts in sight
     <ShowcasePanel height='h-114 md:h-180' light='top-left' mark={MISSION_CONTROL_ENGRAVING}>
       <Part live place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-24 md:w-[66%]' }}>
-        <LiveList state={state} now={now} links={links} ages='seconds' />
+        <LiveList state={state} now={now} links={links} ages='seconds' compact />
       </Part>
       <Part
         live
@@ -217,7 +217,8 @@ function Task() {
     <ShowcasePanel height='h-114 md:h-175'>
       {/* A piece of the task page, big: its head and its rounds, clear of the terminal so its running time counts in sight. */}
       <Part place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-[12%] md:w-[63%]' }}>
-        <div className='[&_[role=complementary]]:hidden [&_div:has(>[role=complementary])]:grid-cols-1'>
+        {/* the side column is left out, and its track with it: its frame holds nothing else */}
+        <div className='[&_div:has(>[role=complementary])]:hidden [&_div:has(>div>[role=complementary])]:grid-cols-1'>
           <TaskPageView
             picture
             repository={MOCK_REPOSITORY}
@@ -234,6 +235,8 @@ function Task() {
         live
         place={{
           height: 'md:h-130',
+          // inside the panel's edge, so the terminal's search field is whole
+          at: 'md:right-0 md:-top-2 md:w-[36%]',
           front: true,
           tall: true
         }}
@@ -278,9 +281,8 @@ function Live({ children }: { children: ReactNode }) {
   })
   return (
     <div ref={frame} className='flex h-full min-h-0 flex-col'>
-      {/* from a tablet up every live part is drawn at one zoom, 0.8, so the board is wide enough inside for its desktop
-          layout (from 900px) and every part's text is one size; a zoomed box's height shrinks with it, so it is set
-          to 125% to fill its place. On a phone, at the app's own size */}
+      {/* from a tablet up every live part is drawn at one zoom, 0.8, so every part's text is one size; a zoomed box's
+          height shrinks with it, so it is set to 125% to fill its place. On a phone, at the app's own size */}
       <div className='flex h-full min-h-0 flex-col md:h-[125%] md:[zoom:0.8]'>{children}</div>
     </div>
   )

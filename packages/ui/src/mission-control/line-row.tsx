@@ -51,6 +51,8 @@ export type LineRowProps = {
   repository: string
   selected: boolean
   animated: boolean
+  /** One line a task, without its rounds: for a picture of the board, where the whole list reads at a glance. */
+  compact?: boolean
   /** Opens the task's drawer; the button pressed takes the focus back when it closes. */
   onOpen: (repository: string, task: number, button: HTMLButtonElement) => void
 }
@@ -65,10 +67,46 @@ export const LineRow = memo(function LineRow({
   repository,
   selected,
   animated,
+  compact = false,
   onOpen
 }: LineRowProps) {
   const title = taskSentence(task.title)
   const open = (button: HTMLButtonElement) => onOpen(repositoryId, task.task, button)
+  if (compact)
+    return (
+      <li data-task-row='' data-repository={repositoryId} data-task={task.task} data-state={task.state}>
+        <FrameSurface
+          className={cn(
+            'grid grid-cols-[2rem_minmax(0,1.2fr)_minmax(0,1fr)_6rem] items-center gap-x-4 px-4 py-2.5',
+            ROW_EDGES[task.state]
+          )}
+        >
+          <div className='flex justify-center' data-cell='state'>
+            <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={animated} />
+          </div>
+          <div className='min-w-0' data-cell='task'>
+            <Text as='div' size='md' weight='semibold' tone='foreground' leading='snug' className='truncate'>
+              {title}
+            </Text>
+            <Text as='div' size='xs' family='mono' tone='muted' className='truncate'>
+              {repository} #{task.task} {task.model ?? 'model unknown'}
+            </Text>
+          </div>
+          <Text as='p' size='sm' leading='snug' className={cn('line-clamp-2', nowClass(task))} data-cell='now'>
+            {task.nowLine || 'unknown'}
+          </Text>
+          <Text
+            as='div'
+            size='sm'
+            family='mono'
+            className={cn('text-right', lastSignClass(task))}
+            data-cell='last-sign'
+          >
+            <LastSign task={task} />
+          </Text>
+        </FrameSurface>
+      </li>
+    )
   return (
     <li
       data-task-row=''

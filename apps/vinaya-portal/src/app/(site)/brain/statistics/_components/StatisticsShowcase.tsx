@@ -54,7 +54,7 @@ export function StatisticsQuestionsPanel() {
     // laid out as Mission Control's board is: the question list behind, inset on the left; the open answer in front,
     // a tall piece down the right side, each scrolling inside its own window
     <ShowcasePanel height='h-160 md:h-150' light='top-left' mark={STATISTICS_ENGRAVING}>
-      <ShowcasePiece foot='flat' at='md:left-[10%] md:top-12 md:w-[58%]' height='md:h-auto' className='max-md:h-144'>
+      <ShowcasePiece foot='flat' at='md:left-[10%] md:top-12 md:w-[56%]' height='md:h-auto' className='max-md:h-144'>
         <Window className='h-full overflow-y-auto'>
           <StatisticsQuestionList answers={answers} picked={picked} onPick={pick} />
         </Window>
@@ -63,7 +63,7 @@ export function StatisticsQuestionsPanel() {
         foot='flat'
         front
         tall
-        at='md:-right-[2%] md:-top-2 md:w-[46%]'
+        at='md:right-0 md:-top-2 md:w-[44%]'
         height='md:h-auto'
         className='max-md:h-156'
       >
@@ -91,7 +91,7 @@ export function StatisticsBoardPanel() {
  * answer a card opens in front of it; `opened` names the answer open to begin with. */
 export function StatisticsBoardPieces({
   opened: first = null,
-  at = { board: 'md:left-[5%] md:top-12 md:w-[90%]', answer: 'md:-right-10 md:top-37.5 md:w-[60%]' },
+  at = { board: 'md:left-[5%] md:top-12 md:w-[90%]', answer: 'md:right-0 md:top-37.5 md:w-[60%]' },
   scroll = true,
   stack = false
 }: {

@@ -8,7 +8,6 @@ import {
   ShowcaseTilePicture
 } from '@vinaya/ui'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
-import { PartBadge } from '../../_components/PartBadge'
 import { BoardPanel, FeedPanel, TaskPanel } from './MissionControlShowcase'
 import { ConnectionShot, NeedsYouShot, RoundsShot, SilenceShot, TokensShot } from './shots'
 
@@ -24,7 +23,6 @@ export function MissionControlGrid() {
       <ShowcaseHead
         eyebrow='See'
         context='Vinaya Brain'
-        badge={<PartBadge status='built' />}
         docs={SEE.docs}
         titleId='mc-title'
         title='Mission Control'

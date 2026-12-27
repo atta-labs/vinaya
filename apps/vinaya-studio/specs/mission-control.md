@@ -250,3 +250,6 @@ Every frame is JSON and names `"v":1`. The page rejects any other version or any
 - **`/api/mission-control/tasks`** — the minimum live task list, an HTTP `GET` answering `{"tasks":[]}` until the picture is wired in.
 
 No endpoint stores or describes task topology: which task depends on which, and in what order they run, stay with the repository's Issues.
+
+**The board in a picture.** `LiveList` takes `compact` for a picture of the board inside a page, as `/brain/mission-control` shows it: the six counts in one line, one line a task (state, title and its run, the now line, the last sign) with no rounds, and no choice of view. The board a person works in is never compact.
+

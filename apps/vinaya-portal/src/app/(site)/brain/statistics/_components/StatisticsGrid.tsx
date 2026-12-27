@@ -1,6 +1,5 @@
 import { ShowcaseClose, ShowcaseHead, ShowcaseHeading, ShowcasePage } from '@vinaya/ui'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
-import { PartBadge } from '../../_components/PartBadge'
 import { StatisticsBoardPanel, StatisticsQuestionsPanel } from './StatisticsShowcase'
 
 /* Statistics' own page, told like every Brain part's: a head, the questions with one answer opened beside them, the
@@ -15,7 +14,6 @@ export function StatisticsGrid() {
       <ShowcaseHead
         eyebrow='Measure'
         context='Vinaya Brain'
-        badge={<PartBadge status='built' />}
         docs={MEASURE.docs}
         titleId='stats-title'
         title='Statistics'
@@ -28,7 +26,7 @@ export function StatisticsGrid() {
 
       <ShowcaseHeading
         id='stats-questions'
-        title='Ten questions the Log answers'
+        title='Eleven answers from the Log'
         line='Pick a question to open its answer and the runs behind it.'
       >
         <StatisticsQuestionsPanel />

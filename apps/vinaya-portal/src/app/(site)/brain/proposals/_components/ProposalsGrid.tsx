@@ -27,7 +27,7 @@ export function ProposalsGrid() {
       <ShowcaseHead
         eyebrow='Improve'
         context='Vinaya Brain'
-        badge={<PartBadge status='command' />}
+        badge={<PartBadge />}
         docs={IMPROVE.docs}
         titleId='proposals-title'
         title='Proposals'

@@ -616,6 +616,8 @@ export type LiveListProps = {
   links?: MissionControlLinks
   /** Keep the view last picked in this browser; off for a board drawn as a picture inside another page. */
   keepView?: boolean
+  /** The board as a picture inside a page shows it: its counts in one line, one line a task, and no choice of view. */
+  compact?: boolean
   /** How each task's last sign reads: its largest unit unless a page asks for every second. */
   ages?: AgeDetail
 }
@@ -701,12 +703,13 @@ export function LiveList({
   onRetry,
   links,
   ages = 'unit',
-  keepView = false
+  keepView = false,
+  compact = false
 }: LiveListProps) {
   const [kept, setView] = useBoardView(keepView)
   const narrow = useNarrow()
   // a narrow screen shows Line alone, where a task opens over the list; the kept pick stands for a wider screen
-  const view = narrow ? 'line' : kept
+  const view = narrow || compact ? 'line' : kept
   const [feedOpen, setFeedOpen] = useState(false)
   const status = boardStatus(full)
   const reconnect = useReconnect(status, full.phase === 'failed' ? onRetry : undefined)
@@ -760,7 +763,9 @@ export function LiveList({
       >
         {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
         {view === 'console' ? null : (
-          <Frame className='grid grid-cols-2 @min-[500px]/board:grid-cols-3 @min-[1180px]/board:flex'>
+          <Frame
+            className={compact ? 'flex' : 'grid grid-cols-2 @min-[500px]/board:grid-cols-3 @min-[1180px]/board:flex'}
+          >
             <div role='group' aria-label='Counts' className='contents' data-board-part='counts'>
               {COUNT_STATES.map((name) => {
                 const count = counts[name]
@@ -785,7 +790,8 @@ export function LiveList({
                     data-texture={bright ? undefined : CONTAINER_MATERIAL}
                     className={cn(
                       'h-12 min-w-0 justify-start gap-1 px-2 @min-[1180px]/board:h-15 @min-[1180px]/board:flex-1 @min-[1180px]/board:gap-2 @min-[1180px]/board:px-5 [&_[data-slot=stat-label]]:text-sm',
-                      !bright && textureClass(CONTAINER_MATERIAL, CONTAINER_TONE)
+                      !bright && textureClass(CONTAINER_MATERIAL, CONTAINER_TONE),
+                      compact && 'flex-auto gap-1 px-2'
                     )}
                   >
                     <TaskStateIcon
@@ -838,7 +844,7 @@ export function LiveList({
               Tasks
             </Heading>
             <span className='flex w-full flex-wrap items-center gap-2 @min-[700px]/board:w-auto'>
-              {narrow ? null : (
+              {narrow || compact ? null : (
                 <ToggleGroup
                   type='single'
                   variant='outline'
@@ -918,6 +924,7 @@ export function LiveList({
                       repository={repositoryName(repository)}
                       selected={selection?.open === true && selectedRepository === repository && selectedTask === task}
                       animated={!motionPaused}
+                      compact={compact}
                       onOpen={open}
                     />
                   ))}

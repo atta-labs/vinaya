@@ -3,7 +3,6 @@
 import { Button, ShowcaseHead, ShowcaseHeading, Text } from '@vinaya/ui'
 import { PART_WORDS } from '@/app/(site)/_components/hero-canvas/part-words'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
-import { PartBadge } from '@/app/(site)/brain/_components/PartBadge'
 import { Shown } from './Shown'
 
 const [SEE] = BRAIN_PARTS
@@ -32,12 +31,11 @@ export function PageHeads() {
           </Text>
         </ShowcaseHead>
       </Shown>
-      <Shown picture where='To the left, with its path and its state: Mission Control'>
+      <Shown picture where='To the left, with its path: Mission Control'>
         <ShowcaseHead
           level={4}
           eyebrow={SEE.verb}
           context='Vinaya Brain'
-          badge={<PartBadge status='built' />}
           docs={SEE.docs}
           title={SEE.name}
           line='Every agent and every task, live'

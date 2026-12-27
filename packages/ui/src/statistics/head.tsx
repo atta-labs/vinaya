@@ -148,6 +148,8 @@ export function StatisticsHead({
               type='single'
               variant='outline'
               size='sm'
+              // a picture shows one view and offers no other
+              className={picture ? 'hidden' : undefined}
               aria-label='View'
               value={vibe && shown.view === 'line' ? 'overview' : shown.view}
               onValueChange={(view) => onShownChange({ ...shown, view: view as StatisticsView })}
@@ -159,74 +161,77 @@ export function StatisticsHead({
               ))}
             </ToggleGroup>
           </div>
-          <div className={reading ? 'hidden' : 'flex flex-wrap items-center gap-3'}>
-            {hasVibe ? (
-              <ToggleGroup
-                type='single'
-                variant='outline'
-                size='sm'
-                aria-label='Kind of work'
-                value={shown.kind}
-                onValueChange={(kind) => onShownChange({ ...shown, kind: kind as StatisticsKind, picked: null })}
-              >
-                {STATISTICS_KINDS.map((kind) => (
-                  <ToggleGroupItem key={kind} value={kind}>
-                    {KIND_LABELS[kind]}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            ) : null}
-            {vibe ? null : (
-              <div role='group' aria-label='Topic' className='flex flex-wrap gap-2'>
-                {[{ id: null, title: 'All' }, ...STATISTICS_TOPICS].map((topic) => (
+          {/* a picture keeps one row of filters: the process chips, and the period at its end */}
+          <div className={picture ? 'flex flex-row-reverse flex-wrap items-center justify-between gap-3' : 'contents'}>
+            <div className={reading ? 'hidden' : 'flex flex-wrap items-center gap-3'}>
+              {hasVibe && !picture ? (
+                <ToggleGroup
+                  type='single'
+                  variant='outline'
+                  size='sm'
+                  aria-label='Kind of work'
+                  value={shown.kind}
+                  onValueChange={(kind) => onShownChange({ ...shown, kind: kind as StatisticsKind, picked: null })}
+                >
+                  {STATISTICS_KINDS.map((kind) => (
+                    <ToggleGroupItem key={kind} value={kind}>
+                      {KIND_LABELS[kind]}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              ) : null}
+              {vibe || picture ? null : (
+                <div role='group' aria-label='Topic' className='flex flex-wrap gap-2'>
+                  {[{ id: null, title: 'All' }, ...STATISTICS_TOPICS].map((topic) => (
+                    <Toggle
+                      key={topic.title}
+                      variant='chip'
+                      size='sm'
+                      className={CHIP}
+                      pressed={shown.topic === topic.id}
+                      onPressedChange={() => onShownChange({ ...shown, topic: topic.id, picked: null })}
+                    >
+                      {topic.title}
+                    </Toggle>
+                  ))}
+                </div>
+              )}
+              <div className='flex flex-wrap items-center gap-2 @min-[701px]:ml-auto'>
+                {fixedPeriod ? null : (
+                  <PeriodMenu period={filters.period} onChange={(period) => onFiltersChange({ ...filters, period })} />
+                )}
+                {!vibe && projects && projects.length > 0 ? (
+                  <ProjectMenu
+                    project={filters.project ?? null}
+                    projects={projects}
+                    onChange={(project) => {
+                      const { project: _dropped, ...rest } = filters
+                      onFiltersChange(project === null ? rest : { ...rest, project })
+                    }}
+                  />
+                ) : null}
+              </div>
+            </div>
+            {processChips ? (
+              <div role='group' aria-label='Process' className='flex flex-wrap gap-2'>
+                {STATISTICS_PROCESSES.map((process) => (
                   <Toggle
-                    key={topic.title}
+                    key={process}
                     variant='chip'
                     size='sm'
                     className={CHIP}
-                    pressed={shown.topic === topic.id}
-                    onPressedChange={() => onShownChange({ ...shown, topic: topic.id, picked: null })}
+                    pressed={filters.process === process}
+                    onPressedChange={(pressed) => {
+                      if (pressed) onFiltersChange({ ...filters, process })
+                    }}
                   >
-                    {topic.title}
+                    {STATISTICS_PROCESS_LABELS[process]}
+                    {processRuns ? <span>{countText(processRuns[process])}</span> : null}
                   </Toggle>
                 ))}
               </div>
-            )}
-            <div className='flex flex-wrap items-center gap-2 @min-[701px]:ml-auto'>
-              {fixedPeriod ? null : (
-                <PeriodMenu period={filters.period} onChange={(period) => onFiltersChange({ ...filters, period })} />
-              )}
-              {!vibe && projects && projects.length > 0 ? (
-                <ProjectMenu
-                  project={filters.project ?? null}
-                  projects={projects}
-                  onChange={(project) => {
-                    const { project: _dropped, ...rest } = filters
-                    onFiltersChange(project === null ? rest : { ...rest, project })
-                  }}
-                />
-              ) : null}
-            </div>
+            ) : null}
           </div>
-          {processChips ? (
-            <div role='group' aria-label='Process' className='flex flex-wrap gap-2'>
-              {STATISTICS_PROCESSES.map((process) => (
-                <Toggle
-                  key={process}
-                  variant='chip'
-                  size='sm'
-                  className={CHIP}
-                  pressed={filters.process === process}
-                  onPressedChange={(pressed) => {
-                    if (pressed) onFiltersChange({ ...filters, process })
-                  }}
-                >
-                  {STATISTICS_PROCESS_LABELS[process]}
-                  {processRuns ? <span>{countText(processRuns[process])}</span> : null}
-                </Toggle>
-              ))}
-            </div>
-          ) : null}
         </FrameSurface>
       </Frame>
     </section>
