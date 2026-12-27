@@ -110,6 +110,7 @@ import {
   AGENT_EXIT_EVENT,
   appendRefusalReceipt,
   readRefusalReceipts,
+  refusalLedgerPath,
   createRoleLaunchers,
   MAX_EXTERNAL_RERUNS_PER_HEAD,
   recordedRerunLedger,
@@ -5017,7 +5018,9 @@ function ruledRun(runtimeDir = fixtureDir('ruled-run-')) {
   const forge = { issueRulings: [] as string[], rulings: [] as string[] }
   const prompts: string[] = []
   /** One `runEngine` call: how often the gates send the Developer back, whether they break, and how a turn ends. */
-  const run = async (how: { red?: number; fail?: boolean; halt?: boolean; extra?: Partial<EngineRunOptions> } = {}) => {
+  const run = async (
+    how: { red?: number; fail?: boolean; halt?: boolean; extra?: Partial<EngineRunOptions>; atStart?: () => void } = {}
+  ) => {
     const { options } = stubRun({ runtimeDir })
     let red = how.red ?? 0
     const stubbed = options.actions!
@@ -5042,6 +5045,7 @@ function ruledRun(runtimeDir = fixtureDir('ruled-run-')) {
       spawnFn: ((command: string, args: string[], spawnOptions: never) => {
         const role = (args[args.indexOf('--settings') + 1] ?? '').split('/').at(-2) ?? ''
         if (role !== 'developer') return inner(command, args, spawnOptions)
+        how.atStart?.()
         const child = stubAgent(role, how.fail ? [] : sessionLines)
         if (how.fail) {
           const on = child.on.bind(child) as (event: string, listener: (code: number | null) => void) => void
@@ -5155,6 +5159,75 @@ describe('a ruling not yet given', () => {
     expect(task.prompts).toHaveLength(3)
     expect(task.prompts[1]).toContain(ISSUE_RULING)
     expect(task.prompts[2]).not.toContain(ISSUE_RULING)
+  }, 60_000)
+})
+
+describe('a ruling restarts the refusals in a row', () => {
+  /** A ruled run whose stored ruling lines are read as each Developer agent starts. */
+  function watched() {
+    const task = ruledRun()
+    const ledger = refusalLedgerPath(task.runtimeDir, 7)
+    const lines = () => readRefusalReceipts(ledger).filter((receipt) => receipt.kind === 'ruling')
+    const atStart: number[] = []
+    const run = (how: Parameters<typeof task.run>[0] = {}) =>
+      task.run({ ...how, atStart: () => atStart.push(lines().length) })
+    return { ...task, ledger, lines, atStart, run }
+  }
+
+  test('a turn whose prompt holds a new ruling finds one line stored before its agent starts', async () => {
+    const task = watched()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run()
+    expect(task.prompts).toHaveLength(1)
+    expect(task.prompts[0]).toContain(ISSUE_RULING)
+    expect(task.atStart).toEqual([1])
+    expect(task.lines()).toHaveLength(1)
+  }, 60_000)
+
+  test('the turn run again after it ended with no result, and a restarted run, add no line', async () => {
+    const task = watched()
+    await task.run({ halt: true })
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ red: 1, fail: true })
+    expect(task.lines()).toHaveLength(1)
+    await task.run()
+    expect(task.prompts).toHaveLength(3)
+    expect(task.prompts[2]).toContain(ISSUE_RULING)
+    expect(task.atStart).toEqual([0, 1, 1])
+    expect(task.lines()).toHaveLength(1)
+  }, 60_000)
+
+  test('a continued turn owed no ruling adds no line for one its prompt leaves out', async () => {
+    const task = watched()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    rmSync(task.ledger)
+    await task.run({ red: 1 })
+    expect(task.prompts).toHaveLength(2)
+    expect(isContinued(task.prompts[1]!)).toBe(true)
+    expect(task.prompts[1]).not.toContain(ISSUE_RULING)
+    expect(task.lines()).toEqual([])
+  }, 60_000)
+
+  test('a second ruling with the same words adds one line', async () => {
+    const task = watched()
+    task.forge.issueRulings = [ISSUE_RULING]
+    await task.run({ halt: true })
+    expect(task.lines()).toHaveLength(1)
+    task.forge.issueRulings = [ISSUE_RULING, ISSUE_RULING]
+    await task.run({ red: 1 })
+    expect(task.lines()).toHaveLength(2)
+  }, 60_000)
+
+  test('a ledger that cannot be written does not stop the turn', async () => {
+    const task = watched()
+    task.forge.issueRulings = [ISSUE_RULING]
+    // A file where the ledger's folder belongs.
+    writeFileSync(dirname(task.ledger), '')
+    const result = await task.run()
+    expect(result.exitCode).toBe(0)
+    expect(task.prompts).toHaveLength(1)
+    expect(task.lines()).toEqual([])
   }, 60_000)
 })
 

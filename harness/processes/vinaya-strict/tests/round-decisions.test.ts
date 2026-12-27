@@ -33,6 +33,7 @@ import {
   appendRefusalReceipt,
   createActions,
   readinessCauseOf,
+  readRefusalReceipts,
   refusalLedgerPath,
   repairFindingRecorded,
   type TaskInput
@@ -1577,6 +1578,116 @@ describe('a widen-only request through the controller acceptance', () => {
       const judged = await judge(ask('Need `packages/log/src/a.ts`', decisions))
       expect(judged.decision).not.toBe('correction')
       expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+    }
+  })
+})
+
+describe('a ruling restarts the refusals in a row', () => {
+  const refusal = (id: string, extra: Partial<RefusalReceipt> = {}): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    tool: 'publish_changes',
+    ...extra
+  })
+  const ruling = (id: string): RefusalReceipt => ({ id: `ruling:${id}`, kind: 'ruling' })
+  /** A turn result the controller refuses and charges: a question the brief already settles. */
+  const refusedResult = {
+    turnResult: {
+      schemaVersion: 1,
+      status: 'needs_ruling',
+      summary: 's',
+      rulingRequest: { question: 'which name?', decisions: ['proceed_as_briefed'] },
+      sourceUses: null
+    }
+  }
+  const claim = {
+    turnResult: {
+      schemaVersion: 1,
+      status: 'blocked',
+      summary: 's',
+      blocker: { kind: 'tooling_unavailable', detail: 'GitHub' },
+      sourceUses: null
+    }
+  }
+
+  /** Stores `receipts` in a task's ledger and judges `turn` with the step that reads it. */
+  async function judged(receipts: readonly RefusalReceipt[], turn: unknown = refusedResult) {
+    const runtimeDir = fixtureDir('ruling-restart-')
+    const paused: Array<{ reason: string; detail: string }> = []
+    const task = {
+      runtimeDir,
+      issueNumber: 7,
+      branch: 'task/x/1',
+      worktreePath: '/missing',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      loopState: initialLoopState({
+        loopId: 'loop-1',
+        task: 7,
+        reviewers: ['reviewer', 'security'],
+        models: {},
+        maxRounds: 5,
+        maxTaskMinutes: 0
+      }),
+      reviewRound: () => 1,
+      remoteHead: () => 'h0',
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      handoff: { pause: (request: { reason: string; detail: string }) => paused.push(request) },
+      bound: { findOpenPrForBranch: () => ({ number: 70, branch: 'task/x/1' }), readWorktreeHead: () => 'h1' },
+      rateLimitReader: () => '{}'
+    } as unknown as TaskInput
+    const ledger = refusalLedgerPath(runtimeDir, 7)
+    for (const receipt of receipts) appendRefusalReceipt(ledger, receipt)
+    expect(readRefusalReceipts(ledger)).toHaveLength(receipts.length)
+    await (createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>)({
+      nodeId: 'validate-developer-output',
+      action: 'vinaya.validate-developer-output',
+      results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [turn] } } as never
+    })
+    return paused
+  }
+  const capped = (paused: ReadonlyArray<{ detail: string }>) =>
+    paused.some((pause) => pause.detail.includes("the Developer's refusals reached the task's bound"))
+
+  test('two refusals, a ruling and one more do not pause; the same ledger without the line does', async () => {
+    expect(await judged([refusal('a'), refusal('b'), ruling('1')])).toEqual([])
+    const without = await judged([refusal('a'), refusal('b')])
+    expect(capped(without)).toBe(true)
+    expect(without[0]?.detail).toContain('3 consecutive')
+    // The commit-gate part of the run restarts with it, so a held push takes nothing from before the line.
+    const gate = (id: string) => refusal(id, { check: 'commit-hook' })
+    const held = refusal('p', { check: 'pre-push-hook', disposition: 'after_reset' })
+    expect(tallyRefusals([gate('a'), ruling('1'), refusal('c'), held])).toMatchObject({ consecutive: 1, total: 2 })
+  })
+
+  test('three refusals after the line pause', async () => {
+    const paused = await judged([ruling('1'), refusal('a'), refusal('b')])
+    expect(capped(paused)).toBe(true)
+    expect(paused[0]?.detail).toContain('3 consecutive')
+  })
+
+  test('twenty refusals in all pause with lines between them', async () => {
+    const receipts = Array.from({ length: 19 }, (_, i) => [refusal(`r${i}`), ruling(`${i}`)]).flat()
+    const paused = await judged(receipts)
+    expect(capped(paused)).toBe(true)
+    expect(paused[0]?.detail).toContain('20 refusals')
+  })
+
+  test('a wait for a reset or an outage, and spent waits, are judged the same with the line after', async () => {
+    const wait = (id: string, errorClass?: string) =>
+      refusal(id, { round: 1, disposition: 'after_reset', ...(errorClass === undefined ? {} : { errorClass }) })
+    // A line naming the round, too: the round's readers leave it out by its kind.
+    const line: RefusalReceipt = { ...ruling('1'), round: 1 }
+    const rounds = [
+      [wait('a')],
+      [wait('a', 'dependency_unavailable')],
+      Array.from({ length: 21 }, (_, i) => wait(`w${i}`))
+    ]
+    for (const receipts of rounds) {
+      const before = await judged(receipts, claim)
+      expect(before).toHaveLength(1)
+      expect(await judged([...receipts, line], claim)).toEqual(before)
+      for (const read of [newestRoundRefusalWaitsForReset, newestRoundRefusalIsOutage, roundWaitsSpent])
+        expect(read([...receipts, line], 1)).toBe(read(receipts, 1))
     }
   })
 })
