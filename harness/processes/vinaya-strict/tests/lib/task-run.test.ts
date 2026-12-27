@@ -46,6 +46,7 @@ import {
   widenSurfaceEvidenceOf,
   widenSurfaceRequestOf
 } from '../../loops/dev-review/run-control/task-run.js'
+import { recordStart } from '../../loops/dev-review/run-control/start-refusal.js'
 import { readPauseState, writePauseState, type PauseState } from '../../loops/dev-review/driver/pause-resume.js'
 import type { TurnResultRecord } from '../../loops/dev-review/driver/turn-result.js'
 import { DispatchTaskError, prepareTask, type PrepareTaskDeps } from '../../tools/task-contract/dispatch-task.js'
@@ -1579,5 +1580,37 @@ describe('runTask of a labelled task', () => {
       })
     )
     expect(started).toEqual([480])
+  })
+})
+
+describe('runTask: the record of a start', () => {
+  const prepared = {
+    prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
+    developerBranchFor: () => 'task/plan/2',
+    findOpenPrForBranch: () => null,
+    engine: engineStart()
+  }
+
+  it('records a start that goes on once, naming the plan, the number and the Issue', async () => {
+    const records: unknown[] = []
+    await runTask(
+      { tranche: 'plan', n: 2, agent: 'claude' },
+      deps({ ...prepared, recordStart: (subject, refusal) => void records.push([subject, refusal]) })
+    )
+    expect(records).toEqual([[{ tranche: 'plan', n: 2, issue: 480 }, null]])
+  })
+
+  it('a record that cannot be written changes nothing about the run', async () => {
+    const result = await runTask(
+      { tranche: 'plan', n: 2, agent: 'claude' },
+      deps({
+        ...prepared,
+        recordStart: (subject, refusal) =>
+          recordStart(subject, refusal, () => {
+            throw new Error('the Log is not writable')
+          })
+      })
+    )
+    expect(result.exitCode).toBe(0)
   })
 })

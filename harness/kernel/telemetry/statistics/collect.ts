@@ -14,16 +14,30 @@
  * sweep's end of it. A stored summary built with an older `SUMMARY_VERSION` is
  * read again whole from the server or from an intact local copy. A batch is not a run:
  * its events give a batch summary, kept apart and counted in no run figure.
+ * The command records of a start of a task or a batch are kept apart as well,
+ * once for each record, from both places.
  */
 
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
-import { createFolderSource, createOtlpSource, createReader, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import {
+  createFolderSource,
+  createOtlpSource,
+  createReader,
+  identityOf,
+  type OtelRecord
+} from '@attalabs/vinaya-log-sdk/reader'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { type BatchFact, batchFacts, isBatchRecord, summarizeBatchFacts } from './batch-summary'
-import { createStatisticsStore, type FolderPrint, type FolderPrintEntry, type StatisticsStore } from './store'
+import {
+  createStatisticsStore,
+  type FolderPrint,
+  type FolderPrintEntry,
+  type StartFact,
+  type StatisticsStore
+} from './store'
 import { type RunSummary, SUMMARY_VERSION, summarizeRun, summaryVersionOf, withSummaryVersion } from './summary'
 
 /** The route's own page bound (`apps/log-server/specs/server.md` § 5). */
@@ -137,6 +151,32 @@ const lostFiles = (before: FolderPrint, now: FolderPrint): boolean => {
 const isCommandRecord = (record: OtelRecord): boolean => record.name === E.commandCompleted
 
 const onlyCommands = (records: readonly OtelRecord[]): boolean => records.length > 0 && records.every(isCommandRecord)
+
+/** The record of a start, when this command record is one. Every other command's record gives `null`. */
+function startFactOf(record: OtelRecord): StartFact | null {
+  if (!isCommandRecord(record)) return null
+  const action = record.attributes[A.action]
+  const target = record.attributes[A.target]
+  const result = record.attributes[A.result]
+  if (action !== 'task_start' && action !== 'batch_start') return null
+  if (typeof target !== 'string' || (result !== 'ok' && result !== 'refused')) return null
+  const kind = record.attributes[A.errorType]
+  return {
+    eventId: record.eventId ?? identityOf(record),
+    at: new Date(Number(BigInt(record.time) / 1_000_000n)).toISOString(),
+    action,
+    target,
+    result,
+    kind: typeof kind === 'string' && kind !== '' ? kind : null
+  }
+}
+
+async function keepStarts(store: StatisticsStore, records: readonly OtelRecord[]): Promise<void> {
+  for (const record of records) {
+    const fact = startFactOf(record)
+    if (fact !== null) await store.putStart(fact)
+  }
+}
 
 /**
  * Whether the records hold the run's started event. Records without it are part of a run at most — the sweep writes
@@ -327,6 +367,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       if (stored !== null && lostFiles(before, print)) continue
     }
     const records = await readFolderRun(options.folder, runId)
+    await keepStarts(store, records)
     if (stored === null && onlyCommands(records)) {
       await store.saveFolderPrint(traceId, print)
       continue
@@ -362,6 +403,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       noRunStart += read.noRunStart
       for (const { summary, stored, whole } of read.reads) await keep(summary, stored, whole)
       for (const { traceId, facts } of read.batches) await keepBatch(store, traceId, facts)
+      for (const fact of read.starts) await store.putStart(fact)
       // Only now, with every summary of the stretch stored, does the position move.
       const pending: string[] = []
       for (const { runId, summary } of read.reads) {
@@ -395,6 +437,8 @@ type ServerRead = {
   unavailable: string[]
   /** Each batch with an event on the new pages, read whole. */
   batches: { traceId: string; facts: BatchFact[] }[]
+  /** Each record of a start on the new pages. */
+  starts: StartFact[]
 }
 
 /** Reads the server without storing anything: a failure anywhere leaves the store and its position as they were. */
@@ -409,8 +453,11 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
   // Traces with a record other than their run start or run span, with the run id one of those records carried.
   const changed = new Map<string, string | null>()
   const batchRuns = new Set<string>()
+  const starts: StartFact[] = []
   const note = async ({ documents }: Page): Promise<void> => {
     for (const record of await decode(documents)) {
+      const start = startFactOf(record)
+      if (start !== null) starts.push(start)
       if (isCommandRecord(record)) continue
       // A batch has no start to find: one of its events says to read it whole.
       if (isBatchRecord(record)) {
@@ -511,5 +558,5 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     }
     reads.push({ runId, summary, stored, whole: holdsRunStart(records) })
   }
-  return { runsRead, noRunStart, after: end, reads, unavailable: [...unavailable].sort(), batches }
+  return { runsRead, noRunStart, after: end, reads, unavailable: [...unavailable].sort(), batches, starts }
 }

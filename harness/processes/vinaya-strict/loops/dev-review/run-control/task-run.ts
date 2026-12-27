@@ -65,6 +65,15 @@ import {
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
 import { checkTaskDispatchReadiness as realCheckTaskDispatchReadiness } from '../driver/developer-dispatch.js'
 import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
+import {
+  recordStart,
+  startAlreadyRecorded,
+  type StartRecorder,
+  type StartRefusalKind,
+  startRefusalKind,
+  type StartSubject
+} from './start-refusal.js'
+import { parseTaskBranchIdentity } from '@harness/workflow/tools/task-contract/task-branch-identity.js'
 import { rulingRequestPaths } from '@harness/workflow/executing/developer/developer-turn-result.js'
 import { readTurnResultRecords, type TurnResultRecord } from '../driver/turn-result.js'
 import { markProcessUnattended, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
@@ -90,6 +99,26 @@ type OpenPrRef = NonNullable<ReturnType<typeof realFindOpenPrForBranch>>
  * direct caller (a test, `taskRunCommand`) catches it like any `Error`; the
  * command lets it propagate to `index.ts`'s own top-level catch. */
 export class RunTaskError extends Error {}
+
+/** The record of a start, re-exported for the `task run` command, which composes it around `runTask`. */
+export {
+  recordStart,
+  startAlreadyRecorded,
+  startRefusalKind,
+  type StartRecorder,
+  type StartRefusalKind,
+  type StartSubject
+}
+
+/** A refusal that says its own kind for the record of the start (`start-refusal.ts`), rather than leaving it to be read from the sentence. */
+export class RunTaskRefusedError extends RunTaskError {
+  constructor(
+    message: string,
+    readonly startRefusalKind: StartRefusalKind
+  ) {
+    super(message)
+  }
+}
 
 /** A run refused because the task's record names the removed runner: the typed reason, with the text it prints. */
 export class RemovedRunnerRefusedError extends RunTaskError {
@@ -248,6 +277,10 @@ export type RunTaskDeps = {
    * run's own readiness step decides those. Absent, no check is made.
    */
   checkReadiness?: (branch: string) => StartReadiness
+  /** Told the task's Issue as soon as the preparation has resolved it, so a later refusal can name it. */
+  resolvedIssue?: (issue: number) => void
+  /** Records that the task did start, right before the Engine is launched. Absent, nothing is recorded. */
+  recordStart?: StartRecorder
 }
 
 /** A `switched-<ISO time with ':' as '-'>[-<n>]` folder name read back as its time, or null when it is not one. */
@@ -414,7 +447,8 @@ export const defaultRunTaskDeps: RunTaskDeps = {
   removedRunnerRefusalReason: (issue) => removedRunnerRefusalReason(issue),
   widen: defaultWidenSurfaceDeps,
   cancelledCheckpoint: realCancelledCheckpoint,
-  checkReadiness: realCheckTaskDispatchReadiness
+  checkReadiness: realCheckTaskDispatchReadiness,
+  recordStart
 }
 
 /**
@@ -533,10 +567,13 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   const taskLabel = taskLabelFor(input)
   // Read before the preparation, which already freezes the brief on the Issue or widens its Surface.
   const pause = deps.hostPause?.() ?? null
-  if (pause !== null) throw new RunTaskError(`runTask: ${taskLabel} — ${hostPauseRefusalText(pause)}`)
+  if (pause !== null) {
+    throw new RunTaskRefusedError(`runTask: ${taskLabel} — ${hostPauseRefusalText(pause)}`, 'host_paused')
+  }
   const held = runTaskHoldRefusal(input, deps)
-  if (held !== null) throw new RunTaskError(`runTask: ${taskLabel} — ${held}`)
+  if (held !== null) throw new RunTaskRefusedError(`runTask: ${taskLabel} — ${held}`, startRefusalKind(held))
   const issue = await resolveIssueForRunTask(input, deps)
+  deps.resolvedIssue?.(issue)
 
   // A task its record says ran on the removed runner cannot be continued: refused before the Issue is assigned or
   // anything is written, and the record is left as it is.
@@ -565,8 +602,9 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // state. Only a driver ACTUALLY still running this task is still refused,
   // to avoid a genuinely concurrent second developer.
   if (existingPr && deps.isDriverAlive(issue)) {
-    throw new RunTaskError(
-      `runTask: ${taskLabel}'s developer branch \`${branch}\` already has an open pull request (#${existingPr.number}), and a driver is already running for it — refusing to start a second developer. Nothing needs running: that driver continues the task by itself, and \`vinaya task status\` shows where it is.`
+    throw new RunTaskRefusedError(
+      `runTask: ${taskLabel}'s developer branch \`${branch}\` already has an open pull request (#${existingPr.number}), and a driver is already running for it — refusing to start a second developer. Nothing needs running: that driver continues the task by itself, and \`vinaya task status\` shows where it is.`,
+      'task_running'
     )
   }
 
@@ -576,22 +614,25 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // decides what it waits for.
   if (deps.checkReadiness && existingPr === null && !input.widenSurface && !deps.hasPauseState(issue)) {
     const refusal = freshStartReadinessRefusal(deps.checkReadiness(branch))
-    if (refusal !== null) throw new RunTaskError(`runTask: ${taskLabel} — ${refusal}`)
+    if (refusal !== null) {
+      throw new RunTaskRefusedError(`runTask: ${taskLabel} — ${refusal}`, startRefusalKind(refusal))
+    }
   }
   // A cancelled Engine run is terminal: its checkpoint is never resumed, only set aside by the switch.
   const cancelled = await deps.cancelledCheckpoint?.(issue)
   if (cancelled) {
     // Loaded here: this module statically loads neither the Engine runner nor its agent packages.
     const { taskSwitchCommand } = await import('@harness/workflow/bin/run-lifecycle.js')
-    throw new RunTaskError(
-      `runTask: ${taskLabel} was cancelled at ${cancelled.consumedAt} and its Engine checkpoint is kept — a cancelled run is never resumed. To set that checkpoint aside and start the task anew on ${agent}, run \`${taskSwitchCommand(issue, agent)}\`.`
+    throw new RunTaskRefusedError(
+      `runTask: ${taskLabel} was cancelled at ${cancelled.consumedAt} and its Engine checkpoint is kept — a cancelled run is never resumed. To set that checkpoint aside and start the task anew on ${agent}, run \`${taskSwitchCommand(issue, agent)}\`.`,
+      'run_cancelled'
     )
   }
   // An Engine that cannot start refuses the run here, before the Issue is assigned or a runner recorded, naming the
   // cause and what to install; no other runner is offered.
   const engine = { ...defaultEngineRunnerDeps, ...deps.engine }
   const refusal = engineStartRefusal(engine.scriptPath(), engine.exists, engine.findBun)
-  if (refusal !== null) throw new RunTaskError(refusal)
+  if (refusal !== null) throw new RunTaskRefusedError(refusal, 'program_missing')
   // Every start path reaches this one call: the foreground command, the
   // detached child a `--background` start launches, and the Operator's
   // `task_start` tool all run `runTask` itself.
@@ -605,9 +646,19 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
       ...(input.flow ? { flow: input.flow } : {})
     },
     deps.engine,
-    () => deps.recordRunner?.(issue, 'vinaya-engine')
+    () => {
+      deps.recordRunner?.(issue, 'vinaya-engine')
+      deps.recordStart?.(startedSubject(input, issue, branch), null)
+    }
   )
   return { exitCode, task: issue, branch, prUrl: null, prNumber: null, finalDecision: null }
+}
+
+/** The task that did start, by both its addresses when both are known: the branch names the tranche of a task given by its Issue. */
+function startedSubject(input: RunTaskInput, issue: number, branch: string): StartSubject {
+  if ('tranche' in input) return { tranche: input.tranche, n: input.n, issue }
+  const identity = parseTaskBranchIdentity(branch)
+  return identity?.kind === 'tranche' ? { tranche: identity.tranche, n: identity.taskId, issue } : { issue }
 }
 
 // --- widen-surface continuation ---------------------------------------------

@@ -925,3 +925,54 @@ describe('batches', () => {
     expect(await store.batches()).toHaveLength(1)
   })
 })
+
+describe('refused starts are collected', () => {
+  function startDocument(runId: string, writer: string) {
+    const document = commandDocument(runId, writer)
+    const record = document.resourceLogs[0]!.scopeLogs[0]!.logRecords[0]!
+    record.attributes = [
+      str(A.action, 'task_start'),
+      str(A.target, 'issue:41'),
+      str(A.result, 'refused'),
+      str(A.errorType, 'task_held'),
+      ...stamp(writer)
+    ]
+    return document
+  }
+  test('a record found in the folder and on the server is kept once, and a second collect adds nothing', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    const document = startDocument('start-a', 'sa')
+    writeFolderFile(folder, 'start-a', 'logs', document)
+    route.add('started', 'start-a', document)
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    const store = createStatisticsStore(storeDir)
+    const kept = await store.starts()
+    expect(kept).toMatchObject([{ action: 'task_start', target: 'issue:41', result: 'refused', kind: 'task_held' }])
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(await store.starts()).toEqual(kept)
+  })
+
+  test('a record only the server holds is kept', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'start-b', startDocument('start-b', 'sb'))
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(await createStatisticsStore(storeDir).starts()).toHaveLength(1)
+  })
+
+  test('a folder with only such records gives no run summary', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'start-c', 'logs', startDocument('start-c', 'sc'))
+    const report = await collectSummaries({ folder, storeDir })
+    expect([report.runsRead, report.summariesAdded, report.noRunStart]).toEqual([0, 0, 0])
+    expect(await createStatisticsStore(storeDir).traceIds()).toEqual([])
+  })
+
+  test("a command's own end record is not kept", async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'command-d', 'logs', commandDocument('command-d', 'sd'))
+    await collectSummaries({ folder, storeDir })
+    expect(await createStatisticsStore(storeDir).starts()).toEqual([])
+  })
+})

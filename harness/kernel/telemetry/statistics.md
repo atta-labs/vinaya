@@ -120,6 +120,11 @@ One entry per round number seen on a `vinaya.round` span or a `vinaya.round.star
 
 **The report** counts `runsRead`, `summariesAdded`, `unfinished` (runs read whose run span has not ended) and `noRunStart` (runs read, or traces seen on the server, with no run start; a run id holding only command records is in neither count), and states the server outcome: `not-asked`, `read` with the position reached, or `failed` with its kind and message.
 
+**Records of a start.** The command records of a start of a task or a batch ([log.md](../log/log.md)) are kept in the store's `starts` folder, one file for each record, apart from the run summaries. They are read from the local copy and from the Log server alike, and a record found in both, or read again, is kept once. They make no run: a run id holding only such records is, like any other holding only command records, neither read as a run nor counted. No other command's record is kept. Records the saved server position had already passed are read from the local copy only.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/collect.ts contains:function startFactOf(record: OtelRecord): StartFact | null { -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/store.ts contains:const STARTS = 'starts' -->
+
 ## Batches
 
 A batch writes its events (`vinaya.batch.*`) to the Log under a run id of its own and no run start, so it is not a run: `summarizeRun` reads it as `null`. `summarizeBatch(records)` in `harness/kernel/telemetry/statistics/batch-summary.ts` turns the records of one batch into one batch summary. It is pure, and counts an event once by its event id, however many sources hold it.
