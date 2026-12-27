@@ -901,7 +901,15 @@ the same batch is accepted and adopts them. Killing the first process with
 SIGKILL ends only the first process: the current process goes on, becomes the
 first process at its next move, and keeps the source copy it runs from until it
 ends. A reboot ends the batch process:
-a person starts `batch run` again, with `--background` to run it detached once more.
+a person runs `vinaya task continue` (`loop.md`), or starts `batch run` again, with `--background` to run it detached once more.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-continue.ts contains:const handle = await deps.startBatch(found.scope, foregroundArgv(record)) -->
+`vinaya task continue` finds the batch by its process record, left with no live
+process, and starts it in the background with every option its record holds:
+tranche, agent, model, effort and capacity. The batch then continues its own
+tasks as described here, so the command starts none of the runs its dispatch
+claims name. A batch a person ended with `kill` can look the same as one a
+reboot ended: `vinaya task continue --list` shows what would be started first.
 
 A batch start that is not a move onto new source removes each batch source copy
 in the temporary folder that no running process names in its command line and
