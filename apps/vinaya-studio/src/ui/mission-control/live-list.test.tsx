@@ -899,6 +899,79 @@ describe('the connected list', () => {
     dom.window.close()
   })
 
+  it('keeps the rounds strip where the reader left it when it is resized', async () => {
+    const g = globalThis as Record<string, unknown>
+    const still = g.ResizeObserver
+    const resizes: Array<() => void> = []
+    g.ResizeObserver = class {
+      constructor(callback: () => void) {
+        resizes.push(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    // jsdom lays nothing out: a strip 200 wide holding 600 of rounds
+    const proto = window.HTMLElement.prototype
+    Object.defineProperty(proto, 'clientWidth', { configurable: true, get: () => 200 })
+    Object.defineProperty(proto, 'scrollWidth', { configurable: true, get: () => 600 })
+    try {
+      const rounds = [1, 2, 3].map((n) => round(n, [{ seat: 'developer', state: 'done' }]))
+      const state = stateOf([repo('widgets', [task(1, { rounds })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
+      const strip = container.querySelector('[data-round-strip]') as HTMLElement
+      const resize = () =>
+        act(async () => {
+          for (const run of resizes) run()
+        })
+      // at the newest: a resize keeps it in view
+      strip.scrollLeft = 400
+      await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
+      await resize()
+      expect(strip.scrollLeft).toBe(600)
+      // back on an earlier round: a resize leaves it there
+      strip.scrollLeft = 100
+      await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
+      await resize()
+      expect(strip.scrollLeft).toBe(100)
+      const earlier = container.querySelector('[aria-label="Earlier rounds"]') as HTMLElement
+      strip.scrollLeft = 0
+      await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
+      // the arrow with nowhere to go says so and can still hold the focus
+      expect(earlier.getAttribute('aria-disabled')).toBe('true')
+      expect(earlier.hasAttribute('disabled')).toBe(false)
+    } finally {
+      await act(async () => root.unmount())
+      delete (proto as unknown as Record<string, unknown>).clientWidth
+      delete (proto as unknown as Record<string, unknown>).scrollWidth
+      g.ResizeObserver = still
+    }
+  })
+
+  it('shows Line alone, with no view switch, in a narrow window that kept Console', async () => {
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    window.localStorage.setItem('vinaya-board-view', 'console')
+    const before = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(max-width: 1023px)',
+      addEventListener: () => {},
+      removeEventListener: () => {}
+    })) as never
+    try {
+      const state = stateOf([repo('widgets', [task(1)])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, keepView: true })))
+      expect(container.querySelector('[aria-label="Board view"]')).toBeNull()
+      expect(container.querySelector('[data-task-row]')).not.toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      window.matchMedia = before
+      window.localStorage.clear()
+    }
+  })
+
   it('opens the live feed in a drawer from the terminal button at the end of the counts bar, and closes it', async () => {
     const closed = renderToStaticMarkup(
       createElement(LiveList, { state: stateOf([repo('widgets', [task(1)])]), now: NOW })

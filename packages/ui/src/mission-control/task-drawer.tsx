@@ -226,7 +226,7 @@ function Standing({ task }: { task: TaskView }) {
   const prHref = isPullRequestUrl(task.prUrl) ? task.prUrl : null
   return (
     <div role='group' aria-label='Where it stands' className='flex flex-wrap items-center gap-x-5 gap-y-2 pt-0.5'>
-      <StatusMark kind='task' state={task.state} animated={!paused} />
+      <StatusMark kind='task' state={task.state} animated={!paused} whole />
       <span className='flex items-center gap-2'>
         {/* a number recorded with no state is a pull request all the same: only its state is not known */}
         {task.prState !== null || task.pr === null ? (

@@ -37,6 +37,8 @@ export type StatusMarkProps = Omit<React.HTMLAttributes<HTMLSpanElement>, 'child
     size?: StatusMarkSize
     /** Draws the icon alone. It then carries the status's name itself, on hover and in speech. */
     iconOnly?: boolean
+    /** The word is never cut: for a place that wraps rather than squeezes it. */
+    whole?: boolean
     /** Whether an icon that moves may move; a page's pause switch passes `false`. */
     animated?: boolean
     /** Words in place of the status's own, such as a count: the icon then keeps the status's name. */
@@ -54,6 +56,7 @@ export function StatusMark({
   mark,
   size = 'md',
   iconOnly = false,
+  whole = false,
   animated,
   children,
   className,
@@ -88,7 +91,7 @@ export function StatusMark({
           <Sign status={status} size={size} name={name} />
         )}
       </span>
-      {iconOnly ? null : <span className='truncate'>{children ?? word}</span>}
+      {iconOnly ? null : <span className={whole ? 'whitespace-nowrap' : 'truncate'}>{children ?? word}</span>}
     </span>
   )
 }

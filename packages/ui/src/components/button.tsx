@@ -55,6 +55,8 @@ type ButtonProps = React.ComponentProps<'button'> &
      * keeps its width, its name and the keyboard's focus. A link (`asChild`) has no such state.
      */
     loading?: boolean
+    /** A disabled button that keeps the keyboard's focus: said to be disabled, and faded as one. */
+    accessibleWhenDisabled?: boolean
   }
 
 /** While it works: its words and signs unseen, not gone, so it keeps its width and its name. */
@@ -68,10 +70,16 @@ function Button({
   asChild = false,
   loading = false,
   disabled,
+  accessibleWhenDisabled,
   children,
   ...props
 }: ButtonProps) {
-  const classes = cn(buttonVariants({ variant, size }), loading && !asChild && LOADING, className)
+  const classes = cn(
+    buttonVariants({ variant, size }),
+    loading && !asChild && LOADING,
+    accessibleWhenDisabled && disabled && !loading && 'cursor-not-allowed opacity-50',
+    className
+  )
   const data = { 'data-slot': 'button', 'data-variant': variant, 'data-size': size }
 
   // A link (or any element) passed with asChild keeps its own role: Ariakit's
@@ -99,7 +107,7 @@ function Button({
       aria-busy={loading || props['aria-busy']}
       // a button that turns `disabled` while it has the focus drops it, so a working one is only said to be
       disabled={loading || disabled}
-      accessibleWhenDisabled={loading && !disabled ? true : undefined}
+      accessibleWhenDisabled={loading && !disabled ? true : accessibleWhenDisabled}
     >
       {children}
       {loading ? (

@@ -1,18 +1,9 @@
 'use client'
 
-import {
-  isPullRequestUrl,
-  type ReviewerView,
-  type RoundView,
-  seatTitle,
-  type TaskView,
-  type TerminalFetch
-} from '@vinaya/mission-control'
+import { isPullRequestUrl, seatTitle, type TaskView, type TerminalFetch } from '@vinaya/mission-control'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { createContext, memo, type ReactNode, useContext, useState } from 'react'
 import {
-  ACTIVITY_GLYPH_STATE_LABELS,
-  ActivityGlyph,
   Alert,
   AlertAction,
   AlertDescription,
@@ -23,7 +14,6 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
   BreadcrumbSeparator,
-  Button,
   Card,
   DescriptionItem,
   DescriptionList,
@@ -38,11 +28,9 @@ import {
 } from '../components'
 import type { HeadingProps } from '../types'
 import {
-  clockText,
   durationText,
   elapsedBetween,
   elapsedSince,
-  percentText,
   tokenText,
   UNKNOWN_WORD as UNKNOWN,
   updateTimeText
@@ -50,7 +38,7 @@ import {
 import { NextLink } from '../lib/next-link'
 import { KeepPlace } from '../lib/keep-place'
 import { cn } from '../lib/utils'
-import { type BoardStatus, ConnectionNotice, seatMark, taskSentence } from './live-list'
+import { type BoardStatus, ConnectionNotice, taskSentence } from './live-list'
 import { useMotion } from './motion'
 import { confidenceText, RoundCard } from './round-card'
 import { PERSON_NEEDED_STATES } from './task-drawer'

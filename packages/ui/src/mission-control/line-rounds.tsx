@@ -205,6 +205,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
           className='mt-3.5'
           aria-label='Earlier rounds'
           disabled={!edges.earlier}
+          accessibleWhenDisabled
           onClick={() => step(-1)}
         >
           <ChevronLeft aria-hidden />
@@ -238,6 +239,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
           className='mt-3.5'
           aria-label='Later rounds'
           disabled={!edges.later}
+          accessibleWhenDisabled
           onClick={() => step(1)}
         >
           <ChevronRight aria-hidden />
