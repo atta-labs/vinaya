@@ -1403,23 +1403,25 @@ export async function assembleAndRenderBrief(
 
 /**
  * The tranche task id already carrying `issueNumber`, or `null` when the
- * tranche cannot be derived or no task in its forge-derived list carries
- * this Issue number yet — the pre-write render/validate gate's own way of
- * telling an ordinary edit of an existing tranche-attached task Issue (this
+ * repository is not known or no task in the tranche's forge-derived list
+ * carries this Issue number yet — the pre-write render/validate gate's own way
+ * of telling an ordinary edit of an existing tranche-attached task Issue (this
  * lookup succeeds; render it) apart from a brand-new `task_issue_create` still in
  * flight (no real Issue number exists yet to look up — genuinely circular,
- * left dormant the same way it always was).
+ * left dormant the same way it always was). A list that cannot be read throws
+ * the read's own error: it says nothing about whether the task is in it.
  */
-export async function resolveTrancheTaskId(trancheSlug: string, issueNumber: number): Promise<string | null> {
+export async function resolveTrancheTaskId(
+  trancheSlug: string,
+  issueNumber: number,
+  forgeReads?: Pick<TrancheForgeReads, 'tranche'>
+): Promise<string | null> {
   const repo = resolveRepo()
   if (!repo) return null
-  try {
-    const source = createForgeSource({ owner: repo.owner, repo: repo.repo })
-    const tranche = await source.getTranche(trancheSlug)
-    return tranche.tasks.find((t) => t.issue === issueNumber)?.id ?? null
-  } catch {
-    return null
-  }
+  const tranche = forgeReads
+    ? await forgeReads.tranche(trancheSlug)
+    : await createForgeSource({ owner: repo.owner, repo: repo.repo }).getTranche(trancheSlug)
+  return tranche.tasks.find((t) => t.issue === issueNumber)?.id ?? null
 }
 
 /**
