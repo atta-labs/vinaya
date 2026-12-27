@@ -18,8 +18,8 @@ import { LOOP_PATH } from './loop-glyph'
    up with it and out at the top, and the line of what Vinaya does follows from below, each of its lines lighting as it
    comes up into view, gone before the ring above the harness becomes Vinaya's mark. Once the mark is whole (the
    viewport's `data-hero-at-ring`), the title comes up above it, its letters flickering in.
-   The top bar slides away while the page scrolls down and comes back as soon as it scrolls up, and shows its logo and
-   its menus: no colour-scheme switch. */
+   The top bar slides away while the page scrolls down and comes back as soon as it scrolls up, whole from the
+   first frame. */
 
 const NAME = ['Vinaya', 'Development intelligence']
 /* the line after the name, word by word (each word lights as it comes up); "loop" draws its o's as the infinity */
@@ -61,13 +61,9 @@ const LINE_LIGHT = 0.3
 
 /* The top bar, found afresh each frame (its own component may re-render or remount): slid away by an inline
    transform, which no re-render of the bar overwrites since the bar sets no style of its own. It slides away while
-   the page scrolls down and back as it scrolls up, and stays while the mark's title is up. Over the hero it shows its
-   logo (the link home) and the menus, both still from the first frame; once the page is past the hero its
-   colour-scheme switch paints in, in its place, so nothing moves.
-   What shows is CSS (hero-core.css), keyed on this copy's server-rendered `data-portal-bar`, so the hidden part
-   is hidden from the first paint and on any node the bar mounts later; the loop only flips the key. */
+   the page scrolls down and back as it scrolls up, and stays while the mark's title is up. All of it shows from the
+   first frame, the colour-scheme switch too. */
 const BAR = '[data-bare]'
-const BAR_LATER = 'button[aria-label="Dark mode"]'
 const BAR_SLIDE = 'transform 600ms ease-out'
 
 /* "loop" with its two o's drawn as the hero's infinity (loop-glyph.js; styled in hero-core.css) */
@@ -162,13 +158,11 @@ export function HeroPortalCopy({
       const rect = track.getBoundingClientRect()
       const span = rect.height - window.innerHeight
       const scrolled = Math.max(0, Math.min(span, -rect.top))
-      const p = span > 0 ? scrolled / span : 0
       const atRing = viewport.dataset.heroAtRing === 'on'
       const away = rect.bottom <= 0
       if (!away || !left) words(now, scrolled)
       left = away
-      /* a hero one screen tall has no track to finish: it is past once it has scrolled out */
-      slideBar(-rect.top, span > 0 ? p >= 0.999 : -rect.top >= rect.height - 1, atRing)
+      slideBar(-rect.top, atRing)
     }
     const words = (now: number, scrolled: number) => {
       /* the words ride the page */
@@ -218,7 +212,7 @@ export function HeroPortalCopy({
         el.style.opacity = clamp01((h * 0.95 - top) / (h * LINE_LIGHT)).toFixed(3)
       }
     }
-    const slideBar = (pos: number, past: boolean, atRing: boolean) => {
+    const slideBar = (pos: number, atRing: boolean) => {
       /* the bar: away while scrolling down, back the moment the scroll turns up, and back with the mark's title */
       const bar = document.querySelector<HTMLElement>(BAR)
       if (bar) {
@@ -228,9 +222,6 @@ export function HeroPortalCopy({
         if (atRing) hidden = false
         const slid = hidden ? 'translateY(-100%)' : ''
         if (bar.style.transform !== slid) bar.style.transform = slid
-        setData(root, 'portalBar', past ? 'past' : 'hold')
-        // written only when it changes: setting `inert` every frame makes the browser redo its work for the whole bar
-        for (const el of bar.querySelectorAll<HTMLElement>(BAR_LATER)) if (el.inert !== !past) el.inert = !past
       }
       last = pos
     }
@@ -241,19 +232,17 @@ export function HeroPortalCopy({
       if (bar) {
         bar.style.transform = ''
         bar.style.transition = ''
-        for (const el of bar.querySelectorAll<HTMLElement>(BAR_LATER)) el.inert = false
       }
     }
   }, [firstScreen, timeline])
 
-  if (!worded) return <div ref={rootRef} data-portal-bar='hold' hidden />
+  if (!worded) return <div ref={rootRef} hidden />
 
   let k = 0
   let n = 0
   return (
     <div
       ref={rootRef}
-      data-portal-bar='hold'
       className='pointer-events-none absolute inset-0 z-2 overflow-hidden transition-opacity duration-500'
     >
       {/* as the mark closes (the viewport's `data-hero-title`, hero-scene.js): the title above it (the view aims
