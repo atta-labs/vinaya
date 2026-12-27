@@ -171,7 +171,7 @@ unchanged) and after every landed push, it rewrites the
 body's marked `VINAYA:BEYOND-SURFACE` block in the `## Scope` section from the
 branch's merge-base diff (`withBeyondSurfaceRecord` → `withBeyondSurfaceBlock`),
 replacing only that region the way it replaces the `**For:**` line, so a list
-the Developer writes never survives. The block is empty when no path is beyond
+the Developer writes never survives. That record is a listing, not a judgement, and is read from the worktree. The block is empty when no path is beyond
 the Surface, and written empty when the Surface, the worktree head or the merge
 base cannot be read, so a hand-written list never survives a read failure. The `surface-scope` check reads the same block from the body CI
 passes in, and the reviewers judge those files like any change. The
@@ -257,13 +257,13 @@ and gives the two next steps — restore each file as the default branch has it
 and publish again, or end the turn with a request to widen the Surface that
 names it. A file only the default branch moved, one a merge left open brings in
 as the merged commit has it, and a declared generated output are not refused;
-an ignored file in the hook folder is no change git reports, so it is not seen.
+a file in the hook folder that the default branch's `.gitignore` files or the operator's own ignore file name is no change, so it is not seen.
 An index mark that hides a tracked file is dropped before the changes are read,
 and the declared outputs are read from the default branch as the remote reports
 it. No read before the refusal starts a program inside a nested repository, and
-a listing of changed files that cannot be read refuses the call. These guards
-cover only the cases they name: the judgement still reads the
-worktree's own git folder, and a forged one can mislead it.
+a listing of changed files that cannot be read refuses the call. Whose change a
+file is, the judgement asks of the controller's own copy of the history, never
+of the worktree's git folder (the next paragraphs).
 A call that only settles a push already sent is not refused here. A hand edit
 of a generated output under the hook folder is put back before the commit, from
 the default branch or from a generated commit the controller itself recorded; a
@@ -279,6 +279,10 @@ replace the hooks. The
 changed paths are read with rename detection off, so a protected file moved
 away is listed under its old name.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:...(err instanceof ProtectedPathError ? { protectedPath: true } : {}), -->
+
+**Whose change a file is, is decided from a history no Developer can write.** At every check call and every publication the controller brings up to date a bare repository in the task's control folder (`tasks-execution/<task>/control/own-history.git`), which no Developer sandbox may write and which is kept over restarts. It fetches the default branch and the pushed task branch from the configured remote's address, taken from the controller's own record, and the task's head from the worktree by its path, names and content ids only (`--filter=blob:none`), and besides them the content of the default branch's `.gitignore` files; no read of the copy fetches a missing object. It shares no file with the worktree's git folder. The default branch's tip, the commit the changes are measured from (the publication range's rule, above), the committed changes, the merge base and the default branch's drift all come from that copy; Uncommitted changes are two listings added together. One is the worktree's own git, after its index is rebuilt. The other reads the worktree's files against the copy's head, with git of the copy and an index of the controller's own, so a line in the worktree's exclude file, a `.gitignore` the task wrote or a changed object in the worktree's git folder leaves no file out; a file is ignored there only by the default branch's `.gitignore` files and the operator's own ignore file. The refusal before anything of a branch runs, the Surface check after a ruling, and the list handed to the Broker at the push use this one judgement. An open merge counts only when the copy shows the default branch holding the merged commit and the task's own head not holding it, and what the worktree holds exactly as that commit does is what the merge brings in. A fetch from the worktree that fails or runs out of time twice, a commit the copy lacks after a finished fetch, or changes git cannot list, refuse the call as `own-history`, an ordinary refusal that counts. With no address of the remote the call refuses too. A copy git can no longer read is made afresh; a failure of the worktree keeps it. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/own-history.ts contains:export async function refreshOwnHistory( --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/own-history.ts contains:export function judgeOwnHistory( -->
+
+**A remote that does not answer makes a call wait only when the older copy shows something to refuse.** The call goes on with the copy it has, adding to the list every path a commit of the task's head outside the known tip changed, and counting no path as the default branch's (a declared generated output, as last read, stays exempt). A list with no protected path the Surface does not name and no path outside the Surface lets the call go on. Otherwise, and when there is no copy at all, the controller waits about ten seconds, tries the remote once more, and answers as an outage of the code host (`dependency_unavailable`, `after_reset`): nothing is published, and it counts neither as a refusal nor towards a review round. A control folder that cannot be written answers the same way, naming the real reason. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:const judgeOverCopy = async -->
 
 Before each Developer turn — on the Engine's `develop` step — the driver brings a moved default branch into the task
 branch, before it reads the turn's pre-head and base (`mergeMovedDefaultBranch`,
