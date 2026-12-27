@@ -1,0 +1,49 @@
+import { describe, expect, test } from 'bun:test'
+import type { RoundView, TaskView } from '@vinaya/mission-control'
+import { clockWindow, placeOf, roundEnd } from './clock-window'
+
+const MINUTE = 60_000
+const NOW = 1_000 * 15 * MINUTE
+
+const round = (over: Partial<RoundView>): RoundView => ({
+  n: 1,
+  startedAt: null,
+  endedAt: null,
+  wallMs: null,
+  outcome: null,
+  checksGreen: null,
+  agents: {},
+  seats: [],
+  confidence: null,
+  reviewers: [],
+  findings: null,
+  ...over
+})
+const task = (rounds: RoundView[], state: TaskView['state'] = 'running') => ({ rounds, state }) as TaskView
+
+describe('the clock axis', () => {
+  test('is never under an hour or over three', () => {
+    expect(NOW - clockWindow([], NOW).from).toBe(60 * MINUTE)
+    const old = clockWindow([task([round({ startedAt: NOW - 600 * MINUTE })])], NOW)
+    expect(NOW - old.from).toBe(180 * MINUTE)
+  })
+
+  test('holds a time outside it at its ends', () => {
+    const window = clockWindow([], NOW)
+    expect(placeOf(window, window.from - MINUTE)).toBe(0)
+    expect(placeOf(window, NOW + MINUTE)).toBe(1)
+    expect(placeOf(window, NOW - 30 * MINUTE)).toBe(0.5)
+  })
+
+  test('holds every seat inside its round', () => {
+    const seats = [{ seat: 'developer', state: 'done' as const, endedAt: NOW - MINUTE }]
+    const short = round({ startedAt: NOW - 60 * MINUTE, wallMs: 10 * MINUTE, outcome: 'green', seats })
+    expect(roundEnd(task([short]), short, NOW)).toBe(NOW - MINUTE)
+  })
+
+  test('runs an open round to now only while the task still runs', () => {
+    const open = round({ startedAt: NOW - 5 * MINUTE })
+    expect(roundEnd(task([open]), open, NOW)).toBe(NOW)
+    expect(roundEnd(task([open], 'presumed_dead'), open, NOW)).toBeNull()
+  })
+})

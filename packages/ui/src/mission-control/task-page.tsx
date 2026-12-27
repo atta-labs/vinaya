@@ -52,6 +52,7 @@ import { KeepPlace } from '../lib/keep-place'
 import { cn } from '../lib/utils'
 import { type BoardStatus, ConnectionNotice, seatMark, taskSentence } from './live-list'
 import { useMotion } from './motion'
+import { confidenceText, RoundCard } from './round-card'
 import { PERSON_NEEDED_STATES } from './task-drawer'
 import { roundTokens, runningMs, taskTokens, type TokenCount, trackerHref, waitedMs } from './task-facts'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
@@ -175,131 +176,9 @@ function WaitingNotice({ repository, task, now }: { repository: string; task: Ta
   )
 }
 
-function confidenceText(round: RoundView): string {
-  if (round.confidence != null) return percentText(round.confidence / 100)
-  return round.n === 1 ? 'not asked in round one' : UNKNOWN
-}
-
-/** A reviewer's blocking count and findings by severity, as one line; `null` when neither was recorded. */
-function verdictCounts(reviewer: ReviewerView): string | null {
-  const blocking = reviewer.blocking ?? (reviewer.shared ? null : reviewer.findings?.blocking)
-  const severities = reviewer.shared ? undefined : reviewer.findings?.severities
-  const findings = Object.entries(severities ?? {})
-    .map(([severity, count]) => `${count} ${severity}`)
-    .join(' · ')
-  const parts = [blocking != null ? `Blocking: ${blocking}` : null, findings ? `Findings: ${findings}` : null]
-  const line = parts.filter(Boolean).join(' · ')
-  return line === '' ? null : line
-}
-
-/** One seat's row in a round, pressed or not. */
-const SEAT_ROW = 'grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 px-2 py-1.5'
-
-function RoundCard({
-  round,
-  runStartedAt,
-  timeZone,
-  onChoose
-}: {
-  round: RoundView
-  runStartedAt: TaskView['startedAt']
-  timeZone: TaskView['timeZone']
-  onChoose?: (turn: TerminalTurn) => void
-}) {
-  const { paused } = useMotion()
-  return (
-    <FrameSurface className='flex w-75 shrink-0 flex-col overflow-hidden sm:w-90'>
-      <div className='flex flex-col gap-0.5 border-b border-border px-3.5 py-3'>
-        <div className='flex items-center justify-between gap-2.5'>
-          <PageHeading level={3} size='lg' weight='semibold' tone='foreground' className='m-0'>
-            Round {round.n}
-          </PageHeading>
-          {round.outcome ? (
-            <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0' />
-          ) : (
-            <Text as='span' size='xs' tone='muted'>
-              {UNKNOWN}
-            </Text>
-          )}
-        </div>
-        <Text as='span' size='xs' tone='muted'>
-          started {updateTimeText(round.startedAt, timeZone)} · {durationText(round.wallMs)}
-        </Text>
-      </div>
-      {round.seats.map(({ seat, state, startedAt, endedAt }) => {
-        const title = seatTitle(seat)
-        const reviewer = round.reviewers.find((reviewer) => reviewer.role === seat)
-        const counts = reviewer ? verdictCounts(reviewer) : null
-        const facts = (
-          <>
-            <span className='row-span-3 self-start'>
-              <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} animated={!paused} />
-            </span>
-            <Text as='span' size='sm' className='truncate'>
-              {title}
-            </Text>
-            {reviewer ? (
-              <StatusMark
-                kind='verdict'
-                state={reviewer.outcome}
-                size='sm'
-                className='font-mono whitespace-nowrap'
-                data-verdict={reviewer.outcome}
-              />
-            ) : (
-              <span />
-            )}
-            <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
-              {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
-              {durationText(elapsedBetween(startedAt, endedAt))}
-            </Text>
-            <Text
-              as='span'
-              size='xs'
-              family='mono'
-              tone='muted'
-              className='col-span-2 min-h-lh truncate'
-              data-seat-detail
-              {...(reviewer ? { 'data-verdict-counts': '' } : {})}
-            >
-              {seat === 'developer' ? `confidence ${confidenceText(round)}` : (counts ?? '')}
-            </Text>
-          </>
-        )
-        // Every seat row is one fixed grid of three lines: the name and the verdict, the times at the row's full width,
-        // and the seat's detail (the developer's confidence, a reviewer's counts), kept even when empty, so every row has
-        // one height and the rows of every round card line up with each other.
-        return (
-          <div key={seat} className='border-b border-border px-1.5 py-1 last:border-b-0' data-seat-row={seat}>
-            {onChoose ? (
-              <Button
-                variant='ghost'
-                size='block'
-                className={SEAT_ROW}
-                aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
-                onClick={() => {
-                  onChoose({
-                    seat: title,
-                    round: round.n,
-                    startedAt: startedAt ?? runStartedAt ?? null,
-                    endedAt: endedAt ?? null
-                  })
-                }}
-              >
-                {facts}
-              </Button>
-            ) : (
-              <div className={SEAT_ROW}>{facts}</div>
-            )}
-          </div>
-        )
-      })}
-    </FrameSurface>
-  )
-}
-
 /** The run's rounds: drawn again when the task changes, not when the clock ticks. */
 const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoose?: (turn: TerminalTurn) => void }) {
+  const picture = useContext(PictureContext)
   const latest = task.rounds.at(-1)?.n ?? 0
   const unreached = Math.max(0, (task.roundLimit ?? latest) - latest)
   return (
@@ -319,6 +198,8 @@ const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoo
           {task.rounds.map((round) => (
             <RoundCard
               key={round.n}
+              picture={picture}
+              className='w-75 shrink-0 sm:w-90'
               round={round}
               runStartedAt={task.startedAt}
               timeZone={task.timeZone}

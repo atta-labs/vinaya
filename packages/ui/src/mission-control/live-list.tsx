@@ -16,6 +16,8 @@ import {
   TaskStateIcon,
   Text,
   Toggle,
+  ToggleGroup,
+  ToggleGroupItem,
   toneClasses
 } from '../components'
 import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
@@ -32,6 +34,8 @@ import {
   type TaskStateName,
   type TaskView
 } from '@vinaya/mission-control'
+import { ClockView } from './board-clock'
+import { ConsoleView } from './board-console'
 import { ClockContext } from './line-rounds'
 import { LineRow } from './line-row'
 import { useMotion } from './motion'
@@ -603,6 +607,34 @@ export type LiveListProps = {
   ages?: AgeDetail
 }
 
+/** How the board draws its tasks. */
+const BOARD_VIEWS = { line: 'Line', clock: 'Clock', console: 'Console' } as const
+export type BoardView = keyof typeof BOARD_VIEWS
+
+/** Where the browser keeps the view last picked. */
+const VIEW_KEY = 'vinaya-board-view'
+
+function useBoardView(initial: BoardView): [BoardView, (view: BoardView) => void] {
+  const [view, setView] = useState(initial)
+  useEffect(() => {
+    try {
+      const kept = window.localStorage.getItem(VIEW_KEY)
+      if (kept && Object.hasOwn(BOARD_VIEWS, kept)) setView(kept as BoardView)
+    } catch {
+      // a browser that keeps nothing starts on the first view
+    }
+  }, [])
+  const pick = useCallback((next: BoardView) => {
+    setView(next)
+    try {
+      window.localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      // the pick still holds for this page
+    }
+  }, [])
+  return [view, pick]
+}
+
 /** The presentational list: the projected picture in, rows out. */
 export function LiveList({
   state: full,
@@ -612,6 +644,7 @@ export function LiveList({
   links,
   ages = 'unit'
 }: LiveListProps) {
+  const [view, setView] = useBoardView('line')
   const [feedOpen, setFeedOpen] = useState(false)
   const status = boardStatus(full)
   const reconnect = useReconnect(status, full.phase === 'failed' ? onRetry : undefined)
@@ -659,48 +692,56 @@ export function LiveList({
         className='@container/board flex min-w-0 flex-col gap-2 p-2 lg:gap-4 lg:px-7 lg:pt-5 lg:pb-7'
         data-board-part='board'
       >
-        <Frame className='grid grid-cols-2 @min-[500px]/board:grid-cols-3 @min-[1180px]/board:flex'>
-          <div role='group' aria-label='Counts' className='contents' data-board-part='counts'>
-            {COUNT_STATES.map((name) => {
-              const count = counts[name]
-              const pressed = shown === name
-              const bright = name === 'needs_you' && count > 0
-              return (
-                <Toggle
-                  key={name}
-                  variant={bright ? 'tile-alert' : 'tile'}
-                  pressed={pressed}
-                  disabled={count === 0}
-                  onPressedChange={(on) => setShown(on ? name : null)}
-                  aria-label={
-                    !counted
-                      ? `${countLabel(name)}: not known`
-                      : count === 0
-                        ? `0 ${countLabel(name)}`
-                        : `${count} ${countLabel(name)}: ${pressed ? 'show every task' : 'show only these'}`
-                  }
-                  data-count={name}
-                  data-bright={bright ? '' : undefined}
-                  data-texture={bright ? undefined : CONTAINER_MATERIAL}
-                  className={cn(
-                    'h-12 min-w-0 justify-start gap-1 px-2 @min-[1180px]/board:h-15 @min-[1180px]/board:flex-1 @min-[1180px]/board:gap-2 @min-[1180px]/board:px-5 [&_[data-slot=stat-label]]:text-sm',
-                    !bright && textureClass(CONTAINER_MATERIAL, CONTAINER_TONE)
-                  )}
-                >
-                  <TaskStateIcon state={name} size='md' animated={false} className='border-transparent text-current' />
-                  <Stat
-                    layout='row'
-                    size='md'
-                    emphasis
-                    value={counted ? count : null}
-                    label={STATUS_TABLE.task[name].word}
-                    className='min-w-0 gap-1 @min-[1180px]/board:gap-2.5'
-                  />
-                </Toggle>
-              )
-            })}
-          </div>
-        </Frame>
+        {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
+        {view === 'console' ? null : (
+          <Frame className='grid grid-cols-2 @min-[500px]/board:grid-cols-3 @min-[1180px]/board:flex'>
+            <div role='group' aria-label='Counts' className='contents' data-board-part='counts'>
+              {COUNT_STATES.map((name) => {
+                const count = counts[name]
+                const pressed = shown === name
+                const bright = name === 'needs_you' && count > 0
+                return (
+                  <Toggle
+                    key={name}
+                    variant={bright ? 'tile-alert' : 'tile'}
+                    pressed={pressed}
+                    disabled={count === 0}
+                    onPressedChange={(on) => setShown(on ? name : null)}
+                    aria-label={
+                      !counted
+                        ? `${countLabel(name)}: not known`
+                        : count === 0
+                          ? `0 ${countLabel(name)}`
+                          : `${count} ${countLabel(name)}: ${pressed ? 'show every task' : 'show only these'}`
+                    }
+                    data-count={name}
+                    data-bright={bright ? '' : undefined}
+                    data-texture={bright ? undefined : CONTAINER_MATERIAL}
+                    className={cn(
+                      'h-12 min-w-0 justify-start gap-1 px-2 @min-[1180px]/board:h-15 @min-[1180px]/board:flex-1 @min-[1180px]/board:gap-2 @min-[1180px]/board:px-5 [&_[data-slot=stat-label]]:text-sm',
+                      !bright && textureClass(CONTAINER_MATERIAL, CONTAINER_TONE)
+                    )}
+                  >
+                    <TaskStateIcon
+                      state={name}
+                      size='md'
+                      animated={false}
+                      className='border-transparent text-current'
+                    />
+                    <Stat
+                      layout='row'
+                      size='md'
+                      emphasis
+                      value={counted ? count : null}
+                      label={STATUS_TABLE.task[name].word}
+                      className='min-w-0 gap-1 @min-[1180px]/board:gap-2.5'
+                    />
+                  </Toggle>
+                )
+              })}
+            </div>
+          </Frame>
+        )}
         <ConnectionNotice
           status={status}
           className='rounded-xl bg-card px-4 py-3.5 lg:px-6'
@@ -730,20 +771,36 @@ export function LiveList({
             <Heading level={2} variant='subtitle'>
               Tasks
             </Heading>
-            <Toggle
-              variant='outline'
-              pressed={feedOpen}
-              onPressedChange={setFeedOpen}
-              aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-              title={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-              data-board-control='feed'
-              className='h-11 w-full bg-background @min-[700px]/board:h-9 @min-[700px]/board:w-auto @min-[700px]/board:px-3'
-            >
-              <SquareTerminal aria-hidden />
-              Terminal
-            </Toggle>
+            <span className='flex w-full flex-wrap items-center gap-2 @min-[700px]/board:w-auto'>
+              <ToggleGroup
+                type='single'
+                variant='outline'
+                size='sm'
+                aria-label='Board view'
+                value={view}
+                onValueChange={(next) => setView(next as BoardView)}
+              >
+                {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => (
+                  <ToggleGroupItem key={name} value={name}>
+                    {BOARD_VIEWS[name]}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <Toggle
+                variant='outline'
+                pressed={feedOpen}
+                onPressedChange={setFeedOpen}
+                aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
+                title={feedOpen ? 'Close the live feed' : 'Open the live feed'}
+                data-board-control='feed'
+                className='h-11 w-full bg-background @min-[700px]/board:h-9 @min-[700px]/board:w-auto @min-[700px]/board:px-3'
+              >
+                <SquareTerminal aria-hidden />
+                Terminal
+              </Toggle>
+            </span>
           </div>
-          {rows.length === 0 ? (
+          {(view === 'console' ? allRows : rows).length === 0 ? (
             <FrameSurface className='flex flex-col'>
               <div className='flex flex-1 flex-col' data-board-part='list'>
                 <StatePanel
@@ -759,19 +816,45 @@ export function LiveList({
             </FrameSurface>
           ) : (
             <ClockContext.Provider value={clock}>
-              <ul aria-label='Tasks' className='flex flex-col gap-2' data-board-part='list'>
-                {rows.map(({ repository, task }) => (
-                  <LineRow
-                    key={`${repository.id}:${task.task}`}
-                    task={task}
-                    repositoryId={repository.id}
-                    repository={repositoryName(repository)}
-                    selected={selection?.open === true && selectedRepository === repository && selectedTask === task}
-                    animated={!motionPaused}
-                    onOpen={open}
-                  />
-                ))}
-              </ul>
+              {view === 'clock' ? (
+                <ClockView
+                  rows={rows.map(({ repository, task }) => ({
+                    repositoryId: repository.id,
+                    repository: repositoryName(repository),
+                    task
+                  }))}
+                  now={now}
+                  onOpen={open}
+                />
+              ) : view === 'console' ? (
+                <ConsoleView
+                  rows={allRows.map(({ repository, task }) => ({
+                    repositoryId: repository.id,
+                    repository: repositoryName(repository),
+                    task
+                  }))}
+                  zeroStates={COUNT_STATES.filter((name) => counts[name] === 0)}
+                  now={now}
+                  links={links}
+                  animated={!motionPaused}
+                  onOpen={open}
+                  feed={<LiveFeed state={state} />}
+                />
+              ) : (
+                <ul aria-label='Tasks' className='flex flex-col gap-2' data-board-part='list'>
+                  {rows.map(({ repository, task }) => (
+                    <LineRow
+                      key={`${repository.id}:${task.task}`}
+                      task={task}
+                      repositoryId={repository.id}
+                      repository={repositoryName(repository)}
+                      selected={selection?.open === true && selectedRepository === repository && selectedTask === task}
+                      animated={!motionPaused}
+                      onOpen={open}
+                    />
+                  ))}
+                </ul>
+              )}
             </ClockContext.Provider>
           )}
         </Frame>

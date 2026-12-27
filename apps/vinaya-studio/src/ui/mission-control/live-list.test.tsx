@@ -530,8 +530,13 @@ describe('the counts bar', () => {
 describe('choosing a count', () => {
   it("shows only that state's rows, every row again when pressed twice, and never a count of zero", async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>')
-    const saved = { window: globalThis.window, document: globalThis.document }
-    Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+    const saved = { window: globalThis.window, Node: globalThis.Node, document: globalThis.document }
+    Object.assign(globalThis, {
+      window: dom.window,
+      Node: dom.window.Node,
+      document: dom.window.document,
+      IS_REACT_ACT_ENVIRONMENT: true
+    })
     try {
       const container = dom.window.document.getElementById('root') as HTMLElement
       const root = createRoot(container)
@@ -708,12 +713,14 @@ describe('what the page says about its connection', () => {
     const { requestAnimationFrame, cancelAnimationFrame } = globalThis
     const saved = {
       window: globalThis.window,
+      Node: globalThis.Node,
       document: globalThis.document,
       requestAnimationFrame,
       cancelAnimationFrame
     }
     Object.assign(globalThis, {
       window: dom.window,
+      Node: dom.window.Node,
       document: dom.window.document,
       // a press that moves the focus asks for a frame; this test needs none drawn
       requestAnimationFrame: () => 0,

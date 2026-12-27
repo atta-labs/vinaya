@@ -1,0 +1,235 @@
+'use client'
+
+/**
+ * The board's Clock view: every task on one time axis. A box is a round and a bar in it is one seat's turn, each at its
+ * recorded time, so the gap between two bars is a wait.
+ */
+import { seatTitle, type TaskView } from '@vinaya/mission-control'
+import { ACTIVITY_GLYPH_STATE_LABELS, Button, FrameSurface, StatusMark, Text } from '../components'
+import { clockText, percentText, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
+import { cn } from '../lib/utils'
+import { type ClockWindow, clockWindow, placeOf, roundEnd } from './clock-window'
+import { lastSignClass, lastSignText, nowClass, ROW_EDGES, roundStatus, type Seat, taskSentence } from './task-words'
+
+export type BoardRow = { repositoryId: string; repository: string; task: TaskView }
+
+const BAR_FILL: Record<Seat['state'], string> = {
+  not_started: 'bg-muted-foreground/30',
+  working: 'bg-foreground',
+  done: 'bg-success',
+  changes_requested: 'bg-destructive',
+  needs_you: 'bg-warning-ink',
+  no_word: 'bg-muted-foreground/60',
+  no_verdict: 'bg-muted-foreground/60'
+}
+
+const COLUMNS =
+  '@min-[1100px]/board:grid-cols-[minmax(0,320px)_minmax(0,1fr)_minmax(0,240px)] @min-[1100px]/board:gap-x-4'
+
+const at = (window: ClockWindow, time: number) => percentText(placeOf(window, time))
+const width = (window: ClockWindow, from: number, to: number) =>
+  percentText(placeOf(window, to) - placeOf(window, from))
+
+/** One task's rounds on the axis. */
+function Track({ row, window, now }: { row: BoardRow; window: ClockWindow; now: number }) {
+  const { task } = row
+  const rounds = [...task.rounds].sort((a, b) => a.n - b.n)
+  const latest = rounds.at(-1)?.n
+  const timed = rounds.flatMap((round) => {
+    const end = roundEnd(task, round, now)
+    return round.startedAt === null || end === null ? [] : [{ round, start: round.startedAt, end }]
+  })
+  const shown = timed.filter(({ end }) => end > window.from)
+  const note =
+    rounds.length === 0
+      ? 'No round yet'
+      : timed.length === 0
+        ? 'Round times unknown'
+        : shown.length === 0
+          ? 'Its rounds ended before this stretch'
+          : null
+  return (
+    <div className='relative min-h-22 min-w-0 self-stretch' data-cell='track'>
+      {window.ticks.map((tick) => (
+        <span key={tick} aria-hidden className='absolute inset-y-0 w-px bg-border' style={{ left: at(window, tick) }} />
+      ))}
+      <span aria-hidden className='absolute inset-y-0 right-0 w-px bg-ring' />
+      {note ? (
+        <Text as='span' size='xs' tone='muted' className='absolute inset-y-0 left-2 flex items-center'>
+          {note}
+        </Text>
+      ) : null}
+      <ul aria-label={`Rounds of task ${task.task}`} className='m-0 list-none p-0'>
+        {shown.map(({ round, start, end }) => {
+          const status = roundStatus(task, round, round.n === latest)
+          const from = Math.max(start, window.from)
+          return (
+            <li
+              key={round.n}
+              className='absolute inset-y-1 flex min-w-6 flex-col gap-1 overflow-hidden rounded-md border border-border bg-muted/40 px-1 py-1'
+              style={{ left: at(window, from), width: width(window, from, end) }}
+              title={`Round ${round.n}: ${status.word}`}
+              data-clock-round={round.n}
+            >
+              <Text as='span' size='2xs' weight='semibold' tone='foreground' className='whitespace-nowrap'>
+                R{round.n} <span className={status.ink}>{status.word}</span>
+              </Text>
+              {round.seats.map((seat) => {
+                const began = seat.startedAt ?? null
+                const ended = seat.endedAt ?? (seat.state === 'working' ? now : null)
+                const words = `${seatTitle(seat.seat)}: ${ACTIVITY_GLYPH_STATE_LABELS[seat.state]}, ${clockText(began, task.timeZone)} to ${clockText(seat.endedAt ?? null, task.timeZone)}`
+                const left = began === null ? null : Math.max(began, from)
+                return (
+                  <span key={seat.seat} className='relative h-2 shrink-0' title={words}>
+                    <span className='sr-only'>{words}</span>
+                    {left !== null && ended !== null && ended > from && end > from ? (
+                      <span
+                        aria-hidden
+                        className={cn('absolute inset-y-0 min-w-2 rounded-full', BAR_FILL[seat.state])}
+                        style={{
+                          left: percentText((left - from) / (end - from)),
+                          width: percentText(Math.max(0, Math.min(ended, end) - left) / (end - from))
+                        }}
+                      />
+                    ) : null}
+                  </span>
+                )
+              })}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+/** The facts of one task beside its track: what the Line view's row says. */
+function Facts({ row, onOpen }: { row: BoardRow; onOpen: Open }) {
+  const { task, repository, repositoryId } = row
+  const title = taskSentence(task.title)
+  const sources = task.sources ?? []
+  return (
+    <div className='grid min-w-0 grid-cols-[2rem_minmax(0,1fr)] content-start gap-x-3'>
+      <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={false} />
+      <div className='flex min-w-0 flex-col gap-1'>
+        <Button
+          variant='link'
+          size='block'
+          title={task.title ?? title}
+          aria-haspopup='dialog'
+          className='min-w-0'
+          onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
+        >
+          <Text as='span' size='md' weight='semibold' tone='foreground' leading='snug' className='wrap-anywhere'>
+            {title}
+          </Text>
+        </Button>
+        <Text as='div' size='xs' family='mono' tone='muted' className='flex flex-wrap gap-x-2 wrap-anywhere'>
+          <span className='text-foreground'>{repository}</span>
+          <span>#{task.task}</span>
+          <span>{task.model ?? 'model unknown'}</span>
+          <span>{task.machine ?? 'machine unknown'}</span>
+          {task.group ? <span>{task.group}</span> : null}
+          {task.milestone ? <span>{task.milestone}</span> : null}
+          {sources.length > 0 ? (
+            <span className='underline decoration-dotted' title={sources.join('\n')}>
+              {sources.length} {sources.length === 1 ? 'source' : 'sources'}
+            </span>
+          ) : null}
+        </Text>
+      </div>
+    </div>
+  )
+}
+
+/** What is happening now, how old the last sign is, and where the task stands against its limit. */
+function Now({ row, now, onOpen }: { row: BoardRow; now: number; onOpen: Open }) {
+  const { task, repositoryId } = row
+  const last = Math.max(0, ...task.rounds.map((round) => round.n))
+  return (
+    <div className='flex min-w-0 flex-col gap-1'>
+      <Text as='p' size='sm' leading='snug' className={cn('m-0', nowClass(task))}>
+        {task.nowLine || UNKNOWN}
+      </Text>
+      <Text as='span' size='xs' family='mono' className={lastSignClass(task)}>
+        {lastSignText(now, task)}
+      </Text>
+      <Text as='span' size='xs' tone='muted'>
+        Round {last} of {task.roundLimit ?? UNKNOWN}, {task.pr === null ? 'no pull request yet' : `PR ${task.pr}`}
+      </Text>
+      {task.state === 'needs_you' ? (
+        <Button
+          size='sm'
+          aria-haspopup='dialog'
+          className='self-start'
+          data-board-control='decision'
+          onClick={(event) => onOpen(repositoryId, task.task, event.currentTarget)}
+        >
+          See the decision
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+type Open = (repository: string, task: number, button: HTMLButtonElement) => void
+
+export function ClockView({ rows, now, onOpen }: { rows: BoardRow[]; now: number; onOpen: Open }) {
+  const window = clockWindow(
+    rows.map((row) => row.task),
+    now
+  )
+  const zone = rows[0]?.task.timeZone
+  const time = (value: number) => clockText(value, zone).slice(0, 5)
+  return (
+    <div className='flex flex-col gap-2' data-board-part='clock'>
+      <FrameSurface className={cn('hidden px-4 py-2 @min-[1100px]/board:grid', COLUMNS)}>
+        <Text as='span' size='sm' tone='muted'>
+          Task
+        </Text>
+        <div aria-hidden className='relative min-h-6'>
+          {window.ticks.map((tick) => (
+            <Text
+              key={tick}
+              as='span'
+              size='xs'
+              family='mono'
+              tone='muted'
+              className='absolute -translate-x-1/2 whitespace-nowrap'
+              style={{ left: at(window, tick) }}
+            >
+              {time(tick)}
+            </Text>
+          ))}
+          <Text as='span' size='xs' family='mono' weight='bold' tone='accent' className='absolute right-0'>
+            {time(now)}
+          </Text>
+        </div>
+        <Text as='span' size='sm' tone='muted'>
+          Now
+        </Text>
+      </FrameSurface>
+      <ul aria-label='Tasks' className='m-0 flex list-none flex-col gap-2 p-0' data-board-part='list'>
+        {rows.map((row) => (
+          <li
+            key={`${row.repositoryId}:${row.task.task}`}
+            data-task-row=''
+            data-task={row.task.task}
+            data-state={row.task.state}
+            className='flex flex-col'
+          >
+            <FrameSurface className={cn('grid grid-cols-1 gap-3 px-4 py-3', COLUMNS, ROW_EDGES[row.task.state])}>
+              <Facts row={row} onOpen={onOpen} />
+              <Track row={row} window={window} now={now} />
+              <Now row={row} now={now} onOpen={onOpen} />
+            </FrameSurface>
+          </li>
+        ))}
+      </ul>
+      <Text as='p' size='xs' tone='muted' className='m-0 px-4 pb-1'>
+        Each box is a round and each bar one seat's turn, at its recorded time ({zone ?? 'UTC'}), from{' '}
+        {time(window.from)}. The gap between two bars is a wait.
+      </Text>
+    </div>
+  )
+}
