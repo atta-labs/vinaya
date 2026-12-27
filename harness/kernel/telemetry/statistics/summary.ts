@@ -780,6 +780,8 @@ function pauseEntriesOf(records: readonly OtelRecord[]): Figure<readonly PauseEn
   return known(entries)
 }
 
+export const NOT_REVIEWED = 'not_reviewed'
+
 /** Verdict events have their own identities even when successive reviews share a round number. */
 function reviewsOf(records: readonly OtelRecord[]): {
   reviews: ReviewSummary[]
@@ -810,7 +812,8 @@ function reviewsOf(records: readonly OtelRecord[]): {
     const findingSeats = strings(a, A.findingSeats) ?? []
     seats.forEach((seat, i) => {
       const verdict = verdicts[i]
-      if (seat === '' || verdict === undefined || verdict === '') return
+      // `not_reviewed` records that the seat returned no verdict.
+      if (seat === '' || verdict === undefined || verdict === '' || verdict === NOT_REVIEWED) return
       pending.set(seat, { record, verdict })
       if (seat === 'security') {
         const count = blocking.filter(

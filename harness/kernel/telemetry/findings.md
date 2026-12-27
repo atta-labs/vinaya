@@ -81,7 +81,7 @@ Each finding carries its kind, key, count, denominator and `per`, rate, the runs
 
 ## Quiet
 
-`quiet` states the start of the finding's newest run (`since`) and how many kept runs that could have shown it started after that (`laterRuns`). A run could have shown a finding when it holds the figure the finding is counted from and its denominator is not zero; every run could have shown a severe run. Quiet is a date and a number, not a verdict: a finding can be quiet and not fixed, and the text says so.
+`quiet` states the start of the finding's newest run (`since`) and how many kept runs that could have shown it started after that (`laterRuns`). A run could have shown a finding when it holds the figure the finding is counted from and its denominator is not zero; every run could have shown a severe run. For a lost-time finding `since` is the last time it was seen, and a run could have shown it when it holds a review (for a send-back), has its pauses listed or had none (for a stop), or merged (for a merge wait). Quiet is a date and a number, not a verdict: a finding can be quiet and not fixed, and the text says so.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:return c.count !== null && c.denominator !== 0 -->
 
@@ -97,7 +97,7 @@ Each finding carries its kind, key, count, denominator and `per`, rate, the runs
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:status: 'not-enough-data' -->
 
-- **One severe event is enough.** A revert, an incident or a merge with blocking remarks in the last security verdict makes a `severe-run` finding. Only verdicts of runs on the same pull request count, or of the run itself when it names none. When the merge time is known, subsequent verdicts do not affect that finding. Security blockers that prevented a merge are work done by the security reviewer and appear in the security summary.
+- **One severe event is enough.** A revert, an incident or a merge with blocking remarks in the last security verdict makes a `severe-run` finding. Only verdicts of runs on the same pull request count, or of the run itself when it names none. When the merge time is known, subsequent verdicts do not affect that finding. A verdict with no recorded time counts unless its run started after the merge. A seat that returned no verdict (`not_reviewed`) gives none. Security blockers that prevented a merge are work done by the security reviewer and appear in the security summary.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:kind: 'severe-run', -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:bySeat.security?.blocking -->
@@ -112,7 +112,7 @@ Severe runs come first, by key. Lost-time findings follow, ordered by measured m
 
 ## The short list
 
-`vinaya findings` starts with the damage after merge or says none was recorded. It states the period and prints up to five problem lines in order. Each line includes its stable key, whole minutes or how many times are missing, its count, affected tasks and the last day it was seen. The security line counts tasks that received blocking security remarks and how many of those tasks' latest security verdicts approved. The immediate-refusal line counts recorded tool refusals and affected tasks, including refusals below the individual finding threshold. The remaining count includes every finding left for the full list. The full list includes the individual refusal, pause frequency and slow-task findings. `--json` holds the period, both summary counts and every finding within the period. The text shows a control or formatting character of a recorded value as an escape and doubles a backslash, so a recorded value never starts a line of its own.
+`vinaya findings` starts with the damage after merge or says none was recorded. It states the period and prints up to five problem lines in order. A problem is a lost-time finding: a finding with no measured loss is never among them, however few losses there are, and is counted among the remaining ones. With no loss the text says so. Each line includes its stable key, whole minutes or how many times are missing, its count, affected tasks and the last day it was seen. The security line counts tasks that received blocking security remarks and how many of those tasks' latest security verdicts approved. The immediate-refusal line counts recorded tool refusals and affected tasks, including refusals below the individual finding threshold. The remaining count includes every finding left for the full list. The full list includes the individual refusal, pause frequency and slow-task findings. `--json` holds the period, both summary counts and every finding within the period. The text shows a control or formatting character of a recorded value as an escape and doubles a backslash, so a recorded value never starts a line of its own.
 
 <!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:const SHORT_LIST = 5 -->
 

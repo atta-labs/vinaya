@@ -558,6 +558,20 @@ describe('reviews of a run', () => {
     expect(summary?.securityVerdicts).toEqual([{ at: iso(150), approved: false, blocking: 1 }])
   })
 
+  test('a seat that returned no verdict neither completes a review nor clears a security blocker', () => {
+    const summary = summarizeRun([
+      ...baseRun(),
+      verdict(150, {
+        [A.verdicts]: ['approve', 'changes_requested'],
+        [A.findingBlocking]: [true],
+        [A.findingSeats]: ['security']
+      }),
+      verdict(160, { [A.roundNumber]: 2, [A.verdicts]: ['approve', 'not_reviewed'] })
+    ])
+    expect(summary?.reviews?.map(({ at }) => at)).toEqual([iso(150)])
+    expect(summary?.securityVerdicts).toEqual([{ at: iso(150), approved: false, blocking: 1 }])
+  })
+
   test('reads the pause start and the approval, publication end and merge', () => {
     const summary = summarizeRun([
       ...baseRun(),

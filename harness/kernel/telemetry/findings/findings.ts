@@ -12,6 +12,7 @@ import {
   type Figure,
   type Interval,
   known,
+  NOT_REVIEWED,
   type PauseEntry,
   type ReviewSummary,
   type RunSummary,
@@ -787,7 +788,8 @@ function verdictsOf(runs: readonly RunSummary[]): SecurityVerdict[] {
       (run) =>
         run.securityVerdicts ??
         run.roundSummaries.flatMap((round) => {
-          const verdict = figureValue(round.verdicts)?.security
+          const recorded = figureValue(round.verdicts)?.security
+          const verdict = recorded === NOT_REVIEWED ? undefined : recorded
           const blocking = figureValue(round.findings)?.bySeat.security?.blocking ?? 0
           if (verdict === undefined && blocking === 0) return []
           return [
@@ -814,18 +816,30 @@ function runsOfChange(run: RunSummary, task: readonly RunSummary[]): readonly Ru
   return number === null ? [run] : task.filter((other) => figureValue(other.pullRequestNumber) === number)
 }
 
+/**
+ * The last security verdict that can precede the merge. A verdict with no recorded time is not known to come after
+ * it, so it counts unless its run started after the merge.
+ */
+function securityAtMerge(runs: readonly RunSummary[], merge: number | null): SecurityVerdict | undefined {
+  const before = runs.flatMap((run) => {
+    const started = timestamp(figureValue(run.startedAt))
+    const startedAfter = merge !== null && started !== null && started > merge
+    return verdictsOf([run]).filter((verdict) => {
+      const at = timestamp(figureValue(verdict.at))
+      if (merge === null) return true
+      return at === null ? !startedAfter : at <= merge
+    })
+  })
+  return inTimeOrder(before).at(-1)
+}
+
 function severeRuns(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Finding[] {
   const out: Finding[] = []
   for (const runs of grouped.values()) {
     const merges = new Set<string | number>()
     for (const run of runs) {
       const merge = timestamp(figureValue(run.mergedAt))
-      const lastSecurity = verdictsOf(runsOfChange(run, runs))
-        .filter((v) => {
-          const at = timestamp(figureValue(v.at))
-          return merge === null || (at !== null && at <= merge)
-        })
-        .at(-1)
+      const lastSecurity = securityAtMerge(runsOfChange(run, runs), merge)
       const change = figureValue(run.pullRequestNumber) ?? run.traceId
       const blockingSecurity =
         figureValue(run.pullRequestState) === 'merged' && !merges.has(change) ? (lastSecurity?.blocking ?? 0) : 0
@@ -917,7 +931,7 @@ function reviewsOf(run: RunSummary): readonly ReviewSummary[] {
     [...run.roundSummaries]
       .sort((a, b) => a.number - b.number)
       .flatMap((round) => {
-        const verdicts = Object.values(figureValue(round.verdicts) ?? {}).filter(Boolean)
+        const verdicts = Object.values(figureValue(round.verdicts) ?? {}).filter((v) => v && v !== NOT_REVIEWED)
         if (verdicts.length !== 2) return []
         const blocking = figureValue(round.findings)?.blocking
         return [
@@ -1030,6 +1044,14 @@ function mergeLosses(runs: readonly RunSummary[]): LossOccurrence[] {
   })
 }
 
+/** Whether a run holds the records its kind of loss is measured from. */
+const COULD_SHOW_LOSS: Readonly<Record<LossKind, (run: RunSummary) => boolean>> = {
+  'review-send-back': (run) => reviewsOf(run).length > 0,
+  'approved-send-back': (run) => reviewsOf(run).length > 0,
+  'stop-time': (run) => run.pauses === 0 || run.pauseEntries?.known === true,
+  'merge-wait': (run) => figureValue(run.pullRequestState) === 'merged'
+}
+
 function lossFindings(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Finding[] {
   const byKey = new Map<string, LossOccurrence[]>()
   for (const runs of grouped.values()) {
@@ -1071,10 +1093,12 @@ function lossFindings(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Fi
       },
       runs,
       all,
-      () => false
+      COULD_SHOW_LOSS[sample.kind]
     )
     out.push({
       ...finding,
+      // A loss is quiet since it was last seen, not since the newest run behind it started.
+      quiet: quietOf(times.at(-1) ?? null, all.runs, COULD_SHOW_LOSS[sample.kind]),
       firstSeen: times[0] ?? null,
       lastSeen: times.at(-1) ?? null,
       cost: {

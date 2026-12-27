@@ -254,6 +254,62 @@ describe('lost time', () => {
     expect(result.findings[0]).toMatchObject({ kind: 'severe-run', count: 2 })
   })
 
+  test('a loss is quiet since it was last seen, counting the later runs that could have shown it', () => {
+    const later = (id: string, extra: Partial<RunSummary> = {}) => run(id, { startedAt: known(date(100)), ...extra })
+    const found = losses(
+      run('a', { reviews: [review(5), review(30)], pauses: 1, pauseEntries: known([pause(40, 60)]) }),
+      merged('b', 10, 40),
+      later('c', { reviews: [review(110)] }),
+      later('d')
+    )
+    const quiet = Object.fromEntries(found.map((finding) => [finding.kind, finding.quiet]))
+    expect(quiet).toEqual({
+      'approved-send-back': { since: date(5), laterRuns: 1 },
+      'stop-time': { since: date(40), laterRuns: 2 },
+      'merge-wait': { since: date(40), laterRuns: 0 }
+    })
+  })
+
+  test('an undated blocking verdict of an earlier run is damage when a later run merged the change', () => {
+    const task = { workRef: known('same'), pullRequestNumber: known(3) }
+    const older = run('a', { ...task, securityVerdicts: [{ at: U<string>(), approved: false, blocking: 1 }] })
+    const merge = merged('b', 20, 24, { ...task, startedAt: known(date(10)) })
+    expect(resultOf(older, merge).findings[0]).toMatchObject({ kind: 'severe-run', count: 1 })
+    const afterwards = run('c', {
+      ...task,
+      startedAt: known(date(50)),
+      securityVerdicts: [{ at: U<string>(), approved: true, blocking: 0 }]
+    })
+    expect(resultOf(older, merge, afterwards).findings[0]).toMatchObject({ kind: 'severe-run', count: 1 })
+  })
+
+  test('a seat that returned no verdict in an older summary neither clears a blocker nor ends a review', () => {
+    const round = (number: number, security: string, blocking: number): RunSummary['roundSummaries'][number] => ({
+      confidence: U(),
+      extraTurnSpent: U(),
+      comparison: U(),
+      number,
+      outcome: U<string>(),
+      filesChanged: U<number>(),
+      linesAdded: U<number>(),
+      linesRemoved: U<number>(),
+      timeMs: U<number>(),
+      verdicts: known({ code: 'approve', security }),
+      findings: known({
+        total: blocking,
+        bySeverity: {},
+        blocking,
+        notBlocking: 0,
+        bySeat: Object.fromEntries(blocking > 0 ? [['security', { total: blocking, blocking }]] : [])
+      })
+    })
+    const result = resultOf(
+      merged('a', 20, 24, { roundSummaries: [round(1, 'request_changes', 1), round(2, 'not_reviewed', 0)] })
+    )
+    expect(result.findings[0]).toMatchObject({ kind: 'severe-run', count: 1 })
+    expect(result.findings.some(({ kind }) => kind === 'review-send-back')).toBe(false)
+  })
+
   test('a security verdict on another change of the task is no damage for this merge', () => {
     const task = { workRef: known('same') }
     const other = run('a', { ...task, pullRequestNumber: known(1), securityVerdicts: [blocked(5)] })

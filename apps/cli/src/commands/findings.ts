@@ -120,17 +120,19 @@ const tasksText = (finding: Finding): string =>
 
 const counted = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`
 
-function quietText({ quiet }: Finding): string {
+function quietText({ quiet, loss }: Finding): string {
+  const unrecorded = loss === undefined ? 'no run behind it recorded its start' : 'no time it was seen is recorded'
   const since =
     quiet.since === null
-      ? 'quiet since: unknown, no run behind it recorded its start'
+      ? `quiet since: unknown, ${unrecorded}`
       : `quiet since ${quiet.since}: ${quiet.laterRuns} kept runs that could have shown it started after that`
   return `${since}; quiet is not fixed`
 }
 
-function minutesText(finding: Finding): string {
+/** The minutes of a lost-time finding; `null` for a finding that measures no time. */
+function minutesText(finding: Finding): string | null {
+  if (finding.loss === undefined) return null
   if (finding.cost.minutes.known) return `${counted(Math.round(finding.cost.minutes.value), 'minute')} lost`
-  if (finding.loss === undefined) return 'minutes lost unknown'
   const { knownMinutes, missingTimes } = finding.loss
   const measured = knownMinutes > 0 ? ` (${Math.round(knownMinutes)} minutes measured)` : ''
   return `minutes lost unknown for ${missingTimes} of ${counted(finding.count, 'occurrence')}${measured}`
@@ -147,8 +149,10 @@ function terminalText(text: string): string {
 function renderShort(finding: Finding, proposal: NewestProposal | undefined): string {
   const tasks = finding.tasks.length + finding.runsWithoutTask
   const council = proposal === undefined ? '' : ` · council: ${proposal.id} ${proposal.decision}`
+  const minutes = minutesText(finding)
+  const lost = minutes === null ? '' : ` · ${minutes}`
   return terminalText(
-    `${finding.detail} [${finding.key}] · ${minutesText(finding)} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'}${council}`
+    `${finding.detail} [${finding.key}]${lost} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'}${council}`
   )
 }
 
@@ -159,7 +163,7 @@ function renderFinding(finding: Finding, proposal: NewestProposal | undefined): 
     `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rateText(finding)}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
     `  affected: ${finding.runs} runs, ${tasksText(finding)}${finding.tasks.length > 0 ? `: ${finding.tasks.join(', ')}` : ''}`,
     `  cost: ${costText(finding)}`,
-    `  ${minutesText(finding)}`,
+    ...(finding.loss === undefined ? [] : [`  ${minutesText(finding)}`]),
     `  seen: ${finding.firstSeen ?? 'unknown'} to ${finding.lastSeen ?? 'unknown'}`,
     `  ${quietText(finding)}`,
     `  threshold: ${finding.threshold === null ? 'none' : `${finding.threshold.name} ${finding.threshold.value}`}`,
@@ -273,14 +277,9 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   if (result.status === 'not-enough-data') {
     parts.push(`Not enough data: ${result.runsKept} runs kept, at least ${result.minRuns} needed for recurring counts.`)
   } else if (result.findings.length === 0) parts.push('No finding crossed its threshold.')
-  const listed = flags.all
-    ? problems
-    : problems
-        .filter(
-          (finding) =>
-            finding.kind !== 'check-refusal' && finding.kind !== 'task-over-threshold' && finding.kind !== 'pause'
-        )
-        .slice(0, SHORT_LIST)
+  // The short list holds losses of time only; every other finding is counted for the full list.
+  const listed = flags.all ? problems : problems.filter((finding) => finding.loss !== undefined).slice(0, SHORT_LIST)
+  if (!flags.all && listed.length === 0) parts.push('No lost time found.')
   parts.push(...listed.map(render))
   parts.push(
     `Security review stopped ${counted(result.security.stoppedTasks, 'task')}. The last security verdict approved in ${result.security.lastApprovedTasks} of them.`,

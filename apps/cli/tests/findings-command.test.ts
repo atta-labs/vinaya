@@ -162,15 +162,14 @@ describe('vinaya findings', () => {
       })
     )
 
-  test('the short list prints five problems and counts older finding kinds left for the full list', async () => {
+  test('the short list prints no finding without a measured loss and counts each for the full list', async () => {
     const h = await harness(twelve())
     expect(await runFindings([], h.deps)).toBe(0)
     const text = h.out.join('')
-    expect(text.match(/\[check-not-passing:/g)).toHaveLength(5)
-    expect(text).toContain('9 more findings. --all prints every one.')
-    expect(text).not.toContain('task-over-threshold')
-    expect(text).not.toContain('runs: a, b')
-    expect(text).toContain('2 tasks · last seen 2026-12-03')
+    expect(text).toContain('No lost time found.')
+    expect(text).toContain('14 more findings. --all prints every one.')
+    expect(text).not.toContain('[check-not-passing:')
+    expect(text).not.toContain('minutes lost unknown')
   })
 
   test('--all prints every finding in full, slow tasks and run ids included', async () => {
@@ -373,6 +372,7 @@ describe('short list', () => {
     const text = await output([], [stop('evidence', 35), run('damage', { incidents: 1 })])
     expect(text.startsWith('Damage after merge\n')).toBe(true)
     expect(text.indexOf('severe-run:damage')).toBeLessThan(text.indexOf('stop-time:evidence'))
+    expect(text).not.toContain('minutes lost unknown')
   })
 
   test('state explicitly when there was no damage', async () => {
