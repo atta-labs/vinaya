@@ -136,6 +136,13 @@ import {
   type EngineRunOptions,
   type RunTrace
 } from '../bin/run-engine'
+import {
+  createBatchController,
+  type BatchControllerDeps,
+  type PlanTask
+} from '../loops/dev-review/run-control/batch-controller'
+import { EVERY_PLAN_BATCH, readBatchRecord, readDispatchClaim } from '../loops/dev-review/run-control/batch-record'
+import { everyPlanBatchHoldsRun } from '../bin/run-lifecycle'
 
 const loaded = loadProcess(resolve(import.meta.dir, '..'), { flow: 'v1' })
 const repoRoot = resolve(import.meta.dir, '../../../..')
@@ -4797,4 +4804,254 @@ describe('the live watch asks again', () => {
       harness.cleanupWorlds()
     }
   })
+})
+
+describe('which process merges a run while the batch over every plan is there', () => {
+  const repo = { owner: 'acme', repo: 'widgets' }
+  const issue = 41
+  const PR = 9
+  type Start = Awaited<ReturnType<BatchControllerDeps['startHandler']>>
+  const startedAnswer = { ok: true, result: { started: true, startedAt: new Date().toISOString(), requestId: 'r' } }
+  const claimedAnswer = { ok: true, result: { started: false, startedAt: new Date().toISOString(), requestId: 'r' } }
+  const refusedAnswer = { ok: false, error: { kind: 'precondition', message: 'write gate refused' } }
+  const planTask: PlanTask = {
+    id: String(issue),
+    issue,
+    dependsOn: [],
+    conflictsWith: [],
+    plan: { tranche: 'a-plan', number: '1', unfinishedBatch: false }
+  }
+
+  /** The batch over every plan over one task, and the run of that task as its own process sees the batch's records. */
+  function world() {
+    const runtimeDir = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-every-plan-')))
+    const run = { runtimeDir, repo, branch: 'task/a-plan/1', issue }
+    recordBatch(runtimeDir, repo, { tranche: EVERY_PLAN_BATCH, agent: 'claude', capacity: 1 }, [])
+    const state = { published: false, driverLive: false, claims: [] as { pid?: number }[] }
+    const merges = { batch: [] as number[], run: [] as number[] }
+    const starts = { count: 0, answer: async (): Promise<unknown> => startedAnswer }
+    const scope = { batch: EVERY_PLAN_BATCH, repo }
+    /** A new process of the batch over the records on disk. */
+    const batch = () =>
+      createBatchController(readBatchRecord(runtimeDir, scope)!, {
+        runtimeDir,
+        repo,
+        readForge: async (_, tasks) =>
+          new Map(
+            tasks.map((task) => [
+              task.id,
+              state.published
+                ? { pullRequest: 'open' as const, openPullRequest: PR, remoteBranch: true }
+                : { pullRequest: 'none' as const, remoteBranch: false }
+            ])
+          ),
+        readOutsideMerged: async () => false,
+        readRun: () =>
+          state.published || state.driverLive
+            ? { recorded: true, driverLive: true, publishedRound: state.published ? 1 : null, pause: null }
+            : { recorded: false, driverLive: false, publishedRound: null, pause: null },
+        launchedProcessAlive: () => false,
+        engineRunInFlight: () => false,
+        startHandler: async () => {
+          starts.count += 1
+          return (await starts.answer()) as Start
+        },
+        merge: async (_, pr) => {
+          merges.batch.push(pr)
+          return { kind: 'waiting', reasons: ['a check is pending'] }
+        },
+        everyPlan: { plans: { read: async () => [planTask], setAside: () => false }, otherLoops: (t) => [...t] },
+        readBatchStartClaims: () =>
+          state.claims.map(({ pid }) => ({
+            requestId: 'r',
+            target: { tranche: 'a-plan', id: '1' },
+            caller: 'batch:a-plan',
+            startedAt: new Date(Date.now() + 1000).toISOString(),
+            ...(pid === undefined ? {} : { pid })
+          })) as unknown as ReturnType<NonNullable<BatchControllerDeps['readBatchStartClaims']>>,
+        sleep: async () => {}
+      })
+    /** One poll of the run's watch of its published pull request, with its merge step as the run wires it. */
+    const runPoll = async () => {
+      let read = 0
+      await watchPublishedPullRequest(
+        PR,
+        {
+          fetchPrState: () => (read++ === 0 ? 'OPEN' : 'MERGED'),
+          fetchMergeableState: () => 'MERGEABLE',
+          mergeStep: async (pr) => {
+            if (everyPlanBatchHoldsRun(run)) return null
+            merges.run.push(pr)
+            return { kind: 'waiting', reasons: ['a check is pending'] }
+          },
+          pollMs: 0,
+          sleep: async () => {}
+        },
+        new AbortController().signal
+      )
+    }
+    const publish = () => {
+      state.published = true
+    }
+    const marked = () => readDispatchClaim(runtimeDir, scope, String(issue))?.startedAt !== undefined
+    return {
+      run,
+      state,
+      merges,
+      starts,
+      batch,
+      runPoll,
+      publish,
+      marked,
+      runtimeDir,
+      done: () => rmSync(runtimeDir, { recursive: true, force: true })
+    }
+  }
+
+  async function inWorld(body: (w: ReturnType<typeof world>) => Promise<void>): Promise<void> {
+    const w = world()
+    try {
+      await body(w)
+    } finally {
+      w.done()
+    }
+  }
+
+  test('every plan: the run settings are built before the answer, yet only the batch merges', () =>
+    inWorld(async (w) => {
+      let atSettings: boolean[] = []
+      w.starts.answer = async () => {
+        // The run builds its settings here: after the launch, before the batch has the answer.
+        atSettings = [batchHoldsTask(w.run), w.marked()]
+        return startedAnswer
+      }
+      await w.batch().tick()
+      expect(atSettings).toEqual([false, false])
+      expect(w.marked()).toBe(true)
+      w.publish()
+      await w.runPoll()
+      await w.batch().tick()
+      expect(w.merges).toEqual({ run: [], batch: [PR] })
+    }))
+
+  test('every plan: a batch ended during the launch wait with no process named leaves the merge to the run', () =>
+    inWorld(async (w) => {
+      // The batch never reads an answer: the start claim it left names no process.
+      w.starts.answer = () => new Promise(() => {})
+      void w.batch().tick()
+      while (w.starts.count === 0) await new Promise((resolve) => setTimeout(resolve, 1))
+      w.state.claims = [{}]
+      w.publish()
+      await w.runPoll()
+      await w.batch().tick()
+      await w.runPoll()
+      expect(w.merges).toEqual({ run: [PR, PR], batch: [] })
+    }))
+
+  test('every plan: a run already watching stops making merge steps once the mark is there', () =>
+    inWorld(async (w) => {
+      let answer: (value: unknown) => void = () => {}
+      w.starts.answer = () => new Promise((resolve) => (answer = resolve))
+      const tick = w.batch().tick()
+      while (w.starts.count === 0) await new Promise((resolve) => setTimeout(resolve, 1))
+      await w.runPoll()
+      expect(w.merges.run).toEqual([PR])
+      answer(startedAnswer)
+      await tick
+      await w.runPoll()
+      expect(w.merges.run).toEqual([PR])
+    }))
+
+  test('every plan: no mark is written while the pull request of an unanswered start is open', () =>
+    inWorld(async (w) => {
+      w.starts.answer = async () => {
+        throw new Error('the call broke')
+      }
+      await w.batch().tick()
+      w.state.claims = [{ pid: 4242 }]
+      w.publish()
+      await w.batch().tick()
+      expect(w.marked()).toBe(false)
+      await w.runPoll()
+      expect(w.merges).toEqual({ run: [PR], batch: [] })
+    }))
+
+  test('every plan: a run the batch started is held by it, also while its process is gone', () =>
+    inWorld(async (w) => {
+      await w.batch().tick()
+      // No batch process is there now: the records alone say who merges.
+      w.publish()
+      await w.runPoll()
+      expect(w.merges.run).toEqual([])
+      expect(everyPlanBatchHoldsRun(w.run)).toBe(true)
+    }))
+
+  test('every plan: a run started by hand is not held, whether the batch runs or not', () =>
+    inWorld(async (w) => {
+      expect(everyPlanBatchHoldsRun(w.run)).toBe(false)
+      w.state.driverLive = true
+      await w.batch().tick()
+      w.publish()
+      await w.batch().tick()
+      await w.runPoll()
+      expect(w.starts.count).toBe(0)
+      expect(w.merges).toEqual({ run: [PR], batch: [] })
+    }))
+
+  for (const [name, answer] of [
+    ['was refused for another reason than the label', async () => refusedAnswer],
+    [
+      'failed with nothing launched',
+      async () => {
+        throw new Error('nothing was launched')
+      }
+    ],
+    ['answered already claimed', async () => claimedAnswer]
+  ] as const) {
+    test(`every plan: a run started by hand is not held after the batch's own start ${name}`, () =>
+      inWorld(async (w) => {
+        w.starts.answer = answer
+        await w.batch().tick()
+        expect(w.starts.count).toBe(1)
+        w.publish()
+        await w.batch().tick()
+        await w.runPoll()
+        expect(w.merges).toEqual({ run: [PR], batch: [] })
+      }))
+  }
+
+  test('every plan: a start that names its process, with no answer read, is held after the next look', () =>
+    inWorld(async (w) => {
+      w.starts.answer = async () => {
+        throw new Error('the answer was lost')
+      }
+      await w.batch().tick()
+      expect(everyPlanBatchHoldsRun(w.run)).toBe(false)
+      w.state.claims = [{ pid: 4242 }]
+      w.state.driverLive = true
+      await w.batch().tick()
+      expect(everyPlanBatchHoldsRun(w.run)).toBe(true)
+    }))
+
+  test('every plan: a task whose plan has an unfinished batch is held by that batch only', () =>
+    inWorld(async (w) => {
+      await w.batch().tick()
+      recordBatch(w.runtimeDir, repo, { tranche: 'a-plan', agent: 'claude', capacity: 1 }, [
+        { id: '1', issue, dependsOn: [], conflictsWith: [] }
+      ])
+      w.publish()
+      await w.batch().tick()
+      expect(w.merges.batch).toEqual([])
+      expect(batchHoldsTask(w.run)).toBe(true)
+      expect(everyPlanBatchHoldsRun(w.run)).toBe(true)
+      // A plan batch that does not list the task holds nothing, and this batch's mark counts for nothing.
+      expect(everyPlanBatchHoldsRun({ ...w.run, branch: 'task/a-plan/2', issue: 99 })).toBe(false)
+    }))
+
+  test('every plan: without this batch every answer is as before', () =>
+    inWorld(async (w) => {
+      expect(everyPlanBatchHoldsRun(w.run)).toBe(false)
+      expect(everyPlanBatchHoldsRun({ ...w.run, branch: 'task/issue-41' })).toBe(false)
+      expect(batchHoldsTask(w.run)).toBe(false)
+    }))
 })

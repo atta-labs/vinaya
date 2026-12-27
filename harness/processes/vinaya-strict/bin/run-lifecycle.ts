@@ -20,7 +20,13 @@ import {
 } from 'node:fs'
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
 import { type BatchScope, DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
-import { readBatchCompletion, readBatchRecord } from '../loops/dev-review/run-control/batch-record'
+import {
+  EVERY_PLAN_BATCH,
+  readBatchCompletion,
+  readBatchRecord,
+  readDispatchClaim,
+  readUnfinishedBatch
+} from '../loops/dev-review/run-control/batch-record'
 import { describeMergeOutcome, type MergeStepOutcome } from '../loops/dev-review/run-control/batch-merge'
 import type { Writable } from 'node:stream'
 import { hostname, tmpdir } from 'node:os'
@@ -327,8 +333,9 @@ export interface PublishedWatch {
    * The merge step a run no batch holds takes on each poll that reads the pull request open and not conflicting, red or
    * sent back. It never throws. The watch narrates its outcome only when the outcome's description changes, and never
    * ends on it: the next poll's read of the pull request's state decides merged. Absent, the watch merges nothing.
+   * `null` is a step left out, because the batch over every plan holds the run; it narrates nothing.
    */
-  mergeStep?: (prNumber: number) => Promise<MergeStepOutcome>
+  mergeStep?: (prNumber: number) => Promise<MergeStepOutcome | null>
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
 }
@@ -412,13 +419,14 @@ export async function watchPublishedPullRequest(
     }
     if (read !== 'watching') return read
     if (watch.mergeStep) {
-      let described: string
+      let described: string | null
       try {
-        described = describeMergeOutcome(await watch.mergeStep(prNumber))
+        const outcome = await watch.mergeStep(prNumber)
+        described = outcome === null ? null : describeMergeOutcome(outcome)
       } catch (error) {
         described = `merge refused: ${error instanceof Error ? error.message : String(error)}`
       }
-      if (described !== lastMergeOutcome) {
+      if (described !== null && described !== lastMergeOutcome) {
         lastMergeOutcome = described
         narrate(`PR #${prNumber}: ${described}`)
       }
@@ -446,6 +454,30 @@ export function batchHoldsTask(input: {
     const record = readBatchRecord(input.runtimeDir, scope, true)
     if (record === null || !record.tasks.some((task) => task.issue === input.issue)) return false
     return readBatchCompletion(input.runtimeDir, scope, true) === null
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Whether the batch over every plan holds the task's run now, asked at each merge step: that batch started the run
+ * itself, which its dispatch claim for the Issue says once it is marked. A claim without the mark holds nothing.
+ * When the task's own plan has an unfinished batch, the claim counts for nothing and the run is held only where that
+ * batch lists the Issue. A claim that cannot be read holds the run, so no two processes merge one pull request.
+ */
+export function everyPlanBatchHoldsRun(input: {
+  runtimeDir: string
+  repo: BatchScope['repo']
+  branch: string
+  issue: number
+}): boolean {
+  const tranche = /^task\/([^/]+)\/[^/]+$/.exec(input.branch)?.[1]
+  if (tranche === undefined || tranche === EVERY_PLAN_BATCH) return false
+  try {
+    const scope = { batch: EVERY_PLAN_BATCH, repo: input.repo }
+    if (readDispatchClaim(input.runtimeDir, scope, String(input.issue), true)?.startedAt === undefined) return false
+    if (readUnfinishedBatch(input.runtimeDir, { batch: tranche, repo: input.repo }) === null) return true
+    return batchHoldsTask(input)
   } catch {
     return true
   }

@@ -66,7 +66,7 @@ import {
   shortAmountsText,
   unreadRoomLines
 } from './free-space'
-import { START_WAITS_PHRASE } from './run-wait'
+import { liveRoomWait, START_WAITS_PHRASE } from './run-wait'
 import {
   acquireDispatchLock,
   type BatchCompletion,
@@ -77,6 +77,10 @@ import {
   type CancelCause,
   type CompletedTask,
   clearStartRefusal,
+  EVERY_PLAN_BATCH,
+  markDispatchStarted,
+  recordBatchTasks,
+  readUnfinishedBatch,
   clearStopContinuations,
   dispatchClaimPath,
   noteStartRefusal,
@@ -181,8 +185,33 @@ export type PlanTask = BatchTask & {
     tranche: string
     number: string
     /** The plan has an unfinished batch on this host, whose dispatch claims say which tasks it started. */
-    unfinishedBatch: boolean
+    unfinishedBatch?: boolean
+    /** Why the plan keeps its tasks from starting in the batch over every plan. */
+    hold?: string
   }
+  /** The task's Issue is no longer open. */
+  closed?: true
+}
+
+/** What the batch over every plan reads beside what a batch of one plan reads. */
+export type EveryPlanDeps = {
+  plans: {
+    read: (known: readonly BatchTask[]) => Promise<PlanTask[]>
+    setAside: (error: unknown) => boolean
+  }
+  /** The snapshot's tasks with every other working loop of this host added, so that it takes a place. */
+  otherLoops: NonNullable<BatchReadDeps['otherLoops']>
+}
+
+/** The dispatch claim of the batch over every plan for a task, or null when its own plan's unfinished batch owns it. */
+function everyPlanClaim(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  task: PlanTask,
+  readOnly = false
+): ReturnType<typeof readDispatchClaim> {
+  if (task.plan && readUnfinishedBatch(runtimeDir, { batch: task.plan.tranche, repo }) !== null) return null
+  return readDispatchClaim(runtimeDir, { batch: EVERY_PLAN_BATCH, repo }, task.id, readOnly)
 }
 
 /** The batch and the task as the task's own plan names them. */
@@ -255,6 +284,10 @@ export type BatchControllerDeps = {
   readBatchStartClaims?: () => ReturnType<typeof readStartClaims>
   /** How this process moves onto new loop source between ticks. Absent: it runs on its source until it ends. */
   source?: BatchSourceDeps
+  /** Set for the batch over every plan, whose tasks change while it runs and which never ends. */
+  everyPlan?: EveryPlanDeps
+  /** Adds this host's other working loops to a snapshot. Absent: only the batch's own tasks take places. */
+  otherLoops?: (tasks: readonly BatchTaskSnapshot[], batch: BatchRecord) => BatchTaskSnapshot[]
 }
 
 /** A batch process prepared on a newer source revision, ready to take over the batch. */
@@ -296,6 +329,8 @@ export type BatchReadDeps = Pick<
   | 'engineRunInFlight'
   | 'engineRunNotCancelled'
   | 'driverLockAlive'
+  | 'otherLoops'
+  | 'now'
 >
 
 export const DEFAULT_TICK_INTERVAL_MS = 30_000
@@ -568,7 +603,10 @@ export function createBatchStartHandler(
   if (!choose) return own
   const taskOf = (input: unknown) => {
     const ref = input as { tranche?: unknown; id?: unknown } | null
-    return batch.tasks?.find((task) => task.id === ref?.id && ref?.tranche === batch.tranche)
+    return batch.tasks?.find(
+      (task: PlanTask) =>
+        (task.plan?.number ?? task.id) === ref?.id && ref?.tranche === (task.plan?.tranche ?? batch.tranche)
+    )
   }
   return (async (input, ctx) => {
     const task = taskOf(input)
@@ -779,6 +817,15 @@ function outsideRun(): BatchRunReading {
   }
 }
 
+/** Why a refused start, or a person's start that waits for room, is not asked for now. */
+function startWaitReason(runtimeDir: string, scope: BatchScope, task: BatchTask, now: Date): string | undefined {
+  const refusal = readStartRefusal(runtimeDir, scope, task.id, true)
+  if (refusal?.class === 'transient' && refusal.retryAt !== undefined && now.getTime() < Date.parse(refusal.retryAt)) {
+    return `the start was refused; it is tried again at ${refusal.retryAt}`
+  }
+  return liveRoomWait(runtimeDir, task.issue) === null ? undefined : 'a start a person made waits for room'
+}
+
 export async function gatherBatchSnapshot(
   batch: BatchRecord,
   deps: BatchReadDeps,
@@ -825,7 +872,16 @@ export async function gatherBatchSnapshot(
     return checkoutDigest
   }
 
+  const everyPlan = batch.tranche === EVERY_PLAN_BATCH
   const wasDispatchedHere = (task: PlanTask): boolean => {
+    if (everyPlan) {
+      try {
+        return everyPlanClaim(deps.runtimeDir, deps.repo, task, readOnly) !== null
+      } catch {
+        // A claim that cannot be read still stands for a dispatch.
+        return true
+      }
+    }
     if (!task.plan) return readDispatchClaim(deps.runtimeDir, scope, task.id, readOnly) !== null
     if (!task.plan.unfinishedBatch) return false
     try {
@@ -866,7 +922,11 @@ export async function gatherBatchSnapshot(
     ) {
       run = outsideRun()
     }
-    const labelHold = reading.blocked && reading.pullRequest !== 'merged' ? labelHoldReason(task.issue) : undefined
+    const blocked = reading.blocked && reading.pullRequest !== 'merged' ? labelHoldReason(task.issue) : undefined
+    const planned = (task as PlanTask).plan
+    // In the batch over every plan, a plan that holds its tasks keeps one that nothing runs from starting.
+    const idle = !run.driverLive && run.publishedRound === null && !run.pause && !run.ended
+    const labelHold = blocked ?? (everyPlan && idle ? planned?.hold : undefined)
     // A start refused for a reason only a change can clear is a pause the Principal sees, while nothing it waits on changed.
     // A task its label holds reads held instead, so nothing is posted or asked about it.
     if (
@@ -875,7 +935,7 @@ export async function gatherBatchSnapshot(
       reading.pullRequest !== 'merged' &&
       reading.pullRequest !== 'open' &&
       // A refused start is a fact of one batch's records; a plan read with others is held by that batch as a whole.
-      !(task as PlanTask).plan
+      (everyPlan || !planned)
     ) {
       const refusal = readStartRefusal(deps.runtimeDir, scope, task.id, readOnly)
       if (refusal?.class === 'needs_change' && refusal.inputs) {
@@ -905,6 +965,14 @@ export async function gatherBatchSnapshot(
       if (run.pause?.disposition === 'resolved_cancel') cancelCauses.set(task.id, 'pause_resolved_as_cancel')
       else if (notPlanned.has(task.id)) cancelCauses.set(task.id, 'issue_closed_as_not_planned')
     }
+    // A start that waits, for a time or for a start a person made, takes no place: the next ready task starts.
+    const waits =
+      everyPlan && labelHold === undefined && (idle || run.stopped) && reading.pullRequest !== 'merged'
+        ? startWaitReason(deps.runtimeDir, scope, task, deps.now?.() ?? new Date())
+        : undefined
+    const hold = labelHold ?? waits
+    // A closed Issue with no live run and no open pull request is never started or continued: dropped, or only shown.
+    const closed = (task as PlanTask).closed === true && reading.pullRequest !== 'open' && !run.driverLive
     for (const edge of task.dependsOn) noteOutside(edgeTarget(edge, byIssue), 'dependency')
     for (const edge of task.conflictsWith) noteOutside(edgeTarget(edge, byIssue), 'conflict')
     return {
@@ -913,8 +981,8 @@ export async function gatherBatchSnapshot(
       // An outside Issue a task conflicts with stays an edge: it occupies the conflict while it is in flight.
       conflictsWith: task.conflictsWith.map((edge) => edgeTarget(edge, byIssue)).map((target) => target.id),
       pullRequest: reading.pullRequest,
-      cancelled: notPlanned.has(task.id),
-      ...(labelHold === undefined ? {} : { labelHold }),
+      cancelled: notPlanned.has(task.id) || closed,
+      ...(hold === undefined ? {} : { labelHold: hold }),
       run
     }
   })
@@ -943,7 +1011,7 @@ export async function gatherBatchSnapshot(
       capacity: batch.capacity,
       ...(pause ? { hostPause: describeHostPause(pause) } : {}),
       ...(room ? { room } : {}),
-      tasks
+      tasks: deps.otherLoops ? deps.otherLoops(tasks, batch) : tasks
     },
     batchIds: new Set(batch.tasks.map((task) => task.id)),
     openPullRequests,
@@ -1148,7 +1216,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   const batchLog = deps.batchLog
   const identity = { tranche: batch.tranche, batchId: batch.id }
   const recording = batchLog !== undefined || deps.batchLogDelivery !== undefined
-  const logTask = (task: BatchTask) => ({ taskNumber: task.id, issue: task.issue })
+  const everyPlan = deps.everyPlan
+  /** The batch and the task as the task's own plan names them: what leaves the batch uses these. */
+  const own = (task: BatchTask) => inOwnPlan(batch, task)
+  const logTask = (task: PlanTask) =>
+    task.plan
+      ? { taskNumber: task.plan.number, issue: task.issue, tranche: task.plan.tranche }
+      : { taskNumber: task.id, issue: task.issue }
   const fingerprintOf = (values: unknown[]) =>
     createHash('sha256')
       .update(JSON.stringify([batch.id, ...values]))
@@ -1168,7 +1242,11 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         writer.taskWaiting({ ...identity, ...event.task, reason: event.reason })
         break
       case 'startRefused':
-        writer.startRefused({ ...identity, reason: event.reason })
+        writer.startRefused({
+          ...identity,
+          ...(event.tranche ? { tranche: event.tranche } : {}),
+          reason: event.reason
+        })
         break
       case 'completed':
         writer.completed({ ...identity, tasks: event.tasks, wallMs: event.wallMs })
@@ -1287,13 +1365,11 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     try {
       for (const start of deps.readBatchStartClaims()) {
         const { target } = start
-        if (
-          'issue' in target ||
-          target.tranche !== batch.tranche ||
-          start.caller !== batchCaller(batch.tranche).caller.id
-        )
-          continue
-        const task = byId.get(target.id)
+        if ('issue' in target || start.caller !== batchCaller(target.tranche).caller.id) continue
+        const task = batch.tasks.find((candidate) => {
+          const named = own(candidate)
+          return named.batch.tranche === target.tranche && named.task.id === target.id
+        })
         if (!task) continue
         const claim = readDispatchClaim(deps.runtimeDir, scope, task.id)
         const startedAt = Date.parse(start.startedAt)
@@ -1301,7 +1377,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
           continue
         const run =
           gathered?.snapshot.tasks.find(({ id }) => id === task.id)?.run ??
-          (gathered ? undefined : deps.readRun(task, batch))
+          (gathered ? undefined : deps.readRun(own(task).task, own(task).batch))
         const pausedAfterStart = run?.recorded && Date.parse(run.pausedAt ?? '') >= startedAt
         // A start reservation by itself is not evidence that a child was launched.
         const driverAfterStart = run?.driverStartedAt !== undefined && Date.parse(run.driverStartedAt) >= startedAt
@@ -1575,15 +1651,15 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     // The tool hands over what it would have recorded; a refusal that never reached the tool is the batch's to name.
     // A look at a task whose start by a person waits for room is no refused start: that start already went on.
     if (!message.includes(START_WAITS_PHRASE)) {
-      const own =
+      const toRecord =
         handed ??
         (source !== 'returned' && !startAlreadyRecorded(thrown)
           ? {
-              subject: { tranche: batch.tranche, n: task.id, issue: task.issue },
+              subject: { tranche: own(task).batch.tranche, n: own(task).task.id, issue: task.issue },
               refusal: startRefusalKind(thrown ?? message)
             }
           : undefined)
-      if (own) recordRefusalOnce(task, own)
+      if (toRecord) recordRefusalOnce(task, toRecord)
     }
     // A start the pause of this computer refused is no refusal to keep: no comment, no question.
     if (hostPaused() || message.includes(HOST_PAUSED_PHRASE)) return { task: task.id, outcome: 'held_by_pause' }
@@ -1595,7 +1671,11 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       recordEvent(`refusal-${task.id}`, {
         // The same refusal on every tick is one record, not one per tick.
         fingerprint: fingerprintOf([category, message]),
-        event: { kind: 'startRefused', reason: `Task ${task.id} (Issue #${task.issue}): ${category}` }
+        event: {
+          kind: 'startRefused',
+          reason: `Task ${own(task).task.id} (Issue #${task.issue}): ${category}`,
+          ...(everyPlan ? { tranche: own(task).batch.tranche } : {})
+        }
       })
     }
     const kept = runnerStopLine(message) ?? message
@@ -1623,7 +1703,14 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     try {
       // Read again under the lock: another batch process may have started the task since the snapshot. A continuation
       // passes only for a run still read stopped: a live driver, recorded controller or launched process refuses it.
-      const again = reconcileRun(task, batch, deps).run
+      const named = own(task)
+      const plan = (task as PlanTask).plan
+      // A batch of the task's own plan that began since the reading owns the task: it starts nothing here.
+      if (everyPlan && plan && readUnfinishedBatch(deps.runtimeDir, { batch: plan.tranche, repo: deps.repo })) {
+        return { task: task.id, outcome: 'held_elsewhere' }
+      }
+      const claimed = readDispatchClaim(deps.runtimeDir, scope, task.id) !== null
+      const again = reconcileRun(named.task, named.batch, deps, claimed).run
       if (hasRunOnThisHost(again) && !(continuation && again.stopped === true && again.pause === null)) {
         return { task: task.id, outcome: 'has_run' }
       }
@@ -1651,7 +1738,10 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       if (hostPaused()) return { task: task.id, outcome: 'held_by_pause' }
       const claim = recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const madeAt = nowDate().getTime()
-      const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
+      const result = await deps.startHandler(
+        { tranche: named.batch.tranche, id: named.task.id },
+        batchCaller(named.batch.tranche)
+      )
       if (!result.ok) {
         const refused = await refuseDispatch(
           task,
@@ -1673,6 +1763,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       releaseStartRefusal(task)
       answerStartRefusal(task, held)
       if (!result.result.started) return { task: task.id, outcome: 'already_claimed' }
+      // Only an answer that this call started the run marks it: from here the batch merges it, and the run does not.
+      if (everyPlan) markStarted(task)
       startTimes.push(madeAt)
       recordDispatch(task, result.result.startedAt, result.result.requestId)
       // The count is kept on disk, so a replaced batch process keeps it.
@@ -1697,6 +1789,57 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     }
   }
 
+  /** A mark that cannot be written leaves the merge to the run; the next look tries again. */
+  function markStarted(task: BatchTask): void {
+    try {
+      markDispatchStarted(deps.runtimeDir, scope, task.id, nowDate())
+    } catch (error) {
+      log(`task ${task.id}: the start could not be marked: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Marks a start whose answer this batch never read: it ended, or the call failed, before it. The proof is a start
+   * claim of this batch's own request, not older than the dispatch claim, that names a process. None is written while
+   * the task has an open pull request, whose run may already be merging it.
+   */
+  function markUnanswered(gathered: GatheredSnapshot): void {
+    if (!everyPlan || !deps.readBatchStartClaims) return
+    let starts: ReturnType<typeof readStartClaims> | undefined
+    for (const task of batch.tasks as PlanTask[]) {
+      const reading = gathered.snapshot.tasks.find(({ id }) => id === task.id)
+      if (!reading || reading.pullRequest === 'open') continue
+      try {
+        const claim = everyPlanClaim(deps.runtimeDir, deps.repo, task)
+        if (!claim || claim.startedAt !== undefined) continue
+        starts ??= deps.readBatchStartClaims()
+        const named = own(task)
+        const proven = starts.some(
+          ({ target, caller, startedAt, pid }) =>
+            !('issue' in target) &&
+            target.tranche === named.batch.tranche &&
+            target.id === named.task.id &&
+            caller === batchCaller(named.batch.tranche).caller.id &&
+            Date.parse(startedAt) >= Date.parse(claim.claimedAt) &&
+            pid !== undefined
+        )
+        if (proven) markStarted(task)
+      } catch {
+        // Unread records prove nothing: the run keeps its own merge.
+      }
+    }
+  }
+
+  /** Whether this batch may merge the task now. The batch over every plan asks for its mark at that moment. */
+  function mayMerge(task: BatchTask): boolean {
+    if (!everyPlan) return true
+    try {
+      return everyPlanClaim(deps.runtimeDir, deps.repo, task)?.startedAt !== undefined
+    } catch {
+      return false
+    }
+  }
+
   /** One dispatch per task at a time inside this process; the lock holds it across processes. */
   function dispatch(task: BatchTask, forgeJustRead = false, continuation = false): Promise<DispatchOutcome> {
     const running = inflight.get(task.id)
@@ -1717,7 +1860,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     for (const { id, disposition } of decisions) {
       const task = byId.get(id)
       const pullRequest = publishedPullRequest(gathered, id)
-      if (disposition.kind !== 'published' || !task || !pullRequest) continue
+      if (disposition.kind !== 'published' || !task || !pullRequest || !mayMerge(task)) continue
       const outcome = await merge(task, pullRequest)
       if (outcome.kind === 'merged') {
         observe(task, 'ready_to_merge')
@@ -1729,6 +1872,66 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   }
 
   const byId = new Map(batch.tasks.map((task) => [task.id, task]))
+
+  /** What the record keeps of a task: its plan's name and number, never what one reading found about it. */
+  function kept({ id, issue, dependsOn, conflictsWith, plan }: PlanTask): BatchTask {
+    const named = plan ? { plan: { tranche: plan.tranche, number: plan.number } } : {}
+    return { id, issue, dependsOn, conflictsWith, ...named }
+  }
+
+  /** The tasks as they are now, in this process and in the record, which is written only when it changes. */
+  function setTasks(tasks: readonly BatchTask[]): void {
+    const before = JSON.stringify(batch.tasks.map(kept))
+    const after = JSON.stringify(tasks.map(kept))
+    if (before !== after) recordBatchTasks(deps.runtimeDir, { ...batch, tasks: tasks.map(kept) })
+    batch.tasks.splice(0, batch.tasks.length, ...tasks)
+    byId.clear()
+    for (const task of batch.tasks) byId.set(task.id, task)
+  }
+
+  /** One reading of the code host: for the batch over every plan, of its tasks first. */
+  async function read(): Promise<GatheredSnapshot> {
+    if (!everyPlan) return gatherBatchSnapshot(batch, deps, false, recentStarts())
+    const gather = async () => {
+      setTasks(await everyPlan.plans.read(batch.tasks))
+      return gatherBatchSnapshot(batch, { ...deps, otherLoops: everyPlan.otherLoops }, false, recentStarts())
+    }
+    try {
+      return await gather()
+    } catch (error) {
+      if (!everyPlan.plans.setAside(error)) throw error
+      return gather()
+    }
+  }
+
+  /** Whether the task carries the mark. A claim that cannot be read counts as one: the task is kept. */
+  function started(task: BatchTask): boolean {
+    try {
+      return readDispatchClaim(deps.runtimeDir, scope, task.id)?.startedAt !== undefined
+    } catch {
+      return true
+    }
+  }
+
+  /**
+   * Drops each task whose Issue is closed once this batch has no unfinished run of it. A task it started stays until
+   * it is merged, so that the status still shows it.
+   */
+  function dropClosed(gathered: GatheredSnapshot): void {
+    if (!everyPlan) return
+    const rest = (batch.tasks as PlanTask[]).filter((task) => {
+      if (!task.closed) return true
+      const reading = gathered.snapshot.tasks.find(({ id }) => id === task.id)
+      if (!reading || reading.pullRequest === 'open' || reading.run.driverLive || reading.run.stopped) return true
+      const named = own(task)
+      const running =
+        (deps.launchedProcessAlive?.(named.task, named.batch) ??
+          launchedProcessAliveOnThisHost(named.task, named.batch, deps.runtimeDir)) ||
+        (deps.engineRunInFlight?.(task) ?? engineRunInFlightOnThisHost(task.issue, deps.runtimeDir))
+      return running || (reading.pullRequest !== 'merged' && started(task))
+    })
+    if (rest.length !== batch.tasks.length) setTasks(rest)
+  }
 
   /**
    * A task whose run ended with its pull request open reads stopped, with that work as its reason, when the merge
@@ -1881,7 +2084,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
 
   async function tick() {
     // A completed batch starts nothing, and reads nothing from the code host.
-    const done = readBatchCompletion(deps.runtimeDir, scope)
+    const done = everyPlan ? null : readBatchCompletion(deps.runtimeDir, scope)
     if (done) {
       recoverLog()
       recordSettledBatch(done)
@@ -1898,7 +2101,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     observedStamp = Date.now()
     let gathered: Awaited<ReturnType<typeof gatherBatchSnapshot>>
     try {
-      gathered = await gatherBatchSnapshot(batch, deps, false, recentStarts())
+      gathered = await read()
     } catch (error) {
       // A read that could not be made decides nothing: no dispatch, no merge, no completion on this tick.
       return {
@@ -1912,6 +2115,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       }
     }
     recoverLog(gathered)
+    markUnanswered(gathered)
     const reconciled = gathered.reconciled
     let { decisions } = decideGathered(gathered)
     // The merge step answers first: a task whose run ended with its pull request open reads stopped when it has work left.
@@ -1926,7 +2130,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     if (merges.some(({ outcome }) => outcome.kind === 'merged' || outcome.kind === 'refused')) {
       observedStamp = Date.now()
       try {
-        gathered = await gatherBatchSnapshot(batch, deps, false, recentStarts())
+        gathered = await read()
       } catch (error) {
         // The merge attempt already happened; report it, decide nothing further and write no completion.
         return {
@@ -1948,9 +2152,14 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     noteRoom(decisions, gathered)
     let completed: BatchCompletion | null = null
     try {
-      completed = await completeIfDone(gathered, decisions)
+      completed = everyPlan ? null : await completeIfDone(gathered, decisions)
     } catch (error) {
       log(`batch not completed yet: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    try {
+      dropClosed(gathered)
+    } catch (error) {
+      log(`closed tasks not dropped yet: ${error instanceof Error ? error.message : String(error)}`)
     }
     return { decisions, dispatched, merges, completed, reconciled, holding: ended.holding }
   }
@@ -1959,7 +2168,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   async function localReading(): Promise<string> {
     // A change of this computer's pause is such a change too, so a lift is seen soon; so is one between room and no
     // room. The amounts themselves are left out: they move all the time.
-    const runs = batch.tasks.map((task) => [task.id, deps.readRun(task, batch)])
+    const runs = batch.tasks.map((task) => [task.id, deps.readRun(own(task).task, own(task).batch)])
     return JSON.stringify([deps.hostPause?.() ?? null, await shortNow(), ...runs])
   }
 
@@ -2146,7 +2355,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         previous = steady
       }
       // Every task is merged or cancelled yet no record was written: the record is retried next tick.
-      if (isCompletable(decisions)) {
+      if (!everyPlan && isCompletable(decisions)) {
         codeHostWait = interval
         await pause()
         continue
@@ -2155,9 +2364,14 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const stoppedNow = new Set(
         decisions.filter(({ disposition }) => disposition.kind === 'stopped').map(({ id }) => id)
       )
+      // In the batch over every plan a refused continuation reads held while it waits; it keeps its wait too.
+      const refusedWait = (id: string) =>
+        everyPlan !== undefined && readStartRefusal(deps.runtimeDir, scope, id)?.class === 'transient'
       const heldForRoom = new Set(
         decisions
-          .filter(({ disposition }) => disposition.kind === 'held' && disposition.short !== undefined)
+          .filter(
+            ({ id, disposition }) => disposition.kind === 'held' && (disposition.short !== undefined || refusedWait(id))
+          )
           .map(({ id }) => id)
       )
       for (const [id, entry] of [...stoppedTasks]) {
@@ -2221,7 +2435,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         }
       }
       const inGrace = [...exitedTasks.values()].some(({ settled }) => !settled)
-      const ending = inGrace ? null : classifyEnding(decisions)
+      // The batch over every plan waits for more, whatever its tasks read.
+      const ending = inGrace || everyPlan ? null : classifyEnding(decisions)
       if (ending) {
         return BATCH_EXIT[ending]
       }
@@ -2251,6 +2466,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
           (disposition.kind === 'paused' && (disposition.startRefused === true || disposition.driverLive === true))
       )
       if (
+        !everyPlan &&
         !moving &&
         !decisions.some(({ disposition }) => disposition.kind === 'paused' || disposition.kind === 'cancelled')
       ) {
@@ -2792,7 +3008,8 @@ export function createDefaultBatchController(
   log: (line: string) => void,
   batchLogDelivery?: BatchLogDelivery,
   source?: BatchSourceDeps,
-  releaseDriverLock?: BatchControllerDeps['releaseDriverLock']
+  releaseDriverLock?: BatchControllerDeps['releaseDriverLock'],
+  everyPlan?: EveryPlanDeps
 ): BatchController {
   const mergeDeps = {
     ...defaultMergeStepDeps(base.repo),
@@ -2802,7 +3019,11 @@ export function createDefaultBatchController(
   return createBatchController(batch, {
     ...defaultBatchReadDeps(base),
     readRulings: defaultReadRulings(base.repo),
-    merge: (task, pullRequest) => stepMerge(mergeDeps, batch.tranche, task, pullRequest),
+    merge: (task, pullRequest) => {
+      const named = inOwnPlan(batch, task)
+      return stepMerge(mergeDeps, named.batch.tranche, named.task, pullRequest)
+    },
+    ...(everyPlan ? { everyPlan } : {}),
     chooseLaunch,
     startHandler: createBatchStartHandler(batch, undefined, undefined, chooseLaunch),
     readRateLimitReset: readGraphqlRateLimitReset,

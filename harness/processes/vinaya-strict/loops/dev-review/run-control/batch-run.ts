@@ -34,9 +34,10 @@ import {
   type BatchSourceDeps,
   createDefaultBatchController,
   defaultBatchReadDeps,
+  type EveryPlanDeps,
   runBatchProcess
 } from './batch-controller'
-import { listOpenIssues, type QueueDeps, readQueue } from './batch-queue'
+import { createOtherLoops, createPlanReader, listOpenIssues, type QueueDeps, readQueue } from './batch-queue'
 import {
   type BatchHandle,
   claimBatchProcess,
@@ -48,7 +49,7 @@ import {
   releaseBatchProcess,
   startBatchInBackground
 } from './batch-background'
-import { type BatchRecord, existingBatch } from './batch-record'
+import { type BatchRecord, EVERY_PLAN_BATCH, existingBatch, readBatchRecord, readUnfinishedBatch } from './batch-record'
 import {
   BATCH_COPY_PREFIX,
   BATCH_HANDOVER_EXIT,
@@ -59,7 +60,7 @@ import {
   writeHandoverRequest
 } from './batch-source-copies'
 import { recordStart, type StartRecorder, startAlreadyRecorded, startRefusalKind } from './start-refusal'
-import { DEFAULT_BATCH_CAPACITY, startBatch } from './batch-start'
+import { DEFAULT_BATCH_CAPACITY, startBatch, startEveryPlanBatch } from './batch-start'
 
 type BatchRunInput = {
   tranche: string
@@ -71,6 +72,8 @@ type BatchRunInput = {
   background?: boolean
   /** The Issues `vinaya build` has just published, handed to the process a background start launches. */
   publishedIssues?: number[] | undefined
+  /** The batch over every plan, whose `tranche` is the reserved name. */
+  everyPlan?: boolean
 }
 
 /** The command a background start runs: this one, without the flag. */
@@ -78,7 +81,8 @@ export function foregroundArgv(input: BatchRunInput): string[] {
   return [
     'batch',
     'run',
-    input.tranche,
+    // The reserved name is never given as a plan: a record read back from disk carries it too.
+    input.tranche === EVERY_PLAN_BATCH ? '--all' : input.tranche,
     '--agent',
     input.agent,
     ...(input.model ? ['--model', input.model] : []),
@@ -177,7 +181,7 @@ export function replacementCommand(
       join(checkout, 'apps/cli/src/index.ts'),
       'batch',
       'run',
-      input.tranche,
+      input.tranche === EVERY_PLAN_BATCH ? '--all' : input.tranche,
       '--agent',
       input.agent,
       ...(record.model ? ['--model', record.model] : []),
@@ -317,6 +321,36 @@ export async function runQueueDryRun(input: { capacity?: number }, hooks: QueueD
   hooks.onTable(renderPlanTable(queue))
 }
 
+/** What the batch over every plan reads beside a batch of one plan: the plans, and this host's other loops. */
+function everyPlanDeps(
+  runtimeDir: string,
+  repo: { owner: string; repo: string },
+  log: (line: string) => void
+): EveryPlanDeps {
+  const reads = defaultBatchReadDeps({ runtimeDir, repo })
+  const deps = { reads, listOpenIssues: () => listOpenIssues(repo), source: createForgeSource(repo) }
+  return { plans: createPlanReader(deps, log), otherLoops: createOtherLoops(reads) }
+}
+
+/**
+ * The live batch over every plan, as a start of one plan's batch meets it: that plan gets no second batch. A plan with
+ * an unfinished batch of its own is left to that batch.
+ */
+function runningEveryPlanBatch(
+  runtimeDir: string,
+  repo: { owner: string; repo: string },
+  tranche: string
+): { handle: BatchHandle; refusal: string } | null {
+  const scope = { batch: EVERY_PLAN_BATCH, repo }
+  const live = readLiveBatchProcess(runtimeDir, scope)
+  if (!live || readUnfinishedBatch(runtimeDir, { batch: tranche, repo }) !== null) return null
+  const agent = readBatchRecord(runtimeDir, scope, true)?.agent
+  return {
+    handle: { ...handleOf(live, false), ...(agent ? { everyPlan: { agent } } : {}) },
+    refusal: `The batch over every plan already runs and takes the tasks of ${tranche}: process ${live.first.pid}, log file ${live.logFile ?? 'none: it runs in a terminal'}.`
+  }
+}
+
 /** Start or continue the checkout's batch. The Log handle follows the batch's stored identity. */
 export async function runBatch(
   input: BatchRunInput,
@@ -397,10 +431,21 @@ export async function runBatch(
     try {
       const effort = DISPATCH_EFFORT_LEVELS.find((level) => level === input.effort)
       if (input.effort !== undefined && effort === undefined) throw new Error(DISPATCH_EFFORT_REFUSAL)
+      if (input.tranche === EVERY_PLAN_BATCH && !input.everyPlan) {
+        throw new Error(
+          `The name ${EVERY_PLAN_BATCH} is reserved for the batch over every plan; start it with vinaya batch run --all.`
+        )
+      }
       repo = await resolveBatchRepo()
       const loaded = loadConfigChecked('repo-local')
       if (!loaded.ok) throw new Error(`${loaded.path}: ${loaded.error}`)
       runtimeDir = await runtimeDirForRepoAsync(repo)
+      const running = input.everyPlan ? null : runningEveryPlanBatch(runtimeDir, repo, input.tranche)
+      if (running !== null) {
+        if (!input.background) throw new Error(running.refusal)
+        hooks.onBackground?.(running.handle)
+        return { record: null, exitCode: 0 }
+      }
       if (input.background) {
         const scope = { batch: input.tranche, repo }
         const live = readLiveBatchProcess(runtimeDir, scope)
@@ -420,24 +465,30 @@ export async function runBatch(
         }
         return { record: null, exitCode: 0 }
       }
-      record = await (hooks.startBatch ?? startBatch)(
-        { ...options, effort },
-        {
-          publishedIssues,
-          source: createForgeSource(repo),
-          repo,
-          runtimeDir,
-          maxCapacity: loaded.config?.batch?.maxCapacity,
-          onCompletedBatchSetAside: ({ completedBatchId, folder, openTasks, batchId }) =>
-            console.error(
-              `Completed batch ${completedBatchId} set aside to ${folder}; started batch ${batchId} for ${openTasks} open ${openTasks === 1 ? 'task' : 'tasks'}.`
-            ),
-          onCreated: ({ id }) => {
-            log = openLog(id)
-            log?.batch.started({ tranche: input.tranche, batchId: id })
+      const onCreated = ({ id }: BatchRecord) => {
+        log = openLog(id)
+        log?.batch.started({ tranche: input.tranche, batchId: id })
+      }
+      const maxCapacity = loaded.config?.batch?.maxCapacity
+      const checkout = { repo, runtimeDir }
+      const start = () =>
+        (hooks.startBatch ?? startBatch)(
+          { ...options, effort },
+          {
+            publishedIssues,
+            source: createForgeSource(checkout.repo),
+            ...checkout,
+            maxCapacity,
+            onCompletedBatchSetAside: ({ completedBatchId, folder, openTasks, batchId }) =>
+              console.error(
+                `Completed batch ${completedBatchId} set aside to ${folder}; started batch ${batchId} for ${openTasks} open ${openTasks === 1 ? 'task' : 'tasks'}.`
+              ),
+            onCreated
           }
-        }
-      )
+        )
+      record = input.everyPlan
+        ? startEveryPlanBatch({ ...options, effort }, { repo, runtimeDir, maxCapacity, onCreated })
+        : await start()
     } catch (error) {
       const batchId = randomUUID()
       log = openLog(batchId)
@@ -480,7 +531,8 @@ export async function runBatch(
           task,
           pid,
           token
-        )
+        ),
+      input.everyPlan ? everyPlanDeps(runtimeDir, repo, (line) => console.error(line)) : undefined
     )
     const exitCode = await runBatchProcess(controller)
     // A process that handed over leaves the record: the process that waits still runs the batch.

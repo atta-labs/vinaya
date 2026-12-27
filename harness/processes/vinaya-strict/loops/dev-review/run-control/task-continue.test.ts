@@ -25,6 +25,7 @@ import {
 } from './task-continue'
 import { runTask, type RunTaskDeps } from './task-run'
 import { runWaitPath } from './run-wait'
+import { EVERY_PLAN_BATCH, markDispatchStarted } from './batch-record'
 
 const REPO = { owner: 'example', repo: 'widgets' }
 const ME = 100
@@ -684,5 +685,49 @@ describe('leaves alone', () => {
     expect(result.exitCode).toBe(1)
     expect(output()).toContain('run #12: not started: it could not be read (offline)')
     expect(launches.map((l) => l.issue)).toEqual([13])
+  })
+})
+
+describe('the batch over every plan, cut off by a restart', () => {
+  /** The batch over every plan with one claim per Issue, each task of its own plan; `marked` ones it started. */
+  function everyPlan(issues: number[], marked: number[]): void {
+    const tasks = issues.map((issue) => ({
+      id: String(issue),
+      issue,
+      plan: { tranche: `plan-${issue}`, number: '1' }
+    }))
+    batch(EVERY_PLAN_BATCH, { model: 'm-2', tasks })
+    for (const issue of marked) markDispatchStarted(root, { batch: EVERY_PLAN_BATCH, repo: REPO }, String(issue))
+  }
+
+  test('every plan: it is listed and started again with --all, and none of its runs is started here', async () => {
+    everyPlan([12, 13], [12, 13])
+    run(12)
+    run(13)
+    await cont()
+    expect(output()).toContain(
+      `batch ${EVERY_PLAN_BATCH}: will start it again (agent codex, model m-2, effort high, capacity 3)`
+    )
+    expect(batchStarts.map(({ argv }) => argv)).toEqual([
+      ['batch', 'run', '--all', '--agent', 'codex', '--model', 'm-2', '--effort', 'high', '--capacity', '3']
+    ])
+    expect(launches).toEqual([])
+  })
+
+  test('every plan: a cut off run it claimed and did not mark is continued as a single run', async () => {
+    everyPlan([12, 13], [13])
+    run(12)
+    run(13)
+    await cont()
+    expect(launches.map(({ issue }) => issue)).toEqual([12])
+    expect(batchStarts).toHaveLength(1)
+  })
+
+  test('every plan: a marked claim counts for nothing when the plan has an unfinished batch of its own', async () => {
+    everyPlan([12], [12])
+    batch('plan-12', { pid: 8001, claim: false, tasks: [{ id: '1', issue: 12 }] })
+    run(12)
+    await cont()
+    expect(launches.map(({ issue }) => issue)).toEqual([12])
   })
 })

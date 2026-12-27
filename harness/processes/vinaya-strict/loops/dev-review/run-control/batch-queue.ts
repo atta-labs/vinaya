@@ -20,7 +20,7 @@ import {
   decideBatch,
   NO_RUN
 } from './batch-eligibility'
-import { type BatchRecord, readUnfinishedBatch } from './batch-record'
+import { type BatchRecord, type BatchTask, EVERY_PLAN_BATCH, readUnfinishedBatch } from './batch-record'
 import { escapeDiagnostic, validatePlan } from './batch-start'
 
 /**
@@ -32,7 +32,7 @@ import { escapeDiagnostic, validatePlan } from './batch-start'
 /** The most open Issues one read lists. An answer that reaches it may be incomplete and is refused. */
 export const OPEN_ISSUE_LIMIT = 1000
 
-export type OpenIssue = { number: number; labels: readonly { name: string }[] }
+export type OpenIssue = { number: number; labels: readonly { name: string }[]; updatedAt?: string }
 
 /** Every open Issue of the repository in one read that no plan filters. */
 export async function listOpenIssues(repo: BatchScope['repo']): Promise<OpenIssue[]> {
@@ -46,7 +46,7 @@ export async function listOpenIssues(repo: BatchScope['repo']): Promise<OpenIssu
       '--state',
       'open',
       '--json',
-      'number,labels',
+      'number,labels,updatedAt',
       '--limit',
       String(OPEN_ISSUE_LIMIT)
     ],
@@ -91,36 +91,55 @@ const ISSUE_EDGE = /^#\d+$/
 /** A run that uses a place and about which nothing else is known. */
 const WORKING: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
 
-async function readPlans(deps: QueueDeps): Promise<Plan[]> {
-  const open = await deps.listOpenIssues()
+/** Why a plan published under the reserved name of the batch over every plan takes no part. */
+const RESERVED_NAME_FINDING = `its name ${EVERY_PLAN_BATCH} is reserved for the batch over every plan`
+
+/** A plan read earlier, kept while none of its open Issues changed. */
+type KeptPlan = { seen: string; findings: string[]; tasks: Plan['tasks'] }
+
+async function readPlans(
+  deps: QueueDeps,
+  listedOpen?: readonly OpenIssue[],
+  kept?: Map<string, KeptPlan>
+): Promise<Plan[]> {
+  const open = listedOpen ?? (await deps.listOpenIssues())
   if (open.length >= OPEN_ISSUE_LIMIT) {
     throw new Error(
       `Cannot list the open tasks: the read of open Issues reached its ${OPEN_ISSUE_LIMIT}-Issue limit, so the list would be incomplete.`
     )
   }
-  const names = new Set<string>()
+  const names = new Map<string, string[]>()
   for (const issue of open) {
     const name = findTrancheSlug(issue.labels.map((l) => l.name))
-    if (name !== null) names.add(name)
+    if (name !== null) names.set(name, [...(names.get(name) ?? []), `${issue.number}:${issue.updatedAt ?? ''}`])
   }
   const plans: Plan[] = []
-  for (const name of [...names].sort()) {
-    let validated: ReturnType<typeof validatePlan>
-    try {
-      validated = validatePlan(name, await deps.source.getTrancheSnapshot(name))
-    } catch (error) {
-      // A plan that cannot be read may hold a conflict nothing else names, so no list is given without it.
-      const cause = error instanceof Error ? error.message : String(error)
-      throw new Error(escapeDiagnostic(`Cannot read plan ${name}: ${cause}`))
+  for (const [name, issues] of [...names].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (name === EVERY_PLAN_BATCH) {
+      plans.push({ name, findings: [RESERVED_NAME_FINDING], unfinishedBatch: null, tasks: [] })
+      continue
     }
-    const { findings, planned } = validated
+    const seen = issues.sort().join(',')
+    let read = kept?.get(name)
+    if (read?.seen !== seen) {
+      let validated: ReturnType<typeof validatePlan>
+      try {
+        validated = validatePlan(name, await deps.source.getTrancheSnapshot(name))
+      } catch (error) {
+        // A plan that cannot be read may hold a conflict nothing else names, so no list is given without it.
+        const cause = error instanceof Error ? error.message : String(error)
+        throw new Error(escapeDiagnostic(`Cannot read plan ${name}: ${cause}`))
+      }
+      read = { seen, findings: validated.findings, tasks: validated.planned }
+      kept?.set(name, read)
+    }
     const safe = isSafeRepoSegment(name)
-    if (!safe) findings.push('its name is not a safe plan name')
     plans.push({
       name,
-      findings,
+      findings: safe ? [...read.findings] : [...read.findings, 'its name is not a safe plan name'],
       unfinishedBatch: safe ? readUnfinishedBatch(deps.reads.runtimeDir, { batch: name, repo: deps.reads.repo }) : null,
-      tasks: planned
+      // Copied: an edge set aside below changes this reading's tasks, never the kept ones.
+      tasks: read.tasks.map((task) => ({ ...task }))
     })
   }
   return plans
@@ -235,8 +254,8 @@ export async function readQueue(deps: QueueDeps, capacity: number): Promise<Queu
   }
 }
 
-async function decideQueue(deps: QueueDeps, capacity: number, plans: readonly Plan[]): Promise<Queue> {
-  const { runtimeDir, repo } = deps.reads
+/** Every task of the read plans as one batch reads it, with its Issue number as its id, keyed by Issue. */
+function listPlanTasks(plans: readonly Plan[]): Map<number, { plan: Plan; task: PlanTask }> {
   const listed = new Map<number, { plan: Plan; task: PlanTask }>()
   for (const plan of plans) {
     const invalid = plan.findings.length > 0
@@ -256,11 +275,19 @@ async function decideQueue(deps: QueueDeps, capacity: number, plans: readonly Pl
     }
   }
 
-  const folders = taskFolders(runtimeDir)
+  return listed
+}
+
+/**
+ * This host's run records with every task folder checked: one that cannot be read reads as a working run.
+ * `addOtherLoops` adds every working loop of this host that the snapshot's own tasks do not already count.
+ */
+function hostLoops(reads: BatchReadDeps) {
+  const folders = taskFolders(reads.runtimeDir)
   const unreadable = new Set<number>()
   for (const folder of folders) {
     try {
-      checkTaskFolder(runtimeDir, folder)
+      checkTaskFolder(reads.runtimeDir, folder)
     } catch {
       unreadable.add(folder)
     }
@@ -268,52 +295,68 @@ async function decideQueue(deps: QueueDeps, capacity: number, plans: readonly Pl
   const readRun: BatchReadDeps['readRun'] = (task, batch) => {
     if (unreadable.has(task.issue)) return WORKING
     try {
-      return deps.reads.readRun(task, batch)
+      return reads.readRun(task, batch)
     } catch {
       unreadable.add(task.issue)
       return WORKING
     }
   }
 
+  // Every other working loop of this host: a task of no listed plan, or one the snapshot holds only as an edge.
+  const usesPlace = (run: BatchRunReading) => run.driverLive && !run.pause && run.publishedRound === null
+  const addOtherLoops = (
+    snapshot: readonly BatchTaskSnapshot[],
+    batch: BatchRecord,
+    own: ReadonlySet<number>
+  ): BatchTaskSnapshot[] => {
+    const tasks = new Map(snapshot.map((task) => [task.id, task]))
+    for (const folder of new Set([...folders, ...unreadable])) {
+      if (own.has(folder)) {
+        // A merged or cancelled task takes no place of its own, yet its unreadable folder still counts as one.
+        const task = tasks.get(String(folder))
+        if (unreadable.has(folder) && task && (task.pullRequest === 'merged' || task.cancelled)) {
+          const id = `unreadable-${folder}`
+          tasks.set(id, { id, dependsOn: [], conflictsWith: [], pullRequest: 'none', cancelled: false, run: WORKING })
+        }
+        continue
+      }
+      const run = readRun({ id: String(folder), issue: folder, dependsOn: [], conflictsWith: [] }, batch)
+      if (!unreadable.has(folder) && !usesPlace(run)) continue
+      const id = tasks.has(`#${folder}`) ? `#${folder}` : String(folder)
+      const edge = tasks.get(id)
+      tasks.set(id, {
+        id,
+        dependsOn: [],
+        conflictsWith: [],
+        pullRequest: edge?.pullRequest ?? 'none',
+        cancelled: false,
+        run: unreadable.has(folder) ? WORKING : { ...NO_RUN, ...run }
+      })
+    }
+    return [...tasks.values()]
+  }
+
+  return { readRun, unreadable, addOtherLoops }
+}
+
+async function decideQueue(deps: QueueDeps, capacity: number, plans: readonly Plan[]): Promise<Queue> {
+  const listed = listPlanTasks(plans)
+  const { readRun, unreadable, addOtherLoops } = hostLoops(deps.reads)
   const batch = unstoredBatch(
-    repo,
+    deps.reads.repo,
     capacity,
     [...listed.values()].map(({ task }) => task)
   )
   const { snapshot } = await gatherBatchSnapshot(batch, { ...deps.reads, readRun }, true)
 
-  const tasks = new Map(snapshot.tasks.map((task) => [task.id, task]))
+  const gathered = new Map(snapshot.tasks.map((task) => [task.id, task]))
   for (const [issue, { plan }] of listed) {
-    const task = tasks.get(String(issue))
+    const task = gathered.get(String(issue))
     const hold = planHold(plan)
-    if (task && hold !== null && isCandidate(task)) tasks.set(task.id, { ...task, labelHold: hold })
+    if (task && hold !== null && isCandidate(task)) gathered.set(task.id, { ...task, labelHold: hold })
   }
-
-  // Every other working loop of this host: a task of no listed plan, or one the snapshot holds only as an edge.
-  const usesPlace = (run: BatchRunReading) => run.driverLive && !run.pause && run.publishedRound === null
-  for (const folder of new Set([...folders, ...unreadable])) {
-    if (listed.has(folder)) {
-      // A merged or cancelled task takes no place of its own, yet its unreadable folder still counts as one.
-      const task = tasks.get(String(folder))
-      if (unreadable.has(folder) && task && (task.pullRequest === 'merged' || task.cancelled)) {
-        const id = `unreadable-${folder}`
-        tasks.set(id, { id, dependsOn: [], conflictsWith: [], pullRequest: 'none', cancelled: false, run: WORKING })
-      }
-      continue
-    }
-    const run = readRun({ id: String(folder), issue: folder, dependsOn: [], conflictsWith: [] }, batch)
-    if (!unreadable.has(folder) && !usesPlace(run)) continue
-    const id = tasks.has(`#${folder}`) ? `#${folder}` : String(folder)
-    const edge = tasks.get(id)
-    tasks.set(id, {
-      id,
-      dependsOn: [],
-      conflictsWith: [],
-      pullRequest: edge?.pullRequest ?? 'none',
-      cancelled: false,
-      run: unreadable.has(folder) ? WORKING : { ...NO_RUN, ...run }
-    })
-  }
+  const counted = addOtherLoops([...gathered.values()], batch, new Set(listed.keys()))
+  const tasks = new Map(counted.map((task) => [task.id, task]))
 
   const decided: BatchSnapshot = { ...snapshot, tasks: [...tasks.values()] }
   const rows = decideBatch(decided).flatMap((decision): QueueRow[] => {
@@ -345,4 +388,83 @@ async function decideQueue(deps: QueueDeps, capacity: number, plans: readonly Pl
       .map((plan) => ({ plan: plan.name, findings: plan.findings })),
     unreadableFolders: [...unreadable].sort((a, b) => a - b)
   }
+}
+
+/** The plans as the batch over every plan reads them, at each reading of the code host. It writes nothing. */
+export type PlanReader = {
+  /**
+   * The open tasks of every published plan, then each known task the plans no longer hold: marked closed when its
+   * Issue is no longer open. Such a task's plan is asked again whether it has an unfinished batch.
+   */
+  read: (known: readonly BatchTask[]) => Promise<PlanTask[]>
+  /** Takes numbers the code host answered are no Issue out of the next reading's edges; true when a plan named one. */
+  setAside: (error: unknown) => boolean
+}
+
+export function createPlanReader(deps: QueueDeps, log: (line: string) => void = () => {}): PlanReader {
+  const kept = new Map<string, KeptPlan>()
+  const noIssue = new Set<number>()
+  const told = new Set<string>()
+  let named = new Set<number>()
+  return {
+    async read(known) {
+      const open = await deps.listOpenIssues()
+      const plans = await readPlans(deps, open, kept)
+      named = new Set(
+        plans.flatMap((plan) =>
+          plan.tasks.flatMap((task) =>
+            [...task.dependsOn, ...task.conflictsWith]
+              .filter((edge) => ISSUE_EDGE.test(edge))
+              .map((edge) => Number(edge.slice(1)))
+          )
+        )
+      )
+      setAsideEdges(plans, [...noIssue])
+      for (const plan of plans) {
+        if (plan.findings.length === 0) continue
+        const line = `plan ${plan.name} starts nothing: ${plan.findings.join('; ')}`
+        if (!told.has(line)) log(escapeDiagnostic(line))
+        told.add(line)
+      }
+      const listed = listPlanTasks(plans)
+      const tasks = [...listed.values()].map(({ plan, task }): PlanTask => {
+        const hold = planHold(plan)
+        return hold === null || !task.plan ? task : { ...task, plan: { ...task.plan, hold } }
+      })
+      const openNumbers = new Set(open.map((issue) => issue.number))
+      for (const task of known as readonly PlanTask[]) {
+        if (listed.has(task.issue) || !task.plan) continue
+        const { tranche, number } = task.plan
+        const unfinished = readUnfinishedBatch(deps.reads.runtimeDir, { batch: tranche, repo: deps.reads.repo })
+        const stillOpen = openNumbers.has(task.issue)
+        tasks.push({
+          id: task.id,
+          issue: task.issue,
+          dependsOn: task.dependsOn,
+          conflictsWith: task.conflictsWith,
+          // An open Issue its plan's reading no longer holds starts nothing until the plan holds it again.
+          ...(stillOpen ? {} : { closed: true as const }),
+          plan: {
+            tranche,
+            number,
+            unfinishedBatch: unfinished !== null,
+            ...(stillOpen ? { hold: 'its plan no longer lists it' } : {})
+          }
+        })
+      }
+      return tasks
+    },
+    setAside(error) {
+      const found = numbersThatAreNoIssue(error).filter((number) => !noIssue.has(number) && named.has(number))
+      for (const number of found) noIssue.add(number)
+      return found.length > 0
+    }
+  }
+}
+
+/** The working loops of this host that take places of the batch over every plan beside its own tasks. */
+export function createOtherLoops(
+  reads: BatchReadDeps
+): (tasks: readonly BatchTaskSnapshot[], batch: BatchRecord) => BatchTaskSnapshot[] {
+  return (tasks, batch) => hostLoops(reads).addOtherLoops(tasks, batch, new Set(batch.tasks.map((task) => task.issue)))
 }
