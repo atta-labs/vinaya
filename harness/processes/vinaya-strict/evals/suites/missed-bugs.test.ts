@@ -8,7 +8,7 @@ import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { checkTaskStatement } from '@harness/kernel/evals/banned-terms'
 import { validateNeutralCase } from '@harness/kernel/evals/neutral-case'
@@ -18,8 +18,11 @@ import {
   HarborTasksRefused,
   harborTasksCommand,
   isExcludedPath,
+  missedBugWithheldPaths,
+  PUBLISHED_EVALS_CONTENT,
   REPOSITORY_ROOT,
-  suiteName
+  suiteName,
+  writeArchive
 } from '../harbor-tasks'
 import type { HarborCaseFile } from '../harbor-trial'
 import { DERIVED_FILE_DIGESTS, DerivedFileRefused } from './generic-suites'
@@ -117,7 +120,8 @@ describe('the missed-bug set', () => {
       expect({ id: c.id, in: c.authorizedScope.in }).toEqual({ id: c.id, in: names })
     }
     if (skipped.length > 0) console.warn(`git does not hold the head of: ${skipped.join(', ')}`)
-    expect(skipped.length).toBeLessThanOrEqual(1)
+    // Only the head on a pull request's branch may be absent from a clone.
+    expect(skipped.filter((id) => id !== 'pr-451')).toEqual([])
   })
 })
 
@@ -173,6 +177,41 @@ describe('the converter with --missed-bugs', () => {
       }
     }
   })
+
+  it('leaves every answer out of the Vinaya archive it writes', async () => {
+    const directory = tempDir('missed-bugs-archive-')
+    let withheld: readonly string[] = []
+    const lines: string[] = []
+    // A small stand-in, so the 27 folders do not each take a copy of the whole tree.
+    await convertHarborTasks({
+      out: join(directory, 'tasks'),
+      missedBugs: true,
+      archive: join(directory, 'stand-in.tar'),
+      archiveWriter: (path, names = []) => {
+        withheld = names
+        writeFileSync(path, 'stand-in')
+      },
+      print: (line) => lines.push(line),
+      warn: () => {}
+    })
+    expect(withheld).toEqual(missedBugWithheldPaths(set.answers.values()))
+    expect(lines[0]).toBe('missed-bugs (development): 27 of 27 converted')
+
+    const tar = join(directory, 'vinaya.tar')
+    writeArchive(tar, withheld)
+    const bytes = readFileSync(tar)
+    const shown = [...set.answers.values()].filter((answer) => {
+      const texts = givenAway(answer).flatMap((text) => [text, JSON.stringify(text).slice(1, -1)])
+      if ('fix' in answer) texts.push(answer.fix.slice(0, 7))
+      return texts.some((text) => bytes.includes(text))
+    })
+    expect(shown.map((answer) => answer.id)).toEqual([])
+    const listing = spawnSync('tar', ['-tf', tar], { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 })
+    const paths = listing.stdout.toString('utf8').split('\n')
+    expect(paths.filter((path) => path.startsWith(`${PUBLISHED_EVALS_CONTENT}/`))).toEqual([])
+    expect(paths).toContain('package.json')
+    expect(paths).toContain('harness/processes/vinaya-strict/evals/harbor-trial.ts')
+  }, 120_000)
 
   it('keeps the data file out of every task image and Vinaya archive', () => {
     expect(isExcludedPath(relative(REPOSITORY_ROOT, MISSED_BUGS_PATH))).toBe(true)

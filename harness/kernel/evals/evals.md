@@ -1509,7 +1509,7 @@ The whole-loop evals (`harness/processes/vinaya-strict/evals/whole-loop.ts` and 
 
 `harness/kernel/evals/suites/review/missed-bugs-cases.json` holds 27 code-review cases over real changes of this repository: 19 changes that each carried one proven defect, and 8 changes with no proven defect when the set was made. A defect has since been found in three of those 8, and their answers say so. The set measures whether a reviewer that reads one change finds its defect, and whether it blocks a change with none proven. Each case is a neutral `review` case, with the base, head, statement and patch digest it was first run with, and each has one answer. It is not a suite of its own: it has no row in the freeze record or the module registry, and no floor.
 
-`harness/processes/vinaya-strict/evals/suites/missed-bugs.ts` reads the file only when its bytes have the pinned digest, and refuses a set in which a case has no answer or an answer has no case. The data file sits directly in the review case folder, so no task image and no Vinaya archive holds it, and no task folder holds any part of an answer's description, fix, notes or later defects.
+`harness/processes/vinaya-strict/evals/suites/missed-bugs.ts` reads the file only when its bytes have the pinned digest, and refuses a set in which a case has no answer or an answer has no case. The data file sits directly in the review case folder, so no task image and no Vinaya archive holds it, and no task folder holds any part of an answer's description, fix, notes or later defects. Other tracked files tell of the same cases, so the archive that `--missed-bugs --archive` writes also leaves out the published evaluation content (`apps/vinaya-portal/src/content/evals/`) and every file whose name or bytes hold a fixing commit's id or its seven-character short form (`missedBugWithheldPaths`). The archive written without `--missed-bugs` keeps them.
 
 ### Building and running it
 
@@ -1548,7 +1548,7 @@ The three passes together moved a weekly subscription plan from 73 to 79 percent
   git log --diff-filter=A --format=%cs -- harness/kernel/evals/suites/review/missed-bugs-cases.json
   ```
 
-`harness/processes/vinaya-strict/evals/suites/missed-bugs.test.ts`, with no Docker and no model, proves the case counts and the three later defects; that a changed byte, a case with no answer and an answer with no case are each refused; that every case whose head git holds has the recorded digest and changed files, at most one head being absent; and that the converter writes the 27 tasks and only them, with the recorded base, head and digest and nothing of their answers, and refuses a held-out approval.
+`harness/processes/vinaya-strict/evals/suites/missed-bugs.test.ts`, with no Docker and no model, proves the case counts and the three later defects; that a changed byte, a case with no answer and an answer with no case are each refused; that every case whose head git holds has the recorded digest and changed files, at most one head being absent; and that the converter writes the 27 tasks and only them, with the recorded base, head and digest and nothing of their answers, in the folders or in the archive, and refuses a held-out approval.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/suites/missed-bugs.ts contains:export const MISSED_BUGS_DATASET = 'missed-bugs' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/suites/missed-bugs.ts contains:export function parseMissedBugs(input: unknown): MissedBugs { -->

@@ -53,7 +53,7 @@ import {
   type ReadBytes,
   referenceEntry
 } from './suites/generic-suites'
-import { loadMissedBugs, MISSED_BUGS_DATASET, missedBugCounterpart } from './suites/missed-bugs'
+import { loadMissedBugs, MISSED_BUGS_DATASET, type MissedBugAnswer, missedBugCounterpart } from './suites/missed-bugs'
 import { GENERIC_SUITE_IDS, SEEDED_COMMIT_IDENTITY } from './suites/recut-generic-cases'
 import {
   loadDevelopment as loadReviewerDevelopment,
@@ -238,10 +238,43 @@ export function gitFileModes(commit: string, paths: readonly string[]): Map<stri
 /**
  * Writes the Vinaya CLI at the evaluated commit, `HEAD`, as a tar archive,
  * leaving out every evaluation case file and every held-out file: the run in
- * the container reads its case only from the case file.
+ * the container reads its case only from the case file. `withheld` names further
+ * files and folders to leave out.
  */
-export function writeArchive(path: string): void {
-  repositoryGit(['archive', '--format=tar', `--output=${path}`, 'HEAD', '--', '.', ...EXCLUDED_PATHSPECS])
+export function writeArchive(path: string, withheld: readonly string[] = []): void {
+  const more = withheld.map((name) => `:(exclude,literal)${name}`)
+  repositoryGit(['archive', '--format=tar', `--output=${path}`, 'HEAD', '--', '.', ...EXCLUDED_PATHSPECS, ...more])
+}
+
+/** The published evaluation content, which describes cases and their answers in its own words. */
+export const PUBLISHED_EVALS_CONTENT = 'apps/vinaya-portal/src/content/evals'
+
+/**
+ * What the Vinaya archive of the missed-bug set also leaves out: the published
+ * evaluation content, and every file at `HEAD` whose name or bytes hold the
+ * id, or its seven-character short form, of a commit that fixed a case's defect.
+ */
+export function missedBugWithheldPaths(answers: Iterable<MissedBugAnswer>): string[] {
+  const pattern = [...answers].flatMap((answer) => ('fix' in answer ? [answer.fix.slice(0, 7)] : [])).join('|')
+  const matched = new RegExp(pattern)
+  const named = repositoryGit(['ls-tree', '-r', '-z', '--name-only', 'HEAD'])
+    .toString('utf8')
+    .split('\0')
+    .filter((path) => matched.test(path))
+  // `git grep` exits 1 when nothing matches.
+  const grep = spawnSync('git', ['grep', '-l', '-z', '-E', '-e', pattern, 'HEAD'], {
+    cwd: REPOSITORY_ROOT,
+    maxBuffer: 1024 * 1024 * 1024
+  })
+  if (grep.status !== 0 && grep.status !== 1)
+    throw new Error(`git grep failed: ${grep.stderr?.toString('utf8').trim()}`)
+  const holding = grep.stdout
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean)
+    .map((entry) => entry.slice(entry.indexOf(':') + 1))
+  const files = [...new Set([...named, ...holding])].filter((path) => !path.startsWith(`${PUBLISHED_EVALS_CONTENT}/`))
+  return [PUBLISHED_EVALS_CONTENT, ...files.sort()]
 }
 
 // ── The bundled grade and oracle script ─────────────────────────────────────
@@ -861,6 +894,8 @@ export interface ConvertOptions {
   /** Converts the missed-bug review set, and nothing else; refused with a held-out approval. */
   missedBugs?: boolean
   archive?: string
+  /** Writes the archive; a test injects one that records what is left out. */
+  archiveWriter?: typeof writeArchive
   repositoryUrl?: RepositoryUrl
   /** The Harbor quarantine record; the committed one by default. */
   quarantine?: string
@@ -930,7 +965,8 @@ export async function convertHarborTasks(options: ConvertOptions): Promise<Conve
   if (options.missedBugs && approvals.length > 0)
     throw new HarborTasksRefused('--missed-bugs takes no held-out approval; no held-out file was opened')
   const split = approvals.length === 0 ? 'development' : 'held-out'
-  const missed = options.missedBugs ? loadMissedBugs(options.read).cases : null
+  const missedSet = options.missedBugs ? loadMissedBugs(options.read) : null
+  const missed = missedSet?.cases ?? null
   const keys = HARBOR_SUITE_KEYS.filter((key) =>
     missed !== null
       ? key === 'codeReviewer'
@@ -957,7 +993,8 @@ export async function convertHarborTasks(options: ConvertOptions): Promise<Conve
   let archive: Uint8Array | null = null
   if (options.archive !== undefined) {
     mkdirSync(dirname(options.archive), { recursive: true })
-    writeArchive(options.archive)
+    const withheld = missedSet === null ? [] : missedBugWithheldPaths(missedSet.answers.values())
+    ;(options.archiveWriter ?? writeArchive)(options.archive, withheld)
     archive = readFileSync(options.archive)
   }
   const results: ConvertedSuite[] = []
@@ -994,7 +1031,7 @@ export async function convertHarborTasks(options: ConvertOptions): Promise<Conve
       writeTaskFolder(join(options.out, dataset, c.id), taskFiles(sources, script, url, archive, adapter))
       result.converted.push(c.id)
     }
-    print(`${dataset} (${split}):${result.converted.length} of ${result.cases} converted`)
+    print(`${dataset} (${split}): ${result.converted.length} of ${result.cases} converted`)
     if (split === 'held-out') print(`  ids: ${result.converted.join(', ')}`)
     results.push(result)
   }
