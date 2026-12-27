@@ -425,7 +425,7 @@ dispatched is not started a second time.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:createTaskStartHandler({ -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:agent: () => choice.agent, -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:launch: launchFor(choice.launch), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const launch = launchFor(choice.launch) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:[...lead, ...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)], -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:return FROM_SOURCE ? { program: 'vinaya', lead: [] } : { program: process.execPath, lead: [cliEntryFor()] } -->
 The controller launches nothing itself. It starts a task through the task start
