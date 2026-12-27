@@ -98,6 +98,7 @@ import {
   type AgentCheckpointProvenance
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
+  DispatchSignInRefused,
   DispatchUsageLimit,
   bodyErrorsAreOutage,
   engineRateLimitPauseDetail,
@@ -107,6 +108,7 @@ import {
   MAX_INFRASTRUCTURE_RETRIES,
   usageLimitPauseDetail
 } from '../loops/dev-review/driver/round-assess'
+import { signInPauseDetail } from '../loops/dev-review/driver/sign-in-refusal'
 import {
   mirrorExecutionRoundOnCommit,
   readEffectiveResumedStateFrom
@@ -2935,6 +2937,23 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       })
       return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
     }
+    // A refused sign-in, read the same way: the leg pauses for it, spending no retry, and the watch waits for the
+    // sign-in.
+    let signInRefused = false
+    const onSignInRefused = (): void => {
+      signInRefused = true
+      control.halt('sign_in_refused')
+    }
+    const signInPause = (): LegOutcome => {
+      const detail = signInPauseDetail(args.agent)
+      narrate(detail)
+      handoff.pause({
+        reason: 'infrastructure',
+        detail,
+        error: new DispatchSignInRefused(args.agent, 'an agent step')
+      })
+      return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
+    }
     // A conflict the Developer's sandbox may not write, found as the Developer step starts: that step starts no agent,
     // and the leg pauses for a ruling rather than failing into a pause that retries by itself.
     let unwritableFiles: string[] | null = null
@@ -3138,6 +3157,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       halts.close(haltClock())
       pausedFor = undefined
       usageLimit = null
+      signInRefused = false
       unwritableFiles = null
       stepThrew = undefined
       failedStep = null
@@ -3451,7 +3471,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                         roleDispatches
                       ),
                       args.agent,
-                      onUsageLimit
+                      onUsageLimit,
+                      Date.now,
+                      onSignInRefused
                     ),
                     join(runDir, 'generated'),
                     args.agent,
@@ -3510,6 +3532,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         } else if (limited !== null) {
           error = undefined
           legOutcome = { ...legOutcome, ...usageLimitPause(limited) }
+        } else if (signInRefused as boolean) {
+          error = undefined
+          legOutcome = { ...legOutcome, ...signInPause() }
         } else if (outcome.reason === 'failed') {
           // A step that threw is handed off like any other pause, keeping what the checkpoint holds.
           error = outcome.error
