@@ -2133,8 +2133,8 @@ export interface EngineRunOptions {
   hostKey?: string
   /**
    * The start-of-run sweep of finished tasks' worktrees and folders: started before the legs, never waited on before
-   * the first dispatch, awaited before the runner returns. A failure is written to the driver log and never ends the
-   * run. Absent, nothing is swept; only the runner's own entry sets the live sweep.
+   * the first dispatch, awaited before the runner returns unless a signal stopped the run. A failure is written to the
+   * driver log and never ends the run. Absent, nothing is swept; only the runner's own entry sets the live sweep.
    */
   sweepTasks?: (task: number, runtimeDir: string, log: (line: string, mark: 'done' | 'failed') => void) => Promise<void>
 }
@@ -2316,10 +2316,14 @@ export async function runEngine(options: EngineRunOptions): Promise<EngineRunRes
   if (saved.host === undefined) process.env.VINAYA_HOST = 'loop'
   delete process.env.VINAYA_PR
   const sweeping = startSweep(options)
+  let stopped = false
   try {
-    return await runEngineLegs(options)
+    return await runEngineLegs(options, () => {
+      stopped = true
+    })
   } finally {
-    await sweeping
+    // A stopped run ends now: the process's exit cuts the unfinished sweep, and a later run does what it left.
+    if (!stopped) await sweeping
     for (const [key, value] of [
       ['VINAYA_TASK', saved.task],
       ['VINAYA_HOST', saved.host],
@@ -2350,8 +2354,11 @@ function startSweep(options: EngineRunOptions): Promise<void> {
     )
 }
 
-/** Runs the task's legs. The host is closed and the sink drained on every way out. */
-async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult> {
+/**
+ * Runs the task's legs. The host is closed and the sink drained on every way out. `onStopped` is told when the legs'
+ * own signal handler stops the run.
+ */
+async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): Promise<EngineRunResult> {
   continuationFlow(options.runtimeDir, options.args.task, options.process.flowKey)
   if (options.process.flowKey === 'v2') await sweepReadyGateRuns()
   const out = options.out ?? ((line: string) => process.stdout.write(`${line}\n`))
@@ -2524,6 +2531,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             return
           }
           signalled = signal
+          onStopped()
           narrate(`received ${signal}; stopping the run and ending its agents`)
           control.halt(signal)
           stopWatching.abort()

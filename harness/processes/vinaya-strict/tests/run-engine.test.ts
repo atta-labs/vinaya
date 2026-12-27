@@ -802,6 +802,72 @@ describe('a stub run on the Engine path', () => {
     expect(calls).toContain('spawn:develop')
   })
 
+  for (const [outcome, scenario] of [
+    ['paused', { haltAt: 'validate-developer-output' }],
+    ['failed a step', { failAt: 'run-mechanical-gates' }]
+  ] as const) {
+    test(`a run that ${outcome} with no signal awaits it before returning`, async () => {
+      const { options } = stubRun(scenario)
+      let finished = false
+      const result = await runEngine({
+        ...options,
+        sweepTasks: async () => {
+          await new Promise((resolveTimer) => setTimeout(resolveTimer, 500))
+          finished = true
+        }
+      })
+      expect(result.exitCode).toBe(2)
+      expect(finished).toBe(true)
+    })
+  }
+
+  for (const [signal, exitCode] of [
+    ['SIGTERM', 143],
+    ['SIGINT', 130]
+  ] as const) {
+    test(`a stopped run does not wait for the clean-up: ${signal} while the Developer works returns ${exitCode}`, async () => {
+      const { options, calls } = stubRun()
+      let release: () => void = () => {}
+      // Never ends while the run is going.
+      const cleanUp = new Promise<void>((resolveCleanUp) => {
+        release = resolveCleanUp
+      })
+      const run = runEngine({
+        ...options,
+        sweepTasks: () => cleanUp,
+        spawnFn: () => {
+          calls.push('spawn:develop')
+          // A Developer still at work: it closes only when it is ended.
+          const agent = stubAgent('developer', [])
+          const kill = agent.kill.bind(agent)
+          return {
+            ...agent,
+            stdin: { write: () => {}, end: () => void setTimeout(() => process.emit(signal, signal), 0) },
+            kill: (...killArgs) => {
+              calls.push('agent-ended')
+              return kill(...killArgs)
+            }
+          }
+        }
+      })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const first = await Promise.race([
+        run.then((result) => result.exitCode),
+        new Promise<string>((resolveTimer) => {
+          timer = setTimeout(() => resolveTimer('still waiting for the clean-up'), 3000)
+        })
+      ])
+      clearTimeout(timer)
+      release()
+      await run
+      expect(first).toBe(exitCode)
+      const ended = calls.indexOf('agent-ended')
+      expect(ended).toBeGreaterThan(calls.indexOf('spawn:develop'))
+      expect(calls.indexOf('host-close')).toBeGreaterThan(ended)
+      expect(calls.indexOf('drain')).toBeGreaterThan(ended)
+    })
+  }
+
   test('writes a sweep failure to the driver log and still completes the run', async () => {
     const { options } = stubRun()
     const result = await runEngine({
