@@ -689,8 +689,10 @@ forced.
 Only the worktree goes. The task folder and the Engine run folder, with the
 driver log, the control records and the agents' sessions, stay for the sweep at
 the next start, and so does everything else that is left. A run that `SIGINT`
-or `SIGTERM` stopped, whether the signal reached the supervisor or the child,
-removes nothing. The removal never changes the run's exit code and is waited for
+or `SIGTERM` stopped removes nothing: the signal reached the supervisor, or it
+stopped a child that is then not restarted (one holding a pause, or watching its
+published pull request). A cancel ends with the same exit code as a signal and
+is not one, so the run it ends removes a finished worktree. The removal never changes the run's exit code and is waited for
 two minutes at most. The driver log gets one line: the worktree was removed, or
 it was kept or could not be removed, with the reason.
 

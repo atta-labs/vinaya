@@ -6562,6 +6562,7 @@ export async function superviseLive(
   }
   const paused = (): number => readPauseState(runtimeDir, args.task)?.infrastructureRetries ?? 0
   let exitCode: number
+  let childStopped = false
   try {
     const result = await superviseEngine({
       ...(source
@@ -6707,6 +6708,9 @@ export async function superviseLive(
         }
       },
       narrate: (line) => say(line),
+      childStoppedBySignal: () => {
+        childStopped = true
+      },
       reportStop: (outcome, detail) => {
         say(detail, 'failed')
         process.stderr.write(`run-engine: ${outcome}: ${detail}\n`)
@@ -6723,10 +6727,9 @@ export async function superviseLive(
       if (source) releaseEngineReservation(runtimeDir, args.task, reservation.pid, token)
     }
   }
-  // A signal may reach the supervisor or the child alone, and the child's then shows only in its exit code.
-  const stopped = signalled !== null || Object.values(SIGNAL_EXIT_CODE).includes(exitCode)
+  // A signal may reach the supervisor or the child alone. The exit code cannot say: a cancel ends with 130 too.
   const remove = opts.removeWorktree
-  if (remove && !stopped) {
+  if (remove && signalled === null && !childStopped) {
     await removeWorktreeAtEnd(() => remove(args.task, runtimeDir), say, opts.removalTimer ?? startRemovalTimer)
   }
   return exitCode

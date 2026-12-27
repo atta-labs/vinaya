@@ -916,7 +916,8 @@ async function sweepEngineRunsAsync(
 
 // --- task worktrees under `.worktrees/` -------------------------------------
 // Every task the loop runs gets its own checkout, with its own installed
-// dependencies, and nothing else ever removes it. Same decision as a task
+// dependencies. Its own run removes it as it ends, and the start-of-run sweep
+// removes what was left. Both make the same decision as for a task
 // folder, on a second location — but a checkout can hold work that exists
 // nowhere else, so on top of the pull-request state it must also be fully
 // pushed and clean.
@@ -1027,8 +1028,10 @@ export async function removeFinishedTaskWorktree(
   const root = deps.runtimeDir()
   const classify = async (): Promise<WorktreeClass> => {
     const names = taskFolderNames(root)
-    const live = names === null ? null : await liveTaskBranches(root, names, deps)
-    return classifyWorktree(entry, live, null, deps)
+    if (names === null) {
+      return { kind: 'keep', reason: 'the task folders could not be listed, so a live run cannot be ruled out' }
+    }
+    return classifyWorktree(entry, await liveTaskBranches(root, names, deps), null, deps)
   }
 
   const first = await classify()

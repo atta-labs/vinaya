@@ -1257,6 +1257,16 @@ describe("removes one finished task's worktree", () => {
     expect(removed).toEqual([])
   })
 
+  it('keeps it when the task folders cannot be listed, and says so', async () => {
+    const notAFolder = join(tempDir('vinaya-remove-unlisted-'), 'file')
+    writeFileSync(notAFolder, '')
+    const { deps, removed } = finished({ runtimeDir: () => notAFolder })
+    const result = await removeFinishedTaskWorktree(2, deps)
+    expect(result).toMatchObject({ outcome: 'kept' })
+    expect(result.reason).toContain('task folders could not be listed')
+    expect(removed).toEqual([])
+  })
+
   it('reports a removal that throws', async () => {
     const { deps } = finished({
       removeWorktree: async () => {

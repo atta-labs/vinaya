@@ -2487,6 +2487,8 @@ export interface SuperviseDeps {
   narrate: (line: string) => void
   /** Reports a stop the Principal must read; best effort. */
   reportStop: (outcome: SuperviseOutcome, detail: string) => void
+  /** Told when supervision ends because a signal stopped the child; a cancel ends with the same codes and does not. */
+  childStoppedBySignal?: () => void
   /** Records the question of a held pause that asked nobody, when supervision ends and nothing will retry it. */
   askAboutHeldPause?: () => void
   /** Writes one driver-attributed record of an automatic restart; best effort. */
@@ -2679,22 +2681,26 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
         } catch {
           held = false
         }
-        if (held)
+        if (held) {
+          deps.childStoppedBySignal?.()
           return stop(
             'cancelled',
             SIGNAL_EXIT_CODE.SIGTERM,
             'the child holding the pause was stopped by SIGTERM; the pause is kept and the child is not restarted'
           )
+        }
       }
       const stopSignal = (['SIGTERM', 'SIGINT'] as const).find(
         (name) => exit.signal === name || exit.code === SIGNAL_EXIT_CODE[name]
       )
-      if (stopSignal !== undefined && (await deps.watchingPublished?.()) === true)
+      if (stopSignal !== undefined && (await deps.watchingPublished?.()) === true) {
+        deps.childStoppedBySignal?.()
         return stop(
           'cancelled',
           SIGNAL_EXIT_CODE[stopSignal],
           `the child watching the published pull request was stopped by ${stopSignal}; the child is not restarted`
         )
+      }
       if (!childCrashed(exit)) {
         // A child that ended in failure, at startup (exit 1) or paused and unwatched (exit 2), retries nothing more.
         // Another live driver's pause is its own to retry.

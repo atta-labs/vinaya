@@ -1,3 +1,4 @@
+import { resetRuntimeDirCache } from '@harness/kernel/run-paths'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -6175,6 +6176,54 @@ describe('the end of a supervised run and its worktree', () => {
       expect(run.worktreeLines()).toEqual([])
     })
   }
+
+  test('a run that ends removes its finished worktree: a cancel that ends it with code 130 and no signal', async () => {
+    const run = exiting(`process.exit(${ENGINE_STARTUP_RATE_LIMIT_EXIT})`)
+    const saved = process.env.VINAYA_RUNTIME_DIR
+    process.env.VINAYA_RUNTIME_DIR = run.dir
+    resetRuntimeDirCache()
+    let calls = 0
+    try {
+      const { escalationId } = writeEscalationRecord({
+        task: 7,
+        round: 1,
+        head: 'abc',
+        branch: 'task/issue-7',
+        pr: 70,
+        runId: 'run-end',
+        agent: 'codex',
+        reason: 'escalation',
+        briefHash: 'deadbeef',
+        objectivesVersion: null,
+        rulingOrdinal: 0,
+        policyDigest: 'policy'
+      })
+      resolveEscalation(7, escalationId, 70, 'cancel', 'principal', '70-1')
+      writePauseState(run.dir, {
+        task: 7,
+        round: 1,
+        head: 'abc',
+        branch: 'task/issue-7',
+        prNumber: 70,
+        reason: 'escalation',
+        agent: 'codex',
+        escalationId
+      } as never)
+      const exit = await superviseLive(args(7), run.dir, {
+        scriptPath: run.script,
+        removeWorktree: async () => {
+          calls += 1
+          return removal('removed', 'PR #70 is closed')
+        }
+      })
+      expect(exit).toBe(130)
+    } finally {
+      if (saved === undefined) delete process.env.VINAYA_RUNTIME_DIR
+      else process.env.VINAYA_RUNTIME_DIR = saved
+      resetRuntimeDirCache()
+    }
+    expect(calls).toBe(1)
+  })
 
   test("the runner's entry hands in the removal for a start and for a resume of flow version 2", async () => {
     const runtimeDir = join(fixtureDir('end-entry-'), 'runtime')
