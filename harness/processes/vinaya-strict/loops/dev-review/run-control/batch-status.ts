@@ -116,6 +116,8 @@ export async function readBatchRows(
       case 'waiting_conflict':
       case 'waiting_capacity':
         return [{ ...row, disposition: disposition.kind, reason: describeDisposition(disposition) }]
+      case 'held':
+        return [{ ...row, disposition: 'held', reason: disposition.reason }]
       case 'stopped':
         return [{ ...row, disposition: 'stopped', reason: STOPPED_REASON }]
       case 'cancelled':
@@ -136,6 +138,7 @@ const labels: Record<BatchStatusRow['disposition'], string> = {
   waiting_dependency: 'waiting on dependency',
   waiting_conflict: 'waiting on conflict',
   waiting_capacity: 'waiting on capacity',
+  held: 'held',
   paused: 'paused',
   waiting_on_ci: 'waiting on CI',
   waiting_to_merge: 'waiting to merge',

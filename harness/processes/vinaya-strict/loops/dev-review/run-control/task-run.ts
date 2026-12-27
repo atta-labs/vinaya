@@ -10,6 +10,7 @@
  * performed once here.
  */
 
+import { type HostPause, hostPauseRefusalText, readHostPause } from './host-pause.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -163,6 +164,8 @@ export type RunTaskOutcome = EngineTaskResult
  * `dispatch-task.ts`'s own `DispatchTaskDeps`/`PrepareTaskDeps` already use.
  */
 export type RunTaskDeps = {
+  /** The pause of this computer, read before the task is prepared. */
+  hostPause?: () => HostPause | null
   runnerConfig?: () => ReturnType<typeof loadConfig>
   engine?: Partial<EngineRunnerDeps>
 
@@ -386,6 +389,7 @@ const defaultWidenSurfaceDeps: WidenSurfaceDeps = {
 
 /** Exported for `task-run-background.ts`'s own `resolveIssueForRunTask` call — the same real preparation functions, never a second copy. */
 export const defaultRunTaskDeps: RunTaskDeps = {
+  hostPause: () => readHostPause(),
   prepareTask: realPrepareTask,
   prepareIssueTask: realPrepareIssueTask,
   assembleAndRenderBrief: realAssembleAndRenderBrief,
@@ -507,6 +511,9 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   markProcessUnattended()
   const { agent, model: explicitModel, effort } = input
   const taskLabel = taskLabelFor(input)
+  // Read before the preparation, which already freezes the brief on the Issue or widens its Surface.
+  const pause = deps.hostPause?.() ?? null
+  if (pause !== null) throw new RunTaskError(`runTask: ${taskLabel} — ${hostPauseRefusalText(pause)}`)
   const issue = await resolveIssueForRunTask(input, deps)
 
   // A task its record says ran on the removed runner cannot be continued: refused before the Issue is assigned or

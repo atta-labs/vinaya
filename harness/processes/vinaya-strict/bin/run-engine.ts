@@ -424,6 +424,7 @@ import {
 } from '../loops/dev-review/driver/reviewer-dispatch'
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runPath, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
+import { hostPauseFolder, hostPauseRefusalText, readHostPause } from '../loops/dev-review/run-control/host-pause'
 import {
   defaultGitWorktreeUntrackedPaths,
   defaultPatchIdOf,
@@ -5435,6 +5436,12 @@ export function refuseRemovedRunnersTask(runtimeDir: string, task: number): void
   if (refusal !== null) throw new Error(`run-engine: ${refusal}`)
 }
 
+/** Refuses an Engine start while this computer is paused. */
+function refuseOnPausedComputer(runtimeDir: string): void {
+  const pause = readHostPause(hostPauseFolder(runtimeDir))
+  if (pause !== null) throw new Error(`run-engine: ${hostPauseRefusalText(pause)}`)
+}
+
 /** Runs one task on the Engine against the live forge, git and Log. */
 async function runLive(
   args: EngineArgs,
@@ -5742,7 +5749,10 @@ async function runLive(
         // A run no batch on this host holds merges its own green pull request by the batch's own merge step.
         ...(repo !== null && !batchHoldsTask({ runtimeDir, repo, branch: taskInput.branch, issue: args.task })
           ? (() => {
-              const mergeDeps = defaultMergeStepDeps(repo)
+              const mergeDeps = {
+                ...defaultMergeStepDeps(repo),
+                hostPause: () => readHostPause(hostPauseFolder(runtimeDir))
+              }
               const mergeStep = (pr: number) =>
                 stepMerge(mergeDeps, '', { id: String(args.task) }, pr, taskInput.branch)
               return { mergeStep }
@@ -6403,6 +6413,8 @@ export async function main(
   if (argv.includes('--resume')) {
     const args = parseResumeArgs(argv)
     const runtimeDir = await liveRuntimeDir(repoRoot, args.flow)
+    // Read before the resume is claimed and a ruling used up. The child a supervisor launched continues a going run.
+    if (!isChild) refuseOnPausedComputer(runtimeDir)
     const result = await resumeEngine({
       args,
       runtimeDir,
@@ -6430,6 +6442,8 @@ export async function main(
   }
   const named = parseArgs(argv)
   const runtimeDir = await liveRuntimeDir(repoRoot, named.flow, named.task)
+  // Only a start is checked, before anything is recorded or reserved: never a supervisor's child, nor a dry run.
+  if (!isChild && !named.dryRun) refuseOnPausedComputer(runtimeDir)
   // --task also continues an existing checkpoint, which keeps its effort unless `--effort` names another.
   const parsed: EngineArgs = {
     ...named,

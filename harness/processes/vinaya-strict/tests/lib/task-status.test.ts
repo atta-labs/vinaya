@@ -3240,3 +3240,40 @@ describe('a run that waits', () => {
     expectNoWait(root)
   })
 })
+
+describe('the task status table on a paused computer', () => {
+  const clock = { now: () => new Date('2026-09-27T09:30:00.000Z'), host: () => 'test-host' }
+  const row: TaskStatusRow = {
+    tranche: 'task-run-v1',
+    id: '14',
+    issue: 515,
+    pr: null,
+    state: { kind: 'not_started' },
+    round: null,
+    phase: null,
+    recordedPhase: null,
+    minutesInPhase: null,
+    phaseIsCurrent: null,
+    lastConfidence: null,
+    lastConfidenceUnread: false,
+    phaseHistory: null,
+    prFacts: null,
+    pauseDisposition: null
+  }
+
+  it('a paused computer is named with who, when and why, cleaned like a cell; no line without a pause', () => {
+    const pause = {
+      kind: 'paused' as const,
+      pausedBy: 'ada',
+      pausedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'disk <b>full</b> | now\nreally'
+    }
+    for (const rows of [[row], [row, { ...row, id: '15', issue: 516 }]]) {
+      const lines = renderTaskStatusTable(rows, { ...clock, hostPause: () => pause })
+      expect(lines).toContain(
+        'This computer is paused by ada since 2026-12-20T10:00:00.000Z (reason: disk &lt;b>full&lt;/b> \\| now really).'
+      )
+      expect(renderTaskStatusTable(rows, { ...clock, hostPause: () => null }).join('\n')).not.toContain('paused by')
+    }
+  })
+})

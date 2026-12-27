@@ -29,7 +29,8 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 import { followTaskLog } from '@harness/workflow/tools/follow-view.js'
 import {
   gatherSingleTaskStatus,
-  gatherTaskStatusList
+  gatherTaskStatusList,
+  hostPauseTableLines
 } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
 
 type ParsedArgs = { json: boolean; follow: boolean; quiet: boolean; issue: string | undefined; positional: string[] }
@@ -60,6 +61,7 @@ function runList(json: boolean): void {
   }
   if (rows.length === 0) {
     process.stdout.write('No open task carries a frozen brief.\n')
+    for (const line of hostPauseTableLines()) process.stdout.write(`${line}\n`)
     return
   }
   for (const line of table) process.stdout.write(`${line}\n`)

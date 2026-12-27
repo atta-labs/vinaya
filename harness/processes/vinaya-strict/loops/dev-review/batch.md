@@ -123,11 +123,12 @@ rename succeeds for one only, and both adopt the one fresh record.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_dependency'; unmerged: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_conflict'; siblings: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_capacity'; inUse: number; capacity: number } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'held'; reason: string } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:/** A live run holds the pause and goes on by itself after the answer. */ -->
 The eligibility decision reads one snapshot of the batch's tasks, their pull
 requests and their runs, and gives every task exactly one disposition: ready,
 running, stopped, waiting on a dependency, waiting on a conflict, waiting for
-capacity, paused, published, merged or cancelled. It reads no clock, file or network and
+capacity, held, paused, published, merged or cancelled. It reads no clock, file or network and
 launches nothing; the same snapshot always yields the same dispositions, listed
 in ascending task number.
 
@@ -165,6 +166,22 @@ instead; that carried code-review and security pair counts when both are
 verified for one judged head and no branch push was verified after the later of
 the two. A live Engine run in any other stage keeps its slot. A paused or published task holds no
 capacity slot, yet its open branch still blocks its Conflicts-with siblings.
+
+### While this computer is paused
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (snapshot.hostPause !== undefined) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (hostPaused()) return { task: task.id, outcome: 'held_by_pause' } -->
+`vinaya pause` pauses this computer (`host-pause.ts`). A batch reads the record
+with each snapshot and waits through the pause, also one that was started while
+the computer was paused. A task that would start reads held, with who paused,
+when and why as its reason. The disposition comes after dependencies and
+conflicts and before capacity: a held task takes no slot, and a batch that must
+end on a cancelled dependency still ends. A held task counts as still moving, so
+the batch does not end. It posts no comment and asks no question, continues no
+stopped run and spends no continuation. A start that the pause refuses after the
+task read ready is not kept as a refusal. A change of the record counts as a
+change of this computer's records, so the batch reads the code host again soon
+after the lift and starts the held tasks by itself.
 
 ### A live run that waits for a person
 
@@ -481,7 +498,7 @@ launches nothing when a run is already there.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const BATCH_EXIT = { merged: 0, failed: 1, paused: 3, cancelled: 4 } as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kinds.some((kind) => kind === 'ready' || kind === 'running' || kind === 'stopped' || kind === 'published')) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.startRefused)) return null -->
-The batch ends when no task is ready, running, stopped, published, paused on a held start
+The batch ends when no task is ready, held, running, stopped, published, paused on a held start
 refusal or paused while a live run holds the pause. It exits 0 when
 every task is merged, 3 when any task is paused (a task waiting behind a paused
 sibling counts), and 4 when none is paused and any is cancelled. A batch that
@@ -640,6 +657,12 @@ a person.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (input.isReleasePr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:branch === CHANGESET_RELEASE_BRANCH && -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const pause = deps.hostPause?.() ?? null -->
+While this computer is paused nothing is merged. The merge step reads the pause
+after it has read the pull request, right before the merge call, and answers
+that the pull request is not mergeable yet, with the pause as the reason. The
+first tick after the lift merges it.
+
 The changesets release pull request is never merged by the batch: it is
 recognised by its branch and its author, the author resolved from the default
 branch's configuration.
@@ -873,7 +896,8 @@ another agent shows the batch's until it starts; `default` when the agent's own
 configured default applies), its disposition, its reason when known, and the
 Principal or Operator when a pause needs someone to act; a start the batch holds
 for a change shows as paused for the Principal with the refusal as its reason, and a
-task whose run ended with no live process shows as stopped with that reason. Use `--json` to read
+task whose run ended with no live process shows as stopped with that reason. While this computer is
+paused, a task that would start shows as held with the pause as its reason. Use `--json` to read
 the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.

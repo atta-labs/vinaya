@@ -1443,8 +1443,8 @@ describe('a replacement child returns to the pause its predecessor held', () => 
   type Watch = NonNullable<NonNullable<EngineRunOptions['lifecycle']>['watch']>
 
   /** A first run that pauses on a thrown gate, leaving a checkpoint and a pause record; the pause is then made a Principal's. */
-  async function heldWorld(agent: 'claude' | 'codex') {
-    const first = stubRun({ failAt: 'run-mechanical-gates' })
+  async function heldWorld(agent: 'claude' | 'codex', runtimeDir?: string) {
+    const first = stubRun({ failAt: 'run-mechanical-gates', ...(runtimeDir ? { runtimeDir } : {}) })
     first.options.args = { task: 7, agent, dryRun: false }
     expect((await runEngine(first.options)).exitCode).toBe(2)
     const recorded = readPauseState(first.runtimeDir, 7)
@@ -1550,6 +1550,35 @@ describe('a replacement child returns to the pause its predecessor held', () => 
       expect(log).toContain('a newer ruling resumed escalation esc-held')
     })
   }
+
+  test('a paused computer lets a waiting run go on: its replacement starts and a ruling resumes it', async () => {
+    await withPausedRuntime(async (runtimeDir) => {
+      const first = await heldWorld('claude', runtimeDir)
+      let ordinal = 0
+      let resolution: unknown = null
+      const run = replacement(first.runtimeDir, 'claude', {
+        deps: {
+          ...liveResumeDeps,
+          readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+          readResolution: () => resolution as never,
+          resolveEscalation: (_task, escalationId, _pr, decision) => {
+            resolution = { version: 1, kind: 'resolution', task: 7, escalationId, decision }
+            return { escalation: {} as never, resolution: resolution as never, epoch: 1 }
+          },
+          fetchPrState: () => 'OPEN',
+          fetchNewestRulingOrdinal: () => ordinal,
+          fetchNewestRulingAuthor: () => 'principal-1'
+        },
+        pollMs: 1,
+        now: () => 0,
+        sleep: async () => {
+          ordinal = 1
+        }
+      })
+      expect((await runEngine(run.options)).exitCode).toBe(0)
+      expect(spawns(run.calls).length).toBeGreaterThan(0)
+    })
+  })
 
   test('an active child that crashes after its pause was continued is replaced onto the checkpoint, not the stale pause', async () => {
     const first = await heldWorld('claude')
@@ -5422,4 +5451,65 @@ describe('a supervised child killed while it waits', () => {
     expect(existsSync(join(developerSourceStoreDir(shadow, 7), 'developer-rulings.json'))).toBe(true)
     expect(existsSync(developerSourceStoreDir(live, 7))).toBe(false)
   }, 60_000)
+})
+
+/** A runtime folder of its own, its pause record beside it, never the machine's. */
+async function withPausedRuntime(run: (runtimeDir: string) => Promise<void>): Promise<void> {
+  const folder = fixtureDir('paused-computer-')
+  const runtimeDir = join(folder, 'runtime')
+  mkdirSync(runtimeDir, { recursive: true })
+  writeFileSync(
+    join(folder, 'host-pause.json'),
+    JSON.stringify({ pausedBy: 'ada', pausedAt: '2026-12-20T10:00:00.000Z', reason: 'disk is full' })
+  )
+  const saved = new Map(
+    ['VINAYA_RUNTIME_DIR', ENGINE_CHILD_ENV, 'VINAYA_ENGINE_REPLACEMENT'].map((key) => [key, process.env[key]])
+  )
+  process.env.VINAYA_RUNTIME_DIR = runtimeDir
+  delete process.env[ENGINE_CHILD_ENV]
+  try {
+    await run(runtimeDir)
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
+describe('the runner on a paused computer', () => {
+  const host = { env: {}, platform: 'linux' }
+  const start = ['--task', '7', '--agent', 'codex', '--flow', 'no-such-flow']
+  const refusal = /run-engine: this computer is paused by ada .*disk is full.*vinaya pause --lift/
+
+  test('a paused computer refuses --task before a reservation is taken', async () => {
+    await withPausedRuntime(async (runtimeDir) => {
+      await expect(main(start, host)).rejects.toThrow(refusal)
+      expect(readDriverLock(runtimeDir, 7)).toBeNull()
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test('a paused computer refuses --resume before a reservation is taken or a resume claimed', async () => {
+    await withPausedRuntime(async (runtimeDir) => {
+      await expect(main(['--resume', '410'], host)).rejects.toThrow(refusal)
+      expect(readdirSync(runtimeDir)).toEqual([])
+    })
+  })
+
+  test('a paused computer does not check the child of a running supervisor, nor its replacement', async () => {
+    await withPausedRuntime(async () => {
+      process.env[ENGINE_CHILD_ENV] = '1'
+      for (const replacement of ['', '1']) {
+        process.env.VINAYA_ENGINE_REPLACEMENT = replacement
+        // The child passes the pause and reaches the flow load, which refuses the flow this test names.
+        const failure = await main(start, host).then(
+          () => '',
+          (error: Error) => error.message
+        )
+        expect(failure).toContain('no-such-flow')
+        expect(failure).not.toContain('paused')
+      }
+    })
+  })
 })

@@ -182,6 +182,21 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'pause',
+    needs: ['forge', 'operator-seat'],
+    description: 'Pause this computer: no task run starts and no pull request is merged until the pause is lifted',
+    flags: [
+      { flag: '--reason <text>', description: 'Why this computer is paused, shown by every refusal' },
+      { flag: '--lift', description: 'End the pause; a configured Principal only' }
+    ],
+    details: [
+      'Run `vinaya pause`, with `--reason <text>` to say why. It writes one record in the parent of the repository’s runtime folder, so the pause still holds after a restart and covers every repository whose runtime folder lies there. It needs no network. A second `vinaya pause` keeps the first record and prints it.',
+      'While this computer is paused no task run starts, by any way, and Vinaya merges no pull request from it. A batch waits and shows each task it would start as held. A run already going goes on. It does not stop a single role a person launches by hand, `vinaya vibe ship`, or a merge a person or another computer makes.',
+      '`vinaya pause --lift` ends the pause, for a configured Principal only; the login comes from the forge credential. Neither pausing nor lifting works inside an agent session Vinaya started. A record that cannot be read counts as a pause, and a Principal can lift it.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'batch run',
     needs: ['forge'],
     description: 'Validate a published tranche and record a batch on this host',
@@ -198,6 +213,7 @@ export const COMMANDS: readonly Command[] = [
     ],
     details: [
       'Run `vinaya batch run <tranche> --agent <claude|codex>`. It prints the batch record as JSON, then keeps dispatching the tranche tasks until every task is merged, cancelled or paused. It exits 0 when all are merged, 3 when any is paused, 4 when none is paused and any is cancelled, and 1 when the batch cannot move.',
+      'While this computer is paused (`vinaya pause`) the batch starts no task and continues none: it shows each task it would start as held with who paused, when and why, merges nothing, does not end, and goes on by itself after the lift.',
       'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID. With `--background` the command returns once the batch is running and prints its process id and log file; while a batch process of the tranche is live, a second start in the background prints the same ones and a second start in the foreground is refused.'
     ],
     status: 'shipped'
@@ -254,6 +270,7 @@ export const COMMANDS: readonly Command[] = [
       'Prepares the frozen brief and resolves the task, branch and model once, then starts the Engine (`runTaskEngine`). Preparation starts no agent; the run reads the frozen brief off the Issue and is the only place a developer is ever dispatched from a fresh task, so exactly one developer is started by construction.',
       'A brief already frozen on the Issue is reused, never re-posted — the second `task dispatch`/`task brief` call this composes around does not fail the whole run, it just skips straight to running the loop. A task whose Issue refuses preparation (a missing brief section, an unmet dispatch gate) is refused before any agent starts, with nothing posted.',
       "Refuses when the frozen brief's developer branch already has an open pull request AND a driver is still live for it — a driver that crashed or was killed leaves its PR behind, and this command is the one that revives it, in any state, pause held or not.",
+      'While this computer is paused (`vinaya pause`) the run is refused, in the foreground and with `--background`, before anything is prepared; the refusal says who paused, when, why and how to lift it.',
       "The exit code is the Engine run's own; a usage or argv error exits `2` and a refusal before the Engine starts exits `3`. A pause the run cannot continue by itself names the `vinaya task run` command for this task's own branch — `<tranche> <n>` for a tranche task, `--issue <n>` for a backlog one."
     ],
     status: 'shipped'
@@ -269,6 +286,7 @@ export const COMMANDS: readonly Command[] = [
     ],
     details: [
       'Refuses, changing nothing, while a run is working a turn of the task, naming its pid. A run that only waits at a pause is stopped first; if it has not exited after 30 seconds, the switch refuses. A checkpoint the Engine can continue stays where it is, and the run goes on from it with its round, findings and approvals; on another agent the Developer starts a fresh session. Only a checkpoint it cannot continue (cancelled, completed, out of rounds, unreadable or naming no agent) is moved into a timestamped `switched-*` folder of the task’s run directory, never deleted. The branch, its commits and its pull request are untouched, and the next run starts from them.',
+      'While this computer is paused (`vinaya pause`) the switch is refused, changing nothing: no waiting run is stopped and no checkpoint moved.',
       'The command then starts the run itself, as `task run --background` does; if that start fails, it prints the command to run. It writes one driver-log line naming the from and to agent, the from and to model, and where the checkpoint went. A held pause is rewritten to name the new agent. `run-engine --resume` refuses an agent other than the one the held pause names, and its refusal names this command. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued.'
     ],
     status: 'shipped'
