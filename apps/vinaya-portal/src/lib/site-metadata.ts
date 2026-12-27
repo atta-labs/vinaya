@@ -88,8 +88,7 @@ const STRUCTURED_DATA = {
       '@type': 'Organization',
       '@id': ORGANIZATION_ID,
       name: 'AttaLabs',
-      url: 'https://attalabs.dev',
-      description: 'The makers of Vinaya.'
+      url: 'https://attalabs.dev'
     }
   ]
 }

@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import {
+  generateMetadata as docsMetadata,
+  generateStaticParams
+} from '@/app/(site)/docs/(guide)/[group]/[[...slug]]/page'
 import { DOCS_PAGES } from '@/app/(site)/docs/_lib/portal-docs'
 import robots from '@/app/robots'
 import sitemap from '@/app/sitemap'
@@ -33,6 +37,11 @@ function fixedAddresses(dir = APP_ROOT, segments: string[] = []): string[] {
   })
 }
 
+/** Every page and layout file under `src/app`, by its path from there. */
+const routeFiles = readdirSync(APP_ROOT, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile() && /^(page|layout)\.tsx$/.test(entry.name))
+  .map((entry) => relative(APP_ROOT, join(entry.parentPath, entry.name)))
+
 const listed = sitemap().map((entry) => new URL(entry.url).pathname)
 
 describe('share tags', () => {
@@ -60,6 +69,34 @@ describe('share tags', () => {
       expect(tags).not.toHaveProperty('description')
       expect(tags).not.toHaveProperty('images')
     }
+  })
+
+  it('no page or layout but the root sets card tags of its own, which would drop the picture and the site name', () => {
+    expect(routeFiles).toContain('layout.tsx')
+    expect(routeFiles.length).toBeGreaterThan(1)
+    const own = routeFiles
+      .filter((file) => file !== 'layout.tsx')
+      .filter((file) => /\b(openGraph|twitter)\b['"]?\s*[:,}]/.test(readFileSync(join(APP_ROOT, file), 'utf-8')))
+    expect(own).toEqual([])
+  })
+
+  it('each docs page is described by its own line from the docs nav', async () => {
+    const pages = DOCS_PAGES.filter((page) => page.source)
+    const params = generateStaticParams()
+    expect(params.length).toBe(pages.length)
+    for (const [i, { group = '', slug }] of params.entries()) {
+      const metadata = await docsMetadata({
+        params: Promise.resolve({ group, slug }),
+        searchParams: Promise.resolve({})
+      })
+      expect(metadata.description).toBe(pages[i]?.line)
+      expect(metadata.description).toBeTruthy()
+    }
+  })
+
+  it('a docs address without an entry names no description, so the root one holds', async () => {
+    const params = Promise.resolve({ group: 'no-such-page' })
+    expect(await docsMetadata({ params, searchParams: Promise.resolve({}) })).not.toHaveProperty('description')
   })
 
   it('the picture says the site name and description', () => {
@@ -139,5 +176,11 @@ describe('structured data', () => {
     const graph = JSON.parse(json)['@graph']
     expect(graph.map((entry: { '@type': string }) => entry['@type'])).toEqual(['WebSite', 'Organization'])
     expect(graph[0]).toMatchObject({ name: SITE_TITLE, url: SITE_ORIGIN, description: SITE_DESCRIPTION })
+    expect(graph[1]).toEqual({
+      '@type': 'Organization',
+      '@id': 'https://attalabs.dev/#organization',
+      name: 'AttaLabs',
+      url: 'https://attalabs.dev'
+    })
   })
 })

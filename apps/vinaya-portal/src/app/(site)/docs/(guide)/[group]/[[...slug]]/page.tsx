@@ -17,7 +17,11 @@ const pageFor = (group: string, slug: string[] = []) => findDocsPage(['/docs', g
 export async function generateMetadata({ params }: PageProps<'/docs/[group]/[[...slug]]'>) {
   const { group, slug } = await params
   const page = pageFor(group, slug)
-  return { title: page ? `${page.title} · Vinaya Docs` : 'Vinaya Docs' }
+  return {
+    title: page ? `${page.title} · Vinaya Docs` : 'Vinaya Docs',
+    // the page's own line from the docs nav; without one the key stays out, so the site's description holds
+    ...(page?.line ? { description: page.line } : {})
+  }
 }
 
 export default async function TreeDocPage({ params }: PageProps<'/docs/[group]/[[...slug]]'>) {
