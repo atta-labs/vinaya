@@ -1402,12 +1402,14 @@ export async function readyPush(
   }
   const selected = gate.selection?.selected.length ?? 0
   const failedCount = gate.failed === 'all' ? Math.max(selected, 1) : gate.failed.length
+  // A push that only other checks refused failed no test.
+  const testsFailed = testsRefused(gate)
   const events = [
     readyPushEvent(loop, {
       head,
       outcome: gate.passed ? 'passed' : 'refused',
       selected,
-      failed: gate.passed ? 0 : failedCount,
+      failed: !gate.passed && testsFailed ? failedCount : 0,
       rerun: gate.selection?.mode === 'rerun',
       wallMs
     }),
@@ -1500,7 +1502,6 @@ export async function readyPush(
       })
     }
   }
-  const testsFailed = testsRefused(gate)
   const failures = (latestRecord(results)?.readyPushFailures ?? 0) + 1
   if (failures >= READY_PUSH_FAILURE_LIMIT) {
     ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())

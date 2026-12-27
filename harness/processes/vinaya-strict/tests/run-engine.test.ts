@@ -30,6 +30,7 @@ import {
   type EngineHost,
   liveEngineHost
 } from '../bin/run-engine'
+import { readRunWords } from '../executing/run-words'
 import { EventEmitter } from 'node:events'
 import { dispatchDevTool, reviewerDevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import { vinayaToolGrantPolicy } from '../integration/policies/vinaya-policies'
@@ -7000,5 +7001,20 @@ describe('a read that failed at once', () => {
     expect(waits).toEqual([])
     expect(thrown).toContain('forge read resolveHead failed at once, with no retry')
     expect(thrown).toContain('HTTP 401: Bad credentials')
+  })
+})
+
+describe("the run's Log id names kept words", () => {
+  test('the line of a stop and of a return holds the id that the run’s Log records hold', async () => {
+    const { options } = stubRun({ failAt: 'run-live-checks' })
+    options.sink.runId = `log-run-${randomUUID()}`
+    const sendsBack = async () => ({
+      exitCode: 0,
+      stdout: JSON.stringify({ seq: 1, sendBack: { kind: 'ci-red', detail: 'the lint check-run failed' } })
+    })
+    await runEngine({ ...options, actions: { ...options.actions, 'vinaya.validate-developer-output': sendsBack } })
+    const kept = readRunWords(options.runtimeDir)
+    expect(kept.map((words) => words.type).sort()).toEqual(['return', 'stop'])
+    expect(new Set(kept.map((words) => words.runId))).toEqual(new Set([options.sink.runId]))
   })
 })

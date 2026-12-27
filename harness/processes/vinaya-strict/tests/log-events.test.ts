@@ -47,6 +47,7 @@ import {
 import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
+import { keepRunWords, readRunWords, runWordsPath } from '../executing/run-words'
 import { manifestDigest } from '../executing/code-reviewer/review-result'
 import { reviewerCandidateDir, reviewerScratchDir } from '../loops/dev-review/driver/reviewer-isolation'
 import { noteHandoffCause, pauseCauseOf } from '../executing/pause-cause'
@@ -1804,5 +1805,122 @@ describe('a round sent back after a fresh run generation', () => {
       'conflict',
       'red-ci'
     ])
+  })
+})
+
+describe('the words of a return are kept', () => {
+  /** A producer whose kept words go to `runtimeDir`, and one step result completed on it. */
+  const returning = (runtimeDir: string) => {
+    const producers = createVinayaLogProducers({
+      loopId: 'loop-1',
+      task: 7,
+      keepWords: (words) => keepRunWords(runWordsPath(runtimeDir, 7), { ...words, runId: 'log-run' })
+    })
+    return (nodeId: string, record: object, prior?: object) =>
+      producers.nodeCompleted?.({
+        nodeId,
+        runId: 'task-7',
+        steps: { [nodeId]: { exitCode: 1, stdout: JSON.stringify({ seq: 1, ...record }), stderr: '' } },
+        ...(prior === undefined ? {} : { prior })
+      } as never) ?? []
+  }
+  const keptAfter = (nodeId: string, record: object) => {
+    const runtimeDir = fixtureDir('return-words-')
+    const events = returning(runtimeDir)(nodeId, record)
+    expect(events.map((event) => event.event)).toContain('sent_back')
+    return { kept: readRunWords(runtimeDir), events: JSON.stringify(events) }
+  }
+
+  for (const [name, nodeId, sendBack] of [
+    [
+      'a push refused by a check without an answer',
+      'ready-push',
+      { kind: 'ready-refused', detail: 'GitHub gave no answer to the coherence check' }
+    ],
+    ['a red check on the code host', 'read-ci-once', { kind: 'ci-red', detail: 'the lint check-run failed' }],
+    [
+      'a conflict repair that is not proven',
+      'prove-conflict-repair',
+      { kind: 'conflict', files: ['a.ts'], detail: 'The merge is not proven: the tip is not included.' }
+    ]
+  ] as const)
+    test(`${name} leaves one line with the text its record holds, and no event holds it`, () => {
+      const { kept, events } = keptAfter(nodeId, { sendBack })
+      expect(kept).toEqual([
+        expect.objectContaining({ runId: 'log-run', type: 'return', kind: sendBack.kind, text: sendBack.detail })
+      ])
+      expect(events).not.toContain(sendBack.detail)
+    })
+
+  test('a conflict found before the publication leaves one that names its files', () => {
+    const { kept, events } = keptAfter('check-publish-mergeability', {
+      sendBack: { kind: 'conflict', files: ['src/one.ts', 'src/two.ts'] }
+    })
+    expect(kept.map((w) => w.text)).toEqual(['the files in conflict: src/one.ts, src/two.ts'])
+    expect(events).not.toContain('src/one.ts')
+  })
+
+  test('a failed live check leaves its reason', () => {
+    const { kept, events } = keptAfter('run-live-checks', {
+      sendBack: { kind: 'live-red' },
+      withdrawal: 'the live check failed on it: the agent did not sign in',
+      failures: [{ command: 'bun live', detail: 'exit 1', tail: null }]
+    })
+    expect(kept.map((w) => w.text)).toEqual(['the live check failed on it: the agent did not sign in'])
+    expect(events).not.toContain('did not sign in')
+  })
+
+  test('a rejected answer leaves its failures', () => {
+    const { kept } = keptAfter('validate-developer-output', {
+      sendBack: { kind: 'correction', failures: ['summary: missing', 'confidence: not a number'] }
+    })
+    expect(kept.map((w) => w.text)).toEqual(['summary: missing\nconfidence: not a number'])
+  })
+
+  test('a return for review remarks leaves its kind alone', () => {
+    const { kept } = keptAfter('assess-round', { sendBack: { kind: 'review' } })
+    expect(kept).toEqual([expect.objectContaining({ kind: 'review' })])
+    expect(kept[0]).not.toHaveProperty('text')
+    expect(kept[0]).not.toHaveProperty('notKept')
+  })
+
+  test('the same step result completed again, also after a restart, leaves no second line', () => {
+    const runtimeDir = fixtureDir('return-words-')
+    const record = { sendBack: { kind: 'ci-red', detail: 'red' } }
+    const first = returning(runtimeDir)
+    first('read-ci-once', record)
+    first('read-ci-once', record)
+    // A restarted process, with and without the recorded result of the step.
+    returning(runtimeDir)('read-ci-once', record)
+    returning(runtimeDir)('read-ci-once', record, {
+      'read-ci-once': { stdout: JSON.stringify({ seq: 1, ...record }) }
+    })
+    expect(readRunWords(runtimeDir)).toHaveLength(1)
+  })
+
+  test('a run that starts over keeps its return, though its run ids and sequence number repeat', () => {
+    const runtimeDir = fixtureDir('return-words-')
+    const from = (loopId: string, detail: string) =>
+      returning(runtimeDir)('read-ci-once', { state: { config: { loopId } }, sendBack: { kind: 'ci-red', detail } })
+    from('first-checkpoint', 'red before')
+    from('second-checkpoint', 'red after')
+    from('second-checkpoint', 'red after')
+    expect(readRunWords(runtimeDir).map((w) => w.text)).toEqual(['red before', 'red after'])
+  })
+
+  test('a writer that throws leaves the event as it is', () => {
+    const producers = createVinayaLogProducers({
+      loopId: 'loop-1',
+      task: 7,
+      keepWords: () => {
+        throw new Error('no room')
+      }
+    })
+    const events = producers.nodeCompleted?.({
+      nodeId: 'read-ci-once',
+      runId: 'task-7',
+      steps: { 'read-ci-once': { stdout: JSON.stringify({ seq: 1, sendBack: { kind: 'ci-red', detail: 'x' } }) } }
+    } as never)
+    expect(events?.map((event) => event.event)).toEqual(['sent_back'])
   })
 })

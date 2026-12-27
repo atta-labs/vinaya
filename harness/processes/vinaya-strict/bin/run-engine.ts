@@ -130,6 +130,7 @@ import {
   type NodeLifecycle
 } from '@harness/kernel/log/client/translate'
 import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED, toolJudgedEvent } from '../executing/log-events'
+import { keepRunWords, runWordsPath, type WordsToKeep } from '../executing/run-words'
 import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context.js'
 import { readUnconsumedSendBack } from '../loops/dev-review/review-gate-input'
 import { registeredSeatNames } from '../executing/seat-names'
@@ -2583,7 +2584,14 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
   } catch {
     // A run that cannot be started on its handle still runs.
   }
+  // The words of the run's stops and returns are kept under the id its Log records carry.
+  const keepWords = (words: WordsToKeep): void =>
+    keepRunWords(runWordsPath(options.runtimeDir, args.task), {
+      ...words,
+      runId: options.sink.runId ?? options.loopId
+    })
   const producers = createVinayaLogProducers({
+    keepWords,
     loopId: options.loopId,
     task: args.task,
     baseHead: () => (options.taskInput ? worktreeCommit(options.taskInput.worktreePath, 'baseHead') : null),
@@ -2789,6 +2797,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
           pausedFor = reason
           control.halt(handoffHaltReason(reason))
         },
+        keepWords,
         // Version 2 continues a moved review input by itself, and each such pause spends one automatic recovery.
         ...(options.process.flowKey === 'v2' ? { inputRecovery: true } : {})
       },

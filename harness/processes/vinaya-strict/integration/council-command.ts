@@ -9,8 +9,8 @@
  * investigation writes its proposal, and a decision rewrites its proposal, in the repository's runtime folder.
  * Nothing here prints the Log server's read credential.
  *
- * The investigation is also handed the refusal messages kept on this machine, the runs' process versions and the
- * commits since the finding's newest run. No message is printed.
+ * The investigation is also handed the refusal messages and the words of stops and returned rounds kept on this
+ * machine, the runs' process versions and the commits since the finding's newest run. None of those words is printed.
  *
  * `next` chooses the finding itself, when the setting `council.automatic` turns it on and an investigation is due,
  * and records each start beside the proposals.
@@ -32,6 +32,7 @@ import { readRunRecords } from '@harness/kernel/telemetry/statistics/collect'
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import type { RefusalReceipt } from '../executing/developer/developer-turn-result'
 import { readRefusalReceipts, refusalLedgerPath } from '../executing/actions'
+import { readRunWords } from '../executing/run-words'
 import {
   describeHostPause,
   type HostPause,
@@ -332,6 +333,7 @@ function runSession(
       runs: found.runIds.map((runId) => kept.get(runId) ?? { runId, startedAt: null, processVersion: null }),
       keptRuns: [...kept.values()],
       readRefusals: () => keptRefusals(runtimeDir),
+      readWords: () => readRunWords(runtimeDir),
       readCommits: (since, at) => deps.commits(repoRoot, since, at),
       readRun: (runId) =>
         deps.readRecords !== undefined

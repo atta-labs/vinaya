@@ -295,6 +295,24 @@ describe('vinaya council investigate', () => {
     expect(everything(h)).not.toContain('zebra')
   })
 
+  test('hands the kept words of stops over from what the runtime folder holds', async () => {
+    let handed = ''
+    const h = await harness({
+      launch: (session) => {
+        handed = readFileSync(join(session.stagedDir, 'log-messages/01-b.txt'), 'utf8')
+        return facts({ raw: established() })
+      }
+    })
+    mkdirSync(join(h.runtimeDir, 'run-words'))
+    writeFileSync(
+      join(h.runtimeDir, 'run-words', '7.jsonl'),
+      `${JSON.stringify({ id: 'x', runId: 'b', round: 1, time: '2026-12-02T01:00:00.000Z', type: 'stop', kind: 'escalation', text: 'the zebra check got no answer' })}\n`
+    )
+    expect(await runCouncil('investigate', [h.key], h.deps)).toBe(0)
+    expect(handed).toContain('the zebra check got no answer')
+    expect(everything(h)).not.toContain('zebra')
+  })
+
   test('the history is the first-parent commits since the run, newest first, with date, subject and files', () => {
     const dir = join(root, 'history')
     mkdirSync(dir)
