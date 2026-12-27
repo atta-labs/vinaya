@@ -1,6 +1,6 @@
 import { initialLoopState, type VerdictObservation } from '../tools/dev-review-policy/types'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,19 +11,31 @@ import {
   escalationPrOf,
   pauseGrantsBareResume,
   readPauseState,
+  resolveEscalation,
+  writeEscalationRecord,
   type PauseState
 } from '../loops/dev-review/driver/pause-resume'
 import {
   DispatchSignInRefused,
+  DispatchUsageLimit,
   FORGE_OUTAGE_PAUSE_DETAIL,
   MAX_INFRASTRUCTURE_RETRIES
 } from '../loops/dev-review/driver/round-assess'
 import { renderNoPushStopComment, renderPauseComment } from '../loops/dev-review/driver/pause-resume'
 import { createActions, type TaskInput } from '../executing/actions'
-import { createHandoff, type Handoff, type HandoffRun } from '../executing/handoff'
+import {
+  createHandoff,
+  type Handoff,
+  type HandoffResult,
+  type HandoffRun,
+  type PauseRequest
+} from '../executing/handoff'
 import { createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
 import { heldReviews } from './round-fakes'
 import { recordedHandoff } from './handoff-fakes'
+import { runRecorder } from '@harness/kernel/log/run-recorder'
+import { cleanupWorlds, type LoopWorld, makeWorld, withWorldEnv } from './driver/dev-review-loop-harness'
+import { personRecordsOf } from './driver/person-span-support'
 
 const TASK = 9
 const BRANCH = 'task/issue-9'
@@ -589,3 +601,142 @@ for (const agent of ['claude', 'codex'] as const) {
     })
   })
 }
+
+/** One run of a world's task over the real escalation records, so the question each pause records can be read back. */
+function pauseOf(world: LoopWorld, request: PauseRequest, restarts?: number): HandoffResult {
+  const deps = {
+    ...recordedHandoff().deps,
+    writeEscalationRecord,
+    ...(restarts === undefined ? {} : { readRestarts: () => restarts })
+  }
+  const run: HandoffRun = {
+    task: world.task,
+    branch: world.branch,
+    runtimeDir: world.runtimeDir,
+    runId: 'run-1',
+    agent: 'claude',
+    round: () => 1,
+    head: () => world.head,
+    prNumber: () => world.prNumber,
+    versions: () => ({ briefHash: 'brief', objectivesVersion: 'objectives', rulingOrdinal: 0, policyDigest: 'policy' }),
+    halt: () => {}
+  }
+  return createHandoff(run, 'loop-1', deps).pause(request)
+}
+
+/** Runs `body` over a world of its own, with the Log bound to it. */
+async function inWorld(body: (world: LoopWorld) => void): Promise<void> {
+  const world = makeWorld()
+  await withWorldEnv(world, async () => {
+    runRecorder().bind({})
+    body(world)
+  })
+}
+
+const askedIn = (world: LoopWorld) => personRecordsOf(world).asked()
+
+const resumedByTheRun = (world: LoopWorld, paused: HandoffResult) =>
+  resolveEscalation(world.task, paused.escalationId!, world.prNumber, 'resume', 'driver-self', 'infrastructure-retry')
+
+const ruled = (world: LoopWorld, paused: HandoffResult) =>
+  resolveEscalation(world.task, paused.escalationId!, world.prNumber, 'resume', 'principal', `${world.prNumber}-1`)
+
+describe('a retried pause asks nobody', () => {
+  afterEach(cleanupWorlds)
+
+  const failed: PauseRequest = { reason: 'infrastructure', detail: 'the child exited', error: new Error('boom') }
+  const unreached: PauseRequest = {
+    reason: 'infrastructure',
+    detail: 'the code host could not be reached',
+    error: Object.assign(new Error('getaddrinfo failed'), { code: 'ENOTFOUND', hostname: 'api.github.com' })
+  }
+
+  test('a retried pause asks nobody: five pauses in a row record one question, at the fifth', async () => {
+    await inWorld((world) => {
+      for (let spent = 1; spent < MAX_INFRASTRUCTURE_RETRIES; spent++) {
+        const paused = pauseOf(world, failed)
+        expect(paused.infrastructureRetries).toBe(spent)
+        expect(askedIn(world)).toHaveLength(0)
+        resumedByTheRun(world, paused)
+      }
+      expect(pauseOf(world, failed).retryBudgetSpent).toBe(true)
+      expect(askedIn(world)).toHaveLength(1)
+      expect(personRecordsOf(world).spans()).toHaveLength(0)
+    })
+  })
+
+  test('a retried pause asks nobody: a lost connection spends no retry, and asks only once they are spent', async () => {
+    await inWorld((world) => {
+      const paused = pauseOf(world, unreached)
+      expect(paused.infrastructureRetries).toBe(0)
+      expect(askedIn(world)).toHaveLength(0)
+      resumedByTheRun(world, paused)
+      pauseOf(world, unreached, MAX_INFRASTRUCTURE_RETRIES)
+      expect(askedIn(world)).toHaveLength(1)
+    })
+  })
+
+  test('a retried pause asks nobody: an unresolved fourth pause repeated as the fifth records the question', async () => {
+    await inWorld((world) => {
+      const fourth = pauseOf(world, failed, 3)
+      expect(askedIn(world)).toHaveLength(0)
+      const fifth = pauseOf(world, failed, 3)
+      expect(fifth.escalationId).toBe(fourth.escalationId!)
+      expect(fifth.retryBudgetSpent).toBe(true)
+      expect(askedIn(world)).toHaveLength(1)
+      ruled(world, fifth)
+      expect(personRecordsOf(world).spans()).toHaveLength(1)
+    })
+  })
+
+  test('a retried pause asks nobody: the repeat of a later pause at one head records its question and answer', async () => {
+    await inWorld((world) => {
+      for (let spent = 1; spent < 4; spent++) resumedByTheRun(world, pauseOf(world, failed))
+      const fourth = pauseOf(world, failed)
+      const fifth = pauseOf(world, failed)
+      expect(fifth.escalationId).toBe(fourth.escalationId!)
+      expect(askedIn(world)).toHaveLength(1)
+      ruled(world, fifth)
+      expect(personRecordsOf(world).spans()).toHaveLength(1)
+    })
+  })
+})
+
+describe('a pause a person can act on asks at once', () => {
+  afterEach(cleanupWorlds)
+
+  const asksOnce = (request: PauseRequest) =>
+    inWorld((world) => {
+      pauseOf(world, request)
+      expect(askedIn(world)).toHaveLength(1)
+    })
+
+  const plain = (detail: string, cause: PauseRequest['cause']): PauseRequest => ({
+    reason: 'infrastructure',
+    detail,
+    error: new Error('plain'),
+    cause
+  })
+
+  test('a pause a person can act on asks at once: a refused sign-in, also under a plain error', async () => {
+    await asksOnce(plain('the agent is signed out', 'sign-in-refused'))
+    await asksOnce({
+      reason: 'infrastructure',
+      detail: 'the agent is signed out',
+      error: new DispatchSignInRefused('claude', 'the developer')
+    })
+  })
+
+  test('a pause a person can act on asks at once: a usage limit, also under a plain error', async () => {
+    await asksOnce(plain('the limit was reached', 'usage-limit'))
+    await asksOnce({
+      reason: 'infrastructure',
+      detail: 'the limit was reached',
+      error: new DispatchUsageLimit({ resetsAt: null, message: 'usage limit' } as never, 'the developer')
+    })
+  })
+
+  test('a pause a person can act on asks at once: an escalation', async () => {
+    await asksOnce({ reason: 'escalation', detail: 'needs a call', error: new Error('plain') })
+  })
+})

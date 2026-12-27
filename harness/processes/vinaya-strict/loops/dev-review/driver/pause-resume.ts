@@ -196,6 +196,10 @@ export function sanitizePublicPauseDetail(raw: string): string {
 const SANDBOX_REFUSED_COMMENT_REMEDY =
   "the agent's sandbox could not run a command on this host, which only a change to the host fixes (the escalation packet names the remedy)."
 
+/** What an infrastructure pause comment says about ruling: true at every pause of a series, so it takes no count. */
+const INFRASTRUCTURE_RETRIES_SENTENCE =
+  'The run tries again by itself, up to five times, and a Principal ruling is needed only once these tries are used up.'
+
 /** Exactly `<!-- vinaya:loop:paused:<reason> -->` — carries no verdict grammar (Traps to avoid). */
 export function pauseMarker(reason: PauseReason): string {
   return `<!-- ${COMMENT_MARKER_PREFIX_CURRENT}:loop:paused:${reason} -->`
@@ -270,7 +274,9 @@ export function renderPauseComment(
           ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
           : signedOut !== null
             ? `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; resume with this command only when that process has stopped:`
-            : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
+            : reason === 'infrastructure'
+              ? `${INFRASTRUCTURE_RETRIES_SENTENCE} A loop process still running then picks up a posted ruling by itself; use this command only when that process has stopped:`
+              : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
     '',
     '```',
     resume,
@@ -457,7 +463,11 @@ export function renderNoPushStopComment(
     `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
     '',
     'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
-    'A Principal ruling is needed before this can continue. Post it as a comment on this Issue whose FIRST line is exactly this marker — the second number is the ordinal, and it must exceed the one this pause recorded:',
+    `${
+      reason === 'infrastructure'
+        ? `${INFRASTRUCTURE_RETRIES_SENTENCE} Post that ruling`
+        : 'A Principal ruling is needed before this can continue. Post it'
+    } as a comment on this Issue whose FIRST line is exactly this marker — the second number is the ordinal, and it must exceed the one this pause recorded:`,
     '',
     '```',
     principalRulingMarker(task, nextOrdinal),
@@ -1293,9 +1303,13 @@ export type EscalationFacts = {
   policyDigest: string
   /** The Engine waits without taking a forge-backed ruling snapshot. */
   automaticRateLimit?: boolean
+  /** The run is about to retry this pause by itself, so no person is asked about it. */
+  retriedByItself?: boolean
 }
 
 const RATE_LIMIT_DECISION = 'wait for the forge rate limit to reset'
+/** The stored decision of a pause nobody was asked about; a later process reads it to know no answer is due. */
+const RETRIES_BY_ITSELF_DECISION = 'wait for the run to retry by itself'
 
 /**
  * Persists O1's escalation record and its `paused` transition, together,
@@ -1318,7 +1332,10 @@ export function writeEscalationRecord(
   // instance — which `writeEscalation` (`@attalabs/process-vinaya`) answers with
   // this SAME canonical id — is told apart from a genuinely first write.
   // Only the latter is a real `raised` occurrence.
-  const existedBefore = readEscalation(deps, facts.task, escalationId).status === 'ok'
+  const earlier = readEscalation(deps, facts.task, escalationId)
+  const existedBefore = earlier.status === 'ok'
+  // The same pause raised again under its id is a question still to ask when the earlier raise asked nobody.
+  const askedNobodyBefore = earlier.status === 'ok' && earlier.value.requestedDecision === RETRIES_BY_ITSELF_DECISION
   const acquired = acquireOwnership(deps, facts.task, `dev-review-loop:${facts.task}:escalation:${escalationId}`)
   if (!acquired.acquired) {
     throw new Error(
@@ -1341,7 +1358,11 @@ export function writeEscalationRecord(
     detail: facts.detail,
     evidence: facts.evidence,
     attemptedRecovery: profile.attemptedRecovery,
-    requestedDecision: facts.automaticRateLimit ? RATE_LIMIT_DECISION : (profile.nextActions[0] ?? 'resume or cancel'),
+    requestedDecision: facts.automaticRateLimit
+      ? RATE_LIMIT_DECISION
+      : facts.retriedByItself
+        ? RETRIES_BY_ITSELF_DECISION
+        : (profile.nextActions[0] ?? 'resume or cancel'),
     recipient: profile.requestedAuthority,
     briefHash: facts.briefHash,
     objectivesVersion: facts.objectivesVersion,
@@ -1356,11 +1377,13 @@ export function writeEscalationRecord(
   // new `escalationId` (none existed before, or a genuinely different pause
   // collided and claimed its own disambiguating suffix) is the one real
   // occurrence; an idempotent rerun of the identical instance, which keeps
-  // the SAME canonical id, asks nothing a second time.
+  // the SAME canonical id, asks nothing a second time, unless nobody was asked
+  // the first time and this one asks. A pause the run retries by itself asks nobody.
   if (
     !facts.automaticRateLimit &&
+    !facts.retriedByItself &&
     pauseAsksPerson(facts.reason) &&
-    (!existedBefore || record.escalationId !== escalationId)
+    (!existedBefore || record.escalationId !== escalationId || askedNobodyBefore)
   ) {
     writePersonAsked(
       {
@@ -1622,7 +1645,8 @@ export function resolveEscalation(
   // already-consumed decision (`ReplayedResolutionError`, thrown before this
   // point), and the pre-check earlier in this function refuses one racing in
   // ahead of that.
-  if (decision === 'resume' && !automaticRateLimit && pauseAsksPerson(escalation.value.reason)) {
+  const askedNobody = escalation.value.requestedDecision === RETRIES_BY_ITSELF_DECISION
+  if (decision === 'resume' && !automaticRateLimit && !askedNobody && pauseAsksPerson(escalation.value.reason)) {
     writePersonAnswered(
       {
         kind: personKindFor(escalation.value.reason),
