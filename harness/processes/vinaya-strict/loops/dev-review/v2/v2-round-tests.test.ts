@@ -385,6 +385,39 @@ describe('the round runs its selected tests beside both reviewers', () => {
       expect(observed.prompts.developer[1]).toContain('passed 3 isolated attempts at the head')
     })
 
+    test('a slow file that passed alone stays separate when only omitted files block', async () => {
+      const observed = await runV2('claude', {
+        roundTests: (call, head) =>
+          call === 1
+            ? {
+                ...withRerun(head, slowRerun),
+                otherFailures: [
+                  {
+                    test: 'shared.test.ts',
+                    location: 'shared.test.ts:7',
+                    excerpt: 'error: shared',
+                    atBase: { outcome: 'failed' }
+                  }
+                ],
+                otherFailuresOmitted: 2
+              }
+            : result(head, 'passed')
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      const [ended] = observed.rawEvents.filter((event) => event.event === 'round_ended')
+      expect(ended?.outcome).toBe('changes_requested')
+      const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+      const findings = JSON.parse(handoff?.stdout ?? '[]') as Array<{ id: string; line: string }>
+      const t1 = findings.filter((finding) => finding.id.endsWith('-T1'))
+      expect(t1).toHaveLength(1)
+      expect(t1[0]?.line.trim()).toBe('[BLOCKER]')
+      const prompt = observed.prompts.developer[1] ?? ''
+      expect(prompt).toContain('2 failing test files past the list limit')
+      expect(prompt).toContain('`/repo/a.test.ts` at `/repo/a.test.ts:12`: passed 3 isolated attempts at the head')
+      expect(prompt).not.toContain('judged: `/repo/a.test.ts`')
+    })
+
     for (const agent of ['claude', 'codex'] as const) {
       test(`${agent}: the round tests line counts the isolated passes for a flaky file with all five passes`, async () => {
         const observed = await runV2(agent, {

@@ -1675,36 +1675,12 @@ export function recordedRoundTests(results: Results): RecordedRoundTests | null 
  * pre-existing. One cleared as flaky by its isolated runs is also left out of
  * the red test and its other failures and listed apart in `preExisting` and `flaky`. A round whose every failing
  * file is one of those carries no red test at all, so it is assessed as if its tests passed. Failing files past the
- * carried list were never rerun, so a round with any of them keeps its failure when no named file is blocking. A
- * blocking file keeps what its reruns observed (`atHead`, `atBase`, `changed`) for the Developer's handoff.
+ * carried list were never rerun, so a round with any of them keeps its failure when no named file is blocking.
+ * In that case the handoff names the omitted failures as a group and has no first blocking file.
  */
 export function failedRoundTest(results: Results): {
-  test: string
-  location: string
-  excerpt: string
-  /** The directory the file's Bun runner group ran from, when the capture named it. */
-  directory?: string
-  /** The isolated attempts the file got at the exact head, when it was rerun there. */
-  atHead?: RoundTestHeadRuns
-  /** How the file ran at the base commit, when it ran there. */
-  atBase?: RoundTestBaseRun
-  /** Set when the task's change adds or modifies the file. */
-  changed?: boolean
-  /** The file's first failing case and its error line, when the record holds them. */
-  failedCase?: RoundTestFailedCase
-  /** Set when no failure was found for the file, with the path of the run's kept log or `null`. */
-  notFound?: { log: string | null }
-  otherFailures: Array<{
-    test: string
-    location: string
-    excerpt: string
-    directory?: string
-    atHead?: RoundTestHeadRuns
-    atBase?: RoundTestBaseRun
-    changed?: boolean
-    failedCase?: RoundTestFailedCase
-    notFound?: { log: string | null }
-  }>
+  firstFailure?: RecordedRoundTestFailure
+  otherFailures: RecordedRoundTestFailure[]
   otherFailuresOmitted: number
   /** The failing files that fail at the base commit too, each with its location: named, never blocking. */
   preExisting: Array<{ test: string; location: string }>
@@ -1728,23 +1704,16 @@ export function failedRoundTest(results: Results): {
   const shared = named.filter((failure) => isPreExisting(failure, result.baseCommit))
   const unstable = named.filter((failure) => isFlaky(failure, result.baseCommit))
   const slow = named.filter((failure) => isEnvironment(failure, result.baseCommit))
-  // Every named file pre-existing, with files past the list never checked: the round keeps its failure as recorded.
-  const [first, ...others] = blocking.length > 0 || omitted === 0 ? blocking : named
-  if (first === undefined) return null
-  const { names: _names, budgetKilled: _killed, ...firstFields } = first
+  const [first, ...others] = blocking
+  if (first === undefined && omitted === 0) return null
   return {
-    ...firstFields,
-    otherFailures: others.map(({ names: _other, budgetKilled: _otherKilled, ...fields }) => fields),
+    ...(first === undefined ? {} : { firstFailure: first }),
+    otherFailures: others,
     otherFailuresOmitted: omitted,
-    preExisting: blocking.length > 0 ? shared.map(({ test, location }) => ({ test, location })) : [],
-    flaky:
-      blocking.length > 0
-        ? unstable.map(({ test, location, atHead }) => ({ test, location, passes: atHead?.attempts.length ?? 0 }))
-        : [],
-    environment: blocking.length > 0 ? slow.map(({ test, location }) => ({ test, location })) : [],
-    ...(blocking.length > 0 && (shared.length > 0 || unstable.length > 0) && result.baseCommit !== undefined
-      ? { baseCommit: result.baseCommit }
-      : {})
+    preExisting: shared.map(({ test, location }) => ({ test, location })),
+    flaky: unstable.map(({ test, location, atHead }) => ({ test, location, passes: atHead?.attempts.length ?? 0 })),
+    environment: slow.map(({ test, location }) => ({ test, location })),
+    ...(result.baseCommit !== undefined ? { baseCommit: result.baseCommit } : {})
   }
 }
 
@@ -1912,33 +1881,26 @@ export const roundTestFailureLine = (failure: {
  */
 function foldRoundTestFailure(
   verdicts: VerdictObservation[],
-  failure: {
-    test: string
-    location: string
-    excerpt: string
-    failedCase?: RoundTestFailedCase
-    notFound?: { log: string | null }
-    otherFailures: Array<{ test: string }>
-    otherFailuresOmitted: number
-    preExisting: Array<{ test: string }>
-  }
+  failure: NonNullable<ReturnType<typeof failedRoundTest>>
 ): VerdictObservation[] {
   if (verdicts.some((verdict) => verdict.verdict === 'ESCALATE')) return verdicts
-  const line = roundTestFailureLine(failure)
-  const omitted = failure.otherFailuresOmitted > 0 ? ` and ${failure.otherFailuresOmitted} more` : ''
+  const first = failure.firstFailure
+  const line = first ? roundTestFailureLine(first) : ''
+  const omitted = `${failure.otherFailuresOmitted} failing test files past the list limit`
   const others =
     failure.otherFailures.length > 0
-      ? `; these selected tests fail too: ${failure.otherFailures.map((other) => other.test).join(', ')}${omitted}`
+      ? `; these selected tests fail too: ${failure.otherFailures.map((other) => other.test).join(', ')}`
       : ''
   // Pre-existing files are named so the finding is complete, but they are not part of what it asks to fix.
   const shared =
     failure.preExisting.length > 0
       ? `; failing on the default branch too, so not part of this finding: ${failure.preExisting.map((other) => other.test).join(', ')}`
       : ''
-  const subject = isUnnamedTest(failure.test)
-    ? `A selected test at ${failure.location}`
-    : `The selected test ${failure.test}`
-  const description = `${subject} fails${line ? `: ${line}` : ''}${others}${shared}`
+  const subject =
+    first && (isUnnamedTest(first.test) ? `A selected test at ${first.location}` : `The selected test ${first.test}`)
+  const description = subject
+    ? `${subject} fails${line ? `: ${line}` : ''}${others}${failure.otherFailuresOmitted > 0 ? `; ${omitted}` : ''}${shared}`
+    : `The round reported ${omitted} without individual results. Run the round's test selection to identify them.`
   return verdicts.map((verdict) =>
     verdict.role !== 'reviewer'
       ? verdict
@@ -1950,10 +1912,10 @@ function foldRoundTestFailure(
             {
               id: ROUND_TEST_FINDING_ID,
               severity: 'BLOCKER',
-              location: failure.location,
+              location: first?.location ?? '',
               description,
               // The same failing test is the same finding in the next round, whatever its failure line says.
-              fingerprint: findingFingerprint(`selected test ${failure.test}`),
+              fingerprint: findingFingerprint(first ? `selected test ${first.test}` : 'omitted round test failures'),
               state: null,
               severityScale: 'code-review',
               policyTreatment: 'blocking'

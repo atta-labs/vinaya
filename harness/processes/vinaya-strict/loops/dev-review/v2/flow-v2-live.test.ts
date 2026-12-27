@@ -3527,6 +3527,7 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       cfg: {
         headLock?: boolean
         baseFile?: string
+        stableTest?: string
         noStartLine?: boolean
         /** The runner groups the run's recorded selection carries. */
         groups?: { runner: string; cwd: string; tests: string[] }[]
@@ -3537,7 +3538,10 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       } = {}
     ) => {
       const dir = repo()
-      for (const [path, text] of Object.entries(BASE_FILES)) {
+      for (const [path, text] of Object.entries({
+        ...BASE_FILES,
+        ...(cfg.stableTest !== undefined ? { 'stable.test.ts': cfg.stableTest } : {})
+      })) {
         mkdirSync(dirname(join(dir, path)), { recursive: true })
         writeFileSync(join(dir, path), text)
       }
@@ -3814,6 +3818,56 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       },
       60_000
     )
+
+    test('three isolated passes until the time ran out cannot hide a fourth attempt that reported a failure', async () => {
+      const marker = join(fixtureDir('reported-before-timeout-'), 'reported')
+      const { dir, head } = repoAtBase(['stable.test.ts'], {
+        stableTest: `
+import { expect, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
+const fourth = process.env.VINAYA_JUNIT_REPORT?.endsWith('/round-head-junit/0-4.xml')
+test('stable', () => expect(fourth).toBe(false))
+test('hang after the first case reported its result', async () => {
+  if (!fourth) return
+  writeFileSync(${JSON.stringify(marker)}, '')
+  await Bun.sleep(120_000)
+}, 300_000)
+`
+      })
+      const start = Date.now()
+      let fileRuns = 0
+      const logs: string[] = []
+      const result = await runRoundTestsLive({
+        ...common(dir),
+        head,
+        now: () => start,
+        deadlineMs: 4 * ROUND_TEST_FILE_BUDGET_MS,
+        startDeadline: (fire, ms) => {
+          if (ms !== ROUND_TEST_FILE_BUDGET_MS || ++fileRuns !== 4) return () => {}
+          const poll = setInterval(() => {
+            if (existsSync(marker)) fire()
+          }, 50)
+          const fallback = setTimeout(fire, 10_000)
+          return () => {
+            clearInterval(poll)
+            clearTimeout(fallback)
+          }
+        },
+        log: (line) => logs.push(line)
+      })
+      expect(result.firstFailure).toMatchObject({
+        changed: false,
+        atHead: {
+          timedOut: true,
+          attempts: [
+            ...Array.from({ length: 3 }, () => ({ outcome: 'passed' })),
+            { outcome: 'failed', failedNames: ['stable'] }
+          ]
+        },
+        atBase: { outcome: 'passed' }
+      })
+      expect(logs.at(-1)).not.toContain('flaky')
+    }, 60_000)
 
     test('the ready push keeps five isolated passes even when an unchanged file runs out of time', async () => {
       const tests = ['stable.test.ts']

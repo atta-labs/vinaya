@@ -2428,6 +2428,8 @@ async function rerunFailures(input: {
           return verdicts
         }
         if (run.interrupted === 'deadline') {
+          const failedNames = failedCaseNames(`${run.stdout}\n${run.stderr}`)
+          if (failedNames.length > 0) attempts.push({ outcome: 'failed', failedNames })
           timeLimit = { timedOut: true, detail: "timed out at the file's time limit" }
           break
         }
