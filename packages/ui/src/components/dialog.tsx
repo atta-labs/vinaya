@@ -152,7 +152,7 @@ function DialogDescription({ className, ...props }: Ariakit.DialogDescriptionPro
   return (
     <Ariakit.DialogDescription
       data-slot='dialog-description'
-      className={cn('text-sm text-muted-foreground', className)}
+      className={cn('text-base text-muted-foreground', className)}
       {...props}
     />
   )

@@ -132,6 +132,19 @@ Library components are used as the library ships them: their own `variant` and `
 - In `Text` and `Heading`, a prop you write beats the role's own, at every width.
 - `Heading`'s `level` sets the tag, `variant` the look. `plain` draws the look with no heading tag: use it inside a picture of the app.
 
+### Text size
+
+Size follows what the reader does with the words. Grey (`tone='muted'`) says less important, never smaller.
+
+| The words | Size |
+| --- | --- |
+| A sentence that explains something: a description, help in a form, a message, an empty state | `md`, 16px |
+| Table rows and lists the reader scans | `sm`, 14px, at least |
+| A column label, a badge, fine print of a few words | `sm` or `xs`, 14px or 12px |
+| `2xs`, 11px | Never in new code |
+
+A shared part starts at these sizes. A call site does not make a sentence smaller to fit more in.
+
 ### Heading order
 
 One `h1` a page, no level skipped. `ShowcaseHead` is the `h1`, `ShowcaseHeading` an `h2`. `CardTitle` and a tile's title are always `h3`, so they stand under an `h2`. `DialogTitle` is an `h2`.

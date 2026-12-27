@@ -41,10 +41,10 @@ describe('Stat', () => {
   test('keeps the small words of the other sizes, for one note or several', () => {
     const markup = renderToStaticMarkup(<Stat size='lg' value='8' label='runs' note='First' notes={['Second']} />)
     const notes = [...markup.matchAll(/class="([^"]*)" data-slot="stat-note">([^<]*)</g)]
-    expect(notes.map(([, classes, words]) => [words, classes?.includes('text-xs')])).toEqual([
+    expect(notes.map(([, classes, words]) => [words, classes?.includes('text-sm')])).toEqual([
       ['First', true],
       ['Second', true]
     ])
-    expect(markup).toMatch(/class="[^"]*text-sm[^"]*" data-slot="stat-label"/)
+    expect(markup).toMatch(/class="[^"]*text-base[^"]*" data-slot="stat-label"/)
   })
 })
