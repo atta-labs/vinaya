@@ -123,7 +123,7 @@ rename succeeds for one only, and both adopt the one fresh record.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_dependency'; unmerged: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_conflict'; siblings: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_capacity'; inUse: number; capacity: number } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'held'; reason: string } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'held'; reason: string; short?: RoomAmount[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:/** A live run holds the pause and goes on by itself after the answer. */ -->
 The eligibility decision reads one snapshot of the batch's tasks, their pull
 requests and their runs, and gives every task exactly one disposition: ready,
@@ -935,7 +935,7 @@ read of the code host forward. The count of waits starts again when the batch
 process is replaced; the count of starts does not (see A refused start).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const continuesEnded = -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (stoppedNow.has(id) || holding.has(id)) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (stoppedNow.has(id) || holding.has(id) || entry.roomHeld) continue -->
 A task whose pull request is open and whose run ended with no live process is
 merged or continued through the same path. If the merge step finds every merge
 condition holding, the batch merges it and starts no run, or reads it ready to
