@@ -9,13 +9,21 @@ import { Details, Panel } from './task-panel'
 const tokenWords = ({ known, partial }: TokenCount) => tokenText(known, { partial: partial ? ' + unknown' : '' })
 
 /** Each role's tokens in each round, and the task's total; a count the Log does not hold is written "unknown". */
-export function TaskTokens({ task, picture = false }: { task: TaskView; picture?: boolean }) {
+export function TaskTokens({
+  task,
+  picture = false,
+  bare = false
+}: {
+  task: TaskView
+  picture?: boolean
+  bare?: boolean
+}) {
   const counts = task.rounds.map((round) => ({ n: round.n, rows: roundTokens(round) }))
   return (
-    <Panel title='Tokens' picture={picture}>
+    <Panel title='Tokens' picture={picture} bare={bare}>
       {counts.map(({ n, rows }) => (
         <Flex key={n} direction='column' gap={1}>
-          <Heading level={3} plain={picture} size='xs' family='mono' tone='muted'>
+          <Heading level={bare ? 4 : 3} plain={picture} size='xs' family='mono' tone='muted'>
             Round {n}
           </Heading>
           {rows.length ? (

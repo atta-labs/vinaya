@@ -167,6 +167,16 @@ async function render(task: TaskView = waitingTask, searchParams?: URLSearchPara
   return container
 }
 
+/** Press Details in the page's head and give the window it opens. */
+async function openDetails(root: HTMLElement): Promise<HTMLElement> {
+  const button = root.querySelector<HTMLButtonElement>('[data-task-control="details"]')
+  if (!button) throw new Error('Missing Details control')
+  await act(async () => button.click())
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
+  if (!dialog) throw new Error('Missing details window')
+  return dialog
+}
+
 test('shows the facts, waiting card and rounds in the zone the server served', async () => {
   const root = await render({ ...waitingTask, timeZone: 'Asia/Bangkok' })
   const facts = root.querySelector('[aria-label="Task facts"]')
@@ -313,8 +323,8 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   )
   expect(rounds?.textContent).toContain('Not reviewed')
   expect(rounds?.textContent).not.toContain('Blocking: 0')
-  expect(rounds?.textContent).toContain('Round 3Not started yet')
-  const details = root.querySelector('[role="complementary"]')
+  expect(rounds?.textContent?.indexOf('Round 2')).toBeLessThan(rounds?.textContent?.indexOf('Round 1') ?? -1)
+  const details = await openDetails(root)
   expect(details?.textContent).toContain('Developer4m 00sCode review3m 00sSecurity reviewunknownWaiting on you5m 00s')
   expect(details?.textContent).toContain(
     'TokensRound 1Developer1,200Code reviewunknownRound 2Developer150Security reviewunknown'
@@ -325,6 +335,12 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   expect(details?.textContent).toContain('Mergednot yet, per the Log')
 })
 
+test('counts the time of a turn still at work up to now', async () => {
+  const working = { seat: 'developer', state: 'working' as const, startedAt: NOW - 3 * MIN, endedAt: null }
+  const root = await render({ ...waitingTask, rounds: [{ ...firstRound, seats: [working] }] })
+  expect((await openDetails(root)).textContent).toContain('Developer3m 00s')
+})
+
 test('includes usage and unknown turns with no recorded round in the total', async () => {
   const root = await render({
     ...waitingTask,
@@ -333,7 +349,7 @@ test('includes usage and unknown turns with no recorded round in the total', asy
       developer: { input: 9, output: 4, unknownTurns: 1 }
     }
   })
-  expect(root.querySelector('[role="complementary"]')?.textContent).toContain('TokensTotal13 + unknown')
+  expect((await openDetails(root)).textContent).toContain('TokensTotal13 + unknown')
 })
 
 test('marks the total incomplete when a completed seat has no recorded usage', async () => {
@@ -342,7 +358,7 @@ test('marks the total incomplete when a completed seat has no recorded usage', a
     rounds: [firstRound],
     tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
   })
-  const details = root.querySelector('[role="complementary"]')
+  const details = await openDetails(root)
   expect(details?.textContent).toContain('Code reviewunknownTotal1,200 + unknown')
 })
 
@@ -355,7 +371,7 @@ test('marks the total incomplete when a later round has no usage for the same se
     ],
     tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
   })
-  const details = root.querySelector('[role="complementary"]')
+  const details = await openDetails(root)
   expect(details?.textContent).toContain('TokensRound 1Developer1,200Round 2DeveloperunknownTotal1,200 + unknown')
 })
 
@@ -378,8 +394,9 @@ test('uses plain numbers and unknown values when the older view omits facts', as
   expect([...(facts?.children ?? [])].map((el) => el.textContent)).toContain('91')
   expect(facts?.textContent).toContain('started unknownrunning unknownround unknown of unknown')
   expect(root.textContent).not.toContain('WAITING ON YOU')
-  expect(root.textContent).toContain('Totalunknown')
-  expect(root.textContent).toContain('Merged10:12:00 UTC')
+  const details = await openDetails(root)
+  expect(details.textContent).toContain('Totalunknown')
+  expect(details.textContent).toContain('Merged10:12:00 UTC')
 })
 
 test('choosing a seat jumps to its first visible line and skips older runs, earlier turns and filtered lines', async () => {
@@ -448,10 +465,10 @@ test('choosing a reviewer jumps to its first visible line when the start times a
   expect(jumped).toEqual(['5'])
 })
 
-test('choosing a seat finds its turn by its times when its lines carry no round', async () => {
+test.each([null, 7])('choosing a seat finds its turn by its times when its lines carry round %p', async (round) => {
   const unnumbered = [START, START + 3 * MIN].map((at, index) => ({
     ...line(index + 1, 'Developer', 1, at),
-    round: null
+    round
   }))
   const container = document.getElementById('root') as HTMLElement
   root = createRoot(container)

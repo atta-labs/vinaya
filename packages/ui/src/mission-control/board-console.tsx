@@ -6,7 +6,7 @@
  */
 import { type MissionControlLinks, TASK_STATE_NAMES, type TaskStateName, type TaskView } from '@vinaya/mission-control'
 import { ArrowUpRight, ListChecks } from 'lucide-react'
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import {
   ActivityGlyph,
   Button,
@@ -41,6 +41,7 @@ import {
   stationOf,
   taskSentence
 } from './task-words'
+import { useRoomBelow } from './use-room-below'
 
 type Open = (repository: string, task: number, button: HTMLButtonElement) => void
 
@@ -357,38 +358,6 @@ function Picked({
       ) : null}
     </div>
   )
-}
-
-/**
- * The height from the element's top to the foot of the window, less the room the page keeps under it, so the page has
- * nothing to scroll. A runtime measure: what stands above differs from page to page.
- */
-function useRoomBelow() {
-  const box = useRef<HTMLDivElement>(null)
-  const [height, setHeight] = useState<number>()
-  useLayoutEffect(() => {
-    const el = box.current
-    if (!el) return
-    const measure = () => {
-      let under = 0
-      for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-        const style = getComputedStyle(parent)
-        under += Number.parseFloat(style.paddingBottom) || 0
-        under += Number.parseFloat(style.borderBottomWidth) || 0
-      }
-      setHeight(window.innerHeight - (el.getBoundingClientRect().top + window.scrollY) - under)
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    // what stands above can change height after the first draw
-    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
-    watch?.observe(document.body)
-    return () => {
-      window.removeEventListener('resize', measure)
-      watch?.disconnect()
-    }
-  }, [])
-  return { box, height }
 }
 
 export function ConsoleView({

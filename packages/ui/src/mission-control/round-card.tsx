@@ -151,7 +151,8 @@ export function RoundCard({
                       seat: title,
                       round: round.n,
                       startedAt: startedAt ?? runStartedAt ?? null,
-                      endedAt: endedAt ?? null
+                      endedAt: endedAt ?? null,
+                      timed: startedAt != null
                     })
                   }}
                 >

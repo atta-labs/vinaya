@@ -18,16 +18,33 @@ export function Details({ rows, className }: { rows: Detail[]; className?: strin
   )
 }
 
-/** A titled panel; a picture of one draws its title as plain text. */
-export function Panel({ title, picture, children }: { title: string; picture?: boolean; children: ReactNode }) {
+/** A titled panel; a picture of one draws its title as plain text. In a window, `bare`, it stands on the window's own surface. */
+export function Panel({
+  title,
+  picture,
+  bare = false,
+  children
+}: {
+  title: string
+  picture?: boolean
+  bare?: boolean
+  children: ReactNode
+}) {
+  const held = (
+    <>
+      <Heading level={bare ? 3 : 2} plain={picture} size='sm' weight='semibold' tone='foreground' className='m-0'>
+        {title}
+      </Heading>
+      {children}
+    </>
+  )
   return (
     <section aria-label={title}>
-      <FrameSurface className='flex flex-col gap-3 px-5 py-4'>
-        <Heading level={2} plain={picture} size='sm' weight='semibold' tone='foreground' className='m-0'>
-          {title}
-        </Heading>
-        {children}
-      </FrameSurface>
+      {bare ? (
+        <div className='flex flex-col gap-3'>{held}</div>
+      ) : (
+        <FrameSurface className='flex flex-col gap-3 px-5 py-4'>{held}</FrameSurface>
+      )}
     </section>
   )
 }

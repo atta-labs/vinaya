@@ -237,18 +237,15 @@ function Task() {
     <ShowcasePanel height='h-114 md:h-175'>
       {/* A piece of the task page, big, running to the panel's right edge; the terminal is laid over it. */}
       <Part place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-[12%] md:w-[98%]' }}>
-        {/* the side column is left out, and its track with it: its frame holds nothing else */}
-        <div className='[&_div:has(>[role=complementary])]:hidden [&_div:has(>div>[role=complementary])]:grid-cols-1'>
-          <TaskPageView
-            picture
-            repository={MOCK_REPOSITORY}
-            taskNumber={PAGE_TASK}
-            task={task}
-            now={now}
-            read={read}
-            backHref='/brain/mission-control'
-          />
-        </div>
+        <TaskPageView
+          picture
+          repository={MOCK_REPOSITORY}
+          taskNumber={PAGE_TASK}
+          task={task}
+          now={now}
+          read={read}
+          backHref='/brain/mission-control'
+        />
       </Part>
       {/* A piece of the same task's terminal, smaller, in front. */}
       <Part

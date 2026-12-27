@@ -55,7 +55,14 @@ const MARKS: Record<TerminalMarkName, { Icon: LucideIcon; name: string; ink: str
 
 export type TerminalReading = 'loading' | 'open' | 'not-found' | 'failed'
 type TerminalPlacement = 'page' | 'drawer'
-export type TerminalTurn = { seat: string; round: number; startedAt: number | null; endedAt: number | null }
+export type TerminalTurn = {
+  seat: string
+  round: number
+  startedAt: number | null
+  endedAt: number | null
+  /** `startedAt` is the turn's own start, not the run's standing in for it. */
+  timed: boolean
+}
 
 type TerminalPresentation = {
   embedded?: boolean
@@ -206,13 +213,13 @@ export function TerminalView({
     if (handledTurn.current === scrollToTurn) return
     handledTurn.current = scrollToTurn
     if (!scrollToTurn) return
-    const { seat, round, startedAt, endedAt } = scrollToTurn
+    const { seat, round, startedAt, endedAt, timed } = scrollToTurn
     // The turn's first line, set at the foot of the view: newest first, the rest of the turn reads on above it.
     const line = visible.find(
       (line) =>
         currentSeatTitle(line.seat) === currentSeatTitle(seat) &&
-        // many lines are recorded with no round: the turn's own times then say they are its lines
-        (line.round === round || (line.round === null && startedAt !== null)) &&
+        // a turn's own times say which lines are its: many are recorded with no round, or with a resumed run's first
+        (timed || line.round === round) &&
         (startedAt === null || line.at >= startedAt) &&
         (endedAt === null || line.at <= endedAt)
     )
