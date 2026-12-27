@@ -1,5 +1,6 @@
 'use client'
 
+import { SeeLive } from '@/app/(site)/_components/SeeLive'
 import { ShowcaseHeading, ShowcasePanel, cn } from '@vinaya/ui'
 import { ArrowLink } from '../ArrowLink'
 import { PART_ENGRAVINGS } from '../engravings'
@@ -52,7 +53,14 @@ const STORY: readonly Part[] = [
   {
     key: 'brain',
     light: 'top-left',
-    action: <More href='/brain'>See the Brain</More>,
+    action: (
+      <>
+        <span className='mt-3 flex justify-center'>
+          <SeeLive size='sm' />
+        </span>
+        <More href='/brain'>See the Brain</More>
+      </>
+    ),
     picture: <BrainShot />
   },
   {

@@ -18,6 +18,8 @@ const buttonVariants = cva(
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
         ghost: 'hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50',
         link: 'text-primary underline-offset-4 hover:underline',
+        // a way to something that is running now: the soft success fill, in plain ink
+        live: 'border border-success/40 bg-success/12 text-foreground hover:bg-success/20',
         // an outline button at regular weight, for quiet controls
         subtle:
           'border bg-background font-normal hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50',

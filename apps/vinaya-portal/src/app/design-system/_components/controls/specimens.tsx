@@ -77,7 +77,7 @@ export interface SpecimenNeeds {
 
 /** The looks with an edge: only an edge can turn red, so only these show that they are invalid. */
 const EDGED: readonly string[] = ['outline', 'subtle']
-const BUTTON_LOOKS = ['default', 'outline', 'subtle', 'secondary', 'ghost', 'link'] as const
+const BUTTON_LOOKS = ['default', 'outline', 'subtle', 'secondary', 'ghost', 'link', 'live'] as const
 const BUTTON_SIZES = ['lg', 'default', 'sm', 'xs'] as const
 const ICON_SIZES = ['icon-lg', 'icon', 'icon-sm', 'icon-xs'] as const
 

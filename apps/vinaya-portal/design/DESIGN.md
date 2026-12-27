@@ -95,6 +95,7 @@ Some names mislead. `hero-canvas/product-showcase/` holds pictures for page bodi
 | You need | Pattern | Component and file | On the site | Status |
 | --- | --- | --- | --- | --- |
 | A page's opening words | Page head | `ShowcaseHead`, `ui/showcase.tsx` | `/factory`, `/harness`, `/brain`, loop and Engine pages, `/evals` (centred); Brain part pages (left) | live |
+| The way to the live screen | A button with the live hexagon, green only while the Log is sending: “See live now” | `SeeLive`, `_components/SeeLive.tsx` (`Button variant='live'`) | `/brain` hero, the Mission Control and Statistics pages, the home page’s Brain sections, the docs on running the Brain | live |
 | A section's words over its picture | Headline and grey line | `ShowcaseHeading`, `ui/showcase.tsx` | Every page but the docs | live |
 | The column and the gaps of a page | Page column | `ShowcasePage`, `ui/showcase.tsx` | `/harness`, `/brain`, Brain part pages | live |
 | The end of a page | Close: last title, line, actions | `ShowcaseClose`, `ui/showcase.tsx` | `/harness`, Brain part pages | live |

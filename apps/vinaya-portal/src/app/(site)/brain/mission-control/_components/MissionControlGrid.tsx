@@ -1,3 +1,4 @@
+import { ArrowUpRight } from 'lucide-react'
 import {
   ShowcaseClose,
   ShowcaseGrid,
@@ -5,8 +6,11 @@ import {
   ShowcaseHeading,
   ShowcasePage,
   ShowcaseTile,
-  ShowcaseTilePicture
+  ShowcaseTilePicture,
+  Button,
+  NextLink
 } from '@vinaya/ui'
+import { SeeLive } from '@/app/(site)/_components/SeeLive'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
 import { BoardPanel, FeedPanel, TaskPanel } from './MissionControlShowcase'
 import { ConnectionShot, NeedsYouShot, RoundsShot, SilenceShot, TokensShot } from './shots'
@@ -27,6 +31,7 @@ export function MissionControlGrid() {
         titleId='mc-title'
         title='Mission Control'
         line='Every agent and every task, live'
+        actions={<SeeLive />}
       >
         One board for every task in every repository, live from the Log. Vinaya Brain only reads: it shows you what to
         run, and never runs it for you.
@@ -122,7 +127,16 @@ export function MissionControlGrid() {
         id='mc-close'
         title='Runs on your machine today'
         line='Mission Control is a local app that reads your Log.'
-        docs={SEE.docs}
+        actions={
+          <>
+            <Button asChild size='lg'>
+              <NextLink variant='unstyled' href={SEE.docs}>
+                Read the docs <ArrowUpRight aria-hidden className='size-4' />
+              </NextLink>
+            </Button>
+            <SeeLive />
+          </>
+        }
       />
     </ShowcasePage>
   )

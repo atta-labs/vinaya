@@ -1,3 +1,4 @@
+import { SeeLive } from '@/app/(site)/_components/SeeLive'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CircleAlert, Info, Lightbulb } from 'lucide-react'
@@ -306,6 +307,13 @@ const headerValue = (lines: string[], key: string) => lines.find((l) => l.starts
  * A docs page rendered from one file of the documentation tree: the section it
  * sits in above the title, the summary and badges under it, then the body.
  */
+/** The pages about running the Brain and its screens, and the live screen each one is about. */
+const LIVE_SCREENS: Record<string, '/live' | '/live/statistics' | undefined> = {
+  '/docs/features/brain/run': '/live',
+  '/docs/features/brain/mission-control': '/live',
+  '/docs/features/brain/statistics': '/live/statistics'
+}
+
 export async function MarkdownDoc({ page, eyebrow }: { page: DocsPage & { source: string }; eyebrow: string }) {
   const raw = await readFile(join(CONTENT_DIR, page.source), 'utf8')
   const lines = raw.split('\n')
@@ -315,6 +323,7 @@ export async function MarkdownDoc({ page, eyebrow }: { page: DocsPage & { source
     .map((b) => b.trim())
     .filter(Boolean)
   const status = DOCS_STATUS[page.href]
+  const live = LIVE_SCREENS[page.href]
   const bodyStart = lines.findIndex((l, i) => i > 0 && l.startsWith('## '))
   const body = lines.slice(bodyStart >= 0 ? bodyStart : 1).join('\n')
 
@@ -344,6 +353,11 @@ export async function MarkdownDoc({ page, eyebrow }: { page: DocsPage & { source
             ))}
           </div>
         )}
+        {live ? (
+          <div>
+            <SeeLive href={live} size='sm' />
+          </div>
+        ) : null}
       </header>
       <Text
         as='div'
