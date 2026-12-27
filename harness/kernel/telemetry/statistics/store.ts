@@ -7,8 +7,10 @@
  * until a person removes the folder. Beside each summary read from the local
  * copy it keeps that run's folder print, so a finished run is read again only
  * when its files changed. Batch summaries are kept apart from the run summaries.
+ * Records of a start are kept apart too, one file for each record.
  */
 
+import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type BatchFact, type BatchSummary, summarizeBatchFacts } from './batch-summary'
@@ -35,6 +37,19 @@ export type StoredPosition = {
    * whole run: not asked for again until their records arrive on the pages or the summary version is raised.
    */
   readonly unavailable?: { readonly version: number; readonly runs: readonly string[] }
+}
+
+/** One record of a start of a task or of a batch, as collecting keeps it. */
+export type StartFact = {
+  readonly eventId: string
+  /** ISO time of the record. */
+  readonly at: string
+  readonly action: 'task_start' | 'batch_start'
+  /** The task (`task:<tranche>/<n>`, `issue:<n>`, or both) or the batch's name. */
+  readonly target: string
+  readonly result: 'ok' | 'refused'
+  /** The kind of a refusal; `null` when the start went on or no kind was recorded. */
+  readonly kind: string | null
 }
 
 /** What putting a summary did. */
@@ -77,6 +92,10 @@ export type StatisticsStore = {
   /** Whether the local copy was once collected with batches read: a print saved before that says nothing of a batch. */
   batchesCollected(): Promise<boolean>
   markBatchesCollected(): Promise<void>
+  /** Keeps a record of a start; one already kept stays as it is. */
+  putStart(fact: StartFact): Promise<void>
+  /** Every kept record of a start that can be read. */
+  starts(): Promise<StartFact[]>
 }
 
 const TRACE_ID = /^[0-9a-f]{32}$/
@@ -85,6 +104,20 @@ const FOLDER_PRINTS = 'folder-prints'
 const POSITION = 'position.json'
 const BATCHES = 'batches'
 const BATCHES_COLLECTED = 'batches-collected'
+const STARTS = 'starts'
+
+const isStartFact = (value: unknown): value is StartFact => {
+  if (typeof value !== 'object' || value === null) return false
+  const fact = value as Partial<StartFact>
+  return (
+    typeof fact.eventId === 'string' &&
+    typeof fact.at === 'string' &&
+    (fact.action === 'task_start' || fact.action === 'batch_start') &&
+    typeof fact.target === 'string' &&
+    (fact.result === 'ok' || fact.result === 'refused') &&
+    (fact.kind === null || typeof fact.kind === 'string')
+  )
+}
 
 const isBatchFact = (value: unknown): value is BatchFact => {
   if (typeof value !== 'object' || value === null) return false
@@ -158,6 +191,8 @@ export function createStatisticsStore(dir: string): StatisticsStore {
       return null
     }
   }
+
+  const startsDir = join(dir, STARTS)
 
   return {
     get,
@@ -253,6 +288,30 @@ export function createStatisticsStore(dir: string): StatisticsStore {
     async markBatchesCollected() {
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await writeWhole(join(dir, BATCHES_COLLECTED), '')
+    },
+    async putStart(fact) {
+      const path = join(startsDir, `${createHash('sha256').update(fact.eventId).digest('hex')}.json`)
+      if ((await readText(path)) !== null) return
+      await mkdir(startsDir, { recursive: true, mode: 0o700 })
+      await writeWhole(path, `${JSON.stringify(fact)}\n`)
+    },
+    async starts() {
+      let names: string[]
+      try {
+        names = (await readdir(startsDir)).filter((name) => name.endsWith('.json')).sort()
+      } catch {
+        return []
+      }
+      const found: StartFact[] = []
+      for (const name of names) {
+        const text = await readText(join(startsDir, name))
+        if (text === null) continue
+        try {
+          const fact = JSON.parse(text) as unknown
+          if (isStartFact(fact)) found.push(fact)
+        } catch {}
+      }
+      return found
     }
   }
 }
