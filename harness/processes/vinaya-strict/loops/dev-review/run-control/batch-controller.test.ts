@@ -2785,3 +2785,47 @@ describe('a batch with too little room', () => {
     expect((await controller.tick()).decisions[0]?.disposition).toEqual({ kind: 'running' })
   })
 })
+
+describe('the code host readers over every plan', () => {
+  test('every plan: tasks of three plans are read with one GraphQL request, one plan as before', async () => {
+    const calls: string[][] = []
+    const prefixes: string[] = []
+    const commands: ForgeCommands = {
+      gh: async (args) => {
+        calls.push(args)
+        const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+        const repository: Record<string, unknown> = {}
+        for (const match of query.matchAll(/p(\d+): pullRequests/g)) repository[`p${match[1]}`] = { nodes: [] }
+        for (const match of query.matchAll(/i(\d+): issue\(/g)) repository[`i${match[1]}`] = { state: 'OPEN' }
+        return JSON.stringify({ data: { repository } })
+      },
+      listBranches: (prefix) => {
+        prefixes.push(prefix)
+        return 'abc\trefs/heads/task/b-plan/1\n'
+      }
+    }
+    const batch = makeBatch([{ id: '1' }])
+    const planTask = (issue: number, name: string) => ({
+      id: String(issue),
+      issue,
+      dependsOn: [],
+      conflictsWith: [],
+      plan: { tranche: name, number: '1', unfinishedBatch: false }
+    })
+    const tasks = [planTask(10, 'a-plan'), planTask(20, 'b-plan'), planTask(30, 'c-plan')]
+    const forge = await createForgeReaders(repo, commands).readForge({ ...batch, tasks }, tasks)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toEqual(expect.arrayContaining(['b0=task/a-plan/1', 'b1=task/b-plan/1', 'b2=task/c-plan/1']))
+    expect(prefixes).toEqual(['refs/heads/task/'])
+    expect([...forge].map(([id, reading]) => [id, reading.remoteBranch])).toEqual([
+      ['10', false],
+      ['20', true],
+      ['30', false]
+    ])
+
+    await createForgeReaders(repo, commands).readForge(batch, batch.tasks)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toContain(`b0=task/${tranche}/1`)
+    expect(prefixes[1]).toBe(`refs/heads/task/${tranche}/`)
+  })
+})

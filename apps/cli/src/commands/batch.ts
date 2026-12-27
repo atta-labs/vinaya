@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util'
 import { isSafeRepoSegment } from '@harness/kernel/run-paths'
+import { runQueueDryRun } from '@harness/workflow/integration/cli-services.js'
 import { type BatchStatusReader, printBatchStatus } from '../lib/batch-status.js'
 
 type BatchRunInput = {
@@ -14,9 +15,23 @@ type BatchRunInput = {
 type BatchHandle = { pid: number; logFile: string | null; started: boolean }
 
 const USAGE =
-  'Usage: vinaya batch run <tranche> --agent <claude|codex> [--model <model>] [--effort <low|medium|high|xhigh>] [--capacity <n>] [--background]'
+  'Usage: vinaya batch run <tranche> --agent <claude|codex> [--model <model>] [--effort <low|medium|high|xhigh>] [--capacity <n>] [--background]\n       vinaya batch run --all --dry-run [--capacity <n>]'
 
-function parseBatchArgs(args: string[]): BatchRunInput {
+/** The list across plans: it starts nothing, so it takes no plan name and no agent. */
+type QueueInput = { all: true; capacity?: number }
+
+type QueueDryRun = (input: { capacity?: number }, hooks: { onTable: (table: string) => void }) => Promise<void>
+
+function parseCapacity(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined
+  const capacity = Number(raw)
+  if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(capacity) || capacity < 1) {
+    throw new Error('--capacity requires a positive integer.')
+  }
+  return capacity
+}
+
+function parseBatchArgs(args: string[]): BatchRunInput | QueueInput {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -25,10 +40,22 @@ function parseBatchArgs(args: string[]): BatchRunInput {
       model: { type: 'string' },
       effort: { type: 'string' },
       capacity: { type: 'string' },
-      background: { type: 'boolean' }
+      background: { type: 'boolean' },
+      all: { type: 'boolean' },
+      'dry-run': { type: 'boolean' }
     }
   })
   const [tranche] = positionals
+  const all = values.all === true
+  const dryRun = values['dry-run'] === true
+  if (all && positionals.length > 0) throw new Error('--all lists every plan: it takes no tranche slug.')
+  if (dryRun && !all) throw new Error('--dry-run works only together with --all.')
+  if (all && !dryRun) throw new Error('--all works only together with --dry-run: it starts nothing yet.')
+  if (all) {
+    if (values.background === true) throw new Error('--background has nothing to run with --dry-run.')
+    const capacity = parseCapacity(values.capacity)
+    return { all: true, ...(capacity === undefined ? {} : { capacity }) }
+  }
   if (positionals.length !== 1 || !tranche || !isSafeRepoSegment(tranche)) {
     throw new Error('Provide one valid tranche slug.')
   }
@@ -38,13 +65,7 @@ function parseBatchArgs(args: string[]): BatchRunInput {
 
   const { effort } = values
 
-  const capacity = values.capacity === undefined ? undefined : Number(values.capacity)
-  if (
-    capacity !== undefined &&
-    (!/^[0-9]+$/.test(values.capacity ?? '') || !Number.isSafeInteger(capacity) || capacity < 1)
-  ) {
-    throw new Error('--capacity requires a positive integer.')
-  }
+  const capacity = parseCapacity(values.capacity)
   return {
     tranche,
     agent,
@@ -71,19 +92,31 @@ export async function batchRunCommand(
   runBatch: (
     input: BatchRunInput,
     hooks: { onRecord: (record: unknown) => void; onBackground: (handle: BatchHandle) => void }
-  ) => Promise<{ exitCode: number }>
+  ) => Promise<{ exitCode: number }>,
+  dryRun: QueueDryRun = runQueueDryRun
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(USAGE)
     return
   }
 
-  let input: BatchRunInput
+  let input: BatchRunInput | QueueInput
   try {
     input = parseBatchArgs(args)
   } catch (error) {
     console.error(`vinaya batch run: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`)
     process.exitCode = 2
+    return
+  }
+  if ('all' in input) {
+    try {
+      await dryRun(input.capacity === undefined ? {} : { capacity: input.capacity }, {
+        onTable: (table) => console.log(table)
+      })
+    } catch (error) {
+      console.error(`vinaya batch run: ${error instanceof Error ? error.message : String(error)}`)
+      process.exitCode = 1
+    }
     return
   }
   if (input.background) {

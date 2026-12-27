@@ -18,6 +18,7 @@ import {
   readBatchRecord,
   readDispatchClaim
 } from './batch-record'
+import type { Queue } from './batch-queue'
 import { resolveBatchRepo } from './batch-run'
 
 export type BatchStatusRow = {
@@ -154,20 +155,23 @@ const labels: Record<BatchStatusRow['disposition'], string> = {
 
 export function renderBatchStatus(rows: readonly BatchStatusRow[], json: boolean): string {
   if (json) return JSON.stringify(rows, null, 2)
-  const cells = [
+  return renderCells([
     ['Task', 'Issue', 'Agent', 'Model', 'Disposition', 'Who must act', 'Reason'],
-    ...rows.map((row) =>
-      [
-        row.task,
-        `#${row.issue}`,
-        row.agent,
-        row.model,
-        labels[row.disposition],
-        row.addressee ?? '',
-        row.reason ?? ''
-      ].map((cell) => cell.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '))
-    )
-  ]
+    ...rows.map((row) => [
+      row.task,
+      `#${row.issue}`,
+      row.agent,
+      row.model,
+      labels[row.disposition],
+      row.addressee ?? '',
+      row.reason ?? ''
+    ])
+  ])
+}
+
+/** Aligned columns, with no control character from any cell. */
+function renderCells(raw: readonly (readonly string[])[]): string {
+  const cells = raw.map((row) => row.map(printable))
   const widths = (cells[0] ?? []).map((_, i) => Math.max(...cells.map((row) => row[i]?.length ?? 0)))
   return cells
     .map((row) =>
@@ -177,6 +181,29 @@ export function renderBatchStatus(rows: readonly BatchStatusRow[], json: boolean
         .trimEnd()
     )
     .join('\n')
+}
+
+/** The line under the table: the list checks nothing a start checks for itself. */
+export const OWN_START_NOTE =
+  'A listed task can still be refused by its own start, for example because its text went out of date.'
+
+const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+
+/** The list across plans: the table, the line under it, then the unreadable folders and each invalid plan once. */
+export function renderPlanTable(queue: Queue): string {
+  const table = renderCells([
+    ['Plan', 'Task', 'Issue', 'Starts now', 'Why not'],
+    ...queue.rows.map((row) => [row.plan, row.task, `#${row.issue}`, row.starts ? 'yes' : 'no', row.reason])
+  ])
+  const notes = [
+    OWN_START_NOTE,
+    ...queue.unreadableFolders.map((task) => `Task folder ${task} cannot be read: it counts as a used place.`),
+    ...queue.invalidPlans.flatMap(({ plan, findings }) => [
+      `Plan ${plan} does not validate:`,
+      ...findings.map((finding) => `- ${finding}`)
+    ])
+  ]
+  return [table, ...notes.map(printable)].join('\n')
 }
 
 export async function batchStatus(tranche: string, json: boolean): Promise<string> {

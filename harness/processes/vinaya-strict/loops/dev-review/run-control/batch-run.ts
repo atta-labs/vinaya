@@ -33,8 +33,10 @@ import {
   type BatchLogDelivery,
   type BatchSourceDeps,
   createDefaultBatchController,
+  defaultBatchReadDeps,
   runBatchProcess
 } from './batch-controller'
+import { listOpenIssues, type QueueDeps, readQueue } from './batch-queue'
 import {
   type BatchHandle,
   claimBatchProcess,
@@ -275,6 +277,43 @@ export function defaultBatchSource(
       }
     }
   }
+}
+
+export type QueueDryRunHooks = {
+  onTable: (table: string) => void
+  /** The readers of the list; absent, this checkout's repository, host records and code host. */
+  deps?: QueueDeps
+  maxCapacity?: number | undefined
+}
+
+/**
+ * Print which task of every published plan would start next. It reads only: it starts nothing, merges nothing,
+ * posts nothing and writes no batch record.
+ */
+export async function runQueueDryRun(input: { capacity?: number }, hooks: QueueDryRunHooks): Promise<void> {
+  const capacity = input.capacity ?? DEFAULT_BATCH_CAPACITY
+  if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Batch capacity must be a positive integer.')
+  let { deps, maxCapacity } = hooks
+  if (!deps) {
+    const repo = await resolveBatchRepo()
+    const loaded = loadConfigChecked('repo-local')
+    if (!loaded.ok) throw new Error(`${loaded.path}: ${loaded.error}`)
+    maxCapacity = loaded.config?.batch?.maxCapacity
+    const runtimeDir = await runtimeDirForRepoAsync(repo)
+    deps = {
+      reads: defaultBatchReadDeps({ runtimeDir, repo }),
+      listOpenIssues: () => listOpenIssues(repo),
+      source: createForgeSource(repo)
+    }
+  }
+  const limit = maxCapacity ?? DEFAULT_BATCH_CAPACITY
+  if (capacity > limit) {
+    throw new Error(`Batch capacity ${capacity} exceeds the configured maximum (batch.maxCapacity = ${limit}).`)
+  }
+  const queue = await readQueue(deps, capacity)
+  // Loaded here: the status module reads this one for its repository.
+  const { renderPlanTable } = await import('./batch-status')
+  hooks.onTable(renderPlanTable(queue))
 }
 
 /** Start or continue the checkout's batch. The Log handle follows the batch's stored identity. */

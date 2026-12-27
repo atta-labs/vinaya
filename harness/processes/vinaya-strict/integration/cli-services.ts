@@ -79,6 +79,14 @@ export async function runBatch(
   return run(input, hooks)
 }
 
+export async function runQueueDryRun(
+  input: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runQueueDryRun>[0],
+  hooks: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runQueueDryRun>[1]
+) {
+  const { runQueueDryRun: run } = await import('../loops/dev-review/run-control/batch-run.js')
+  return run(input, hooks)
+}
+
 export async function runPause(
   input: Parameters<typeof import('../loops/dev-review/run-control/host-pause.js').runPauseCommand>[0]
 ) {

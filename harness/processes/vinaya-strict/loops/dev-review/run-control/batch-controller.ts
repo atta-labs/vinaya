@@ -171,6 +171,25 @@ export type ForgeTaskReading = {
   defaultBranchCommit?: string | null
 }
 
+/**
+ * A task read beside tasks of other plans: `id` is then its own key among them, and `plan` names the plan and the
+ * task number its branch and its batch records are made from. A task of one batch carries none.
+ */
+export type PlanTask = BatchTask & {
+  plan?: {
+    tranche: string
+    number: string
+    /** The plan has an unfinished batch on this host, whose dispatch claims say which tasks it started. */
+    unfinishedBatch: boolean
+  }
+}
+
+/** The batch and the task as the task's own plan names them. */
+function inOwnPlan(batch: BatchRecord, task: PlanTask): { batch: BatchRecord; task: BatchTask } {
+  if (!task.plan) return { batch, task }
+  return { batch: { ...batch, tranche: task.plan.tranche }, task: { ...task, id: task.plan.number } }
+}
+
 export type BatchControllerDeps = {
   runtimeDir: string
   repo: BatchScope['repo']
@@ -257,7 +276,7 @@ export type BatchLogDelivery = {
   recorded: (writerId: string) => boolean
 }
 
-type BatchReadDeps = Pick<
+export type BatchReadDeps = Pick<
   BatchControllerDeps,
   | 'runtimeDir'
   | 'repo'
@@ -772,11 +791,24 @@ export async function gatherBatchSnapshot(
     return checkoutDigest
   }
 
+  const wasDispatchedHere = (task: PlanTask): boolean => {
+    if (!task.plan) return readDispatchClaim(deps.runtimeDir, scope, task.id, readOnly) !== null
+    if (!task.plan.unfinishedBatch) return false
+    try {
+      const planScope = { batch: task.plan.tranche, repo: deps.repo }
+      return readDispatchClaim(deps.runtimeDir, planScope, task.plan.number, readOnly) !== null
+    } catch {
+      // A claim that cannot be read still stands for a dispatch.
+      return true
+    }
+  }
+
   const tasks: BatchTaskSnapshot[] = batch.tasks.map((task) => {
     const reading = forge.get(task.id) ?? { pullRequest: 'none' as const, remoteBranch: false }
     // A branch or an open pull request with no run record here, and no dispatch of this host's own, is another host's run.
-    const dispatchedHere = readDispatchClaim(deps.runtimeDir, scope, task.id, readOnly) !== null
-    const found = reconcileRun(task, batch, deps, dispatchedHere)
+    const own = inOwnPlan(batch, task)
+    const dispatchedHere = wasDispatchedHere(task)
+    const found = reconcileRun(own.task, own.batch, deps, dispatchedHere)
     let run = found.run
     // A dispatched task with an open pull request, an Engine run on this host that was not cancelled and no live
     // process is given to the merge step: it merges, waits, or has work left that the batch continues.
@@ -807,7 +839,9 @@ export async function gatherBatchSnapshot(
       labelHold === undefined &&
       (!hasRunOnThisHost(run) || run.stopped) &&
       reading.pullRequest !== 'merged' &&
-      reading.pullRequest !== 'open'
+      reading.pullRequest !== 'open' &&
+      // A refused start is a fact of one batch's records; a plan read with others is held by that batch as a whole.
+      !(task as PlanTask).plan
     ) {
       const refusal = readStartRefusal(deps.runtimeDir, scope, task.id, readOnly)
       if (refusal?.class === 'needs_change' && refusal.inputs) {
@@ -2446,7 +2480,14 @@ export function createForgeReaders(
   }
 
   const readForge: BatchControllerDeps['readForge'] = async (batch, tasks) => {
-    const prefix = `refs/heads/task/${batch.tranche}/`
+    // Tasks of several plans are read together: their branches share only the task prefix.
+    const prefix = batch.tasks.some((task: PlanTask) => task.plan)
+      ? 'refs/heads/task/'
+      : `refs/heads/task/${batch.tranche}/`
+    const branchOf = (task: PlanTask): string => {
+      const own = inOwnPlan(batch, task)
+      return developerBranchForTask(own.batch.tranche, own.task)
+    }
     const branches = new Set(
       commands
         .listBranches(prefix)
@@ -2455,12 +2496,10 @@ export function createForgeReaders(
         .filter((ref): ref is string => ref !== undefined)
     )
     const inBatch = new Set(batch.tasks.map((task) => task.issue))
-    const askBranches = tasks
-      .map((task) => developerBranchForTask(batch.tranche, task))
-      .filter((branch) => !settledMerged.has(branch))
+    const askBranches = tasks.map(branchOf).filter((branch) => !settledMerged.has(branch))
     const askIssues = new Set<number>()
     for (const task of tasks) {
-      if (!settledMerged.has(developerBranchForTask(batch.tranche, task))) askIssues.add(task.issue)
+      if (!settledMerged.has(branchOf(task))) askIssues.add(task.issue)
       for (const edge of [...task.dependsOn, ...task.conflictsWith]) {
         const match = /^#(\d+)$/.exec(edge)
         const issue = match ? Number(match[1]) : null
@@ -2514,7 +2553,7 @@ export function createForgeReaders(
         settledOutside.add(issue)
     }
     const readings = tasks.map((task) => {
-      const branch = developerBranchForTask(batch.tranche, task)
+      const branch = branchOf(task)
       const remoteBranch = branches.has(`refs/heads/${branch}`)
       if (settledMerged.has(branch)) {
         const settled: ForgeTaskReading = {

@@ -209,9 +209,18 @@ export const COMMANDS: readonly Command[] = [
         flag: '--background',
         description:
           'Start the batch in its own session, with no parent in this terminal, and print its process id, its log file and how to stop it'
+      },
+      {
+        flag: '--all',
+        description: 'With --dry-run, take every published plan of this repository instead of one tranche'
+      },
+      {
+        flag: '--dry-run',
+        description: 'With --all, only print which task would start now; start, merge, post and record nothing'
       }
     ],
     details: [
+      'Run `bun apps/cli/src/index.ts batch run --all --dry-run` to list every open task of every published plan with its plan, task number, Issue, whether it would start now and, when not, why. The oldest Issue comes first and tasks would start in that order, up to `--capacity` places less the loops already working on this computer. It takes no tranche name and needs no `--agent`; `--all` and `--dry-run` work only together.',
       'Run `vinaya batch run <tranche> --agent <claude|codex>`. It prints the batch record as JSON, then keeps dispatching the tranche tasks until every task is merged, cancelled or paused. It exits 0 when all are merged, 3 when any is paused, 4 when none is paused and any is cancelled, and 1 when the batch cannot move.',
       'While this computer is paused (`vinaya pause`) the batch starts no task and continues none: it shows each task it would start as held with who paused, when and why, merges nothing, does not end, and goes on by itself after the lift.',
       'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID. With `--background` the command returns once the batch is running and prints its process id and log file; while a batch process of the tranche is live, a second start in the background prints the same ones and a second start in the foreground is refused.'
