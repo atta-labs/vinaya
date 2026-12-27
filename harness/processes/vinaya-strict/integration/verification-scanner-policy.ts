@@ -214,6 +214,13 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
     roots: ['apps/vinaya-portal/src/'],
     trigger: 'content'
   },
+  // Walks the page files for one the sitemap lacks, and reads pages, layouts and the picture route by name for what they
+  // say: a page added or removed can break it, and so can an edit, so any change under its root runs it.
+  {
+    test: 'apps/vinaya-portal/src/lib/site-metadata.test.ts',
+    roots: ['apps/vinaya-portal/src/app/'],
+    trigger: 'listed-files'
+  },
   { test: 'packages/ui/src/focus.test.ts', roots: ['packages/ui/src/'], trigger: 'content' },
   {
     test: 'harness/processes/vinaya-strict/checks/docs/docs-coherence.test.ts',
