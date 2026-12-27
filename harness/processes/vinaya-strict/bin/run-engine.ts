@@ -4581,7 +4581,7 @@ export function retryForgeRead<T>(read: () => T, sleep: (ms: number) => void = b
         const spent =
           attempts > 0
             ? `after ${attempts} retries (the bound of ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} attempts is spent)`
-            : 'at once, with no retry (the forge refused it, not a connection failure)'
+            : 'at once, with no retry (it is not recognised as a connection failure)'
         throw new Error(
           `forge read ${name} failed ${spent}, so its answer is unknown — never read as a result: ${message}`,
           {
@@ -4665,24 +4665,48 @@ export function remoteHeadOf(forge: Pick<EngineForge, 'resolveHead'>, branch: st
   }
 }
 
+/**
+ * The host an address names, never its user name or token: a URL's host name, or the host of git's `[user@]host:path`
+ * form. `null` for a local path, which reaches no host.
+ */
+function hostOfRemote(remoteUrl: string): string | null {
+  if (remoteUrl.includes('://')) return URL.canParse(remoteUrl) ? new URL(remoteUrl).hostname || null : null
+  // Two characters at least, so a drive letter stays a local path.
+  return /^(?:[^@/:]+@)?([^/:@]{2,}):/.exec(remoteUrl)?.[1] ?? null
+}
+
 /** Read one full ref from the controller's URL, outside the worker's Git configuration. */
 export function readPublicationRef(
   remoteUrl: string,
   branch: string,
-  git?: { gitDir: string; env: NodeJS.ProcessEnv }
+  git?: { gitDir: string; env: NodeJS.ProcessEnv },
+  timeoutMs = 30_000
 ): string {
   const ref = `refs/heads/${branch}`
-  const result = execFileSync(
-    'git',
-    [...(git ? [`--git-dir=${git.gitDir}`] : []), 'ls-remote', '--refs', '--', remoteUrl, ref],
-    {
-      cwd: tmpdir(),
-      env: { ...(git?.env ?? process.env), GIT_TERMINAL_PROMPT: '0' },
-      encoding: 'utf8',
-      timeout: 30_000,
-      stdio: ['ignore', 'pipe', 'pipe']
-    }
-  ).trim()
+  let output: string
+  try {
+    output = execFileSync(
+      'git',
+      [...(git ? [`--git-dir=${git.gitDir}`] : []), 'ls-remote', '--refs', '--', remoteUrl, ref],
+      {
+        cwd: tmpdir(),
+        env: { ...(git?.env ?? process.env), GIT_TERMINAL_PROMPT: '0' },
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        stdio: ['ignore', 'pipe', 'pipe']
+      }
+    )
+  } catch (err) {
+    const host = hostOfRemote(remoteUrl)
+    if ((err as { code?: unknown }).code !== 'ETIMEDOUT' || host === null) throw err
+    // A stopped git names only the program, so the host is named here, where the address is known: the connection rule
+    // reads it. The original error stays off the `cause` chain, since its arguments hold the whole address.
+    throw Object.assign(new Error(`no answer from ${host} within ${timeoutMs / 1000}s while reading ${ref}`), {
+      code: 'ETIMEDOUT',
+      host
+    })
+  }
+  const result = output.trim()
   const rows = result === '' ? [] : result.split('\n').map((line) => line.split('\t'))
   if (rows.some(([head, name, ...extra]) => !head || !name?.startsWith('refs/') || extra.length !== 0))
     throw new Error(`invalid remote response for ${ref} on the controller repository`)
