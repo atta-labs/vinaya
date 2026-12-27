@@ -37,11 +37,14 @@ import {
 } from '@harness/kernel/adapters/agents/fixtures/generated-capabilities'
 import {
   createGuardProbe,
-  guardAnswers,
-  readStoredGuardCalls
+  answerOf,
+  GUARD_AGENTS,
+  readStoredGuardCalls,
+  refusalReasonOf
 } from '@harness/kernel/adapters/agents/fixtures/guard-answers'
 import { CLAUDE_BUILTINS, loadRoleGrants, mcpRule } from '@harness/kernel/adapters/agents/manifest'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
+import { guardMessage } from '@harness/kernel/isolation/guard-reasons'
 import { resolveGrantValues, type GeneratedAgentConfig } from '@harness/kernel/isolation/policy'
 import { ORDINARY_COMMANDS, SHELL_ATTACKS } from '@harness/kernel/isolation/shell-attacks'
 import { evaluateShellGuards } from '@harness/kernel/isolation/shell-eval'
@@ -450,17 +453,17 @@ describe('role-grant vendor parity', () => {
     for (const config of [generateClaudeSettings(grants, paths), generateCodexConfig(grants, paths)]) {
       for (const command of ['pwd', 'ls -la', 'cat package.json', 'bun test', 'git status', 'grep -rn foo . | head'])
         expect(decide(config, command), `${config.vendor} ${command}`).toBe('allow')
-      expect(decide(config, 'git push origin task-branch')).toBe('command matches a shell deny rule')
-      expect(decide(config, 'gh pr list')).toBe('command matches a shell deny rule')
-      expect(decide(config, 'rm -rf /tmp/x')).toBe('command matches a shell deny rule')
-      expect(decide(config, 'git commit -n -m x')).toBe('verification bypass is denied')
-      expect(decide(config, 'sleep 100 &')).toBe('background shell is denied')
-      expect(decide(config, 'sh -c "pwd"')).toBe('shell command cannot be proven safe')
+      expect(decide(config, 'git push origin task-branch')).toBe(guardMessage('denied-command'))
+      expect(decide(config, 'gh pr list')).toBe(guardMessage('denied-command'))
+      expect(decide(config, 'rm -rf /tmp/x')).toBe(guardMessage('denied-command'))
+      expect(decide(config, 'git commit -n -m x')).toBe(guardMessage('hook-bypass'))
+      expect(decide(config, 'sleep 100 &')).toBe(guardMessage('background-work'))
+      expect(decide(config, 'sh -c "pwd"')).toBe(guardMessage('inline-program'))
     }
     // A role without the default keeps its allowlist.
     const listed = { ...grants, shell: { allow: grants.shell.allow, deny: grants.shell.deny } }
     for (const config of [generateClaudeSettings(listed, paths), generateCodexConfig(listed, paths)])
-      expect(decide(config, 'pwd')).toBe('command is outside the shell allowlist')
+      expect(decide(config, 'pwd')).toBe(guardMessage('command-not-allowed'))
   })
 
   test('the shell bypass rows number at least 100 attacks and some ordinary commands', () => {
@@ -480,9 +483,10 @@ describe('role-grant vendor parity', () => {
         expect(row.claude, `Claude should deny ${JSON.stringify(row.command)}`).toBe('deny')
         expect(row.codex, `Codex should deny ${JSON.stringify(row.command)}`).toBe('deny')
         for (const reason of [row.claudeReason, row.codexReason])
-          expect(reason, `${JSON.stringify(row.command)} must be stopped by a guard, not an allowlist`).not.toMatch(
-            /allowlist|shell deny rule/
-          )
+          expect(
+            [guardMessage('denied-command'), guardMessage('command-not-allowed')],
+            `${JSON.stringify(row.command)} must be stopped by a guard, not an allowlist`
+          ).not.toContain(reason)
       }
       for (const row of rows.filter((candidate) => candidate.guard === 'ordinary')) {
         expect(row.claude, `Claude should allow ${JSON.stringify(row.command)}`).toBe('allow')
@@ -1204,10 +1208,14 @@ describe('each launched role decides as before', () => {
   const probe = createGuardProbe()
 
   for (const role of ROLES)
-    test(`${role}: both agents give each stored call its stored answer`, async () => {
-      const found = await guardAnswers(probe, loadRoleGrants(grantsPath(role)), rows)
-      expect(rows.map((row, at) => ({ ...row, answers: found[at] }))).toEqual(
-        rows.map((row) => ({ ...row, answers: row.answers[role] as string }))
-      )
+    test(`${role}: both agents give each stored call its stored answer, and each refusal the text of its reason`, async () => {
+      const grants = loadRoleGrants(grantsPath(role))
+      const [claude = [], codex = []] = await Promise.all(GUARD_AGENTS.map((agent) => probe.run(grants, agent, rows)))
+      expect(
+        rows.map((row, at) => ({ ...row, answers: `${answerOf(claude[at] ?? '')} ${answerOf(codex[at] ?? '')}` }))
+      ).toEqual(rows.map((row) => ({ ...row, answers: row.answers[role] as string })))
+      for (const outputs of [claude, codex])
+        for (const [at, output] of outputs.entries())
+          if (output !== '') expect(refusalReasonOf(output, rows[at]?.tool ?? ''), output).not.toBeNull()
     }, 100_000)
 })

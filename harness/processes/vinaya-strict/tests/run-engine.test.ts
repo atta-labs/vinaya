@@ -19,10 +19,17 @@ import {
   readResumeRulingKind,
   readTrustedAgentLocalPorts,
   recordDeveloperOutcome,
+  recordGuardCounts,
   refusalReceiptOf,
+  withGuardCounts,
   stageOfPause,
   V2_NODE_STAGES
 } from '../bin/run-engine'
+import { EventEmitter } from 'node:events'
+import { generateClaudeSettings } from '@harness/kernel/adapters/agents/claude-code/settings'
+import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
+import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest'
+import { writeRunLifecycleEvent } from '../loops/dev-review/driver/driver-lifecycle'
 import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
@@ -5422,4 +5429,121 @@ describe('a supervised child killed while it waits', () => {
     expect(existsSync(join(developerSourceStoreDir(shadow, 7), 'developer-rulings.json'))).toBe(true)
     expect(existsSync(developerSourceStoreDir(live, 7))).toBe(false)
   }, 60_000)
+})
+
+describe("the guard's counts reach the Log", () => {
+  const grantsFile = loadProcess(join(import.meta.dir, '..')).provided?.roles?.developer?.grants as string
+
+  /** One launch of `agent`'s Developer: its generated guard, and what the Engine writes to the run's Log handle. */
+  function launch(agent: 'claude' | 'codex') {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'guard-counts-')))
+    const generatedDir = join(root, 'developer')
+    const worktree = join(root, 'worktree')
+    mkdirSync(join(generatedDir, 'hooks'), { recursive: true })
+    mkdirSync(worktree, { recursive: true })
+    const grants = loadRoleGrants(grantsFile)
+    const paths = { generatedDir, outputSchemaPath: '/x.json', outputSchema: {}, variables: { WORKTREE: worktree } }
+    const config = agent === 'claude' ? generateClaudeSettings(grants, paths) : generateCodexConfig(grants, paths)
+    const hook = join(generatedDir, 'hooks', 'pre-tool-use.mjs')
+    writeFileSync(hook, config.files['hooks/pre-tool-use.mjs'] as string)
+    const judge = (tool: string, input: Record<string, unknown>): void => {
+      Bun.spawnSync(['node', hook], {
+        cwd: worktree,
+        stdin: Buffer.from(JSON.stringify({ tool_name: tool, tool_input: input }))
+      })
+    }
+    const logged: Array<Record<string, unknown>> = []
+    const recorder = {
+      handle: () => ({ checks: { judged: (d: Record<string, unknown>) => logged.push(d) } })
+    } as unknown as NonNullable<Parameters<typeof writeRunLifecycleEvent>[2]>['recorder']
+    const spawn = withGuardCounts(
+      () => new EventEmitter() as never,
+      root,
+      (counts) =>
+        recordGuardCounts(counts, {
+          round: 2,
+          loopId: 'loop-g',
+          log: (event) => void writeRunLifecycleEvent(event, { runId: 'run' }, { recorder })
+        })
+    )
+    const start = (): EventEmitter =>
+      spawn(agent, agent === 'claude' ? ['--settings', `${generatedDir}/role-settings.json`] : ['exec'], {
+        cwd: worktree,
+        env: agent === 'codex' ? { CODEX_HOME: generatedDir } : {}
+      }) as unknown as EventEmitter
+    return { judge, start, logged, file: join(generatedDir, 'guard-calls.jsonl') }
+  }
+
+  const judgedCall = (tool: string, calls: number, reason?: string) => ({
+    round: 2,
+    tool,
+    judgedBy: ['command-guard'],
+    ...(reason === undefined ? {} : { refusedBy: 'command-guard', refusalReason: reason }),
+    calls
+  })
+  const sorted = (rows: readonly unknown[]) => rows.map((row) => JSON.stringify(row)).sort()
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`${agent}: judged and refused calls are written by tool and reason, with no command or path`, () => {
+      const { judge, start, logged, file } = launch(agent)
+      const child = start()
+      judge('Bash', { command: 'git status' })
+      judge('Bash', { command: 'git log' })
+      judge('Bash', { command: 'git commit -n -m secret-text' })
+      judge(agent === 'claude' ? 'Write' : 'apply_patch', { file_path: '/etc/secret-path' })
+      judge('NotATool', {})
+      expect(logged).toEqual([])
+      child.emit('close', 0)
+      expect(sorted(logged)).toEqual(
+        sorted([
+          judgedCall('Bash', 2),
+          judgedCall('Bash', 1, 'hook-bypass'),
+          judgedCall(agent === 'claude' ? 'Write' : 'apply_patch', 1, 'outside-writable-folders')
+        ])
+      )
+      expect(JSON.stringify(logged)).not.toMatch(/secret|git |\//)
+      expect(existsSync(file)).toBe(false)
+    })
+
+  test('a missing file writes no record', () => {
+    const { start, logged } = launch('claude')
+    start().emit('close', 0)
+    expect(logged).toEqual([])
+  })
+
+  test('a damaged line is skipped and an unknown reason is other', () => {
+    const { start, logged, file } = launch('claude')
+    const child = start()
+    writeFileSync(
+      file,
+      [
+        'not json',
+        'null',
+        '{"tool":"Bash"}',
+        '{"tool":"/etc/passwd","reason":null}',
+        '{"tool":"Bash","reason":"cat /etc/passwd"}',
+        '{"tool":"Bash","reason":null}',
+        '{"tool":"Ba'
+      ].join('\n')
+    )
+    child.emit('close', 0)
+    expect(sorted(logged)).toEqual(sorted([judgedCall('Bash', 1, 'other'), judgedCall('Bash', 1)]))
+  })
+
+  test('a file left by a dead driver is counted once, before the next launch', () => {
+    const { judge, start, logged } = launch('claude')
+    judge('Bash', { command: 'git status' })
+    const child = start()
+    expect(logged).toEqual([judgedCall('Bash', 1)])
+    child.emit('close', 0)
+    start().emit('close', 0)
+    expect(logged).toEqual([judgedCall('Bash', 1)])
+  })
+
+  test('a count that cannot be read or recorded ends no launch', () => {
+    const { start, logged, file } = launch('claude')
+    mkdirSync(file)
+    expect(() => start().emit('close', 0)).not.toThrow()
+    expect(logged).toEqual([])
+  })
 })

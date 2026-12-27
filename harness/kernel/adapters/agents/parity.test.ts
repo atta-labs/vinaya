@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateClaudeSettings } from './claude-code/settings'
@@ -14,8 +23,16 @@ import {
   generatedFile,
   offeredBeyondGrants
 } from './fixtures/generated-capabilities'
-import { createGuardProbe, guardAnswers, readStoredGuardCalls } from './fixtures/guard-answers'
+import {
+  answerOf,
+  createGuardProbe,
+  GUARD_AGENTS,
+  guardAnswers,
+  readStoredGuardCalls,
+  refusalReasonOf
+} from './fixtures/guard-answers'
 import { type RoleCapabilities, type RoleContract, READ_ONLY_COMMANDS, resolveRoleGrants, withEffort } from './manifest'
+import { GUARD_CALLS_FILE, guardMessage } from '../../isolation/guard-reasons'
 import type { GeneratedAgentConfig } from '../../isolation/policy'
 import { evaluateShellGuards } from '../../isolation/shell-eval'
 import { ORDINARY_COMMANDS, SHELL_ATTACKS } from '../../isolation/shell-attacks'
@@ -336,15 +353,15 @@ describe('role-grant vendor parity', () => {
     for (const config of [generateClaudeSettings(grants, paths), generateCodexConfig(grants, paths)]) {
       for (const command of ['pwd', 'ls -la', 'git status'])
         expect(decide(config, command), `${config.vendor} ${command}`).toBe('allow')
-      expect(decide(config, 'git push origin task-branch')).toBe('command matches a shell deny rule')
-      expect(decide(config, 'gh pr list')).toBe('command matches a shell deny rule')
-      expect(decide(config, 'git commit -n -m x')).toBe('verification bypass is denied')
-      expect(decide(config, 'sleep 100 &')).toBe('background shell is denied')
-      expect(decide(config, 'sh -c "pwd"')).toBe('shell command cannot be proven safe')
+      expect(decide(config, 'git push origin task-branch')).toBe(guardMessage('denied-command'))
+      expect(decide(config, 'gh pr list')).toBe(guardMessage('denied-command'))
+      expect(decide(config, 'git commit -n -m x')).toBe(guardMessage('hook-bypass'))
+      expect(decide(config, 'sleep 100 &')).toBe(guardMessage('background-work'))
+      expect(decide(config, 'sh -c "pwd"')).toBe(guardMessage('inline-program'))
     }
     const listed = { ...grants, shell: { allow: grants.shell.allow, deny: grants.shell.deny } }
     for (const config of [generateClaudeSettings(listed, paths), generateCodexConfig(listed, paths)])
-      expect(decide(config, 'pwd')).toBe('command is outside the shell allowlist')
+      expect(decide(config, 'pwd')).toBe(guardMessage('command-not-allowed'))
   })
 
   test('the Unix-socket opt-in, the output schema hand-off and the MCP and connector switches', () => {
@@ -394,9 +411,10 @@ describe('role-grant vendor parity', () => {
       expect(row.claude, `Claude should deny ${JSON.stringify(row.command)}`).toBe('deny')
       expect(row.codex, `Codex should deny ${JSON.stringify(row.command)}`).toBe('deny')
       for (const reason of [row.claudeReason, row.codexReason])
-        expect(reason, `${JSON.stringify(row.command)} must be stopped by a guard, not an allowlist`).not.toMatch(
-          /allowlist|shell deny rule/
-        )
+        expect(
+          [guardMessage('denied-command'), guardMessage('command-not-allowed')],
+          `${JSON.stringify(row.command)} must be stopped by a guard, not an allowlist`
+        ).not.toContain(reason)
     }
     for (const row of rows.filter((candidate) => candidate.guard === 'ordinary')) {
       expect(row.claude, `Claude should allow ${JSON.stringify(row.command)}`).toBe('allow')
@@ -427,10 +445,10 @@ const LAUNCHED_SHAPES: readonly RoleContract[] = [
 ]
 
 const STORED_NORMAL_LAUNCHES: string[][] = [
-  ['developer', 'ad678cc388bd0cd2', '87bce9ae47a53f84'],
-  ['code-reviewer', 'd3b67119b39fae2e', 'e13d4ae6cb64f2c3'],
-  ['security-reviewer', 'd3b67119b39fae2e', 'e13d4ae6cb64f2c3'],
-  ['plan-reviewer', 'ff0d01eccc4e2689', '7a8b2d8b957b2109']
+  ['developer', '78aa83ec11b46203', '9f7851d7142fe430'],
+  ['code-reviewer', '9bd0267d94c1f39b', '9096c9942390312e'],
+  ['security-reviewer', '9bd0267d94c1f39b', '9096c9942390312e'],
+  ['plan-reviewer', '88b28eb0933db839', '551726c340f9dd4a']
 ]
 
 /** A trial on a throwaway tree: `base` stands for the folders that hold people's files. */
@@ -524,6 +542,76 @@ describe('the guard decides as before', () => {
         rows.map((row) => ({ ...row, answers: row.answers[contract.role] as string }))
       )
     }, 100_000)
+})
+
+describe('every refusal has a reason', () => {
+  const rows = readStoredGuardCalls(join(import.meta.dir, 'fixtures', 'guard-answers.json'))
+  const probe = createGuardProbe()
+  // A folder where the guard's count would be: no line can be written.
+  const unwritable = createGuardProbe()
+
+  for (const contract of LAUNCHED_SHAPES)
+    test(`${contract.role}: a reason and a way out for each refused row, one counted line for each call`, async () => {
+      const grants = resolveRoleGrants(contract)
+      for (const agent of GUARD_AGENTS) {
+        const outputs = await probe.run(grants, agent, rows)
+        const reasons = outputs.map((output, at) => {
+          const row = rows[at] as (typeof rows)[number]
+          if (output === '') return null
+          const reason = refusalReasonOf(output, row.tool)
+          expect(reason, `${agent} ${JSON.stringify(row)}: ${output}`).not.toBeNull()
+          expect(reason).not.toBe('other')
+          expect(reason).not.toBe('unknown')
+          expect(output).toContain('Instead: ')
+          const command = String(row.input.command ?? '')
+          if (command.trim().length > 3) expect(output).not.toContain(command)
+          return reason
+        })
+        for (const branch of ['task', 'main'] as const) {
+          const lines = readFileSync(join(probe.generatedDir(grants, agent, branch), GUARD_CALLS_FILE), 'utf8')
+            .split('\n')
+            .filter(Boolean)
+          const expected = rows.flatMap((row, at) =>
+            row.branch === branch ? [JSON.stringify({ tool: row.tool, reason: reasons[at] })] : []
+          )
+          expect(lines.sort()).toEqual(expected.sort())
+          mkdirSync(join(unwritable.generatedDir(grants, agent, branch), GUARD_CALLS_FILE), { recursive: true })
+        }
+        const silent = await unwritable.run(grants, agent, rows)
+        expect(silent.map(answerOf)).toEqual(
+          rows.map((row) => row.answers[contract.role]?.split(' ')[GUARD_AGENTS.indexOf(agent)] as 'allow' | 'deny')
+        )
+      }
+    }, 110_000)
+
+  test('each construct is named, and the first the guard meets wins', async () => {
+    const grants = resolveRoleGrants(WRITER)
+    const expected: Array<[string, Parameters<typeof guardMessage>[0]]> = [
+      ['cat <<EOF', 'here-document'],
+      ['echo $(pwd)', 'command-substitution'],
+      ['diff <(ls) x', 'process-substitution'],
+      ['echo "open', 'open-quote'],
+      ['sleep 1 &', 'background-work'],
+      ['git push --force', 'force-push'],
+      ['git commit -n', 'hook-bypass'],
+      ['git push origin HEAD:main', 'default-branch'],
+      ['python -c 1', 'inline-program'],
+      ['bun -e 1', 'inline-program'],
+      ['ls | xargs rm', 'indirect-command'],
+      ['find . -exec ls {} ;', 'indirect-command'],
+      ['$CMD x', 'variable-command'],
+      ['git --git-dir=.git status', 'hidden-git-options'],
+      ['gh pr list', 'denied-command'],
+      // The unreadable construct is met before the flag; the force push before the unprovable argument.
+      ['git commit -n $(pwd)', 'command-substitution'],
+      ['git push --force $REF', 'force-push']
+    ]
+    const calls = expected.map(([command]) => ({ branch: 'task' as const, tool: 'Bash', input: { command } }))
+    for (const agent of GUARD_AGENTS) {
+      const outputs = await probe.run(grants, agent, calls)
+      expect(outputs.map((output, at) => [calls[at]?.input.command, refusalReasonOf(output, 'Bash')])).toEqual(expected)
+    }
+  }, 60_000)
 })
 
 describe('an evaluation trial', () => {

@@ -13,6 +13,7 @@ import {
   type HookPolicy,
   scratchCacheEnv
 } from '@harness/kernel/isolation/policy'
+import { GUARD_CALLS_FILE } from '@harness/kernel/isolation/guard-reasons'
 
 const quote = (value: string): string => JSON.stringify(value)
 
@@ -102,7 +103,8 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     shellDefaultAllow: grants.shell.default === 'allow',
     writableRoots,
     ...(refusedPlaces.length === 0 ? {} : { refusedPlaces }),
-    guards: grants.hooks
+    guards: grants.hooks,
+    callsFile: join(paths.generatedDir, GUARD_CALLS_FILE)
   }
   const configToml = [
     ...(grants.vendor.codex.model === 'process-supplied' ? [] : [`model = ${quote(grants.vendor.codex.model)}`]),

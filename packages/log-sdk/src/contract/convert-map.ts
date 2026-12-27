@@ -265,7 +265,8 @@ export function mapEarlierEvent(event: LogEvent): Mapping {
               [A.toolName]: event.tool,
               [A.toolJudgedBy]: event.judged_by,
               [A.toolRefusedBy]: event.refused_by,
-              [A.toolRefusalReason]: event.refusal_reason
+              [A.toolRefusalReason]: event.refusal_reason,
+              [A.checksRan]: event.calls
             },
             roundKey
           )

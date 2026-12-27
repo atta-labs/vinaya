@@ -382,6 +382,42 @@ Codex with this key was not tried on Linux.
 
 The sandbox conformance suite (§9) asks, on macOS with no model, for Claude Code, for Codex and for a trial, that local ports be refused with the option off and reached with it on, and that another machine stay refused in both, on the web port and on port 53, with one accepted exception: for Codex with the option on, port 53 outside must be reached, as the Codex rule above says. It does not test a local network address, which differs from one machine to the next.
 
+## 4i. The command guard — its reasons, its messages and its counts
+
+Each launched agent's generated `PreToolUse` hook (`preToolUseScript`, `policy.ts`) is the command guard, on both coding agents. Every refusal has one reason from a closed list, and the message the agent reads is that reason's: what was refused, then a permitted way to do the same work. A message never repeats the command, and only the refusal of a tool quotes anything of the call, the tool's name. No message names a way around the rules on hooks, force pushes and the default branch. When several reasons apply, the one the guard meets first is the reason. The list and its texts are one table, `guard-reasons.ts`; the names alone are the Log SDK's `command-guard` refusal reasons.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:const GUARD_REFUSAL_REASONS = [ -->
+<!-- VINAYA:CLAIM: harness/kernel/isolation/guard-reasons.ts contains:export const GUARD_REASONS: Readonly<Record<GuardReason, GuardText>> = { -->
+
+| Reason | Refused |
+|---|---|
+| `here-document` | a here-document or here-string |
+| `command-substitution` | `$( )` or backticks |
+| `process-substitution` | `<( )` or `>( )` |
+| `open-quote` | a quote or escape never closed |
+| `background-work` | work that would run in the background |
+| `force-push` | a force push |
+| `hook-bypass` | skipping the hooks |
+| `default-branch` | a commit or push on the default branch, or one whose branch cannot be told |
+| `inline-program` | a program given inside the command (`python -c`, `bun -e`, `sh -c`) |
+| `indirect-command` | a command run by another (`xargs`, `eval`, `find -exec`) |
+| `variable-command` | a command name or Git argument built from a variable or pattern |
+| `hidden-git-options` | Git settings or options that change what git does |
+| `output-into-file` | a redirect into a file by a role that writes none |
+| `denied-command` | a command the role is denied |
+| `command-not-allowed` | a command not on the role's allowed list |
+| `tool-not-allowed` | a tool the launch is not allowed |
+| `subagent` | a subagent |
+| `outside-writable-folders` | a path outside the folders the call may use |
+| `protected-git-place` | a write to a place that makes git start a program |
+| `other`, `unknown` | a reason the list does not hold, and no evidence |
+
+An evaluation trial's own refusals (§4f) carry `tool-not-allowed` or `outside-writable-folders`.
+
+**The count.** After it has decided, the guard adds one line for the call, its tool and its reason or none, to `guard-calls.jsonl` in the launch's generated folder. It opens the file without following a link or waiting on a pipe, and drops every failure, so a count that cannot be written changes no decision. The Engine takes the file when the launch ends and before the next launch of that role starts, so what a driver that died left is counted once. It reads at most 4 MiB, takes a tool name only when the role's policy names it, skips a damaged line and records a reason the list does not hold as `other`. Then it writes one `vinaya.tool.judged` record for each tool and outcome under the check name `command-guard`, the number of calls in `vinaya.checks.ran`, with no command, path, argument or output. A launch whose count is missing has no record, never a zero. The count does not depend on how a coding agent reports a refused call, and feeds no refusal limit of the Developer. Reviewers are counted under their own launch.
+
+**What the count does not prove.** The line is written with the agent's own rights, so the counts prove nothing against an agent that wants to hide them or to invent them. They say what a cooperating agent ran into.
+
 ## 5. The run-directory guard — owner-only, symlink-refusing, with one exemption above the runtime root
 
 Every run-file directory under `runtimeDir` (`harness/kernel/run-paths.ts`'s `ensureRunDir`, itself a thin wrapper over the checkpoint connector's `mkdirNoSymlinks`, exported so the control store's own writers share the identical check rather than a second copy) is created and re-asserted owner-only (mode `0700`) on every write, walking one path segment at a time from the filesystem root down to the target directory. This is a co-tenancy defense, not a hardening nicety: `runtimeDir` is a shared, configurable tree, and any account able to write into it before this process's own run can pre-plant a symlink or a wrong-owner directory at a missing ancestor — `mkdirSync(dir, { recursive: true })` treats an existing symlink-to-directory as already present and silently follows it, so every writer reaching this store's own file operations next would operate inside whatever real directory that symlink resolves to.

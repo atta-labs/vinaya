@@ -18,10 +18,15 @@ import { execFile, execFileSync, spawn as spawnProcess } from 'node:child_proces
 import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
+  closeSync,
+  constants as fsConstants,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -180,6 +185,8 @@ import {
   taskControlDir,
   type TurnWriteAttribution
 } from '@harness/kernel/isolation/worker-boundary'
+import { GUARD_CALLS_FILE, GUARD_CHECK, type GuardReason } from '@harness/kernel/isolation/guard-reasons'
+import { refusalReasonsFor } from '@attalabs/vinaya-log-sdk/contract'
 import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV, linuxUnixSocketFilterOptIn } from '@harness/kernel/isolation/confinement'
 import { vinayaToolGrantPolicy, vinayaWorkerBoundaryPolicies } from '../integration/policies/vinaya-policies'
 import { configPath } from '../integration/config/compose'
@@ -1357,6 +1364,140 @@ export function withAgentNarration(
     } catch {}
     return child
   }
+}
+
+/** The most of a launch's guard count the Engine reads. */
+export const GUARD_COUNTS_READ_BYTES = 4 * 1024 * 1024
+
+/** How many calls of one tool the command guard judged with one outcome; a null reason is an allowed call. */
+export interface GuardCount {
+  tool: string
+  reason: GuardReason | null
+  calls: number
+}
+
+/** The tools the policy of the guard generated in `generatedDir` names; none when it cannot be read. */
+function guardToolNames(generatedDir: string): ReadonlySet<string> {
+  const script = readFileSync(join(generatedDir, 'hooks', 'pre-tool-use.mjs'), 'utf8')
+  const policy = JSON.parse(/^const policy = (.+)$/m.exec(script)?.[1] ?? '{}') as {
+    tools?: Record<string, unknown>
+    trial?: { tools?: string[] }
+  }
+  return new Set([...Object.keys(policy.tools ?? {}), ...(policy.trial?.tools ?? [])])
+}
+
+/** The start of one count file, then the file removed; null when there is none or it cannot be read. */
+function consumeGuardFile(path: string): string | null {
+  let text: string | null = null
+  try {
+    // Never through a link and never waiting on a pipe: the file was written with the agent's own rights.
+    const file = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+    try {
+      const found = fstatSync(file)
+      if (found.isFile()) {
+        const buffer = Buffer.alloc(Math.min(found.size, GUARD_COUNTS_READ_BYTES))
+        text = buffer.subarray(0, readSync(file, buffer, 0, buffer.length, 0)).toString('utf8')
+      }
+    } finally {
+      closeSync(file)
+    }
+  } catch {}
+  try {
+    rmSync(path, { recursive: true, force: true })
+  } catch {
+    // A count that cannot be removed would be counted again: it is not counted at all.
+    return null
+  }
+  return text
+}
+
+/**
+ * Takes the calls the command guard counted in `generatedDir` and removes them, so each is counted once, whether
+ * its launch has just ended or its driver died. A line that does not parse or names a tool the role's policy does
+ * not name is skipped; a reason the closed list does not hold is `other`. No file gives no count, never a zero.
+ */
+export function takeGuardCounts(generatedDir: string): GuardCount[] {
+  const file = join(generatedDir, GUARD_CALLS_FILE)
+  // Renamed before it is read, so a line written meanwhile starts a new file rather than being lost.
+  const taken = `${file}.taken`
+  const texts = [consumeGuardFile(taken)]
+  try {
+    renameSync(file, taken)
+    texts.push(consumeGuardFile(taken))
+  } catch {}
+  const lines = texts.flatMap((text) => text?.split('\n') ?? []).filter(Boolean)
+  if (lines.length === 0) return []
+  const tools = guardToolNames(generatedDir)
+  const reasons = refusalReasonsFor(GUARD_CHECK)
+  const counts = new Map<string, GuardCount>()
+  for (const line of lines) {
+    let entry: { tool?: unknown; reason?: unknown }
+    try {
+      entry = JSON.parse(line) ?? {}
+    } catch {
+      continue
+    }
+    const { tool } = entry
+    if (typeof tool !== 'string' || !tools.has(tool)) continue
+    if (entry.reason !== null && typeof entry.reason !== 'string') continue
+    const reason =
+      entry.reason === null ? null : ((reasons.includes(entry.reason) ? entry.reason : 'other') as GuardReason)
+    const key = JSON.stringify([tool, reason])
+    const count = counts.get(key) ?? { tool, reason, calls: 0 }
+    count.calls += 1
+    counts.set(key, count)
+  }
+  return [...counts.values()]
+}
+
+/**
+ * Hands `record` what each role launch's command guard counted: when the launch ends, and before the next launch
+ * of the role starts, so what a dead driver left is taken too. A count that cannot be read or recorded is dropped
+ * and ends no launch.
+ */
+export function withGuardCounts(
+  spawnFn: SpawnFn,
+  generatedRoot: string,
+  record: (counts: readonly GuardCount[]) => void
+): SpawnFn {
+  const roots = {
+    developer: join(generatedRoot, 'developer'),
+    reviewer: join(generatedRoot, 'code-reviewer'),
+    security: join(generatedRoot, 'security-reviewer')
+  } as const
+  return (command, args, options) => {
+    const role = launchRoleOf(roots, args, options?.env)
+    if (role === undefined) return spawnFn(command, args, options)
+    const drain = (): void => {
+      try {
+        record(takeGuardCounts(roots[role]))
+      } catch {}
+    }
+    drain()
+    const child = spawnFn(command, args, options)
+    try {
+      child.on('close', drain)
+    } catch {}
+    return child
+  }
+}
+
+/** Writes one `tool_judged` event for each tool and outcome the command guard counted, under the check's name. */
+export function recordGuardCounts(
+  counts: readonly GuardCount[],
+  deps: { round: number; loopId: string; log: (event: ReturnType<typeof toolJudgedEvent>) => void }
+): void {
+  for (const { tool, reason, calls } of counts)
+    deps.log(
+      toolJudgedEvent(
+        deps.loopId,
+        deps.round,
+        tool,
+        reason === null ? { ok: true } : { ok: false, check: GUARD_CHECK, reason },
+        [GUARD_CHECK],
+        calls
+      )
+    )
 }
 
 /** What one role's agent launch used, as `withDispatchUsage` reports it when the launch ends. */
@@ -3268,7 +3409,13 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                   withUsageLimitWatch(
                     // Innermost of all, so each capability is bound to the very process a launch spawned.
                     withDispatchCapabilities(
-                      withAgentTurnMemoBypass(reaper.spawnFn),
+                      withGuardCounts(withAgentTurnMemoBypass(reaper.spawnFn), join(runDir, 'generated'), (counts) =>
+                        recordGuardCounts(counts, {
+                          round: options.taskInput?.reviewRound?.() ?? 1,
+                          loopId: options.loopId,
+                          log: (event) => sinkLog(event)
+                        })
+                      ),
                       join(runDir, 'generated'),
                       roleDispatches
                     ),

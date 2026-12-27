@@ -4,6 +4,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { GUARD_REASONS, type GuardReason, guardMessage } from '../../../isolation/guard-reasons'
 import { generateClaudeSettings } from '../claude-code/settings'
 import { generateCodexConfig } from '../codex/config'
 import type { RoleGrants } from '../manifest'
@@ -121,6 +122,12 @@ export function createGuardProbe(): GuardProbe {
 
 export const answerOf = (output: string): 'allow' | 'deny' =>
   output.includes('"permissionDecision":"deny"') ? 'deny' : 'allow'
+
+/** The reason whose message `output` carries, or null when it carries the text of none. */
+export function refusalReasonOf(output: string, tool: string): GuardReason | null {
+  const text = JSON.parse(output).hookSpecificOutput.permissionDecisionReason
+  return (Object.keys(GUARD_REASONS) as GuardReason[]).find((reason) => guardMessage(reason, tool) === text) ?? null
+}
 
 export function readStoredGuardCalls(path: string): StoredGuardCall[] {
   return JSON.parse(readFileSync(path, 'utf8'))
