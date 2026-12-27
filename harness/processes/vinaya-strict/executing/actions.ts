@@ -1540,13 +1540,23 @@ const baseMatchesHead = (failure: RecordedRoundTestFailure, base: RoundTestBaseR
   return failure.names.every((name) => atBase.has(name))
 }
 
+/** Whether the file's observed reruns qualify for the local time limit exception. */
+function isTimeLimitedFlake(failure: RecordedRoundTestFailure): boolean {
+  const runs = failure.atHead
+  return (
+    failure.changed === false &&
+    failure.atBase?.outcome === 'passed' &&
+    runs?.timedOut === true &&
+    runs.attempts.length >= 3 &&
+    runs.attempts.length < ROUND_TEST_HEAD_ATTEMPTS &&
+    runs.attempts.every((attempt) => attempt.outcome === 'passed')
+  )
+}
+
 /**
- * Classifies one failing file from what was observed. In order: a file the task changed or added blocks; a verified
- * red run at the base commit whose failing cases match is pre-existing; when the caller asks for it
- * (`options.environment`: the round and the ready push do, the required CI run does not), an unchanged file whose
- * every failing case is a budget kill is environment; five green isolated attempts at the head with
- * a green run at the base commit is flaky. Review rounds can also clear an unchanged file with a green base run
- * and at least three green head attempts that ran out of time. Every other record blocks.
+ * A changed file blocks, and a matching red base run is pre-existing. In local review, qualifying time-limited
+ * passes establish flakiness even when the original failure was a budget kill. Otherwise, the optional
+ * environment rule takes precedence over the five-pass rule, which also needs a green base run.
  */
 export function classifyRoundTestFailure(
   failure: RecordedRoundTestFailure,
@@ -1559,27 +1569,24 @@ export function classifyRoundTestFailure(
   const base = failure.atBase
   if (base?.outcome === 'failed' && baseMatchesHead(failure, base))
     return { classification: 'pre-existing', reason: 'it fails at the base commit with the same failing cases' }
+  const attempts = failure.atHead?.attempts ?? []
+  const flaky = () => ({
+    classification: 'flaky' as const,
+    reason: `it passed ${attempts.length} isolated attempts at the head and passes at the base commit`
+  })
+  if (options.allowTimeLimitedFlakes === true && isTimeLimitedFlake(failure)) return flaky()
   if (options.environment === true && failure.changed === false && everyCaseBudgetKilled(failure))
     return {
       classification: 'environment',
       reason: 'every failing case only outran a subprocess budget, in a file the task did not change'
     }
-  const attempts = failure.atHead?.attempts ?? []
   if (attempts.some((attempt) => attempt.outcome === 'failed')) return blocking('it failed again at the head')
-  const timeLimitedFlake =
-    options.allowTimeLimitedFlakes === true &&
-    failure.changed === false &&
-    failure.atHead?.timedOut === true &&
-    attempts.length >= 3
   if (
     base?.outcome === 'passed' &&
-    (attempts.length >= ROUND_TEST_HEAD_ATTEMPTS || timeLimitedFlake) &&
+    attempts.length >= ROUND_TEST_HEAD_ATTEMPTS &&
     attempts.every((attempt) => attempt.outcome === 'passed')
   )
-    return {
-      classification: 'flaky',
-      reason: `it passed ${attempts.length} isolated attempts at the head and passes at the base commit`
-    }
+    return flaky()
   if (base === undefined) return blocking('it was not run at the base commit')
   if (base.outcome === 'none') return blocking('the base run gave no verdict')
   if (base.outcome === 'failed') return blocking('the base run failed on different test cases')
@@ -1608,6 +1615,15 @@ const isEnvironment = (failure: RecordedRoundTestFailure, baseCommit: string | u
 /** The named failing files of a recorded round, first one first. */
 const namedRoundTestFailures = (result: RecordedRoundTests['result']): RecordedRoundTestFailure[] =>
   result.firstFailure ? [result.firstFailure, ...(result.otherFailures ?? [])] : []
+
+/** Whether a recorded red run contains a file cleared by the local time limit exception. */
+export function hasTimeLimitedRoundFlake(result: RecordedRoundTests['result']): boolean {
+  return (
+    result.outcome === 'failed' &&
+    result.baseCommit !== undefined &&
+    namedRoundTestFailures(result).some(isTimeLimitedFlake)
+  )
+}
 
 /** The failing files a recorded round shares with its base commit: they fail there too, so they never block it. */
 export function preExistingRoundTests(result: RecordedRoundTests['result']): string[] {

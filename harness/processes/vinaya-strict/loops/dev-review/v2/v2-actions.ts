@@ -138,6 +138,7 @@ import {
   blockingRoundTests,
   environmentRoundTests,
   flakyRoundTests,
+  hasTimeLimitedRoundFlake,
   preExistingRoundTests,
   recordedDispatch,
   recordedRoundTests,
@@ -666,10 +667,13 @@ async function testsBeforeReviewers(
   if (order !== 'tests-first') return passed
   const blocks = (result: RecordedRoundTests['result']): boolean =>
     result.outcome === 'failed' && (blockingRoundTests(result).length > 0 || (result.otherFailuresOmitted ?? 0) > 0)
-  // A head already run keeps a decided result that does not block; a red one is run again when the head is judged again.
+  // A time-limited flake clears this check only. A later local check must run the selection again.
   const earlier = kept?.head === head ? (kept.result as RecordedRoundTests['result']) : null
   const reusable =
-    earlier !== null && (earlier.outcome === 'passed' || earlier.outcome === 'failed') && !blocks(earlier)
+    earlier !== null &&
+    (earlier.outcome === 'passed' || earlier.outcome === 'failed') &&
+    !blocks(earlier) &&
+    !hasTimeLimitedRoundFlake(earlier)
   const result = reusable ? earlier : await runSelection(task, context, head)
   const recorded: RecordedRoundTests = { round: task.reviewRound(), head, result }
   fns.log?.(`round tests: ${describeRoundTests(result, 'the head before its reviewers', head)}`)

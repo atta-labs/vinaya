@@ -585,6 +585,7 @@ describe('a round sent back on a failed selected test', () => {
     const flaky = {
       ...failure('pkg/flaky.test.ts', 'pkg'),
       changed: false,
+      ...(count === 3 ? { names: ['slow case'], budgetKilled: ['slow case'] } : {}),
       atHead: { attempts, ...(count === 3 ? { timedOut: true } : {}) },
       atBase: { outcome: 'passed' }
     }

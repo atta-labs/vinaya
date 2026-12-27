@@ -6,7 +6,7 @@ import type { TaskInput } from '@harness/workflow/executing/actions'
 import { recordOutput } from '@harness/workflow/executing/actions'
 import { retryForgeRead } from '@harness/workflow/bin/run-engine'
 import { readRequiredCiLive } from './ci-recovery'
-import { newestApprovedPair } from './v2-actions'
+import { newestApprovedPair, runLocalChecks } from './v2-actions'
 import type { RoundTestsResult } from './v2-actions'
 import {
   AGENTS,
@@ -312,6 +312,41 @@ describe('the round runs its selected tests beside both reviewers', () => {
       atHead: { attempts: fiveGreen.attempts.slice(0, 3), timedOut: true },
       atBase: green
     }
+
+    test('tests-first checks run again on a head previously cleared by the time limit exception', async () => {
+      const observed = await runV2('claude', {
+        roundTestsSetting: () => 'change',
+        setUp: (world) => {
+          world.briefNote = '\n**Surface in:** `sample.ts`\n'
+        },
+        roundTests: (_call, head) => withRerun(head, slowRerun)
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.roundTestRuns).toHaveLength(1)
+      expect(
+        observed.world.evidenceLogs.some((line) => line.includes('using the result recorded before the reviewers'))
+      ).toBe(true)
+      const [record] = records(observed, 'run-round-tests')
+      expect(record?.result.outcome).toBe('failed')
+      const task = {
+        worktreePath: observed.world.worktree,
+        runtimeDir: observed.world.runtimeDir,
+        branch: 'task/issue-7',
+        issueNumber: TASK,
+        reviewRound: () => 2,
+        frozenBrief: () => '**Surface in:** `sample.ts`\n',
+        v2: {
+          roundTestsSetting: () => 'change',
+          runLocalChecks: () => ({ passed: true, output: 'checks green' }),
+          runRoundTests: ({ head }: { head: string }) => red(head)
+        }
+      } as unknown as TaskInput
+      const next = await runLocalChecks(task, { results: {} } as never)
+      expect(next.exitCode).toBe(1)
+      expect(next.stdout).toContain(
+        "The round's small selection of tests ran before any reviewer started, and it is red."
+      )
+    })
 
     test('a slow file that passed alone leaves the round approved and the round tests line counts the isolated passes', async () => {
       const observed = await runV2('claude', {

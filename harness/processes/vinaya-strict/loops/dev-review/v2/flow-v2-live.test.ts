@@ -4177,6 +4177,16 @@ describe('classifying a failing round test file from its reruns', () => {
 
   const threeGreen = { attempts: fiveGreen.attempts.slice(0, 3), timedOut: true as const }
 
+  test('three isolated passes until the time ran out take precedence over a round budget kill', () => {
+    const file = failure({ changed: false, budgetKilled: ['case one'], atHead: threeGreen, atBase: green })
+    expect(classifyRoundTestFailure(file, BASE, { environment: true, allowTimeLimitedFlakes: true })).toMatchObject({
+      classification: 'flaky',
+      reason: 'it passed 3 isolated attempts at the head and passes at the base commit'
+    })
+    expect(classifyRoundTestFailure(file, BASE, { environment: true }).classification).toBe('environment')
+    expect(classifyRoundTestFailure(file, BASE).classification).toBe('blocking')
+  })
+
   test.each([3, 4])('three isolated passes until the time ran out clear the round with %i passes', (count) => {
     const file = failure({
       changed: false,
