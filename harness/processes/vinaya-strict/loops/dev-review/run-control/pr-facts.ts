@@ -378,7 +378,10 @@ export function extractFailureExcerpt(raw: string, max: number = MAX_FAILURE_EXC
   if (keep.size === 0) {
     // Below the stop line the runner only cleans up, so the excerpt ends there.
     const end = stopIndex < 0 ? lines.length : stopIndex + 1
-    const last = lines.slice(Math.max(0, end - EXCERPT_FALLBACK_TAIL_LINES), end)
+    const start = Math.max(0, end - EXCERPT_FALLBACK_TAIL_LINES)
+    // Blank lines can push lines of the failed step above that window; those are put in front of it.
+    const above = stopLines.filter((index) => index < start).reverse()
+    const last = [...above.map((index) => lines[index] ?? ''), ...lines.slice(start, end)]
     return sanitizeForgeLogTail(last.join('\n'), max)
   }
   const named = [...keep].sort((a, b) => a - b)

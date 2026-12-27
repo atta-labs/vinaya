@@ -503,9 +503,18 @@ describe('the last lines of the failed step', () => {
 
   test('gives the kept lines the room the other lines leave free', () => {
     const lines = Array.from({ length: 10 }, (_, i) => `reason ${i} ${'y'.repeat(300)}`)
-    const excerpt = extractFailureExcerpt(job(lines, [...failedTests(1), earlierErrors[0] ?? '']), 3_900)
-    expect(excerpt).toContain('reason 1 ')
+    // Over the limit, a third of it holds two of these lines; the others' unused room takes four more.
+    const excerpt = extractFailureExcerpt(job(lines, [...failedTests(1), earlierErrors[0] ?? '']), 2_400)
+    expect(excerpt).toContain('reason 5 ')
+    expect(excerpt).not.toContain('reason 0 ')
     expect(excerpt).toContain('(fail) suite > case 0')
+    expect(excerpt).toContain('excerpt truncated')
+  })
+
+  test('keeps the lines of the step when blank lines push them out of the last forty', () => {
+    const excerpt = extractFailureExcerpt(job(['first reason', refusal, ...Array.from({ length: 45 }, () => '')]))
+    expect(excerpt).toContain(`first reason\n${refusal}\n`)
+    expect(excerpt.endsWith(stop)).toBe(true)
   })
 
   test('cuts a nearest line longer than its room', () => {
