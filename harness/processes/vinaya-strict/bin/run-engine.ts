@@ -34,7 +34,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { promisify } from 'node:util'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
@@ -46,6 +46,7 @@ import {
 
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import type { LogRulingKind } from '@attalabs/vinaya-log-sdk/contract'
+import type { SpanParent } from '@attalabs/vinaya-log-sdk/ids'
 import { isScopeRulingKind, parseRulingIdentity } from '../tools/task-contract/ruling-ordinal'
 import {
   assembleAndRenderBrief,
@@ -1450,15 +1451,26 @@ export function takeGuardCounts(generatedDir: string): GuardCount[] {
   return [...counts.values()]
 }
 
+/** The launch a guard count belongs to: its agent span, when one was recorded, and its round. */
+export interface GuardLaunch {
+  agent?: SpanParent
+  round: number
+}
+
+/** Each launch's child and the launch it is, so its guard count is recorded under it. */
+const guardLaunches = new WeakMap<object, GuardLaunch>()
+
 /**
- * Hands `record` what each role launch's command guard counted: when the launch ends, and before the next launch
- * of the role starts, so what a dead driver left is taken too. A count that cannot be read or recorded is dropped
- * and ends no launch.
+ * Hands `record` what each role launch's command guard counted, with the launch that counted it: when the launch
+ * ends, and before the next launch of the role starts, so what a dead driver left is taken too. The launch is
+ * kept beside the generated folders, where no role writes, for the driver that takes what a dead one left. A
+ * count that cannot be read or recorded is dropped and ends no launch. `spawnFn` is the usage wrapper, which
+ * opens the launch's agent turn.
  */
 export function withGuardCounts(
   spawnFn: SpawnFn,
   generatedRoot: string,
-  record: (counts: readonly GuardCount[]) => void
+  record: (counts: readonly GuardCount[], launch: GuardLaunch | undefined) => void
 ): SpawnFn {
   const roots = {
     developer: join(generatedRoot, 'developer'),
@@ -1468,36 +1480,47 @@ export function withGuardCounts(
   return (command, args, options) => {
     const role = launchRoleOf(roots, args, options?.env)
     if (role === undefined) return spawnFn(command, args, options)
-    const drain = (): void => {
+    const kept = join(dirname(generatedRoot), `guard-launch-${role}.json`)
+    const drain = (launch: GuardLaunch | undefined): void => {
       try {
-        record(takeGuardCounts(roots[role]))
+        record(takeGuardCounts(roots[role]), launch)
       } catch {}
     }
-    drain()
+    let previous: GuardLaunch | undefined
+    try {
+      previous = JSON.parse(readFileSync(kept, 'utf8'))
+    } catch {}
+    drain(previous)
     const child = spawnFn(command, args, options)
     try {
-      child.on('close', drain)
+      const launch = guardLaunches.get(child)
+      if (launch === undefined) rmSync(kept, { force: true })
+      else writeFileSync(kept, JSON.stringify(launch), { mode: 0o600 })
+    } catch {}
+    try {
+      child.on('close', () => drain(guardLaunches.get(child)))
     } catch {}
     return child
   }
 }
 
-/** Writes one `tool_judged` event for each tool and outcome the command guard counted, under the check's name. */
+/**
+ * Writes one judged-tool record for each tool and outcome the command guard counted, under the check's name and
+ * under the agent span of the launch that made the calls.
+ */
 export function recordGuardCounts(
   counts: readonly GuardCount[],
-  deps: { round: number; loopId: string; log: (event: ReturnType<typeof toolJudgedEvent>) => void }
+  launch: GuardLaunch,
+  log: Pick<NonNullable<ReturnType<RunRecorder['handle']>>, 'checks'> | undefined
 ): void {
   for (const { tool, reason, calls } of counts)
-    deps.log(
-      toolJudgedEvent(
-        deps.loopId,
-        deps.round,
-        tool,
-        reason === null ? { ok: true } : { ok: false, check: GUARD_CHECK, reason },
-        [GUARD_CHECK],
-        calls
-      )
-    )
+    log?.checks.judged({
+      ...launch,
+      tool,
+      judgedBy: [GUARD_CHECK],
+      ...(reason === null ? {} : { refusedBy: GUARD_CHECK, refusalReason: reason }),
+      calls
+    })
 }
 
 /** What one role's agent launch used, as `withDispatchUsage` reports it when the launch ends. */
@@ -1555,6 +1578,11 @@ export function withDispatchUsage(
       // The launch's agent turn opens here, where the process is spawned, and ends in this same process when it closes.
       const turn = startTurn?.(role, attribution, startedAt)
       if (turn !== undefined) launchTurns.set(child, turn)
+      if (attribution !== undefined)
+        guardLaunches.set(child, {
+          round: attribution.round,
+          ...(turn?.ref === undefined ? {} : { agent: turn.ref })
+        })
       const decoder = new StringDecoder('utf8')
       let head = ''
       let tail = ''
@@ -3405,30 +3433,33 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             withReviewerWorkingDirectory(
               // Innermost, so the tee sees the directory the launch runs in and the agent's own stdout.
               withAgentNarration(
-                withDispatchUsage(
-                  withUsageLimitWatch(
-                    // Innermost of all, so each capability is bound to the very process a launch spawned.
-                    withDispatchCapabilities(
-                      withGuardCounts(withAgentTurnMemoBypass(reaper.spawnFn), join(runDir, 'generated'), (counts) =>
-                        recordGuardCounts(counts, {
-                          round: options.taskInput?.reviewRound?.() ?? 1,
-                          loopId: options.loopId,
-                          log: (event) => sinkLog(event)
-                        })
+                withGuardCounts(
+                  withDispatchUsage(
+                    withUsageLimitWatch(
+                      // Innermost of all, so each capability is bound to the very process a launch spawned.
+                      withDispatchCapabilities(
+                        withAgentTurnMemoBypass(reaper.spawnFn),
+                        join(runDir, 'generated'),
+                        roleDispatches
                       ),
-                      join(runDir, 'generated'),
-                      roleDispatches
+                      args.agent,
+                      onUsageLimit
                     ),
+                    join(runDir, 'generated'),
                     args.agent,
-                    onUsageLimit
+                    onLaunchUsage,
+                    Date.now,
+                    (role) =>
+                      claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1),
+                    turnStarter
                   ),
                   join(runDir, 'generated'),
-                  args.agent,
-                  onLaunchUsage,
-                  Date.now,
-                  (role) =>
-                    claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1),
-                  turnStarter
+                  (counts, launch) =>
+                    recordGuardCounts(
+                      counts,
+                      launch ?? { round: options.taskInput?.reviewRound?.() ?? 1 },
+                      (options.turnRecorder ?? runRecorder()).handle()
+                    )
                 ),
                 join(runDir, 'generated'),
                 {

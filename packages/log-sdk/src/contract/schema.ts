@@ -822,9 +822,7 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       tool: z.string(),
       judged_by: z.array(z.string()),
       refused_by: z.string().optional(),
-      refusal_reason: z.string().optional(),
-      // How many calls the record stands for, when a count was taken rather than one call seen; absent is one.
-      calls: z.number().int().positive().optional()
+      refusal_reason: z.string().optional()
     })
     .strict()
 ])

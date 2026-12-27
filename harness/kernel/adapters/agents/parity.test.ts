@@ -445,10 +445,10 @@ const LAUNCHED_SHAPES: readonly RoleContract[] = [
 ]
 
 const STORED_NORMAL_LAUNCHES: string[][] = [
-  ['developer', '78aa83ec11b46203', '9f7851d7142fe430'],
-  ['code-reviewer', '9bd0267d94c1f39b', '9096c9942390312e'],
-  ['security-reviewer', '9bd0267d94c1f39b', '9096c9942390312e'],
-  ['plan-reviewer', '88b28eb0933db839', '551726c340f9dd4a']
+  ['developer', '34e6cf045cd9367e', '4c14b6cb64c7e601'],
+  ['code-reviewer', 'dddc62759e962287', 'bb6533502985c27e'],
+  ['security-reviewer', 'dddc62759e962287', 'bb6533502985c27e'],
+  ['plan-reviewer', '51a2c5331a6eec3a', 'b097d91238950834']
 ]
 
 /** A trial on a throwaway tree: `base` stands for the folders that hold people's files. */

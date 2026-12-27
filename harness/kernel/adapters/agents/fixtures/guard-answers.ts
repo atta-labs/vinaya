@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { GUARD_REASONS, type GuardReason, guardMessage } from '../../../isolation/guard-reasons'
+import { GUARD_REASONS, type GuardReason, guardMessage } from '@harness/kernel/isolation/guard-reasons'
 import { generateClaudeSettings } from '../claude-code/settings'
 import { generateCodexConfig } from '../codex/config'
 import type { RoleGrants } from '../manifest'

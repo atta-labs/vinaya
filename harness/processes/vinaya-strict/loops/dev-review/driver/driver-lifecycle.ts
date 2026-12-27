@@ -386,14 +386,12 @@ export function writeRunLifecycleEvent(
       if (tool === undefined) break
       const refusedBy = textOf(e.refused_by)
       const refusalReason = textOf(e.refusal_reason)
-      const calls = numberOf(e.calls)
       log.checks.judged({
         ...(round === undefined ? {} : { round }),
         tool,
         judgedBy: listOf(e.judged_by),
         ...(refusedBy === undefined ? {} : { refusedBy }),
-        ...(refusedBy === undefined || refusalReason === undefined ? {} : { refusalReason }),
-        ...(calls === undefined ? {} : { calls })
+        ...(refusedBy === undefined || refusalReason === undefined ? {} : { refusalReason })
       })
       break
     }

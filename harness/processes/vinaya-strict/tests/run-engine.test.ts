@@ -21,6 +21,7 @@ import {
   recordDeveloperOutcome,
   recordGuardCounts,
   refusalReceiptOf,
+  withDispatchUsage,
   withGuardCounts,
   stageOfPause,
   V2_NODE_STAGES
@@ -29,7 +30,6 @@ import { EventEmitter } from 'node:events'
 import { generateClaudeSettings } from '@harness/kernel/adapters/agents/claude-code/settings'
 import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
 import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest'
-import { writeRunLifecycleEvent } from '../loops/dev-review/driver/driver-lifecycle'
 import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
@@ -5435,9 +5435,9 @@ describe("the guard's counts reach the Log", () => {
   const grantsFile = loadProcess(join(import.meta.dir, '..')).provided?.roles?.developer?.grants as string
 
   /** One launch of `agent`'s Developer: its generated guard, and what the Engine writes to the run's Log handle. */
-  function launch(agent: 'claude' | 'codex') {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'guard-counts-')))
-    const generatedDir = join(root, 'developer')
+  function launch(agent: 'claude' | 'codex', folder = 'developer', run?: string) {
+    const root = run ?? join(realpathSync(mkdtempSync(join(tmpdir(), 'guard-counts-'))), 'generated')
+    const generatedDir = join(root, folder)
     const worktree = join(root, 'worktree')
     mkdirSync(join(generatedDir, 'hooks'), { recursive: true })
     mkdirSync(worktree, { recursive: true })
@@ -5453,29 +5453,35 @@ describe("the guard's counts reach the Log", () => {
       })
     }
     const logged: Array<Record<string, unknown>> = []
-    const recorder = {
-      handle: () => ({ checks: { judged: (d: Record<string, unknown>) => logged.push(d) } })
-    } as unknown as NonNullable<Parameters<typeof writeRunLifecycleEvent>[2]>['recorder']
+    const log = {
+      checks: { judged: (d: Record<string, unknown>) => logged.push(d) }
+    } as unknown as Parameters<typeof recordGuardCounts>[2]
+    let attempt = 0
     const spawn = withGuardCounts(
-      () => new EventEmitter() as never,
+      withDispatchUsage(
+        () => Object.assign(new EventEmitter(), { stdout: new EventEmitter() }) as never,
+        root,
+        agent,
+        () => {},
+        Date.now,
+        (role) => ({ role: role === 'developer' ? 'developer' : 'code-reviewer', round: 2, attempt: ++attempt }),
+        (role) => ({ ref: spanOf(role, attempt) }) as never
+      ),
       root,
-      (counts) =>
-        recordGuardCounts(counts, {
-          round: 2,
-          loopId: 'loop-g',
-          log: (event) => void writeRunLifecycleEvent(event, { runId: 'run' }, { recorder })
-        })
+      (counts, launch) => recordGuardCounts(counts, launch ?? { round: 2 }, log)
     )
     const start = (): EventEmitter =>
       spawn(agent, agent === 'claude' ? ['--settings', `${generatedDir}/role-settings.json`] : ['exec'], {
         cwd: worktree,
         env: agent === 'codex' ? { CODEX_HOME: generatedDir } : {}
       }) as unknown as EventEmitter
-    return { judge, start, logged, file: join(generatedDir, 'guard-calls.jsonl') }
+    return { judge, start, logged, root, file: join(generatedDir, 'guard-calls.jsonl') }
   }
 
-  const judgedCall = (tool: string, calls: number, reason?: string) => ({
+  const spanOf = (role: string, attempt: number) => ({ traceId: 'trace', spanId: `${role}-${attempt}` })
+  const judgedCall = (tool: string, calls: number, reason?: string, agent = spanOf('developer', 1)) => ({
     round: 2,
+    agent,
     tool,
     judgedBy: ['command-guard'],
     ...(reason === undefined ? {} : { refusedBy: 'command-guard', refusalReason: reason }),
@@ -5505,6 +5511,19 @@ describe("the guard's counts reach the Log", () => {
       expect(existsSync(file)).toBe(false)
     })
 
+  test('the calls of each role are recorded under its own launch', () => {
+    const developer = launch('claude')
+    const reviewer = launch('claude', 'code-reviewer', developer.root)
+    const first = developer.start()
+    const second = reviewer.start()
+    developer.judge('Bash', { command: 'git status' })
+    reviewer.judge('Bash', { command: 'gh pr list' })
+    second.emit('close', 0)
+    first.emit('close', 0)
+    expect(reviewer.logged).toEqual([judgedCall('Bash', 1, 'denied-command', spanOf('reviewer', 1))])
+    expect(developer.logged).toEqual([judgedCall('Bash', 1)])
+  })
+
   test('a missing file writes no record', () => {
     const { start, logged } = launch('claude')
     start().emit('close', 0)
@@ -5532,10 +5551,11 @@ describe("the guard's counts reach the Log", () => {
 
   test('a file left by a dead driver is counted once, before the next launch', () => {
     const { judge, start, logged } = launch('claude')
+    start()
     judge('Bash', { command: 'git status' })
-    const child = start()
+    const next = start()
     expect(logged).toEqual([judgedCall('Bash', 1)])
-    child.emit('close', 0)
+    next.emit('close', 0)
     start().emit('close', 0)
     expect(logged).toEqual([judgedCall('Bash', 1)])
   })

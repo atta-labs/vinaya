@@ -157,15 +157,13 @@ export type JudgedOutcome = { ok: true } | { ok: false; check: string; reason?: 
  * they ran. `declared` is the tool's own ordered gate list. An accepted call was judged by every declared gate; a
  * refused call by the declared gates up to and including the refusing one, or by the refusing check alone when the
  * tool does not declare it. Names, the round and the reason code only: never the call's input or output.
- * `calls` names how many calls the event stands for when they were counted; absent is one.
  */
 export function toolJudgedEvent(
   loopId: string,
   round: number,
   tool: string,
   outcome: JudgedOutcome,
-  declared: readonly string[],
-  calls?: number
+  declared: readonly string[]
 ): LogEventInput {
   const refusedAt = outcome.ok ? -1 : declared.indexOf(outcome.check)
   const judgedBy = outcome.ok ? declared : refusedAt >= 0 ? declared.slice(0, refusedAt + 1) : [outcome.check]
@@ -178,8 +176,7 @@ export function toolJudgedEvent(
     tool,
     judged_by: [...judgedBy],
     ...(outcome.ok ? {} : { refused_by: outcome.check }),
-    ...(!outcome.ok && outcome.reason !== undefined ? { refusal_reason: outcome.reason } : {}),
-    ...(calls === undefined ? {} : { calls })
+    ...(!outcome.ok && outcome.reason !== undefined ? { refusal_reason: outcome.reason } : {})
   } as unknown as LogEventInput
 }
 

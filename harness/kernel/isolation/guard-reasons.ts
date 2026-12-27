@@ -20,7 +20,8 @@ export interface GuardText {
 export const GUARD_REASONS: Readonly<Record<GuardReason, GuardText>> = {
   'here-document': {
     refused: 'a here-document or here-string',
-    instead: 'write the file with the file tool, then run it'
+    instead:
+      'where this role may write files, write the file with the file tool, then run it, with every git command kept out of it and run directly; otherwise pass the text as plain arguments'
   },
   'command-substitution': {
     refused: 'command substitution',
@@ -28,11 +29,13 @@ export const GUARD_REASONS: Readonly<Record<GuardReason, GuardText>> = {
   },
   'process-substitution': {
     refused: 'process substitution',
-    instead: 'use a pipe, or save the text in a file in a writable folder with the file tool and pass that file'
+    instead:
+      'use a pipe; where this role may write files, you can also save the text with the file tool and pass that file'
   },
   'open-quote': {
     refused: 'a quote or escape that is never closed',
-    instead: 'close every quote, or save the text in a file with the file tool and pass that file'
+    instead:
+      'close every quote; where this role may write files, you can also save the text with the file tool and pass that file'
   },
   'background-work': {
     refused: 'work that would run in the background',
@@ -52,7 +55,8 @@ export const GUARD_REASONS: Readonly<Record<GuardReason, GuardText>> = {
   },
   'inline-program': {
     refused: 'a program given inside the command',
-    instead: 'save a script in a writable folder and run it'
+    instead:
+      'where this role may write files, save a script in a writable folder and run it, with every git command kept out of it and run directly; otherwise run plain commands one at a time'
   },
   'indirect-command': {
     refused: 'a command that runs another command indirectly',

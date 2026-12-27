@@ -101,3 +101,11 @@ test('a judged record that stands for a count of calls names the number', () => 
   expect(errors).toEqual([])
   expect(logs.getFinishedLogRecords()[0]?.attributes[A.checksRan]).toBe(4)
 })
+
+test('a judged record that names an agent launch sits under its span', () => {
+  const { handle, logs, errors } = harness()
+  const agent = { traceId: '1'.repeat(32), spanId: '2'.repeat(16) }
+  handle.checks.judged({ round: 1, tool: 'Bash', judgedBy: ['command-guard'], agent })
+  expect(errors).toEqual([])
+  expect(logs.getFinishedLogRecords()[0]?.spanContext?.spanId).toBe(agent.spanId)
+})
