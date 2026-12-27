@@ -32,6 +32,7 @@ import {
   ROLES_PER_ROUND_MAX,
   ROUND_LIMIT_MAX,
   SEATS_PER_ROUND_MAX,
+  TURNS_PER_SEAT_MAX,
   STORY_PER_TASK_MAX,
   TASKS_PER_REPOSITORY_MAX,
   TERMINAL_PAGE_MAX,
@@ -88,7 +89,14 @@ function roundView(round: RoundPicture): RoundView {
       seat: text(s.seat),
       state: s.state,
       startedAt: s.startedAt ?? null,
-      endedAt: s.endedAt ?? null
+      endedAt: s.endedAt ?? null,
+      ...(s.turns
+        ? {
+            turns: s.turns
+              .slice(-TURNS_PER_SEAT_MAX)
+              .map(({ state, startedAt, endedAt }) => ({ state, startedAt, endedAt }))
+          }
+        : {})
     })),
     confidence: round.confidence?.value ?? null,
     reviewers: round.reviewers.map((r) => ({

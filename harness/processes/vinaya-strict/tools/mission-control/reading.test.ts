@@ -614,6 +614,42 @@ describe('the record reading — O3, seats', () => {
     expect(task.rounds[1]?.agents).toEqual({ developer: 'escalated', 'code-reviewer': 'failed' })
   })
 
+  it('a seat keeps every turn it took in a round, and a turn with no recorded end keeps none', async () => {
+    const { runId, log } = startRun(29)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    turn(log, 'code-reviewer', 1)
+    log.review.verdicts({
+      seats: [{ seat: 'code-reviewer', verdict: 'approve' }],
+      blockingCount: 0,
+      findings: []
+    })
+    turn(log, 'developer', 1, 'escalated')
+    turn(log, 'developer', 1, 'open')
+    const seats = only(await readRun(runId)).rounds[0]?.seats ?? []
+    const developer = seats.find((seat) => seat.seat === 'developer')
+    expect(developer?.turns?.map((each) => each.state)).toEqual(['done', 'needs_you', 'working'])
+    expect(developer?.turns?.map((each) => each.endedAt !== null)).toEqual([true, true, false])
+    expect(developer?.turns?.at(-1)).toEqual({
+      state: 'working',
+      startedAt: developer?.startedAt ?? null,
+      endedAt: null
+    })
+    expect(seats.find((seat) => seat.seat === 'code-reviewer')?.turns?.map((each) => each.state)).toEqual(['done'])
+    expect(seats.find((seat) => seat.seat === 'security')?.turns).toBeUndefined()
+  })
+
+  it('a reviewer turn that follows a verdict and ends with none of its own reads finished, not working', async () => {
+    const { runId, log } = startRun(30)
+    log.round.started({ number: 1 })
+    turn(log, 'code-reviewer', 1)
+    log.review.verdicts({ seats: [{ seat: 'code-reviewer', verdict: 'approve' }], blockingCount: 0, findings: [] })
+    turn(log, 'code-reviewer', 1)
+    const reviewer = only(await readRun(runId)).rounds[0]?.seats.find((seat) => seat.seat === 'code-reviewer')
+    expect(reviewer?.turns?.map((each) => each.state)).toEqual(['done', 'no_verdict'])
+    expect(reviewer?.state).toBe('no_verdict')
+  })
+
   it('a seat the run did not list is shown by its recorded name, after the listed ones', async () => {
     const { runId, log } = startRun(22)
     log.round.started({ number: 1 })

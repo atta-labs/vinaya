@@ -4,6 +4,7 @@
  * The board's Clock view: every task on one time axis. A box is a round and a bar in it is one seat's turn, each at its
  * recorded time, so the gap between two bars is a wait.
  */
+import { Fragment } from 'react'
 import { seatTitle, type TaskView } from '@vinaya/mission-control'
 import {
   ACTIVITY_GLYPH_STATE_LABELS,
@@ -16,7 +17,7 @@ import {
 } from '../components'
 import { clockText, percentText, UNKNOWN_WORD as UNKNOWN } from '../lib/format'
 import { cn } from '../lib/utils'
-import { type ClockWindow, clockWindow, placeOf, roundEnd, roundStart } from './clock-window'
+import { type ClockWindow, clockWindow, placeOf, roundEnd, roundStart, turnsOf } from './clock-window'
 import {
   lastSignClass,
   lastSignText,
@@ -125,23 +126,33 @@ function Track({ row, window, now }: { row: BoardRow; window: ClockWindow; now: 
                 Round {round.n}: {status.word}
               </span>
               {round.seats.map((seat) => {
-                const began = seat.startedAt ?? null
-                const ended = seat.endedAt ?? (seat.state === 'working' ? now : null)
-                const words = `${seatTitle(seat.seat)}: ${ACTIVITY_GLYPH_STATE_LABELS[seat.state]}, ${clockText(began, task.timeZone)} to ${clockText(seat.endedAt ?? null, task.timeZone)}`
-                const left = began === null ? null : Math.max(began, from)
+                const turns = turnsOf(seat)
                 return (
-                  <span key={seat.seat} className='relative h-2 shrink-0' title={words}>
-                    <span className='sr-only'>{words}</span>
-                    {left !== null && ended !== null && ended > from && end > from ? (
-                      <span
-                        aria-hidden
-                        className={cn('absolute inset-y-0 min-w-2 rounded-full', BAR_FILL[seat.state])}
-                        style={{
-                          left: percentText((left - from) / (end - from)),
-                          width: percentText(Math.max(0, Math.min(ended, end) - left) / (end - from))
-                        }}
-                      />
-                    ) : null}
+                  <span key={seat.seat} className='relative h-2 shrink-0'>
+                    {turns.map((turn, index) => {
+                      const began = turn.startedAt
+                      const ended = turn.endedAt ?? (turn.state === 'working' ? now : null)
+                      const which = turns.length > 1 ? `, turn ${index + 1} of ${turns.length}` : ''
+                      const words = `${seatTitle(seat.seat)}${which}: ${ACTIVITY_GLYPH_STATE_LABELS[turn.state]}, ${clockText(began, task.timeZone)} to ${clockText(turn.endedAt, task.timeZone)}`
+                      const left = began === null ? null : Math.max(began, from)
+                      const drawn = left !== null && ended !== null && ended > from && end > from
+                      return (
+                        <Fragment key={`${began}-${turn.endedAt}-${turn.state}`}>
+                          <span className='sr-only'>{words}</span>
+                          {drawn ? (
+                            <span
+                              aria-hidden
+                              title={words}
+                              className={cn('absolute inset-y-0 min-w-2 rounded-full', BAR_FILL[turn.state])}
+                              style={{
+                                left: percentText((left - from) / (end - from)),
+                                width: percentText(Math.max(0, Math.min(ended, end) - left) / (end - from))
+                              }}
+                            />
+                          ) : null}
+                        </Fragment>
+                      )
+                    })}
                   </span>
                 )
               })}

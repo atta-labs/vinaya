@@ -7,12 +7,20 @@ const LONGEST = 180 * MINUTE
 
 export type ClockWindow = { from: number; to: number; ticks: number[] }
 
+/** A seat's turns: each it recorded, else the one its own times describe. */
+export function turnsOf(seat: RoundView['seats'][number]) {
+  return seat.turns && seat.turns.length > 0
+    ? seat.turns
+    : [{ state: seat.state, startedAt: seat.startedAt ?? null, endedAt: seat.endedAt ?? null }]
+}
+
 /**
  * When a round began on the axis: the earliest of its own recorded start and its seats' starts, since a round is often
  * recorded after its Developer's turn began. `null` when none is known.
  */
 export function roundStart(round: RoundView): number | null {
-  const starts = [round.startedAt, ...round.seats.map((seat) => seat.startedAt)].filter((at) => at != null)
+  const turns = round.seats.flatMap(turnsOf)
+  const starts = [round.startedAt, ...turns.map((turn) => turn.startedAt)].filter((at) => at != null)
   return starts.length > 0 ? Math.min(...starts) : null
 }
 
@@ -47,7 +55,7 @@ export function roundEnd(task: TaskView, round: RoundView, now: number): number 
   const ends = [
     ...(round.endedAt === null ? [] : [round.endedAt]),
     ...(round.startedAt === null || round.wallMs === null ? [] : [round.startedAt + round.wallMs]),
-    ...round.seats.flatMap((seat) => seat.endedAt ?? [])
+    ...round.seats.flatMap(turnsOf).flatMap((turn) => turn.endedAt ?? [])
   ]
   return ends.length > 0 ? Math.max(...ends) : null
 }

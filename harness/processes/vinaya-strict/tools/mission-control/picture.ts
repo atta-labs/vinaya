@@ -56,7 +56,23 @@ export type SeatState = (typeof SEAT_STATES)[number]
  * still running has a start and no end; a turn never seen has neither. The reading always sets both; absent on a
  * picture built without them reads as `null`.
  */
-export type SeatPicture = { seat: string; state: SeatState; startedAt?: number | null; endedAt?: number | null }
+export type SeatPicture = {
+  seat: string
+  state: SeatState
+  startedAt?: number | null
+  endedAt?: number | null
+  /**
+   * Every agent turn the seat took in this round, oldest first, at most `TURNS_PER_SEAT_MAX`: the newest are kept. The
+   * last one is the turn `startedAt` and `endedAt` describe. A turn whose end was never recorded keeps `null`.
+   */
+  turns?: SeatTurn[]
+}
+
+/** One agent turn of a seat: how it stands and when it ran. */
+export type SeatTurn = { state: SeatState; startedAt: number | null; endedAt: number | null }
+
+/** The most turns one seat of one round keeps. */
+export const TURNS_PER_SEAT_MAX = 20
 
 /** Where a task's pull request stands: in review, approved by every reviewer, merged, or closed without merging. */
 export const PULL_REQUEST_STATES = ['in_review', 'approved', 'merged', 'closed'] as const

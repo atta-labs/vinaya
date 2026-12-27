@@ -58,4 +58,14 @@ describe('the clock axis', () => {
     expect(roundEnd(task([open]), open, NOW)).toBe(NOW)
     expect(roundEnd(task([open], 'presumed_dead'), open, NOW)).toBeNull()
   })
+
+  test('spans every turn of a seat, past the end the round recorded', () => {
+    const turns = [
+      { state: 'done' as const, startedAt: NOW - 50 * MINUTE, endedAt: NOW - 45 * MINUTE },
+      { state: 'done' as const, startedAt: NOW - 20 * MINUTE, endedAt: NOW - 15 * MINUTE }
+    ]
+    const seats = [{ seat: 'developer', state: 'done' as const, startedAt: NOW - 20 * MINUTE, turns }]
+    const closed = round({ startedAt: NOW - 40 * MINUTE, endedAt: NOW - 30 * MINUTE, outcome: 'green', seats })
+    expect([roundStart(closed), roundEnd(task([closed]), closed, NOW)]).toEqual([NOW - 50 * MINUTE, NOW - 15 * MINUTE])
+  })
 })

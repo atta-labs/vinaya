@@ -37,7 +37,10 @@ import {
   type ReviewerVerdict,
   type RoleTokens,
   type RoundPicture,
+  type SeatPicture,
   type SeatState,
+  type SeatTurn,
+  TURNS_PER_SEAT_MAX,
   STAGE_STEP_MS,
   TASK_STATES,
   type TaskPicture,
@@ -742,19 +745,54 @@ function withSeat(
   round: RoundPicture,
   seat: string,
   state: SeatState,
-  times: { startedAt?: number | null; endedAt?: number | null } = {}
+  change: { startedAt?: number | null; endedAt?: number | null; turnStartedAt?: number | null } = {}
 ): RoundPicture {
+  const { turnStartedAt: _, ...times } = change
   const known = round.seats.some((s) => s.seat === seat)
+  const changed = (s: SeatPicture): SeatPicture => {
+    const turns = turnsAfter(s.turns ?? [], state, change)
+    return { ...s, ...times, seat, state, ...(turns.length > 0 ? { turns } : {}) }
+  }
   const seats = known
-    ? round.seats.map((s) => (s.seat === seat ? { ...s, ...times, seat, state } : s))
-    : [...round.seats, { startedAt: null, endedAt: null, ...times, seat, state }]
+    ? round.seats.map((s) => (s.seat === seat ? changed(s) : s))
+    : [...round.seats, changed({ startedAt: null, endedAt: null, seat, state })]
   return { ...round, seats }
+}
+
+/**
+ * A seat's turns after a change to it. A start with no end opens a new turn. An end closes the open turn, or is a turn
+ * of its own when none is open. A change of state alone, such as a verdict read, is the newest turn's.
+ */
+function turnsAfter(
+  turns: readonly SeatTurn[],
+  state: SeatState,
+  times: { startedAt?: number | null; endedAt?: number | null; turnStartedAt?: number | null }
+): SeatTurn[] {
+  const newest = turns.at(-1)
+  const open = newest !== undefined && newest.endedAt === null && newest.state === 'working'
+  const ends = times.endedAt !== undefined && times.endedAt !== null
+  if (times.startedAt !== undefined && times.endedAt === null) {
+    return [...turns, { state, startedAt: times.startedAt, endedAt: null }].slice(-TURNS_PER_SEAT_MAX)
+  }
+  if (ends) {
+    const turn = {
+      state,
+      startedAt: open ? newest.startedAt : (times.turnStartedAt ?? null),
+      endedAt: times.endedAt ?? null
+    }
+    return [...(open ? turns.slice(0, -1) : turns), turn].slice(-TURNS_PER_SEAT_MAX)
+  }
+  return newest === undefined ? [] : [...turns.slice(0, -1), { ...newest, state }]
 }
 
 /** A seat's state when its turn ended: an error is no word back, an escalation needs a person, anything else is done. */
 /** The round with each reviewer that finished without a verdict read as done: its run says every reviewer approved. */
 function withApprovals(round: RoundPicture): RoundPicture {
-  return { ...round, seats: round.seats.map((s) => (s.state === 'no_verdict' ? { ...s, state: 'done' } : s)) }
+  const read = <T extends { state: SeatState }>(at: T): T => (at.state === 'no_verdict' ? { ...at, state: 'done' } : at)
+  return {
+    ...round,
+    seats: round.seats.map((s) => read(s.turns ? { ...s, turns: s.turns.map(read) } : s))
+  }
 }
 
 function seatStateAfterTurn(record: OtelRecord): { seat: SeatState; agent: RoundPicture['agents'][string] } {
@@ -977,12 +1015,14 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
           const verdictRead = after.seat === 'done' && r.reviewers.some((v) => v.role === role)
           // A reviewer that finished has approved nothing until its verdict is read.
           const finished = after.seat === 'done' && role !== DEVELOPER_SEAT ? 'no_verdict' : after.seat
-          const state = verdictRead ? (r.seats.find((s) => s.seat === role)?.state ?? finished) : finished
           const seatNow = r.seats.find((s) => s.seat === role)
+          // A seat still working has had no verdict read during this turn, whatever an earlier one gave.
+          const state = verdictRead && seatNow?.state !== 'working' ? (seatNow?.state ?? finished) : finished
           // The turn's end is the span's end; its start stays the started record's, else the span's own start.
           const times = {
             startedAt: seatNow?.startedAt ?? nanosToMs(record.startTime),
-            endedAt: nanosToMs(record.time)
+            endedAt: nanosToMs(record.time),
+            turnStartedAt: nanosToMs(record.startTime)
           }
           return withSeat({ ...r, agents: { ...r.agents, [role]: after.agent } }, role, state, times)
         })

@@ -71,6 +71,8 @@ export type PullRequestStateName = (typeof PULL_REQUEST_STATE_NAMES)[number]
 
 /** The most seats one round sends. */
 export const SEATS_PER_ROUND_MAX = 16
+/** The most turns one seat of one round sends. */
+export const TURNS_PER_SEAT_MAX = 20
 
 /** The most roles one round sends tokens for, and the largest round limit a run may name. */
 export const ROLES_PER_ROUND_MAX = 16
@@ -115,6 +117,17 @@ export type StoryEntryView = {
   lengthMs?: number | null
 }
 
+export type SeatTurnView = { state: SeatStateName; startedAt: number | null; endedAt: number | null }
+
+export type SeatView = {
+  seat: string
+  state: SeatStateName
+  startedAt?: number | null
+  endedAt?: number | null
+  /** Every turn the seat took in the round, oldest first; absent on a source that keeps only the last. */
+  turns?: SeatTurnView[]
+}
+
 export type RoundView = {
   n: number
   startedAt: number | null
@@ -124,7 +137,7 @@ export type RoundView = {
   checksGreen: boolean | null
   agents: Record<string, 'working' | 'done' | 'escalated' | 'failed'>
   /** The round's seats by their recorded names, each with its state; empty when the source records no seats. */
-  seats: { seat: string; state: SeatStateName; startedAt?: number | null; endedAt?: number | null }[]
+  seats: SeatView[]
   confidence: number | null
   reviewers: ReviewerView[]
   findings: FindingCountsView | null
@@ -288,7 +301,18 @@ function isSeat(v: unknown): boolean {
     typeof v.state === 'string' &&
     (SEAT_STATE_NAMES as readonly string[]).includes(v.state) &&
     isOptionalTime(v.startedAt) &&
-    isOptionalTime(v.endedAt)
+    isOptionalTime(v.endedAt) &&
+    (v.turns === undefined || (Array.isArray(v.turns) && v.turns.length <= TURNS_PER_SEAT_MAX && v.turns.every(isTurn)))
+  )
+}
+
+function isTurn(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    typeof v.state === 'string' &&
+    (SEAT_STATE_NAMES as readonly string[]).includes(v.state) &&
+    isNullableTime(v.startedAt) &&
+    isNullableTime(v.endedAt)
   )
 }
 

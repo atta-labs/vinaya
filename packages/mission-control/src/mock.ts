@@ -18,6 +18,7 @@ import type {
   ReviewerView,
   RoundView,
   SeatStateName,
+  SeatView,
   TaskStateName,
   TaskView,
   TerminalLineView,
@@ -484,7 +485,7 @@ function taskAt({ played, cycle, startedAt, seconds }: Playhead): TaskView {
         outcome: null,
         checksGreen: null,
         agents: {},
-        seats: SEATS.map((seat) => ({ seat, state: 'not_started' as SeatStateName, startedAt: null, endedAt: null })),
+        seats: SEATS.map((seat): SeatView => ({ seat, state: 'not_started', startedAt: null, endedAt: null })),
         confidence: null,
         reviewers: [],
         findings: null,
@@ -495,8 +496,16 @@ function taskAt({ played, cycle, startedAt, seconds }: Playhead): TaskView {
         const next = beat.seats?.[seat.seat as Seat]
         if (!next) continue
         seat.state = next
-        if (next === 'working') seat.startedAt = time
-        else if (next !== 'no_word' && !seat.endedAt) {
+        seat.turns ??= []
+        const turns = seat.turns
+        const turn = turns.at(-1)
+        if (next === 'working') turns.push({ state: next, startedAt: time, endedAt: null })
+        else if (turn && next !== 'no_word') Object.assign(turn, { state: next, endedAt: turn.endedAt ?? time })
+        else if (turn) turn.state = next
+        if (next === 'working') {
+          seat.startedAt = time
+          seat.endedAt = null
+        } else if (next !== 'no_word' && !seat.endedAt) {
           seat.endedAt = time
           const { input, output } = mockTokens(run, script.round, beat.round, seat.seat as Seat)
           if (round.tokens) round.tokens[seat.seat] = { input, output, unknownTurns: 0 }
