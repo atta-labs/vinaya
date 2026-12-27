@@ -235,7 +235,15 @@ function writesOf({ run, process, version, startedAt, returns, after }: DemoRun)
     if (n === 1 && strict)
       on(when.checked + 1, (log) => {
         const change = String(mockPullRequest(run))
-        log.change.opened({ change, link: `https://github.com/${MOCK_REPOSITORY}/pull/${change}` })
+        const commit = run.task.toString(16).padStart(40, 'c')
+        log.change.opened({ change, commit, link: `https://github.com/${MOCK_REPOSITORY}/pull/${change}` })
+        // Now and then a CI check fails and then passes on the same commit, with nothing pushed in between.
+        const flaky = mockVariety(run.task, 1, 52)
+        if (flaky < 0.1) {
+          const name = flaky < 0.06 ? 'Build, lint & typecheck' : 'Sandbox conformance (Linux)'
+          log.checks.ci({ result: 'red', failing: [name] })
+          log.checks.notPassed({ name, result: 'failed' })
+        }
       })
     on(when.reviewFrom, (log, now) => {
       if (strict) log.run.stageChanged({ to: 'review', round: n })

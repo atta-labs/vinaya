@@ -102,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 15
+export const SUMMARY_VERSION = 16
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -153,6 +153,8 @@ export type CheckJudged = {
   readonly writeRefused?: Figure<number>
 }
 
+export type CiReading = { readonly commit: string; readonly atMs: number; readonly failed: readonly string[] }
+
 export type RunSummary = {
   /**
    * The `SUMMARY_VERSION` the summary was built with, stamped when collecting stores it. A summary stored before
@@ -173,6 +175,11 @@ export type RunSummary = {
   /** The error word the run's last exit names (`error.type`, such as `review_failed`); absent when it names none. */
   readonly exitError?: string
   readonly stopRule: Figure<string>
+  /**
+   * Every stop rule the run met, distinct: a run stopped and taken up again keeps its earlier stops here, while
+   * `stopRule` holds the last. Optional: older summaries have none.
+   */
+  readonly stopRulesMet?: readonly string[]
   readonly rounds: Figure<number>
   readonly totalMs: Figure<number>
   readonly timeToGreenMs: Figure<number>
@@ -194,6 +201,11 @@ export type RunSummary = {
   readonly notPassed: readonly NotPassed[]
   /** The failed names the run's `ci` check spans carry, distinct; absent reads as none. A name here is a CI check, never a local one. */
   readonly ciFailedNames?: readonly string[]
+  /**
+   * The CI results the run recorded with the commit they were read on, one per `ci` check span that names its commit,
+   * in time order: the check names that had failed at that reading. Optional: older summaries have none.
+   */
+  readonly ciReadings?: readonly CiReading[]
   readonly checkTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   readonly phaseTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   /** The process the run start names (`vinaya.process.name`): the process for a Vinaya run, the host for a hook run. */
@@ -961,10 +973,8 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     finished ? figureOf(value, reason) : unknown(notEnded)
 
   const roundRecords = summarizeRounds(records)
-  const stop = records
-    .filter((r) => isEvent(r, E.stopRuleMet))
-    .sort(byTime)
-    .at(-1)
+  const stops = records.filter((r) => isEvent(r, E.stopRuleMet)).sort(byTime)
+  const stop = stops.at(-1)
   // A run carried on by more than one process (it exited and a later process took it up) ends with the figures of
   // its last process alone. Read the total and time to green over the whole run.
   const legs = records.filter((r) => isEvent(r, E.exited)).length
@@ -1069,6 +1079,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
       stop === undefined
         ? unknown('no stop rule recorded')
         : figureOf(str(stop.attributes, A.rule), 'the stop rule names no rule'),
+    stopRulesMet: distinct(stops.flatMap((r) => str(r.attributes, A.rule) ?? [])),
     rounds: ended(rounds, 'no round count recorded'),
     totalMs: !finished
       ? unknown(notEnded)
@@ -1108,6 +1119,16 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
         .filter((r) => str(r.attributes, A.checkWhere) === 'ci')
         .flatMap((r) => strings(r.attributes, A.failedNames) ?? [])
     ),
+    ciReadings: checkSpans
+      .filter((r) => str(r.attributes, A.checkWhere) === 'ci')
+      .sort(byTime)
+      .flatMap((r) => {
+        const commit = str(r.attributes, A.workCommit)
+        const at = ns(r.startTime ?? r.time)
+        return commit === null || at === null
+          ? []
+          : [{ commit, atMs: ms(at), failed: distinct(strings(r.attributes, A.failedNames) ?? []) }]
+      }),
     checkTimeMs:
       checkSpans.length === 0
         ? unknown('no check span recorded')

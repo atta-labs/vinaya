@@ -55,7 +55,7 @@
           "tone": "foreground"
         },
         {
-          "value": "15",
+          "value": "13",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -272,21 +272,21 @@
           "id": "q5",
           "number": "Q5",
           "question": "Does the product catch anything?",
-          "figure": "84",
+          "figure": "90",
           "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "check failures",
-              "value": "25",
-              "share": 0.2976190476190476,
+              "value": "31",
+              "share": 0.34444444444444444,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "findings gone a round later",
               "value": "59",
-              "share": 0.7023809523809523,
+              "share": 0.6555555555555556,
               "tone": "success",
               "state": "known"
             },
@@ -309,15 +309,15 @@
           "cardLabel": "things caught: failed checks and findings gone a round later",
           "segments": [
             {
-              "share": 0.2976190476190476,
+              "share": 0.34444444444444444,
               "tone": "destructive"
             },
             {
-              "share": 0.7023809523809523,
+              "share": 0.6555555555555556,
               "tone": "success"
             }
           ],
-          "line": "25 failed checks, 59 findings gone",
+          "line": "31 failed checks, 59 findings gone",
           "notKnown": 1
         },
         {
@@ -325,34 +325,41 @@
           "number": "Q6",
           "question": "Which checks fail most often?",
           "figure": "unit tests",
-          "figureLabel": "11 of 25 check failures",
+          "figureLabel": "11 of 31 check failures",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "unit tests",
               "value": "11 failures",
-              "share": 0.44,
+              "share": 0.3548387096774194,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "type check",
               "value": "9 failures",
-              "share": 0.36,
+              "share": 0.2903225806451613,
+              "tone": "destructive",
+              "state": "known"
+            },
+            {
+              "label": "Build, lint & typecheck",
+              "value": "5 failures",
+              "share": 0.16129032258064516,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "lint",
               "value": "3 failures",
-              "share": 0.12,
+              "share": 0.0967741935483871,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "doc coverage",
               "value": "2 failures",
-              "share": 0.08,
+              "share": 0.06451612903225806,
               "tone": "destructive",
               "state": "known"
             }
@@ -369,10 +376,10 @@
           ],
           "note": null,
           "coverage": "53 runs ran checks · 1,946 ran, 1,921 passed",
-          "cardLabel": "fails most: 11 of 25 failures",
+          "cardLabel": "fails most: 11 of 31 failures",
           "segments": [
             {
-              "share": 0.44,
+              "share": 0.3548387096774194,
               "tone": "destructive"
             }
           ],
@@ -382,85 +389,66 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
-          "figure": null,
-          "figureLabel": "whether a check answers the same twice",
-          "figureTone": "muted",
+          "question": "Which checks fail, then pass on the same code?",
+          "figure": "6",
+          "figureLabel": "commits passed CI after failing, with no new commit",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "unit tests",
-              "value": "11 failures · v1.9.2",
-              "share": 0.44,
-              "tone": "muted",
+              "label": "Build, lint & typecheck",
+              "value": "5 commits",
+              "share": 0.09433962264150944,
+              "tone": "warning",
               "state": "known"
             },
             {
-              "label": "type check",
-              "value": "9 failures · v1.4.0",
-              "share": 0.36,
-              "tone": "muted",
-              "state": "known"
-            },
-            {
-              "label": "lint",
-              "value": "3 failures · v2.1.3",
-              "share": 0.12,
-              "tone": "muted",
-              "state": "known"
-            },
-            {
-              "label": "doc coverage",
-              "value": "2 failures · v0.7.0",
-              "share": 0.08,
-              "tone": "muted",
+              "label": "Sandbox conformance (Linux)",
+              "value": "1 commit",
+              "share": 0.018867924528301886,
+              "tone": "warning",
               "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
-            }
-          ],
+          "unknowns": [],
           "note": null,
-          "coverage": "53 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
-          "notKnown": 1
+          "coverage": "53 runs",
+          "segments": [
+            {
+              "share": 0.11320754716981132,
+              "tone": "warning"
+            }
+          ],
+          "line": "of 53 commits with a CI result",
+          "notKnown": 0
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "53 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 53 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -587,7 +575,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 15 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 13 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "7d|superpowers": {
@@ -645,7 +633,7 @@
           "tone": "foreground"
         },
         {
-          "value": "21",
+          "value": "20",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -922,56 +910,51 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
+          "question": "Which checks fail, then pass on the same code?",
           "figure": null,
-          "figureLabel": "whether a check answers the same twice",
+          "figureLabel": "commits passed CI after failing, with no new commit",
           "figureTone": "muted",
           "bars": [],
           "unknowns": [
             {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
+              "what": "Changed CI results",
+              "why": "no CI result was recorded with its commit"
             }
           ],
           "note": null,
-          "coverage": "4 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "coverage": "4 runs",
+          "cardLabel": "whether a check passes on code it failed",
+          "line": "No CI result was recorded with its commit",
           "notKnown": 1
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "4 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 4 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -1084,7 +1067,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "7d|gsd": {
@@ -1142,7 +1125,7 @@
           "tone": "foreground"
         },
         {
-          "value": "20",
+          "value": "19",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -1419,56 +1402,51 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
+          "question": "Which checks fail, then pass on the same code?",
           "figure": null,
-          "figureLabel": "whether a check answers the same twice",
+          "figureLabel": "commits passed CI after failing, with no new commit",
           "figureTone": "muted",
           "bars": [],
           "unknowns": [
             {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
+              "what": "Changed CI results",
+              "why": "no CI result was recorded with its commit"
             }
           ],
           "note": null,
-          "coverage": "2 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "coverage": "2 runs",
+          "cardLabel": "whether a check passes on code it failed",
+          "line": "No CI result was recorded with its commit",
           "notKnown": 1
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "2 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 2 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -1581,7 +1559,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 19 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "30d|vinaya-strict": {
@@ -1639,7 +1617,7 @@
           "tone": "foreground"
         },
         {
-          "value": "13",
+          "value": "11",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -1855,28 +1833,28 @@
           "id": "q5",
           "number": "Q5",
           "question": "Does the product catch anything?",
-          "figure": "304",
+          "figure": "327",
           "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "check failures",
-              "value": "118",
-              "share": 0.38436482084690554,
+              "value": "141",
+              "share": 0.42727272727272725,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "findings gone a round later",
               "value": "186",
-              "share": 0.6058631921824105,
+              "share": 0.5636363636363636,
               "tone": "success",
               "state": "known"
             },
             {
               "label": "escapes: reverts",
               "value": "3",
-              "share": 0.009771986970684038,
+              "share": 0.00909090909090909,
               "tone": "warning",
               "state": "known"
             }
@@ -1887,15 +1865,15 @@
           "cardLabel": "things caught: failed checks and findings gone a round later",
           "segments": [
             {
-              "share": 0.38436482084690554,
+              "share": 0.42727272727272725,
               "tone": "destructive"
             },
             {
-              "share": 0.6058631921824105,
+              "share": 0.5636363636363636,
               "tone": "success"
             }
           ],
-          "line": "118 failed checks, 186 findings gone",
+          "line": "141 failed checks, 186 findings gone",
           "notKnown": 0
         },
         {
@@ -1903,34 +1881,41 @@
           "number": "Q6",
           "question": "Which checks fail most often?",
           "figure": "unit tests",
-          "figureLabel": "56 of 118 check failures",
+          "figureLabel": "56 of 141 check failures",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "unit tests",
               "value": "56 failures",
-              "share": 0.4745762711864407,
+              "share": 0.3971631205673759,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "type check",
               "value": "37 failures",
-              "share": 0.3135593220338983,
+              "share": 0.2624113475177305,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "doc coverage",
               "value": "17 failures",
-              "share": 0.1440677966101695,
+              "share": 0.12056737588652482,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "lint",
-              "value": "8 failures",
-              "share": 0.06779661016949153,
+              "label": "Build, lint & typecheck",
+              "value": "14 failures",
+              "share": 0.09929078014184398,
+              "tone": "destructive",
+              "state": "known"
+            },
+            {
+              "label": "Sandbox conformance (Linux)",
+              "value": "9 failures",
+              "share": 0.06382978723404255,
               "tone": "destructive",
               "state": "known"
             }
@@ -1947,10 +1932,10 @@
           ],
           "note": null,
           "coverage": "185 runs ran checks · 7,140 ran, 7,022 passed",
-          "cardLabel": "fails most: 56 of 118 failures",
+          "cardLabel": "fails most: 56 of 141 failures",
           "segments": [
             {
-              "share": 0.4745762711864407,
+              "share": 0.3971631205673759,
               "tone": "destructive"
             }
           ],
@@ -1960,71 +1945,58 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
-          "figure": null,
-          "figureLabel": "whether a check answers the same twice",
-          "figureTone": "muted",
+          "question": "Which checks fail, then pass on the same code?",
+          "figure": "23",
+          "figureLabel": "commits passed CI after failing, with no new commit",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "unit tests",
-              "value": "56 failures · v1.9.2",
-              "share": 0.4745762711864407,
-              "tone": "muted",
+              "label": "Build, lint & typecheck",
+              "value": "14 commits",
+              "share": 0.07567567567567568,
+              "tone": "warning",
               "state": "known"
             },
             {
-              "label": "type check",
-              "value": "37 failures · v1.4.0",
-              "share": 0.3135593220338983,
-              "tone": "muted",
-              "state": "known"
-            },
-            {
-              "label": "doc coverage",
-              "value": "17 failures · v0.7.0",
-              "share": 0.1440677966101695,
-              "tone": "muted",
-              "state": "known"
-            },
-            {
-              "label": "lint",
-              "value": "8 failures · v2.1.3",
-              "share": 0.06779661016949153,
-              "tone": "muted",
+              "label": "Sandbox conformance (Linux)",
+              "value": "9 commits",
+              "share": 0.04864864864864865,
+              "tone": "warning",
               "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
-            }
-          ],
+          "unknowns": [],
           "note": null,
-          "coverage": "185 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
-          "notKnown": 1
+          "coverage": "185 runs",
+          "segments": [
+            {
+              "share": 0.12432432432432433,
+              "tone": "warning"
+            }
+          ],
+          "line": "of 185 commits with a CI result",
+          "notKnown": 0
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": "6",
-          "figureLabel": "findings came back in a later round",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "3",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
           "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "3 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "3 runs",
               "share": 0.016216216216216217,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "6 findings",
-              "share": 1,
-              "tone": "warning",
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
               "state": "known"
             }
           ],
@@ -2037,8 +2009,8 @@
               "tone": "destructive"
             }
           ],
-          "line": "3 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 185 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -2180,7 +2152,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 13 reasons are not known. 6 escapes recorded.",
+      "footLine": "11 answers from 1 process. 11 reasons are not known. 6 escapes recorded.",
       "gap": null
     },
     "30d|superpowers": {
@@ -2238,7 +2210,7 @@
           "tone": "foreground"
         },
         {
-          "value": "21",
+          "value": "20",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -2515,56 +2487,51 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
+          "question": "Which checks fail, then pass on the same code?",
           "figure": null,
-          "figureLabel": "whether a check answers the same twice",
+          "figureLabel": "commits passed CI after failing, with no new commit",
           "figureTone": "muted",
           "bars": [],
           "unknowns": [
             {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
+              "what": "Changed CI results",
+              "why": "no CI result was recorded with its commit"
             }
           ],
           "note": null,
-          "coverage": "18 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "coverage": "18 runs",
+          "cardLabel": "whether a check passes on code it failed",
+          "line": "No CI result was recorded with its commit",
           "notKnown": 1
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "18 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 18 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -2677,7 +2644,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "30d|gsd": {
@@ -2735,7 +2702,7 @@
           "tone": "foreground"
         },
         {
-          "value": "20",
+          "value": "19",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -3012,56 +2979,51 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
+          "question": "Which checks fail, then pass on the same code?",
           "figure": null,
-          "figureLabel": "whether a check answers the same twice",
+          "figureLabel": "commits passed CI after failing, with no new commit",
           "figureTone": "muted",
           "bars": [],
           "unknowns": [
             {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
+              "what": "Changed CI results",
+              "why": "no CI result was recorded with its commit"
             }
           ],
           "note": null,
-          "coverage": "11 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "coverage": "11 runs",
+          "cardLabel": "whether a check passes on code it failed",
+          "line": "No CI result was recorded with its commit",
           "notKnown": 1
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "11 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 11 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -3174,7 +3136,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 19 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "90d|vinaya-strict": {
@@ -3232,7 +3194,7 @@
           "tone": "foreground"
         },
         {
-          "value": "13",
+          "value": "11",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -3448,28 +3410,28 @@
           "id": "q5",
           "number": "Q5",
           "question": "Does the product catch anything?",
-          "figure": "654",
+          "figure": "696",
           "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "check failures",
-              "value": "265",
-              "share": 0.4003021148036254,
+              "value": "307",
+              "share": 0.43607954545454547,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "findings gone a round later",
               "value": "389",
-              "share": 0.5876132930513596,
+              "share": 0.5525568181818182,
               "tone": "success",
               "state": "known"
             },
             {
               "label": "escapes: reverts",
               "value": "8",
-              "share": 0.012084592145015106,
+              "share": 0.011363636363636364,
               "tone": "warning",
               "state": "known"
             }
@@ -3480,15 +3442,15 @@
           "cardLabel": "things caught: failed checks and findings gone a round later",
           "segments": [
             {
-              "share": 0.4003021148036254,
+              "share": 0.43607954545454547,
               "tone": "destructive"
             },
             {
-              "share": 0.5876132930513596,
+              "share": 0.5525568181818182,
               "tone": "success"
             }
           ],
-          "line": "265 failed checks, 389 findings gone",
+          "line": "307 failed checks, 389 findings gone",
           "notKnown": 0
         },
         {
@@ -3496,34 +3458,41 @@
           "number": "Q6",
           "question": "Which checks fail most often?",
           "figure": "unit tests",
-          "figureLabel": "121 of 265 check failures",
+          "figureLabel": "121 of 307 check failures",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "unit tests",
               "value": "121 failures",
-              "share": 0.45660377358490567,
+              "share": 0.3941368078175896,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "type check",
               "value": "86 failures",
-              "share": 0.32452830188679244,
+              "share": 0.28013029315960913,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "doc coverage",
               "value": "35 failures",
-              "share": 0.1320754716981132,
+              "share": 0.11400651465798045,
+              "tone": "destructive",
+              "state": "known"
+            },
+            {
+              "label": "Build, lint & typecheck",
+              "value": "25 failures",
+              "share": 0.08143322475570032,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "lint",
               "value": "23 failures",
-              "share": 0.08679245283018867,
+              "share": 0.0749185667752443,
               "tone": "destructive",
               "state": "known"
             }
@@ -3540,10 +3509,10 @@
           ],
           "note": null,
           "coverage": "370 runs ran checks · 15,092 ran, 14,827 passed",
-          "cardLabel": "fails most: 121 of 265 failures",
+          "cardLabel": "fails most: 121 of 307 failures",
           "segments": [
             {
-              "share": 0.45660377358490567,
+              "share": 0.3941368078175896,
               "tone": "destructive"
             }
           ],
@@ -3553,71 +3522,58 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
-          "figure": null,
-          "figureLabel": "whether a check answers the same twice",
-          "figureTone": "muted",
+          "question": "Which checks fail, then pass on the same code?",
+          "figure": "42",
+          "figureLabel": "commits passed CI after failing, with no new commit",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "unit tests",
-              "value": "121 failures · v1.9.2",
-              "share": 0.45660377358490567,
-              "tone": "muted",
+              "label": "Build, lint & typecheck",
+              "value": "25 commits",
+              "share": 0.06756756756756757,
+              "tone": "warning",
               "state": "known"
             },
             {
-              "label": "type check",
-              "value": "86 failures · v1.4.0",
-              "share": 0.32452830188679244,
-              "tone": "muted",
-              "state": "known"
-            },
-            {
-              "label": "doc coverage",
-              "value": "35 failures · v0.7.0",
-              "share": 0.1320754716981132,
-              "tone": "muted",
-              "state": "known"
-            },
-            {
-              "label": "lint",
-              "value": "23 failures · v2.1.3",
-              "share": 0.08679245283018867,
-              "tone": "muted",
+              "label": "Sandbox conformance (Linux)",
+              "value": "17 commits",
+              "share": 0.04594594594594595,
+              "tone": "warning",
               "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
-            }
-          ],
+          "unknowns": [],
           "note": null,
-          "coverage": "370 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
-          "notKnown": 1
+          "coverage": "370 runs",
+          "segments": [
+            {
+              "share": 0.11351351351351352,
+              "tone": "warning"
+            }
+          ],
+          "line": "of 370 commits with a CI result",
+          "notKnown": 0
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": "17",
-          "figureLabel": "findings came back in a later round",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "8",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
           "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "8 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "8 runs",
               "share": 0.021621621621621623,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "17 findings",
-              "share": 1,
-              "tone": "warning",
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
               "state": "known"
             }
           ],
@@ -3630,8 +3586,8 @@
               "tone": "destructive"
             }
           ],
-          "line": "8 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 370 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -3780,7 +3736,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 13 reasons are not known. 13 escapes recorded.",
+      "footLine": "11 answers from 1 process. 11 reasons are not known. 13 escapes recorded.",
       "gap": null
     },
     "90d|superpowers": {
@@ -3838,7 +3794,7 @@
           "tone": "foreground"
         },
         {
-          "value": "21",
+          "value": "20",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -4115,56 +4071,51 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
+          "question": "Which checks fail, then pass on the same code?",
           "figure": null,
-          "figureLabel": "whether a check answers the same twice",
+          "figureLabel": "commits passed CI after failing, with no new commit",
           "figureTone": "muted",
           "bars": [],
           "unknowns": [
             {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
+              "what": "Changed CI results",
+              "why": "no CI result was recorded with its commit"
             }
           ],
           "note": null,
-          "coverage": "54 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "coverage": "54 runs",
+          "cardLabel": "whether a check passes on code it failed",
+          "line": "No CI result was recorded with its commit",
           "notKnown": 1
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "54 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 54 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -4284,7 +4235,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "90d|gsd": {
@@ -4342,7 +4293,7 @@
           "tone": "foreground"
         },
         {
-          "value": "21",
+          "value": "20",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -4619,56 +4570,51 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
+          "question": "Which checks fail, then pass on the same code?",
           "figure": null,
-          "figureLabel": "whether a check answers the same twice",
+          "figureLabel": "commits passed CI after failing, with no new commit",
           "figureTone": "muted",
           "bars": [],
           "unknowns": [
             {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
+              "what": "Changed CI results",
+              "why": "no CI result was recorded with its commit"
             }
           ],
           "note": null,
-          "coverage": "30 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "coverage": "30 runs",
+          "cardLabel": "whether a check passes on code it failed",
+          "line": "No CI result was recorded with its commit",
           "notKnown": 1
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "30 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 30 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -4788,7 +4734,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "all|vinaya-strict": {
@@ -4846,7 +4792,7 @@
           "tone": "foreground"
         },
         {
-          "value": "13",
+          "value": "11",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -5062,28 +5008,28 @@
           "id": "q5",
           "number": "Q5",
           "question": "Does the product catch anything?",
-          "figure": "654",
+          "figure": "696",
           "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "check failures",
-              "value": "265",
-              "share": 0.4003021148036254,
+              "value": "307",
+              "share": 0.43607954545454547,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "findings gone a round later",
               "value": "389",
-              "share": 0.5876132930513596,
+              "share": 0.5525568181818182,
               "tone": "success",
               "state": "known"
             },
             {
               "label": "escapes: reverts",
               "value": "8",
-              "share": 0.012084592145015106,
+              "share": 0.011363636363636364,
               "tone": "warning",
               "state": "known"
             }
@@ -5094,15 +5040,15 @@
           "cardLabel": "things caught: failed checks and findings gone a round later",
           "segments": [
             {
-              "share": 0.4003021148036254,
+              "share": 0.43607954545454547,
               "tone": "destructive"
             },
             {
-              "share": 0.5876132930513596,
+              "share": 0.5525568181818182,
               "tone": "success"
             }
           ],
-          "line": "265 failed checks, 389 findings gone",
+          "line": "307 failed checks, 389 findings gone",
           "notKnown": 0
         },
         {
@@ -5110,34 +5056,41 @@
           "number": "Q6",
           "question": "Which checks fail most often?",
           "figure": "unit tests",
-          "figureLabel": "121 of 265 check failures",
+          "figureLabel": "121 of 307 check failures",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "unit tests",
               "value": "121 failures",
-              "share": 0.45660377358490567,
+              "share": 0.3941368078175896,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "type check",
               "value": "86 failures",
-              "share": 0.32452830188679244,
+              "share": 0.28013029315960913,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "doc coverage",
               "value": "35 failures",
-              "share": 0.1320754716981132,
+              "share": 0.11400651465798045,
+              "tone": "destructive",
+              "state": "known"
+            },
+            {
+              "label": "Build, lint & typecheck",
+              "value": "25 failures",
+              "share": 0.08143322475570032,
               "tone": "destructive",
               "state": "known"
             },
             {
               "label": "lint",
               "value": "23 failures",
-              "share": 0.08679245283018867,
+              "share": 0.0749185667752443,
               "tone": "destructive",
               "state": "known"
             }
@@ -5154,10 +5107,10 @@
           ],
           "note": null,
           "coverage": "370 runs ran checks · 15,092 ran, 14,827 passed",
-          "cardLabel": "fails most: 121 of 265 failures",
+          "cardLabel": "fails most: 121 of 307 failures",
           "segments": [
             {
-              "share": 0.45660377358490567,
+              "share": 0.3941368078175896,
               "tone": "destructive"
             }
           ],
@@ -5167,71 +5120,58 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
-          "figure": null,
-          "figureLabel": "whether a check answers the same twice",
-          "figureTone": "muted",
+          "question": "Which checks fail, then pass on the same code?",
+          "figure": "42",
+          "figureLabel": "commits passed CI after failing, with no new commit",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "unit tests",
-              "value": "121 failures · v1.9.2",
-              "share": 0.45660377358490567,
-              "tone": "muted",
+              "label": "Build, lint & typecheck",
+              "value": "25 commits",
+              "share": 0.06756756756756757,
+              "tone": "warning",
               "state": "known"
             },
             {
-              "label": "type check",
-              "value": "86 failures · v1.4.0",
-              "share": 0.32452830188679244,
-              "tone": "muted",
-              "state": "known"
-            },
-            {
-              "label": "doc coverage",
-              "value": "35 failures · v0.7.0",
-              "share": 0.1320754716981132,
-              "tone": "muted",
-              "state": "known"
-            },
-            {
-              "label": "lint",
-              "value": "23 failures · v2.1.3",
-              "share": 0.08679245283018867,
-              "tone": "muted",
+              "label": "Sandbox conformance (Linux)",
+              "value": "17 commits",
+              "share": 0.04594594594594595,
+              "tone": "warning",
               "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
-            }
-          ],
+          "unknowns": [],
           "note": null,
-          "coverage": "370 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
-          "notKnown": 1
+          "coverage": "370 runs",
+          "segments": [
+            {
+              "share": 0.11351351351351352,
+              "tone": "warning"
+            }
+          ],
+          "line": "of 370 commits with a CI result",
+          "notKnown": 0
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": "17",
-          "figureLabel": "findings came back in a later round",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "8",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
           "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "8 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "8 runs",
               "share": 0.021621621621621623,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "17 findings",
-              "share": 1,
-              "tone": "warning",
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
               "state": "known"
             }
           ],
@@ -5244,8 +5184,8 @@
               "tone": "destructive"
             }
           ],
-          "line": "8 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 370 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -5394,7 +5334,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 13 reasons are not known. 13 escapes recorded.",
+      "footLine": "11 answers from 1 process. 11 reasons are not known. 13 escapes recorded.",
       "gap": null
     },
     "all|superpowers": {
@@ -5452,7 +5392,7 @@
           "tone": "foreground"
         },
         {
-          "value": "21",
+          "value": "20",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -5729,56 +5669,51 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
+          "question": "Which checks fail, then pass on the same code?",
           "figure": null,
-          "figureLabel": "whether a check answers the same twice",
+          "figureLabel": "commits passed CI after failing, with no new commit",
           "figureTone": "muted",
           "bars": [],
           "unknowns": [
             {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
+              "what": "Changed CI results",
+              "why": "no CI result was recorded with its commit"
             }
           ],
           "note": null,
-          "coverage": "54 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "coverage": "54 runs",
+          "cardLabel": "whether a check passes on code it failed",
+          "line": "No CI result was recorded with its commit",
           "notKnown": 1
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "54 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 54 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -5898,7 +5833,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     },
     "all|gsd": {
@@ -5956,7 +5891,7 @@
           "tone": "foreground"
         },
         {
-          "value": "21",
+          "value": "20",
           "label": "REASONS UNKNOWN",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
@@ -6233,56 +6168,51 @@
         {
           "id": "q7",
           "number": "Q7",
-          "question": "Are checks deterministic?",
+          "question": "Which checks fail, then pass on the same code?",
           "figure": null,
-          "figureLabel": "whether a check answers the same twice",
+          "figureLabel": "commits passed CI after failing, with no new commit",
           "figureTone": "muted",
           "bars": [],
           "unknowns": [
             {
-              "what": "Determinism",
-              "why": "no input fingerprint is recorded, and the recorded check version is one constant"
+              "what": "Changed CI results",
+              "why": "no CI result was recorded with its commit"
             }
           ],
           "note": null,
-          "coverage": "30 runs · failures by check version",
-          "line": "No input fingerprint is recorded, and the recorded check version is one constant",
+          "coverage": "30 runs",
+          "cardLabel": "whether a check passes on code it failed",
+          "line": "No CI result was recorded with its commit",
           "notKnown": 1
         },
         {
           "id": "q8",
           "number": "Q8",
-          "question": "Which findings recur?",
-          "figure": null,
-          "figureLabel": "findings came back in a later round",
-          "figureTone": "muted",
+          "question": "Which runs stop on a finding that was not fixed?",
+          "figure": "0",
+          "figureLabel": "runs stopped on a finding not fixed or come back",
+          "figureTone": "foreground",
           "bars": [
             {
-              "label": "same finding stop",
-              "value": "0 runs ended on it",
+              "label": "same finding, not fixed",
+              "value": "0 runs",
               "share": 0,
               "tone": "destructive",
               "state": "known"
             },
             {
-              "label": "recurring findings",
-              "value": "unknown",
-              "share": null,
-              "tone": "muted",
-              "state": "unknown"
+              "label": "fixed finding came back",
+              "value": "0 runs",
+              "share": 0,
+              "tone": "destructive",
+              "state": "known"
             }
           ],
-          "unknowns": [
-            {
-              "what": "Recurring findings",
-              "why": "no findings comparison lists one, and a run of an older version could not list any"
-            }
-          ],
+          "unknowns": [],
           "note": null,
           "coverage": "30 runs",
-          "cardLabel": "whether findings come back in a later round",
-          "line": "0 runs ended on the same finding",
-          "notKnown": 1
+          "line": "of 30 runs",
+          "notKnown": 0
         },
         {
           "id": "q9",
@@ -6402,7 +6332,7 @@
           "notKnown": 2
         }
       ],
-      "footLine": "11 answers from 1 process. 21 reasons are not known. Escapes are not recorded.",
+      "footLine": "11 answers from 1 process. 20 reasons are not known. Escapes are not recorded.",
       "gap": null
     }
   },
@@ -7724,28 +7654,28 @@
         "id": "q5",
         "number": "Q5",
         "question": "Does the product catch anything?",
-        "figure": "304",
+        "figure": "327",
         "figureLabel": "failed checks, and findings gone a round later",
         "figureTone": "foreground",
         "bars": [
           {
             "label": "check failures",
-            "value": "118",
-            "share": 0.38436482084690554,
+            "value": "141",
+            "share": 0.42727272727272725,
             "tone": "destructive",
             "state": "known"
           },
           {
             "label": "findings gone a round later",
             "value": "186",
-            "share": 0.6058631921824105,
+            "share": 0.5636363636363636,
             "tone": "success",
             "state": "known"
           },
           {
             "label": "escapes: reverts",
             "value": "3",
-            "share": 0.009771986970684038,
+            "share": 0.00909090909090909,
             "tone": "warning",
             "state": "known"
           }
@@ -7756,15 +7686,15 @@
         "cardLabel": "things caught: failed checks and findings gone a round later",
         "segments": [
           {
-            "share": 0.38436482084690554,
+            "share": 0.42727272727272725,
             "tone": "destructive"
           },
           {
-            "share": 0.6058631921824105,
+            "share": 0.5636363636363636,
             "tone": "success"
           }
         ],
-        "line": "118 failed checks, 186 findings gone",
+        "line": "141 failed checks, 186 findings gone",
         "notKnown": 0
       },
       "summary": "What the runs caught before merge, and what escaped after it. A finding counts once the next review round no longer raises it, which does not prove the change fixed it.",
@@ -7812,7 +7742,7 @@
           "cells": [
             {
               "kind": "text",
-              "text": "118",
+              "text": "141",
               "tone": "foreground"
             }
           ],
@@ -8021,34 +7951,41 @@
         "number": "Q6",
         "question": "Which checks fail most often?",
         "figure": "unit tests",
-        "figureLabel": "56 of 118 check failures",
+        "figureLabel": "56 of 141 check failures",
         "figureTone": "foreground",
         "bars": [
           {
             "label": "unit tests",
             "value": "56 failures",
-            "share": 0.4745762711864407,
+            "share": 0.3971631205673759,
             "tone": "destructive",
             "state": "known"
           },
           {
             "label": "type check",
             "value": "37 failures",
-            "share": 0.3135593220338983,
+            "share": 0.2624113475177305,
             "tone": "destructive",
             "state": "known"
           },
           {
             "label": "doc coverage",
             "value": "17 failures",
-            "share": 0.1440677966101695,
+            "share": 0.12056737588652482,
             "tone": "destructive",
             "state": "known"
           },
           {
-            "label": "lint",
-            "value": "8 failures",
-            "share": 0.06779661016949153,
+            "label": "Build, lint & typecheck",
+            "value": "14 failures",
+            "share": 0.09929078014184398,
+            "tone": "destructive",
+            "state": "known"
+          },
+          {
+            "label": "Sandbox conformance (Linux)",
+            "value": "9 failures",
+            "share": 0.06382978723404255,
             "tone": "destructive",
             "state": "known"
           }
@@ -8065,10 +8002,10 @@
         ],
         "note": null,
         "coverage": "185 runs ran checks · 7,140 ran, 7,022 passed",
-        "cardLabel": "fails most: 56 of 118 failures",
+        "cardLabel": "fails most: 56 of 141 failures",
         "segments": [
           {
-            "share": 0.4745762711864407,
+            "share": 0.3971631205673759,
             "tone": "destructive"
           }
         ],
@@ -8320,6 +8257,142 @@
           ]
         },
         {
+          "key": "Build, lint & typecheck",
+          "cells": [
+            {
+              "kind": "text",
+              "text": "14 failures",
+              "tone": "foreground"
+            }
+          ],
+          "runCount": 14,
+          "runs": [
+            {
+              "id": "demo-0000-2640",
+              "state": "green",
+              "title": "Task #2640",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2640",
+              "taskNumber": 2640,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "2 rounds",
+              "time": "12m 09s"
+            },
+            {
+              "id": "demo-0025-2574",
+              "state": "green",
+              "title": "Task #2574",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2574",
+              "taskNumber": 2574,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "2 rounds",
+              "time": "33m 01s"
+            },
+            {
+              "id": "demo-0041-2560",
+              "state": "green",
+              "title": "Task #2560",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2560",
+              "taskNumber": 2560,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "2 rounds",
+              "time": "10m 36s"
+            },
+            {
+              "id": "demo-0049-2553",
+              "state": "green",
+              "title": "Task #2553",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2553",
+              "taskNumber": 2553,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "1 round",
+              "time": "9m 24s"
+            },
+            {
+              "id": "demo-0050-2552",
+              "state": "green",
+              "title": "Task #2552",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2552",
+              "taskNumber": 2552,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "1 round",
+              "time": "12m 09s"
+            }
+          ]
+        },
+        {
+          "key": "Sandbox conformance (Linux)",
+          "cells": [
+            {
+              "kind": "text",
+              "text": "9 failures",
+              "tone": "foreground"
+            }
+          ],
+          "runCount": 9,
+          "runs": [
+            {
+              "id": "demo-0005-2623",
+              "state": "green",
+              "title": "Task #2623",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2623",
+              "taskNumber": 2623,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "2 rounds",
+              "time": "9m 16s"
+            },
+            {
+              "id": "demo-0060-2543",
+              "state": "green",
+              "title": "Task #2543",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2543",
+              "taskNumber": 2543,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "2 rounds",
+              "time": "9m 58s"
+            },
+            {
+              "id": "demo-0089-2516",
+              "state": "green",
+              "title": "Task #2516",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2516",
+              "taskNumber": 2516,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "1 round",
+              "time": "3m 29s"
+            },
+            {
+              "id": "demo-0117-2493",
+              "state": "green",
+              "title": "Task #2493",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2493",
+              "taskNumber": 2493,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "1 round",
+              "time": "10m 37s"
+            },
+            {
+              "id": "demo-0160-2457",
+              "state": "stopped",
+              "title": "Task #2457",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2457",
+              "taskNumber": 2457,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "6 rounds",
+              "time": "57m 56s"
+            }
+          ]
+        },
+        {
           "key": "lint",
           "cells": [
             {
@@ -8395,52 +8468,39 @@
       "answer": {
         "id": "q7",
         "number": "Q7",
-        "question": "Are checks deterministic?",
-        "figure": null,
-        "figureLabel": "whether a check answers the same twice",
-        "figureTone": "muted",
+        "question": "Which checks fail, then pass on the same code?",
+        "figure": "23",
+        "figureLabel": "commits passed CI after failing, with no new commit",
+        "figureTone": "foreground",
         "bars": [
           {
-            "label": "unit tests",
-            "value": "56 failures · v1.9.2",
-            "share": 0.4745762711864407,
-            "tone": "muted",
+            "label": "Build, lint & typecheck",
+            "value": "14 commits",
+            "share": 0.07567567567567568,
+            "tone": "warning",
             "state": "known"
           },
           {
-            "label": "type check",
-            "value": "37 failures · v1.4.0",
-            "share": 0.3135593220338983,
-            "tone": "muted",
-            "state": "known"
-          },
-          {
-            "label": "doc coverage",
-            "value": "17 failures · v0.7.0",
-            "share": 0.1440677966101695,
-            "tone": "muted",
-            "state": "known"
-          },
-          {
-            "label": "lint",
-            "value": "8 failures · v2.1.3",
-            "share": 0.06779661016949153,
-            "tone": "muted",
+            "label": "Sandbox conformance (Linux)",
+            "value": "9 commits",
+            "share": 0.04864864864864865,
+            "tone": "warning",
             "state": "known"
           }
         ],
-        "unknowns": [
-          {
-            "what": "Determinism",
-            "why": "no input fingerprint is recorded, and the recorded check version is one constant"
-          }
-        ],
+        "unknowns": [],
         "note": null,
-        "coverage": "185 runs · failures by check version",
-        "line": "No input fingerprint is recorded, and the recorded check version is one constant",
-        "notKnown": 1
+        "coverage": "185 runs",
+        "segments": [
+          {
+            "share": 0.12432432432432433,
+            "tone": "warning"
+          }
+        ],
+        "line": "of 185 commits with a CI result",
+        "notKnown": 0
       },
-      "summary": "Whether a check gives the same answer on the same input. The Log lists each check’s failures by version; it records no input fingerprint, so the answer itself stays unknown.",
+      "summary": "A check that failed in CI and passed later on the same commit. It does not show that any other check is deterministic: CI is read again only when its result changes. Vinaya Checks and vinaya check also read the pull request’s text, so their changes are left out.",
       "coverage": [
         {
           "value": "186",
@@ -8465,13 +8525,13 @@
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
-          "value": "1",
+          "value": "0",
           "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
-      "tableLabel": "Are checks deterministic?",
+      "tableLabel": "Which checks fail, then pass on the same code?",
       "keyLabel": "Check",
       "columns": [
         {
@@ -8481,15 +8541,15 @@
       ],
       "rows": [
         {
-          "key": "unit tests",
+          "key": "Build, lint & typecheck",
           "cells": [
             {
               "kind": "text",
-              "text": "56 failures · v1.9.2",
+              "text": "14 commits",
               "tone": "foreground"
             }
           ],
-          "runCount": 45,
+          "runCount": 14,
           "runs": [
             {
               "id": "demo-0000-2640",
@@ -8503,210 +8563,6 @@
               "time": "12m 09s"
             },
             {
-              "id": "demo-0003-2631",
-              "state": "green",
-              "title": "Task #2631",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2631",
-              "taskNumber": 2631,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "2 rounds",
-              "time": "5m 56s"
-            },
-            {
-              "id": "demo-0007-2618",
-              "state": "green",
-              "title": "Task #2618",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2618",
-              "taskNumber": 2618,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "3 rounds",
-              "time": "10m 13s"
-            },
-            {
-              "id": "demo-0009-2611",
-              "state": "green",
-              "title": "Task #2611",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2611",
-              "taskNumber": 2611,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "5 rounds",
-              "time": "19m 21s"
-            },
-            {
-              "id": "demo-0010-2609",
-              "state": "stopped",
-              "title": "Task #2609",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2609",
-              "taskNumber": 2609,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "3 rounds",
-              "time": "9m 28s"
-            }
-          ]
-        },
-        {
-          "key": "type check",
-          "cells": [
-            {
-              "kind": "text",
-              "text": "37 failures · v1.4.0",
-              "tone": "foreground"
-            }
-          ],
-          "runCount": 35,
-          "runs": [
-            {
-              "id": "demo-0009-2611",
-              "state": "green",
-              "title": "Task #2611",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2611",
-              "taskNumber": 2611,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "5 rounds",
-              "time": "19m 21s"
-            },
-            {
-              "id": "demo-0015-2597",
-              "state": "green",
-              "title": "Task #2597",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2597",
-              "taskNumber": 2597,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "5 rounds",
-              "time": "22m 24s"
-            },
-            {
-              "id": "demo-0024-2575",
-              "state": "green",
-              "title": "Task #2575",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2575",
-              "taskNumber": 2575,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "2 rounds",
-              "time": "28m 31s"
-            },
-            {
-              "id": "demo-0032-2567",
-              "state": "green",
-              "title": "Task #2567",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2567",
-              "taskNumber": 2567,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "2 rounds",
-              "time": "22m 20s"
-            },
-            {
-              "id": "demo-0043-2558",
-              "state": "green",
-              "title": "Task #2558",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2558",
-              "taskNumber": 2558,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "5 rounds",
-              "time": "19m 44s"
-            }
-          ]
-        },
-        {
-          "key": "doc coverage",
-          "cells": [
-            {
-              "kind": "text",
-              "text": "17 failures · v0.7.0",
-              "tone": "foreground"
-            }
-          ],
-          "runCount": 15,
-          "runs": [
-            {
-              "id": "demo-0032-2567",
-              "state": "green",
-              "title": "Task #2567",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2567",
-              "taskNumber": 2567,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "2 rounds",
-              "time": "22m 20s"
-            },
-            {
-              "id": "demo-0057-2546",
-              "state": "green",
-              "title": "Task #2546",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2546",
-              "taskNumber": 2546,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "3 rounds",
-              "time": "12m 45s"
-            },
-            {
-              "id": "demo-0073-2532",
-              "state": "green",
-              "title": "Task #2532",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2532",
-              "taskNumber": 2532,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "3 rounds",
-              "time": "14m 55s"
-            },
-            {
-              "id": "demo-0076-2529",
-              "state": "green",
-              "title": "Task #2529",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2529",
-              "taskNumber": 2529,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "3 rounds",
-              "time": "57m 00s"
-            },
-            {
-              "id": "demo-0088-2517",
-              "state": "green",
-              "title": "Task #2517",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2517",
-              "taskNumber": 2517,
-              "process": "vinaya strict 0.48.0",
-              "rounds": "2 rounds",
-              "time": "10m 23s"
-            }
-          ]
-        },
-        {
-          "key": "lint",
-          "cells": [
-            {
-              "kind": "text",
-              "text": "8 failures · v2.1.3",
-              "tone": "foreground"
-            }
-          ],
-          "runCount": 8,
-          "runs": [
-            {
-              "id": "demo-0014-2599",
-              "state": "green",
-              "title": "Task #2599",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2599",
-              "taskNumber": 2599,
-              "process": "vinaya strict 0.49.2",
-              "rounds": "3 rounds",
-              "time": "9m 12s"
-            },
-            {
               "id": "demo-0025-2574",
               "state": "green",
               "title": "Task #2574",
@@ -8718,37 +8574,105 @@
               "time": "33m 01s"
             },
             {
-              "id": "demo-0040-2561",
+              "id": "demo-0041-2560",
               "state": "green",
-              "title": "Task #2561",
+              "title": "Task #2560",
               "repository": "atta-labs/vinaya",
-              "reference": "#2561",
-              "taskNumber": 2561,
+              "reference": "#2560",
+              "taskNumber": 2560,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "2 rounds",
+              "time": "10m 36s"
+            },
+            {
+              "id": "demo-0049-2553",
+              "state": "green",
+              "title": "Task #2553",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2553",
+              "taskNumber": 2553,
               "process": "vinaya strict 0.49.2",
               "rounds": "1 round",
-              "time": "8m 27s"
+              "time": "9m 24s"
             },
             {
-              "id": "demo-0092-2514",
-              "state": "stopped",
-              "title": "Task #2514",
+              "id": "demo-0050-2552",
+              "state": "green",
+              "title": "Task #2552",
               "repository": "atta-labs/vinaya",
-              "reference": "#2514",
-              "taskNumber": 2514,
+              "reference": "#2552",
+              "taskNumber": 2552,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "1 round",
+              "time": "12m 09s"
+            }
+          ]
+        },
+        {
+          "key": "Sandbox conformance (Linux)",
+          "cells": [
+            {
+              "kind": "text",
+              "text": "9 commits",
+              "tone": "foreground"
+            }
+          ],
+          "runCount": 9,
+          "runs": [
+            {
+              "id": "demo-0005-2623",
+              "state": "green",
+              "title": "Task #2623",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2623",
+              "taskNumber": 2623,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "2 rounds",
+              "time": "9m 16s"
+            },
+            {
+              "id": "demo-0060-2543",
+              "state": "green",
+              "title": "Task #2543",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2543",
+              "taskNumber": 2543,
+              "process": "vinaya strict 0.49.2",
+              "rounds": "2 rounds",
+              "time": "9m 58s"
+            },
+            {
+              "id": "demo-0089-2516",
+              "state": "green",
+              "title": "Task #2516",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2516",
+              "taskNumber": 2516,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "1 round",
+              "time": "3m 29s"
+            },
+            {
+              "id": "demo-0117-2493",
+              "state": "green",
+              "title": "Task #2493",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2493",
+              "taskNumber": 2493,
+              "process": "vinaya strict 0.48.0",
+              "rounds": "1 round",
+              "time": "10m 37s"
+            },
+            {
+              "id": "demo-0160-2457",
+              "state": "stopped",
+              "title": "Task #2457",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2457",
+              "taskNumber": 2457,
               "process": "vinaya strict 0.48.0",
               "rounds": "6 rounds",
-              "time": "58m 15s"
-            },
-            {
-              "id": "demo-0129-2483",
-              "state": "green",
-              "title": "Task #2483",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2483",
-              "taskNumber": 2483,
-              "process": "vinaya strict 0.48.0",
-              "rounds": "2 rounds",
-              "time": "13m 17s"
+              "time": "57m 56s"
             }
           ]
         }
@@ -8760,23 +8684,23 @@
       "answer": {
         "id": "q8",
         "number": "Q8",
-        "question": "Which findings recur?",
-        "figure": "6",
-        "figureLabel": "findings came back in a later round",
+        "question": "Which runs stop on a finding that was not fixed?",
+        "figure": "3",
+        "figureLabel": "runs stopped on a finding not fixed or come back",
         "figureTone": "foreground",
         "bars": [
           {
-            "label": "same finding stop",
-            "value": "3 runs ended on it",
+            "label": "same finding, not fixed",
+            "value": "3 runs",
             "share": 0.016216216216216217,
             "tone": "destructive",
             "state": "known"
           },
           {
-            "label": "recurring findings",
-            "value": "6 findings",
-            "share": 1,
-            "tone": "warning",
+            "label": "fixed finding came back",
+            "value": "0 runs",
+            "share": 0,
+            "tone": "destructive",
             "state": "known"
           }
         ],
@@ -8789,10 +8713,10 @@
             "tone": "destructive"
           }
         ],
-        "line": "3 runs ended on the same finding",
-        "notKnown": 1
+        "line": "of 185 runs",
+        "notKnown": 0
       },
-      "summary": "Findings a later round raised again, and the runs whose last stop was the same finding coming back.",
+      "summary": "Runs the loop stopped because a finding was not fixed, or was fixed and came back. Repeated findings are not listed: the Log matches findings by their wording, so a reworded repeat reads as new.",
       "coverage": [
         {
           "value": "186",
@@ -8817,14 +8741,14 @@
           "hint": "Finished, but named no task, plan task or phase"
         },
         {
-          "value": "1",
+          "value": "0",
           "label": "Reasons unknown",
           "tone": "muted",
           "hint": "Each reason a figure could not be read, counted once however many runs it touches"
         }
       ],
-      "tableLabel": "Which findings recur?",
-      "keyLabel": "Key",
+      "tableLabel": "Which runs stop on a finding that was not fixed?",
+      "keyLabel": "Stop",
       "columns": [
         {
           "label": "Value",
@@ -8833,11 +8757,11 @@
       ],
       "rows": [
         {
-          "key": "same finding stop",
+          "key": "same finding, not fixed",
           "cells": [
             {
               "kind": "text",
-              "text": "3 runs ended on it",
+              "text": "3 runs",
               "tone": "foreground"
             }
           ],
@@ -8879,72 +8803,16 @@
           ]
         },
         {
-          "key": "recurring findings",
+          "key": "fixed finding came back",
           "cells": [
             {
               "kind": "text",
-              "text": "6 findings",
+              "text": "0 runs",
               "tone": "foreground"
             }
           ],
-          "runCount": 6,
-          "runs": [
-            {
-              "id": "demo-0085-2520",
-              "state": "green",
-              "title": "Task #2520",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2520",
-              "taskNumber": 2520,
-              "process": "vinaya strict 0.48.0",
-              "rounds": "4 rounds",
-              "time": "25m 17s"
-            },
-            {
-              "id": "demo-0103-2504",
-              "state": "stopped",
-              "title": "Task #2504",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2504",
-              "taskNumber": 2504,
-              "process": "vinaya strict 0.48.0",
-              "rounds": "6 rounds",
-              "time": "1h 07m"
-            },
-            {
-              "id": "demo-0135-2478",
-              "state": "paused",
-              "title": "Task #2478",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2478",
-              "taskNumber": 2478,
-              "process": "vinaya strict 0.48.0",
-              "rounds": "6 rounds",
-              "time": "55m 37s"
-            },
-            {
-              "id": "demo-0140-2474",
-              "state": "green",
-              "title": "Task #2474",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2474",
-              "taskNumber": 2474,
-              "process": "vinaya strict 0.48.0",
-              "rounds": "3 rounds",
-              "time": "56m 47s"
-            },
-            {
-              "id": "demo-0186-2434",
-              "state": "paused",
-              "title": "Task #2434",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2434",
-              "taskNumber": 2434,
-              "process": "vinaya strict 0.47.1",
-              "rounds": "6 rounds",
-              "time": "30m 58s"
-            }
-          ]
+          "runCount": 0,
+          "runs": []
         }
       ],
       "gap": null,

@@ -581,7 +581,16 @@ function beatsOf(plan: RunPlan, live = false): Beat[] {
     beat(4 * MINUTE, (log, now) => {
       ciStart = now
       log.run.stageChanged({ to: 'pr_opened', round: rounds })
-      log.change.opened({ change: String(pr), link: `https://github.com/${DEMO_REPOSITORY}/pull/${pr}` })
+      log.change.opened({
+        change: String(pr),
+        commit: commitOf(plan.runId),
+        link: `https://github.com/${DEMO_REPOSITORY}/pull/${pr}`
+      })
+      // Now and then a CI check fails and then passes on the same commit, with nothing pushed in between.
+      if (pr % 4 === 0) {
+        log.checks.ci({ result: 'red', failing: ['Build, lint & typecheck'] })
+        log.checks.notPassed({ name: 'Build, lint & typecheck', result: 'failed' })
+      }
       log.run.stageChanged({ to: 'required_ci', round: rounds })
     })
     beat(5_000, (log, now) => {

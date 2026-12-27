@@ -27,7 +27,10 @@ import {
 } from './answers-recorded'
 import { type Figure, known, type RunSummary, unknown } from './summary'
 
-const SAME_FINDING_RULE = 'same_finding'
+/** The stop rules of a loop that ended because a finding was not fixed, or was fixed and came back. */
+const REPEAT_RULES = ['same_finding', 'fixed_finding_returned'] as const
+/** Check names that also read the pull request's text, so a changed answer says nothing about the check itself. */
+const READS_PULL_REQUEST_TEXT = /^vinaya (checks$|check\b)/i
 const UNRECORDED_SEAT = 'unrecorded'
 
 /** A count and the runs it was built from. */
@@ -387,78 +390,107 @@ export function checkOutcomes(summaries: readonly RunSummary[]): ChecksAnswer {
 }
 
 // ---------------------------------------------------------------------------
-// Question 7 — are checks deterministic?
+// Question 7 — which checks change their answer on the same code?
 
-const NO_FINGERPRINT_REASON = 'no input fingerprint is recorded'
-const ONE_VERSION_REASON = 'the recorded check version is one constant'
+const NO_CI_READING_REASON = 'no CI result was recorded with its commit'
 
-export type DeterminismAnswer = {
-  /** Ascending by check name. */
-  readonly failures: readonly CheckFailures[]
-  /** Always unknown: with no input fingerprint and one constant version, two runs of one input cannot be told apart. */
-  readonly determinism: Figure<never>
+export type ChangedCheck = { readonly check: string } & RunCount
+
+export type ChangedResultsAnswer = {
+  /**
+   * The commits where a check failed in CI and a later reading of the same commit no longer names it, over the
+   * commits that have a CI reading. Zero is a known figure; unknown only when no reading names its commit. It does not
+   * say that any check is deterministic: a commit read once cannot show a change.
+   */
+  readonly changed: Figure<{
+    readonly commits: number
+    readonly commitsRead: number
+    /** Descending by commits, then by name; each commit counted once per check. */
+    readonly checks: readonly ChangedCheck[]
+    readonly runIds: readonly string[]
+  }>
   readonly coverage: Coverage
 }
 
-/** Question 7: the failing checks by name; determinism itself stays unknown. */
-export function determinism(summaries: readonly RunSummary[]): DeterminismAnswer {
+/** Question 7: the commits whose CI result went from failed to passed with no new commit. */
+export function changedResults(summaries: readonly RunSummary[]): ChangedResultsAnswer {
   const parts = partition(summaries)
   const unknowns: UnknownFigure[] = []
-  const failures = failuresByCheck(parts.used, unknowns)
-  unknowns.push({ figure: 'determinism', reason: NO_FINGERPRINT_REASON })
-  unknowns.push({ figure: 'determinism', reason: ONE_VERSION_REASON })
-  return {
-    failures,
-    determinism: unknown(`${NO_FINGERPRINT_REASON}, and ${ONE_VERSION_REASON}`),
-    coverage: coverageOf(summaries, parts, unknowns)
+  // Two writers, or two runs, can record the same reading: a change is counted once per commit and check.
+  const byCommit = new Map<string, { atMs: number; failed: readonly string[]; run: string }[]>()
+  for (const { run, key } of parts.used)
+    for (const reading of run.ciReadings ?? [])
+      byCommit.set(reading.commit, [...(byCommit.get(reading.commit) ?? []), { ...reading, run: key }])
+
+  const perCheck = new Map<string, { commits: number; runs: Set<string> }>()
+  const changedCommits = new Set<string>()
+  for (const [commit, readings] of byCommit) {
+    const ordered = [...readings].sort((a, b) => a.atMs - b.atMs)
+    const changed = new Map<string, Set<string>>()
+    ordered.forEach((reading, at) => {
+      for (const name of reading.failed) {
+        if (READS_PULL_REQUEST_TEXT.test(name)) continue
+        const later = ordered.slice(at + 1).find((next) => next.atMs > reading.atMs && !next.failed.includes(name))
+        if (later) changed.set(name, (changed.get(name) ?? new Set()).add(reading.run).add(later.run))
+      }
+    })
+    for (const [name, runs] of changed) {
+      changedCommits.add(commit)
+      const entry = perCheck.get(name) ?? { commits: 0, runs: new Set<string>() }
+      entry.commits += 1
+      for (const id of runs) entry.runs.add(id)
+      perCheck.set(name, entry)
+    }
   }
+
+  const checks = sortedKeys(perCheck.keys())
+    .map((check): ChangedCheck => {
+      const entry = perCheck.get(check) as { commits: number; runs: Set<string> }
+      return { check, count: entry.commits, runIds: sortedKeys(entry.runs) }
+    })
+    .sort((a, b) => b.count - a.count || byText(a.check, b.check))
+  const changed: ChangedResultsAnswer['changed'] =
+    byCommit.size === 0
+      ? unknown(NO_CI_READING_REASON)
+      : known({
+          commits: changedCommits.size,
+          commitsRead: byCommit.size,
+          checks,
+          runIds: distinctKeys(checks.flatMap((c) => c.runIds))
+        })
+  if (!changed.known) unknowns.push({ figure: 'changedResults', reason: changed.reason })
+  return { changed, coverage: coverageOf(summaries, parts, unknowns) }
 }
 
 // ---------------------------------------------------------------------------
-// Question 8 — which findings recur?
+// Question 8 — which runs stop on a finding that was not fixed?
 
-const NO_IDS_IN_SUMMARY_REASON = 'the run summary counts findings by severity and holds no finding ids to match'
-
-export type RecurringFinding = {
-  readonly runId: string
-  readonly workRef: string
-  readonly round: number
-  readonly id: string
-  /** The severity the same round's verdict read for the id; the summary holds no ids, so it reads unknown. */
-  readonly severity: Figure<string>
-}
-
-export type RecurringAnswer = {
-  /** Ascending by work reference, run id, round, then id; unknown when no comparison lists a recurring id. */
-  readonly findings: Figure<readonly RecurringFinding[]>
-  /** Runs whose stop rule is `same_finding`. */
-  readonly sameFindingStops: Counted
+export type RepeatStopsAnswer = {
+  /** Runs that met one of the two repeat rules at any point, even if taken up again. Zero is a known figure. */
+  readonly stops: Counted
+  /** The same runs, by rule. */
+  readonly byRule: readonly { readonly rule: (typeof REPEAT_RULES)[number]; readonly runs: Counted }[]
   readonly coverage: Coverage
 }
 
-/** Question 8: the recurring finding ids the comparisons list, and the runs stopped on a repeated finding. */
-export function recurringFindings(summaries: readonly RunSummary[]): RecurringAnswer {
+/**
+ * Question 8: the runs that stopped because a finding was not fixed or came back. The findings comparisons are not
+ * read here: they match a finding by its wording, so a reworded repeat is listed as new.
+ */
+export function repeatStops(summaries: readonly RunSummary[]): RepeatStopsAnswer {
   const parts = partition(summaries)
-  const unknowns: UnknownFigure[] = []
-  const rows: RecurringFinding[] = []
-  for (const { run, key, workRef } of parts.used)
-    for (const round of run.roundSummaries) {
-      if (!round.comparison.known) continue
-      for (const id of round.comparison.value.recurring)
-        rows.push({ runId: key, workRef, round: round.number, id, severity: unknown(NO_IDS_IN_SUMMARY_REASON) })
-    }
-  rows.sort(
-    (a, b) => byText(a.workRef, b.workRef) || byText(a.runId, b.runId) || a.round - b.round || byText(a.id, b.id)
-  )
-  const findings: RecurringAnswer['findings'] = rows.length === 0 ? unknown(EMPTY_LISTS_REASON) : known(rows)
-  if (!findings.known) unknowns.push({ figure: 'recurringFindings', reason: findings.reason })
-  else unknowns.push({ figure: 'recurringFindings.severity', reason: NO_IDS_IN_SUMMARY_REASON })
+  const byRule = REPEAT_RULES.map((rule) => ({
+    rule,
+    runs: counted(
+      parts.used
+        .filter((u) => u.run.stopRulesMet?.includes(rule) || (u.run.stopRule.known && u.run.stopRule.value === rule))
+        .map((u) => u.key)
+    )
+  }))
   return {
-    findings,
-    sameFindingStops: counted(
-      parts.used.filter((u) => u.run.stopRule.known && u.run.stopRule.value === SAME_FINDING_RULE).map((u) => u.key)
-    ),
-    coverage: coverageOf(summaries, parts, unknowns)
+    stops: counted(distinctKeys(byRule.flatMap((r) => r.runs.runIds))),
+    byRule,
+    coverage: coverageOf(summaries, parts, [])
   }
 }
 

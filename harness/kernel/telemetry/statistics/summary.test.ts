@@ -472,8 +472,27 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     } else throw new Error('expected judged')
   })
 
-  test('the summary version is 15', () => {
-    expect(SUMMARY_VERSION).toBe(15)
+  test('keeps each CI result with the commit it was read on, in time order, and no other span', () => {
+    const ci = (time: number, commit: string | undefined, failed: string[]) =>
+      span(S.checks, time, time + 1, {
+        [A.checkWhere]: 'ci',
+        [A.failedNames]: failed,
+        ...(commit === undefined ? {} : { [A.workCommit]: commit })
+      })
+    const summary = summarizeRun([
+      ...baseRun(),
+      ci(130, 'c1', []),
+      ci(110, 'c1', ['unit', 'unit']),
+      ci(120, undefined, ['lint'])
+    ]) as NonNullable<ReturnType<typeof summarizeRun>>
+    expect(summary.ciReadings?.map((r) => [r.commit, r.failed])).toEqual([
+      ['c1', ['unit']],
+      ['c1', []]
+    ])
+  })
+
+  test('the summary version is 16', () => {
+    expect(SUMMARY_VERSION).toBe(16)
   })
 })
 

@@ -17,9 +17,9 @@ import {
 import {
   catchesAndEscapes,
   checkOutcomes,
-  determinism,
+  changedResults,
   outcomesByInstructionVersion,
-  recurringFindings,
+  repeatStops,
   strictnessBySeat
 } from './answers-partial'
 import type { RunSummary } from './summary'
@@ -39,8 +39,8 @@ export const STATISTICS_QUESTIONS = {
   q4: { number: QUESTIONS.q4.number, title: QUESTIONS.q4.title, run: timeByRun },
   q5: { number: QUESTIONS.q5.number, title: QUESTIONS.q5.title, run: catchesAndEscapes },
   q6: { number: QUESTIONS.q6.number, title: QUESTIONS.q6.title, run: checkOutcomes },
-  q7: { number: QUESTIONS.q7.number, title: QUESTIONS.q7.title, run: determinism },
-  q8: { number: QUESTIONS.q8.number, title: QUESTIONS.q8.title, run: recurringFindings },
+  q7: { number: QUESTIONS.q7.number, title: 'Which checks fail, then pass on the same code?', run: changedResults },
+  q8: { number: QUESTIONS.q8.number, title: 'Which runs stop on a finding that was not fixed?', run: repeatStops },
   q9: { number: QUESTIONS.q9.number, title: QUESTIONS.q9.title, run: outcomesByInstructionVersion },
   q10: { number: QUESTIONS.q10.number, title: QUESTIONS.q10.title, run: changeSizeBands },
   confidence: { number: QUESTIONS.confidence.number, title: QUESTIONS.confidence.title, run: confidenceComparison }

@@ -239,7 +239,7 @@ describe('the picture', () => {
     if (picture.kind !== 'answers') throw new Error(picture.kind)
     const byId = Object.fromEntries(picture.answers.map((a) => [a.id, a]))
     expect(byId.q7?.figure).toBeNull()
-    expect(byId.q7?.unknowns[0]?.what).toBe('Determinism')
+    expect(byId.q7?.unknowns[0]?.what).toBe('Changed CI results')
     expect(byId.q3?.unknowns[0]).toEqual({
       what: 'Cost in money for 2 seats',
       why: 'some of their turns recorded no price'

@@ -78,11 +78,12 @@ describe('the demo history', () => {
         expect(detail).not.toBeNull()
       }
     }
-    // Every answer but determinism is known for vinaya-strict. The hooks that record Superpowers and GSD runs see no
-    // local checks, no findings comparison, no change size and no stated confidence, so those answers stay unknown.
-    const HOOK_KNOWN = ['Q1', 'Q2', 'Q3', 'Q4', 'Q9']
+    // Every answer is known for vinaya-strict. The hooks that record Superpowers and GSD runs see no local checks,
+    // no CI result, no change size and no stated confidence, so those answers stay unknown; a run that stopped on no
+    // repeated finding is a known 0.
+    const HOOK_KNOWN = ['Q1', 'Q2', 'Q3', 'Q4', 'Q8', 'Q9']
     expect(known).toEqual({
-      'vinaya-strict': ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q8', 'Q9', 'Q10', 'Q11'],
+      'vinaya-strict': ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8', 'Q9', 'Q10', 'Q11'],
       superpowers: HOOK_KNOWN,
       gsd: HOOK_KNOWN
     })
@@ -95,8 +96,8 @@ describe('the demo history', () => {
     )
     if (strict.kind !== 'answers') throw new Error('vinaya-strict has no answers')
     expect(strict.processRuns).toEqual({ 'vinaya-strict': 12, superpowers: 4, gsd: 4 })
-    // Determinism is never known (no input fingerprint is recorded); every other answer is.
-    expect(unknown['vinaya-strict']).toEqual(['Q7'])
+    // The demo records a CI result with its commit, so every answer is known.
+    expect(unknown['vinaya-strict']).toEqual([])
 
     const all = presentStatisticsPicture(
       summaries,

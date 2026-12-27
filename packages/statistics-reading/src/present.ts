@@ -826,79 +826,65 @@ function q6(a: Answers['q6']): Presented {
 }
 
 function q7(a: Answers['q7']): Presented {
-  const items = checkItems(a.failures, 'muted', true)
-  const unknowns: StatisticsUnknown[] = a.determinism.known ? [] : [{ what: 'Determinism', why: a.determinism.reason }]
+  const changed = a.changed.known ? a.changed.value : null
+  const items: Item[] = (changed?.checks ?? []).map((c) => ({
+    bar: bar(c.check, plural(c.count, 'commit'), share(c.count, changed?.commitsRead ?? 0), 'warning'),
+    runIds: c.runIds
+  }))
+  const unknowns: StatisticsUnknown[] = a.changed.known ? [] : [{ what: 'Changed CI results', why: a.changed.reason }]
   return {
     answer: face(
       card(
         'q7',
-        null,
-        'whether a check answers the same twice',
+        changed === null ? null : String(changed.commits),
+        'commits passed CI after failing, with no new commit',
         items,
         unknowns,
-        coverageWords(a.coverage, 'failures by check version')
+        coverageWords(a.coverage, '')
       ),
-      a.determinism.known ? {} : { line: sentence(a.determinism.reason) }
+      a.changed.known
+        ? {
+            line: `of ${plural(a.changed.value.commitsRead, 'commit')} with a CI result`,
+            segments: [segment(a.changed.value.commits, a.changed.value.commitsRead, 'warning')]
+          }
+        : { cardLabel: 'whether a check passes on code it failed', line: sentence(a.changed.reason) }
     ),
     items,
     summary:
-      'Whether a check gives the same answer on the same input. The Log lists each check’s failures by version; it records no input fingerprint, so the answer itself stays unknown.',
+      'A check that failed in CI and passed later on the same commit. It does not show that any other check is deterministic: CI is read again only when its result changes. Vinaya Checks and vinaya check also read the pull request’s text, so their changes are left out.',
     keyLabel: 'Check',
     unknownCount: unknowns.length
   }
 }
 
+const REPEAT_RULE_WORDS = {
+  same_finding: 'same finding, not fixed',
+  fixed_finding_returned: 'fixed finding came back'
+} as const
+
 function q8(a: Answers['q8'], usedCount: number): Presented {
-  const findings = a.findings.known ? a.findings.value : null
-  const byFinding = new Map<string, Set<string>>()
-  for (const f of findings ?? []) {
-    const runs = byFinding.get(f.id) ?? new Set()
-    runs.add(f.runId)
-    byFinding.set(f.id, runs)
-  }
-  const stops = a.sameFindingStops.count
-  const items: Item[] = [
-    {
-      bar: bar('same finding stop', `${plural(stops, 'run')} ended on it`, share(stops, usedCount), 'destructive'),
-      runIds: a.sameFindingStops.runIds
-    },
-    findings === null
-      ? {
-          bar: { label: 'recurring findings', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
-          runIds: []
-        }
-      : {
-          bar: bar(
-            'recurring findings',
-            plural(byFinding.size, 'finding'),
-            share(byFinding.size, Math.max(1, byFinding.size)),
-            'warning'
-          ),
-          runIds: [...new Set(findings.map((f) => f.runId))].sort()
-        }
-  ]
-  const unknowns: StatisticsUnknown[] = a.findings.known ? [] : [{ what: 'Recurring findings', why: a.findings.reason }]
+  const stops = a.stops.count
+  const items: Item[] = a.byRule.map(({ rule, runs }) => ({
+    bar: bar(REPEAT_RULE_WORDS[rule], plural(runs.count, 'run'), share(runs.count, usedCount), 'destructive'),
+    runIds: runs.runIds
+  }))
   return {
     answer: face(
       card(
         'q8',
-        findings === null ? null : String(byFinding.size),
-        'findings came back in a later round',
+        String(stops),
+        'runs stopped on a finding not fixed or come back',
         items,
-        unknowns,
+        [],
         coverageWords(a.coverage, '')
       ),
-      {
-        ...(findings === null
-          ? { cardLabel: 'whether findings come back in a later round' }
-          : { segments: [segment(stops, usedCount, 'destructive')] }),
-        line: `${plural(stops, 'run')} ended on the same finding`
-      }
+      { segments: [segment(stops, usedCount, 'destructive')], line: `of ${plural(usedCount, 'run')}` }
     ),
     items,
-    summary: 'Findings a later round raised again, and the runs whose last stop was the same finding coming back.',
-    keyLabel: 'Key',
-    unknownCount: reasonsIn(a.coverage.unknowns, unknowns)
+    summary:
+      'Runs the loop stopped because a finding was not fixed, or was fixed and came back. Repeated findings are not listed: the Log matches findings by their wording, so a reworded repeat reads as new.',
+    keyLabel: 'Stop',
+    unknownCount: 0
   }
 }
 
