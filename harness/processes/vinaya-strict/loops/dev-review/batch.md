@@ -308,6 +308,48 @@ Among the tasks that could start, the decision takes ascending task number
 until the free capacity is used, and a task that conflicts with one already
 taken waits on it. The rest wait for capacity.
 
+## The list across plans
+
+<!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:if (all && !dryRun) throw new Error('--all works only together with --dry-run: it starts nothing yet.') -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:const { snapshot } = await gatherBatchSnapshot(batch, { ...deps.reads, readRun }, true) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-queue.ts contains:const rows = decideBatch(decided).flatMap((decision): QueueRow[] => { -->
+`bun apps/cli/src/index.ts batch run --all --dry-run` lists every open task of
+every published plan of the repository: its plan, task number and Issue, whether
+it would start now, and when not, why. A plan is published when an open Issue
+carries its `vinaya/tranche:<slug>` label. The command starts nothing, merges
+nothing, posts nothing and writes no batch record. It takes no plan name;
+`--all` and `--dry-run` work only together, and `--capacity` sets the number of
+places with the same default and maximum as for one plan.
+
+**Order.** All tasks are decided together by the eligibility decision above,
+with each task's Issue number as its id, so the oldest Issue is listed and taken
+first. Each task's branch is still named from its own plan and task number.
+
+**Places.** A place is used by every working loop of this repository on this
+computer, started by a batch, by hand or for a single Issue: each task folder is
+read as a batch reads a run. A loop that waits for a person, and a published one
+that waits for its merge, use none. A folder that cannot be read uses a place,
+and the list names it.
+
+**Conflicts and dependencies.** A conflict holds a task when either of the two
+tasks names it, also across plans. A dependency on a task of another plan holds
+until that task is merged. An edge that only a single Issue without a plan
+declares is not read.
+
+**Held plans.** A plan whose text does not validate, checked as a batch start
+checks it, has none of its tasks start; its findings are listed once under the
+table. So is a plan with an edge naming a number that is no Issue: the read is
+then made once more without that number. A task of a plan with an unfinished batch on this computer — a batch
+record with no completed record, whether its process is alive or not — is held
+by that batch. A task marked as blocked and a paused computer read as held, as in
+a batch of one plan.
+
+**Reads.** The state of all listed tasks is one GraphQL request, whatever the
+number of plans. The open Issues are listed with one read of at most 1000; an
+answer that reaches it, or a plan that cannot be read, ends the command with that
+message and no table. The list does not run the checks a start runs, so a listed
+task can still be refused by its own start.
+
 ## Dispatch
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:{ decisions } = decideGathered(gathered) -->
@@ -872,7 +914,7 @@ installing, which no command line names yet. A copy that cannot be removed is
 one log line and never ends the start.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function reconcileRun( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(task, batch, deps, dispatchedHere) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(own.task, own.batch, deps, dispatchedHere) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (launched(task, batch)) return { run: live, found: 'its launched process is alive' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (inFlight(task)) return { run: { ...live, driverLive: false, stopped: true }, found: STOPPED_FOUND } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const STOPPED_WAIT_MS = 10 * 60 * 1000 -->

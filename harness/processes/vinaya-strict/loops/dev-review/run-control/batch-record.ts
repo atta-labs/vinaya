@@ -151,6 +151,20 @@ export function readBatchRecord(runtimeDir: string, scope: BatchScope, readOnly 
   }
 }
 
+/**
+ * The plan's unfinished batch on this host: a record with no completed record of its own, whether its process is
+ * alive or not. A record that cannot be read still occupies the batch slot, with no id to name. Writes nothing.
+ */
+export function readUnfinishedBatch(runtimeDir: string, scope: BatchScope): { id: string | null } | null {
+  try {
+    const record = readBatchRecord(runtimeDir, scope, true)
+    if (!record) return null
+    return readBatchCompletion(runtimeDir, scope, true)?.batchId === record.id ? null : { id: record.id }
+  } catch {
+    return { id: null }
+  }
+}
+
 /** A held record represents a live batch for the tranche. */
 export function existingBatch(
   runtimeDir: string,

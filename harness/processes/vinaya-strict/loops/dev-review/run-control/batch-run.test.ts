@@ -37,7 +37,8 @@ import {
 import type { BatchRunReading } from './batch-eligibility'
 import { claimBatchProcess, liveBatchRefusal, readLiveBatchProcess, releaseBatchProcess } from './batch-background'
 import { recordBatch } from './batch-record'
-import { defaultBatchSource, replacementCommand } from './batch-run'
+import { OPEN_ISSUE_LIMIT, type QueueDeps } from './batch-queue'
+import { defaultBatchSource, replacementCommand, runQueueDryRun } from './batch-run'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
@@ -962,4 +963,55 @@ console.log(JSON.stringify({ hasSource: source !== undefined, reads, lines: line
     expect(result).toMatchObject({ hasSource: false, lines: [] })
     expect(result.reads).toBeGreaterThanOrEqual(4)
   }, 120_000)
+})
+
+describe('the dry run over every plan', () => {
+  function queueDeps(issues: number, calls: string[]): QueueDeps {
+    return {
+      reads: {
+        runtimeDir,
+        repo,
+        readForge: async (_, tasks) => {
+          calls.push('read')
+          return new Map(tasks.map((task) => [task.id, { pullRequest: 'none' as const, remoteBranch: false }]))
+        },
+        readOutsideMerged: async () => false,
+        readRun: () => ({ recorded: false, driverLive: false, publishedRound: null, pause: null })
+      },
+      listOpenIssues: async () =>
+        Array.from({ length: issues }, (_, index) => ({
+          number: index + 1,
+          labels: [{ name: 'vinaya/tranche:published-plan' }]
+        })),
+      source: {
+        getTrancheSnapshot: async () => {
+          calls.push('plan')
+          return {
+            tranche: { name: 'published-plan', tasks: [] } as never,
+            openIssues: new Map(),
+            milestoneTranchesByIssue: new Map()
+          }
+        }
+      }
+    }
+  }
+
+  test('every plan: the dry run reads only and leaves no file in the batches folder', async () => {
+    const calls: string[] = []
+    const tables: string[] = []
+    // The readers it is given hold no start, merge or comment: there is nothing it could call one with.
+    await runQueueDryRun({}, { deps: queueDeps(1, calls), onTable: (table) => tables.push(table) })
+    expect(calls).toEqual(['plan', 'read'])
+    expect(tables).toHaveLength(1)
+    expect(tables[0]).toContain('Starts now')
+    expect(existsSync(join(runtimeDir, 'batches'))).toBe(false)
+  })
+
+  test('every plan: a list of open Issues that reached its limit ends with that message and no table', async () => {
+    const tables: string[] = []
+    await expect(
+      runQueueDryRun({}, { deps: queueDeps(OPEN_ISSUE_LIMIT, []), onTable: (table) => tables.push(table) })
+    ).rejects.toThrow(`reached its ${OPEN_ISSUE_LIMIT}-Issue limit`)
+    expect(tables).toEqual([])
+  })
 })
