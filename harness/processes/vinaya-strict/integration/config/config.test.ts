@@ -180,6 +180,23 @@ describe('config', () => {
     expect(parsed.success && resolvePlanAutoApprove(parsed.data)).toBe(true)
   })
 
+  it('this repository investigates its findings by itself', () => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
+    )
+    const parsed = VinayaConfigSchema.safeParse(raw)
+    expect(parsed.success).toBe(true)
+    expect(parsed.success && parsed.data.council).toEqual({
+      automatic: {
+        agent: 'claude',
+        model: 'claude-sonnet-5-6',
+        merges: 10,
+        minutes: 45,
+        perDay: 2
+      }
+    })
+  })
+
   it('accepts a boolean factoryMode and defaults it off', () => {
     expect(VinayaConfigSchema.safeParse({ factoryMode: true }).success).toBe(true)
     expect(VinayaConfigSchema.safeParse({ factoryMode: 'yes' }).success).toBe(false)
