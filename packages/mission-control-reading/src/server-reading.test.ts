@@ -9,7 +9,7 @@ import {
   createServerFeed,
   openingPosition,
   type ServerFeedOptions,
-  type StudioRepository,
+  type BrainRepository,
   terminalPage
 } from './index'
 
@@ -81,7 +81,7 @@ function recordsRoute(documents: string[]) {
 }
 
 const URL_OF_LOG = 'https://log.example/v1/repos/acme/widgets/otlp'
-const REPOSITORY: StudioRepository = {
+const REPOSITORY: BrainRepository = {
   root: 'acme/widgets',
   remote: { owner: 'acme', repo: 'widgets' },
   source: { ok: true, spec: { kind: 'server', url: URL_OF_LOG, readHeaders: {} } }

@@ -60,7 +60,7 @@ The Council belongs to Vinaya Brain. It is not a process role. The Operator only
 | Findings | Built: the command `vinaya findings`. The screen is planned |
 | Proposals and the Council | First version built: the command `vinaya council`, for one finding at a time, with proposals kept on your machine. The screen, and checking whether a change helped, are planned |
 
-Open the screens with `vinaya studio`, on your own machine or on one server for your team. See [Run Vinaya Brain](/docs/features/brain/run).
+Open the screens with `vinaya brain`, on your own machine or on one server for your team. See [Run Vinaya Brain](/docs/features/brain/run).
 
 ## What's next
 

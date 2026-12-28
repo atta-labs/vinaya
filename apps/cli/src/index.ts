@@ -263,8 +263,8 @@ try {
       await (await import('./commands/quickstart.js')).quickstartCommand(args)
       break
     }
-    case 'studio': {
-      await (await import('./commands/studio.js')).studioCommand(args)
+    case 'brain': {
+      await (await import('./commands/brain.js')).brainCommand(args)
       break
     }
     default:

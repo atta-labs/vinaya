@@ -1128,7 +1128,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'missionControl',
     type: 'object (optional)',
     semantics: [
-      'When Mission Control shows a silent run as quiet and when as presumed dead, in minutes. `quietMinutes` is 5 when absent and `presumedDeadMinutes` 10. Each is at least 1 and `quietMinutes` is the smaller; a configuration that breaks this is refused. Vinaya Studio reads them from each repository it shows.'
+      'When Mission Control shows a silent run as quiet and when as presumed dead, in minutes. `quietMinutes` is 5 when absent and `presumedDeadMinutes` 10. Each is at least 1 and `quietMinutes` is the smaller; a configuration that breaks this is refused. Vinaya Brain reads them from each repository it shows.'
     ],
     example: `{ "missionControl": { "quietMinutes": 8, "presumedDeadMinutes": 20 } }`
   },

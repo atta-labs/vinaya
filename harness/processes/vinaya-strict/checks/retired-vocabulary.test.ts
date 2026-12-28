@@ -313,7 +313,7 @@ const INCLUDE_BARE_NAMES = new Set(['doc-owners', 'packages'])
  * tracks, scoped by `git ls-files -- <scope>` rather than a directory walk
  * behind a hand-maintained `--exclude-dir` list. A concurrent linked
  * worktree (`.worktrees/**`), a build output (`dist/`), or a vendored
- * dependency (`studio-standalone/_node_modules/`, confirmed absent from
+ * dependency (`brain-standalone/_node_modules/`, confirmed absent from
  * `git ls-files` — never assumed) is out of scope by construction, because
  * none of them is ever a tracked file; no real source directory can be
  * skipped for merely sharing a name with one of those, because nothing here

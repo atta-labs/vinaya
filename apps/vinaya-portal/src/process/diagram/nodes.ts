@@ -361,8 +361,8 @@ export const nodes: Record<string, DiagramNode> = {
     flows: 'all',
     mock: { kind: 'events' }
   }),
-  studio: N({
-    id: 'studio',
+  brain: N({
+    id: 'brain',
     tone: 'log',
     title: 'Vinaya Brain · Mission Control',
     lines: [
@@ -440,5 +440,5 @@ export const edges: DiagramEdge[] = [
   observe('o-think', 'stage1'),
   observe('o-exec', 'stage2'),
   observe('o-improve', 'stage4'),
-  E('log-studio', 'log', 'studio', 'all', { tone: 'log' })
+  E('log-brain', 'log', 'brain', 'all', { tone: 'log' })
 ]

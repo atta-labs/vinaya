@@ -26,7 +26,7 @@ as a bounded, read-mostly client — it starts, reads status on, and requests
 authenticated continuation or cancellation of a run; it plans nothing,
 edits no code, changes no Objectives, posts no ruling, approves nothing,
 and merges nothing (`harness/processes/vinaya-strict/executing/operator/doctrine.md`; `harness/processes/vinaya-strict/integration/policies/roles.ts`'s
-`OPERATOR_TOOL_GRANT`). Studio reporting, multi-task batch scheduling,
+`OPERATOR_TOOL_GRANT`). The Brain reporting, multi-task batch scheduling,
 automatic merge, and a whole-repository rewrite of this path into a
 standalone product are explicitly outside this boundary — classified in
 Section E, not silently absorbed into it.
@@ -172,5 +172,5 @@ carries a non-null, if not always maximally trusted, claim of who acted
 | ------- | ----------- | --- |
 | Batch APIs / multi-task scheduling | Not applicable | This milestone operates one task at a time end to end (`conformance.md`'s own "Batch processing" row); no delayed batch endpoint or scheduler exists or is implied by the registered tool catalog. |
 | Extra helper agents | Not applicable | The Operator's own tool grant carries no planning or dispatch capability of its own (`OPERATOR_TOOL_GRANT`) — it observes and requests continuation of the SAME Controller-driven loop, never spawns a second, independent agent of its own. |
-| Analytics | Later | `task-log-v1` shipped the typed, versioned event schema and its producers; no analytics or reporting consumer reads that data yet (Studio, explicitly out of this task's surface, is the first likely consumer). The schema is deliberately additive so a later analytics layer can be built without a second event-schema migration. |
+| Analytics | Later | `task-log-v1` shipped the typed, versioned event schema and its producers; no analytics or reporting consumer reads that data yet (the Brain, explicitly out of this task's surface, is the first likely consumer). The schema is deliberately additive so a later analytics layer can be built without a second event-schema migration. |
 | Whole-app extraction | Later | This file is written as the reference a later, standalone extraction of the task path would start from — boundaries and event ownership named once, here, rather than re-derived at extraction time. Extraction itself (packaging the task path as a separable product) is not attempted by this task. |

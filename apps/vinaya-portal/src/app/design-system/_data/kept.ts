@@ -33,10 +33,10 @@ export const KEPT: readonly KeeperGroup[] = [
         paths: ['apps/vinaya-portal/AGENTS.md', 'apps/vinaya-portal/CLAUDE.md']
       },
       {
-        name: 'Studio',
-        does: 'Names Studio’s own specs, the three rule files and the two library skills.',
-        when: 'Any work on Studio.',
-        paths: ['apps/vinaya-studio/AGENTS.md', 'apps/vinaya-studio/CLAUDE.md']
+        name: 'Brain',
+        does: 'Names the Brain’s own specs, the three rule files and the two library skills.',
+        when: 'Any work on the Brain.',
+        paths: ['apps/vinaya-brain/AGENTS.md', 'apps/vinaya-brain/CLAUDE.md']
       },
       {
         name: 'UI library',
@@ -55,7 +55,7 @@ export const KEPT: readonly KeeperGroup[] = [
   {
     id: 'kept-rules',
     name: 'Rules',
-    line: 'Claude Code loads the first three by itself for any file under `apps/vinaya-*`, `packages/ui` or `packages/cms`, and the fourth in every session. For Codex, all four agent files name the first three, and all but Studio’s name the fourth.',
+    line: 'Claude Code loads the first three by itself for any file under `apps/vinaya-*`, `packages/ui` or `packages/cms`, and the fourth in every session. For Codex, all four agent files name the first three, and all but the Brain’s name the fourth.',
     keepers: [
       {
         name: 'Components',

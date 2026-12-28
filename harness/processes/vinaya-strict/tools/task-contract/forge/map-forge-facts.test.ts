@@ -218,7 +218,7 @@ describe('mapForgeFacts', () => {
     })
   })
 
-  describe('composite fixtures (the kinds of rows Studio will actually render)', () => {
+  describe('composite fixtures (the kinds of rows the Brain will actually render)', () => {
     it('open + unassigned + no branch + no PR → backlog-ish facts', () => {
       const facts = mapForgeFacts(rawBase())
       expect(facts).toEqual({

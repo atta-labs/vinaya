@@ -1420,11 +1420,11 @@ describe('L4: Issue-level Milestone-attachment drift', () => {
 
   it('flags an Issue in an active tranche with no milestone attached at all', () => {
     const r = checkL4(
-      ['vinaya-studio-v1'],
+      ['vinaya-brain-v1'],
       [
-        { tranche: 'vinaya-studio-v1', issue: 10, milestoneTitle: null },
-        { tranche: 'vinaya-studio-v1', issue: 11, milestoneTitle: null },
-        { tranche: 'vinaya-studio-v1', issue: 12, milestoneTitle: null }
+        { tranche: 'vinaya-brain-v1', issue: 10, milestoneTitle: null },
+        { tranche: 'vinaya-brain-v1', issue: 11, milestoneTitle: null },
+        { tranche: 'vinaya-brain-v1', issue: 12, milestoneTitle: null }
       ]
     )
     expect(r.status).toBe('info')

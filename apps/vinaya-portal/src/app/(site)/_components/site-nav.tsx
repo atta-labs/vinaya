@@ -8,7 +8,7 @@ import { Badge } from '@vinaya/ui'
 import { EngineScene, HarnessScene } from './harness-previews'
 import { LiveLabel } from './LiveMark'
 import { LoopPreview } from './LoopPanel'
-import { BrainLearnsScene, FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
+import { BrainLearnsScene, FindingScene, ProposalScene, BrainScene, TelemetryScene } from './menu-previews'
 import {
   BRAIN_HREF,
   BRAIN_PARTS,
@@ -29,7 +29,7 @@ const DOCS_GET_STARTED = '/docs/start/get-started'
  * The site's one navigation, shared by every top bar: the site's own, the docs
  * shell's and the Vinaya process app's. Two menus come first, the two products (the Vinaya Harness, which runs the agents, and
  * Vinaya Brain, which learns from every run over the Log). The factory follows, a plain link to the page of what they
- * make together, then the docs. The evals stand apart, at the bar's right end; Studio, the app, is a link of its own. The bar
+ * make together, then the docs. The evals stand apart, at the bar's right end; the Brain, the app, is a link of its own. The bar
  * marks the active one.
  *
  * Every row carries a drawn icon of the site's own family, found by the row's name, and a line short enough to sit
@@ -203,7 +203,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     preview: {
       title: 'See every run in flight',
       line: 'Each task, agent and review round, live.',
-      art: <StudioScene />
+      art: <BrainScene />
     }
   },
   {

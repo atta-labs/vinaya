@@ -7,7 +7,7 @@ import { ProcessDiagram } from './ProcessDiagram'
  * The five still diagrams: one per flow, each drawing only its own part, and the whole process with every flow.
  * They are not separate drawings. Each is `ProcessDiagram` with its own `drawn`, so every layer in them (the upstream
  * cards, the Architect and Planners, the dev-review loop, the runtimes, the gates, closure, retrospecting, the
- * Improver, the Log and Studio) is the one component in `stages.tsx`: change a layer there and it changes in every
+ * Improver, the Log and the Brain) is the one component in `stages.tsx`: change a layer there and it changes in every
  * diagram that draws it. Nothing in them is picked or played; they are pictures.
  */
 

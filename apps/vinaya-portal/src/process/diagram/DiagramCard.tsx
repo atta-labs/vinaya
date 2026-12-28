@@ -88,7 +88,7 @@ function DiagramBand({ label }: { label: string }) {
 /**
  * Every element of the diagram: a frame, a title, and what goes inside. Two
  * title styles: `stage` (the default) puts a mono band on top and lays the
- * children out in a grid, for the stages and the Log and Studio; `card` puts a
+ * children out in a grid, for the stages and the Log and the Brain; `card` puts a
  * bold title, icon and tag on top and the children in a padded body, for every
  * card (`DiagramCard`). The border follows the same rules in both.
  */

@@ -208,7 +208,7 @@ function StateIconDrawing({ state, still }: { state: TaskStateIconName; still: b
         </>
       )
     case 'needs_a_look':
-      // An eye: the loop paused for a reason Studio cannot name, so a person reads the decision. It glances and blinks.
+      // An eye: the loop paused for a reason the Brain cannot name, so a person reads the decision. It glances and blinks.
       return (
         <motion.g
           className='origin-[12px_12px]! [transform-box:view-box]!'

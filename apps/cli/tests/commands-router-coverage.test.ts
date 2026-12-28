@@ -89,7 +89,7 @@ describe('router -> COMMANDS coverage', () => {
         'vibe review',
         'vibe ship',
         'quickstart',
-        'studio'
+        'brain'
       ])
     )
   })
@@ -105,17 +105,17 @@ describe('COMMANDS -> needs declaration', () => {
     }
   })
 
-  it("the studio row lists its team-mode flags and says team mode sits behind the team's own proxy", () => {
-    const studio = COMMANDS.find((c) => c.name === 'studio')
-    expect(studio?.flags?.map((f) => f.flag)).toEqual([
+  it("the brain row lists its team-mode flags and says team mode sits behind the team's own proxy", () => {
+    const brain = COMMANDS.find((c) => c.name === 'brain')
+    expect(brain?.flags?.map((f) => f.flag)).toEqual([
       '--port <n>',
       '--serve',
       '--host-name <name>',
-      'service install | service remove'
+      'install | remove'
     ])
-    expect(studio?.details?.join('\n')).toContain("behind the team's own proxy")
-    expect(studio?.details?.join('\n')).toContain('studio service install')
-    expect(COMMANDS.some((c) => c.name.startsWith('studio service'))).toBe(false)
+    expect(brain?.details?.join('\n')).toContain("behind the team's own proxy")
+    expect(brain?.details?.join('\n')).toContain('brain install')
+    expect(COMMANDS.some((c) => c.name.startsWith('brain '))).toBe(false)
   })
 
   it('declares the reference examples the Test plan gate depends on', () => {

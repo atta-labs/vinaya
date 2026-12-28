@@ -26,7 +26,7 @@ export type RepositorySource =
   | { ok: true; spec: LogSourceSpec }
   | { ok: false; code: SourceFailureCode; message: string }
 
-export type StudioRepository = LaunchRepository & {
+export type BrainRepository = LaunchRepository & {
   source: RepositorySource
   /** The repository's own quiet and presumed-dead times, when its configuration names them. */
   silence?: { quietMs: number; deadMs: number }
@@ -54,7 +54,7 @@ export function resolveReadHeaders(
   const missing = credentialVarNames(headers).filter((name) => !env[name])
   if (missing.length > 0) {
     throw new Error(
-      `the read credential is missing — set ${missing.join(', ')} in the environment Studio is launched from (the value is never shown).`
+      `the read credential is missing — set ${missing.join(', ')} in the environment the Brain is launched from (the value is never shown).`
     )
   }
   const resolved: Record<string, string> = {}

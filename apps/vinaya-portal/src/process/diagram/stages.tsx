@@ -211,7 +211,7 @@ export function StageImprovement(p: StageProps) {
   )
 }
 
-/** The Log and Studio, side by side under the stages. */
+/** The Log and the Brain, side by side under the stages. */
 export function Observability(p: StageProps) {
   return (
     <DiagramContainer
@@ -222,7 +222,7 @@ export function Observability(p: StageProps) {
     >
       <div className='flex min-h-0 flex-1 flex-row gap-3'>
         <Card id='log' drawn={p.drawn} className='min-h-0 min-w-0 flex-1' />
-        <Card id='studio' drawn={p.drawn} className='min-h-0 min-w-0 flex-1' />
+        <Card id='brain' drawn={p.drawn} className='min-h-0 min-w-0 flex-1' />
       </div>
     </DiagramContainer>
   )

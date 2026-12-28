@@ -26,7 +26,7 @@ export type ScrollableTableProps = ComponentProps<'table'> & {
    * leaves the installed container `overflow-visible` (gated on `@min-[780px]/tbl:`
    * so it only engages once the container is wide enough to fit the table), so the
    * header sticks to whatever ancestor actually scrolls — a page shell (e.g.
-   * Studio's `overflow-y-auto` region) or the page itself. The per-library
+   * The Brain's `overflow-y-auto` region) or the page itself. The per-library
    * sticky-header rule (matching each library's own row-border width and color) is
    * applied so the pinned header keeps a matching separator after sticky detaches
    * it from the row.

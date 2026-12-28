@@ -121,7 +121,7 @@ export type DispatchConflictsWithFact = DispatchEdgeFact & { openOrInFlight: boo
  * signal (per-task provenance posting) this predicate existed to protect,
  * making the row-adjacency gate itself the stale part, not the automation.
  * Kept, dormant, rather than deleted: several callers (`bin/verify-dispatch.ts`,
- * both Studio/Vinaya `map-dispatch-input.ts` mappers) still assemble this
+ * both Brain/Vinaya `map-dispatch-input.ts` mappers) still assemble this
  * fact as harmless dead plumbing, and `DispatchGateInput.priorTask` below
  * remains the exact shape needed to test the predicate's absence.
  */

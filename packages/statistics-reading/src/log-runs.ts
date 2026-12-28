@@ -10,7 +10,7 @@ import {
 import type { VibeMerge } from './vibe'
 
 /**
- * Every run of one Log server, summarized with the harness's own `summarizeRun` and kept in memory. Studio and
+ * Every run of one Log server, summarized with the harness's own `summarizeRun` and kept in memory. The Brain and
  * `vinaya stats` collect into a store on disk; this is for a server that has neither a checkout nor a disk that lasts.
  *
  * It reads the records route twice over, as the collector does: once from end to end to learn which runs started and

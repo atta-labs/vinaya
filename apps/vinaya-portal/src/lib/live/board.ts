@@ -4,7 +4,7 @@ import { type Standing, sinceText } from './standing'
 import { type LiveState, liveStatusOf } from './status'
 import { LIVE_REPOSITORY_ID, type LivePicture } from './wire'
 
-/* The live picture as the Brain's own components take it. How the reading stands is said in the source states Studio
+/* The live picture as the Brain's own components take it. How the reading stands is said in the source states the Brain
    already has, so the board and its badge say it here as they do there. The header's dot is this site's own: it follows
    the rule of the "Live" link that leads here. */
 

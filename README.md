@@ -82,7 +82,7 @@ review happened and is current; it cannot prove anyone thought hard.
 |---|---------|--------------|
 | 01 | **Log** | Every check, review and decision written down as it happens, with who made it. Plug in your own log server. |
 | 02 | **Telemetry** | The same events, counted per milestone: time per task, what reviewers caught, how often the checks said no. |
-| 03 | **Studio** | A live dashboard of every task, check and review, plus the reports. |
+| 03 | **Brain** | A live dashboard of every task, check and review, plus the reports. |
 | 04 | **Self-improvement** | The Improver reads the reports and proposes changes to the process. A person approves. |
 | 05 | **Configuration** | One file, `vinaya.config.json`, turns the harness on: process, agents, forge, log and gates. |
 

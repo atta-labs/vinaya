@@ -82,7 +82,7 @@ The cache's behaviours are written once, as a list of cases (`cacheContractCases
 
 ## The durable cache
 
-`createSqliteCache` (`harness/kernel/log/client/log-cache-sqlite.ts`) is the `LogCache` a real `sync` run and Studio hold between reads: a `node:sqlite` database file, `cache.sqlite`, inside a directory the caller gives, passing the same shared cache contract above.
+`createSqliteCache` (`harness/kernel/log/client/log-cache-sqlite.ts`) is the `LogCache` a real `sync` run and the Brain hold between reads: a `node:sqlite` database file, `cache.sqlite`, inside a directory the caller gives, passing the same shared cache contract above.
 
 **Lazy load.** `node:sqlite` is loaded with `createRequire`, inside `createSqliteCache` itself — the one place in the CLI that ever loads it. No other file imports it, so a command that never opens a cache pays nothing for it, a Node below the CLI's own floor still runs every other command, and the module's one-time experimental warning prints to standard error exactly where Node puts it — never silenced.
 

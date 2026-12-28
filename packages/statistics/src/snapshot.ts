@@ -2,7 +2,7 @@ import type { StatisticsFilters } from './filters'
 import type { StatisticsAnswerDetail, StatisticsAnswerId, StatisticsPicture } from './picture'
 
 /**
- * A fixed copy of the real Statistics answers, taken from Vinaya's own Log (`atta-labs/vinaya`) on 2026-12-09 with Studio's
+ * A fixed copy of the real Statistics answers, taken from Vinaya's own Log (`atta-labs/vinaya`) on 2026-12-09 with the Brain's
  * server translation: every figure, bar and unknown is what that Log recorded then. A landing page shows it so a visitor
  * sees real answers, not made-up ones. One repository and one process at a time, never mixed: a process with no
  * named runs in that Log reads as empty. Each opened answer keeps the first 5 runs behind each row. Generated, not written by

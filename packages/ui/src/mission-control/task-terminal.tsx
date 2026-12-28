@@ -93,7 +93,7 @@ function readingWords(
   reading: TerminalReading,
   empty: boolean
 ): { state: StatePanelState; title: string; text?: string } | null {
-  if (reading === 'not-found') return { state: 'not-found', title: 'This task is not in the picture Studio holds.' }
+  if (reading === 'not-found') return { state: 'not-found', title: 'This task is not in the picture the Brain holds.' }
   if (reading === 'failed')
     return {
       state: 'failed',
@@ -448,7 +448,7 @@ export type TaskTerminalProps = TerminalPresentation & {
   repository: string
   task: number
   placement?: TerminalPlacement
-  /** Reads the task's lines: Studio's endpoint, a test's stub or the mock engine. */
+  /** Reads the task's lines: The Brain's endpoint, a test's stub or the mock engine. */
   read: TerminalFetch
   pollMs?: number
 }

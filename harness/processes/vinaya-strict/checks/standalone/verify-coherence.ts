@@ -172,8 +172,8 @@ function checkM1M2M3(): CheckResult[] {
 }
 
 // ---------- forge I/O helpers -------------------------------------------------
-// `fetchProvenance` and `fetchOpenIssuesByLabel` moved to Studio's forge lib
-// (task 28, #372 bundled finding) so Studio's server components can share the
+// `fetchProvenance` and `fetchOpenIssuesByLabel` moved to the Brain's forge lib
+// (task 28, #372 bundled finding) so the Brain's server components can share the
 // single implementation without this CLI's top-level `process.chdir` side
 // effect. Re-exported here so existing importers (verify-coherence.test.ts)
 // keep working unchanged.

@@ -141,12 +141,12 @@ describe('the record reading — O1, the same task facts as the line reading', (
     const sources = ['docs/What changed?.md', 'docs/Windows\\Linux.md']
     const trackerUrl = 'https://example.com/issues/20?show_signature=1'
     log.run.started({
-      work: { url: trackerUrl, tracker: 'github', group: 'board', milestone: 'Studio', sources }
+      work: { url: trackerUrl, tracker: 'github', group: 'board', milestone: 'Brain', sources }
     })
     log.run.ended({ outcome: 'ready' })
     const events = await recordsOf(runId)
     const picture = reduceAllRecords(emptyPicture(), events)
-    expect(only(picture)).toMatchObject({ trackerUrl, tracker: 'github', group: 'board', milestone: 'Studio', sources })
+    expect(only(picture)).toMatchObject({ trackerUrl, tracker: 'github', group: 'board', milestone: 'Brain', sources })
 
     const later = startRun(20)
     const laterEvents = await recordsOf(later.runId)

@@ -2532,10 +2532,10 @@ describe('agent-step failures and the live task context', () => {
         reads.push(n)
         if (n === 11) throw new Error('gh issue view: could not reach the forge')
         return {
-          title: n === 9 ? '[studio-v1] 3 — A task' : 'A task',
+          title: n === 9 ? '[brain-v1] 3 — A task' : 'A task',
           url: `https://github.com/acme/repo/issues/${n}`,
-          labels: n === 9 ? [{ name: 'vinaya/tranche:studio-v1' }] : [],
-          milestone: n === 9 ? { title: 'Studio' } : null,
+          labels: n === 9 ? [{ name: 'vinaya/tranche:brain-v1' }] : [],
+          milestone: n === 9 ? { title: 'Brain' } : null,
           body:
             n === 9
               ? '**Project:** log-sdk, vinaya\n\n## Documentation\n\n- `docs/a.md` — governs: x\n- `docs/b.md` — governs: y\n'
@@ -2549,8 +2549,8 @@ describe('agent-step failures and the live task context', () => {
     expect((await input(9)).loopState.config.taskStart).toEqual({
       tracker: 'github',
       url: 'https://github.com/acme/repo/issues/9',
-      group: 'studio-v1',
-      milestone: 'Studio',
+      group: 'brain-v1',
+      milestone: 'Brain',
       sources: ['docs/a.md', 'docs/b.md'],
       // The `**Project:**` names the same Issue read gave.
       projects: ['log-sdk', 'vinaya']

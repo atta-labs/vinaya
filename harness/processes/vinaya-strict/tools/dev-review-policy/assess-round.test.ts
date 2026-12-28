@@ -1389,8 +1389,8 @@ describe('loop_started names the task as it was at the run start', () => {
   const taskStart = {
     tracker: 'github',
     url: 'https://github.com/acme/repo/issues/1570',
-    group: 'studio-v1',
-    milestone: 'Studio',
+    group: 'brain-v1',
+    milestone: 'Brain',
     sources: ['docs/a.md', 'docs/b.md']
   }
   const started = (config: LoopConfig) =>

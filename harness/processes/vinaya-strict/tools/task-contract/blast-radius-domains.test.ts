@@ -60,7 +60,7 @@ describe('deriveWorkspacePackageDomains', () => {
       'apps/vada-ai/mobile',
       'apps/vada-ai/web',
       'apps/vinaya-portal/web',
-      'apps/vinaya-studio/web',
+      'apps/vinaya-brain/web',
       'packages/adapter-langgraph',
       'packages/agents/forensic-hiring-auditor',
       'packages/agents/vada-deliberation',

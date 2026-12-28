@@ -5,7 +5,7 @@ import {
   type ReadGap,
   type Reader
 } from '@attalabs/vinaya-log-sdk/reader'
-import { credentialVarNames, type LogSourceSpec, resolveReadHeaders, type StudioRepository } from './repository'
+import { credentialVarNames, type LogSourceSpec, resolveReadHeaders, type BrainRepository } from './repository'
 
 /**
  * What a source of records hands the picture service, and the one source that needs no file system: a repository's
@@ -49,7 +49,7 @@ export type RecordFeed = {
   pull(): Promise<RecordBatch>
 }
 
-export type SourceFactory = (spec: LogSourceSpec, repository: StudioRepository) => RecordFeed
+export type SourceFactory = (spec: LogSourceSpec, repository: BrainRepository) => RecordFeed
 
 export type FetchLike = (
   url: string,
