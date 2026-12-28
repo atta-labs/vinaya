@@ -2808,22 +2808,5 @@ export function approveStoredPlanReview(
       ]
     }
   }
-  const release = takePlanLock(deps.runtimeDir, input.tranche, 'write')
-  if (!release) {
-    return {
-      ok: false,
-      findings: [
-        {
-          check: 'plan-review',
-          message: planWriteBusy(input.tranche),
-          recovery: 'Retry approval once the active operation ends.'
-        }
-      ]
-    }
-  }
-  try {
-    return approvePlanReview(deps, input)
-  } finally {
-    release()
-  }
+  return approvePlanReview(deps, input)
 }

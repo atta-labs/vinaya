@@ -413,6 +413,40 @@ describe('task-tools MCP server — a call after the checkout source moved', () 
     expect(runs).toEqual([])
   })
 
+  it('carries the last accepted correction fingerprint between fresh processes', async () => {
+    const fingerprints: (string | undefined)[] = []
+    const initial = `sha256:${'a'.repeat(64)}`
+    const next = `sha256:${'b'.repeat(64)}`
+    const tranche = 'sample-plan'
+    const server = createTaskToolsMcpServer({
+      serverVersion: '0.0.0-test',
+      seat: 'planner',
+      correction: { tranche, fingerprint: initial },
+      sourceMoveGuard: {
+        startRevision: 'aaa',
+        readRevision: () => 'bbb',
+        runFresh: async (_call, correction) => {
+          fingerprints.push(correction?.fingerprint)
+          if (fingerprints.length === 2) return null
+          return { ok: true, result: { tranche, fingerprint: next, tasks: 1 } }
+        }
+      }
+    })
+    const submit = async () =>
+      JSON.parse(
+        (await server.handleLine(
+          request('tools/call', {
+            name: 'plan_draft_submit',
+            arguments: { tranche, expectedFingerprint: 'caller-value' }
+          })
+        )) as string
+      )
+    expect((await submit()).result.structuredContent.fingerprint).toBe(next)
+    expect((await submit()).result.isError).toBe(true)
+    expect((await submit()).result.structuredContent.fingerprint).toBe(next)
+    expect(fingerprints).toEqual([initial, next, next])
+  })
+
   it.each([
     ['gives no answer', async () => null],
     [

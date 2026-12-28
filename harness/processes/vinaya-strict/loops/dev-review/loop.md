@@ -514,6 +514,8 @@ With automatic approval enabled, a build of a plan approved only by the configur
 
 On the same runtime, correction and publication take turns for each tranche. A correcting Planner's submission must still match the draft it started from or last submitted, and the tool checks again for Principal approval and published Issues before replacing it. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/build.ts contains:async function revisePlan( --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/thinking/planner/tools/planner-operations.ts contains:export function submitPlanDraft( -->
 
+Storing a review round shares the tranche's write lock with approval and review decisions. The reviewer runs before the lock is taken. When the round returns, its store step reads the latest state while holding the lock, preserving approval recorded during the review. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/plan-review/coordinator.ts contains:function storeReviewRound( -->
+
 `runtimeDir` is a **repo-local** `vinaya.config.json` setting; absent, it
 defaults to `~/.vinaya/runtime/<owner>-<repo>`. Four rules keep a configured
 value from becoming a way into this driver's own files:

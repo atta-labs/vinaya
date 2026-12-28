@@ -1022,7 +1022,6 @@ export function plannerToolHandlers(
   ops: PlannerOperations = realPlannerOperations,
   correction?: { tranche: string; fingerprint: string }
 ): Record<PlannerToolName, SeatHandler<unknown>> {
-  let correctionFingerprint = correction?.fingerprint
   return {
     task_issue_create: guarded(CreateInput, (v) =>
       withBodyFile(v.body, async (file) =>
@@ -1131,13 +1130,13 @@ export function plannerToolHandlers(
           finding('plan-draft', 'This correction belongs to another tranche.', `Submit only ${correction.tranche}.`)
         ])
       }
-      const outcome = ops.submitPlanDraft(draft, correctionFingerprint ?? expectedFingerprint)
+      const outcome = ops.submitPlanDraft(draft, correction?.fingerprint ?? expectedFingerprint)
       if (!outcome.ok) {
         return refused(
           outcome.errors.map((e) => finding('plan-draft', e, 'Correct the draft, then submit the whole draft again.'))
         )
       }
-      if (correction) correctionFingerprint = outcome.fingerprint
+      if (correction) correction.fingerprint = outcome.fingerprint
       return succeeded({ tranche: outcome.tranche, fingerprint: outcome.fingerprint, tasks: outcome.tasks })
     }),
     plan_draft_from_issues: guarded(DraftFromIssuesInput, (v) => {

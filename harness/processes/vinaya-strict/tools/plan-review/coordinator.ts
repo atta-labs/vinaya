@@ -45,6 +45,7 @@ import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import { label } from '../task-contract/forge/labels'
 import type { DraftCheckReport } from '../plan-draft/check'
 import { type DraftTask, draftFingerprint, type PlanDraft, resolveDraftEdges } from '../plan-draft/draft'
+import { takePlanLock } from '../plan-draft/store'
 import {
   type OpenFindingBrief,
   PLAN_REVIEW_AGENTS,
@@ -755,7 +756,33 @@ export async function startPlanReview(deps: CoordinatorDeps, tranche: string): P
     )
   }
 
-  // The round counts only for the plan it judged: re-read the stored state and draft, and refuse a result for a plan that moved.
+  const release = takePlanLock(deps.runtimeDir, tranche, 'write')
+  if (!release) return refuse('draft_changed', [reviewWriteBusy(tranche, 'storing the round')])
+  try {
+    return storeReviewRound(deps, draft, state, outcome, scope)
+  } finally {
+    release()
+  }
+}
+
+function reviewWriteBusy(tranche: string, operation: string): CoordinatorFinding {
+  return {
+    check: 'plan-review',
+    message: `the plan "${tranche}" is being written by another operation`,
+    recovery: `Retry ${operation} once the active operation ends.`
+  }
+}
+
+function storeReviewRound(
+  deps: CoordinatorDeps,
+  draft: PlanDraft,
+  state: ReviewState,
+  outcome: Extract<PlanRoundOutcome, { kind: 'review' }>,
+  scope: ReturnType<typeof laterRoundScope> | null
+): StartOutcome {
+  const { tranche } = draft
+  const fingerprint = draftFingerprint(draft)
+  // Read the draft and state under the same lock that protects approvals and decisions.
   const current = deps.readDraft(tranche)
   if (current === null || draftFingerprint(current) !== fingerprint) {
     return refuse('draft_changed', [
@@ -836,6 +863,19 @@ export function decidePlanReview(
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'>,
   input: { tranche: string; fingerprint: string; choice: DecisionChoice }
 ): DecideOutcome {
+  const release = takePlanLock(deps.runtimeDir, input.tranche, 'write')
+  if (!release) return { ok: false, findings: [reviewWriteBusy(input.tranche, 'the decision')] }
+  try {
+    return decidePlanReviewLocked(deps, input)
+  } finally {
+    release()
+  }
+}
+
+function decidePlanReviewLocked(
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'>,
+  input: { tranche: string; fingerprint: string; choice: DecisionChoice }
+): DecideOutcome {
   const draft = deps.readDraft(input.tranche)
   if (draft === null) return { ok: false, findings: [NO_DRAFT] }
   const refused = (message: string, recovery: string): DecideOutcome => ({
@@ -885,6 +925,19 @@ export type ApproveOutcome =
  * and for whom, is the caller's to judge.
  */
 export function approvePlanReview(
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'>,
+  input: { tranche: string; fingerprint: string; by?: 'configuration' }
+): ApproveOutcome {
+  const release = takePlanLock(deps.runtimeDir, input.tranche, 'write')
+  if (!release) return { ok: false, findings: [reviewWriteBusy(input.tranche, 'approval')] }
+  try {
+    return approvePlanReviewLocked(deps, input)
+  } finally {
+    release()
+  }
+}
+
+function approvePlanReviewLocked(
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'>,
   input: { tranche: string; fingerprint: string; by?: 'configuration' }
 ): ApproveOutcome {

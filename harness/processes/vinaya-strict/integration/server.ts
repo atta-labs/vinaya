@@ -334,7 +334,10 @@ export type TaskToolsMcpServer = McpServerCore
 export type SourceMoveGuard = {
   startRevision: string
   readRevision: () => string | null
-  runFresh: (call: { name: string; arguments: unknown }) => Promise<McpToolOutcome | null>
+  runFresh: (
+    call: { name: string; arguments: unknown },
+    correction?: { tranche: string; fingerprint: string }
+  ) => Promise<McpToolOutcome | null>
 }
 
 export type CreateTaskToolsMcpServerOptions = {
@@ -358,35 +361,62 @@ export type CreateTaskToolsMcpServerOptions = {
  * seat's own entries, handlers and grant.
  */
 export function createTaskToolsMcpServer(opts: CreateTaskToolsMcpServerOptions): TaskToolsMcpServer {
+  const correction = opts.correction ? { ...opts.correction } : undefined
   const host = createSeatHost(
     selectSeat(
-      vinayaToolSeats(opts.handlers, opts.correction ? plannerToolHandlers(undefined, opts.correction) : undefined),
+      vinayaToolSeats(opts.handlers, correction ? plannerToolHandlers(undefined, correction) : undefined),
       opts.seat ?? null
     )
   )
   const ctx = opts.callerContext ?? { caller: null }
+  const callTool = async (name: string, args: unknown): Promise<McpToolOutcome> => {
+    const guard = opts.sourceMoveGuard
+    if (guard !== undefined) {
+      const current = guard.readRevision()
+      if (current !== null && current !== guard.startRevision) {
+        const answer = await guard
+          .runFresh({ name, arguments: args }, correction && { ...correction })
+          .catch(() => null)
+        if (answer !== null) {
+          if (correction && name === 'plan_draft_submit' && answer.ok) {
+            const result = answer.result as { tranche?: string; fingerprint?: string } | null
+            if (result?.tranche === correction.tranche && typeof result.fingerprint === 'string') {
+              correction.fingerprint = result.fingerprint
+            }
+          }
+          return answer
+        }
+        return {
+          ok: false,
+          error: {
+            kind: 'infrastructure',
+            message: `${name} was not answered: this tool server started on source revision ${guard.startRevision}, the checkout is now on ${current}, and a fresh process of the current source could not answer. Restart the tool server.`
+          }
+        }
+      }
+    }
+    return host.callTool(name, args, ctx)
+  }
+  let submitting = false
   return createMcpServerCore({
     protocolVersion: MCP_PROTOCOL_VERSION,
     serverName: host.seat.serverName,
     serverVersion: opts.serverVersion,
     listTools: () => host.listTools(),
     callTool: async (name, args) => {
-      const guard = opts.sourceMoveGuard
-      if (guard !== undefined) {
-        const current = guard.readRevision()
-        if (current !== null && current !== guard.startRevision) {
-          const answer = await guard.runFresh({ name, arguments: args }).catch(() => null)
-          if (answer !== null) return answer
-          return {
-            ok: false,
-            error: {
-              kind: 'infrastructure',
-              message: `${name} was not answered: this tool server started on source revision ${guard.startRevision}, the checkout is now on ${current}, and a fresh process of the current source could not answer. Restart the tool server.`
-            }
-          }
+      if (!correction || name !== 'plan_draft_submit') return callTool(name, args)
+      if (submitting) {
+        return {
+          ok: false,
+          error: { kind: 'infrastructure', message: 'A correction submission is already in progress.' }
         }
       }
-      return host.callTool(name, args, ctx)
+      submitting = true
+      try {
+        return await callTool(name, args)
+      } finally {
+        submitting = false
+      }
     }
   })
 }
@@ -576,10 +606,20 @@ function productionSourceMoveGuard(argv: readonly string[]): SourceMoveGuard | n
   if (root === null) return null
   const startRevision = readCheckoutRevision(root)
   if (startRevision === null) return null
+  const launchCwd = process.cwd()
   return {
     startRevision,
     readRevision: () => readCheckoutRevision(root),
-    runFresh: (call) => runCallInFreshProcess(root, entry, argv, call)
+    runFresh: (call, correction) => {
+      const args = correction
+        ? argv.map((arg) =>
+            arg.startsWith('--plan-correction=')
+              ? `--plan-correction=${correction.tranche}:${correction.fingerprint}`
+              : arg
+          )
+        : argv
+      return runCallInFreshProcess(correction ? launchCwd : root, entry, args, call)
+    }
   }
 }
 
