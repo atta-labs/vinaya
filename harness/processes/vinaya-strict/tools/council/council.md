@@ -134,6 +134,13 @@ A decision is `accepted` or `dismissed`, stored on a proposal with a name, a rea
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export const DECISIONS = ['accepted', 'dismissed'] as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:return proposal.decisions.at(-1)?.decision ?? 'open' -->
 
+## Reading the stored proposals
+
+`readStoredProposals` in `harness/processes/vinaya-strict/tools/council/store.ts` returns every proposal that can be read, newest first, with the ids of the files that cannot. A folder that does not exist gives none; one that exists and cannot be listed is an error, never an empty list. `newestProposals` keeps the newest of each finding, with its id, its decision and whether it established a cause, from which the finding's status is told (`harness/kernel/telemetry/findings.md`). Neither loads the code that starts an agent.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function readStoredProposals( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function newestProposals( -->
+
 ## The commands
 
 `vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person five commands over the investigation and the store. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every stored proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The fifth, `next`, chooses the finding itself.

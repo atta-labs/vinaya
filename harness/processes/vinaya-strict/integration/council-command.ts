@@ -68,6 +68,8 @@ import {
   takeStartLock
 } from '../tools/council/store'
 
+export { type NewestProposal, newestProposals } from '../tools/council/store'
+
 /** How many runs one investigation reads when `council.maxRuns` is not set. */
 export const DEFAULT_MAX_RUNS = 20
 /** The time one investigation session may take: thirty minutes, after which it is stopped and no proposal is stored (reason `timed_out`). */
@@ -662,24 +664,6 @@ export function readCommitsSince(repoRoot: string, since: string, commit: string
       return { id, date, subject: subject.join(' '), files: files.filter((file) => file !== '') }
     })
   return { commits, shallow: git(repoRoot, ['rev-parse', '--is-shallow-repository']) === 'true' }
-}
-
-/** The id and decision of the newest stored proposal of a finding. */
-export type NewestProposal = { id: string; decision: string }
-
-/** The newest stored proposal of each finding, by kind and key (`<kind>\0<key>`); a proposal that cannot be read is left out. */
-export function newestProposals(runtimeDir: string): Map<string, NewestProposal> {
-  const newest = new Map<string, NewestProposal>()
-  for (const id of listProposalIds(runtimeDir)) {
-    try {
-      const proposal = readProposal(runtimeDir, id)
-      // Ids sort by time, oldest first, so a later id replaces an earlier one.
-      newest.set(`${proposal.finding.kind}\u0000${proposal.finding.key}`, { id, decision: proposalStatus(proposal) })
-    } catch {
-      // A damaged file is not a proposal of any finding.
-    }
-  }
-  return newest
 }
 
 /**

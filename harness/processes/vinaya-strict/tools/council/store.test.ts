@@ -5,11 +5,14 @@ import { join } from 'node:path'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
 import {
   decideProposal,
+  findingId,
   listProposalIds,
   type NewProposal,
+  newestProposals,
   proposalStatus,
   proposalsFolder,
   readProposal,
+  readStoredProposals,
   storeProposal
 } from './store'
 
@@ -104,5 +107,40 @@ describe('decisions', () => {
     expect(() => decideProposal(dir, id, { decision: 'accepted', name: '', reason: 'r', date: 'd' })).toThrow()
     expect(() => decideProposal(dir, id, { decision: 'maybe' as never, name: 'n', reason: 'r', date: 'd' })).toThrow()
     expect(readProposal(dir, id).decisions).toHaveLength(0)
+  })
+})
+
+describe('every stored proposal', () => {
+  const at = (day: number) => new Date(`2026-12-${day}T00:00:00.000Z`)
+  const key = findingId('pause', 'pause:a:b')
+
+  test('the newest of a finding wins, with whether its cause was established', () => {
+    const dir = runtime()
+    const older = storeProposal(dir, input(), at(20))
+    const newer = storeProposal(dir, input({ established: false }), at(21))
+    decideProposal(dir, older.id, { decision: 'accepted', name: 'Ada', reason: 'ok', date: 'd' })
+    expect(readStoredProposals(dir).proposals.map((p) => p.id)).toEqual([newer.id, older.id])
+    expect(newestProposals(dir).get(key)).toEqual({ id: newer.id, decision: 'open', established: false })
+  })
+  test('a damaged file is named and the others are returned', () => {
+    const dir = runtime()
+    const whole = storeProposal(dir, input(), at(20))
+    const damaged = storeProposal(dir, input(), at(21))
+    writeFileSync(join(proposalsFolder(dir), `${damaged.id}.json`), 'not json')
+    const read = readStoredProposals(dir)
+    expect(read.proposals.map((p) => p.id)).toEqual([whole.id])
+    expect(read.unreadable).toEqual([damaged.id])
+    expect(newestProposals(dir).get(key)?.id).toBe(whole.id)
+  })
+  test('a missing folder gives none', () => {
+    const dir = runtime()
+    expect(readStoredProposals(dir)).toEqual({ proposals: [], unreadable: [] })
+    expect(newestProposals(dir).size).toBe(0)
+  })
+  test('a path that exists and cannot be listed is an error', () => {
+    const dir = runtime()
+    writeFileSync(proposalsFolder(dir), 'a file')
+    expect(() => readStoredProposals(dir)).toThrow()
+    expect(() => newestProposals(dir)).toThrow()
   })
 })

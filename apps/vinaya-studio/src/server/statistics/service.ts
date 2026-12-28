@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type CollectReport, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
-import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
+import { createStatisticsStore, type StartFact } from '@harness/kernel/telemetry/statistics/store.ts'
 import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
+import type { SourceState } from '../../lib/findings/types.ts'
 import {
   credentialVarNames,
   repositoryWireId,
@@ -29,6 +30,10 @@ export type StatisticsRead = {
   /** The project registry rows of the repositories read, from each checkout's `.vinaya/projects.md`. */
   readonly registry: readonly ProjectRegistryRow[]
   readonly sources: StatisticsReadSources['sources']
+  /** The records of starts the repositories' stores hold. */
+  readonly starts: readonly StartFact[]
+  /** Whether each source was read, in fixed words only: no folder, address or error text. */
+  readonly states: readonly SourceState[]
 }
 
 export type StatisticsService = {
@@ -53,7 +58,16 @@ type RepositoryRead = {
   sources: StatisticsReadSources['sources']
   id: string | null
   registry: ProjectRegistryRow[]
+  starts: StartFact[]
+  states: SourceState[]
 }
+
+/** The fixed words for each way a Log server's read fails. */
+const SERVER_FAILURE = {
+  credential: 'the read credential was refused',
+  unreachable: 'not reached',
+  'server-error': 'the server answered with an error'
+} as const
 
 /** The checkout's project registry; a repository with no such file has no rows. */
 async function registryOf(root: string): Promise<ProjectRegistryRow[]> {
@@ -78,6 +92,16 @@ function sourceWords(report: CollectReport | null, kept: number, name: string): 
   return sources
 }
 
+function sourceStates(report: CollectReport, credentialMissing: boolean): SourceState[] {
+  const states: SourceState[] = [{ source: 'local-copy', state: 'read' }]
+  if (report.server.state === 'read') states.push({ source: 'log-server', state: 'read' })
+  if (report.server.state === 'failed')
+    states.push({ source: 'log-server', state: 'not-read', reason: SERVER_FAILURE[report.server.kind] })
+  if (credentialMissing)
+    states.push({ source: 'log-server', state: 'not-read', reason: 'the read credential is not set' })
+  return states
+}
+
 export function createStatisticsService(deps: StatisticsServiceDeps): StatisticsService {
   const collect = deps.collect ?? collectSummaries
   const cache = new Map<string, { at: number; read: Promise<RepositoryRead> }>()
@@ -92,6 +116,14 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
         id,
         registry,
         summaries: [],
+        starts: [],
+        states: [
+          {
+            source: 'local-copy',
+            state: 'not-read',
+            reason: 'the configuration is unreadable or turns the Log off'
+          }
+        ],
         sources: [{ name, reached: false, detail: 'not read · its configuration is unreadable or turns the Log off' }]
       }
     }
@@ -123,6 +155,8 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
         id,
         registry,
         summaries: await stored(place.storeDir),
+        starts: await createStatisticsStore(place.storeDir).starts(),
+        states: [{ source: 'local-copy', state: 'not-read', reason: 'the store could not be written' }],
         sources: [{ name, reached: false, detail: `not collected · ${message}` }]
       }
     }
@@ -130,7 +164,8 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
     const sources = sourceWords(report, summaries.length, name)
     if (credential !== null)
       sources.push({ name: `${name} · Log server`, reached: false, detail: `not read · ${credential}` })
-    return { id, registry, summaries, sources }
+    const starts = await createStatisticsStore(place.storeDir).starts()
+    return { id, registry, summaries, sources, starts, states: sourceStates(report, credential !== null) }
   }
 
   async function stored(storeDir: string): Promise<RunSummary[]> {
@@ -168,7 +203,9 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
         summaries: reads.flatMap((r) => r.summaries),
         repositoryOf: (key) => owner.get(key) ?? null,
         registry: reads.flatMap((r) => r.registry),
-        sources: reads.flatMap((r) => r.sources)
+        sources: reads.flatMap((r) => r.sources),
+        starts: reads.flatMap((r) => r.starts),
+        states: reads.flatMap((r) => r.states)
       }
     }
   }

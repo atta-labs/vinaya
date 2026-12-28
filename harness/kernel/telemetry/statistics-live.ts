@@ -15,22 +15,12 @@ import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-sc
 import { resolveLocalCopySettings } from '@harness/kernel/log/local-copy-writer.js'
 import { processLocalCopyPlace, resolveProcessOtlpAddress } from '@harness/kernel/log/log-sink.js'
 import { RUNTIME_DIR_ENV_KEY, repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
+import type { StatsPlace } from './stats-place'
 import { type CollectServer, collectSummaries } from './statistics/collect'
 import { statisticsStoreDir } from './statistics/store'
 import { asyncGh, ghSweepForge, type SweepOptions, type SweepReport, sweepOpenRuns } from './statistics/sweep'
 
-/** Where a repository's runs are read from and kept. */
-export type StatsPlace = {
-  /** The Log's local-copy folder for this repository. */
-  folder: string
-  /** The statistics store's folder. */
-  storeDir: string
-  /** The Log server's records route and the raw `logs.readHeaders` (`${VAR}` references intact); absent when none is named. */
-  server?: { recordsUrl: string; readHeaders: Record<string, string> | undefined }
-  /** The working tree and `owner/repo`, for reading what the forge says of each run's pull request. */
-  repoRoot?: string
-  repository?: string
-}
+export type { StatsPlace }
 
 /** Resolves symbolic links in the existing ancestors of a path that may not exist yet. */
 function physicalPath(path: string): string {

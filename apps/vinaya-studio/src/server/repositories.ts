@@ -240,6 +240,28 @@ export function statisticsPlaceOf(repository: LaunchRepository, deps: ResolveDep
   }
 }
 
+/** Where one repository's proposals are kept, and the limits its configuration sets for findings. */
+export type FindingsPlace = {
+  runtimeDir: string
+  findings: ReturnType<typeof VinayaConfigSchema.parse>['findings']
+}
+
+/** The repository's findings place, from its own configuration; `null` when that configuration is unreadable. */
+export function findingsPlaceOf(repository: LaunchRepository, deps: ResolveDeps = {}): FindingsPlace | null {
+  const read = readConfig(repository.root)
+  if (!read.ok) return null
+  return {
+    runtimeDir: resolveRuntimeDir({
+      repo: repository.remote,
+      localConfig: read.config,
+      unattended: false,
+      home: deps.home,
+      repoRoot: repository.root
+    }),
+    findings: read.config?.findings
+  }
+}
+
 /** Resolves every explicitly selected repository's Log source. Pure of the working directory and of the forge. */
 export function resolveStudioRepositories(
   repositories: readonly LaunchRepository[],

@@ -1,0 +1,181 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { type CollectOptions, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
+import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
+import { type FindingsConfig, readFindings } from '@harness/kernel/telemetry/findings-live.ts'
+import { decideProposal } from '@harness/workflow/tools/council/store.ts'
+import type { FindingsAnswer } from '../../lib/findings/types.ts'
+import { findingsPlaceOf } from '../repositories.ts'
+import { createStatisticsService } from '../statistics/service.ts'
+import { createFindingsRoute } from './route.ts'
+import { type Checkout, call, checkout, daysBefore, keep, propose, run } from './test-store.ts'
+
+const LIMITS: FindingsConfig = { minRuns: 2, count: 2, rounds: 2 }
+/** Three runs inside seven days, one inside thirty, one older. */
+const RUNS = [run(1, 0, '1'), run(2, 1, '2'), run(3, 2, '1'), run(4, 20, '3'), run(5, 60, '4')]
+
+/** A header referencing a variable, as a configuration writes it. */
+const bearer = (name: string) => `Bearer \${${name}}`
+
+const made: Checkout[] = []
+afterEach(() => {
+  for (const one of made.splice(0)) one.remove()
+})
+
+async function setup(
+  options: {
+    config?: Record<string, unknown>
+    env?: Record<string, string>
+    runs?: typeof RUNS
+    fetch?: (input: string, init?: RequestInit) => Promise<Response>
+  } = {}
+) {
+  const env = options.env ?? {}
+  const made1 = checkout({ findings: LIMITS, ...options.config }, env)
+  made.push(made1)
+  await keep(made1.place.storeDir, options.runs ?? RUNS)
+  await createStatisticsStore(made1.place.storeDir).putStart({
+    eventId: 'e1',
+    at: daysBefore(0),
+    action: 'task_start',
+    target: 'issue:9',
+    result: 'refused',
+    kind: 'conflict'
+  })
+  const calls: CollectOptions[] = []
+  const fetch = options.fetch ?? (async () => new Response(''))
+  const statistics = createStatisticsService({
+    repositories: [made1.repository],
+    placeOf: () => made1.place,
+    env,
+    fetch,
+    now: () => 0,
+    collect: (collectOptions) => {
+      calls.push(collectOptions)
+      return collectSummaries(collectOptions)
+    }
+  })
+  const route = createFindingsRoute({
+    statistics,
+    repositories: [made1.repository],
+    placeOf: (repository) => findingsPlaceOf(repository)
+  })
+  const answer = async (query = '') => {
+    const reply = await call(route, `/api/findings${query}`)
+    expect(reply.status).toBe(200)
+    return reply.json as FindingsAnswer
+  }
+  return { ...made1, statistics, calls, answer }
+}
+
+/** The findings of an answer without what the route adds to them, to compare with the command's. */
+const bare = (answer: FindingsAnswer) =>
+  answer.findings.map(({ status, statusWords, proposals, ...finding }) => finding)
+
+async function commands(one: Awaited<ReturnType<typeof setup>>, recent: boolean, from?: string) {
+  const live = await readFindings({
+    place: async () => ({ folder: one.place.folder, storeDir: one.place.storeDir }),
+    config: () => LIMITS,
+    env: { NODE_ENV: 'test' },
+    fetch: async () => new Response(''),
+    filter: from === undefined ? {} : { from },
+    recent
+  })
+  return JSON.parse(JSON.stringify(live.result))
+}
+
+describe('the findings route', () => {
+  test('gives the findings, order and numbers of the command for seven days, thirty days and all runs', async () => {
+    const one = await setup()
+    for (const [query, recent, from] of [
+      ['', true, undefined],
+      ['?period=30d', false, daysBefore(30)],
+      ['?period=all', false, undefined]
+    ] as const) {
+      const answer = await one.answer(query)
+      const result = await commands(one, recent, from)
+      expect(bare(answer)).toEqual(result.findings)
+      expect(answer.findings.length).toBeGreaterThan(1)
+      expect(answer.runsKept).toBe(result.coverage.runsKept)
+      expect(answer.status).toBe(result.status)
+      expect(answer.thresholds).toMatchObject({ minRuns: 2, pauses: 2, taskRounds: 2 })
+    }
+    expect((await one.answer()).findings.map((f) => f.kind)).toContain('refused-start')
+  })
+
+  test('thirty days leaves out an older run, and a period it does not know reads as seven days', async () => {
+    const one = await setup()
+    const thirty = await one.answer('?period=30d')
+    expect(thirty.runsKept).toBe(4)
+    expect(thirty.period).toMatchObject({ name: '30d', from: daysBefore(30), to: daysBefore(0) })
+    expect((await one.answer('?period=all')).period).toMatchObject({ name: 'all', from: null, to: null })
+    const other = await one.answer('?period=year')
+    expect(other.period).toMatchObject({ name: '7d', from: daysBefore(7), to: daysBefore(0) })
+    expect(other.runsKept).toBe(3)
+  })
+
+  test('each finding has its status and its proposals, newest first', async () => {
+    const one = await setup()
+    const [first, second] = (await one.answer()).findings.filter((f) => f.kind !== 'refused-start')
+    if (!first || !second) throw new Error('two findings are needed')
+    const older = propose(one.runtimeDir, 5, { kind: first.kind, key: first.key })
+    const newer = propose(one.runtimeDir, 1, { kind: first.kind, key: first.key, established: false })
+    const decided = propose(one.runtimeDir, 2, { kind: second.kind, key: second.key })
+    decideProposal(one.runtimeDir, decided.id, {
+      decision: 'accepted',
+      name: 'a person',
+      reason: 'yes',
+      date: daysBefore(0)
+    })
+    const answer = await one.answer()
+    const of = (key: string) => answer.findings.find((f) => f.key === key)
+    expect(of(first.key)?.status).toBe('cause not found')
+    expect(of(first.key)?.proposals.map((p) => p.id)).toEqual([newer.id, older.id])
+    expect(of(second.key)?.status).toBe('accepted')
+    const untouched = answer.findings.find((f) => f.key !== first.key && f.key !== second.key)
+    expect(untouched).toMatchObject({ status: 'new', statusWords: 'new', proposals: [] })
+    expect(answer.unreadableProposals).toBe(0)
+    expect(answer.sources).toEqual([
+      { source: 'local-copy', state: 'read' },
+      { source: 'proposals', state: 'read' }
+    ])
+  })
+
+  test('after a Statistics read, the Log is not read again', async () => {
+    const one = await setup()
+    await one.statistics.read('acme/one')
+    await one.answer()
+    await one.answer('?period=all')
+    expect(one.calls).toHaveLength(1)
+  })
+
+  test('a Log server that does not answer is named as not read, and the local runs are still counted', async () => {
+    const one = await setup({
+      config: {
+        logs: {
+          url: 'https://log.example/v1/repos/acme/one/events',
+          headers: { authorization: bearer('INGEST_TOKEN') },
+          otlp: {
+            url: 'https://log.example/v1/repos/acme/one/otlp',
+            headers: { authorization: bearer('INGEST_TOKEN') }
+          },
+          readHeaders: { authorization: bearer('READ_TOKEN') }
+        }
+      },
+      env: { READ_TOKEN: 'secret-value' },
+      fetch: async () => {
+        throw new Error('connect ECONNREFUSED https://log.example secret-value')
+      }
+    })
+    const answer = await one.answer()
+    expect(answer.sources).toContainEqual({ source: 'log-server', state: 'not-read', reason: 'not reached' })
+    expect(answer.runsKept).toBe(3)
+    expect(JSON.stringify(answer)).not.toContain('log.example')
+    expect(JSON.stringify(answer)).not.toContain('secret-value')
+  })
+
+  test('too few runs gives the number needed', async () => {
+    const one = await setup({ config: { findings: { minRuns: 8 } } })
+    const answer = await one.answer()
+    expect(answer.tooFew).toEqual({ runsKept: 3, minRuns: 8, missing: 5 })
+  })
+})

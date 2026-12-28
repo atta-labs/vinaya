@@ -1,3 +1,4 @@
+import { registerFindings } from './findings/register.ts'
 import { createStudioHost, createTerminalRoute, LIVE_ROUTE, TERMINAL_ROUTE } from './host.ts'
 import { createLiveSocket, type LiveSocketEndpoint } from './mission-control/live-socket.ts'
 import { createPictureService, type PictureService } from './mission-control/picture-service.ts'
@@ -99,6 +100,8 @@ const host = createStudioHost({
       now: composition.clock
     })
     composition.route(STATISTICS_ROUTE, createStatisticsRoute(statistics, composition.clock))
+    // Findings and Proposals, computed from the same read of the Log.
+    registerFindings(composition, statistics)
     void pictures.start()
     // The demo pages: the same picture service, live socket, terminal route and Statistics service, over the demo Log.
     if (demo !== null) {

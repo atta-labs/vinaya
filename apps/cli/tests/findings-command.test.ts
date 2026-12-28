@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type FindingsDeps, runFindings, thresholdsOf } from '../src/commands/findings'
@@ -336,6 +336,112 @@ describe('the newest council decision beside a finding', () => {
     stored(runtimeDir, { kind: 'check-refusal', key: 'other' } as Finding, '2026-12-01T00:00:00.000Z')
     const findings = await shown(h, runtimeDir)
     expect(findings[0]?.newestProposal).toBeUndefined()
+  })
+})
+
+describe('the status of each finding', () => {
+  const KEY = 'stop-time:status'
+  const stopped = (id: string) =>
+    run(id, {
+      pauses: 1,
+      pauseEntries: known([
+        {
+          why: 'infrastructure',
+          cause: 'status',
+          verifiedCause: null,
+          startedAt: known('2026-12-03T00:00:00.000Z'),
+          end: known({ at: '2026-12-03T00:30:00.000Z', by: 'person' })
+        }
+      ])
+    })
+
+  type Shown = Finding & { status: string; newestProposal?: Record<string, unknown> }
+
+  /** The status the short list, `--all` and `--json` show for the lost-time finding. */
+  async function statuses(runtimeDir: string, options: { serverRead?: boolean } = {}) {
+    const read = async (args: string[]) => {
+      const h = await harness([stopped('a'), stopped('b')], options.serverRead ? {} : { server: false })
+      if (options.serverRead) h.deps.fetch = async () => Response.json({ records: [], nextCursor: null })
+      h.deps.runtimeDir = async () => runtimeDir
+      expect(await runFindings(args, h.deps)).toBe(0)
+      const text = h.out.join('')
+      if (options.serverRead) expect(text).not.toContain('not-read')
+      return text
+    }
+    const short = (await read([])).split('\n').find((line) => line.includes(`[${KEY}]`)) ?? ''
+    const full = (await read(['--all'])).split('\n\n').find((block) => block.startsWith(`stop-time  ${KEY}`)) ?? ''
+    const json = (JSON.parse(await read(['--json'])) as { findings: Shown[] }).findings
+    const found = json.find((finding) => finding.key === KEY) as Shown
+    return {
+      short: /· status: ([^·]*?)(?: ·|$)/.exec(short)?.[1],
+      all: /^ {2}status: (.*)$/m.exec(full)?.[1],
+      json: found.status,
+      found,
+      every: json.map((finding) => finding.status)
+    }
+  }
+
+  const propose = (runtimeDir: string, established: boolean, at: string) =>
+    storeProposal(
+      runtimeDir,
+      {
+        finding: { kind: 'stop-time', key: KEY } as Finding,
+        coverage: {} as FindingsCoverage,
+        runs: { behind: 1, read: [], unreadable: [] },
+        established,
+        cause: null,
+        kind: null,
+        change: null,
+        expectedEffect: null,
+        missingEvidence: null,
+        against: [],
+        citations: [],
+        agent: 'codex',
+        model: null,
+        commit: 'c',
+        date: at
+      },
+      new Date(at)
+    )
+
+  const folder = () => {
+    const dir = join(root, `status-${counter++}`)
+    mkdirSync(dir, { recursive: true })
+    return dir
+  }
+  const same = (word: string) => ({ short: word, all: word, json: word })
+
+  test('a finding with no proposal, then none found, waiting and decided', async () => {
+    const dir = folder()
+    expect(await statuses(dir)).toMatchObject(same('new'))
+    propose(dir, false, '2026-12-01T00:00:00.000Z')
+    expect(await statuses(dir)).toMatchObject(same('cause not found'))
+    const waiting = propose(dir, true, '2026-12-02T00:00:00.000Z')
+    const open = await statuses(dir)
+    expect(open).toMatchObject(same('proposal waiting'))
+    expect(open.found.newestProposal).toEqual({ id: waiting.id, decision: 'open' })
+    decideProposal(dir, waiting.id, { decision: 'accepted', name: 'Ada', reason: 'ok', date: 'd' })
+    expect(await statuses(dir)).toMatchObject(same('accepted'))
+    decideProposal(dir, waiting.id, { decision: 'dismissed', name: 'Ada', reason: 'no', date: 'd' })
+    expect(await statuses(dir)).toMatchObject(same('dismissed'))
+  })
+
+  test('with a Log server read, a finding with no proposal is not investigated on this machine', async () => {
+    const dir = folder()
+    expect(await statuses(dir, { serverRead: true })).toMatchObject(same('not investigated on this machine'))
+    propose(dir, true, '2026-12-01T00:00:00.000Z')
+    expect(await statuses(dir, { serverRead: true })).toMatchObject(same('proposal waiting'))
+  })
+
+  test('a proposals folder that cannot be listed makes every status unknown', async () => {
+    const dir = folder()
+    writeFileSync(join(dir, 'council'), 'a file')
+    for (const serverRead of [false, true]) {
+      const shown = await statuses(dir, { serverRead })
+      expect(shown).toMatchObject(same('unknown'))
+      expect(new Set(shown.every)).toEqual(new Set(['unknown']))
+      expect(shown.found.newestProposal).toBeUndefined()
+    }
   })
 })
 

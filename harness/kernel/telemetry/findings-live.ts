@@ -20,10 +20,10 @@ import {
   type FindingsThresholds,
   computeFindings
 } from './findings/findings'
+import type { StatsPlace } from './stats-place'
 import { type CollectReport, type CollectServer, collectSummaries } from './statistics/collect'
 import { createStatisticsStore, type StartFact } from './statistics/store'
 import type { RunSummary } from './statistics/summary'
-import type { StatsPlace } from './statistics-live'
 
 /** The `findings` configuration key as the schema parses it; each field is a positive number when present. */
 export type FindingsConfig = { minRuns?: number; count?: number; rounds?: number; minutes?: number }
@@ -34,6 +34,12 @@ export type SourceReport = {
   /** Why a source was not read; absent when it was. */
   readonly why?: string
 }
+
+const LOG_SERVER_SOURCE = 'log server '
+
+/** Whether a source of the coverage that is a Log server was read. */
+export const logServerRead = (coverage: Pick<CoverageReport, 'sources'>): boolean =>
+  coverage.sources.some((source) => source.state === 'read' && source.source.startsWith(LOG_SERVER_SOURCE))
 
 export type CoverageReport = {
   readonly sources: readonly SourceReport[]
@@ -123,7 +129,7 @@ export function withoutValues(text: string, names: readonly string[], env: NodeJ
 function sourcesOf(place: StatsPlace, collected: CollectReport, serverNote: string | undefined): SourceReport[] {
   const sources: SourceReport[] = [{ source: `local copy ${place.folder}`, state: 'read' }]
   if (place.server === undefined) return sources
-  const label = `log server ${place.server.recordsUrl}`
+  const label = `${LOG_SERVER_SOURCE}${place.server.recordsUrl}`
   if (serverNote !== undefined) sources.push({ source: label, state: 'not-read', why: serverNote })
   else if (collected.server.state === 'failed')
     sources.push({ source: label, state: 'not-read', why: collected.server.message })

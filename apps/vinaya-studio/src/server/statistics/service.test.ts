@@ -125,7 +125,13 @@ function setup(report = REPORT) {
     now: () => now,
     collect: fakeCollect(stores, calls, report)
   })
-  return { service, calls, repositories: repos, tick: (ms: number) => (now += ms) }
+  return {
+    service,
+    calls,
+    repositories: repos,
+    storeOfOne: join(root, 'one-store'),
+    tick: (ms: number) => (now += ms)
+  }
 }
 
 describe('the statistics service', () => {
@@ -158,6 +164,33 @@ describe('the statistics service', () => {
     tick(STATISTICS_FRESH_MS + 1)
     await service.read('acme/one')
     expect(calls).toHaveLength(2)
+  })
+
+  test('the read also gives the stored starts and the state of each source, in fixed words', async () => {
+    const { service } = setup({
+      ...REPORT,
+      server: { state: 'failed', kind: 'unreachable', message: 'https://log.example could not be reached.' }
+    })
+    const two = await service.read('acme/two')
+    expect(two?.starts).toEqual([])
+    expect(two?.states).toEqual([
+      { source: 'local-copy', state: 'read' },
+      { source: 'log-server', state: 'not-read', reason: 'not reached' },
+      { source: 'log-server', state: 'not-read', reason: 'the read credential is not set' }
+    ])
+    const one = setup()
+    const start = {
+      eventId: 'e1',
+      at: '2026-12-06T00:00:00.000Z',
+      action: 'task_start',
+      target: 'issue:7',
+      result: 'refused',
+      kind: 'conflict'
+    } as const
+    await createStatisticsStore(one.storeOfOne).putStart(start)
+    const read = await one.service.read('acme/one')
+    expect(read?.starts).toEqual([start])
+    expect(read?.states).toEqual([{ source: 'local-copy', state: 'read' }])
   })
 
   test('a server that failed is named as not reached', async () => {
