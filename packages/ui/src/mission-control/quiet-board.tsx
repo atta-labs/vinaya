@@ -19,7 +19,7 @@ import { taskSentence } from './task-words'
 import { NextLink } from '../lib/next-link'
 
 /** How many merged tasks and waiting tasks the quiet screen lists. */
-export const MERGED_SHOWN = 5
+export const MERGED_SHOWN = 3
 export const WAITING_SHOWN = 4
 
 export type MergedEntry = { key: string; task: TaskView; href?: string }
@@ -130,7 +130,7 @@ export function QuietBoard({
   onShowAll: () => void
 }) {
   return (
-    <div className='mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 lg:gap-4' data-slot='quiet-board'>
+    <div className='mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 pt-2 lg:gap-12 lg:pt-6' data-slot='quiet-board'>
       <div role='status' data-board-empty={status}>
         <Listening title='No worker coding now' tight />
       </div>
