@@ -6,7 +6,10 @@ import { TwoReviewersArt } from '../../_components/loop-page/TwoReviewersArt'
 import { LoopLanding } from '../../_components/loop-page/LoopLanding'
 import { PLAN_REVIEW_LOOP_HREF } from '../../_components/site-pages'
 
-export const metadata = { title: 'Dev review loop · Vinaya Harness' }
+/** The page's lead, on the page and in its description. */
+const LEAD = 'One task goes round until it is ready to merge. Or it stops and tells you why.'
+
+export const metadata = { title: 'Dev review loop · Vinaya Harness', description: LEAD }
 
 export default function DevReviewLoopPage() {
   return (
@@ -15,7 +18,7 @@ export default function DevReviewLoopPage() {
         kind: 'dev',
         tag: 'Dev review loop',
         title: ['Develop, review,', 'merge'],
-        lead: 'One task goes round until it is ready to merge. Or it stops and tells you why.',
+        lead: LEAD,
         docs: '/docs/process/executing/the-loop',
         stats: [
           ['37', 'deterministic checks'],

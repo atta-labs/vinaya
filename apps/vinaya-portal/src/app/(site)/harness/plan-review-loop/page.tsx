@@ -5,7 +5,10 @@ import { ReviewRoundsArt } from '../../_components/loop-page/ReviewRoundsArt'
 import { LoopLanding } from '../../_components/loop-page/LoopLanding'
 import { DEV_REVIEW_LOOP_HREF } from '../../_components/site-pages'
 
-export const metadata = { title: 'Plan review loop · Vinaya Harness' }
+/** The page's lead, on the page and in its description. */
+const LEAD = 'Your doc becomes tasks an agent can finish. Nothing is published until you approve.'
+
+export const metadata = { title: 'Plan review loop · Vinaya Harness', description: LEAD }
 
 export default function PlanReviewLoopPage() {
   return (
@@ -14,7 +17,7 @@ export default function PlanReviewLoopPage() {
         kind: 'plan',
         tag: 'Plan review loop',
         title: ['Draft, review,', 'approve'],
-        lead: 'Your doc becomes tasks an agent can finish. Nothing is published until you approve.',
+        lead: LEAD,
         docs: '/docs/process/thinking',
         stats: [
           ['13', 'Planner tools'],

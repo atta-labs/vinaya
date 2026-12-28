@@ -7,7 +7,11 @@ import { LoopMark } from '../../_components/LoopPanel'
 import { PartLanding } from '../../_components/loop-page/PartLanding'
 import { DEV_REVIEW_LOOP_HREF } from '../../_components/site-pages'
 
-export const metadata = { title: 'Vinaya Engine · Vinaya Harness' }
+/** The page's lead, on the page and in its description. */
+const LEAD =
+  'Every agent step a real Claude Code or Codex agent. Every step saved. Every run able to stop and pick up again.'
+
+export const metadata = { title: 'Vinaya Engine · Vinaya Harness', description: LEAD }
 
 export default function EnginePage() {
   return (
@@ -21,7 +25,7 @@ export default function EnginePage() {
         },
         tag: 'Vinaya Engine',
         title: ['Write it in YAML', 'Run it as a graph'],
-        lead: 'Every agent step a real Claude Code or Codex agent. Every step saved. Every run able to stop and pick up again.',
+        lead: LEAD,
         // the figures are the dev review loop's own flow file, the one Vinaya runs its work on
         stats: [
           ['35', 'steps in one flow file'],

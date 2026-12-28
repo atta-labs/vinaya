@@ -107,6 +107,8 @@ Some names mislead. `hero-canvas/product-showcase/` holds pictures for page bodi
 | A reference read section by section | Its own bar and foot, side navigation, page, "On this page" rail; a drawer on a phone | `DesignSystemShell`, `app/design-system/_components/shell/DesignSystemShell.tsx` | `/design-system` and its pages | live |
 | A material shown whatever the visitor picked | Pinned plate | `MaterialPlate`, `app/design-system/_components/look/MaterialPlate.tsx` | `/design-system/look` | live |
 
+The sentence under a page's title is also its description: search results and the card of a shared link repeat it. The three `/harness` part pages and the checks page read both from one constant, `LEAD`, in the page's own file. `/brain` holds the sentence twice, in its page file and in `BrainHero.tsx`, so change both; a test compares them. The card's picture is one for the whole site, `app/opengraph-image.tsx`: the mark, the site's name and its line on the theme's dark `background`.
+
 ### A process, a flow, a sequence
 
 | You need | Pattern | Component and file | On the site | Status |
