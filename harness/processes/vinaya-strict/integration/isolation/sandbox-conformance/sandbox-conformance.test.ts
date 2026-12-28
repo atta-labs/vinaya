@@ -38,7 +38,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -1092,7 +1092,11 @@ describe('sandbox conformance — the command list', () => {
     const line = ENTRIES.find((e) => e.id === 'gh-chained')?.run ?? ''
     for (const status of [0, 1])
       expect(
-        spawnSync('bash', ['-c', `gh() { return ${status}; }; ${fillForgeItems(line, { issue: '1', pr: '1' })}`]).status
+        spawnSyncBudgeted(
+          'bash',
+          ['-c', `gh() { return ${status}; }; ${fillForgeItems(line, { issue: '1', pr: '1' })}`],
+          { env: stripVinayaEnv(), encoding: 'utf8' }
+        ).status
       ).toBe(status)
   })
 
