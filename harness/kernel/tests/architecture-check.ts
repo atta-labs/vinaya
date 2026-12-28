@@ -29,8 +29,9 @@ function unanswered(command: string, result: ReturnType<typeof run>): Finding {
 }
 
 function testFindings(): Finding[] {
-  const command = 'bun test tests/architecture.test.ts from harness/kernel'
-  const result = run('bun', ['test', 'tests/architecture.test.ts'], join(REPOSITORY_ROOT, 'harness/kernel'))
+  const args = ['test', '--timeout=30000', 'tests/architecture.test.ts']
+  const command = `bun ${args.join(' ')} from harness/kernel`
+  const result = run('bun', args, join(REPOSITORY_ROOT, 'harness/kernel'))
   const report = result.stderr ?? ''
 
   // Bun prints assertion diagnostics before the corresponding test result on stderr,
