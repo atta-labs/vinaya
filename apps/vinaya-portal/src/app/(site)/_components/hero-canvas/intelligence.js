@@ -782,29 +782,8 @@ const VISTA_FS = `
     float inked = 0.06 * smoothstep(0.5, 0.85, mist) * glow + 0.16 * farHill + 0.18 * nearHill;
     a = mix(inked, a, uDark);
     float shown = 0.0;
-    /* what the portal holds, shown in its land (uShow). 1, the Log: lines of a log falling from the top to the bottom,
-       each a short stamp, then words of tiny characters, some lines longer than others; over the hills they dim */
-    if (uShow > 0.5 && uShow < 1.5) {
-      float rowH = 0.1;
-      float y = (p.y + uTime * 0.09) / rowH;
-      float row = floor(y);
-      float fy = fract(y);
-      float x = (p.x + 0.74) / 0.036;
-      float ci = floor(x);
-      float fx = fract(x);
-      float rs = hash(vec2(row, uSeed * 7.0));
-      float len = 12.0 + 28.0 * rs;
-      float space = step(hash(vec2(ci, row + uSeed * 3.0)), 0.17) + step(abs(ci - 5.0), 0.5);
-      vec2 cellDot = floor(vec2(fx * 2.0, (fy - 0.25) / 0.5 * 3.0));
-      float lit = step(0.35, hash(cellDot + vec2(ci * 3.1, row * 5.7)));
-      float cell = step(0.12, fx) * step(fx, 0.88) * step(0.25, fy) * step(fy, 0.75) * lit;
-      float on = cell * (1.0 - min(space, 1.0)) * step(0.0, ci) * step(ci, len);
-      float tone = (ci < 5.0 ? 0.55 : 1.0) * (0.55 + 0.45 * hash(vec2(row, 9.1)));
-      float logs = on * tone * smoothstep(0.95, 0.4, abs(p.y)) * mix(1.0, 0.35, farHill);
-      shown = logs;
-    }
-    /* 2, the harness: the land is empty sky and hills; the harness itself is the real model, set in front of the
-       land by the portals' scene (product-portals.js), orbiting slowly */
+    /* what the portal holds, shown in its land (uShow). 1, the factory, and 2, the harness: the land is empty sky and
+       hills; each is the real model, set in front of the land by the portals' scene (product-portals.js) */
     /* 3, the Brain: the hero's brain (brain-ref.js, the mark's last form): its cap and, under it, the neuron's
        branches, floating a little in the middle of the sky, the branches lit by a slow pulse; now and then a thin bolt
        of light strikes down from the sky onto the cap */
@@ -847,8 +826,7 @@ const VISTA_FS = `
       shown = max(brain, bolt);
     }
     /* the Brain's fine lines are inked a little harder on a light page, where the hills behind would drown them */
-    float weight = uShow > 2.5 ? mix(0.6, 0.55, uDark) : mix(0.22, 0.55, uDark);
-    a += shown * smoothstep(0.95, 0.5, edge) * weight;
+    a += shown * smoothstep(0.95, 0.5, edge) * mix(0.6, 0.55, uDark);
     a *= 1.0 - smoothstep(0.62, 1.0, edge);
     gl_FragColor = vec4(uInk, clamp(a * uOpen * uAlpha, 0.0, 1.0));
   }`
@@ -917,8 +895,8 @@ const SPARK_SPEED = [0.6, -0.45, 0.8, -0.7]
    strongly its few lit points glow in the accent, against the hero's (1); accent the same for the ring's sparks and
    pulse. veil: how strongly the ring's points show, against the hero's (1); tunnelVeil the same for
    the tunnel's, and tunnelShare how many of them are drawn. ribs: the share of the tunnel's points gathered into
-   rings across it; vista: a land at its end (VISTA_FS); show: what that land shows of the product behind it — 1 a log's lines
-   falling, 2 the harness's loop round its harness, 3 the Brain's folds lit by firing (0 nothing). */
+   rings across it; vista: a land at its end (VISTA_FS); show: what that land shows of the product behind it — 1 the
+   factory and 2 the harness, whose models the portals' scene sets in it, 3 the Brain's folds lit by firing (0 nothing). */
 export function buildIntelligence(
   THREE,
   {

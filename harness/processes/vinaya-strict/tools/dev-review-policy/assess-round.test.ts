@@ -1681,6 +1681,76 @@ describe('assessRound — finding continuity (Engine flow v2)', () => {
     return { state, rounds, first, generator }
   }
 
+  describe('findings_compared carries the durable identities', () => {
+    const at = (line: number, text: string): Entry => ({ n: 0, severity: 'high', file: 'src/a.ts', line, text })
+    const comparisons = (rounds: readonly Entry[][], budgets: ReviewedBudgets | undefined = V2.reviewedBudgets) => {
+      let state = initialLoopState({ ...V2, reviewedBudgets: budgets })
+      return rounds.map((entries, index) => {
+        state = assessRound(state, gateOf(index + 1)).state
+        const assessed = assessRound(
+          state,
+          verdictsOf(
+            index + 1,
+            entries.map((entry, position) => observed(entry, position))
+          )
+        )
+        state =
+          assessed.decision.type === 'dispatch_developer' ? recordDeveloperAttempt(assessed.state) : assessed.state
+        const event = assessed.events.find((e) => e.event === 'findings_compared')
+        if (event?.event !== 'findings_compared') throw new Error('no comparison')
+        return event
+      })
+    }
+    const unlimited: ReviewedBudgets = { fixAttempts: 9, stalledComparisons: 9 }
+
+    it('carries a finding reworded near the same line over three rounds, though its wording reads as new', () => {
+      const [first, second, third] = comparisons(
+        [
+          [at(10, 'the token is printed')],
+          [at(11, 'a secret reaches the log')],
+          [at(12, 'credential leaks to stdout')]
+        ],
+        unlimited
+      )
+      const id = first!.open_ids!
+      expect(first).toMatchObject({ new_ids: id, carried_ids: [] })
+      for (const later of [second!, third!]) {
+        expect(later).toMatchObject({ open_ids: id, carried_ids: id, new_ids: [], resolved_ids: [], reopened_ids: [] })
+        expect(later.new).toHaveLength(1)
+        expect(later.recurring).toEqual([])
+      }
+    })
+
+    it('reads a resolved finding raised again under the same words as reopened, not new', () => {
+      const [first, second, third] = comparisons(
+        [[at(10, 'the token is printed')], [], [at(10, 'the token is printed')]],
+        unlimited
+      )
+      const id = first!.open_ids!
+      expect(second).toMatchObject({ open_ids: [], resolved_ids: id })
+      expect(third).toMatchObject({ open_ids: id, reopened_ids: id, new_ids: [], carried_ids: [] })
+    })
+
+    it('tells two findings in one file apart', () => {
+      const [first, second] = comparisons(
+        [[at(10, 'the token is printed'), at(200, 'the file is never closed')], [at(202, 'the handle stays open')]],
+        unlimited
+      )
+      expect(first!.open_ids).toHaveLength(2)
+      expect(second!.carried_ids).toHaveLength(1)
+      expect(second!.resolved_ids).toHaveLength(1)
+      expect([...second!.carried_ids!, ...second!.resolved_ids!].sort()).toEqual(first!.open_ids!)
+    })
+
+    it('records no identity list at all for a run that keeps no ledger', () => {
+      let state = initialLoopState({ ...V2, reviewedBudgets: undefined })
+      state = assessRound(state, gateOf(1)).state
+      const { events } = assessRound(state, verdictsOf(1, [observed(at(10, 'the token is printed'), 0)]))
+      const event = events.find((e) => e.event === 'findings_compared')!
+      expect(Object.keys(event).filter((key) => key.endsWith('_ids'))).toEqual([])
+    })
+  })
+
   it('finding continuity replay stops at the production budget', () => {
     const { rounds, first, state, generator } = replay(V2_REVIEWED_BUDGETS, true)
     // The first pause and the per-round blocking counts, as the Principal reads them.

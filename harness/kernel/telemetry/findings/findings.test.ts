@@ -5,9 +5,11 @@ import {
   type PauseEntry,
   type ReviewSummary,
   type RunSummary,
+  type SendBackSummary,
   unknown
 } from '../statistics/summary'
 import { computeFindings, DEFAULT_THRESHOLDS, type Finding, type FindingsThresholds } from './findings'
+import type { StartFact } from '../statistics/store'
 
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
 
@@ -114,6 +116,104 @@ describe('lost time', () => {
       cost: { minutes: known(30) }
     })
     expect(finding?.detail).toContain('cause was not recorded')
+  })
+
+  const sentBackAt = (minutes: number, cause: string, extra: Partial<SendBackSummary> = {}): SendBackSummary => ({
+    at: known(date(minutes)),
+    round: 1,
+    cause,
+    tests: [],
+    testsOmitted: 0,
+    ...extra
+  })
+  const flaky = { file: 'a.test.ts', changed: false, runs: 2, passed: 2, failed: 0 }
+
+  test('each recorded cause after both approvals is its own loss with its minutes', () => {
+    const causes = [
+      'review-remark',
+      'round-test',
+      'local-checks',
+      'refused-push',
+      'red-ci',
+      'conflict',
+      'live-check',
+      'person-decision',
+      'no-result',
+      'other',
+      'unknown'
+    ]
+    const found = losses(
+      ...causes.map((cause, i) =>
+        run(cause, { reviews: [review(0), review(20 + i)], sendBacks: [sentBackAt(1, cause)] })
+      )
+    )
+    expect(Object.fromEntries(found.map((finding) => [finding.key, time(finding)]))).toEqual(
+      Object.fromEntries(causes.map((cause, i) => [`approved-send-back:${cause}`, known(20 + i)]))
+    )
+    expect(found.find((finding) => finding.key === 'approved-send-back:red-ci')?.detail).toBe(
+      'Rounds were sent back after both review seats approved: a check on the code host failed.'
+    )
+  })
+
+  test('a cause with no name of its own, or outside the list, reads in its own words', () => {
+    const detailOf = (cause: string) => {
+      const [finding] = losses(run('a', { reviews: [review(0), review(30)], sendBacks: [sentBackAt(1, cause)] }))
+      return [finding?.key, finding?.detail.split(': ')[1]]
+    }
+    expect(detailOf('other')).toEqual(['approved-send-back:other', 'a cause outside the named ones.'])
+    for (const cause of ['unknown', 'constructor', 'toString', 'false-alarm', 'something-new'])
+      expect(detailOf(cause)).toEqual(['approved-send-back:unknown', 'the cause is not known.'])
+  })
+
+  test('one round number sent back twice gives each cause its own minutes', () => {
+    const found = losses(
+      run('a', {
+        reviews: [review(0), review(15), review(40)],
+        sendBacks: [sentBackAt(1, 'red-ci'), sentBackAt(16, 'conflict')]
+      })
+    )
+    expect(Object.fromEntries(found.map((finding) => [finding.key, time(finding)]))).toEqual({
+      'approved-send-back:red-ci': known(15),
+      'approved-send-back:conflict': known(25)
+    })
+  })
+
+  test('the first record after a review is its cause, not a later one of the repair', () => {
+    const [finding, ...rest] = losses(
+      run('a', {
+        reviews: [review(0), review(30)],
+        sendBacks: [sentBackAt(5, 'no-result'), sentBackAt(1, 'refused-push')]
+      })
+    )
+    expect(rest).toEqual([])
+    expect(finding).toMatchObject({ key: 'approved-send-back:refused-push', cost: { minutes: known(30) } })
+  })
+
+  test('a red test that passed every time alone, in an unchanged file, is a false alarm only with all of the proof', () => {
+    const keyOf = (extra: Partial<SendBackSummary>) =>
+      losses(
+        run('a', {
+          reviews: [review(0, ['failed test']), review(30)],
+          sendBacks: [sentBackAt(1, 'round-test', { tests: [flaky], ...extra })]
+        })
+      ).map((finding) => finding.key)
+    expect(keyOf({})).toEqual(['approved-send-back:false-alarm'])
+    for (const missing of [
+      { tests: [] },
+      { tests: [{ ...flaky, runs: 0, passed: 0 }] },
+      { tests: [{ ...flaky, passed: 1, failed: 1 }] },
+      { tests: [{ ...flaky, changed: true }] },
+      { tests: [{ ...flaky, changed: null }] },
+      { tests: [flaky, { ...flaky, changed: true }] },
+      { testsOmitted: 1 }
+    ])
+      expect(keyOf(missing)).toEqual(['approved-send-back:round-test'])
+  })
+
+  test('a round without a record keeps the line that says its cause is not recorded', () => {
+    const [finding] = losses(run('a', { reviews: [review(0), review(30)], sendBacks: [sentBackAt(31, 'conflict')] }))
+    expect(finding?.key).toBe('approved-send-back:cause-unrecorded')
+    expect(finding?.detail).toBe('Rounds were sent back after both review seats approved. The cause was not recorded.')
   })
 
   test('one review gives no loss', () => {
@@ -881,5 +981,220 @@ describe('computeFindings', () => {
     const first = computeFindings(runs, {}, thresholds)
     expect(computeFindings(runs, {}, thresholds)).toEqual(first)
     expect(computeFindings([...runs].reverse(), {}, thresholds)).toEqual(first)
+  })
+})
+
+const minute = (minutes: number) => new Date(Date.UTC(2026, 0, 1) + minutes * 60_000).toISOString()
+const stretch = (from: number, to: number) => ({ startMs: Date.parse(minute(from)), endMs: Date.parse(minute(to)) })
+const outage = (start: number, end: number | null, extra: Partial<PauseEntry> = {}): PauseEntry => ({
+  why: 'infrastructure',
+  cause: 'unknown',
+  verifiedCause: null,
+  startedAt: known(minute(start)),
+  end: end === null ? U() : known({ at: minute(end), by: 'run' }),
+  ...extra
+})
+const allFindings = (runs: RunSummary[]) => computeFindings(runs, {}, { ...thresholds, minRuns: 1 }).findings
+const byKey = (runs: RunSummary[], prefix: string) => allFindings(runs).filter((f) => f.key.startsWith(prefix))
+
+describe('runs that stood still', () => {
+  const still = (id: string, from: number, to: number, extra: Partial<RunSummary> = {}) =>
+    run(id, { hostId: known('host'), stretches: known([stretch(from, to)]), ...extra })
+  const found = (...runs: RunSummary[]) =>
+    Object.fromEntries(byKey(runs, 'stood-still').map((f) => [f.key, [f.count, f.loss?.knownMinutes, f.tasks.length]]))
+
+  test('four tasks on one host silent together are one moment, its clock time counted once', () => {
+    const runs = [still('a', 0, 60), still('b', 1, 61), still('c', 2, 58), still('d', 0, 60)]
+    expect(found(...runs)).toEqual({ 'stood-still:together': [1, 61, 4] })
+    const [finding] = byKey(runs, 'stood-still')
+    expect(finding?.detail).toContain('1 moment(s)')
+    expect(finding?.detail).toContain('do not say why')
+  })
+
+  test('one task alone is the other finding, apart from the common moments', () => {
+    expect(found(still('a', 0, 30), still('b', 0, 30), still('c', 200, 215))).toEqual({
+      'stood-still:together': [1, 30, 2],
+      'stood-still:alone': [1, 15, 1]
+    })
+  })
+
+  test('two runs of one task are alone, their shared minutes counted once', () => {
+    const second = still('a2', 0, 30, { workRef: known('task-a') })
+    expect(found(still('a', 0, 30), second)).toEqual({ 'stood-still:alone': [2, 30, 1] })
+  })
+
+  test('two hosts, an unknown host or an overlap under five minutes give no common moment', () => {
+    for (const other of [
+      still('b', 0, 30, { hostId: known('other') }),
+      still('b', 0, 30, { hostId: U() }),
+      still('b', 26, 56)
+    ])
+      expect(found(still('a', 0, 30), other)).toEqual({ 'stood-still:alone': [2, 60, 2] })
+  })
+
+  test('a stretch inside a stop gives nothing, and one half inside counts its other half', () => {
+    const stopped = (from: number, to: number) => ({ pauses: 1, pauseEntries: known([outage(from, to)]) })
+    expect(found(still('a', 10, 40, stopped(0, 50)))).toEqual({})
+    expect(found(still('a', 10, 40, stopped(25, 90)))).toEqual({ 'stood-still:alone': [1, 15, 1] })
+    expect(found(still('a', 10, 40, stopped(19, 90)))).toEqual({})
+  })
+
+  test('a stretch that may lie in a stop with no recorded end is a missing time', () => {
+    const open = { pauses: 1, pauseEntries: known([outage(0, null)]) }
+    const [finding] = byKey([still('a', 10, 40, open)], 'stood-still')
+    expect(finding?.loss).toEqual({ knownMinutes: 0, missingTimes: 1 })
+    expect(finding?.cost.minutes.known).toBe(false)
+  })
+
+  test('a summary without the field, or with unknown stretches, is unknown', () => {
+    const runs = [run('a'), run('b', { stretches: U() })]
+    expect(byKey(runs, 'stood-still')).toEqual([])
+    expect(computeFindings(runs).coverage.unknown.stretches).toBe(2)
+  })
+})
+
+describe('stops at one moment', () => {
+  const stopped = (id: string, start: number, extra: Partial<PauseEntry> = {}, more: Partial<RunSummary> = {}) =>
+    run(id, {
+      hostId: known('host'),
+      pauses: 1,
+      pauseEntries: known([outage(start, start + 30, extra)]),
+      ...more
+    })
+  const moments = (...runs: RunSummary[]) => byKey(runs, 'stops-at-once')
+
+  test('three tasks stopped within five minutes are one moment with its tasks and causes', () => {
+    const [finding] = moments(
+      stopped('a', 0, { cause: 'forge-unreadable' }),
+      stopped('b', 3),
+      stopped('c', 5, { cause: 'provider' })
+    )
+    expect(finding).toMatchObject({ count: 1, tasks: ['task-a', 'task-b', 'task-c'], loss: { knownMinutes: 35 } })
+    expect(finding?.detail).toContain('1 moment(s)')
+    expect(finding?.detail).toContain('causes forge-unreadable, provider, unknown')
+  })
+
+  test('six minutes apart give none', () => {
+    expect(moments(stopped('a', 0), stopped('b', 6))).toEqual([])
+  })
+
+  test('stops that wait for a decision give none', () => {
+    const waiting = { why: 'principal_item' }
+    expect(moments(stopped('a', 0, waiting), stopped('b', 0, waiting), stopped('c', 0, waiting))).toEqual([])
+  })
+
+  test('an infrastructure stop with the cause unknown counts', () => {
+    expect(moments(stopped('a', 0), stopped('b', 1))[0]?.count).toBe(1)
+  })
+
+  test('two stops of one task give none', () => {
+    const twice = { workRef: known('task-a') }
+    expect(moments(stopped('a', 0), stopped('a2', 1, {}, twice))).toEqual([])
+  })
+
+  test('two tasks on different hosts, or of an unrecorded host, give none', () => {
+    for (const hostId of [known('other'), U<string>()])
+      expect(moments(stopped('a', 0), stopped('b', 0, {}, { hostId }))).toEqual([])
+  })
+
+  test('two moments are counted, and a stop with no end is a missing time', () => {
+    const [finding] = moments(stopped('a', 0), stopped('b', 1), stopped('c', 100), stopped('d', 100, { end: U() }))
+    expect(finding).toMatchObject({ count: 2, loss: { knownMinutes: 31, missingTimes: 1 } })
+  })
+
+  test('the findings on each cause are as before', () => {
+    const [finding] = byKey([stopped('a', 0), stopped('b', 1)], 'stop-time')
+    // Each task's stop counts its own thirty minutes, as before.
+    expect(finding).toMatchObject({ key: 'stop-time:unknown', count: 2, loss: { knownMinutes: 60 } })
+  })
+})
+
+describe('slow publication', () => {
+  const published = (end: number, extra: Partial<RunSummary> = {}) =>
+    run('a', { approvedAt: known(minute(0)), publishedAt: known(minute(end)), ...extra })
+  const slow = (...runs: RunSummary[]) => byKey(runs, 'slow-publication')
+
+  test('81 minutes from approval to publication are a finding with 81 minutes', () => {
+    expect(slow(published(81))[0]).toMatchObject({ count: 1, tasks: ['task-a'], cost: { minutes: known(81) } })
+  })
+
+  test('eleven minutes, or exactly thirty, give none', () => {
+    expect(slow(published(11))).toEqual([])
+    expect(slow(published(30))).toEqual([])
+  })
+
+  test('the minutes of a stop and of a stretch in between are taken away', () => {
+    const extra = {
+      pauses: 1,
+      pauseEntries: known([outage(10, 30)]),
+      stretches: known([stretch(20, 50)])
+    }
+    expect(slow(published(81, extra))[0]?.loss?.knownMinutes).toBe(41)
+    expect(slow(published(70, extra))).toEqual([])
+  })
+
+  test('an approval of another run of the change counts, and one after the publication does not', () => {
+    const change = { pullRequestNumber: known(7), workRef: known('task-a') }
+    const approval = run('approval', { ...change, approvedAt: known(minute(0)) })
+    const publication = run('publication', { ...change, publishedAt: known(minute(45)) })
+    expect(slow(approval, publication)[0]?.loss?.knownMinutes).toBe(45)
+    expect(slow(published(45, { approvedAt: known(minute(50)) }))).toEqual([])
+  })
+})
+
+describe('refused starts', () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 0, 1) + minutes * 60_000).toISOString()
+  let count = 0
+  const fact = (minutes: number, target: string, extra: Partial<StartFact> = {}): StartFact => ({
+    eventId: `start-${count++}`,
+    at: at(minutes),
+    action: 'task_start',
+    target,
+    result: 'refused',
+    kind: 'task_held',
+    ...extra
+  })
+  const went = (minutes: number, target: string) => fact(minutes, target, { result: 'ok', kind: null })
+  const refusedOf = (starts: StartFact[], filter = {}) =>
+    computeFindings([], filter, DEFAULT_THRESHOLDS, false, starts).findings.filter((f) => f.kind === 'refused-start')
+
+  test('one refusal is listed with its kind, its task and the minutes until the start', () => {
+    const [finding] = refusedOf([fact(0, 'issue:41'), went(7, 'issue:41')])
+    expect(finding).toMatchObject({
+      key: 'refused-start:task_held',
+      count: 1,
+      tasks: ['41'],
+      firstSeen: at(0),
+      lastSeen: at(0),
+      loss: { knownMinutes: 7, missingTimes: 0 }
+    })
+  })
+
+  test('three refusals before one start count the minutes once', () => {
+    const [finding] = refusedOf([fact(0, 'issue:41'), fact(2, 'issue:41'), fact(4, 'issue:41'), went(10, 'issue:41')])
+    expect([finding?.count, finding?.loss?.knownMinutes]).toEqual([3, 10])
+  })
+
+  test('a refusal that names the plan and number is ended by a start that also names the Issue', () => {
+    const [finding] = refusedOf([fact(0, 'task:plan/2'), went(5, 'task:plan/2 issue:41')])
+    expect([finding?.tasks, finding?.loss]).toEqual([['41'], { knownMinutes: 5, missingTimes: 0 }])
+  })
+
+  test('a task that did not start and a refused batch are missing times, never zero', () => {
+    const [finding] = refusedOf([fact(0, 'issue:41'), fact(1, 'plan', { action: 'batch_start' })])
+    expect(finding?.loss).toEqual({ knownMinutes: 0, missingTimes: 2 })
+    expect(finding?.cost.minutes.known).toBe(false)
+    expect(finding?.detail).toContain('batch plan')
+  })
+
+  test('every refusal still waiting for its start is a missing time, never more than the count', () => {
+    const [finding] = refusedOf([fact(0, 'issue:41'), fact(2, 'issue:41'), fact(4, 'issue:41')])
+    expect([finding?.count, finding?.loss?.missingTimes]).toEqual([3, 3])
+  })
+
+  test('a filter on a model leaves them out, and without starts the result is as before', () => {
+    expect(refusedOf([fact(0, 'issue:41')], { model: 'm' })).toEqual([])
+    const runs = [run('a'), run('b')]
+    expect(computeFindings(runs, {}, DEFAULT_THRESHOLDS, false, [])).toEqual(computeFindings(runs))
   })
 })

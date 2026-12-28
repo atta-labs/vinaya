@@ -1,31 +1,8 @@
-import { Badge, type BadgeTone, cn, Text, type TypeTone } from '@vinaya/ui'
+import { Badge, type BadgeTone, cn, stationCentre as centre, Text, type TypeTone } from '@vinaya/ui'
 import { ChevronDown, Undo2 } from 'lucide-react'
-import type { ComponentProps } from 'react'
 
-/* What a line of stations on one wire is drawn with, wherever the site draws one (the Harness's stages in
-   ShippingDetail.tsx, the factory line): the places along it, the wire between two of them, a way back over them, and
-   the words under it. The stations stand in columns of one width, their tiles centred on the wire 32px down. */
-
-/** Where station `at` stands on a line of `of` stations, across it. */
-export const centre = (at: number, of: number) => `${((at + 0.5) / of) * 100}%`
-
-/** The wire from station `at` to the next one, green once the work has gone past it. */
-export function Wire({ at, of, done, className }: { at: number; of: number; done: boolean; className?: string }) {
-  return (
-    <div
-      aria-hidden
-      className={cn('absolute top-8 h-px transition-colors duration-700', done ? 'bg-success' : 'bg-border', className)}
-      style={{ left: centre(at, of), width: `${100 / of}%` }}
-    />
-  )
-}
-
-/** The light that runs along the wire. Its place is the line's own to set. */
-export function WireLight({ className, ...props }: ComponentProps<'span'>) {
-  return (
-    <span aria-hidden className={cn('absolute size-2 -translate-1/2 rounded-full bg-ring', className)} {...props} />
-  )
-}
+/* What a line of stations adds to its wire, wherever the site draws one (the Harness's stages in ShippingDetail.tsx, the
+   factory line): a way back over them and the words under it. The wire and its light are the library's. */
 
 /** How high a way back rises over the line: over the stations, over another way back, or over what stands between. */
 const RISE = { low: '-top-16 h-16', high: '-top-28 h-28', top: '-top-36 h-36' } as const

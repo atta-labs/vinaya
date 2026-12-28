@@ -95,8 +95,10 @@ export const PRODUCT_GROUPS = [
       {
         id: 'station-tile',
         name: 'Station tile',
-        line: 'One station on a line of stages, on the Harness page and the factory page'
+        line: 'One station on a line of stages: the Harness page, the factory page and Mission Control'
       },
+      { id: 'station-wire', name: 'Station wire', line: 'Joins two stations, with a light running while work does' },
+      { id: 'live-hexagon', name: 'Live hexagon', line: 'Beside “Live”: green and breathing while the Log is sending' },
       { id: 'station-line', name: 'Station line', line: 'A round of review, with its one way back', wide: true },
       { id: 'flow-link', name: 'Flow link', line: 'Joins two windows of one picture, sparks running along it' },
       { id: 'small-picture', name: 'Small picture', line: 'One moment of a loop, on the pages of the two loops' },
@@ -116,14 +118,36 @@ export const PRODUCT_GROUPS = [
     name: 'Brain',
     line: 'The app: Mission Control and Statistics, on the demo’s data.',
     pieces: [
-      { id: 'status-mark', name: 'Status mark', line: 'One icon, one word and one colour for each state', wide: true },
+      {
+        id: 'status-mark',
+        name: 'Status mark',
+        line: 'One icon, word and colour a state: a thing in a hexagon, a result on its own',
+        wide: true
+      },
+      { id: 'state-counts', name: 'State counts', line: 'Tasks in each state, atop Mission Control', wide: true },
       { id: 'stat', name: 'Stat', line: 'One figure and what it counts, on every screen of the app', wide: true },
       { id: 'description-list', name: 'Description list', line: 'Facts about one task or one record' },
       { id: 'alert', name: 'Alert', line: 'A notice beside what it is about', wide: true },
       { id: 'figure-strip', name: 'Figure strip', line: 'Over the answers in Statistics', wide: true },
+      {
+        id: 'brain-bar',
+        name: 'Brain top bar',
+        line: 'Screens, live hexagon and Settings, open and closed',
+        wide: true
+      },
+      { id: 'task-row', name: 'Task row', line: 'One task on the board’s Line view, in each state', wide: true },
       { id: 'board', name: 'Board', line: 'Mission Control. Press a count to filter, a task to open it', wide: true },
       { id: 'live-feed', name: 'Live feed', line: 'Every task’s lines in one stream, beside the board', wide: true },
       { id: 'task-drawer', name: 'Task drawer', line: 'Opens from a row of the board' },
+      { id: 'task-head', name: 'Task head', line: 'What a task is and where it stands, atop its drawer' },
+      { id: 'waiting-notice', name: 'Waiting notice', line: 'Why a task stopped, and the command to run' },
+      {
+        id: 'round-card',
+        name: 'Round card',
+        line: 'Each agent’s turn in a round, timed, with its verdict',
+        wide: true
+      },
+      { id: 'task-tokens', name: 'Task tokens', line: 'Each role’s tokens in each round; unknown is not zero' },
       { id: 'terminal', name: 'Terminal', line: 'In the drawer and on a task’s own page', wide: true },
       {
         id: 'answer-card',

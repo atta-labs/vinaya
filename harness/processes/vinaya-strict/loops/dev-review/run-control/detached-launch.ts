@@ -43,7 +43,7 @@ export function launchSelfDetached(argv: string[], stdio: StdioOptions): ChildPr
 export type LaunchResult =
   | { status: 'confirmed'; pid: number | null }
   | { status: 'starting'; pid: number | null }
-  | { status: 'exited'; error: Error }
+  | { status: 'exited'; error: Error; unrecorded?: true }
 
 /** The size of a captured stderr file now, or zero when it does not exist: the offset a launch notes before it starts. */
 export function capturedStderrSize(path: string): number {

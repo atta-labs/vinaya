@@ -11,12 +11,27 @@ type BatchRunInput = {
   background?: boolean
 }
 
+/** The batch over every plan: the options of a batch of one plan, and no plan name. */
+type EveryPlanInput = Omit<BatchRunInput, 'tranche'> & { all: true }
+
 type BatchHandle = { pid: number; logFile: string | null; started: boolean }
 
 const USAGE =
-  'Usage: vinaya batch run <tranche> --agent <claude|codex> [--model <model>] [--effort <low|medium|high|xhigh>] [--capacity <n>] [--background]'
+  'Usage: vinaya batch run <tranche> --agent <claude|codex> [--model <model>] [--effort <low|medium|high|xhigh>] [--capacity <n>] [--background]\n       vinaya batch run --all --agent <claude|codex> [--model <model>] [--effort <low|medium|high|xhigh>] [--capacity <n>] [--background]\n       vinaya batch run --all --dry-run [--capacity <n>]'
 
-function parseBatchArgs(args: string[]): BatchRunInput {
+/** The list across plans: it starts nothing, so it takes no plan name and no agent. */
+type QueueInput = { all: true; capacity?: number }
+
+function parseCapacity(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined
+  const capacity = Number(raw)
+  if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(capacity) || capacity < 1) {
+    throw new Error('--capacity requires a positive integer.')
+  }
+  return capacity
+}
+
+function parseBatchArgs(args: string[]): BatchRunInput | EveryPlanInput | QueueInput {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -25,11 +40,22 @@ function parseBatchArgs(args: string[]): BatchRunInput {
       model: { type: 'string' },
       effort: { type: 'string' },
       capacity: { type: 'string' },
-      background: { type: 'boolean' }
+      background: { type: 'boolean' },
+      all: { type: 'boolean' },
+      'dry-run': { type: 'boolean' }
     }
   })
   const [tranche] = positionals
-  if (positionals.length !== 1 || !tranche || !isSafeRepoSegment(tranche)) {
+  const all = values.all === true
+  const dryRun = values['dry-run'] === true
+  if (all && positionals.length > 0) throw new Error('--all takes every plan: it takes no tranche slug.')
+  if (dryRun && !all) throw new Error('--dry-run works only together with --all.')
+  if (all && dryRun) {
+    if (values.background === true) throw new Error('--background has nothing to run with --dry-run.')
+    const capacity = parseCapacity(values.capacity)
+    return { all: true, ...(capacity === undefined ? {} : { capacity }) }
+  }
+  if (!all && (positionals.length !== 1 || !tranche || !isSafeRepoSegment(tranche))) {
     throw new Error('Provide one valid tranche slug.')
   }
   const { agent, model } = values
@@ -38,15 +64,9 @@ function parseBatchArgs(args: string[]): BatchRunInput {
 
   const { effort } = values
 
-  const capacity = values.capacity === undefined ? undefined : Number(values.capacity)
-  if (
-    capacity !== undefined &&
-    (!/^[0-9]+$/.test(values.capacity ?? '') || !Number.isSafeInteger(capacity) || capacity < 1)
-  ) {
-    throw new Error('--capacity requires a positive integer.')
-  }
+  const capacity = parseCapacity(values.capacity)
   return {
-    tranche,
+    ...(all ? { all: true as const } : { tranche: tranche as string }),
     agent,
     model,
     effort,
@@ -69,8 +89,12 @@ function printHandle(handle: BatchHandle): void {
 export async function batchRunCommand(
   args: string[],
   runBatch: (
-    input: BatchRunInput,
-    hooks: { onRecord: (record: unknown) => void; onBackground: (handle: BatchHandle) => void }
+    input: BatchRunInput | EveryPlanInput | QueueInput,
+    hooks: {
+      onRecord: (record: unknown) => void
+      onBackground: (handle: BatchHandle) => void
+      onTable: (table: string) => void
+    }
   ) => Promise<{ exitCode: number }>
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
@@ -78,7 +102,7 @@ export async function batchRunCommand(
     return
   }
 
-  let input: BatchRunInput
+  let input: BatchRunInput | EveryPlanInput | QueueInput
   try {
     input = parseBatchArgs(args)
   } catch (error) {
@@ -86,9 +110,11 @@ export async function batchRunCommand(
     process.exitCode = 2
     return
   }
-  if (input.background) {
+  const onTable = (table: string) => console.log(table)
+  // Neither of these prints a record first, so a failure is one message.
+  if (!('agent' in input) || input.background) {
     try {
-      const { exitCode } = await runBatch(input, { onRecord: () => undefined, onBackground: printHandle })
+      const { exitCode } = await runBatch(input, { onRecord: () => undefined, onBackground: printHandle, onTable })
       process.exitCode = exitCode
     } catch (error) {
       console.error(`vinaya batch run: ${error instanceof Error ? error.message : String(error)}`)
@@ -98,26 +124,30 @@ export async function batchRunCommand(
   }
   const { exitCode } = await runBatch(input, {
     onRecord: (record) => console.log(JSON.stringify(record, null, 2)),
-    onBackground: printHandle
+    onBackground: printHandle,
+    onTable
   })
   process.exitCode = exitCode
 }
 
 export async function batchStatusCommand(args: string[], read: BatchStatusReader): Promise<void> {
-  const usage = 'Usage: vinaya batch status <tranche> [--json]'
+  const usage = 'Usage: vinaya batch status <tranche> [--json]\n       vinaya batch status --all [--json]'
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(usage)
     return
   }
-  let tranche: string
+  let tranche: string | null
   let json: boolean
   try {
-    const parsed = parseArgs({ args, options: { json: { type: 'boolean' } }, allowPositionals: true })
+    const options = { json: { type: 'boolean' }, all: { type: 'boolean' } } as const
+    const parsed = parseArgs({ args, options, allowPositionals: true })
     const [slug] = parsed.positionals
-    if (parsed.positionals.length !== 1 || !slug || !isSafeRepoSegment(slug)) {
+    const all = parsed.values.all === true
+    if (all && parsed.positionals.length > 0) throw new Error('--all takes every plan: it takes no tranche slug.')
+    if (!all && (parsed.positionals.length !== 1 || !slug || !isSafeRepoSegment(slug))) {
       throw new Error('Provide one valid tranche slug.')
     }
-    tranche = slug
+    tranche = all ? null : (slug as string)
     json = parsed.values.json === true
   } catch (error) {
     console.error(`vinaya batch status: ${error instanceof Error ? error.message : String(error)}\n${usage}`)

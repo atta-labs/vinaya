@@ -336,6 +336,7 @@ async function run(
   }
   task.bound = {
     ...task.bound,
+    protectedChangeRefusal: async () => null,
     localGateControl: () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
     probeAgentSandbox: async () => ({ ok: true }),
     // Unstubbed, the scanner's setting is read from the default branch on GitHub.

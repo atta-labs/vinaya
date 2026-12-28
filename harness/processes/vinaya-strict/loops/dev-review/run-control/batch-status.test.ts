@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,10 +17,13 @@ import {
   recordDispatchClaim,
   recordStartRefusal
 } from './batch-record'
-import { readBatchRows, renderBatchStatus } from './batch-status'
+import { OWN_START_NOTE, readBatchRows, renderBatchStatus, renderPlanTable } from './batch-status'
 import { readRunOnThisHost } from './batch-controller'
 import { writeDriverLock, writePauseState } from '../driver/pause-resume.js'
 import { batchLogRecordExists } from './batch-run'
+import type { PlanTask } from './batch-controller'
+import { EVERY_PLAN_BATCH, markDispatchStarted } from './batch-record'
+import { readEveryPlanRows } from './batch-status'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'status-test'
@@ -976,5 +979,103 @@ test('a task held for too little room reads held with what is short', async () =
   expect(rows[0]).toMatchObject({
     disposition: 'held',
     reason: 'too little room: disk space: 1 GB available at /repo, 5 GB needed'
+  })
+})
+
+test('plan table: each row carries the plan, task, Issue, whether it would start and why not', () => {
+  const lines = renderPlanTable({
+    rows: [
+      { plan: 'a-plan', task: '1', issue: 10, starts: true, reason: '' },
+      { plan: 'b-plan', task: '2', issue: 20, starts: false, reason: 'waiting on #10' }
+    ],
+    invalidPlans: [],
+    unreadableFolders: []
+  }).split('\n')
+  expect(lines.map((line) => line.split(/ {2,}/))).toEqual([
+    ['Plan', 'Task', 'Issue', 'Starts now', 'Why not'],
+    ['a-plan', '1', '#10', 'yes'],
+    ['b-plan', '2', '#20', 'no', 'waiting on #10'],
+    [OWN_START_NOTE]
+  ])
+})
+
+test('plan table: no control character from a title or a reason is printed', () => {
+  const text = renderPlanTable({
+    rows: [{ plan: 'a-plan', task: '1', issue: 10, starts: false, reason: 'held\u001b[2J\nby a title' }],
+    invalidPlans: [{ plan: 'a-plan', findings: ['task 1: bad title \u001b]0;x\u0007\u202e'] }],
+    unreadableFolders: [90]
+  })
+  expect(text).toContain('Task folder 90 cannot be read: it counts as a used place.')
+  expect(text).toContain('Plan a-plan does not validate:')
+  expect(text.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  expect(text.split('\n')).toHaveLength(6)
+})
+
+describe('the status of the batch over every plan', () => {
+  const planTask = (issue: number, plan: string, closed = false): PlanTask => ({
+    id: String(issue),
+    issue,
+    dependsOn: [],
+    conflictsWith: [],
+    plan: { tranche: plan, number: '1', unfinishedBatch: false },
+    ...(closed ? { closed: true as const } : {})
+  })
+
+  /** 10 never started; 20 and 30 started and closed, 30 merged; 40 closed and never started. */
+  function every() {
+    const w = world([])
+    const tasks = [
+      planTask(10, 'a-plan'),
+      planTask(20, 'b-plan', true),
+      planTask(30, 'c-plan', true),
+      planTask(40, 'd-plan', true)
+    ]
+    const batch = recordBatch(root, repo, { tranche: EVERY_PLAN_BATCH, agent: 'codex', capacity: 2 }, [])
+    const scope = { batch: EVERY_PLAN_BATCH, repo }
+    for (const task of [tasks[1]!, tasks[2]!]) {
+      recordDispatchClaim(root, repo, batch, task)
+      markDispatchStarted(root, scope, task.id)
+    }
+    w.forge.set('30', merged(3))
+    const rows = () =>
+      readEveryPlanRows(
+        batch,
+        w.deps,
+        { plans: { read: async () => tasks, setAside: () => false }, otherLoops: (read) => [...read] },
+        () => ({ kind: 'waiting', reasons: [] })
+      )
+    return { rows }
+  }
+
+  test('every plan: the table and JSON rows carry the plan name and the columns of one plan', async () => {
+    const rows = await every().rows()
+    expect(rows.find((row) => row.issue === 10)).toMatchObject({ plan: 'a-plan', task: '1', agent: 'codex' })
+    const header = renderBatchStatus(rows, false, true).split('\n')[0] as string
+    expect(header.split(/\s{2,}/)).toEqual([
+      'Plan',
+      ...(renderBatchStatus([], false).split('\n')[0] as string).split(/\s{2,}/)
+    ])
+    expect(JSON.parse(renderBatchStatus(rows, true, true))).toEqual(rows)
+  })
+
+  test('every plan: an open task never started has a row', async () => {
+    const rows = await every().rows()
+    expect(rows.find((row) => row.issue === 10)?.disposition).toBe('ready_to_dispatch')
+  })
+
+  test('every plan: a started task no longer open and not merged keeps a row', async () => {
+    expect((await every().rows()).map((row) => row.issue)).toContain(20)
+  })
+
+  test('every plan: a merged task has no row, nor a closed one never started', async () => {
+    expect((await every().rows()).map((row) => row.issue)).toEqual([10, 20])
+  })
+
+  test('every plan: the status writes no file', async () => {
+    const world_ = every()
+    const files = () => readdirSync(root, { recursive: true }).map(String).sort()
+    const before = files()
+    await world_.rows()
+    expect(files()).toEqual(before)
   })
 })

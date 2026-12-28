@@ -140,13 +140,13 @@ test('shows the recorded tracker and task identity, needs-you command and note, 
   expect(page?.textContent?.trim()).toBe('Open task page')
   expect(dialog.querySelector('button[data-slot="sheet-close"]')?.textContent).toBe('Close')
 
-  const needsYou = dialog.querySelector('[role="region"][aria-label="Needs you"]')
-  expect(needsYou?.textContent).toContain('NEEDS YOU · WAITING 2m')
+  const needsYou = dialog.querySelector('[role="region"][aria-label="What to do"]')
+  expect(needsYou?.textContent).toContain('WAITING ON YOU · 2m')
   expect(needsYou?.getAttribute('data-emphasis')).toBe('strong')
   expect(needsYou?.textContent).toContain('A ruling is due')
   expect(needsYou?.textContent).toContain('vinaya task status')
   expect(needsYou?.textContent).toContain(
-    'Vinaya Brain only reads. Run it from a checkout of example/own-repo; the row moves on when the loop picks it up.'
+    'Vinaya Brain only reads. Run it from a checkout of example/own-repo; the task moves on when the loop picks it up.'
   )
   expect(dialog.querySelector('[data-slot="sheet-footer"]')).toBeNull()
 })
@@ -181,7 +181,9 @@ test('uses plain task numbers for missing or unsafe tracker links and names unkn
     expect(head?.textContent).toContain('#17')
     expect(head?.textContent).toContain('· model unknown')
     expect(head?.querySelectorAll('a')).toHaveLength(1)
-    expect(dialog.querySelector('[role="region"][aria-label="Needs you"]')?.textContent).toContain('WAITING unknown')
+    expect(dialog.querySelector('[role="region"][aria-label="What to do"]')?.textContent).toContain(
+      'WAITING ON YOU · unknown'
+    )
   }
   const usage = await chooseTab('Usage')
   expect(figuresOf(usage)).toEqual(['Running for', 'unknown', 'Waited on you', 'unknown', 'Tokens', 'unknown'])
@@ -274,6 +276,28 @@ test('shows the total wait only when the current wait can be aged or there is no
   }
 })
 
+test('draws the story newest first, each length on its own entry, and leaves the data oldest first', async () => {
+  const entry = (id: string, at: number, lengthMs: number | null): TaskView['story'][number] => ({
+    id,
+    at,
+    kind: 'done',
+    text: `${id} finished`,
+    personNeeded: false,
+    command: null,
+    lengthMs
+  })
+  const story = [
+    entry('oldest', NOW - 3 * MIN, 4_000),
+    entry('middle', NOW - 2 * MIN, null),
+    entry('newest', NOW - MIN, 9_000)
+  ]
+  const dialog = await show({ story })
+  const lines = Array.from(dialog.querySelectorAll('[data-story-line]'))
+  expect(lines.map((line) => line.getAttribute('data-story-line'))).toEqual(['newest', 'middle', 'oldest'])
+  expect(lines.map((line) => line.querySelector('[title="Duration"]')?.textContent)).toEqual(['9s', '', '4s'])
+  expect(story.map((line) => line.id)).toEqual(['oldest', 'middle', 'newest'])
+})
+
 test('shows story lengths, per-seat review results and known or partial usage', async () => {
   const findings = { blocking: 1, nonBlocking: 2, unclassified: 0, severities: { high: 2, low: 1 } }
   const flagged = { blocking: 1, nonBlocking: 0, unclassified: 0, severities: { flagged: 1 } }
@@ -355,6 +379,6 @@ test('keeps its header in place while all under it scrolls', async () => {
   expect(header?.parentElement === dialog).toBe(true)
   expect(body?.className).toContain('overflow-y-auto')
   expect(body?.contains(header)).toBe(false)
-  expect(body?.querySelector('[aria-label="Needs you"]')).not.toBeNull()
+  expect(body?.querySelector('[aria-label="What to do"]')).not.toBeNull()
   expect(body?.querySelector('[role="tablist"]')).not.toBeNull()
 })

@@ -33,6 +33,7 @@ import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
 import { sessionIdOf, structuredResult } from '@harness/kernel/adapters/agents/structured-result'
 import { pullRequestCheckEnv, type PullRequestView } from './pull-request-env'
 import type { AcceptedRulingRequest, Handoff, InputVersions, PauseRequest } from './handoff'
+import type { ProtectedChangeRefusal } from '../loops/dev-review/actions/developer-dev-tools-context'
 import type { RepairReview } from './review-input'
 import type { StagedPullRequest, V2Functions } from '../loops/dev-review/v2/v2-actions'
 import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
@@ -461,6 +462,8 @@ export interface BoundFunctions {
   fetchSourceRevision: typeof fetchSourceRevision
   /** Reads the branch's pull request for the checks' environment (`pullRequestCheckEnv`). */
   pullRequestView: (branch: string) => PullRequestView
+  /** Judges the worktree before its mechanical gate can run or reuse a result. */
+  protectedChangeRefusal?: ProtectedChangeRefusal
   findOpenPrForBranch: typeof findOpenPrForBranch
   readWorktreeHead: typeof readWorktreeHead
   writeHeldVerdict: typeof writeHeldVerdict
@@ -811,6 +814,7 @@ export function recordOutput(
 /** The step's exit codes: forward, or back (to the Developer, or to the reviewers' dispatch). */
 export const FORWARD = 0
 export const BACK = 1
+export const WORKTREE_POLICY_GATE_HEADER = 'The worktree was refused before checks ran.'
 
 /** A pause the handoff makes durable; throws when no handoff is wired, since a pause nobody records would be lost. */
 export function pauseThrough(task: TaskInput, step: string, request: PauseRequest): void {
@@ -895,6 +899,22 @@ function refuseThrough(
   if (!task.handoff) throw new Error(`${step} refused (${request.reason}) but no handoff is wired to make it durable`)
   task.handoff.pause(request)
   return { exitCode: 1, stdout: request.detail, refused: true }
+}
+
+/** A worktree policy refusal is a red gate. An unavailable judgement stops the step as infrastructure. */
+export async function judgeBeforeMechanicalGates(task: TaskInput) {
+  const judge = task.bound?.protectedChangeRefusal
+  if (!judge) throw new Error('run-mechanical-gates has no protected-change judgement wired')
+  const refusal = await judge()
+  if (refusal === null) return null
+  const { check, errorClass, output, fix } = refusal.error
+  const detail = `${check}: ${output}\n\n${fix}`
+  if (errorClass === 'policy_refusal') return { exitCode: BACK, stdout: `${WORKTREE_POLICY_GATE_HEADER}\n\n${detail}` }
+  return refuseThrough(task, 'run-mechanical-gates', {
+    reason: 'infrastructure',
+    detail,
+    cause: 'forge-unreadable'
+  })
 }
 
 /**
@@ -1016,6 +1036,11 @@ function stated(results: Results): Confidence {
 export function gateFailure(gate: StepNodeResult): string | undefined {
   const text = (stdoutOf(gate) ?? '').trim()
   return text === '' ? undefined : text.slice(-4000)
+}
+
+export function worktreePolicyRefused(results: Results): boolean {
+  const gate = results['run-mechanical-gates']
+  return gate !== undefined && gate.exitCode !== 0 && (stdoutOf(gate) ?? '').startsWith(WORKTREE_POLICY_GATE_HEADER)
 }
 
 /**
@@ -3088,6 +3113,7 @@ async function checkMergeability(
   context: ActionContext
 ): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
+  if (worktreePolicyRefused(results)) return ok()
   const previous = latestRecord(results)
   let state = carriedLoopState(results, task.loopState)
   const counters = previous?.counters ?? NO_COUNTERS
@@ -3738,6 +3764,8 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   'harness.run-gates': {
     adapts: [runCliChecks],
     build: (task) => async (context) => {
+      const refused = await judgeBeforeMechanicalGates(task)
+      if (refused !== null) return refused
       // A turn that only re-stated its confidence changed nothing: the head's gate result stands as read.
       const previous = context.results['run-mechanical-gates']
       if (previous && latestRecord(context.results)?.answered === 'ask-confidence')
@@ -3764,7 +3792,13 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
     adapts: [fetchCiConclusion, rerunFailedWorkflowJobs],
     build: (task) => (context) => readForgeCi(task, context)
   },
-  'vinaya.check-premise': { adapts: [checkPremiseAtHead], build: (task) => () => checkPremise(task) },
+  'vinaya.check-premise': {
+    adapts: [checkPremiseAtHead],
+    build:
+      (task) =>
+      ({ results }) =>
+        worktreePolicyRefused(results) ? ok() : checkPremise(task)
+  },
   'vinaya.assess-gate': { adapts: [assessRound], build: (task) => (context) => assessGate(task, context) },
   'vinaya.classify-gate-result': { adapts: [classifyGateResult], build: () => classifyGateResult },
   'vinaya.run-security-scan': {

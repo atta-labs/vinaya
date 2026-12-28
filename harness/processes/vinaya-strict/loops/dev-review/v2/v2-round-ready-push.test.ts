@@ -994,6 +994,110 @@ const slowOutput = [
 ].join('\n')
 const checksOutput = (...marks: string[]) => [...marks, stopLine('checks')].join('\n')
 
+const finding = (check: string, message: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ schema: 1, check, severity: 'error', message, agent_recovery_prompt: 'x', ...extra })
+const noAnswer = finding('coherence', 'coherence severity:infra — Milestone index unavailable for o/r: HTTP 502')
+const warning = finding('coherence', 'one older tranche was not read', { severity: 'warning' })
+const silentMark = '✗ coherence: fail (900ms)'
+const silentOutput = checksOutput(noAnswer, warning, silentMark)
+
+describe('a push only a silent host stopped', () => {
+  const firstOnly = (output: string) => (attempt: number) => (attempt === 1 ? output : null)
+
+  const expectMadeOnceMore = async (output: string) => {
+    const observed = await runV2('claude', { hookRefuses: firstOnly(output) })
+    expect(observed.outcome).toBe('completed')
+    expect(observed.world.readyHeads).toHaveLength(2)
+    expect(new Set(observed.world.readyHeads).size).toBe(1)
+    expect(observed.spawns.developer).toBe(1)
+    expect(observed.spawns['code-reviewer']).toBe(1)
+    expect(observed.spawns['security-reviewer']).toBe(1)
+    expect(records(observed, 'ready-push').map((r) => r.outcome)).toEqual(['passed'])
+    return observed
+  }
+
+  test('is made once more on the same commit, a warning of the same check beside it', async () => {
+    const observed = await expectMadeOnceMore(silentOutput)
+    const logged = observed.world.evidenceLogs.filter((line) => line.includes('GitHub gave no answer'))
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain('coherence')
+  })
+
+  test('is made once more when another check ran out of time', async () => {
+    await expectMadeOnceMore(checksOutput(noAnswer, silentMark, '✗ doc-coverage: timeout (11004ms)'))
+  })
+
+  test('twice the same way pauses as infrastructure, the code host unreadable and no failure counted', async () => {
+    const observed = await runV2('claude', {
+      hookRefuses: () => checksOutput(noAnswer, silentMark, '✗ doc-coverage: timeout (11004ms)')
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(observed.world.readyHeads).toHaveLength(2)
+    expect(observed.spawns.developer).toBe(1)
+    const [paused] = records(observed, 'ready-push')
+    expect(paused?.outcome).toBe('checks-unanswered')
+    expect(paused?.readyPushFailures).toBe(0)
+    expect(paused?.sendBack ?? null).toBeNull()
+    const detail = (paused?.decision as { detail?: string } | undefined)?.detail
+    expect(detail).toContain('GitHub gave no answer')
+    expect(detail).toContain('coherence')
+    expect(detail).toContain('doc-coverage')
+    expect(observed.rawEvents.filter((event) => event.event === 'paused')).toEqual([
+      expect.objectContaining({ reason_code: 'infrastructure', cause: 'forge-unreadable' })
+    ])
+  })
+
+  test('the retry after that pause pushes the same commit with no new review', async () => {
+    let healed = false
+    const observed = await runV2('claude', {
+      hookRefuses: () => (healed ? null : silentOutput),
+      continueAfterPause: {
+        beforeResume: () => {
+          healed = true
+        }
+      }
+    })
+    expect(observed.driverLegs).toBe(2)
+    expect(observed.outcome).toBe('completed')
+    expect(observed.world.readyHeads).toHaveLength(3)
+    expect(new Set(observed.world.readyHeads).size).toBe(1)
+    expect(observed.spawns.developer).toBe(1)
+    expect(observed.spawns['code-reviewer']).toBe(1)
+    expect(observed.spawns['security-reviewer']).toBe(1)
+  })
+
+  const sentBack: [string, string][] = [
+    [
+      'a second failed check with an ordinary error',
+      checksOutput(noAnswer, silentMark, finding('surface-scope', 'a path is outside'), '✗ surface-scope: fail (1ms)')
+    ],
+    [
+      'a check with one silent and one ordinary error',
+      checksOutput(noAnswer, finding('coherence', 'a real finding'), silentMark)
+    ],
+    ['a check with no error line', checksOutput(noAnswer, silentMark, '✗ surface-scope: fail (1ms)')],
+    [
+      'an error that waits for a person',
+      checksOutput(finding('coherence', 'coherence severity:infra — no answer', { pending: true }), silentMark)
+    ],
+    [
+      'an error that quotes the words later in its text',
+      checksOutput(finding('coherence', 'loop.md claims `severity:infra`, which the file does not hold'), silentMark)
+    ],
+    ['a silent advisory check alone beside an ordinary stop', checksOutput(noAnswer, `${silentMark} — advisory`)]
+  ]
+  for (const [name, output] of sentBack) {
+    test(`${name} sends the change back after one push`, async () => {
+      const observed = await runV2('claude', { hookRefuses: firstOnly(output) })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(records(observed, 'ready-push').map((r) => r.outcome)).toEqual(['refused', 'passed'])
+      expect(observed.world.readyHeads).toHaveLength(2)
+      expect(new Set(observed.world.readyHeads).size).toBe(2)
+    })
+  }
+})
+
 describe('a push only slow checks stopped', () => {
   const firstOnly = (output: string) => (attempt: number) => (attempt === 1 ? output : null)
 
@@ -1211,5 +1315,24 @@ describe('a refused ready push names the part that refused', () => {
     const detail = records(observed, 'ready-push').at(-1)?.decision?.detail
     expect(detail).toContain('stopped by the lint step')
     expect(detail).not.toContain('failing test files')
+  })
+})
+
+describe('the count of a refused push', () => {
+  const firstRefused = (observed: Awaited<ReturnType<typeof runV2>>) =>
+    observed.rawEvents.find((event) => event.event === 'ready_push')
+
+  test('a push refused by checks alone records no failed test', async () => {
+    const observed = await runV2('claude', {
+      hookRefuses: (attempt) => (attempt === 1 ? checksOutput('✗ surface-scope: fail (1ms)') : null)
+    })
+    expect(firstRefused(observed)).toMatchObject({ outcome: 'refused', failed: 0 })
+  })
+
+  test('a push refused by two failed test files records two', async () => {
+    const observed = await runV2('claude', {
+      failingTests: (attempt) => (attempt === 1 ? ['/repo/a.test.ts', '/repo/b.test.ts'] : [])
+    })
+    expect(firstRefused(observed)).toMatchObject({ outcome: 'refused', failed: 2 })
   })
 })

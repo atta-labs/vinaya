@@ -29,6 +29,7 @@ import { probeAgentSandbox } from '@harness/kernel/adapters/agents/sandbox-probe
 import type { SandboxProbeRun } from '@harness/kernel/isolation/sandbox-probe'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import {
+  engineLiveDevToolsContext,
   liveDeveloperFacts,
   liveTaskInput,
   resumeEngine,
@@ -724,7 +725,41 @@ async function drive(
   const unavailable = async (): Promise<never> => {
     throw new Error('unused fake tool')
   }
+  let task: Awaited<ReturnType<typeof liveTaskInput>>
+  try {
+    task = await liveTaskInput({ task: TASK, agent, dryRun: false }, repo, runtimeDir, 'corpus', {
+      fetchLabels: () => [],
+      fetchTitle: () => ISSUE_TITLE,
+      policy: () => {
+        if (id === 'review-policy-unreadable') throw new Error('fake: trust-anchor read failed')
+        return policy
+      },
+      forge
+    })
+  } catch (error) {
+    // Preparation precedes the Flow; observe its thrown refusal without inventing a run trace.
+    if (logSink) await drainLogSink()
+    return observeEngineRun(runtimeDir, [], error, logSink)
+  }
+  // Built once the task exists: the context reads the review round as soon as it is made.
+  const judgement = engineLiveDevToolsContext({
+    branch: BRANCH,
+    worktreePath: worktree,
+    task: TASK,
+    runtimeDir,
+    agent,
+    repo: null,
+    round: () => task.reviewRound(),
+    enginePublication: {
+      remoteUrl: repo,
+      readHead: () => head,
+      push: () => {
+        throw new Error('the fixture publishes through its own forge')
+      }
+    }
+  }).context.protectedChangeRefusal
   const devTools = createDeveloperDevToolContext({
+    ...(judgement ? { protectedChangeRefusal: judgement } : {}),
     readPublicationCheckInput: () => ({
       worktreeBranch: git('-C', worktree, 'branch', '--show-current'),
       expectedBranch: BRANCH,
@@ -747,22 +782,6 @@ async function drive(
     readPullRequest: unavailable,
     runChecks: unavailable
   })
-  let task: Awaited<ReturnType<typeof liveTaskInput>>
-  try {
-    task = await liveTaskInput({ task: TASK, agent, dryRun: false }, repo, runtimeDir, 'corpus', {
-      fetchLabels: () => [],
-      fetchTitle: () => ISSUE_TITLE,
-      policy: () => {
-        if (id === 'review-policy-unreadable') throw new Error('fake: trust-anchor read failed')
-        return policy
-      },
-      forge
-    })
-  } catch (error) {
-    // Preparation precedes the Flow; observe its thrown refusal without inventing a run trace.
-    if (logSink) await drainLogSink()
-    return observeEngineRun(runtimeDir, [], error, logSink)
-  }
   task.checkProgram = gateCli
   // The corpus repository has no installed hooks and no sandbox to probe: both controls are reported active.
   task.bound = {

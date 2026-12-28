@@ -1,3 +1,4 @@
+import { TaskPageView as LibraryTaskPage } from '@vinaya/ui'
 import { VINAYA_LOG_ROLES } from '@harness/workflow/integration/log/log-roles'
 import { currentSeatTitle, EARLIER_SEAT_TITLES, SEAT_TITLES, TERMINAL_SEATS } from '@vinaya/mission-control'
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
@@ -166,6 +167,16 @@ async function render(task: TaskView = waitingTask, searchParams?: URLSearchPara
   return container
 }
 
+/** Press Details in the page's head and give the window it opens. */
+async function openDetails(root: HTMLElement): Promise<HTMLElement> {
+  const button = root.querySelector<HTMLButtonElement>('[data-task-control="details"]')
+  if (!button) throw new Error('Missing Details control')
+  await act(async () => button.click())
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
+  if (!dialog) throw new Error('Missing details window')
+  return dialog
+}
+
 test('shows the facts, waiting card and rounds in the zone the server served', async () => {
   const root = await render({ ...waitingTask, timeZone: 'Asia/Bangkok' })
   const facts = root.querySelector('[aria-label="Task facts"]')
@@ -202,8 +213,23 @@ test('shows the breadcrumb, recorded links, task state, facts and waiting instru
   expect(root.textContent).toContain('A ruling is due')
   expect(root.textContent).toContain('vinaya task resume')
   expect(root.textContent).toContain(
-    `Vinaya Brain only reads. Run it from a checkout of ${REPOSITORY}; this page moves on when the loop picks it up.`
+    `Vinaya Brain only reads. Run it from a checkout of ${REPOSITORY}; the task moves on when the loop picks it up.`
   )
+})
+
+test('without a terminal reader it has no terminal, and its rounds show the same facts with nothing to press', async () => {
+  const container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+  await act(async () =>
+    root.render(
+      <LibraryTaskPage repository={REPOSITORY} taskNumber={17} task={waitingTask} now={NOW} backHref='/live' />
+    )
+  )
+  expect(container.querySelector('[aria-label="Terminal"]')).toBeNull()
+  expect(container.textContent).not.toContain('Click an agent')
+  expect(container.querySelectorAll('[data-seat-row]')).toHaveLength(4)
+  expect(container.querySelector('[data-seat-row] button')).toBeNull()
+  expect(container.textContent).toContain('confidence 91')
 })
 
 test('says why it has no task to show, and says the connection dropped while it holds one', async () => {
@@ -222,7 +248,7 @@ test('says why it has no task to show, and says the connection dropped while it 
         />
       )
     )
-  const panel = () => container.querySelector('[data-slot="state-panel"]')
+  const panel = () => container.querySelector('[data-slot="state-panel"], [data-slot="reading-log"]')
   for (const [kind, state, words] of [
     ['connecting', 'loading', 'Reading this task'],
     ['disconnected', 'disconnected', 'this task was not received'],
@@ -231,7 +257,7 @@ test('says why it has no task to show, and says the connection dropped while it 
     ['live', 'not-found', 'This task is not on the board']
   ] as const) {
     await show(kind)
-    expect(panel()?.getAttribute('data-state')).toBe(state)
+    expect(panel()?.getAttribute('data-state') ?? 'loading').toBe(state)
     expect(panel()?.textContent).toContain(words)
   }
   await show('disconnected', waitingTask)
@@ -297,16 +323,30 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   )
   expect(rounds?.textContent).toContain('Not reviewed')
   expect(rounds?.textContent).not.toContain('Blocking: 0')
-  expect(rounds?.textContent).toContain('Round 3Not started yet')
-  const details = root.querySelector('[role="complementary"]')
+  expect(rounds?.textContent?.indexOf('Round 2')).toBeLessThan(rounds?.textContent?.indexOf('Round 1') ?? -1)
+  const details = await openDetails(root)
   expect(details?.textContent).toContain('Developer4m 00sCode review3m 00sSecurity reviewunknownWaiting on you5m 00s')
   expect(details?.textContent).toContain(
-    'TokensRound 1Developer1,200Code reviewunknownRound 2Developer150Security reviewunknown'
+    'TokensRound 1Developer1,200Code reviewnot countedRound 2Developer150Security reviewnot counted'
   )
-  expect(details?.textContent).toContain('Total1,450 + unknown')
+  expect(details?.textContent).toContain('Total1,450, some turns not counted')
   expect(details?.textContent).toContain('Stated confidenceRound 1not asked in round oneRound 291%')
   expect(details?.textContent).toContain('FactsRepositoryacme/own-repoMachinestudio-devModelcodexRound limit3')
   expect(details?.textContent).toContain('Mergednot yet, per the Log')
+})
+
+test('counts the time of a turn still at work up to now', async () => {
+  const working = { seat: 'developer', state: 'working' as const, startedAt: NOW - 3 * MIN, endedAt: null }
+  const coming = { seat: 'code-reviewer', state: 'not_started' as const }
+  const root = await render({
+    ...waitingTask,
+    state: 'running',
+    rounds: [{ ...firstRound, reviewers: [], seats: [working, coming] }]
+  })
+  const row = (seat: string) => root.querySelector(`[data-seat-row="${seat}"]`)?.textContent
+  expect(row('developer')).toContain('10:09:00 → working, 3m 00s')
+  expect(row('code-reviewer')).toContain('not started yet')
+  expect((await openDetails(root)).textContent).toContain('Developer3m 00s')
 })
 
 test('includes usage and unknown turns with no recorded round in the total', async () => {
@@ -317,7 +357,7 @@ test('includes usage and unknown turns with no recorded round in the total', asy
       developer: { input: 9, output: 4, unknownTurns: 1 }
     }
   })
-  expect(root.querySelector('[role="complementary"]')?.textContent).toContain('TokensTotal13 + unknown')
+  expect((await openDetails(root)).textContent).toContain('TokensTotal13, 1 turn not counted')
 })
 
 test('marks the total incomplete when a completed seat has no recorded usage', async () => {
@@ -326,8 +366,8 @@ test('marks the total incomplete when a completed seat has no recorded usage', a
     rounds: [firstRound],
     tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
   })
-  const details = root.querySelector('[role="complementary"]')
-  expect(details?.textContent).toContain('Code reviewunknownTotal1,200 + unknown')
+  const details = await openDetails(root)
+  expect(details?.textContent).toContain('Code reviewnot countedTotal1,200, some turns not counted')
 })
 
 test('marks the total incomplete when a later round has no usage for the same seat', async () => {
@@ -339,8 +379,10 @@ test('marks the total incomplete when a later round has no usage for the same se
     ],
     tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
   })
-  const details = root.querySelector('[role="complementary"]')
-  expect(details?.textContent).toContain('TokensRound 1Developer1,200Round 2DeveloperunknownTotal1,200 + unknown')
+  const details = await openDetails(root)
+  expect(details?.textContent).toContain(
+    'TokensRound 1Developer1,200Round 2Developernot countedTotal1,200, some turns not counted'
+  )
 })
 
 test('uses plain numbers and unknown values when the older view omits facts', async () => {
@@ -362,8 +404,9 @@ test('uses plain numbers and unknown values when the older view omits facts', as
   expect([...(facts?.children ?? [])].map((el) => el.textContent)).toContain('91')
   expect(facts?.textContent).toContain('started unknownrunning unknownround unknown of unknown')
   expect(root.textContent).not.toContain('WAITING ON YOU')
-  expect(root.textContent).toContain('Totalunknown')
-  expect(root.textContent).toContain('Merged10:12:00 UTC')
+  const details = await openDetails(root)
+  expect(details.textContent).toContain('Totalnot counted')
+  expect(details.textContent).toContain('Merged10:12:00 UTC')
 })
 
 test('choosing a seat jumps to its first visible line and skips older runs, earlier turns and filtered lines', async () => {
@@ -430,6 +473,32 @@ test('choosing a reviewer jumps to its first visible line when the start times a
   if (!reviewer) throw new Error('Missing Code review control')
   await act(async () => reviewer.click())
   expect(jumped).toEqual(['5'])
+})
+
+test.each([null, 7])('choosing a seat finds its turn by its times when its lines carry round %p', async (round) => {
+  const unnumbered = [START, START + 3 * MIN].map((at, index) => ({
+    ...line(index + 1, 'Developer', 1, at),
+    round
+  }))
+  const container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+  const seats = [{ seat: 'developer', state: 'done' as const, startedAt: START + 2 * MIN, endedAt: START + 4 * MIN }]
+  const task: TaskView = { ...waitingTask, rounds: [{ ...firstRound, seats }] }
+  const readThem: TerminalFetch = async (after) => ({
+    lines: after === 0 ? unnumbered : [],
+    next: 2,
+    more: false,
+    leftOut: 0
+  })
+  await act(async () =>
+    root.render(<TaskPageView repository={REPOSITORY} taskNumber={task.task} task={task} now={NOW} read={readThem} />)
+  )
+  const developer = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Show Developer in round 1 in the terminal (done)"]'
+  )
+  if (!developer) throw new Error('Missing Developer control')
+  await act(async () => developer.click())
+  expect(jumped).toEqual(['2'])
 })
 
 test('choosing the security seat jumps to a line recorded under its old title', async () => {

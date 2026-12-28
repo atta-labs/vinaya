@@ -479,6 +479,8 @@ exercise — never actually opened as a PR (--validate-only, no network write).
 export const EXEMPTIONS: Record<string, string> = {
   'council investigate':
     'Starts a real agent session on a finding, which needs an installed agent, its credentials and observed runs. Every behaviour is exercised with a fake session, clock and folders in apps/cli/tests/council-command.test.ts.',
+  'council next':
+    "Reads the setting from the default branch's configuration on the forge and may start a real agent session; a clean machine has neither. Every behaviour is exercised with stand-in dependencies, and the typed command with a stand-in forge client, in apps/cli/tests/council-command.test.ts.",
   'council show':
     'Prints a stored proposal, and a clean machine holds none. Its behaviour is exercised with stored proposals in apps/cli/tests/council-command.test.ts.',
   'council decide':
@@ -554,6 +556,10 @@ export const EXEMPTIONS: Record<string, string> = {
     'Runs the code and security reviewers on an open pull request and posts their verdicts, which requires reviewer logins, live CI and a Principal forge credential. The verdict path is exercised with a fake forge and fake dispatches in harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.test.ts.',
   'vibe ship':
     'Dispatches a Planner on a subscription login, publishes an Issue and opens a pull request, which requires a vendor login, a Principal forge credential and live forge writes. The draft, approval, brief freeze, push, pull request, Log marking and update path is exercised with a fake dispatch, fake planner operations and programs, and a local remote in harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.test.ts.',
+  'task continue':
+    "`task continue` reads the runs recorded in the machine's runtime folder, outside the scratch root, asks the FORGE " +
+    'whether each pull request merged, and starts live agent runs on a SUBSCRIPTION LOGIN. Its logic is proven in ' +
+    'harness/processes/vinaya-strict/loops/dev-review/run-control/task-continue.test.ts.',
   'task switch':
     "`task switch` resolves the task on the FORGE and moves its Engine checkpoint in the machine's task runtime " +
     'folder, outside the scratch root. Its logic is proven in harness/processes/vinaya-strict/tests/lib/task-switch.test.ts.',

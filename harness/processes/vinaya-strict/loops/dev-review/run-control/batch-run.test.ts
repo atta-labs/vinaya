@@ -35,9 +35,20 @@ import {
   runBatchProcess
 } from './batch-controller'
 import type { BatchRunReading } from './batch-eligibility'
-import { claimBatchProcess, liveBatchRefusal, readLiveBatchProcess, releaseBatchProcess } from './batch-background'
+import {
+  claimBatchProcess,
+  liveBatchRefusal,
+  readLiveBatchProcess,
+  releaseBatchProcess,
+  startBatchInBackground
+} from './batch-background'
+import { START_MARK_ENV, startAlreadyRecorded } from './start-refusal'
 import { recordBatch } from './batch-record'
-import { defaultBatchSource, replacementCommand } from './batch-run'
+import { OPEN_ISSUE_LIMIT, type QueueDeps } from './batch-queue'
+import { defaultBatchSource, replacementCommand, runQueueDryRun } from './batch-run'
+import type { PlanTask } from './batch-controller'
+import { EVERY_PLAN_BATCH, markDispatchStarted, recordDispatchClaim } from './batch-record'
+import { type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
@@ -962,4 +973,336 @@ console.log(JSON.stringify({ hasSource: source !== undefined, reads, lines: line
     expect(result).toMatchObject({ hasSource: false, lines: [] })
     expect(result.reads).toBeGreaterThanOrEqual(4)
   }, 120_000)
+})
+
+describe('the dry run over every plan', () => {
+  function queueDeps(issues: number, calls: string[]): QueueDeps {
+    return {
+      reads: {
+        runtimeDir,
+        repo,
+        readForge: async (_, tasks) => {
+          calls.push('read')
+          return new Map(tasks.map((task) => [task.id, { pullRequest: 'none' as const, remoteBranch: false }]))
+        },
+        readOutsideMerged: async () => false,
+        readRun: () => ({ recorded: false, driverLive: false, publishedRound: null, pause: null })
+      },
+      listOpenIssues: async () =>
+        Array.from({ length: issues }, (_, index) => ({
+          number: index + 1,
+          labels: [{ name: 'vinaya/tranche:published-plan' }]
+        })),
+      source: {
+        getTrancheSnapshot: async () => {
+          calls.push('plan')
+          return {
+            tranche: { name: 'published-plan', tasks: [] } as never,
+            openIssues: new Map(),
+            milestoneTranchesByIssue: new Map()
+          }
+        }
+      }
+    }
+  }
+
+  test('every plan: the dry run reads only and leaves no file in the batches folder', async () => {
+    const calls: string[] = []
+    const tables: string[] = []
+    // The readers it is given hold no start, merge or comment: there is nothing it could call one with.
+    await runQueueDryRun({}, { deps: queueDeps(1, calls), onTable: (table) => tables.push(table) })
+    expect(calls).toEqual(['plan', 'read'])
+    expect(tables).toHaveLength(1)
+    expect(tables[0]).toContain('Starts now')
+    expect(existsSync(join(runtimeDir, 'batches'))).toBe(false)
+  })
+
+  test('every plan: a list of open Issues that reached its limit ends with that message and no table', async () => {
+    const tables: string[] = []
+    await expect(
+      runQueueDryRun({}, { deps: queueDeps(OPEN_ISSUE_LIMIT, []), onTable: (table) => tables.push(table) })
+    ).rejects.toThrow(`reached its ${OPEN_ISSUE_LIMIT}-Issue limit`)
+    expect(tables).toEqual([])
+  })
+})
+
+describe('a batch run: the record of a start', () => {
+  test('a batch that cannot start leaves its name and the kind, once', () => {
+    const checkout = join(scratch, 'checkout')
+    git(scratch, 'init', checkout)
+    git(checkout, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git')
+    const script = join(scratch, 'refused.ts')
+    writeFileSync(
+      script,
+      `import { runBatch } from ${JSON.stringify(join(import.meta.dir, 'batch-run'))}
+const records = []
+try {
+  await runBatch({ tranche: 'published-plan', agent: 'codex' }, {
+    startBatch: async () => { throw new Error('the task has no review record') },
+    recordStart: (subject, refusal) => records.push([subject, refusal])
+  })
+} catch {}
+console.log(JSON.stringify(records))
+process.exit(0)
+`
+    )
+    const env: NodeJS.ProcessEnv = { ...process.env, VINAYA_RUNTIME_DIR: join(scratch, 'refused-runtime') }
+    delete env.VINAYA_REPO
+    const out = execFileSync(process.execPath, [script], { cwd: checkout, env, encoding: 'utf8', timeout: 30_000 })
+    expect(JSON.parse(out.trim().split('\n').pop() as string)).toEqual([
+      [{ batch: 'published-plan' }, 'review_record_missing']
+    ])
+  }, 60_000)
+})
+
+describe('a background batch that ends before it is running', () => {
+  async function refusalOf(childRecords: boolean): Promise<unknown> {
+    const scope = { batch: 'published-plan', repo: { owner: 'acme', repo: 'widgets' } }
+    return startBatchInBackground(runtimeDir, scope, [], {
+      checkHost: () => ({ supported: true }),
+      isAlive: () => false,
+      launch: (_argv, stdio) => {
+        if (childRecords) writeFileSync(process.env[START_MARK_ENV] as string, '')
+        return spawn('true', [], { stdio })
+      }
+    }).catch((error: unknown) => error)
+  }
+
+  test('is marked recorded only when that process recorded why', async () => {
+    expect(startAlreadyRecorded(await refusalOf(true))).toBe(true)
+    expect(startAlreadyRecorded(await refusalOf(false))).toBe(false)
+    expect(process.env[START_MARK_ENV]).toBeUndefined()
+  })
+})
+
+describe('a batch run that fails after its batch is recorded', () => {
+  test('a claim of the batch process that fails leaves one record', () => {
+    const checkout = join(scratch, 'checkout')
+    git(scratch, 'init', checkout)
+    git(checkout, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git')
+    const script = join(scratch, 'unclaimed.ts')
+    writeFileSync(
+      script,
+      `import { rmSync, writeFileSync } from 'node:fs'
+import { runBatch } from ${JSON.stringify(join(import.meta.dir, 'batch-run'))}
+const records = []
+let failed = false
+try {
+  await runBatch({ tranche: 'published-plan', agent: 'codex' }, {
+    startBatch: async (_input, deps) => {
+      // A runtime folder that is now a file: the batch is recorded, and its process cannot be claimed.
+      rmSync(deps.runtimeDir, { recursive: true, force: true })
+      writeFileSync(deps.runtimeDir, '')
+      return { id: 'batch' }
+    },
+    recordStart: (subject, refusal) => records.push([subject, refusal])
+  })
+} catch { failed = true }
+console.log(JSON.stringify({ failed, records }))
+process.exit(0)
+`
+    )
+    const env: NodeJS.ProcessEnv = { ...process.env, VINAYA_RUNTIME_DIR: join(scratch, 'unclaimed-runtime') }
+    delete env.VINAYA_REPO
+    const out = execFileSync(process.execPath, [script], { cwd: checkout, env, encoding: 'utf8', timeout: 30_000 })
+    expect(JSON.parse(out.trim().split('\n').pop() as string)).toEqual({
+      failed: true,
+      records: [[{ batch: 'published-plan' }, 'other']]
+    })
+  }, 60_000)
+})
+
+describe('the batch over every plan and what it merges', () => {
+  const HEAD = 'a'.repeat(40)
+
+  function planTask(issue: number, plan = 'a-plan'): PlanTask {
+    return {
+      id: String(issue),
+      issue,
+      dependsOn: [],
+      conflictsWith: [],
+      plan: { tranche: plan, number: String(issue), unfinishedBatch: false }
+    }
+  }
+
+  function mergeStep(factoryMode: boolean, writes: number[]): MergeStepDeps {
+    return {
+      readFactoryMode: () => factoryMode,
+      readRequiredCheck: () => null,
+      readPrincipals: () => [],
+      readReading: (pr: number) =>
+        ({
+          number: pr,
+          branch: `task/a-plan/${pr}`,
+          author: 'someone',
+          head: HEAD,
+          mergeable: 'MERGEABLE',
+          mergeState: 'CLEAN',
+          facts: { head: HEAD, ci: 'green', gate: 'green', codeReview: 'APPROVE', security: 'PASS' },
+          checks: {
+            head: HEAD,
+            runs: [
+              {
+                name: 'unit',
+                required: true,
+                status: 'COMPLETED',
+                conclusion: 'SUCCESS',
+                stepCount: 5,
+                checkSuiteId: 100,
+                startedAt: '2026-01-01T00:00:00Z'
+              }
+            ],
+            statuses: []
+          },
+          workflowRuns: [],
+          unconsumedSendBack: false,
+          rulingAfterPublication: false
+        }) as MergeReading,
+      readPublishedHead: () => HEAD,
+      isReleasePr: () => false,
+      merge: (pr: number) => void writes.push(pr)
+    } as unknown as MergeStepDeps
+  }
+
+  /** The batch over every plan over tasks whose runs all published, each pull request numbered as its task. */
+  function published(tasks: PlanTask[], factoryMode = true) {
+    const record = recordBatch(runtimeDir, repo, { tranche: EVERY_PLAN_BATCH, agent: 'claude', capacity: 3 }, [])
+    const asked: string[] = []
+    const writes: number[] = []
+    const step = mergeStep(factoryMode, writes)
+    const controller = createBatchController(record, {
+      runtimeDir,
+      repo,
+      readForge: async (_, read) =>
+        new Map<string, ForgeTaskReading>(
+          read.map((task) => [task.id, { pullRequest: 'open', openPullRequest: task.issue, remoteBranch: true }])
+        ),
+      readOutsideMerged: async () => false,
+      readRun: () => ({ recorded: true, driverLive: false, publishedRound: 1, pause: null }),
+      launchedProcessAlive: () => false,
+      engineRunInFlight: () => false,
+      startHandler: async () => {
+        throw new Error('no task starts in this test')
+      },
+      merge: (task, pullRequest) => {
+        asked.push(task.id)
+        return stepMerge(step, (task as PlanTask).plan?.tranche ?? '', { id: task.id }, pullRequest)
+      },
+      everyPlan: { plans: { read: async () => tasks, setAside: () => false }, otherLoops: (read) => [...read] },
+      sleep: async () => {}
+    })
+    return { controller, asked, writes, record }
+  }
+
+  /** The claim this batch writes before it asks for a start; `marked` when the start tool answered it started. */
+  function claim(batch: { id: string; tranche: string }, task: PlanTask, marked: boolean): void {
+    recordDispatchClaim(runtimeDir, repo, batch, task)
+    if (marked) markDispatchStarted(runtimeDir, { batch: EVERY_PLAN_BATCH, repo }, task.id)
+  }
+
+  test('every plan: a published run the batch did not start is not merged by it', async () => {
+    const world = published([planTask(1), planTask(2), planTask(3)])
+    // Task 1 was started by hand; 2's start was refused or answered as already claimed; 3 was started by the batch.
+    claim(world.record, planTask(2), false)
+    claim(world.record, planTask(3), true)
+    await world.controller.tick()
+    expect(world.asked).toEqual(['3'])
+    expect(world.writes).toEqual([3])
+  })
+
+  test('every plan: with factory mode off nothing is merged', async () => {
+    const world = published([planTask(3)], false)
+    claim(world.record, planTask(3), true)
+    const { merges } = await world.controller.tick()
+    expect(merges.map(({ outcome }) => outcome.kind)).toEqual(['ready_to_merge'])
+    expect(world.writes).toEqual([])
+  })
+
+  test('every plan: a task of a plan with an unfinished batch is not merged here, whatever this batch claimed', async () => {
+    recordBatch(runtimeDir, repo, { tranche: 'a-plan', agent: 'claude', capacity: 1 }, [
+      { id: '3', issue: 3, dependsOn: [], conflictsWith: [] }
+    ])
+    const world = published([planTask(3)])
+    claim(world.record, planTask(3), true)
+    await world.controller.tick()
+    expect(world.asked).toEqual([])
+    expect(world.writes).toEqual([])
+  })
+
+  function started(): Record<string, { error?: string; handle?: unknown; argv?: string[] }> {
+    const checkout = join(scratch, 'checkout')
+    git(scratch, 'init', checkout)
+    git(checkout, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git')
+    const script = join(scratch, 'second.ts')
+    // A stand-in `ps` that answers for every pid, so the recorded batch process reads as live on any host.
+    const bin = join(scratch, 'bin')
+    execFileSync('mkdir', ['-p', bin])
+    writeFileSync(
+      join(bin, 'ps'),
+      '#!/bin/sh\ncase "$4" in ppid=) echo 1;; lstart=) echo "Mon Dec 21 10:00:00 2026";; comm=) echo bun;; esac\n',
+      { mode: 0o755 }
+    )
+    const from = (name: string) => JSON.stringify(join(import.meta.dir, name))
+    writeFileSync(
+      script,
+      `import { claimBatchProcess } from ${from('batch-background')}
+import { getProcessSnapshot } from ${from('../dispatch/dispatch')}
+import { recordBatch } from ${from('batch-record')}
+import { runBatch } from ${from('batch-run')}
+const repo = { owner: 'acme', repo: 'widgets' }
+const runtimeDir = process.env.VINAYA_RUNTIME_DIR
+const out = {}
+async function start(name, input) {
+  const answer = {}
+  try {
+    await runBatch(input, {
+      recordStart: () => {},
+      onBackground: (handle) => { answer.handle = handle },
+      startBatchInBackground: async (_dir, _scope, argv) => { answer.argv = argv; return {} }
+    })
+  } catch (error) { answer.error = error.message }
+  out[name] = answer
+}
+await start('first', { tranche: 'all-plans', agent: 'claude', everyPlan: true, background: true })
+const batch = recordBatch(runtimeDir, repo, { tranche: 'all-plans', agent: 'claude', capacity: 3 }, [])
+claimBatchProcess(runtimeDir, { batch: 'all-plans', repo }, batch.id, '/logs/all.log', { pid: 4242, ppid: 1, snapshot: getProcessSnapshot })
+const all = { tranche: 'all-plans', agent: 'claude', everyPlan: true, capacity: 3 }
+await start('second', all)
+await start('secondBackground', { ...all, background: true })
+await start('plan', { tranche: 'published-plan', agent: 'codex' })
+await start('planBackground', { tranche: 'published-plan', agent: 'codex', background: true })
+await start('reserved', { tranche: 'all-plans', agent: 'codex' })
+recordBatch(runtimeDir, repo, { tranche: 'own-plan', agent: 'codex', capacity: 3 }, [
+  { id: '1', issue: 101, dependsOn: [], conflictsWith: [] }
+])
+await start('ownPlan', { tranche: 'own-plan', agent: 'codex', background: true })
+console.log(JSON.stringify(out))
+process.exit(0)
+`
+    )
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      VINAYA_RUNTIME_DIR: join(scratch, 'second-runtime')
+    }
+    delete env.VINAYA_REPO
+    const out = execFileSync(process.execPath, [script], { cwd: checkout, env, encoding: 'utf8', timeout: 30_000 })
+    return JSON.parse(out.trim().split('\n').pop() as string)
+  }
+
+  test('every plan: a second batch is refused or answers with the running one, and so does a plan batch', () => {
+    const out = started()
+    // With none running, the background start runs the same command, never the reserved name as a plan.
+    expect(out.first?.argv).toContain('--all')
+    expect(out.first?.argv).not.toContain(EVERY_PLAN_BATCH)
+    expect(out.second?.error).toContain('already')
+    expect(out.secondBackground?.handle).toMatchObject({ started: false, logFile: '/logs/all.log' })
+    expect(out.plan?.error).toContain('The batch over every plan already runs')
+    expect(out.planBackground?.handle).toMatchObject({ logFile: '/logs/all.log', everyPlan: { agent: 'claude' } })
+    expect(out.planBackground?.argv).toBeUndefined()
+    expect(out.reserved?.error).toContain('is reserved for the batch over every plan')
+    // A plan with an unfinished batch of its own is left to that batch.
+    expect(out.ownPlan?.argv).toContain('own-plan')
+    expect(out.ownPlan?.error).toBeUndefined()
+  }, 60_000)
 })

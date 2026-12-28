@@ -53,6 +53,17 @@ export function BoardPanel() {
   )
 }
 
+/** The board and its feed for a panel another page draws: the Brain's picture on the home page. */
+export function BoardPicture() {
+  return (
+    <MotionProvider>
+      <OnScreen>
+        <BoardParts />
+      </OnScreen>
+    </MotionProvider>
+  )
+}
+
 /** One task's page, its rounds and agents and its terminal, alone on its panel. */
 export function TaskPanel() {
   return (
@@ -80,7 +91,8 @@ function OnScreen({ children }: { children: ReactNode }) {
   const place = useRef<HTMLDivElement>(null)
   const live = useInView(place)
   return (
-    <div ref={place}>
+    // as tall as what holds it: pieces placed against a panel give this box no height of their own
+    <div ref={place} className='h-full'>
       <LiveProvider value={live}>{children}</LiveProvider>
     </div>
   )
@@ -143,13 +155,21 @@ function useMockTerminal(task: number, now: number): TerminalFetch {
 }
 
 function Board() {
+  return (
+    // tall enough for seven or eight of the mock's rows; the rest fade out at the panel's foot
+    <ShowcasePanel height='h-114 md:h-180' light='top-left' mark={MISSION_CONTROL_ENGRAVING}>
+      <BoardParts />
+    </ShowcasePanel>
+  )
+}
+
+/** The board behind, whole to the panel's right edge, and the live feed laid over it. */
+function BoardParts() {
   const { state, now, links } = useMockMissionControl()
   return (
-    // tall enough for seven or eight of the mock's rows; the rest fade out at the panel's foot. The board stops where
-    // the feed begins, so its last column, each task's last sign, counts in sight
-    <ShowcasePanel height='h-114 md:h-180' light='top-left' mark={MISSION_CONTROL_ENGRAVING}>
-      <Part live place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-24 md:w-[66%]' }}>
-        <LiveList state={state} now={now} links={links} ages='seconds' />
+    <>
+      <Part live place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-24 md:w-[98%]' }}>
+        <LiveList state={state} now={now} links={links} ages='seconds' compact />
       </Part>
       <Part
         live
@@ -162,7 +182,7 @@ function Board() {
       >
         <MockFeed state={state} />
       </Part>
-    </ShowcasePanel>
+    </>
   )
 }
 
@@ -215,25 +235,25 @@ function Task() {
   const read = useMockTerminal(PAGE_TASK, now)
   return (
     <ShowcasePanel height='h-114 md:h-175'>
-      {/* A piece of the task page, big: its head and its rounds, clear of the terminal so its running time counts in sight. */}
-      <Part place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-[12%] md:w-[63%]' }}>
-        <div className='[&_[role=complementary]]:hidden [&_div:has(>[role=complementary])]:grid-cols-1'>
-          <TaskPageView
-            picture
-            repository={MOCK_REPOSITORY}
-            taskNumber={PAGE_TASK}
-            task={task}
-            now={now}
-            read={read}
-            backHref='/brain/mission-control'
-          />
-        </div>
+      {/* A piece of the task page, big, running to the panel's right edge; the terminal is laid over it. */}
+      <Part place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-[12%] md:w-[98%]' }}>
+        <TaskPageView
+          picture
+          repository={MOCK_REPOSITORY}
+          taskNumber={PAGE_TASK}
+          task={task}
+          now={now}
+          read={read}
+          backHref='/brain/mission-control'
+        />
       </Part>
       {/* A piece of the same task's terminal, smaller, in front. */}
       <Part
         live
         place={{
           height: 'md:h-130',
+          // inside the panel's edge, so the terminal's search field is whole
+          at: 'md:right-0 md:-top-2 md:w-[36%]',
           front: true,
           tall: true
         }}
@@ -278,9 +298,8 @@ function Live({ children }: { children: ReactNode }) {
   })
   return (
     <div ref={frame} className='flex h-full min-h-0 flex-col'>
-      {/* from a tablet up every live part is drawn at one zoom, 0.8, so the board is wide enough inside for its desktop
-          layout (from 900px) and every part's text is one size; a zoomed box's height shrinks with it, so it is set
-          to 125% to fill its place. On a phone, at the app's own size */}
+      {/* from a tablet up every live part is drawn at one zoom, 0.8, so every part's text is one size; a zoomed box's
+          height shrinks with it, so it is set to 125% to fill its place. On a phone, at the app's own size */}
       <div className='flex h-full min-h-0 flex-col md:h-[125%] md:[zoom:0.8]'>{children}</div>
     </div>
   )

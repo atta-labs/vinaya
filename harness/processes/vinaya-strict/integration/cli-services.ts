@@ -58,6 +58,14 @@ export async function runBuild(
   const { runBuild: run } = await import('../loops/dev-review/run-control/build.js')
   return run(input)
 }
+/** Show, and without `list` continue, every batch and run of this repository that was cut off. */
+export async function runTaskContinue(
+  input: { list: boolean },
+  overrides?: Parameters<typeof import('../loops/dev-review/run-control/task-continue.js').runTaskContinue>[1]
+) {
+  const { runTaskContinue: run } = await import('../loops/dev-review/run-control/task-continue.js')
+  return run(input, overrides)
+}
 export async function runVibeCheck(input: { cwd: string; committed: boolean }) {
   const { formatVibeCheck, runVibeCheck: run } = await import('./vibe-check.js')
   const report = await run(input)
@@ -71,12 +79,27 @@ export async function newestProposals(runtimeDir: string) {
   const { newestProposals: read } = await import('./council-command.js')
   return read(runtimeDir)
 }
+type BatchRun = typeof import('../loops/dev-review/run-control/batch-run.js')
+
+type EveryPlanInput = Omit<Parameters<BatchRun['runBatch']>[0], 'tranche' | 'everyPlan'> & { all: true }
+
+/**
+ * Start or continue one tranche's batch, or, for `all`, the batch over every plan when an agent is named, and
+ * otherwise print the list across plans and start nothing.
+ */
 export async function runBatch(
-  input: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runBatch>[0],
-  hooks?: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runBatch>[1]
+  input: Parameters<BatchRun['runBatch']>[0] | EveryPlanInput | { all: true; capacity?: number },
+  hooks?: Parameters<BatchRun['runBatch']>[1] & { onTable?: (table: string) => void }
 ) {
-  const { runBatch: run } = await import('../loops/dev-review/run-control/batch-run.js')
-  return run(input, hooks)
+  const run = await import('../loops/dev-review/run-control/batch-run.js')
+  if (!('all' in input)) return run.runBatch(input, hooks)
+  if ('agent' in input) {
+    const { all: _all, ...options } = input
+    const { EVERY_PLAN_BATCH } = await import('../loops/dev-review/run-control/batch-record.js')
+    return run.runBatch({ ...options, tranche: EVERY_PLAN_BATCH, everyPlan: true }, hooks)
+  }
+  await run.runQueueDryRun(input, { onTable: hooks?.onTable ?? ((table) => console.log(table)) })
+  return { record: null, exitCode: 0 }
 }
 
 export async function runPause(
@@ -86,7 +109,8 @@ export async function runPause(
   return runPauseCommand(input)
 }
 
-export async function readBatchStatus(tranche: string, json: boolean): Promise<string> {
+/** `tranche` null: the batch over every plan. */
+export async function readBatchStatus(tranche: string | null, json: boolean): Promise<string> {
   const { batchStatus } = await import('../loops/dev-review/run-control/batch-status.js')
   return batchStatus(tranche, json)
 }

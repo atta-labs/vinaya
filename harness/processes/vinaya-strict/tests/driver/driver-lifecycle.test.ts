@@ -835,3 +835,31 @@ describe('the run start names its task as it was when the run started', () => {
     ).toEqual({})
   })
 })
+
+describe('a round sent back through the run handle', () => {
+  it('writes the record of a round sent back with its round, cause and tests', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    const write = (fields: Record<string, unknown>) =>
+      writeRunLifecycleEvent(
+        { kind: 'dev_review_loop', payload: {}, loop_id: 'l1', ...fields } as never,
+        { runId: 'run-1', repository: 'atta-labs/vinaya' },
+        { recorder, runtimeDir: () => world.runtimeDir }
+      )
+    write({ event: 'loop_started', task: 7, policy: { max_rounds: 5, reviewers: [] } })
+    write({
+      event: 'sent_back',
+      round: 2,
+      cause: 'round-test',
+      tests: [{ file: 'a.test.ts', changed: false, runs: 2, passed: 2, failed: 0 }],
+      tests_omitted: 1
+    })
+    await recorder.drain()
+    expect(world.errors).toEqual([])
+    const sent = world.events().filter((e) => eventNameOf(e) === 'vinaya.round.sent_back')
+    expect(sent).toHaveLength(1)
+    expect(attributeOf(sent[0], 'vinaya.send_back.cause')).toBe('round-test')
+    expect(Number(attributeOf(sent[0], 'vinaya.round.number'))).toBe(2)
+    expect(JSON.stringify(sent[0])).toContain('a.test.ts')
+  })
+})

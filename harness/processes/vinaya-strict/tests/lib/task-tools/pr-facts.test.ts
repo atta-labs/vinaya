@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  checksShowSilentHost,
   extractFailureExcerpt,
   MAX_FAILURE_EXCERPT_CHARS,
   readFailedCheckExcerpt,
@@ -404,6 +405,19 @@ describe('a job red only because the code host was silent', () => {
       throw new Error('HTTP 502')
     }
     expect(readJobRedOnlyForSilentHost(1, read)).toBe(false)
+  })
+})
+
+describe('the checks of a refused push read for a silent host', () => {
+  const error = (message: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ schema: 1, check: 'coherence', severity: 'error', message, ...extra })
+  const silent = error('coherence severity:infra — no answer.')
+
+  test('yes for infra errors alone; no for none, or for one that waits for a person', () => {
+    expect(checksShowSilentHost(silent, ['coherence'])).toBe(true)
+    expect(checksShowSilentHost(silent, ['coherence', 'surface-scope'])).toBe(false)
+    const waiting = error('coherence severity:infra — no answer.', { pending: true })
+    expect(checksShowSilentHost([silent, waiting].join('\n'), ['coherence'])).toBe(false)
   })
 })
 

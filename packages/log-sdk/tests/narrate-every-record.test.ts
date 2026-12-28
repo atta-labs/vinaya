@@ -71,6 +71,11 @@ const cases: Case[] = [
   { type: E.stepStarted, record: record(E.stepStarted, { [A.stepKind]: 'reading' }), kind: 'working' },
   { type: E.pauseStarted, record: record(E.pauseStarted, { [A.pauseWhy]: 'max_rounds' }), kind: 'blocked' },
   { type: E.personAsked, record: record(E.personAsked, { [A.personDecision]: 'ruling' }), kind: 'waiting' },
+  {
+    type: E.roundSentBack,
+    record: record(E.roundSentBack, { [A.roundNumber]: 1, [A.sendBackCause]: 'conflict' }),
+    kind: 'working'
+  },
   { type: E.alive, record: record(E.alive, { [A.roundNumber]: 1 }), kind: 'working' },
   { type: E.stageChanged, record: record(E.stageChanged, { [A.stageTo]: 'review' }), kind: 'information' },
   {
@@ -223,6 +228,20 @@ test('the six examples of the narration section read word for word', () => {
   expect(narrate(record(E.changeClosed, { [A.workChange]: '318' }))?.text).toBe(
     'Pull request 318 was closed without merging.'
   )
+})
+
+test('a blocking count kept for the whole round is said once, never as a zero beside a reviewer', () => {
+  const read = (blocking: number) =>
+    narrate(
+      record(E.reviewVerdicts, {
+        [A.roundNumber]: 1,
+        [A.seats]: ['code-reviewer', 'security'],
+        [A.verdicts]: ['changes_requested', 'approve'],
+        [A.blockingCount]: blocking
+      })
+    )?.text
+  expect(read(2)).toMatch(/^Round 1 verdicts: .+ asked for changes; .+ approved; 2 blocking in all\.$/)
+  expect(read(0)).toMatch(/^Round 1 verdicts: .+ asked for changes; .+ approved\.$/)
 })
 
 test('a code the wording does not know reads as its code', () => {

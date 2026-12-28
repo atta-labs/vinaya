@@ -1,0 +1,161 @@
+/**
+ * What a task's row says and in which colour, worked out from the task alone. No React here, so each is tested as a
+ * function.
+ */
+import type { RanView, RoundView, TaskStateName, TaskView } from '@vinaya/mission-control'
+import type { StatisticsProcess } from '@vinaya/statistics'
+import type { ActivityGlyphMark } from '../components/activity-glyph'
+import type { StationAt } from '../components/station-tile'
+import { STATUS_INK, statusOf } from '../components/status-table'
+import { toneClasses } from '../components/typography/type-classes'
+import { type AgeDetail, ageText, waitText } from '../lib/format'
+
+/** The seat's agent icon by its recorded name. A seat with no icon of its own is the plain mark, never an invented icon. */
+export function seatMark(seat: string): ActivityGlyphMark {
+  switch (seat.toLowerCase()) {
+    case 'developer':
+      return 'developer'
+    case 'code-reviewer':
+    case 'code-review':
+      return 'reviewer'
+    case 'security':
+    case 'security-reviewer':
+      return 'security-reviewer'
+    default:
+      return 'dot'
+  }
+}
+
+/** The flow a vibe task's runs are recorded under: reviews of chat work, outside the loop. */
+const VIBE_FLOW = 'vibe'
+
+/**
+ * What ran the newest run of the workflow About names; `null` while no task here recorded one. The reading is of Vinaya
+ * strict runs, so another workflow has none, and a vibe review is not one of them.
+ */
+export function latestRan(tasks: readonly TaskView[], workflow: StatisticsProcess): RanView | null {
+  if (workflow !== 'vinaya-strict') return null
+  let newest: TaskView | null = null
+  for (const task of tasks)
+    if (task.ran && task.ran.loop !== VIBE_FLOW && (newest === null || (task.startedAt ?? 0) > (newest.startedAt ?? 0)))
+      newest = task
+  return newest?.ran ?? null
+}
+
+const TASK_WORD = 'Task'
+
+/** A planned task's title: its group and number, and maybe a change type, before the sentence a person reads. */
+const TITLE_PREFIX = /^\[[^\]]+\]\s+\d+\s+[—–-]\s+(?=\S)/
+const CHANGE_TYPE = /^[A-Za-z]+(?:\([^)]*\))?!?:\s+(?=\S)/
+
+/** The recorded title without the code name in front of it, so the sentence comes first; else the word "Task". */
+export function taskSentence(title: string | null): string {
+  return title === null ? TASK_WORD : title.replace(TITLE_PREFIX, '').replace(CHANGE_TYPE, '')
+}
+
+/** `<word> <age>` for a state that counts from a known time; an unknown time reads `<word> unknown`, never zero. */
+function sinceText(now: number, word: string, since: number | null | undefined, detail?: AgeDetail): string {
+  return `${word} ${waitText(now, since ?? null, detail)}`
+}
+
+/** What the last sign says, by the task's state, from the times the task view carries. */
+export function lastSignText(now: number, task: TaskView, detail?: AgeDetail): string {
+  switch (task.state) {
+    case 'needs_you':
+      return sinceText(now, 'waiting', task.attentionSince, detail)
+    case 'presumed_dead':
+      return sinceText(now, 'silent', task.lastSign, detail)
+    case 'ready_to_merge':
+      return sinceText(now, 'ready', task.readyAt, detail)
+    case 'merged':
+      return sinceText(now, 'merged', task.prStateSince, detail)
+    case 'closed':
+      return sinceText(now, 'closed', task.prStateSince, detail)
+    case 'running':
+    case 'stopped_itself':
+    case 'needs_a_look':
+      return ageText(now, task.lastSign, detail)
+  }
+}
+
+/** Amber when the server says the task has been quiet too long, red when it presumes the loop dead; never counted here. */
+/** The head of the notice over a task that is not waiting on a ruling: its own state, and for how long when known. */
+export function waitingHead(task: TaskView, now: number): string {
+  const word = task.state === 'presumed_dead' ? 'PRESUMED DEAD' : 'STOPPED ITSELF'
+  return task.attentionSince === null ? word : `${word} · ${waitText(now, task.attentionSince)}`
+}
+
+export function lastSignTone(task: TaskView): 'amber' | 'red' | 'none' {
+  if (task.state === 'presumed_dead') return 'red'
+  return task.amber ? 'amber' : 'none'
+}
+
+export function lastSignClass(task: TaskView): string {
+  const tone = lastSignTone(task)
+  return tone === 'red' ? 'text-destructive' : tone === 'amber' ? toneClasses.warning : 'text-muted-foreground'
+}
+
+/** The now line's colour, by the server's state and amber flag. A running line is plain ink until the server flags it. */
+export function nowClass(task: TaskView): string {
+  if (task.state === 'running') return task.amber ? toneClasses.warning : 'text-foreground'
+  if (task.state === 'closed') return task.amber ? toneClasses.warning : STATUS_INK['muted-foreground']
+  if (task.state === 'merged') return 'text-chart-5'
+  return statusOf('task', task.state).ink
+}
+
+/** The edge of a task a person should look at; the state icon and the words say it too. */
+export const ROW_EDGES: Partial<Record<TaskStateName, string>> = {
+  needs_you: 'ring-1 ring-inset ring-warning/55',
+  presumed_dead: 'ring-1 ring-inset ring-destructive/55'
+}
+
+export type Seat = RoundView['seats'][number]
+
+const STATION_AT: Record<Seat['state'], StationAt> = {
+  not_started: 'idle',
+  working: 'working',
+  done: 'done',
+  changes_requested: 'back',
+  needs_you: 'waiting',
+  no_word: 'quiet',
+  no_verdict: 'finished'
+}
+
+/** The state the reviewers' one tile takes: what most needs a look wins; done only once every one of them is. */
+export function stationOf(seats: Seat[]): StationAt {
+  const has = (state: Seat['state']) => seats.some((seat) => seat.state === state)
+  const first = (['needs_you', 'working', 'changes_requested', 'no_word'] as const).find(has)
+  if (first) return STATION_AT[first]
+  if (seats.every((seat) => seat.state === 'done')) return 'done'
+  return has('no_verdict') ? 'finished' : 'idle'
+}
+
+/** A round's word under its stations: the outcome recorded, else what the task says of its latest round. */
+export function roundStatus(task: TaskView, round: RoundView, latest: boolean): { word: string; ink: string } {
+  if (latest && task.state === 'needs_you') return { word: 'Waiting on you', ink: toneClasses.warning }
+  if (round.outcome) return statusOf('round', round.outcome)
+  return { word: latest && task.state === 'running' ? 'Open' : 'No verdict', ink: STATUS_INK['muted-foreground'] }
+}
+
+/** A task whose work is over, or waits only for a merge, has no rounds left to speak of. */
+const OVER: ReadonlySet<TaskStateName> = new Set(['ready_to_merge', 'merged', 'closed'])
+
+/** The rounds the limit still allows, on a wide board; on a narrow one, which round of how many. */
+export function roundBudget(task: TaskView): { left: string; of: string } | null {
+  if (OVER.has(task.state)) return null
+  const last = Math.max(0, ...task.rounds.map((round) => round.n))
+  const limit = task.roundLimit ?? null
+  if (limit === null) return { left: 'round limit unknown', of: `Round ${last}, limit unknown` }
+  const left = Math.max(0, limit - last)
+  return {
+    left: left === 0 ? 'no rounds left' : `${left} ${left === 1 ? 'round' : 'rounds'} left`,
+    of: `Round ${last} of ${limit}`
+  }
+}
+
+export const PULL_REQUEST_WORDS = {
+  in_review: 'In review',
+  approved: 'Approved',
+  merged: 'Merged',
+  closed: 'Closed'
+} as const

@@ -8,6 +8,7 @@ import { type FollowOptions, followPullRequest, type Gh, syncForge } from '../sr
 import { createFolderSource } from '../src/reader/folder-source.js'
 import type { OtelRecord } from '../src/reader/records.js'
 import { createReader } from '../src/reader/source.js'
+import { sessionMarkOf } from '../src/hooks/core.js'
 import { connect } from '../src/writer/connect.js'
 
 const REPO = 'acme/widgets'
@@ -677,6 +678,86 @@ test('a pull request from outside this repository, a malformed branch or another
     other.clean()
     malformed.clean()
     outside.clean()
+  }
+})
+
+test('a vibe mark ends with its Issue’s pull request, after the merge is written under it; an open one keeps it', async () => {
+  const { world, gh } = forge()
+  const r = await markedRepo({ workRef: `${REPO}#34`, workflow: 'vibe' })
+  try {
+    const mark = { workRef: `${REPO}#34`, workflow: 'vibe' }
+    world.pulls = [pr({ headRef: 'task/issue-34' })]
+    await r.sync(gh)
+    expect(sessionMarkOf(r.folder, RUN)).toEqual(mark)
+
+    const mergedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [pr({ headRef: 'task/issue-34', state: 'MERGED', mergedAt, mergeCommit: { oid: MERGE } })]
+    // A forge that cannot be read ends nothing, nor does one that lists the merge while the linked read fails.
+    world.down = true
+    await r.sync(gh)
+    expect(sessionMarkOf(r.folder, RUN)).toEqual(mark)
+    world.down = false
+    await r.sync((args) => (args[1] === 'view' ? undefined : gh(args)))
+    expect(sessionMarkOf(r.folder, RUN)).toEqual(mark)
+
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.merged', 'run.stop_rule_met approved'])
+    expect(sessionMarkOf(r.folder, RUN)).toBeUndefined()
+    const merged = (await r.read()).find((x) => x.name === E.changeMerged)
+    expect(merged?.attributes[A.workRef]).toBe(`${REPO}#34`)
+    expect(merged?.attributes[A.workflowName]).toBe('vibe')
+  } finally {
+    r.clean()
+  }
+})
+
+test('a session that went on to a second Issue loses that mark by the second Issue’s pull request, not the first’s', async () => {
+  const { world, gh } = forge()
+  const r = await markedRepo({ workRef: `${REPO}#34`, workflow: 'vibe' })
+  try {
+    const mergedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [pr({ headRef: 'task/issue-34', state: 'MERGED', mergedAt, mergeCommit: { oid: MERGE } })]
+    await r.sync(gh)
+    expect(sessionMarkOf(r.folder, RUN)).toBeUndefined()
+
+    const second = { workRef: `${REPO}#35`, workflow: 'vibe' }
+    writeFileSync(join(r.folder, '.hook-state', `${RUN}.json`), JSON.stringify({ run: null, agents: {}, mark: second }))
+    world.pulls.push(pr({ number: 8, headRef: 'task/issue-35' }))
+    await r.sync(gh)
+    expect(sessionMarkOf(r.folder, RUN)).toEqual(second)
+    // An outsider's closed pull request of the same branch name says nothing about the Issue's work.
+    world.pulls[1] = pr({ number: 8, headRef: 'task/issue-35', state: 'CLOSED', isCrossRepository: true })
+    await r.sync(gh)
+    expect(sessionMarkOf(r.folder, RUN)).toEqual(second)
+    // Nor does a closed one while another of the Issue's is open.
+    world.pulls[1] = pr({ number: 8, headRef: 'task/issue-35', state: 'CLOSED' })
+    world.pulls.push(pr({ number: 9, headRef: 'task/issue-35' }))
+    await r.sync(gh)
+    expect(sessionMarkOf(r.folder, RUN)).toEqual(second)
+    world.pulls.pop()
+    await r.sync(gh)
+    expect(sessionMarkOf(r.folder, RUN)).toBeUndefined()
+  } finally {
+    r.clean()
+  }
+})
+
+test('a mark of another workflow, or of another repository’s Issue, is never ended', async () => {
+  const { world, gh } = forge()
+  const other = { workRef: `${REPO}#34`, workflow: 'my-flow' }
+  const foreign = { workRef: 'mallory/widgets#34', workflow: 'vibe' }
+  const a = await markedRepo(other)
+  const b = await markedRepo(foreign)
+  try {
+    world.pulls = [
+      pr({ headRef: 'task/issue-34', state: 'CLOSED', closedAt: new Date(Date.now() + 5000).toISOString() })
+    ]
+    await a.sync(gh)
+    await b.sync(gh)
+    expect(sessionMarkOf(a.folder, RUN)).toEqual(other)
+    expect(sessionMarkOf(b.folder, RUN)).toEqual(foreign)
+  } finally {
+    a.clean()
+    b.clean()
   }
 })
 

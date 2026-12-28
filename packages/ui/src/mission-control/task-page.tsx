@@ -1,22 +1,9 @@
 'use client'
 
-import {
-  isPullRequestUrl,
-  type ReviewerView,
-  type RoundView,
-  seatTitle,
-  type TaskView,
-  type TerminalFetch
-} from '@vinaya/mission-control'
-import { ArrowLeft, ArrowUpRight } from 'lucide-react'
+import { isPullRequestUrl, seatTitle, type TaskView, type TerminalFetch } from '@vinaya/mission-control'
+import { ArrowLeft, ArrowUpRight, Info } from 'lucide-react'
 import { createContext, memo, type ReactNode, useContext, useState } from 'react'
 import {
-  ACTIVITY_GLYPH_STATE_LABELS,
-  ActivityGlyph,
-  Alert,
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbLink,
@@ -24,44 +11,49 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
   Button,
-  Card,
-  DescriptionItem,
-  DescriptionList,
-  Flex,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+  Frame,
+  FrameSurface,
   Heading,
   StatePanel,
   StatusMark,
-  TerminalCommand,
   Text
 } from '../components'
+import { ReadingLog } from '../brain/reading-log'
 import type { HeadingProps } from '../types'
-import {
-  clockText,
-  durationText,
-  elapsedBetween,
-  elapsedSince,
-  percentText,
-  tokenText,
-  UNKNOWN_WORD as UNKNOWN,
-  updateTimeText
-} from '../lib/format'
+import { durationText, elapsedBetween, UNKNOWN_WORD as UNKNOWN, updateTimeText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
 import { KeepPlace } from '../lib/keep-place'
+import { ScrollBox } from '../lib/scroll-box'
+import { WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
-import { type BoardStatus, ConnectionNotice, seatMark } from './live-list'
+import { type BoardStatus, ConnectionNotice, taskSentence } from './live-list'
 import { useMotion } from './motion'
+import { type Detail, Details, Panel } from './task-panel'
+import { TaskTokens } from './task-tokens'
+import { WaitingNotice } from './waiting-notice'
+import { confidenceText, RoundCard } from './round-card'
 import { PERSON_NEEDED_STATES } from './task-drawer'
-import { roundTokens, runningMs, taskTokens, type TokenCount, trackerHref, waitedMs } from './task-facts'
+import { countedTo, roundLasted, runningMs, trackerHref, waitedMs } from './task-facts'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
 import { type Reconnect, useReconnect } from './use-reconnect'
+import { useRoomBelow } from '../lib/use-room-below'
+
+/** From this window width, Tailwind's `lg`, the rounds and the terminal stand side by side and fill the window. */
+const COLUMNS_FROM = 1024
 
 export type TaskPageViewProps = {
   repository: string
   taskNumber: number
   task: TaskView | undefined
   now: number
-  /** Where the terminal reads the task's lines: Studio's endpoint, or the mock's own lines on a landing page. */
-  read: TerminalFetch
+  /** Where the terminal reads the task's lines: Studio's endpoint, or the mock's own lines on a landing page. Without it the page has
+   *  no terminal, and its rounds' seats press nothing. */
+  read?: TerminalFetch
   /** Where the breadcrumb's "Mission Control" leads: the board the page was opened from. */
   backHref: string
   /**
@@ -83,10 +75,10 @@ function PageHeading(props: HeadingProps) {
   return <Heading plain={useContext(PictureContext)} {...props} />
 }
 
-/** A section's small mono heading, as on the board. */
+/** A panel's title on its frame, as on Statistics. */
 function SectionHeading({ children }: { children: ReactNode }) {
   return (
-    <PageHeading level={2} size='xs' weight='medium' family='mono' caps tracking='widest' tone='muted'>
+    <PageHeading level={2} size='lg' weight='semibold' tone='foreground' className='m-0'>
       {children}
     </PageHeading>
   )
@@ -143,214 +135,59 @@ function TaskFactsLine({ repository, task, now }: { repository: string; task: Ta
   )
 }
 
-function WaitingNotice({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
-  const picture = useContext(PictureContext)
-  return (
-    // its clock runs, so it is a named place, not something spoken again every second
-    <Alert
-      role='region'
-      aria-label='What to do'
-      variant={task.state === 'needs_you' ? 'warning' : 'destructive'}
-      emphasis='strong'
-      className='mx-4 mt-5 sm:mx-7'
-    >
-      <AlertTitle level={picture ? undefined : 2}>
-        WAITING ON YOU · {durationText(elapsedSince(now, task.attentionSince))} · SINCE{' '}
-        {updateTimeText(task.attentionSince, task.timeZone)}
-      </AlertTitle>
-      <Text size='md' leading='normal' tone='foreground' className='wrap-anywhere'>
-        {task.reason ?? UNKNOWN}
-      </Text>
-      {task.command && (
-        <AlertAction>
-          <TerminalCommand size='sm' command={task.command} />
-        </AlertAction>
-      )}
-      <AlertDescription>
-        Vinaya Brain only reads. Run it from a checkout of {repository}; this page moves on when the loop picks it up.
-      </AlertDescription>
-    </Alert>
-  )
-}
-
-function confidenceText(round: RoundView): string {
-  if (round.confidence != null) return percentText(round.confidence / 100)
-  return round.n === 1 ? 'not asked in round one' : UNKNOWN
-}
-
-/** A reviewer's blocking count and findings by severity, as one line; `null` when neither was recorded. */
-function verdictCounts(reviewer: ReviewerView): string | null {
-  const blocking = reviewer.blocking ?? (reviewer.shared ? null : reviewer.findings?.blocking)
-  const severities = reviewer.shared ? undefined : reviewer.findings?.severities
-  const findings = Object.entries(severities ?? {})
-    .map(([severity, count]) => `${count} ${severity}`)
-    .join(' · ')
-  const parts = [blocking != null ? `Blocking: ${blocking}` : null, findings ? `Findings: ${findings}` : null]
-  const line = parts.filter(Boolean).join(' · ')
-  return line === '' ? null : line
-}
-
-function RoundCard({
-  round,
-  runStartedAt,
-  timeZone,
+/**
+ * The run's rounds, newest first; the clock reaches them for the open round's length. `column`, on a wide page, stacks
+ * them beside the terminal and scrolls on its own; otherwise they are one row that scrolls sideways.
+ */
+const Rounds = memo(function Rounds({
+  task,
+  now,
+  column,
   onChoose
 }: {
-  round: RoundView
-  runStartedAt: TaskView['startedAt']
-  timeZone: TaskView['timeZone']
-  onChoose: (turn: TerminalTurn) => void
+  task: TaskView
+  now: number
+  column: boolean
+  onChoose?: (turn: TerminalTurn) => void
 }) {
-  const { paused } = useMotion()
+  const picture = useContext(PictureContext)
+  const rounds = [...task.rounds].sort((a, b) => b.n - a.n)
   return (
-    <Card variant='flat' className='flex w-75 shrink-0 flex-col overflow-hidden sm:w-90'>
-      <div className='flex items-baseline gap-2.5 whitespace-nowrap border-b border-border px-3.5 py-3'>
-        <PageHeading level={3} size='lg' family='mono'>
-          Round {round.n}
-        </PageHeading>
-        <Text as='span' size='xs' tone='muted' className='truncate'>
-          started {updateTimeText(round.startedAt, timeZone)} · {durationText(round.wallMs)}
-        </Text>
-        <span className='flex-1' />
-        {round.outcome ? (
-          <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0 self-center' />
-        ) : (
-          <Text as='span' size='xs' tone='muted'>
-            {UNKNOWN}
-          </Text>
-        )}
-      </div>
-      {round.seats.map(({ seat, state, startedAt, endedAt }) => {
-        const title = seatTitle(seat)
-        const reviewer = round.reviewers.find((reviewer) => reviewer.role === seat)
-        const counts = reviewer ? verdictCounts(reviewer) : null
-        // Every seat row is one fixed grid of three lines: the name and the verdict, the times at the row's full width,
-        // and the seat's detail (the developer's confidence, a reviewer's counts), kept even when empty, so every row has
-        // one height and the rows of every round card line up with each other.
-        return (
-          <div key={seat} className='border-b border-border px-1.5 py-1 last:border-b-0' data-seat-row={seat}>
-            <Button
-              variant='ghost'
-              size='block'
-              className='grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 px-2 py-1.5'
-              aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
-              onClick={() => {
-                onChoose({
-                  seat: title,
-                  round: round.n,
-                  startedAt: startedAt ?? runStartedAt ?? null,
-                  endedAt: endedAt ?? null
-                })
-              }}
-            >
-              <span className='row-span-3 self-start'>
-                <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} animated={!paused} />
-              </span>
-              <Text as='span' size='sm' className='truncate'>
-                {title}
-              </Text>
-              {reviewer ? (
-                <StatusMark
-                  kind='verdict'
-                  state={reviewer.outcome}
-                  size='sm'
-                  className='font-mono whitespace-nowrap'
-                  data-verdict={reviewer.outcome}
-                />
-              ) : (
-                <span />
-              )}
-              <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
-                {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
-                {durationText(elapsedBetween(startedAt, endedAt))}
-              </Text>
-              <Text
-                as='span'
-                size='xs'
-                family='mono'
-                tone='muted'
-                className='col-span-2 min-h-lh truncate'
-                data-seat-detail
-                {...(reviewer ? { 'data-verdict-counts': '' } : {})}
-              >
-                {seat === 'developer' ? `confidence ${confidenceText(round)}` : (counts ?? '')}
-              </Text>
-            </Button>
-          </div>
-        )
-      })}
-    </Card>
-  )
-}
-
-/** The run's rounds: drawn again when the task changes, not when the clock ticks. */
-const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoose: (turn: TerminalTurn) => void }) {
-  const latest = task.rounds.at(-1)?.n ?? 0
-  const unreached = Math.max(0, (task.roundLimit ?? latest) - latest)
-  return (
-    <section aria-label='Rounds' className='flex flex-col gap-3'>
-      <div className='flex flex-wrap items-baseline gap-3.5'>
-        <SectionHeading>Rounds</SectionHeading>
-        {task.rounds.length > 0 ? (
-          <Text as='span' size='xs' tone='muted'>
-            Click an agent: the terminal jumps to its turn.
-          </Text>
-        ) : null}
-      </div>
-      {task.rounds.length === 0 ? <StatePanel size='line' state='empty' title='No rounds recorded.' /> : null}
-      {/* One row of rounds that scrolls sideways, as the board's round columns do, however many rounds the run reaches. */}
-      <div className='flex gap-3 overflow-x-auto pb-2'>
-        {task.rounds.map((round) => (
-          <RoundCard
-            key={round.n}
-            round={round}
-            runStartedAt={task.startedAt}
-            timeZone={task.timeZone}
-            onChoose={onChoose}
-          />
-        ))}
-        {Array.from({ length: unreached }, (_, index) => latest + index + 1).map((n) => (
-          <Card
-            key={n}
-            variant='placeholder'
-            className='flex w-75 shrink-0 flex-col items-center justify-center gap-1 px-3.5 py-3 opacity-60 sm:w-90'
-            data-round-unreached={n}
-          >
-            <Text as='span' size='lg' family='mono' weight='bold' tone='muted'>
-              Round {n}
+    <section aria-label='Rounds' className='min-h-0 min-w-0'>
+      <Frame className={cn('flex flex-col', column && 'lg:h-full')}>
+        <div className='flex flex-wrap items-baseline gap-x-3 px-4 pt-2.5 pb-1'>
+          <SectionHeading>Rounds</SectionHeading>
+          {rounds.length > 0 && onChoose ? (
+            <Text as='span' size='xs' tone='muted'>
+              Click an agent: the terminal jumps to its turn.
             </Text>
-            <Text as='span' size='xs' family='mono' tone='muted'>
-              Not started yet
-            </Text>
-          </Card>
-        ))}
-      </div>
+          ) : null}
+        </div>
+        {rounds.length === 0 ? <StatePanel size='line' state='empty' title='No rounds recorded.' /> : null}
+        <ScrollBox
+          className={cn(
+            'flex gap-2 overflow-x-auto rounded-xl -outline-offset-2',
+            column && 'lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto'
+          )}
+        >
+          {rounds.map((round) => (
+            <RoundCard
+              key={round.n}
+              picture={picture}
+              className={cn('w-75 shrink-0 sm:w-90', column && 'lg:w-full')}
+              round={round}
+              lasted={roundLasted(task, round, now)}
+              now={countedTo(task, now)}
+              runStartedAt={task.startedAt}
+              timeZone={task.timeZone}
+              onChoose={onChoose}
+            />
+          ))}
+        </ScrollBox>
+      </Frame>
     </section>
   )
 })
-
-type Detail = [label: string, value: string]
-
-function Details({ rows, className }: { rows: Detail[]; className?: string }) {
-  return (
-    <DescriptionList className={className}>
-      {rows.map(([label, value]) => (
-        <DescriptionItem key={label} term={label}>
-          {value}
-        </DescriptionItem>
-      ))}
-    </DescriptionList>
-  )
-}
-
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <Card variant='flat' role='region' aria-label={title} className='flex flex-col gap-2.5 p-4'>
-      <SectionHeading>{title}</SectionHeading>
-      {children}
-    </Card>
-  )
-}
 
 function timeByRole(task: TaskView, now: number): Detail[] {
   const byRole = new Map<string, number | null>([['developer', null]])
@@ -359,7 +196,7 @@ function timeByRole(task: TaskView, now: number): Detail[] {
   for (const round of task.rounds) {
     for (const { seat, state, startedAt, endedAt } of round.seats) {
       if (state === 'not_started') continue
-      const ms = elapsedBetween(startedAt, endedAt)
+      const ms = elapsedBetween(startedAt, endedAt ?? (state === 'working' ? countedTo(task, now) : null))
       if (ms === null) incomplete.add(seat)
       byRole.set(seat, (byRole.get(seat) ?? 0) + (ms ?? 0))
     }
@@ -372,58 +209,67 @@ function timeByRole(task: TaskView, now: number): Detail[] {
   return rows
 }
 
-const tokenWords = ({ known, partial }: TokenCount) => tokenText(known, { partial: partial ? ' + unknown' : '' })
-
-function Tokens({ task }: { task: TaskView }) {
-  const counts = task.rounds.map((round) => ({ n: round.n, rows: roundTokens(round) }))
-  return (
-    <Panel title='Tokens'>
-      {counts.map(({ n, rows }) => (
-        <Flex key={n} direction='column' gap={1}>
-          <PageHeading level={3} size='xs' family='mono' tone='muted'>
-            Round {n}
-          </PageHeading>
-          {rows.length ? (
-            <Details className='gap-1' rows={rows.map(({ role, count }) => [seatTitle(role), tokenWords(count)])} />
-          ) : (
-            <Fact>{UNKNOWN}</Fact>
-          )}
-        </Flex>
-      ))}
-      <Details rows={[['Total', tokenWords(taskTokens(task))]]} />
-    </Panel>
-  )
+/** What ran the task, as recorded. A run whose start was not read is unknown; a name its start left out was not recorded. */
+function whatRan({ ran }: TaskView): Detail[] {
+  const said = (value: string | null | undefined) => (ran ? (value ?? 'not recorded') : UNKNOWN)
+  return [
+    ['Vinaya', said(ran?.release)],
+    ['Engine', said(ran?.engine)],
+    ['Loop', said(ran?.loop)],
+    ['Loop rules', said(ran?.rules)]
+  ]
 }
 
-function SidePanels({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
+/** What else is recorded about the task, in a window behind one button: read now and then, not while it runs. */
+function TaskDetails({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
   return (
-    <Flex role='complementary' aria-label='Task details' direction='column' gap={5} className='min-w-0'>
-      <Panel title='Where the time went'>
-        <Details rows={timeByRole(task, now)} />
-      </Panel>
-      <Tokens task={task} />
-      <Panel title='Stated confidence'>
-        {task.rounds.length ? (
-          <Details rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
-        ) : (
-          <Fact>{UNKNOWN}</Fact>
-        )}
-      </Panel>
-      <Panel title='Facts'>
-        <Details
-          rows={[
-            ['Repository', repository],
-            ['Machine', task.machine ?? UNKNOWN],
-            ['Model', task.model ?? UNKNOWN],
-            ['Round limit', String(task.roundLimit ?? UNKNOWN)],
-            [
-              'Merged',
-              task.prState === 'merged' ? updateTimeText(task.prStateSince, task.timeZone) : 'not yet, per the Log'
-            ]
-          ]}
-        />
-      </Panel>
-    </Flex>
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button variant='outline' size='sm' data-task-control='details'>
+          <Info aria-hidden />
+          Details
+        </Button>
+      </DialogTrigger>
+      <DialogContent data-unlit='' className={cn('max-w-212', WINDOW_SURFACE)}>
+        <DialogTitle>Task details</DialogTitle>
+        <DialogBody className='grid pt-2 content-start gap-x-12 gap-y-7 md:grid-cols-2'>
+          <div className='flex min-w-0 flex-col gap-7'>
+            <Panel bare title='Where the time went'>
+              <Details rows={timeByRole(task, now)} />
+            </Panel>
+            <Panel bare title='What ran'>
+              <Details rows={whatRan(task)} />
+            </Panel>
+            <Panel bare title='Facts'>
+              <Details
+                rows={[
+                  ['Repository', repository],
+                  ['Machine', task.machine ?? UNKNOWN],
+                  ['Model', task.model ?? UNKNOWN],
+                  ['Round limit', String(task.roundLimit ?? UNKNOWN)],
+                  [
+                    'Merged',
+                    task.prState === 'merged'
+                      ? updateTimeText(task.prStateSince, task.timeZone)
+                      : 'not yet, per the Log'
+                  ]
+                ]}
+              />
+            </Panel>
+          </div>
+          <div className='flex min-w-0 flex-col gap-7'>
+            <TaskTokens bare task={task} />
+            <Panel bare title='Stated confidence'>
+              {task.rounds.length ? (
+                <Details rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
+              ) : (
+                <Fact>{UNKNOWN}</Fact>
+              )}
+            </Panel>
+          </div>
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -445,10 +291,11 @@ function MissingTask({ status, reconnect }: { status: BoardStatus; reconnect: Re
   switch (status.kind) {
     case 'connecting':
     case 'catching-up':
-      return (
-        <StatePanel state='loading' title='Reading this task' retrying={reconnect.retrying} retryLabel='Reconnect'>
-          {status.detail}
-        </StatePanel>
+      // a Reconnect under way keeps its button, so the focus it was pressed with stays on the page
+      return reconnect.retrying ? (
+        <StatePanel state='loading' title='Reading this task' retrying retryLabel='Reconnect' />
+      ) : (
+        <ReadingLog label='Reading this task' />
       )
     case 'disconnected':
       return (
@@ -471,7 +318,7 @@ function MissingTask({ status, reconnect }: { status: BoardStatus; reconnect: Re
     case 'source-limited':
       return (
         <StatePanel state='partial' level={level} title='This task is not in what was read'>
-          The Log source cannot vouch for everything, so the task may exist all the same.
+          {status.detail} The task may exist all the same.
         </StatePanel>
       )
     case 'live':
@@ -499,68 +346,86 @@ function TaskPageBody({
   const [scrollToTurn, setScrollToTurn] = useState<TerminalTurn>()
   const { paused } = useMotion()
   const reconnect = useReconnect(status, onRetry)
+  const { box, height } = useRoomBelow(COLUMNS_FROM)
+  const columns = task !== undefined && read !== undefined
+  // a picture is cropped by the page round it, so its columns keep a height of their own
+  const fills = columns && !picture
   return (
     <KeepPlace pending={reconnect.retrying} role='group' aria-label={`Task ${taskNumber}`} className='flex-initial'>
-      <div className='flex flex-col gap-2.5 border-b border-border px-4 pt-5.5 pb-5 sm:px-7'>
-        <Text as='div' size='sm' family='mono'>
-          <Breadcrumb>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink asChild>
-                  <NextLink href={backHref} variant='nav' className='inline-flex items-center gap-1.5'>
-                    <ArrowLeft aria-hidden className='size-3.5' />
-                    Mission Control
-                  </NextLink>
-                </BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
-              <BreadcrumbItem>{repository}</BreadcrumbItem>
-              <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
-              <BreadcrumbItem>
-                <BreadcrumbPage>{taskNumber}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
-        </Text>
-        <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
-          <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
-            {task?.title ?? `Task ${taskNumber}`}
-          </PageHeading>
-          {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
+      <div data-unlit='' className='flex flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:pt-5 sm:pb-7'>
+        <Frame>
+          <FrameSurface className='flex flex-col gap-2.5 px-5 py-4'>
+            <div className='flex items-start justify-between gap-3'>
+              <Text as='div' size='sm' family='mono' className='min-w-0'>
+                <Breadcrumb>
+                  <BreadcrumbList>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink asChild>
+                        <NextLink href={backHref} variant='nav' className='inline-flex items-center gap-1.5'>
+                          <ArrowLeft aria-hidden className='size-3.5' />
+                          Mission Control
+                        </NextLink>
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
+                    <BreadcrumbItem>{repository}</BreadcrumbItem>
+                    <BreadcrumbSeparator className='text-input'>/</BreadcrumbSeparator>
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>{taskNumber}</BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </BreadcrumbList>
+                </Breadcrumb>
+              </Text>
+              {task && <TaskDetails repository={repository} task={task} now={now} />}
+            </div>
+            <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
+              <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
+                {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
+              </PageHeading>
+              {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
+            </div>
+            {task && <TaskFactsLine repository={repository} task={task} now={now} />}
+          </FrameSurface>
+        </Frame>
+        {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
+        {status && task ? <ConnectionNotice status={status} reconnect={reconnect} /> : null}
+        {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
+        {task && PERSON_NEEDED_STATES.includes(task.state) && (
+          <WaitingNotice level={picture ? undefined : 2} repository={repository} task={task} now={now} />
+        )}
+        <div
+          ref={box}
+          // in a window too short for the two columns they keep a height to read in, and the page scrolls to the rest
+          className={cn(
+            'grid gap-2 sm:gap-4',
+            columns && 'lg:grid-cols-[26rem_minmax(0,1fr)]',
+            fills && 'lg:min-h-120 lg:grid-rows-1'
+          )}
+          style={fills ? { height } : undefined}
+        >
+          {task && <Rounds task={task} now={now} column={columns} onChoose={read ? setScrollToTurn : undefined} />}
+          {read ? (
+            <section aria-label='Terminal' className='min-h-0 min-w-0'>
+              <Frame className={cn('flex flex-col', fills && 'lg:h-full')}>
+                <div className='px-4 pt-2.5 pb-1'>
+                  <SectionHeading>Terminal</SectionHeading>
+                </div>
+                <FrameSurface className='flex min-w-0 flex-col p-3 lg:min-h-0 lg:flex-1'>
+                  <TaskTerminal
+                    repository={repository}
+                    task={taskNumber}
+                    read={read}
+                    embedded
+                    fill={fills}
+                    picture={picture}
+                    scrollToTurn={scrollToTurn}
+                    timeZone={task?.timeZone}
+                  />
+                </FrameSurface>
+              </Frame>
+            </section>
+          ) : null}
         </div>
-        {task && <TaskFactsLine repository={repository} task={task} now={now} />}
-      </div>
-      {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
-      {status && task ? (
-        <ConnectionNotice
-          status={status}
-          reconnect={reconnect}
-          className='border-b border-border px-4 py-3.5 sm:px-7'
-        />
-      ) : null}
-      {status && !task ? <MissingTask status={status} reconnect={reconnect} /> : null}
-      {task && PERSON_NEEDED_STATES.includes(task.state) && (
-        <WaitingNotice repository={repository} task={task} now={now} />
-      )}
-      <div
-        className={cn('grid items-start gap-7 px-4 pt-6 pb-7 sm:px-7', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}
-      >
-        <div className='flex min-w-0 flex-col gap-7'>
-          {task && <Rounds task={task} onChoose={setScrollToTurn} />}
-          <section aria-label='Terminal' className='flex flex-col gap-3'>
-            <SectionHeading>Terminal</SectionHeading>
-            <TaskTerminal
-              repository={repository}
-              task={taskNumber}
-              read={read}
-              embedded
-              picture={picture}
-              scrollToTurn={scrollToTurn}
-              timeZone={task?.timeZone}
-            />
-          </section>
-        </div>
-        {task && <SidePanels repository={repository} task={task} now={now} />}
       </div>
     </KeepPlace>
   )

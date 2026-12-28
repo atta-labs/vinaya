@@ -1,8 +1,16 @@
 import type { TimeInput } from '@opentelemetry/api'
-import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, spanName } from '../contract/catalogue.js'
+import {
+  ATTRIBUTE_NAMES as A,
+  EVENT_NAMES as E,
+  type SendBackTest,
+  sendBackAttributes,
+  SPAN_NAMES as S,
+  spanName
+} from '../contract/catalogue.js'
 import type { SpanParent } from '../contract/ids.js'
 import type { OtelRecord } from '../reader/records.js'
-import { endSpan, runSpanRef, startSpan, type WriterCore, wholeSpan } from './attributes.js'
+import { SEND_BACK_CAUSES, type SendBackCause } from '../contract/vocabulary.js'
+import { emitEvent, endSpan, runSpanRef, startSpan, type WriterCore, wholeSpan } from './attributes.js'
 import { endFromCopy } from './carried.js'
 import type { EndOptions } from './run.js'
 
@@ -28,6 +36,30 @@ export type PhaseEnded = {
   startTime?: TimeInput
   endTime?: TimeInput
   errorType?: string
+}
+
+export type SentBack = {
+  /** The round that was sent back, never the one it opens. */
+  round: number
+  /** One of the send-back causes; any other value reads `unknown`. */
+  cause: SendBackCause
+  /** The failing test files that blocked the round; past ten they are only counted. */
+  tests?: readonly SendBackTest[]
+  testsOmitted?: number
+}
+
+/**
+ * Why a round was sent back, as one event under the open round, else under the run: a round that was approved has
+ * already ended when a later step sends it back.
+ */
+export function sentBack(core: WriterCore, detail: SentBack): void {
+  const cause = (SEND_BACK_CAUSES as readonly string[]).includes(detail.cause) ? detail.cause : 'unknown'
+  emitEvent(
+    core,
+    E.roundSentBack,
+    { [A.roundNumber]: detail.round, ...sendBackAttributes({ ...detail, cause }) },
+    core.current.round ?? runSpanRef(core)
+  )
 }
 
 /** A round is a `vinaya.round {n}` span under the run. */

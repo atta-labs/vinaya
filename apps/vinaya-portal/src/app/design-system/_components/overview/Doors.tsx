@@ -3,7 +3,7 @@
 import { Button, Input, ShowcaseGrid, ShowcaseTile, ShowcaseTilePicture, StatusMark, Text, Toggle } from '@vinaya/ui'
 import { KEPT } from '../../_data/kept'
 import { CONTROLS_HREF, GUIDANCE_HREF, LOOK_HREF, PRODUCT_HREF } from '../../_data/nav'
-import { StationTile, STATIONS } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
+import { AgentStation, STATIONS } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
 import { MATERIALS } from '../look/material-samples'
 import { MaterialPlate } from '../look/MaterialPlate'
 import { Fact, Rows } from '../page-parts'
@@ -23,7 +23,7 @@ const Product = () => (
   <div className='flex flex-col items-center gap-6'>
     <div className='flex gap-5'>
       {SHOWN.map((station, i) => (
-        <StationTile key={station.key} station={station} at={AT[i] ?? 'idle'} size='lg' />
+        <AgentStation key={station.key} station={station} at={AT[i] ?? 'idle'} size='lg' />
       ))}
     </div>
     <div className='flex gap-6'>

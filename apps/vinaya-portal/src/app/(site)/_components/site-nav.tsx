@@ -6,6 +6,7 @@ import { DOCS_NAV, DOCS_PAGES } from '../docs/_lib/portal-docs'
 import { NamedIcon } from './icons'
 import { Badge } from '@vinaya/ui'
 import { EngineScene, HarnessScene } from './harness-previews'
+import { LiveLabel } from './LiveMark'
 import { LoopPreview } from './LoopPanel'
 import { BrainLearnsScene, FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
 import {
@@ -333,5 +334,11 @@ export const SITE_LINKS: TopBarNavItem[] = [
   menuLink(DOCS, DOCS_WIDTH)
 ]
 
-/** The links at the bar's right end, before the color scheme switch. The footer's bar has the evals too, not its map. */
-export const SITE_ACTIONS: TopBarLink[] = [{ label: 'Evals', href: EVALS_HREF }]
+/**
+ * The links at the bar's right end, before the color scheme switch: the evals, then Vinaya Brain itself, running on
+ * Vinaya's own Log. The footer's bar has the evals too, not its map.
+ */
+export const SITE_ACTIONS: TopBarLink[] = [
+  { label: 'Evals', href: EVALS_HREF },
+  { label: <LiveLabel />, href: '/live' }
+]

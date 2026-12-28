@@ -2,9 +2,9 @@ import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
 import { buildFaviconIcons } from '@vinaya/cms'
 import { getLogoMarkup } from '@vinaya/cms/logo'
-import { VINAYA_SITE_URL, VinayaFooter } from '@vinaya/ui'
+import { BrainShell, VINAYA_SITE_URL } from '@vinaya/ui'
 import { NextWebShell } from '@vinaya/ui/server'
-import { getStudioCms } from '@/lib/studio-cms'
+import { getStudioCms, getStudioThemes } from '@/lib/studio-cms'
 import { StudioHeader } from '@/ui/header'
 import { MissionControlProvider } from '@/ui/mission-control/connection-provider'
 import { MotionProvider } from '@/ui/mission-control/motion'
@@ -23,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const { config, branding } = await getStudioCms()
+  const [{ config, branding }, themes] = await Promise.all([getStudioCms(), getStudioThemes()])
   const logoUrl = branding?.logoSolidDark?.url ?? branding?.logoSolidLight?.url ?? null
   const logoMarkup = await getLogoMarkup(branding)
   return (
@@ -35,12 +35,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     >
       <MissionControlProvider>
         <MotionProvider>
-          <div className='flex min-h-dvh w-full flex-col bg-card text-card-foreground'>
-            <StudioHeader />
+          {/* The footer's pages are linked on the Vinaya site, and "Vinaya Brain" is this app. */}
+          <BrainShell logoUrl={logoUrl} logoMarkup={logoMarkup} siteUrl={VINAYA_SITE_URL} brainHref='/'>
+            <StudioHeader themes={themes} />
             <main className='flex flex-1 flex-col'>{children}</main>
-            {/* The Vinaya site's own footer; its pages are linked on the site, and "Vinaya Brain" is this app. */}
-            <VinayaFooter logoUrl={logoUrl} logoMarkup={logoMarkup} siteUrl={VINAYA_SITE_URL} brainHref='/' />
-          </div>
+          </BrainShell>
         </MotionProvider>
       </MissionControlProvider>
     </NextWebShell>

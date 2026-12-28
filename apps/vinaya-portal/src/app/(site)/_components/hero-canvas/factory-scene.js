@@ -15,10 +15,11 @@
    `pose(t)` is the whole picture at `t` seconds, with nothing carried from one frame to the next, so a frozen frame
    (`&at=`) is the frame that plays. Colours are theme variables only, read again when the theme changes. */
 import * as THREE from 'three'
-import { clamp01, lerp, materialSheet, onSurfaceChange, smoothstep, tokenHex } from '@vinaya/ui'
-import { COLORS, FIRE, MACHINE, METAL, OWN } from '../hero-spec/metal'
+import { clamp01, lerp, onSurfaceChange, smoothstep } from '@vinaya/ui'
+import { FIRE, MACHINE, OWN } from '../hero-spec/metal'
 import { move } from '../hero-spec/motion'
 import { buildUnit, HEX_FS, HEX_VS } from './factory-hexagon'
+import { buildMetal, token } from './factory-metal'
 import { PARTS, PIPES } from './factory-parts'
 import { buildStacks, leans, THIN } from './factory-stacks'
 import { gatherWord } from './factory-word'
@@ -86,10 +87,6 @@ const UNSEEN = 7
 
 const within = ([from, to], t) => clamp01((t - from) / (to - from))
 
-const isDark = () => document.documentElement.dataset.theme === 'dark'
-/* the shaders here write what the screen shows, so a token goes in as the numbers it is written with */
-const token = (name) => new THREE.Color().setHex(tokenHex(name), THREE.LinearSRGBColorSpace)
-
 /* the branch as the markup draws it (FactoryOpening.tsx): its height at `x`, off main, along its checks, and back */
 const branchAt = (x, { from, down, up, to, main, side }) => {
   if (x <= from || x >= to) return main
@@ -122,38 +119,15 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   /* the one name the five become (hero-timeline.ts `iterate`) */
   const one = named(copy.querySelector('[data-iterate]'))
 
-  const colour = () => ({ value: new THREE.Color() })
-  const uni = {
-    uMetal: colour(),
-    uInk: colour(),
-    uFire: colour(),
-    uPale: colour(),
-    uCard: colour(),
-    uGlass: colour(),
-    uGlassLow: colour(),
-    uSpill: colour(),
-    uShade: colour(),
-    uDark: { value: 1 },
-    uIn: { value: 0 },
-    uHead: { value: 0 },
-    uTail: { value: 0 },
-    uScreen: { value: 0 },
-    uOpen: { value: 0 },
-    uRing: { value: 0 },
-    uBurn: { value: 1 },
-    uPort: { value: PARTS.map(() => new THREE.Vector4()) },
-    uPortUp: { value: PARTS.map(() => new THREE.Vector2()) },
-    uPiped: { value: PIPES.map(() => 0) },
-    uEye: { value: new THREE.Vector3() },
-    /* the height on the screen the unit is gone under, as it leaves, and the one it is whole over */
-    uFloor: { value: new THREE.Vector2(-2, -1) },
-    uGrain: { value: null },
-    uSheet: { value: new THREE.Vector2(1, 1) },
-    /* the metal's soft light, none on a flat page */
-    uSoft: { value: 1 }
-  }
+  /* what it is made of (factory-metal.js); a frame standing still is drawn again when another metal's picture is here */
+  const made = buildMetal(root, {
+    onSheet: () => {
+      stale = true
+    }
+  })
+  const { uni } = made
   /* the ink the one name of points is in, once cool */
-  const wordInk = colour()
+  const wordInk = { value: new THREE.Color() }
   /* the unit, turning about the middle of its face: `lean` tips it, `unit` is its face's own pixels */
   const lean = new THREE.Group()
   const unit = new THREE.Group()
@@ -197,27 +171,8 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   led.scene.add(nearer)
 
   const paint = () => {
-    const dark = isDark()
-    const page = token(COLORS.page)
-    const ink = token(COLORS.ink)
-    const card = token(COLORS.card)
-    const blue = token(dark ? '--chart-3' : '--chart-2')
-    uni.uDark.value = dark ? 1 : 0
-    uni.uInk.value.copy(ink)
+    const dark = made.paint()
     wordInk.value.copy(token('--muted-foreground'))
-    uni.uCard.value.copy(card)
-    uni.uFire.value.copy(token(COLORS.fire))
-    uni.uPale.value.copy(token(COLORS.fire)).lerp(dark ? ink : card, FIRE.pale)
-    /* on a light page the theme's own metal is nearly the page, so the hexagon takes some ink */
-    if (dark) uni.uMetal.value.copy(token(COLORS.metal))
-    else uni.uMetal.value.copy(page).lerp(ink, METAL.lightInk)
-    uni.uShade.value.copy(dark ? page : ink)
-    if (dark) uni.uShade.value.multiplyScalar(METAL.shadeDepth)
-    /* the display is a lit one in both schemes: deep glass, the theme's blue in it */
-    const deep = dark ? token(COLORS.metal) : ink.clone().lerp(card, 0.16)
-    uni.uGlass.value.copy(deep).lerp(blue, 0.09)
-    uni.uGlassLow.value.copy(dark ? card : ink.clone().lerp(card, 0.07)).lerp(blue, 0.055)
-    uni.uSpill.value.copy(blue).lerp(dark ? ink : card, 0.12)
     stacks.retheme(dark)
     dots.blending = theirDots.blending
     dots.needsUpdate = true
@@ -770,39 +725,8 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     window.setTimeout(() => !gone && hero.dataset.heroFactory === undefined && say('on'), 600)
   }
 
-  /* the metal picked on the page, read again whenever another is; without a picture it is plain, never missing. The one
-     before stays until the next is here */
-  const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1)
-  blank.needsUpdate = true
-  uni.uGrain.value = blank
-  const sheets = new Map()
   let freed = false
-  let picked = null
-  const dress = async () => {
-    const { url, size: at } = materialSheet(root) ?? {}
-    if (picked === (url ?? '')) return
-    picked = url ?? ''
-    if (url && !sheets.has(url))
-      sheets.set(
-        url,
-        new THREE.TextureLoader().loadAsync(url).then((tex) => {
-          tex.wrapS = THREE.RepeatWrapping
-          tex.wrapT = THREE.RepeatWrapping
-          tex.colorSpace = THREE.NoColorSpace
-          tex.premultiplyAlpha = true
-          tex.flipY = false
-          tex.anisotropy = 8
-          return tex
-        })
-      )
-    const tex = url ? await sheets.get(url).catch(() => blank) : blank
-    if (freed || picked !== (url ?? '')) return
-    uni.uGrain.value = tex
-    uni.uSoft.value = url ? 1 : 0
-    if (at) uni.uSheet.value.set(...at)
-    stale = true
-  }
-  const sheet = dress()
+  const sheet = made.dress()
   /* the first frame waits for the sheet and the lettering, so nothing changes its face once it is on screen */
   Promise.allSettled([sheet, document.fonts.ready]).then(start)
 
@@ -814,7 +738,7 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
       paint()
       stale = true
     }
-    dress()
+    made.dress()
   })
   /* the word of points stays when the rest of this has gone, and takes the theme's colours on its own */
   const recolour =
@@ -838,8 +762,7 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     metal.geometry.dispose()
     metal.material.dispose()
     points.renderOrder = drawnAt
-    for (const loading of sheets.values()) loading.then((tex) => tex.dispose()).catch(() => undefined)
-    blank.dispose()
+    made.dispose()
   }
 
   return {

@@ -52,6 +52,7 @@ const LOG_SYNC_FOLDER_SOURCE_PATH = 'harness/kernel/log/client/log-sync-folder-s
 const TASK_TOOLS_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/resume.ts'
 const TASK_TOOLS_CANCEL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/cancel.ts'
 const RUNNER_PATH = 'harness/kernel/gates/checks/runner.ts'
+const START_REFUSAL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/start-refusal.ts'
 const FLOW_V2_EVENTS_PATH = 'harness/processes/vinaya-strict/loops/dev-review/flow-v2-events.ts'
 /**
  * The webhook destination is the sink's own delivery mechanism for a
@@ -627,7 +628,8 @@ const PRODUCER_BOUNDARIES: ProducerBoundary[] = [
       { kind: 'dev_review_loop', event: 'resumed' },
       { kind: 'dev_review_loop', event: 'unpushed_work_resume' },
       { kind: 'dev_review_loop', event: 'cancelled' },
-      { kind: 'dev_review_loop', event: 'infrastructure_retry' }
+      { kind: 'dev_review_loop', event: 'infrastructure_retry' },
+      { kind: 'dev_review_loop', event: 'sent_back' }
     ]
   },
   {
@@ -777,11 +779,11 @@ describe('log coverage — every schema event maps to a producer boundary', () =
     familyEventsFromSchema(schemaSource, exportName, kind)
   )
 
-  it('sanity: the schema really does declare 41 kind/event pairs across 10 families today', () => {
+  it('sanity: the schema really does declare 42 kind/event pairs across 10 families today', () => {
     // A change to this number is a real schema change (a family or event
     // added/removed) — update it alongside PRODUCER_BOUNDARIES /
     // LOG_COVERAGE_EXEMPTIONS in the same diff, never silently.
-    expect(allDeclaredEvents.length).toBe(41)
+    expect(allDeclaredEvents.length).toBe(42)
   })
 
   it('every declared kind/event pair is required by a producer boundary, or named in LOG_COVERAGE_EXEMPTIONS', () => {
@@ -1066,7 +1068,8 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   // outside-log writer; the earlier `effect` `verified` line is never written for it.
   action: [OUTSIDE_LOG_PATH, EFFECTS_PATH],
   // A command that finished: the dispatch sandbox probes (the handle, directly), the broker's authentication and
-  // effects, the task tools' resume and cancel, and the one record per CLI invocation (its exit handler and the
+  // effects, the task tools' resume and cancel, a start of a task or batch (refused or gone on, written by one
+  // function every start goes through), and the one record per CLI invocation (its exit handler and the
   // registration that points it at the writer); the earlier `operation` lines are never written for them.
   command: [
     OUTSIDE_LOG_PATH,
@@ -1074,6 +1077,7 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
     BROKER_PATH,
     TASK_TOOLS_RESUME_PATH,
     TASK_TOOLS_CANCEL_PATH,
+    START_REFUSAL_PATH,
     CLI_OPERATION_LOG_PATH,
     CLI_SERVICES_PATH,
     LOG_CUSTOM_PATH

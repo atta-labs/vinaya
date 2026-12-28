@@ -1,8 +1,11 @@
 import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
+import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 import {
   defaultBatchReadDeps,
   describeDisposition,
   describePublished,
+  type EveryPlanDeps,
+  type PlanTask,
   gatherBatchSnapshot,
   publishedPullRequest,
   STOPPED_REASON,
@@ -14,13 +17,17 @@ import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-
 import {
   type BatchRecord,
   type BatchTask,
+  EVERY_PLAN_BATCH,
   readBatchCompletion,
   readBatchRecord,
   readDispatchClaim
 } from './batch-record'
+import { createOtherLoops, createPlanReader, listOpenIssues, type Queue } from './batch-queue'
 import { resolveBatchRepo } from './batch-run'
 
 export type BatchStatusRow = {
+  /** The task's own plan, in the rows of the batch over every plan. */
+  plan?: string
   task: string
   issue: number
   disposition:
@@ -70,8 +77,10 @@ export async function readBatchRows(
   return decideBatch(gathered.snapshot).flatMap(({ id, disposition }): BatchStatusRow[] => {
     const task = byId.get(id)
     if (!task) return []
+    const own = (task as PlanTask).plan
     const row = {
-      task: id,
+      ...(own ? { plan: own.tranche } : {}),
+      task: own?.number ?? id,
       issue: task.issue,
       ...taskChoice(batch, deps, id)
     }
@@ -152,22 +161,27 @@ const labels: Record<BatchStatusRow['disposition'], string> = {
   cancelled: 'cancelled'
 }
 
-export function renderBatchStatus(rows: readonly BatchStatusRow[], json: boolean): string {
+export function renderBatchStatus(rows: readonly BatchStatusRow[], json: boolean, everyPlan = false): string {
   if (json) return JSON.stringify(rows, null, 2)
-  const cells = [
-    ['Task', 'Issue', 'Agent', 'Model', 'Disposition', 'Who must act', 'Reason'],
-    ...rows.map((row) =>
-      [
-        row.task,
-        `#${row.issue}`,
-        row.agent,
-        row.model,
-        labels[row.disposition],
-        row.addressee ?? '',
-        row.reason ?? ''
-      ].map((cell) => cell.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '))
-    )
-  ]
+  const plan = (name: string) => (everyPlan ? [name] : [])
+  return renderCells([
+    [...plan('Plan'), 'Task', 'Issue', 'Agent', 'Model', 'Disposition', 'Who must act', 'Reason'],
+    ...rows.map((row) => [
+      ...plan(row.plan ?? ''),
+      row.task,
+      `#${row.issue}`,
+      row.agent,
+      row.model,
+      labels[row.disposition],
+      row.addressee ?? '',
+      row.reason ?? ''
+    ])
+  ])
+}
+
+/** Aligned columns, with no control character from any cell. */
+function renderCells(raw: readonly (readonly string[])[]): string {
+  const cells = raw.map((row) => row.map(printable))
   const widths = (cells[0] ?? []).map((_, i) => Math.max(...cells.map((row) => row[i]?.length ?? 0)))
   return cells
     .map((row) =>
@@ -179,14 +193,93 @@ export function renderBatchStatus(rows: readonly BatchStatusRow[], json: boolean
     .join('\n')
 }
 
-export async function batchStatus(tranche: string, json: boolean): Promise<string> {
+/** The line under the table: the list checks nothing a start checks for itself. */
+export const OWN_START_NOTE =
+  'A listed task can still be refused by its own start, for example because its text went out of date.'
+
+const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+
+/** The list across plans: the table, the line under it, then the unreadable folders and each invalid plan once. */
+export function renderPlanTable(queue: Queue): string {
+  const table = renderCells([
+    ['Plan', 'Task', 'Issue', 'Starts now', 'Why not'],
+    ...queue.rows.map((row) => [row.plan, row.task, `#${row.issue}`, row.starts ? 'yes' : 'no', row.reason])
+  ])
+  const notes = [
+    OWN_START_NOTE,
+    ...queue.unreadableFolders.map((task) => `Task folder ${task} cannot be read: it counts as a used place.`),
+    ...queue.invalidPlans.flatMap(({ plan, findings }) => [
+      `Plan ${plan} does not validate:`,
+      ...findings.map((finding) => `- ${finding}`)
+    ])
+  ]
+  return [table, ...notes.map(printable)].join('\n')
+}
+
+/**
+ * The rows of the batch over every plan: every open task of every published plan, and every task it started that is
+ * not merged yet. It writes nothing.
+ */
+export async function readEveryPlanRows(
+  batch: BatchRecord,
+  deps: Parameters<typeof gatherBatchSnapshot>[1],
+  every: EveryPlanDeps,
+  inspect: (tranche: string, task: BatchTask, pr: number) => MergeDecision
+): Promise<BatchStatusRow[]> {
+  const read = async () => {
+    const tasks = await every.plans.read(batch.tasks)
+    const rows = await readBatchRows(
+      { ...batch, tasks },
+      { ...deps, otherLoops: every.otherLoops },
+      (task: PlanTask, pr) =>
+        inspect(task.plan?.tranche ?? batch.tranche, { ...task, id: task.plan?.number ?? task.id }, pr)
+    )
+    return { tasks, rows }
+  }
+  let answer: Awaited<ReturnType<typeof read>>
+  try {
+    answer = await read()
+  } catch (error) {
+    if (!every.plans.setAside(error)) throw error
+    answer = await read()
+  }
+  const closed = new Set(answer.tasks.filter((task) => task.closed).map((task) => task.issue))
+  const scope = { batch: batch.tranche, repo: deps.repo }
+  return answer.rows.filter(
+    (row) =>
+      !closed.has(row.issue) ||
+      (row.disposition !== 'merged' &&
+        readDispatchClaim(deps.runtimeDir, scope, String(row.issue), true)?.startedAt !== undefined)
+  )
+}
+
+/** `tranche` null: the batch over every plan. */
+export async function batchStatus(tranche: string | null, json: boolean): Promise<string> {
+  if (tranche === EVERY_PLAN_BATCH) {
+    throw new Error(`The name ${EVERY_PLAN_BATCH} is reserved; run vinaya batch status --all.`)
+  }
   const repo = await resolveBatchRepo()
   const runtimeDir = await runtimeDirForRepoAsync(repo)
-  const batch = readBatchRecord(runtimeDir, { batch: tranche, repo }, true)
-  if (!batch) throw new Error(`No batch record for tranche ${tranche} on this host.`)
+  const batch = readBatchRecord(runtimeDir, { batch: tranche ?? EVERY_PLAN_BATCH, repo }, true)
+  if (!batch) {
+    throw new Error(
+      tranche === null
+        ? 'No batch over every plan has a record on this host.'
+        : `No batch record for tranche ${tranche} on this host.`
+    )
+  }
   const mergeDeps = defaultMergeStepDeps(repo)
-  const rows = await readBatchRows(batch, defaultBatchReadDeps({ runtimeDir, repo }), (task, pr) =>
-    inspectMerge(mergeDeps, tranche, task, pr, false)
-  )
+  const reads = defaultBatchReadDeps({ runtimeDir, repo })
+  const inspect = (plan: string, task: BatchTask, pr: number) => inspectMerge(mergeDeps, plan, task, pr, false)
+  if (tranche === null) {
+    const plans = createPlanReader({
+      reads,
+      listOpenIssues: () => listOpenIssues(repo),
+      source: createForgeSource(repo)
+    })
+    const every = { plans, otherLoops: createOtherLoops(reads) }
+    return renderBatchStatus(await readEveryPlanRows(batch, reads, every, inspect), json, true)
+  }
+  const rows = await readBatchRows(batch, reads, (task, pr) => inspect(tranche, task, pr))
   return renderBatchStatus(rows, json)
 }

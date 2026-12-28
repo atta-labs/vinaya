@@ -43,6 +43,8 @@ export interface NodeContext {
   /** How many times this node has started in the run, this start included, across every leg. */
   attempt: number
   steps: RecordedSteps
+  /** The results the run held before the node's newest execution here, those of an earlier process included. */
+  prior?: RecordedSteps
 }
 
 export interface FailedNodeContext extends NodeContext {
@@ -99,7 +101,7 @@ export interface LogTranslator {
   /** The Engine's `onEvent` callback. */
   onEvent: (event: NodeLifecycle) => void
   /** Records what a step's action returned; the actions wrapper below calls it. */
-  recordStep: (nodeId: string, result: RecordedStep) => void
+  recordStep: (nodeId: string, result: RecordedStep, prior?: RecordedSteps) => void
   /** Ends a leg with the Engine's outcome; `cancelled` is true when the caller aborted it. */
   endLeg: (outcome: LegOutcome, options?: { cancelled?: boolean }) => void
   /** Every event handed to emit so far, in order. */
@@ -109,19 +111,28 @@ export interface LogTranslator {
 export function createLogTranslator(producers: LogProducers, emit: EmitLogEvent): LogTranslator {
   const steps: Record<string, RecordedStep> = {}
   const starts = new Map<string, number>()
+  const priors = new Map<string, RecordedSteps>()
   const produced: LogEventInput[] = []
 
   const send = (events: LogEventInput[] | undefined): void => {
     for (const event of events ?? []) {
       produced.push(event)
-      emit(event)
+      // A write that fails never changes the run.
+      try {
+        emit(event)
+      } catch (error) {
+        process.stderr.write(
+          `vinaya: the Log event "${event.event}" was not written: ${error instanceof Error ? error.message : String(error)}\n`
+        )
+      }
     }
   }
   const node = (nodeId: string, runId: string): NodeContext => ({
     nodeId,
     runId,
     attempt: starts.get(nodeId) ?? 0,
-    steps: { ...steps }
+    steps: { ...steps },
+    ...(priors.has(nodeId) ? { prior: priors.get(nodeId) as RecordedSteps } : {})
   })
 
   return {
@@ -143,8 +154,10 @@ export function createLogTranslator(producers: LogProducers, emit: EmitLogEvent)
       else if (event.type === 'node:complete') send(producers.nodeCompleted?.(context))
       else if (event.type === 'node:failed') send(producers.nodeFailed?.({ ...context, error: event.error }))
     },
-    recordStep: (nodeId, result) => {
+    recordStep: (nodeId, result, prior) => {
       steps[nodeId] = result
+      if (prior === undefined) priors.delete(nodeId)
+      else priors.set(nodeId, prior)
     },
     endLeg: (outcome, options) => {
       // The checkpoint holds only the latest result of each step, so it fills a gap and never replaces a recorded one.
@@ -163,6 +176,15 @@ export interface ActionFailure extends Error {
   stdout: string
 }
 
+function priorSteps(results: Readonly<Record<string, object>> | undefined): RecordedSteps {
+  return Object.fromEntries(
+    Object.entries(results ?? {}).map(([nodeId, result]) => {
+      const { exitCode, stdout, stderr } = result as Partial<RecordedStep>
+      return [nodeId, { exitCode: exitCode ?? 0, stdout: stdout ?? '', stderr: stderr ?? '' }]
+    })
+  )
+}
+
 /**
  * Wraps an action registry so each action's result reaches the translator as the step's recorded
  * result. An action that throws after producing output records it by attaching `stdout` to its error.
@@ -175,21 +197,26 @@ export function recordingActions(
     Object.entries(actions).map(([name, action]) => [
       name,
       async (context: Parameters<typeof action>[0]): Promise<ActionResult> => {
+        const prior = priorSteps(context.results)
         try {
           const result = await action(context)
-          translator.recordStep(context.nodeId, {
-            exitCode: result.exitCode,
-            stdout: result.stdout ?? '',
-            stderr: result.stderr ?? ''
-          })
+          translator.recordStep(
+            context.nodeId,
+            { exitCode: result.exitCode, stdout: result.stdout ?? '', stderr: result.stderr ?? '' },
+            prior
+          )
           return result
         } catch (error) {
           const stdout = (error as Partial<ActionFailure> | null)?.stdout
-          translator.recordStep(context.nodeId, {
-            exitCode: 1,
-            stdout: typeof stdout === 'string' ? stdout : '',
-            stderr: error instanceof Error ? error.message : String(error)
-          })
+          translator.recordStep(
+            context.nodeId,
+            {
+              exitCode: 1,
+              stdout: typeof stdout === 'string' ? stdout : '',
+              stderr: error instanceof Error ? error.message : String(error)
+            },
+            prior
+          )
           throw error
         }
       }

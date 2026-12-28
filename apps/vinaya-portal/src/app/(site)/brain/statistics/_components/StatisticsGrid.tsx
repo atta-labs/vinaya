@@ -1,6 +1,7 @@
-import { ShowcaseClose, ShowcaseHead, ShowcaseHeading, ShowcasePage } from '@vinaya/ui'
+import { ArrowUpRight } from 'lucide-react'
+import { ShowcaseClose, ShowcaseHead, ShowcaseHeading, ShowcasePage, Button, NextLink } from '@vinaya/ui'
+import { SeeLive } from '@/app/(site)/_components/SeeLive'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
-import { PartBadge } from '../../_components/PartBadge'
 import { StatisticsBoardPanel, StatisticsQuestionsPanel } from './StatisticsShowcase'
 
 /* Statistics' own page, told like every Brain part's: a head, the questions with one answer opened beside them, the
@@ -15,11 +16,11 @@ export function StatisticsGrid() {
       <ShowcaseHead
         eyebrow='Measure'
         context='Vinaya Brain'
-        badge={<PartBadge status='built' />}
         docs={MEASURE.docs}
         titleId='stats-title'
         title='Statistics'
         line='What the Log adds up to'
+        actions={<SeeLive href='/live/statistics' />}
       >
         Ten questions, plus a confidence comparison, answered from what the Log stored. Each answer is a figure, or
         unknown with the reason, and says how much it rests on. The answers below are worked out from a demo Log: the
@@ -28,7 +29,7 @@ export function StatisticsGrid() {
 
       <ShowcaseHeading
         id='stats-questions'
-        title='Ten questions the Log answers'
+        title='Eleven answers from the Log'
         line='Pick a question to open its answer and the runs behind it.'
       >
         <StatisticsQuestionsPanel />
@@ -46,7 +47,16 @@ export function StatisticsGrid() {
         id='stats-close'
         title='Runs on your machine today'
         line='Statistics is a screen of the local app that reads your Log.'
-        docs={MEASURE.docs}
+        actions={
+          <>
+            <Button asChild size='lg'>
+              <NextLink variant='unstyled' href={MEASURE.docs}>
+                Read the docs <ArrowUpRight aria-hidden className='size-4' />
+              </NextLink>
+            </Button>
+            <SeeLive href='/live/statistics' />
+          </>
+        }
       />
     </ShowcasePage>
   )

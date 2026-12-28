@@ -186,6 +186,22 @@ describe('projection', () => {
     expect(taskView(internalTask({ trackerUrl })).trackerUrl).toBeNull()
   })
 
+  test("a seat's turns cross the wire, bounded, and a frame without them is still read", () => {
+    const base = internalTask()
+    const turns = Array.from({ length: 30 }, (_, n) => ({ state: 'done' as const, startedAt: n, endedAt: n + 1 }))
+    const task = internalTask({
+      rounds: base.rounds.map((round) => ({ ...round, seats: [{ seat: 'developer', state: 'done', turns }] }))
+    })
+    const view = taskView(task)
+    expect(view.rounds[0]?.seats[0]?.turns).toEqual(turns.slice(-20))
+    const frame = { v: 1, type: 'task', generation: 1, repository: 'repo', task: view } as const
+    expect(parseServerMessage(JSON.stringify(frame))).toEqual(frame)
+    const older = { ...frame, task: taskView(base) }
+    expect(parseServerMessage(JSON.stringify(older))).toEqual(older)
+    const long = { ...view, rounds: view.rounds.map((r) => ({ ...r, seats: [{ ...r.seats[0], turns }] })) }
+    expect(parseServerMessage(JSON.stringify({ ...frame, task: long }))).toBeNull()
+  })
+
   test('a task carries presentation fields and no sentinel from any internal field', () => {
     const wire = JSON.stringify(taskView(internalTask()))
     for (const sentinel of Object.values(SENTINELS)) expect(wire).not.toContain(sentinel)

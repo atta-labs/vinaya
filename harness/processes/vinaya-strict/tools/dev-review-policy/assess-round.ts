@@ -257,8 +257,26 @@ function verdictsReadEvent(state: LoopState, round: number, verdicts: VerdictObs
 
 type FindingsCompared = { round: number; open: string[]; resolved: string[]; new: string[]; recurring: string[] }
 
-function findingsComparedEvent(state: LoopState, fc: FindingsCompared): DevReviewLoopEventInput {
-  return { ...loopEventEnvelope(state), event: 'findings_compared', ...fc }
+/**
+ * The round's comparison by durable identity, against the previous reviewed round: what is open now, carried over,
+ * new, resolved, and reopened (resolved earlier and open again under its old identity). Only blocking findings are
+ * given identities, and a resolved finding that returns in other words reads as new: a closed identity is matched by
+ * its exact key alone.
+ */
+type IdentityComparison = {
+  open_ids: string[]
+  carried_ids: string[]
+  new_ids: string[]
+  resolved_ids: string[]
+  reopened_ids: string[]
+}
+
+function findingsComparedEvent(
+  state: LoopState,
+  fc: FindingsCompared,
+  ids: IdentityComparison | undefined
+): DevReviewLoopEventInput {
+  return { ...loopEventEnvelope(state), event: 'findings_compared', ...fc, ...ids }
 }
 
 function stopConditionMetEvent(
@@ -841,6 +859,7 @@ function settleBudgets(
   streaked: { id: string; streak: number }[]
   stalledOut: boolean
   reopened: { id: string; key: string }[]
+  compared: IdentityComparison
 } {
   const before = identifiedLedger(state)
   const budgets = state.config.reviewedBudgets
@@ -978,7 +997,18 @@ function settleBudgets(
     reports: [...before.reports, report]
   }
   const fixAttempts = budgets?.fixAttempts ?? Number.POSITIVE_INFINITY
+  const reopenedIds = [...new Set(reopened.map(({ id }) => id))].sort()
+  const compared: IdentityComparison = {
+    open_ids: currentIds,
+    carried_ids: currentIds.filter((id) => before.open[id] !== undefined),
+    new_ids: currentIds.filter((id) => before.open[id] === undefined && !reopenedIds.includes(id)),
+    resolved_ids: Object.keys(before.open)
+      .filter((id) => open[id] === undefined)
+      .sort(),
+    reopened_ids: reopenedIds
+  }
   return {
+    compared,
     ledger,
     upheldNow,
     exhausted: currentIds.filter((id) => (attempts[id] ?? 0) >= fixAttempts),
@@ -1032,7 +1062,6 @@ function assessVerdicts(
 
   const currentKeys = allFindingKeys(obs.verdicts)
   const fc = computeFindingsCompared(obs.round, state.findingMemory, currentKeys)
-  events.push(findingsComparedEvent(state, fc))
 
   const findingMemory = nextFindingMemory(state.findingMemory, currentKeys)
   const carriedIds = pending.priorIds
@@ -1050,6 +1079,7 @@ function assessVerdicts(
     budgets === undefined
       ? null
       : settleBudgets(state, obs.round, pending.stats.head, obs.verdicts, obs.contested ?? [])
+  events.push(findingsComparedEvent(state, fc, settled?.compared))
   const carried: Pick<LoopState, 'lastIds' | 'lastBlockingFindings' | 'findingMemory' | 'findingLedger'> = {
     lastIds: carriedIds,
     lastBlockingFindings: currentBlocking,

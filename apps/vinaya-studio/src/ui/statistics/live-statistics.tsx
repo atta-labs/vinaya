@@ -1,15 +1,19 @@
 'use client'
 
-import { KeepPlace, StatisticsAnswerPage, StatisticsBoard } from '@vinaya/ui'
+import { KeepPlace, StatePanel, StatisticsAnswerPage, StatisticsAnswerTable, StatisticsBoard } from '@vinaya/ui'
 import {
   filtersFromParams,
   paramsFromFilters,
+  paramsFromShown,
+  shownFromParams,
+  STATISTICS_SHOWN_PARAMS,
   type StatisticsAnswerDetail,
   type StatisticsAnswerId,
   type StatisticsFilters,
   type StatisticsLinks,
   type StatisticsPicture,
-  type StatisticsReply
+  type StatisticsReply,
+  type StatisticsShown
 } from '@vinaya/statistics'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -32,14 +36,31 @@ function queryOf(filters: StatisticsFilters, extra: Record<string, string> = {})
   return query ? `?${query}` : ''
 }
 
-function linksFor(filters: StatisticsFilters, routes: StudioRoutes): StatisticsLinks {
+function linksFor(filters: StatisticsFilters, routes: StudioRoutes, shown: StatisticsShown): StatisticsLinks {
   const board = `${routes.pages}/statistics`
+  const kept = queryOf(filters, paramsFromShown(shown))
   return {
-    answerHref: (id) => `${board}/${id}${queryOf(filters)}`,
-    boardHref: `${board}${queryOf(filters)}`,
+    answerHref: (id) => `${board}/${id}${kept}`,
+    boardHref: `${board}${kept}`,
     runHref: (run) => (run.taskNumber === null ? null : taskPageHref(run.repository, run.taskNumber, routes)),
     connectHref: CONNECT_HREF
   }
+}
+
+/** How the page address says the answers are laid out. */
+function useShown(): StatisticsShown {
+  const params = useSearchParams()
+  return useMemo(() => shownFromParams((name) => params.get(name)), [params])
+}
+
+/** The table of the answer picked in the list, read as an opened answer is. */
+function PickedTable({ id, named }: { id: StatisticsAnswerId; named: Record<string, string> }) {
+  const routes = useStudioRoutes()
+  const { read } = useStatistics(routes.statistics, named, id)
+  if (read.state === 'reading') return <StatePanel size='line' state='loading' title='Reading this answer.' />
+  return read.state === 'read' && read.value.kind === 'detail' && read.value.detail !== null ? (
+    <StatisticsAnswerTable key={id} detail={read.value.detail} />
+  ) : null
 }
 
 /** The filters the page address names, and the query that asks the server for exactly those, nothing assumed. */
@@ -125,7 +146,16 @@ export function LiveStatisticsBoard() {
   const router = useRouter()
   const pathname = usePathname()
   const routes = useStudioRoutes()
+  const shown = useShown()
+  const params = useSearchParams()
   const { read, retry, retrying } = useStatistics(routes.statistics, named, null)
+  // the layout the address holds stays through a change of filters
+  const laidOut = Object.fromEntries(
+    STATISTICS_SHOWN_PARAMS.flatMap((name) => {
+      const value = params.get(name)
+      return value ? [[name, value]] : []
+    })
+  )
   const picture: StatisticsPicture =
     read.state === 'reading'
       ? { kind: 'reading', filters, progress: null }
@@ -138,11 +168,16 @@ export function LiveStatisticsBoard() {
     <KeepPlace pending={retrying}>
       <StatisticsBoard
         picture={picture}
-        links={linksFor(picture.filters, routes)}
+        links={linksFor(picture.filters, routes, shown)}
         processChips={false}
         onRetry={retry}
         retrying={retrying}
-        onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next)}`, { scroll: false })}
+        onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next, laidOut)}`, { scroll: false })}
+        shown={shown}
+        onShownChange={(next) =>
+          router.replace(`${pathname}${queryOf(picture.filters, paramsFromShown(next))}`, { scroll: false })
+        }
+        renderPicked={(id) => <PickedTable id={id} named={named} />}
       />
     </KeepPlace>
   )
@@ -153,7 +188,7 @@ export function LiveStatisticsAnswer({ id }: { id: StatisticsAnswerId }) {
   const { filters, named } = useFilters()
   const routes = useStudioRoutes()
   const { read, retry, retrying } = useStatistics(routes.statistics, named, id)
-  const links = linksFor(filters, routes)
+  const links = linksFor(filters, routes, useShown())
   const detail: StatisticsAnswerDetail | null =
     read.state === 'read' && read.value.kind === 'detail' ? read.value.detail : null
   return (

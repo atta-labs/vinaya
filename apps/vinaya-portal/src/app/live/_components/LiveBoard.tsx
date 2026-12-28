@@ -1,0 +1,10 @@
+'use client'
+
+import { LiveList } from '@vinaya/ui'
+import { LIVE_LINKS, useLive } from './live-picture'
+
+/** Mission Control's board on the live picture. Everything on it is read, and nothing on it can be acted on. */
+export function LiveBoard() {
+  const { state, now } = useLive()
+  return <LiveList state={state} now={now} links={LIVE_LINKS} keepView />
+}

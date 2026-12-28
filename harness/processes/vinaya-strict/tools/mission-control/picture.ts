@@ -40,7 +40,15 @@ export const FEED_CAP = 200
 export const TERMINAL_CAP = 5_000
 
 /** What one seat is doing in one round, as the board's glyphs show it. */
-export const SEAT_STATES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+export const SEAT_STATES = [
+  'not_started',
+  'working',
+  'done',
+  'changes_requested',
+  'needs_you',
+  'no_word',
+  'no_verdict'
+] as const
 export type SeatState = (typeof SEAT_STATES)[number]
 
 /**
@@ -48,7 +56,23 @@ export type SeatState = (typeof SEAT_STATES)[number]
  * still running has a start and no end; a turn never seen has neither. The reading always sets both; absent on a
  * picture built without them reads as `null`.
  */
-export type SeatPicture = { seat: string; state: SeatState; startedAt?: number | null; endedAt?: number | null }
+export type SeatPicture = {
+  seat: string
+  state: SeatState
+  startedAt?: number | null
+  endedAt?: number | null
+  /**
+   * Every agent turn the seat took in this round, oldest first, at most `TURNS_PER_SEAT_MAX`: the newest are kept. The
+   * last one is the turn `startedAt` and `endedAt` describe. A turn whose end was never recorded keeps `null`.
+   */
+  turns?: SeatTurn[]
+}
+
+/** One agent turn of a seat: how it stands and when it ran. */
+export type SeatTurn = { state: SeatState; startedAt: number | null; endedAt: number | null }
+
+/** The most turns one seat of one round keeps. */
+export const TURNS_PER_SEAT_MAX = 20
 
 /** Where a task's pull request stands: in review, approved by every reviewer, merged, or closed without merging. */
 export const PULL_REQUEST_STATES = ['in_review', 'approved', 'merged', 'closed'] as const
@@ -131,6 +155,12 @@ export type RoundPicture = {
   endedAt: number | null
   /** The round's own wall time as its end record states it; `null` until it ends. */
   wallMs: number | null
+  /** The recorded time of the round's first start; absent until one is read. */
+  openedAt?: number | null
+  /** The recorded time of the round's newest close; absent until it closes. */
+  closedAt?: number | null
+  /** A close that stated green, and whether a review was recorded after it; absent for every other close. */
+  greenClose?: { wallMs: number | null; reviewedAfter: boolean }
   outcome: 'green' | 'changes_requested' | 'escalated' | null
   /** Whether the round's checks passed at its newest gate read; `null` before one. */
   checksGreen: boolean | null
@@ -188,14 +218,30 @@ export type TaskSignals = {
   handoff: { class: string } | null
   /**
    * A stop condition met and not yet followed by a new round, or the stopped end of a vibe task's newest review: its
-   * condition, as recorded. A vibe review's ready end clears it.
+   * condition, as recorded. A vibe review's ready end clears it. A stop from a vibe review also names its run and the
+   * word that run's end records give for why, `null` while neither gives one.
    */
-  stop: { condition: string } | null
+  stop: { condition: string; review?: { run: string; word: string | null } } | null
+  /**
+   * The vibe review run whose end was read last: the word its end records give, and `before`, the newest end of the
+   * task when its first end record was read. Its two end records are one end, so neither is late because of the other.
+   * A newer end of another kind drops it.
+   */
+  reviewEnd?: { run: string; word: string | null; before: number }
+  /**
+   * What each vibe review run's verdicts ask, by run: every refusal a request for a change, or a question open. A run
+   * whose verdicts ask neither, or were not read, has no entry. The newest `REVIEW_VERDICTS_KEPT` are kept.
+   */
+  reviewVerdicts?: Record<string, 'change' | 'question'>
   /**
    * The loop ended ready: a green stop, a ready journal, or a finished driver; or a vibe task's newest review ended
    * ready. A vibe review's stopped end clears it.
    */
   endedReady: boolean
+  /** The newest result of the pull request's checks, with its record's time; absent while none is recorded. */
+  checks?: { result: 'green' | 'red' | 'pending' | 'skipped'; at: number }
+  /** The approved run has ended: nothing more of it is on its way. */
+  over?: boolean
   /** The newest driver exit, while no other loop record came after it. */
   exit: { reason: string; lastDecision: string } | null
   /**
@@ -213,6 +259,18 @@ export type TaskSignals = {
   change: { state: 'merged' | 'closed'; at: number } | null
 }
 
+/** What ran a task, each as recorded; `null` for one its record does not name. */
+export type RanPicture = {
+  /** The Vinaya release that started the run. */
+  release: string | null
+  /** The engine that drove it, its name and version. */
+  engine: string | null
+  /** The loop's id, which carries its own version. */
+  loop: string | null
+  /** The version of the rules the loop followed. */
+  rules: string | null
+}
+
 export type TaskPicture = {
   /** The task Issue. */
   task: number
@@ -228,6 +286,8 @@ export type TaskPicture = {
   startedAt?: number | null
   /** The round limit the current run recorded at its start; `null` when it recorded none. */
   roundLimit?: number | null
+  /** What ran the current run, as its started record names it; `null` when that record is unread. */
+  ran?: RanPicture | null
   /** The time of the record that first made the ended-ready signal true in the current run; `null` while not ready. */
   readyAt?: number | null
   /** Total ms the task waited on a person over waits that ended in the current run; the open wait is not in it. */
@@ -393,12 +453,13 @@ export type Picture = {
   /** Which task each loop belongs to. */
   loops: Record<string, number>
   /**
-   * Tasks the picture holds only a merged or closed record of, by task number: kept off the board, since such a row
-   * would have no title, no rounds and no pull request, until another record of the task arrives and the task joins
-   * `tasks` with its end already read. One leaves an hour after its end record like any merged or closed task. Absent
-   * while none is held; never part of what the page receives.
+   * Tasks the picture holds off the board, by task number, with everything read of them so far. One kind has only a
+   * merged or closed record, the other only an agent session's own records: a row of either would have no title, no
+   * rounds and no pull request. A task joins `tasks` with all of it once a record that is not of its kind arrives. One
+   * held with an end leaves an hour after it like any merged or closed task; of the session kind the newest
+   * `HELD_SESSION_TASKS_KEPT` are kept. Absent while none is held; never part of what the page receives.
    */
-  endOnly?: Record<string, TaskPicture>
+  held?: Record<string, TaskPicture>
 }
 
 export function emptyPicture(): Picture {

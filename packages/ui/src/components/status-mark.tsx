@@ -1,15 +1,26 @@
-import { Check, CircleCheck, CirclePause, CircleX, Hand, type LucideIcon, Minus, X } from 'lucide-react'
+import { Check, Hand, type LucideIcon, Minus, Pause, X } from 'lucide-react'
 import type * as React from 'react'
 import { cn } from '../lib/utils'
-import { ActivityGlyph, type ActivityGlyphMark, PullRequestIcon, TaskStateIcon } from './activity-glyph'
+import {
+  ActivityGlyph,
+  type ActivityGlyphMark,
+  PullRequestIcon,
+  STATUS_DRAWING,
+  STATUS_FRAME,
+  StatusHexagon,
+  TaskStateIcon
+} from './activity-glyph'
 import { type StatusKind, type StatusStates, statusOf } from './status-table'
 
 export type StatusMarkSize = 'sm' | 'md' | 'lg'
 
-/** The kinds drawn with a plain sign; a task, a pull request and a seat have drawings of their own. */
+/**
+ * The kinds drawn with a plain sign. A thing stands in the hexagon: a task, a pull request, a run, an agent. A result is
+ * its sign alone: how a round ended, what a reviewer decided.
+ */
 const SIGNS: { [K in 'round' | 'run' | 'verdict']: Record<StatusStates[K], LucideIcon> } = {
   round: { green: Check, changes_requested: X, escalated: Hand },
-  run: { green: CircleCheck, escalated: Hand, paused: CirclePause, stopped: CircleX },
+  run: { green: Check, escalated: Hand, paused: Pause, stopped: X },
   verdict: { approve: Check, changes_requested: X, not_reviewed: Minus }
 }
 
@@ -37,6 +48,8 @@ export type StatusMarkProps = Omit<React.HTMLAttributes<HTMLSpanElement>, 'child
     size?: StatusMarkSize
     /** Draws the icon alone. It then carries the status's name itself, on hover and in speech. */
     iconOnly?: boolean
+    /** The word is never cut: for a place that wraps rather than squeezes it. */
+    whole?: boolean
     /** Whether an icon that moves may move; a page's pause switch passes `false`. */
     animated?: boolean
     /** Words in place of the status's own, such as a count: the icon then keeps the status's name. */
@@ -54,6 +67,7 @@ export function StatusMark({
   mark,
   size = 'md',
   iconOnly = false,
+  whole = false,
   animated,
   children,
   className,
@@ -88,7 +102,7 @@ export function StatusMark({
           <Sign status={status} size={size} name={name} />
         )}
       </span>
-      {iconOnly ? null : <span className='truncate'>{children ?? word}</span>}
+      {iconOnly ? null : <span className={whole ? 'whitespace-nowrap' : 'truncate'}>{children ?? word}</span>}
     </span>
   )
 }
@@ -108,9 +122,16 @@ function Sign({
       : status.kind === 'run'
         ? SIGNS.run[status.state]
         : SIGNS.verdict[status.state]
+  const framed = status.kind === 'run'
   return (
-    <span role='img' aria-label={name} title={name} className='inline-flex'>
-      <Icon aria-hidden className={SIGN_SIZE[size]} />
+    <span
+      role='img'
+      aria-label={name}
+      title={name}
+      className={cn('relative inline-flex items-center justify-center', framed && STATUS_FRAME[size])}
+    >
+      {framed ? <StatusHexagon /> : null}
+      <Icon aria-hidden className={cn('relative', framed ? STATUS_DRAWING[size] : SIGN_SIZE[size])} />
     </span>
   )
 }

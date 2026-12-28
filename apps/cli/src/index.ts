@@ -15,6 +15,7 @@ import {
   runBuild,
   runCouncil,
   runPause,
+  runTaskContinue,
   runVibeCheck,
   runVibeReview,
   runVibeShip
@@ -148,6 +149,8 @@ try {
       const [subcommand, ...rest] = args
       if (subcommand === 'investigate') {
         await (await import('./commands/council.js')).councilInvestigateCommand(rest, runCouncil)
+      } else if (subcommand === 'next') {
+        await (await import('./commands/council.js')).councilNextCommand(rest, runCouncil)
       } else if (subcommand === 'list') {
         await (await import('./commands/council.js')).councilListCommand(rest, runCouncil)
       } else if (subcommand === 'show') {
@@ -158,7 +161,7 @@ try {
         printGroupHelp('council')
       } else {
         console.error(
-          `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'list', 'show', or 'decide')`
+          `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'next', 'list', 'show', or 'decide')`
         )
         process.exit(2)
       }
@@ -224,6 +227,8 @@ try {
         ;(await import('./commands/pr-rule.js')).issueRuleCommand(rest)
       } else if (subcommand === 'run') {
         await (await import('./commands/task-run.js')).taskRunCommand(rest)
+      } else if (subcommand === 'continue') {
+        await (await import('./commands/task-continue.js')).taskContinueCommand(rest, runTaskContinue)
       } else if (subcommand === 'switch') {
         await (await import('./commands/task-switch.js')).taskSwitchCommand(rest)
       } else if (subcommand === 'status') {
@@ -232,7 +237,7 @@ try {
         printGroupHelp('task')
       } else {
         console.error(
-          `Unknown 'task' subcommand: ${subcommand ?? '(none)'} (expected 'rule', 'run', 'switch', or 'status')`
+          `Unknown 'task' subcommand: ${subcommand ?? '(none)'} (expected 'continue', 'rule', 'run', 'switch', or 'status')`
         )
         process.exit(2)
       }

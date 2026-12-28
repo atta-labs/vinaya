@@ -292,6 +292,17 @@ html[data-material="aluminium"] .texture-grain {
   background-image: url("./textures/aluminium-overlay.webp");
   background-size: 1600px 800px;
 }
+/* a screen read for its data (`data-unlit`, Mission Control) keeps the grain and takes no light: the light's gradient
+   makes a flat row look curved */
+html :is([data-unlit], [data-unlit] *):is(.texture-titanium, .texture-titanium-toned):not([data-swatch]) {
+  background-image: url("./textures/titanium-grain-overlay.webp");
+  background-size: 128px 128px;
+  background-repeat: repeat;
+}
+html[data-material="aluminium"] :is([data-unlit], [data-unlit] *):is(.texture-titanium, .texture-titanium-toned):not([data-swatch]) {
+  background-image: url("./textures/aluminium-overlay.webp");
+  background-size: 1600px 800px;
+}
 /* flat is every surface without its material: no sheet, and no light on it, whoever draws that (`data-material-light`) */
 html[data-material="flat"] [data-material-light] {
   display: none;

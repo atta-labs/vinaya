@@ -132,6 +132,46 @@ describe('the council run limit', () => {
   })
 })
 
+describe('council.automatic', () => {
+  const full = { agent: 'claude', model: 'm-1', merges: 3, minutes: 10, perDay: 1 }
+  const automatic = (over: object) => issues({ council: { automatic: { ...full, ...over } } })
+
+  test('a full setting is accepted', () => {
+    expect(automatic({})).toEqual([])
+    expect(automatic({ agent: 'codex', minutes: 90 })).toEqual([])
+  })
+
+  test('one without the agent or the model is refused, naming the field', () => {
+    for (const field of ['agent', 'model'] as const) {
+      const found = automatic({ [field]: undefined })
+      expect(found).toHaveLength(1)
+      expect(found[0]).toContain(`council.automatic.${field}`)
+    }
+    expect(automatic({ model: '' })[0]).toContain('council.automatic.model')
+    expect(automatic({ agent: 'gemini' })[0]).toContain('council.automatic.agent')
+  })
+
+  test('an unknown field is refused, naming it', () => {
+    const found = automatic({ everyDay: 1 })
+    expect(found).toHaveLength(1)
+    expect(found[0]).toContain('council.automatic')
+    expect(found[0]).toContain('everyDay')
+  })
+
+  test('a number that is not positive and whole is refused, naming the field', () => {
+    for (const field of ['merges', 'minutes', 'perDay'])
+      for (const value of [0, -1, 12.5, '12', undefined]) {
+        const found = automatic({ [field]: value })
+        expect(found).toHaveLength(1)
+        expect(found[0]).toContain(`council.automatic.${field}`)
+      }
+  })
+
+  test('less than 10 minutes is refused', () => {
+    expect(automatic({ minutes: 9 })[0]).toContain('council.automatic.minutes')
+  })
+})
+
 describe('the kernel configuration resolvers', () => {
   test('runtimeDir and logs resolve from the working tree, and an unattended read only when the default branch agrees', () => {
     expect(resolveRuntimeDirSetting(null)).toBeNull()

@@ -13,6 +13,7 @@ import { type BatchScope, ensureRunDir, runPath } from '@harness/kernel/run-path
 import { getProcessSnapshot, matchesCapturedIdentity, type ProcessSnapshot } from '../dispatch/dispatch'
 import { checkHostSupervisionCapability } from './task-run-background'
 import { launchSelfDetached } from './detached-launch'
+import { launchWithStartMark, markStartRecorded } from './start-refusal'
 
 /** The environment key that tells a detached batch process which file its output goes to. Read once and removed. */
 export const BATCH_LOG_FILE_ENV = 'VINAYA_BATCH_LOG_FILE'
@@ -37,7 +38,13 @@ const recordSchema = z.object({
 export type BatchProcessRecord = z.infer<typeof recordSchema>
 type ProcessIdentity = z.infer<typeof processSchema>
 
-export type BatchHandle = { pid: number; logFile: string | null; started: boolean }
+export type BatchHandle = {
+  pid: number
+  logFile: string | null
+  started: boolean
+  /** Set when the batch over every plan answered a start of one plan's batch: the agent that batch runs on. */
+  everyPlan?: { agent: 'claude' | 'codex' }
+}
 
 export type BatchProcessDeps = {
   pid: number
@@ -301,15 +308,16 @@ export async function startBatchInBackground(
   process.env[BATCH_LOG_FILE_ENV] = logFile
   if (publishedIssues.length > 0) process.env[BATCH_PUBLISHED_ISSUES_ENV] = publishedIssues.join(',')
   else delete process.env[BATCH_PUBLISHED_ISSUES_ENV]
-  let child: ChildProcess
+  let launched: { child: ChildProcess; recorded: () => boolean }
   try {
-    child = deps.launch(argv, ['ignore', fd, fd])
+    launched = launchWithStartMark(() => deps.launch(argv, ['ignore', fd, fd]))
   } finally {
     if (previous === undefined) delete process.env[BATCH_LOG_FILE_ENV]
     else process.env[BATCH_LOG_FILE_ENV] = previous
     delete process.env[BATCH_PUBLISHED_ISSUES_ENV]
     closeSync(fd)
   }
+  const { child } = launched
   let spawnError: Error | null = null
   let exited = false
   child.on('error', (error) => {
@@ -333,14 +341,19 @@ export async function startBatchInBackground(
         child.unref()
         return handleOf(record, false)
       }
-      throw new Error(
+      const failure = new Error(
         `The batch ended before it was running${spawnError ? `: ${(spawnError as Error).message}` : ''}${logTail(logFile, offset)}`
       )
+      // Marked only when that process recorded why: one that never spawned, or ended first, recorded nothing.
+      throw launched.recorded() ? markStartRecorded(failure) : failure
     }
     await new Promise((resolve) => setTimeout(resolve, deps.pollMs))
   }
   child.unref()
-  throw new Error(
-    `The batch process ${pid ?? 'unknown'} has not recorded itself yet. It keeps starting; follow ${logFile}${logTail(logFile, offset)}`
+  // Still starting is no refusal: marked, so none is recorded for it.
+  throw markStartRecorded(
+    new Error(
+      `The batch process ${pid ?? 'unknown'} has not recorded itself yet. It keeps starting; follow ${logFile}${logTail(logFile, offset)}`
+    )
   )
 }

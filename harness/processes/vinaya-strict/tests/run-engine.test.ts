@@ -2,6 +2,9 @@ import { type RoomGate, runWaitPath } from '../loops/dev-review/run-control/run-
 import { writeHostPause } from '../loops/dev-review/run-control/host-pause'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
+import { engineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
+import { createV2Actions } from '../loops/dev-review/v2/v2-actions'
+import { fixtureGit } from './inner-repository-fixture'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import {
@@ -30,6 +33,7 @@ import {
   type EngineHost,
   liveEngineHost
 } from '../bin/run-engine'
+import { readRunWords } from '../executing/run-words'
 import { EventEmitter } from 'node:events'
 import { dispatchDevTool, reviewerDevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import { vinayaToolGrantPolicy } from '../integration/policies/vinaya-policies'
@@ -60,7 +64,12 @@ import {
 import { ENGINE_RUNNERS } from './recovery/runners'
 import { recordedHandoff } from './handoff-fakes'
 import { LaunchContinuityLost } from '../loops/dev-review/driver/developer-dispatch'
-import { DispatchSignInRefused, DispatchUsageLimit } from '../loops/dev-review/driver/round-assess'
+import {
+  DispatchSignInRefused,
+  DispatchUsageLimit,
+  spendsInfrastructureRetry
+} from '../loops/dev-review/driver/round-assess'
+import { pauseCauseOf } from '../executing/pause-cause'
 import { PASSING_FORGE_GATES, testForge, useRuntimeDir } from './round-fakes'
 import { Database } from 'bun:sqlite'
 import { execFileSync, spawn } from 'node:child_process'
@@ -217,6 +226,7 @@ import {
   retryingForge,
   remoteHeadOf,
   liveForge,
+  readPublicationRef,
   liveLateEscalation,
   type EngineForge,
   liveDeveloperFacts,
@@ -232,8 +242,13 @@ import {
   liveRemoveWorktree,
   runShadowEngine,
   selfHostedSourceOrigin,
-  withReservedEngineChild
+  withReservedEngineChild,
+  liveNextInvestigation,
+  nextInvestigationEntry,
+  NEXT_INVESTIGATION_OUTPUT,
+  type NextInvestigationStart
 } from '../bin/run-engine'
+import { cliEntryFor } from '../tools/programs'
 
 test('a replacement child uses the startup rate-limit exit only when its supervisor advertises it', async () => {
   const olderSupervisor = { [ENGINE_CHILD_ENV]: '1' }
@@ -1220,6 +1235,18 @@ describe('a published pull request that falls into conflict with the default bra
     expect(driverLog).toContain('PR #70 was merged; ending')
     // The run's own watch recorded the merge, once, for the pull request it watched.
     expect(run.ends).toEqual([{ state: 'merged', task: 7, pr: 70 }])
+  })
+
+  test('a run starts the next investigation once, as it ends after its merge', async () => {
+    const run = publishedRun([{ state: 'MERGED', mergeable: 'MERGEABLE' }])
+    const asked: string[][] = []
+    run.options.nextInvestigation = () => {
+      asked.push(run.ends.map((end) => end.state))
+      return { kind: 'started' }
+    }
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    // Asked once, after the run saw the merge.
+    expect(asked).toEqual([['merged']])
   })
 
   test('a published pull request that is closed ends the runner with no re-entry', async () => {
@@ -2700,6 +2727,258 @@ function liveContext(world: World, overrides: Partial<ReturnType<typeof fakeDeps
 }
 
 describe('the Engine builds its Developer context from the shared live context', () => {
+  const candidate = () => {
+    const repo = fixtureDir('engine-protected-worktree-')
+    const git = (...args: string[]) => fixtureGit(repo, ...args)
+    git('init', '-qb', 'main')
+    writeFileSync(join(repo, 'sample.txt'), 'base\n')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    const branch = 'task/issue-7'
+    git('checkout', '-qb', branch)
+    writeFileSync(join(repo, 'sample.txt'), 'candidate\n')
+    git('commit', '-qam', 'candidate')
+    const head = git('rev-parse', 'HEAD')
+    const settings = join(repo, 'vinaya.config.json')
+    const state = initialLoopState({
+      loopId: 'loop-under-test',
+      task: 7,
+      reviewers: ['reviewer', 'security'],
+      models: {},
+      maxRounds: 3,
+      maxTaskMinutes: 0
+    })
+    return { repo, git, branch, head, settings, state }
+  }
+
+  for (const kind of ['settings', 'nested repository'] as const) {
+    test(`v1: ${kind} is judged before the local checks through the Engine`, async () => {
+      const { options, calls, runtimeDir } = stubRun()
+      const { repo, branch, head, settings, state } = candidate()
+      const gateCli = join(runtimeDir, 'check.ts')
+      writeFileSync(gateCli, 'console.log("the local checks ran")\n')
+      const task = {
+        ...options.taskInput,
+        runtimeDir,
+        issueNumber: 7,
+        worktreePath: repo,
+        branch,
+        checkProgram: gateCli,
+        reviewRound: () => 1,
+        loopState: state,
+        remoteHead: () => head,
+        bound: { pullRequestView: () => ({ number: 70, body: '', state: 'OPEN', headRefOid: head }) }
+      } as TaskInput
+      const { context } = engineLiveDevToolsContext({
+        branch,
+        worktreePath: repo,
+        task: 7,
+        runtimeDir,
+        agent: 'claude',
+        repo: null,
+        round: task.reviewRound,
+        deps: { ...engineDeveloperOperations(), readTaskSurface: () => null },
+        enginePublication: { remoteUrl: repo, readHead: () => head, push: () => {} }
+      })
+      const actions = createActions(task)
+      const gates: { exitCode: number; stdout?: string }[] = []
+      const prompts: string[] = []
+      const nested = join(repo, 'vendor')
+      let developerTurns = 0
+      const result = await runEngine({
+        ...options,
+        taskInput: task,
+        devToolsContext: context,
+        developerFacts: async () => ({
+          ...FACTS,
+          headSha: head,
+          resume: { task: 7, branch, worktree: repo, remoteHead: head }
+        }),
+        actions: {
+          ...options.actions,
+          'harness.run-gates': async (input) => {
+            const gate = await actions['harness.run-gates']!(input)
+            gates.push(gate)
+            return gate
+          },
+          'vinaya.assess-gate': actions['vinaya.assess-gate']!
+        },
+        spawnFn: (command, args, spawnOptions) => {
+          const child = options.spawnFn!(command, args, spawnOptions)
+          if (calls.at(-1) !== 'spawn:develop') return child
+          developerTurns++
+          if (developerTurns === 1 && kind === 'settings') writeFileSync(settings, '{}\n')
+          if (developerTurns === 1 && kind === 'nested repository') {
+            mkdirSync(nested)
+            fixtureGit(nested, 'init', '-q')
+            writeFileSync(join(nested, 'readme'), 'fixture\n')
+          }
+          if (developerTurns === 2) rmSync(kind === 'settings' ? settings : nested, { recursive: kind !== 'settings' })
+          if (child.stdin) {
+            const write = child.stdin.write.bind(child.stdin)
+            child.stdin.write = ((chunk: string) => {
+              prompts.push(String(chunk))
+              return write(chunk)
+            }) as typeof child.stdin.write
+          }
+          return child
+        }
+      })
+      expect(result.exitCode).toBe(0)
+      expect(gates.map((gate) => gate.exitCode)).toEqual([1, 0])
+      const path = kind === 'settings' ? 'vinaya.config.json' : 'vendor'
+      const instruction = kind === 'settings' ? 'widen_surface' : 'Remove each named folder'
+      expect(gates[0]?.stdout).toContain(path)
+      expect(gates[0]?.stdout).toContain(instruction)
+      expect(gates[1]?.stdout).toContain('the local checks ran')
+      expect(prompts.join('\n')).toContain(instruction)
+      expect(prompts.join('\n')).toContain('needs no new commit')
+      expect(calls.filter((call) => call.startsWith('spawn:')).slice(0, 2)).toEqual(['spawn:develop', 'spawn:develop'])
+    })
+  }
+
+  test('the worktree is judged before the local checks reuse a confidence-only result in either flow', async () => {
+    const { repo, branch, head, settings, state } = candidate()
+    const runtimeDir = fixtureDir('judgement-confidence-')
+    const checkProgram = join(runtimeDir, 'check.ts')
+    writeFileSync(checkProgram, 'console.log("the local checks ran")\n')
+    const previous = { kind: 'mechanical', exitCode: 0, stdout: 'earlier gate result' }
+    const results = {
+      'run-mechanical-gates': previous,
+      'validate-developer-output': {
+        kind: 'mechanical',
+        exitCode: 0,
+        stdout: recordOutput({}, state, { answered: 'ask-confidence' })
+      }
+    }
+    for (const flow of ['v1', 'v2'] as const) {
+      let named = false
+      const { context } = engineLiveDevToolsContext({
+        branch,
+        worktreePath: repo,
+        task: 7,
+        runtimeDir,
+        agent: 'codex',
+        repo: null,
+        round: () => 2,
+        deps: {
+          ...engineDeveloperOperations(),
+          readTaskSurface: () => (named ? { in: ['vinaya.config.json'], out: [] } : null)
+        },
+        enginePublication: { remoteUrl: repo, readHead: () => head, push: () => {} }
+      })
+      const task = {
+        branch,
+        checkProgram,
+        issueNumber: 7,
+        runtimeDir,
+        worktreePath: repo,
+        bound: {
+          protectedChangeRefusal: context.protectedChangeRefusal,
+          pullRequestView: () => ({ number: 70, body: '', state: 'OPEN', headRefOid: head })
+        },
+        v2: { stagedPullRequest: () => null }
+      } as unknown as TaskInput
+      const gate =
+        flow === 'v1' ? createActions(task)['harness.run-gates']! : createV2Actions(task)['vinaya.v2-local-checks']!
+      writeFileSync(settings, '{}\n')
+      expect(await gate({ results } as never)).toMatchObject({
+        exitCode: 1,
+        stdout: expect.stringContaining('vinaya.config.json')
+      })
+      rmSync(settings)
+      expect(await gate({ results } as never)).toEqual({ exitCode: 0, stdout: previous.stdout })
+      named = true
+      writeFileSync(settings, '{}\n')
+      expect(await gate({ results: {} } as never)).toMatchObject({
+        exitCode: 0,
+        stdout: expect.stringContaining('the local checks ran')
+      })
+      rmSync(settings)
+    }
+  })
+
+  test('a Surface command failure is judged before the local checks and becomes an infrastructure pause', async () => {
+    const { repo, branch, head, settings } = candidate()
+    const runtimeDir = fixtureDir('judgement-unreadable-surface-')
+    const { context } = engineLiveDevToolsContext({
+      branch,
+      worktreePath: repo,
+      task: 7,
+      runtimeDir,
+      agent: 'codex',
+      repo: null,
+      round: () => 1,
+      enginePublication: { remoteUrl: repo, readHead: () => head, push: () => {} }
+    })
+    writeFileSync(settings, '{}\n')
+    const pauses: unknown[] = []
+    const task = {
+      bound: { protectedChangeRefusal: context.protectedChangeRefusal },
+      handoff: { pause: (request: unknown) => void pauses.push(request) }
+    } as unknown as TaskInput
+    const calls = await ghCallsDuring(async () => {
+      for (const gate of [
+        createActions(task)['harness.run-gates']!,
+        createV2Actions(task)['vinaya.v2-local-checks']!
+      ]) {
+        expect(await gate({ results: {} } as never)).toMatchObject({ refused: true, exitCode: 1 })
+      }
+    })
+    const requests = calls.trim().split('\n')
+    expect(requests.length).toBeGreaterThanOrEqual(2)
+    expect([...new Set(requests)]).toEqual(['issue view 7 --json body'])
+    expect(pauses).toEqual(
+      Array.from({ length: 2 }, () => ({
+        reason: 'infrastructure',
+        cause: 'forge-unreadable',
+        detail: expect.stringContaining("the task's Surface could not be read")
+      }))
+    )
+  })
+
+  test('an unreadable inner repository is judged before the local checks and pauses either flow', async () => {
+    const { repo, branch, head } = candidate()
+    const runtimeDir = fixtureDir('judgement-unreadable-inner-')
+    const nested = join(repo, 'nested')
+    mkdirSync(nested)
+    fixtureGit(nested, 'init', '-q')
+    writeFileSync(join(nested, 'readme'), 'fixture\n')
+    const { context } = engineLiveDevToolsContext({
+      branch,
+      worktreePath: repo,
+      task: 7,
+      runtimeDir,
+      agent: 'codex',
+      repo: null,
+      round: () => 1,
+      deps: { ...engineDeveloperOperations(), readDefaultBranchTip: () => null },
+      enginePublication: { remoteUrl: repo, readHead: () => head, push: () => {} }
+    })
+    const pauses: unknown[] = []
+    const task = {
+      bound: { protectedChangeRefusal: context.protectedChangeRefusal },
+      handoff: { pause: (request: unknown) => void pauses.push(request) }
+    } as unknown as TaskInput
+    for (const gate of [createActions(task)['harness.run-gates']!, createV2Actions(task)['vinaya.v2-local-checks']!]) {
+      expect(await gate({ results: {} } as never)).toMatchObject({
+        refused: true,
+        exitCode: 1,
+        stdout: expect.stringContaining('inner-repository')
+      })
+    }
+    expect(pauses).toHaveLength(2)
+    for (const pause of pauses) expect(pause).toMatchObject({ reason: 'infrastructure', cause: 'forge-unreadable' })
+  })
+
+  test('a missing judgement stops before the local checks in either flow', async () => {
+    const task = { bound: {} } as TaskInput
+    for (const gate of [createActions(task)['harness.run-gates']!, createV2Actions(task)['vinaya.v2-local-checks']!]) {
+      await expect(gate({ results: {} } as never)).rejects.toThrow('has no protected-change judgement wired')
+    }
+  })
+
   test('the runner builds that context through the shared module and keeps no push or pull-request open of its own', () => {
     const source = readFileSync(join(import.meta.dir, '..', 'bin', 'run-engine.ts'), 'utf8')
     expect(source).toContain('createLiveDeveloperContext(')
@@ -6545,5 +6824,452 @@ describe('a start by hand waits for room', () => {
     expect(typeof readers?.memory).toBe('function')
     const source = readFileSync(join(import.meta.dir, '../bin/run-engine.ts'), 'utf8')
     expect(source).toContain('main(process.argv.slice(2), liveEngineHost())')
+  })
+})
+
+// --- the next investigation a run starts when it stops working ---------------
+
+const AUTOMATIC = { agent: 'claude', model: 'a-model', merges: 1, minutes: 10, perDay: 1 }
+const configFile = (config: unknown) => () => Buffer.from(JSON.stringify(config)).toString('base64')
+const SETTING_ON = configFile({ council: { automatic: AUTOMATIC } })
+/** What makes the runner a supervised child of a source checkout, whose entry is the target repository's own. */
+const SOURCE_CHILD = { [ENGINE_CHILD_ENV]: '1', VINAYA_ENGINE_SOURCE_LOCK: 'token' }
+
+const investigationLines = (runtimeDir: string): string[] =>
+  readFileSync(loopLogPathFor(null, 7, runtimeDir), 'utf8')
+    .split('\n')
+    .filter((line) => line.includes('next investigation'))
+
+/** A repository folder whose CLI entry is the given script, so no test starts a real agent. */
+function repositoryWithEntry(script: string): string {
+  const root = realpathSync(fixtureDir('next-investigation-repo-'))
+  mkdirSync(join(root, 'apps', 'cli', 'src'), { recursive: true })
+  writeFileSync(join(root, 'apps', 'cli', 'src', 'index.ts'), script)
+  return root
+}
+
+async function until<T>(read: () => T | undefined): Promise<T> {
+  for (let tries = 0; tries < 200; tries += 1) {
+    const value = read()
+    if (value !== undefined) return value
+    await Bun.sleep(50)
+  }
+  throw new Error('nothing arrived within ten seconds')
+}
+
+const written = (path: string): string | undefined => {
+  if (!existsSync(path)) return undefined
+  const text = readFileSync(path, 'utf8')
+  return text.endsWith('\n') ? text : undefined
+}
+
+describe('a run starts the next investigation', () => {
+  test('once, as it ends without a merge', async () => {
+    const { options } = stubRun({ haltAt: 'validate-developer-output' })
+    let asked = 0
+    const result = await runEngine({
+      ...options,
+      nextInvestigation: () => {
+        asked += 1
+        return { kind: 'started' }
+      }
+    })
+    expect(result.exitCode).toBe(2)
+    expect(asked).toBe(1)
+    expect(investigationLines(options.runtimeDir)).toHaveLength(1)
+  })
+
+  test('once as it begins to wait on a pause, and once more as it ends', async () => {
+    const { options } = stubRun({ haltAt: 'validate-developer-output' })
+    let asked = 0
+    let askedWhenTheWatchRead = -1
+    options.lifecycle = {
+      watch: {
+        deps: {
+          ...liveResumeDeps,
+          readPauseState: () => {
+            askedWhenTheWatchRead = asked
+            throw new Error('the watch ends here')
+          },
+          askAboutUnretriedPause: () => {}
+        },
+        pollMs: 1,
+        sleep: async () => {}
+      }
+    }
+    options.nextInvestigation = () => {
+      asked += 1
+      return { kind: 'started' }
+    }
+    await runEngine(options)
+    expect(askedWhenTheWatchRead).toBe(1)
+    expect(asked).toBe(2)
+  })
+
+  test('detached, in the repository folder, without the marks of an Engine child or the run’s identifiers', async () => {
+    const repo = repositoryWithEntry(
+      [
+        "const { writeFileSync } = require('node:fs')",
+        'await Bun.sleep(500)',
+        'const names = Object.keys(process.env).filter((name) => name.startsWith("VINAYA_")).sort()',
+        'writeFileSync("started.json", JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2), names }) + "\\n")',
+        'console.log("what the command prints")'
+      ].join('\n')
+    )
+    const runtimeDir = fixtureDir('next-investigation-runtime-')
+    const marks = {
+      ...SOURCE_CHILD,
+      VINAYA_ENGINE_SOURCE_SUPERVISOR: '1',
+      VINAYA_DRIVER_PID: '1',
+      VINAYA_ROLE: 'developer',
+      VINAYA_TASK: '7',
+      VINAYA_RUN_ID: 'this-run',
+      VINAYA_RUN: 'this-loop',
+      VINAYA_CLI_ENTRY: '/replaced/copy/index.ts',
+      VINAYA_RUNTIME_DIR: runtimeDir
+    }
+    // A process of its own starts the command and exits at once: the command has to outlive it.
+    const starter = join(fixtureDir('next-investigation-starter-'), 'starter.ts')
+    const input = { repoRoot: repo, runtimeDir, repository: 'owner/repo' }
+    writeFileSync(
+      starter,
+      [
+        `import { liveNextInvestigation } from ${JSON.stringify(join(import.meta.dir, '../bin/run-engine.ts'))}`,
+        `const start = liveNextInvestigation({ ...${JSON.stringify(input)}, fetchConfig: () => ${JSON.stringify(SETTING_ON())} })`,
+        'process.stdout.write(start().kind)',
+        'process.exit(0)'
+      ].join('\n')
+    )
+    const parent = Bun.spawnSync([process.execPath, starter], {
+      cwd: join(import.meta.dir, '../../../..'),
+      env: { ...process.env, ...marks }
+    })
+    expect(parent.stdout.toString()).toBe('started')
+    expect(existsSync(join(repo, 'started.json'))).toBe(false)
+    const started = JSON.parse(await until(() => written(join(repo, 'started.json'))))
+    expect(started.cwd).toBe(repo)
+    expect(started.argv).toEqual(['council', 'next'])
+    expect(started.names).toContain('VINAYA_RUNTIME_DIR')
+    for (const name of Object.keys(marks).filter((name) => name !== 'VINAYA_RUNTIME_DIR'))
+      expect(started.names, name).not.toContain(name)
+    expect(await until(() => written(join(runtimeDir, NEXT_INVESTIGATION_OUTPUT)))).toBe('what the command prints\n')
+  }, 30_000)
+
+  test('from the checkout or package it was started from, never from a replaced copy of the source', () => {
+    const repo = repositoryWithEntry('')
+    const copy = '/replaced/copy/apps/cli/src/index.ts'
+    const spawned: string[][] = []
+    const startWith = (env: NodeJS.ProcessEnv) =>
+      liveNextInvestigation({
+        repoRoot: repo,
+        runtimeDir: fixtureDir('next-investigation-runtime-'),
+        repository: 'owner/repo',
+        fetchConfig: SETTING_ON,
+        env,
+        spawn: ((_command: string, args: string[]) => {
+          spawned.push(args)
+          return { pid: 1, on: () => {}, unref: () => {} }
+        }) as never
+      })()
+    startWith({ ...SOURCE_CHILD, VINAYA_CLI_ENTRY: copy })
+    startWith({ VINAYA_CLI_ENTRY: copy })
+    expect(spawned.map((args) => args[0])).toEqual([join(repo, 'apps', 'cli', 'src', 'index.ts'), cliEntryFor()])
+    expect(nextInvestigationEntry(repo, { [ENGINE_CHILD_ENV]: '1' })).toBe(cliEntryFor())
+  })
+
+  test('in the live run, which is wired to the real start', () => {
+    const source = readFileSync(join(import.meta.dir, '../bin/run-engine.ts'), 'utf8')
+    const live = source.slice(
+      source.indexOf('async function runLive('),
+      source.indexOf('interface ShadowEngineRunOptions')
+    )
+    expect(live).toContain('nextInvestigation: liveNextInvestigation({ repoRoot, runtimeDir, repository })')
+  })
+})
+
+describe('the next investigation never disturbs the run', () => {
+  /** A paused run with `start` as its next investigation, beside the same run with none. */
+  async function besideNone(start: () => NextInvestigationStart) {
+    const without = stubRun({ haltAt: 'validate-developer-output' })
+    const withIt = stubRun({ haltAt: 'validate-developer-output' })
+    const end = async (options: EngineRunOptions) => {
+      const result = await runEngine(options)
+      const { outcome, pauseReason } = readTrace(result.tracePath)
+      return { exitCode: result.exitCode, outcome, pauseReason }
+    }
+    const expected = await end(without.options)
+    expect(await end({ ...withIt.options, nextInvestigation: start })).toEqual(expected)
+    return investigationLines(withIt.runtimeDir)
+  }
+
+  const liveStart = (script: string, pids: number[] = []) =>
+    liveNextInvestigation({
+      repoRoot: repositoryWithEntry(script),
+      runtimeDir: fixtureDir('next-investigation-runtime-'),
+      repository: 'owner/repo',
+      fetchConfig: SETTING_ON,
+      env: { ...process.env, ...SOURCE_CHILD },
+      spawn: ((command: string, args: string[], options: object) => {
+        const child = spawn(command, args, options)
+        if (child.pid !== undefined) pids.push(child.pid)
+        return child
+      }) as never
+    })
+
+  test('when the start throws', async () => {
+    const lines = await besideNone(() => {
+      throw new Error('no start')
+    })
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('could not be started: no start')
+  })
+
+  test('when the system starts no process', async () => {
+    const lines = await besideNone(
+      liveNextInvestigation({
+        repoRoot: repositoryWithEntry(''),
+        runtimeDir: fixtureDir('next-investigation-runtime-'),
+        repository: 'owner/repo',
+        fetchConfig: SETTING_ON,
+        spawn: (() => {
+          const child = new EventEmitter()
+          queueMicrotask(() => child.emit('error', new Error('spawn ENOENT')))
+          return Object.assign(child, { pid: undefined, unref: () => {} })
+        }) as never
+      })
+    )
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('could not be started')
+  })
+
+  test('when the command ends with an error', async () => {
+    const lines = await besideNone(liveStart('process.exit(1)\n'))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('Started the next investigation')
+  })
+
+  test('when the command never ends', async () => {
+    const pids: number[] = []
+    try {
+      const lines = await besideNone(liveStart('await Bun.sleep(600_000)\n', pids))
+      expect(lines).toHaveLength(1)
+      expect(pids).toHaveLength(1)
+      // Still running after the run has ended.
+      expect(() => process.kill(pids[0] as number, 0)).not.toThrow()
+    } finally {
+      for (const pid of pids) process.kill(pid, 'SIGKILL')
+    }
+  }, 30_000)
+})
+
+describe('no next investigation', () => {
+  /** A paused run whose live start reads this configuration; returns the processes started and the log's lines. */
+  async function startedUnder(input: { repository?: string | null; fetchConfig?: () => string }) {
+    const { options, runtimeDir } = stubRun({ haltAt: 'validate-developer-output' })
+    let spawned = 0
+    options.nextInvestigation = liveNextInvestigation({
+      repoRoot: repositoryWithEntry(''),
+      runtimeDir,
+      repository: input.repository === undefined ? 'owner/repo' : input.repository,
+      ...(input.fetchConfig ? { fetchConfig: input.fetchConfig } : {}),
+      spawn: (() => {
+        spawned += 1
+        return { pid: 1, on: () => {}, unref: () => {} }
+      }) as never
+    })
+    expect((await runEngine(options)).exitCode).toBe(2)
+    return { spawned, lines: investigationLines(runtimeDir) }
+  }
+  const nothing = { spawned: 0, lines: [] as string[] }
+
+  test('with the setting off', async () => {
+    expect(await startedUnder({ fetchConfig: configFile({ council: { maxRuns: 3 } }) })).toEqual(nothing)
+    expect(await startedUnder({ fetchConfig: configFile({}) })).toEqual(nothing)
+  })
+
+  test('with the default branch unreadable', async () => {
+    const failing = () => {
+      throw new Error('the code host did not answer')
+    }
+    expect(await startedUnder({ fetchConfig: failing })).toEqual(nothing)
+    expect(await startedUnder({ repository: null })).toEqual(nothing)
+    expect(await startedUnder({ fetchConfig: configFile({ council: { automatic: {} } }) })).toEqual(nothing)
+  })
+
+  test('for an evaluation trial', async () => {
+    const { options } = stubRun({ haltAt: 'validate-developer-output' })
+    const programs = fixtureDir('trial-programs-')
+    for (const name of ['bun', 'node']) writeFileSync(join(programs, name), 'x\n')
+    let asked = 0
+    await runEngine({
+      ...options,
+      trial: {
+        start: {
+          deniedRoots: { shell: ['/nowhere'], fileTools: ['/nowhere'] },
+          programs: { bun: join(programs, 'bun'), node: realpathSync(Bun.which('node') as string) },
+          path: '/usr/bin:/bin'
+        },
+        repository: 'owner/repo',
+        issue: { number: 7, title: 'A trial task', body: 'Do it.', labels: [], state: 'OPEN' }
+      },
+      nextInvestigation: () => {
+        asked += 1
+        return { kind: 'started' }
+      }
+    })
+    expect(asked).toBe(0)
+  })
+
+  test('for a shadow run', async () => {
+    const shadow = fixtureDir('next-shadow-')
+    const { options } = stubRun({ runtimeDir: shadow, haltAt: 'validate-developer-output' })
+    let asked = 0
+    await runShadowEngine({
+      ...options,
+      taskInput: { ...options.taskInput, bound: {} } as TaskInput,
+      liveRuntimeDir: fixtureDir('next-live-'),
+      startHost: async () => ({ close: async () => {} }),
+      nextInvestigation: () => {
+        asked += 1
+        return { kind: 'started' }
+      }
+    })
+    expect(asked).toBe(0)
+  })
+})
+
+describe('a silent branch head read', () => {
+  const HEAD = 'a'.repeat(40)
+  const URL_WITH_SECRET = 'https://secret-user:secret-token@github.com/owner/repo.git'
+  const dirs: string[] = []
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  })
+
+  // A `git` of its own on `PATH`, so the real reader runs a program that stays silent until its limit stops it.
+  const fakeGit = (body: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'silent-git-'))
+    dirs.push(dir)
+    const git = join(dir, 'git')
+    writeFileSync(git, `#!/bin/sh\n${body}\n`)
+    chmodSync(git, 0o755)
+    return { gitDir: join(dir, 'repo.git'), env: { PATH: `${dir}:${process.env.PATH ?? ''}` } }
+  }
+  const readHead =
+    (url: string, git: { gitDir: string; env: NodeJS.ProcessEnv }, timeoutMs: number) => (branch: string) =>
+      readPublicationRef(url, branch, git, timeoutMs)
+  const thrownBy = (run: () => unknown): Error => {
+    try {
+      run()
+    } catch (err) {
+      return err as Error
+    }
+    throw new Error('the read did not throw')
+  }
+  const silentEveryTime = () => {
+    const waits: number[] = []
+    const forge = retryingForge(
+      testForge({}),
+      (ms) => waits.push(ms),
+      readHead(URL_WITH_SECRET, fakeGit('exec sleep 30'), 100)
+    )
+    return { waits, error: thrownBy(() => forge.resolveHead('task/x')) }
+  }
+
+  test('silent once and then answering gives the head after one wait and no stop', () => {
+    const waits: number[] = []
+    const git = fakeGit(
+      `if [ ! -e "$0.asked" ]; then : > "$0.asked"; exec sleep 30; fi\nprintf '${HEAD}\\trefs/heads/task/x\\n'`
+    )
+    const forge = retryingForge(testForge({}), (ms) => waits.push(ms), readHead(URL_WITH_SECRET, git, 1_500))
+    expect(forge.resolveHead('task/x')).toBe(HEAD)
+    expect(waits).toEqual([15_000])
+  })
+
+  test('silent every time stops after the same number of retries as other reads', () => {
+    const { waits, error } = silentEveryTime()
+    expect(waits).toEqual([15_000, 30_000, 60_000, 60_000, 60_000, 60_000])
+    expect(error.message).toContain(`forge read resolveHead failed after ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} retries`)
+  })
+
+  test('the stop names the lost connection as its cause and spends no automatic restart', () => {
+    const { error } = silentEveryTime()
+    expect(pauseCauseOf({ error })).toBe('forge-timeout')
+    expect(spendsInfrastructureRetry(error)).toBe(false)
+  })
+
+  test('the error holds the host and neither the user name nor the token of the address', () => {
+    for (const url of [URL_WITH_SECRET, 'secret-user@github.com:owner/repo.git']) {
+      const error = thrownBy(() => readPublicationRef(url, 'task/x', fakeGit('exec sleep 30'), 100))
+      expect(error).toMatchObject({ code: 'ETIMEDOUT', host: 'github.com' })
+      expect(error.message).toContain('github.com')
+      expect(Bun.inspect(error)).not.toContain('secret-')
+      expect(error.cause).toBeUndefined()
+    }
+  })
+
+  test('a git that fails before the limit is thrown at once, as before', () => {
+    const waits: number[] = []
+    const git = fakeGit('echo "fatal: repository not found" >&2; exit 128')
+    const forge = retryingForge(testForge({}), (ms) => waits.push(ms), readHead(URL_WITH_SECRET, git, 5_000))
+    expect(thrownBy(() => forge.resolveHead('task/x')).message).toContain('fatal: repository not found')
+    expect(waits).toEqual([])
+  })
+
+  test('a silent read of a local address is thrown at once, as before', () => {
+    const waits: number[] = []
+    const git = fakeGit('exec sleep 30')
+    const forge = retryingForge(testForge({}), (ms) => waits.push(ms), readHead('/srv/github/repo.git', git, 100))
+    const error = thrownBy(() => forge.resolveHead('task/x'))
+    expect(pauseCauseOf({ error })).toBe('unknown')
+    expect(waits).toEqual([])
+  })
+})
+
+describe('a read that failed at once', () => {
+  const stopOf = (failure: string) => {
+    const waits: number[] = []
+    let thrown = ''
+    try {
+      retryForgeRead(
+        () => {
+          throw new Error(failure)
+        },
+        (ms) => waits.push(ms),
+        'resolveHead'
+      )
+    } catch (err) {
+      thrown = (err as Error).message
+    }
+    return { waits, thrown }
+  }
+
+  test('an unknown failure is not called a refusal', () => {
+    const { thrown } = stopOf('something broke')
+    expect(thrown).toContain('forge read resolveHead failed at once, with no retry')
+    expect(thrown).not.toContain('refused')
+    expect(thrown).toContain('something broke')
+  })
+
+  test('an unauthorized answer stops at once with no wait and shows its own words', () => {
+    const { waits, thrown } = stopOf('HTTP 401: Bad credentials')
+    expect(waits).toEqual([])
+    expect(thrown).toContain('forge read resolveHead failed at once, with no retry')
+    expect(thrown).toContain('HTTP 401: Bad credentials')
+  })
+})
+
+describe("the run's Log id names kept words", () => {
+  test('the line of a stop and of a return holds the id that the run’s Log records hold', async () => {
+    const { options } = stubRun({ failAt: 'run-live-checks' })
+    options.sink.runId = `log-run-${randomUUID()}`
+    const sendsBack = async () => ({
+      exitCode: 0,
+      stdout: JSON.stringify({ seq: 1, sendBack: { kind: 'ci-red', detail: 'the lint check-run failed' } })
+    })
+    await runEngine({ ...options, actions: { ...options.actions, 'vinaya.validate-developer-output': sendsBack } })
+    const kept = readRunWords(options.runtimeDir)
+    expect(kept.map((words) => words.type).sort()).toEqual(['return', 'stop'])
+    expect(new Set(kept.map((words) => words.runId))).toEqual(new Set([options.sink.runId]))
   })
 })

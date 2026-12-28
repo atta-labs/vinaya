@@ -3,9 +3,9 @@ import { QUESTIONS } from '../questions'
 import {
   catchesAndEscapes,
   checkOutcomes,
-  determinism,
+  changedResults,
   outcomesByInstructionVersion,
-  recurringFindings,
+  repeatStops,
   strictnessBySeat
 } from './answers-partial'
 import { STATISTICS_QUESTIONS } from './questions'
@@ -72,13 +72,14 @@ describe('the map', () => {
     expect(Object.keys(STATISTICS_QUESTIONS)).toHaveLength(11)
     for (const id of Object.keys(STATISTICS_QUESTIONS) as (keyof typeof STATISTICS_QUESTIONS)[]) {
       expect(STATISTICS_QUESTIONS[id].number).toBe(QUESTIONS[id].number)
-      expect(STATISTICS_QUESTIONS[id].title).toBe(QUESTIONS[id].title)
+      // two questions are asked of the Log differently here than of a session's records
+      if (id !== 'q7' && id !== 'q8') expect(STATISTICS_QUESTIONS[id].title).toBe(QUESTIONS[id].title)
       expect(STATISTICS_QUESTIONS[id].run([]).coverage.runsRead).toBe(0)
     }
   })
 
   test('coverage leaves out unfinished and unreferenced runs', () => {
-    const answer = determinism([run('a'), run('b', { finished: false }), run('c', { workRef: U() })])
+    const answer = changedResults([run('a'), run('b', { finished: false }), run('c', { workRef: U() })])
     expect(answer.coverage).toMatchObject({ runsRead: 3, runsUsed: 1, unfinishedLeftOut: 1, noWorkRefLeftOut: 1 })
   })
 })
@@ -159,7 +160,7 @@ describe('Question 5', () => {
     ])
     expect(answer.findingsResolved).toEqual({
       known: false,
-      reason: "the comparison's lists stay empty while review reports carry no finding state"
+      reason: 'no findings comparison lists one, and a run of an older version could not list any'
     })
     expect(answer.escapes).toEqual({
       known: false,
@@ -220,41 +221,88 @@ describe('Question 6', () => {
 })
 
 describe('Question 7', () => {
-  test('answers failures per check and reads determinism unknown with both reasons', () => {
-    const answer = determinism([run('r1', { failedNames: known(['lint']), notPassed: [notPassed('lint', 'fail')] })])
-    expect(answer.failures).toHaveLength(1)
-    expect(answer.failures[0]).toMatchObject({ check: 'lint', failures: known(1), versions: ['v1'] })
-    expect(answer.determinism).toEqual({
+  const reading = (commit: string, atMs: number, ...failed: string[]) => ({ commit, atMs, failed })
+  const changedOf = (...runs: RunSummary[]) => {
+    const { changed } = changedResults(runs)
+    if (!changed.known) throw new Error(changed.reason)
+    return changed.value
+  }
+
+  test('counts a check that failed and later passed on one commit, once per commit across writers', () => {
+    const value = changedOf(
+      run('r1', { ciReadings: [reading('c1', 1, 'unit', 'lint'), reading('c1', 2, 'lint'), reading('c2', 3, 'unit')] }),
+      run('r2', { ciReadings: [reading('c1', 1, 'unit', 'lint'), reading('c1', 2, 'lint')] })
+    )
+    expect(value).toMatchObject({ commits: 1, commitsRead: 2 })
+    expect(value.checks).toEqual([{ check: 'unit', count: 1, runIds: ['r1', 'r2'] }])
+  })
+
+  test('unchanged results, a new failure and another commit are a known 0', () => {
+    const value = changedOf(
+      run('r1', {
+        ciReadings: [reading('c1', 1), reading('c1', 2, 'unit'), reading('c2', 3, 'lint'), reading('c3', 4)]
+      })
+    )
+    expect(value).toMatchObject({ commits: 0, commitsRead: 3, checks: [] })
+  })
+
+  test('leaves out the checks that read the pull request text', () => {
+    const value = changedOf(
+      run('r1', { ciReadings: [reading('c1', 1, 'Vinaya Checks', 'vinaya check --all --diff-only'), reading('c1', 2)] })
+    )
+    expect(value.commits).toBe(0)
+  })
+
+  test('reads unknown only when no CI result names its commit', () => {
+    expect(changedResults([run('r1', { ciReadings: [] }), run('r2')]).changed).toEqual({
       known: false,
-      reason: 'no input fingerprint is recorded, and the recorded check version is one constant'
+      reason: 'no CI result was recorded with its commit'
     })
   })
 })
 
 describe('Question 8', () => {
-  test('lists recurring ids with unknown severity and counts same_finding stops', () => {
-    const answer = recurringFindings([
-      run('r1', {
-        stopRule: known('same_finding'),
-        roundSummaries: [round(2, { comparison: known({ open: [], resolved: [], new: [], recurring: ['f9', 'f1'] }) })]
-      }),
-      run('r2')
+  test('counts the runs stopped by either repeat rule', () => {
+    const answer = repeatStops([
+      run('r1', { stopRule: known('same_finding') }),
+      run('r2', { stopRule: known('fixed_finding_returned') }),
+      run('r3', { stopRule: known('approved') }),
+      run('r4', { stopRule: known('approved'), stopRulesMet: ['approved', 'same_finding'] })
     ])
-    expect(answer.findings.known && answer.findings.value.map((f) => [f.runId, f.round, f.id])).toEqual([
-      ['r1', 2, 'f1'],
-      ['r1', 2, 'f9']
+    expect(answer.stops).toEqual({ count: 3, runIds: ['r1', 'r2', 'r4'] })
+    expect(answer.byRule.map((r) => [r.rule, r.runs.count])).toEqual([
+      ['same_finding', 2],
+      ['fixed_finding_returned', 1]
     ])
-    expect(answer.findings.known && answer.findings.value[0]?.severity.known).toBe(false)
-    expect(answer.sameFindingStops).toEqual({ count: 1, runIds: ['r1'] })
   })
 
-  test('no recurring id reads unknown with the empty-lists reason', () => {
-    const answer = recurringFindings([run('r1')])
-    expect(answer.findings).toEqual({
-      known: false,
-      reason: "the comparison's lists stay empty while review reports carry no finding state"
-    })
-    expect(answer.sameFindingStops).toEqual({ count: 0, runIds: [] })
+  test('counts repeated findings only over the runs that recorded identities', () => {
+    const compared = (carried: string[], reopened: string[] = []) =>
+      known({
+        open: [],
+        resolved: [],
+        new: [],
+        recurring: [],
+        identities: { open: [], carried, new: [], resolved: [], reopened }
+      })
+    const answer = repeatStops([
+      run('r1', {
+        roundSummaries: [round(2, { comparison: compared(['a']) }), round(3, { comparison: compared(['a'], ['b']) })]
+      }),
+      run('r2', { roundSummaries: [round(2, { comparison: compared([]) })] }),
+      run('r3', {
+        roundSummaries: [round(2, { comparison: known({ open: [], resolved: [], new: [], recurring: [] }) })]
+      })
+    ])
+    expect(answer.repeated).toEqual(known({ findings: 2, runsRecorded: 2, runIds: ['r1'] }))
+  })
+
+  test('with no identities recorded the repeats are unknown, never 0', () => {
+    expect(repeatStops([run('r1')]).repeated.known).toBe(false)
+  })
+
+  test('no such stop is a known 0', () => {
+    expect(repeatStops([run('r1')]).stops).toEqual({ count: 0, runIds: [] })
   })
 })
 

@@ -49,6 +49,11 @@ import {
   writePauseState
 } from '../driver/pause-resume.js'
 import { engineRateLimitPauseDetail, usageLimitPauseDetail } from '../driver/round-assess.js'
+import { markStartRecorded } from './start-refusal'
+import type { ForgeTrancheSource } from '@harness/workflow/tools/sources/forge-adapter'
+import { createOtherLoops, createPlanReader, type OpenIssue } from './batch-queue'
+import { EVERY_PLAN_BATCH } from './batch-record'
+import { runWaitPath } from './run-wait'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'published-plan'
@@ -2783,5 +2788,463 @@ describe('a batch with too little room', () => {
     expect(readStopContinuations(runtimeDir, { batch: tranche, repo }, '1')).toBe(0)
     live = true
     expect((await controller.tick()).decisions[0]?.disposition).toEqual({ kind: 'running' })
+  })
+})
+
+describe('the code host readers over every plan', () => {
+  test('every plan: tasks of three plans are read with one GraphQL request, one plan as before', async () => {
+    const calls: string[][] = []
+    const prefixes: string[] = []
+    const commands: ForgeCommands = {
+      gh: async (args) => {
+        calls.push(args)
+        const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+        const repository: Record<string, unknown> = {}
+        for (const match of query.matchAll(/p(\d+): pullRequests/g)) repository[`p${match[1]}`] = { nodes: [] }
+        for (const match of query.matchAll(/i(\d+): issue\(/g)) repository[`i${match[1]}`] = { state: 'OPEN' }
+        return JSON.stringify({ data: { repository } })
+      },
+      listBranches: (prefix) => {
+        prefixes.push(prefix)
+        return 'abc\trefs/heads/task/b-plan/1\n'
+      }
+    }
+    const batch = makeBatch([{ id: '1' }])
+    const planTask = (issue: number, name: string) => ({
+      id: String(issue),
+      issue,
+      dependsOn: [],
+      conflictsWith: [],
+      plan: { tranche: name, number: '1', unfinishedBatch: false }
+    })
+    const tasks = [planTask(10, 'a-plan'), planTask(20, 'b-plan'), planTask(30, 'c-plan')]
+    const forge = await createForgeReaders(repo, commands).readForge({ ...batch, tasks }, tasks)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toEqual(expect.arrayContaining(['b0=task/a-plan/1', 'b1=task/b-plan/1', 'b2=task/c-plan/1']))
+    expect(prefixes).toEqual(['refs/heads/task/'])
+    expect([...forge].map(([id, reading]) => [id, reading.remoteBranch])).toEqual([
+      ['10', false],
+      ['20', true],
+      ['30', false]
+    ])
+
+    await createForgeReaders(repo, commands).readForge(batch, batch.tasks)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toContain(`b0=task/${tranche}/1`)
+    expect(prefixes[1]).toBe(`refs/heads/task/${tranche}/`)
+  })
+})
+
+describe('batch controller: the record of a start', () => {
+  function recording(overrides: Partial<BatchControllerDeps>, launch?: () => never) {
+    const records: unknown[] = []
+    const fx = fixture()
+    const startDeps = fx.startDeps
+    if (launch) fx.startDeps = (delay) => ({ ...startDeps(delay), launch })
+    const controller = controllerFor(makeBatch([{ id: '1' }]), fx, {
+      recordStart: (subject, refusal) => void records.push([subject, refusal]),
+      ...overrides
+    })
+    return { controller, records }
+  }
+  const subject = { tranche, n: '1', issue: ISSUES['1'] }
+
+  test('a model name refused before the start leaves one record, and the next look none', async () => {
+    const { controller, records } = recording({
+      chooseLaunch: async () => {
+        throw new LaunchChoiceRefused('the Issue names a model that is not a plain model name: "--yolo"')
+      }
+    })
+    await controller.tick()
+    await controller.tick()
+    expect(records).toEqual([[subject, 'task_not_ready']])
+  })
+
+  test('an Issue that cannot be read before the start leaves one record with the task and the kind', async () => {
+    const { controller, records } = recording({
+      chooseLaunch: async () => {
+        throw new Error('could not fetch Issue #1: error connecting to api.github.com')
+      }
+    })
+    await controller.tick()
+    expect(records).toEqual([[subject, 'code_host_unanswered']])
+  })
+
+  test('a refusal the start tool returned leaves none here: the tool recorded it', async () => {
+    const { controller, records } = recording({
+      startHandler: async () => ({ ok: false, error: { kind: 'precondition', message: 'write gate refused' } })
+    })
+    await controller.tick()
+    expect(records).toEqual([])
+  })
+
+  test('a thrown error that already has its record leaves no second', async () => {
+    const { controller, records } = recording({
+      startHandler: async () => {
+        throw markStartRecorded(new Error('the handler broke'))
+      }
+    })
+    await controller.tick()
+    expect(records).toEqual([])
+  })
+})
+
+describe('batch controller: the record of a start the tool refused', () => {
+  function looking(extra: Partial<TaskStartDeps>, launch?: TaskStartDeps['launch']) {
+    const records: unknown[] = []
+    const fx = fixture()
+    const startDeps = fx.startDeps
+    fx.startDeps = (delay) => ({
+      ...startDeps(delay),
+      ...extra,
+      ...(launch ? { launch } : {}),
+      recordStart: () => {
+        throw new Error('the tool writes nothing of its own under a batch')
+      }
+    })
+    const batch = makeBatch([{ id: '1' }])
+    const run = { live: false }
+    const make = () =>
+      controllerFor(batch, fx, {
+        readRun: () => (run.live ? { ...NO_RUN, recorded: true, driverLive: true } : NO_RUN),
+        recordStart: (subject, refusal) => void records.push([subject, refusal])
+      })
+    return { make, records, run }
+  }
+  const subject = { tranche, n: '1', issue: ISSUES['1'] }
+
+  test('a task whose start by a person waits for room leaves no record, however many looks', async () => {
+    const { make, records } = looking({
+      waitingStart: () => ({
+        schemaVersion: 1,
+        reason: 'room',
+        since: '2026-12-20T10:00:00.000Z',
+        short: [],
+        pid: 4242,
+        childStartedAt: null,
+        childCommand: null
+      })
+    })
+    const controller = make()
+    await controller.tick()
+    await controller.tick()
+    expect(records).toEqual([])
+  })
+
+  test('a held task leaves one record over many looks and a restart', async () => {
+    const { make, records } = looking({ taskHold: () => ({ kind: 'held', setBy: null, setAt: null }) })
+    const controller = make()
+    await controller.tick()
+    await controller.tick()
+    await make().tick()
+    expect(records).toEqual([[subject, 'task_held']])
+  })
+
+  test('a task refused again after it ran is recorded again', async () => {
+    const { make, records, run } = looking({ taskHold: () => ({ kind: 'held', setBy: null, setAt: null }) })
+    const controller = make()
+    await controller.tick()
+    run.live = true
+    await controller.tick()
+    run.live = false
+    await controller.tick()
+    expect(records).toEqual([
+      [subject, 'task_held'],
+      [subject, 'task_held']
+    ])
+  })
+})
+
+describe('the batch over every plan', () => {
+  type Planned = { id: string; issue: number }
+  type Snapshot = Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
+
+  function snapshot(plan: string, tasks: Planned[], closed: ReadonlySet<number>): Snapshot {
+    const rationale = [
+      '## Planner rationale',
+      `**Boundary** — In ${plan}.`,
+      '**Sizing** — One pull request.',
+      '**Dependency rationale** — `Depends-on: —`; `Conflicts-with: —`',
+      '**Suggested agent-class** — Medium.',
+      '**Traps to avoid** — Stay in scope.',
+      '**Project(s) + blast radius** — `vinaya`.',
+      '**Stop-and-escalate** — Stop on a conflict.',
+      '**Docs to keep coherent** — `docs/x.md`.'
+    ].join('\n\n')
+    return {
+      tranche: {
+        name: plan,
+        lifecycle: 'active',
+        goal: '',
+        backlog: [],
+        tasks: tasks.map((task) => ({
+          id: task.id,
+          title: `task ${task.id}`,
+          issue: task.issue,
+          dependsOn: [],
+          conflictsWith: [],
+          rationaleMarkdown: rationale
+        }))
+      } as unknown as Snapshot['tranche'],
+      openIssues: new Map(
+        tasks.filter((task) => !closed.has(task.issue)).map((task) => [task.issue, { number: task.issue }])
+      ) as Snapshot['openIssues'],
+      milestoneTranchesByIssue: new Map()
+    }
+  }
+
+  /** The batch over every plan over plans a test changes, with the real plan reader and the real start tool. */
+  function everyPlan(plans: Record<string, Planned[]>, capacity: number, overrides: Partial<BatchControllerDeps> = {}) {
+    const runs = new Map<number, BatchRunReading>()
+    const merged = new Set<number>()
+    const closed = new Set<number>()
+    const calls = { listings: 0, snapshots: [] as string[] }
+    const logged: [string, unknown][] = []
+    const refusals: unknown[] = []
+    const launched: unknown[] = []
+    const issueOf = (plan: string, id: string) => plans[plan]?.find((task) => task.id === id)?.issue ?? null
+    const fx = fixture()
+    const base = fx.startDeps()
+    const startDeps: TaskStartDeps = {
+      ...base,
+      resolveIssue: (ref) => ('id' in ref ? issueOf(ref.tranche, ref.id) : ref.issue),
+      launch: async (target) => {
+        const ref = target.ref as { tranche: string; id: string }
+        launched.push(ref)
+        const issue = issueOf(ref.tranche, ref.id)
+        if (issue !== null) runs.set(issue, { ...NO_RUN, recorded: true, driverLive: true })
+        return { status: 'confirmed', pid: null }
+      }
+    }
+    const readForge: BatchControllerDeps['readForge'] = async (_, tasks) =>
+      new Map(
+        tasks.map((task) => [
+          task.id,
+          merged.has(task.issue)
+            ? { pullRequest: 'merged' as const, remoteBranch: false }
+            : { pullRequest: 'none' as const, remoteBranch: false }
+        ])
+      )
+    const readRun: BatchControllerDeps['readRun'] = (task) => runs.get(task.issue) ?? NO_RUN
+    const reads = { runtimeDir, repo, readForge, readOutsideMerged: async () => false, readRun }
+    const queue = {
+      reads,
+      listOpenIssues: async (): Promise<OpenIssue[]> => {
+        calls.listings += 1
+        return Object.entries(plans).flatMap(([plan, tasks]) =>
+          tasks
+            .filter((task) => !closed.has(task.issue))
+            .map((task) => ({ number: task.issue, labels: [{ name: `vinaya/tranche:${plan}` }], updatedAt: 'then' }))
+        )
+      },
+      source: {
+        getTrancheSnapshot: async (slug: string) => {
+          calls.snapshots.push(slug)
+          return snapshot(slug, plans[slug] ?? [], closed)
+        }
+      }
+    }
+    const record = recordBatch(runtimeDir, repo, { tranche: EVERY_PLAN_BATCH, agent: 'claude', capacity }, [])
+    const write =
+      (kind: string) =>
+      (event: unknown): void =>
+        void logged.push([kind, event])
+    const controller = createBatchController(record, {
+      ...reads,
+      launchedProcessAlive: () => false,
+      engineRunInFlight: () => false,
+      startHandler: createBatchStartHandler(record, startDeps, () => startDeps.launch),
+      everyPlan: { plans: createPlanReader(queue), otherLoops: createOtherLoops(reads) },
+      batchLog: {
+        taskDispatched: write('taskDispatched'),
+        taskMerged: write('taskMerged'),
+        taskReadyToMerge: write('taskReadyToMerge'),
+        taskPaused: write('taskPaused'),
+        taskWaiting: write('taskWaiting'),
+        startRefused: write('startRefused'),
+        completed: write('completed')
+      } as unknown as BatchControllerDeps['batchLog'],
+      recordStart: (subject, refusal) => void refusals.push([subject, refusal]),
+      now: () => new Date('2026-12-15T00:00:00.000Z'),
+      sleep: async () => {},
+      ...overrides
+    })
+    return { controller, plans, runs, merged, closed, calls, logged, refusals, launched }
+  }
+
+  const started = (outcomes: { task: string; outcome: string }[]) =>
+    outcomes.filter(({ outcome }) => outcome === 'started').map(({ task }) => task)
+
+  test('every plan: tasks of two plans start with their own plan name and task number', async () => {
+    const world = everyPlan({ 'a-plan': [{ id: '1', issue: 20 }], 'b-plan': [{ id: '1', issue: 10 }] }, 2)
+    const { dispatched } = await world.controller.tick()
+    expect(started(dispatched).sort()).toEqual(['10', '20'])
+    expect(world.launched).toEqual(
+      expect.arrayContaining([
+        { tranche: 'a-plan', id: '1' },
+        { tranche: 'b-plan', id: '1' }
+      ])
+    )
+    const claim = readDispatchClaim(runtimeDir, { batch: EVERY_PLAN_BATCH, repo }, '10')
+    expect(claim?.startedAt).toBeDefined()
+  })
+
+  test('every plan: a freed place starts the next oldest Issue', async () => {
+    const world = everyPlan(
+      {
+        'a-plan': [
+          { id: '1', issue: 30 },
+          { id: '2', issue: 20 }
+        ],
+        'b-plan': [{ id: '1', issue: 10 }]
+      },
+      1
+    )
+    expect(started((await world.controller.tick()).dispatched)).toEqual(['10'])
+    expect(started((await world.controller.tick()).dispatched)).toEqual([])
+    world.runs.delete(10)
+    world.merged.add(10)
+    expect(started((await world.controller.tick()).dispatched)).toEqual(['20'])
+  })
+
+  test('every plan: a plan published while the batch runs is taken up', async () => {
+    const world = everyPlan({}, 2)
+    const first = await world.controller.tick()
+    expect(first.dispatched).toEqual([])
+    expect(first.completed).toBeNull()
+    world.plans['late-plan'] = [{ id: '3', issue: 40 }]
+    expect(started((await world.controller.tick()).dispatched)).toEqual(['40'])
+    expect(world.launched).toEqual([{ tranche: 'late-plan', id: '3' }])
+  })
+
+  test('every plan: a refused start and a start that waits let the next ready task start in the same reading', async () => {
+    const world = everyPlan(
+      {
+        'a-plan': [
+          { id: '1', issue: 10 },
+          { id: '2', issue: 20 },
+          { id: '3', issue: 30 }
+        ]
+      },
+      1,
+      {
+        chooseLaunch: async (task) => {
+          if (task.issue === 10) throw new Error('could not fetch Issue #10: error connecting to api.github.com')
+          return { agent: 'claude', model: undefined, launch: {} }
+        }
+      }
+    )
+    const wait = runWaitPath(runtimeDir, 20)
+    mkdirSync(dirname(wait), { recursive: true })
+    writeFileSync(
+      wait,
+      JSON.stringify({
+        schemaVersion: 1,
+        reason: 'room',
+        pid: process.pid,
+        since: new Date().toISOString(),
+        short: [{ amount: 'memory', availableBytes: 1, neededBytes: 2 }],
+        childStartedAt: null,
+        childCommand: null
+      })
+    )
+    const first = await world.controller.tick()
+    expect(first.dispatched.map(({ task, outcome }) => [task, outcome])).toEqual([['10', 'refused']])
+    const second = await world.controller.tick()
+    expect(second.decisions.map(({ id, disposition }) => [id, disposition.kind])).toEqual([
+      ['10', 'held'],
+      ['20', 'held'],
+      ['30', 'ready']
+    ])
+    expect(started(second.dispatched)).toEqual(['30'])
+    // The record of the refused start names the task's own plan and number.
+    expect(world.refusals).toEqual([[{ tranche: 'a-plan', n: '1', issue: 10 }, 'code_host_unanswered']])
+    expect(world.logged.filter(([kind]) => kind === 'startRefused').map(([, event]) => event)).toEqual([
+      expect.objectContaining({ tranche: 'a-plan', reason: expect.stringContaining('Task 1 (Issue #10)') })
+    ])
+  })
+
+  test('every plan: the Log records name the task by its own plan and number', async () => {
+    const world = everyPlan({ 'a-plan': [{ id: '7', issue: 20 }] }, 1)
+    await world.controller.tick()
+    await world.controller.tick()
+    const tasks = world.logged.filter(([kind]) => kind === 'taskDispatched' || kind === 'taskWaiting')
+    expect(tasks.map(([kind]) => kind)).toEqual(expect.arrayContaining(['taskDispatched', 'taskWaiting']))
+    for (const [, event] of tasks) {
+      expect(event).toMatchObject({ tranche: 'a-plan', taskNumber: '7', issue: 20 })
+    }
+  })
+
+  test('every plan: with nothing to start, a paused task and a cancelled task the batch goes on', async () => {
+    const stop = new AbortController()
+    let sleeps = 0
+    const world = everyPlan(
+      {
+        'a-plan': [
+          { id: '1', issue: 10 },
+          { id: '2', issue: 20 }
+        ]
+      },
+      2,
+      {
+        readNotPlanned: async (issue) => issue === 20,
+        sleep: async () => {
+          sleeps += 1
+          if (sleeps >= 4) stop.abort()
+        }
+      }
+    )
+    world.runs.set(10, {
+      ...NO_RUN,
+      recorded: true,
+      pause: { reason: 'escalation', detail: 'a question', disposition: 'awaiting_ruling' }
+    })
+    const { decisions, completed } = await world.controller.tick()
+    expect(decisions.map(({ disposition }) => disposition.kind)).toEqual(['paused', 'cancelled'])
+    expect(completed).toBeNull()
+    await world.controller.run(stop.signal)
+    expect(sleeps).toBe(4)
+    expect(world.launched).toEqual([])
+
+    // A closed Issue with no run of this batch is dropped, and nothing left to start ends nothing.
+    world.closed.add(10)
+    world.closed.add(20)
+    world.runs.clear()
+    const after = await world.controller.tick()
+    expect(after.completed).toBeNull()
+  })
+
+  test('every plan: a quiet reading makes one listing and one state request', async () => {
+    const gh: string[][] = []
+    const commands: ForgeCommands = {
+      gh: async (args) => {
+        gh.push(args)
+        const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+        const repository: Record<string, unknown> = {}
+        for (const match of query.matchAll(/p(\d+): pullRequests/g)) repository[`p${match[1]}`] = { nodes: [] }
+        for (const match of query.matchAll(/i(\d+): issue\(/g)) repository[`i${match[1]}`] = { state: 'OPEN' }
+        return JSON.stringify({ data: { repository } })
+      },
+      listBranches: () => ''
+    }
+    const world = everyPlan(
+      {
+        'a-plan': [
+          { id: '1', issue: 10 },
+          { id: '2', issue: 11 }
+        ],
+        'b-plan': [{ id: '1', issue: 20 }]
+      },
+      3,
+      { ...createForgeReaders(repo, commands) }
+    )
+    world.closed.add(11)
+    await world.controller.tick()
+    const before = { gh: gh.length, listings: world.calls.listings, snapshots: world.calls.snapshots.length }
+    await world.controller.tick()
+    expect(world.calls.listings - before.listings).toBe(1)
+    expect(gh.length - before.gh).toBe(1)
+    // No plan is read again while none of its open Issues changed, so no closed task is read again.
+    expect(world.calls.snapshots.length).toBe(before.snapshots)
   })
 })

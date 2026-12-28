@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react'
 import { Button, NextLink, ShowcaseHead, Text } from '@vinaya/ui'
-import { BRAIN_PARTS, brainPartHref } from '../../_components/site-pages'
+import { SeeLive } from '../../_components/SeeLive'
 import { BrainTilesHero } from './BrainTilesHero'
 
 /* The showcase's page head, centred: what the Brain is in one line and the two ways in. */
@@ -20,11 +20,7 @@ function Head({ children }: { children: ReactNode }) {
               Install
             </NextLink>
           </Button>
-          <Button asChild size='lg' variant='outline'>
-            <NextLink href={brainPartHref(BRAIN_PARTS[0])} variant='unstyled'>
-              See Mission Control
-            </NextLink>
-          </Button>
+          <SeeLive />
         </>
       }
     >

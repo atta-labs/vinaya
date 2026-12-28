@@ -1,0 +1,4 @@
+# The same setup the repository root gives a run, for a run started in this folder (Bun reads only its own).
+[test]
+timeout = 30000
+preload = "./processes/vinaya-strict/integration/test-preload.ts"

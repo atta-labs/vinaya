@@ -1,18 +1,11 @@
 'use client'
 
-import { Badge, cn, FadeSwap, Frame, Switch, Text } from '@vinaya/ui'
+import { Badge, cn, FadeSwap, Frame, Switch, Text, stationCentre as centre, Wire, WireLight } from '@vinaya/ui'
 import { ChevronDown, User } from 'lucide-react'
 import { motion, useInView, useReducedMotion } from 'motion/react'
 import { useRef } from 'react'
-import { type At, type Station, StationTile } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
-import {
-  centre,
-  LineWords,
-  LoopArc,
-  LoopWords,
-  Wire,
-  WireLight
-} from '@/app/(site)/_components/hero-canvas/product-showcase/line-parts'
+import { type At, type Station, AgentStation } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
+import { LineWords, LoopArc, LoopWords } from '@/app/(site)/_components/hero-canvas/product-showcase/line-parts'
 import { iconForName, NamedIcon } from '@/app/(site)/_components/icons'
 import { previewOf, SWITCH_STATIONS, type StationKey, wordsOf } from './factory-line'
 import { useSwitches } from './FactorySwitches'
@@ -206,7 +199,7 @@ export function FactoryLine() {
                         <StationSwitch station={station} waiting={waiting} />
                       ) : (
                         <span className='flex scale-80'>
-                          <StationTile station={stop as Station} at={at(i)} size='lg' />
+                          <AgentStation station={stop as Station} at={at(i)} size='lg' />
                         </span>
                       )}
                     </span>

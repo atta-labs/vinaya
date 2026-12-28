@@ -1,4 +1,4 @@
-import { ScreenPlaceholder } from '@/ui/screen-placeholder'
+import { ScreenPlaceholder } from '@vinaya/ui'
 
 export default function FindingsPage() {
   return <ScreenPlaceholder name='Findings' />

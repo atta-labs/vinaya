@@ -27,11 +27,19 @@ const identitySchema = z.object({
   capacity: z.number().int().positive()
 })
 
+/** The reserved name the batch over every plan keeps its record under, in the folder of batches. No plan may use it. */
+export const EVERY_PLAN_BATCH = 'all-plans'
+
 const taskSchema = z.object({
   id: z.string(),
   issue: z.number().int().positive(),
   dependsOn: z.array(z.string()),
-  conflictsWith: z.array(z.string())
+  conflictsWith: z.array(z.string()),
+  /**
+   * The task's own plan and task number. Only the batch over every plan writes it, whose task ids are Issue numbers:
+   * a task of a batch of one plan carries none, its record naming both already.
+   */
+  plan: z.object({ tranche: z.string(), number: z.string() }).optional()
 })
 
 const recordSchema = identitySchema.extend({
@@ -151,6 +159,20 @@ export function readBatchRecord(runtimeDir: string, scope: BatchScope, readOnly 
   }
 }
 
+/**
+ * The plan's unfinished batch on this host: a record with no completed record of its own, whether its process is
+ * alive or not. A record that cannot be read still occupies the batch slot, with no id to name. Writes nothing.
+ */
+export function readUnfinishedBatch(runtimeDir: string, scope: BatchScope): { id: string | null } | null {
+  try {
+    const record = readBatchRecord(runtimeDir, scope, true)
+    if (!record) return null
+    return readBatchCompletion(runtimeDir, scope, true)?.batchId === record.id ? null : { id: record.id }
+  } catch {
+    return { id: null }
+  }
+}
+
 /** A held record represents a live batch for the tranche. */
 export function existingBatch(
   runtimeDir: string,
@@ -260,7 +282,12 @@ const dispatchClaimSchema = z.object({
   pid: z.number().int().positive(),
   /** The agent and model the task was started with. Absent on a claim an earlier batch wrote. */
   agent: z.enum(DISPATCH_AGENTS).optional(),
-  model: z.string().min(1).optional()
+  model: z.string().min(1).optional(),
+  /**
+   * The mark that the batch over every plan started this task's run itself. It decides who merges: that batch only
+   * with it, the run only without it. A claim alone proves nothing, being written before the start is asked for.
+   */
+  startedAt: z.string().datetime().optional()
 })
 
 /** The durable note that a batch is about to launch a task, written before the launch. */
@@ -331,6 +358,41 @@ export function recordDispatchClaim(
   const existing = readDispatchClaim(runtimeDir, scope, task.id)
   if (!existing) throw new Error(`The dispatch claim for task ${task.id} disappeared during dispatch.`)
   return { created: false, claim: existing }
+}
+
+/** Mark a claim already there as started, written whole or not at all. A task with no claim is left as it is. */
+export function markDispatchStarted(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  at: Date = new Date()
+): DispatchClaim | null {
+  const claim = readDispatchClaim(runtimeDir, scope, taskId)
+  if (!claim || claim.startedAt !== undefined) return claim
+  const marked = dispatchClaimSchema.parse({ ...claim, startedAt: at.toISOString() })
+  replaceBatchFile(runtimeDir, dispatchClaimPath(runtimeDir, scope, taskId), `${JSON.stringify(marked, null, 2)}\n`)
+  return marked
+}
+
+/** Replace the tasks of a batch record that changes while its batch runs. The batch's identity stays as recorded. */
+export function recordBatchTasks(runtimeDir: string, record: BatchRecord): void {
+  const next = recordSchema.parse(record)
+  const path = batchRecordPath(runtimeDir, { batch: next.tranche, repo: next.repo })
+  replaceBatchFile(runtimeDir, path, `${JSON.stringify(next, null, 2)}\n`)
+}
+
+function replaceBatchFile(runtimeDir: string, path: string, body: string): void {
+  const temporary = `${path}.${randomUUID()}`
+  if (!exclusiveCreateFile(temporary, body, runtimeDir).created) {
+    throw new Error(`The batch file at ${path} could not be written.`)
+  }
+  try {
+    renameSync(temporary, path)
+  } catch (error) {
+    unlinkSync(temporary)
+    throw error
+  }
+  syncDirectory(dirname(path))
 }
 
 const startRefusalInputsSchema = z.object({
@@ -559,14 +621,15 @@ export type BatchLogAttempt = {
   write: () => void
 }
 
-const logTaskSchema = z.object({ taskNumber: z.string(), issue: z.number() })
+/** `tranche` names a task's own plan where its batch is not of that plan. */
+const logTaskSchema = z.object({ taskNumber: z.string(), issue: z.number(), tranche: z.string().optional() })
 const batchLogEventSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('taskDispatched'), task: logTaskSchema }),
   z.object({ kind: z.literal('taskMerged'), task: logTaskSchema }),
   z.object({ kind: z.literal('taskReadyToMerge'), task: logTaskSchema }),
   z.object({ kind: z.literal('taskPaused'), task: logTaskSchema, addressee: z.string() }),
   z.object({ kind: z.literal('taskWaiting'), task: logTaskSchema, reason: z.string() }),
-  z.object({ kind: z.literal('startRefused'), reason: z.string() }),
+  z.object({ kind: z.literal('startRefused'), reason: z.string(), tranche: z.string().optional() }),
   z.object({
     kind: z.literal('completed'),
     tasks: z.array(logTaskSchema.extend({ outcome: z.string(), rulingCount: z.number() })),

@@ -85,7 +85,18 @@ export type RoundSummary = {
     readonly resolved: readonly string[]
     readonly new: readonly string[]
     readonly recurring: readonly string[]
+    /** Absent for a comparison that recorded no durable identities. */
+    readonly identities?: FindingIdentities
   }>
+}
+
+/** A comparison by durable finding identity, against the previous reviewed round; blocking findings only. */
+export type FindingIdentities = {
+  readonly open: readonly string[]
+  readonly carried: readonly string[]
+  readonly new: readonly string[]
+  readonly resolved: readonly string[]
+  readonly reopened: readonly string[]
 }
 
 export type NotPassed = {
@@ -102,7 +113,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 11
+export const SUMMARY_VERSION = 20
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -169,6 +180,31 @@ export type CheckJudged = {
   readonly writeRefused?: Figure<number>
 }
 
+export type CiReading = { readonly commit: string; readonly atMs: number; readonly failed: readonly string[] }
+
+/** One failing test file a red round test blocked on, with how its runs alone at the round's head ended. */
+export type SendBackTestSummary = {
+  readonly file: string
+  /** Whether the task had changed the file; null when the record does not say. */
+  readonly changed: boolean | null
+  readonly runs: number
+  readonly passed: number
+  readonly failed: number
+}
+
+/** One record of a round sent back, with its cause. */
+export type SendBackSummary = {
+  readonly at: Figure<string>
+  /** The round that was sent back. */
+  readonly round: number | null
+  /** One of the Log's send-back causes. */
+  readonly cause: string
+  /** The failing test files of a red round test that blocked, ten at most. */
+  readonly tests: readonly SendBackTestSummary[]
+  /** How many more files blocked than the record names. */
+  readonly testsOmitted: number
+}
+
 export type RunSummary = {
   /**
    * The `SUMMARY_VERSION` the summary was built with, stamped when collecting stores it. A summary stored before
@@ -186,7 +222,14 @@ export type RunSummary = {
   /** Present when no runner wrote the run's end and the sweep closed it: the rule it closed it by. */
   readonly sweptBecause?: string
   readonly outcome: Figure<string>
+  /** The error word the run's last exit names (`error.type`, such as `review_failed`); absent when it names none. */
+  readonly exitError?: string
   readonly stopRule: Figure<string>
+  /**
+   * Every stop rule the run met, distinct: a run stopped and taken up again keeps its earlier stops here, while
+   * `stopRule` holds the last. Optional: older summaries have none.
+   */
+  readonly stopRulesMet?: readonly string[]
   readonly rounds: Figure<number>
   readonly totalMs: Figure<number>
   readonly timeToGreenMs: Figure<number>
@@ -195,11 +238,18 @@ export type RunSummary = {
   /** Time waited on a person, from the pause spans. */
   readonly waitedMs: Figure<number>
   readonly seats: readonly SeatSummary[]
+  /**
+   * Each stretch of `STRETCH_MS` or more in which the run's own processes wrote no record, in time order. Unknown for a
+   * run whose records hold no sign of life. Optional: older summaries have none.
+   */
+  readonly stretches?: Figure<readonly Interval[]>
   /** The clock time while any seat's agent span was open, overlap counted once. */
   readonly agentClockMs: Figure<number>
   readonly roundSummaries: readonly RoundSummary[]
   readonly reviews?: readonly ReviewSummary[]
   readonly securityVerdicts?: readonly SecurityVerdict[]
+  /** One entry per record of a round sent back, in time order. Optional: older summaries have none. */
+  readonly sendBacks?: readonly SendBackSummary[]
   readonly approvedAt?: Figure<string>
   readonly publishedAt?: Figure<string>
   readonly mergedAt?: Figure<string>
@@ -213,12 +263,23 @@ export type RunSummary = {
   readonly notPassed: readonly NotPassed[]
   /** The failed names the run's `ci` check spans carry, distinct; absent reads as none. A name here is a CI check, never a local one. */
   readonly ciFailedNames?: readonly string[]
+  /**
+   * The CI results the run recorded with the commit they were read on, one per `ci` check span that names its commit,
+   * in time order: the check names that had failed at that reading. Optional: older summaries have none.
+   */
+  readonly ciReadings?: readonly CiReading[]
   readonly checkTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   readonly phaseTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   /** The process the run start names (`vinaya.process.name`): the process for a Vinaya run, the host for a hook run. */
   readonly processName: Figure<string>
+  /** Present when a test file wrote the run (`service.name` names one): the file. Such a run is no work of the repository. */
+  readonly testFile?: string
   readonly processVersion: Figure<string>
   readonly flowVersion: Figure<string>
+  /** The loop's id, the engine that drove it with its version, and the Vinaya release; absent in a summary stored before they were kept. */
+  readonly flowId?: Figure<string>
+  readonly engine?: Figure<string>
+  readonly cliVersion?: Figure<string>
   readonly processDigest: Figure<string>
   /**
    * The workflow the run belongs to: the name its records carry (`vinaya.workflow.name`, the latest when two differ),
@@ -403,6 +464,23 @@ function summarizeSeats(
   const codingAgents = new Set<string>(
     [...spans, ...startedOnly].map((r) => str(r.attributes, A.codingAgent)).filter((v): v is string => v !== null)
   )
+  const namedIn = (value: string | null | undefined): string[] =>
+    (value ?? '')
+      .split(',')
+      .map((m) => m.trim())
+      .filter((m) => m !== '' && !codingAgents.has(m))
+  const reportedFor = new Map<string, Set<string>>()
+  for (const span of spans) {
+    const asked = str(span.attributes, A.requestModel)
+    const [reported, ...more] = namedIn(str(span.attributes, A.responseModel))
+    if (asked !== null && reported !== undefined && more.length === 0)
+      reportedFor.set(asked, (reportedFor.get(asked) ?? new Set()).add(reported))
+  }
+  // A name two turns reported as different exact models says nothing about a third: it stays as asked.
+  const exact = (asked: string): string => {
+    const reported = [...(reportedFor.get(asked) ?? [])]
+    return reported.length === 1 ? (reported[0] as string) : asked
+  }
   const seats: SeatSummary[] = []
   const all: Interval[] = []
   for (const seat of [...seatNames].sort()) {
@@ -419,14 +497,18 @@ function summarizeSeats(
     let unknownUsage = 0
     let usageLimited = 0
     let unknownCost = 0
-    // What the agent reported, else what it was asked to run, else the run start.
+    // Per turn, what the agent reported, else what it was asked to run; the run start only when no turn names one.
+    // A turn that reported none (cut off, or an agent that reports no model) still ran on the model it was asked for,
+    // whatever the seat's other turns reported. One turn may report several models, comma-separated.
     // A value equal to a coding agent this run's agent spans record is a vendor, not a model.
+    // A name asked for (`opus`) that another turn of the run reported as one exact model is that model.
     const own = [...mine, ...startedOnly.filter((r) => seatOfAgent(r) === seat)]
-    const reported = own.map((r) => str(r.attributes, A.responseModel)).filter((v): v is string => v !== null)
-    const requested = own.map((r) => str(r.attributes, A.requestModel)).filter((v): v is string => v !== null)
-    const fromStartList = fromStart === undefined ? [] : [fromStart]
-    const tiers = [reported, requested, fromStartList].map((tier) => tier.filter((m) => !codingAgents.has(m)))
-    const models = new Set<string>(tiers.find((tier) => tier.length > 0) ?? [])
+    const ofTurns = own.flatMap((r) => {
+      const reported = namedIn(str(r.attributes, A.responseModel))
+      if (reported.length > 0) return reported
+      return namedIn(str(r.attributes, A.requestModel)).map(exact)
+    })
+    const models = new Set<string>(ofTurns.length > 0 ? ofTurns : namedIn(fromStart))
     for (const span of mine) {
       const interval = intervalOf(span)
       if (interval === null) unfinished += 1
@@ -447,9 +529,13 @@ function summarizeSeats(
       }
       const text = (key: string): string | null =>
         str(span.attributes, key) ?? extra.map((e) => str(e.attributes, key)).find((v) => v != null) ?? null
-      const input = read(A.usageInputTokens).value
+      const recordedInput = read(A.usageInputTokens).value
       const output = read(A.usageOutputTokens).value
       const cache = read(A.usageCacheReadInputTokens).value
+      // Input includes the cache read, so an input below its own cache read was written by a writer that left the
+      // cache read out: it is added back, and every turn's input then means the same.
+      const input =
+        recordedInput !== null && cache !== null && recordedInput < cache ? recordedInput + cache : recordedInput
       const cost = read(A.usageCost).value
       const usageReason = text(A.usageUnknownReason)
       if (input === null && output === null && cache === null) {
@@ -505,6 +591,17 @@ function summarizeSeats(
   return { seats, intervals: all }
 }
 
+/** A verdict word that passes a change. */
+const PASSING_VERDICTS: ReadonlySet<string> = new Set(['approve', 'APPROVE', 'PASS'])
+
+/** Whether the run recorded that it ended ready: its approved stop, or a run span ending ready. */
+const recordedReady = (records: readonly OtelRecord[]): boolean =>
+  records.some(
+    (r) =>
+      (isEvent(r, E.stopRuleMet) && str(r.attributes, A.rule) === 'approved') ||
+      (isSpan(r, S.run) && str(r.attributes, A.runOutcome) === 'ready')
+  )
+
 function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
   const spans = records.filter((r) => isSpan(r, S.round))
   const started = records.filter((r) => r.kind === 'started' && r.name === E.roundStarted)
@@ -530,18 +627,52 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
   const inRound = (name: string, n: number): OtelRecord[] =>
     records.filter((r) => isEvent(r, name) && roundOf(r) === n).sort(byTime)
 
+  const ready = recordedReady(records)
+  // A round named only by a turn is still the newest one.
+  const lastRound = highestRoundNamed(records) ?? Math.max(...numbers)
   return [...numbers]
     .sort((a, b) => a - b)
     .map((n): RoundSummary => {
-      const span = spans.find((r) => num(r.attributes, A.roundNumber) === n)
+      // A reopened round closes more than once: its result is its newest close's.
+      // A resume closes what it finds open as stopped: with no turn since the earlier close, that result stands.
+      const turns = records.filter(
+        (r) => ((r.kind === 'started' && r.name === E.agentStarted) || isSpan(r, S.agent)) && roundOf(r) === n
+      )
+      const closes: OtelRecord[] = []
+      for (const close of spans.filter((r) => num(r.attributes, A.roundNumber) === n).sort(byTime)) {
+        const before = closes.at(-1)
+        const idle =
+          before !== undefined &&
+          str(close.attributes, A.roundOutcome) === 'stopped' &&
+          !turns.some((t) => {
+            const at = ns(t.startTime ?? t.time) ?? 0n
+            return at > (ns(before.time) ?? 0n) && at < (ns(close.time) ?? 0n)
+          })
+        if (!idle) closes.push(close)
+      }
+      const span = closes.at(-1)
       const attrs = span?.attributes ?? {}
       const finished = span !== undefined && intervalOf(span) !== null
+      const closedNs = span === undefined ? null : ns(span.time)
       const ended = (key: string, what: string): Figure<number> =>
         figureOf(num(attrs, key), span === undefined ? 'round span not ended' : `no ${what} recorded`)
-      const interval = span === undefined ? null : intervalOf(span)
-
+      const laterTurns = closedNs === null ? [] : turns.filter((r) => (ns(r.startTime ?? r.time) ?? 0n) > closedNs)
+      // A review recorded with no round after this round's close, before any later round began, belongs to it: work
+      // carried on past a close is recorded with no round number.
+      const laterRoundAt = records.reduce<bigint | null>((first, r) => {
+        const at = (roundOf(r) ?? 0) > n ? ns(r.startTime ?? r.time) : null
+        return at !== null && (first === null || at < first) ? at : first
+      }, null)
+      const carriedOn =
+        closedNs === null
+          ? []
+          : records.filter((r) => {
+              if (!isEvent(r, E.reviewVerdicts) || roundOf(r) !== null) return false
+              const at = ns(r.time) ?? 0n
+              return at > closedNs && (laterRoundAt === null || at < laterRoundAt)
+            })
       // Each seat's latest verdict in the round counts; an event whose seats all gave a later verdict is replaced.
-      const verdictEvents = inRound(E.reviewVerdicts, n)
+      const verdictEvents = [...inRound(E.reviewVerdicts, n), ...carriedOn].sort(byTime)
       const latestFor = new Map<string, number>()
       verdictEvents.forEach((event, index) => {
         for (const seat of strings(event.attributes, A.seats) ?? []) latestFor.set(seat, index)
@@ -603,6 +734,34 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
         }
       }
 
+      // Work after the newest close leaves the round without a result, until the run records that it ended ready:
+      // then the newest round, every verdict of it passing, is green and ends with its last turn.
+      const closedGreen = str(attrs, A.roundOutcome) === 'green'
+      const given = verdicts.known ? Object.values(verdicts.value) : []
+      const allPass = given.every((v) => PASSING_VERDICTS.has(v))
+      // A round closed green stays green unless a later review of it did not pass; another turns green only as the
+      // newest round, every verdict of it passing.
+      const passed = finished && ready && allPass && (closedGreen || (n === lastRound && given.length > 0))
+      const open = !passed && laterTurns.length > 0
+      // A round closed once, or closed green with no review after, runs for its close's own interval. One closed again,
+      // or found green later, runs from its first close's start to its last turn.
+      const carriedToGreen = passed && (!closedGreen || carriedOn.length > 0)
+      const starts = closes.flatMap((r) => {
+        const at = ns(r.startTime)
+        return at === null ? [] : [ms(at)]
+      })
+      const ends = [
+        ...(closedNs === null ? [] : [closedNs]),
+        ...(carriedToGreen ? laterTurns.filter((r) => isSpan(r, S.agent)).map((r) => ns(r.time) ?? 0n) : [])
+      ]
+      const interval = span === undefined ? null : intervalOf(span)
+      const lasted: Figure<number> =
+        interval === null
+          ? unknown('round span not ended')
+          : open
+            ? unknown('round reopened, not closed again')
+            : known(Math.max(...ends.map((at) => ms(at))) - Math.min(...starts))
+
       const confidences = inRound(E.confidenceStated, n)
       const stated = confidences.map((e) => num(e.attributes, A.confidence)).filter((v): v is number => v !== null)
       const flags = confidences
@@ -612,11 +771,15 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
 
       return {
         number: n,
-        outcome: figureOf(str(attrs, A.roundOutcome), finished ? 'no round outcome recorded' : 'round span not ended'),
+        outcome: passed
+          ? known('green')
+          : open
+            ? unknown('round reopened, not closed again')
+            : figureOf(str(attrs, A.roundOutcome), finished ? 'no round outcome recorded' : 'round span not ended'),
         filesChanged: ended(A.roundFilesChanged, 'files changed'),
         linesAdded: ended(A.roundLinesAdded, 'lines added'),
         linesRemoved: ended(A.roundLinesRemoved, 'lines removed'),
-        timeMs: interval === null ? unknown('round span not ended') : known(interval.endMs - interval.startMs),
+        timeMs: lasted,
         verdicts,
         findings,
         findingCategories,
@@ -635,10 +798,27 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
                 open: strings(compared.attributes, A.findingsOpen) ?? [],
                 resolved: strings(compared.attributes, A.findingsResolved) ?? [],
                 new: strings(compared.attributes, A.findingsNew) ?? [],
-                recurring: strings(compared.attributes, A.findingsRecurring) ?? []
+                recurring: strings(compared.attributes, A.findingsRecurring) ?? [],
+                ...identitiesOf(compared.attributes)
               })
       }
     })
+}
+
+/** The durable finding identities a comparison recorded; nothing at all for one that recorded none. */
+function identitiesOf(attributes: Attrs): { identities?: FindingIdentities } {
+  const open = strings(attributes, A.findingsOpenIds)
+  return open === null
+    ? {}
+    : {
+        identities: {
+          open,
+          carried: strings(attributes, A.findingsCarriedIds) ?? [],
+          new: strings(attributes, A.findingsNewIds) ?? [],
+          resolved: strings(attributes, A.findingsResolvedIds) ?? [],
+          reopened: strings(attributes, A.findingsReopenedIds) ?? []
+        }
+      }
 }
 
 function pullRequestNumber(records: readonly OtelRecord[]): Figure<number> {
@@ -665,6 +845,40 @@ export function forgeFact(record: OtelRecord): boolean {
 /** The writers of a run's own processes: every writer that wrote something other than a forge fact. */
 function runWritersOf(records: readonly OtelRecord[]): Set<string | null> {
   return new Set(records.filter((r) => !forgeFact(r)).map((r) => r.writerId))
+}
+
+/** The shortest silence of a run's own processes that is kept as a stretch. */
+export const STRETCH_MS = 10 * 60 * 1000
+
+/**
+ * The stretches without a record: from one record of the run's own writers to the next, `STRETCH_MS` or more apart.
+ * Only a process that keeps a run open writes signs of life, so without one among them a silence says nothing and the
+ * stretches are unknown. Facts the forge sync writes are left out, as is every time after the run's end. A span's
+ * start and end both show the run writing. A stretch never reaches past the last record.
+ */
+export function stretchesOf(records: readonly OtelRecord[]): Figure<readonly Interval[]> {
+  const writers = runWritersOf(records)
+  const own = records.filter((r) => writers.has(r.writerId) && !forgeFact(r))
+  let end: bigint | null = null
+  for (const r of records) {
+    if (!isSpan(r, S.run) || r.parentSpanId !== null) continue
+    const at = ns(r.time)
+    if (at !== null && (end === null || at > end)) end = at
+  }
+  const within = (at: bigint | null): at is bigint => at !== null && (end === null || at <= end)
+  if (!own.some((r) => isEvent(r, E.alive) && within(ns(r.time))))
+    return unknown('no sign of life recorded, so a silence says nothing')
+  const times = own
+    .flatMap((r) => (r.kind === 'span' ? [ns(r.startTime), ns(r.time)] : [ns(r.time)]))
+    .filter(within)
+    .map(ms)
+    .sort((a, b) => a - b)
+  return known(
+    times.slice(1).flatMap((next, i) => {
+      const previous = times[i] as number
+      return next - previous >= STRETCH_MS ? [{ startMs: previous, endMs: next }] : []
+    })
+  )
 }
 
 /** The highest round number any of a run's records names, by its round number or its round stamp; `null` for none. */
@@ -781,6 +995,43 @@ function pauseEntriesOf(records: readonly OtelRecord[]): Figure<readonly PauseEn
 }
 
 export const NOT_REVIEWED = 'not_reviewed'
+
+/** The run's send-back records, each with the failing files its parallel attribute lists name. */
+function sendBacksOf(records: readonly OtelRecord[]): SendBackSummary[] {
+  const events = new Map<string, OtelRecord>()
+  for (const record of records) {
+    if (isEvent(record, E.roundSentBack)) events.set(identityOf(record), record)
+  }
+  return [...events.values()].sort(byTime).map((record) => {
+    const a = record.attributes
+    const files = list(a, A.sendBackTestFiles) ?? []
+    const changed = list(a, A.sendBackTestChanged) ?? []
+    const counts = [A.sendBackTestRuns, A.sendBackTestPassed, A.sendBackTestFailed].map((key) => list(a, key) ?? [])
+    const count = (values: unknown[] | undefined, i: number): number => {
+      const value = values?.[i]
+      return typeof value === 'number' ? value : 0
+    }
+    return {
+      at: timeOf(record.time, 'no send-back time recorded'),
+      round: num(a, A.roundNumber),
+      cause: str(a, A.sendBackCause) ?? UNKNOWN_VALUE,
+      tests: files.flatMap((file, i) =>
+        typeof file !== 'string'
+          ? []
+          : [
+              {
+                file,
+                changed: changed[i] === 'true' ? true : changed[i] === 'false' ? false : null,
+                runs: count(counts[0], i),
+                passed: count(counts[1], i),
+                failed: count(counts[2], i)
+              }
+            ]
+      ),
+      testsOmitted: num(a, A.sendBackTestsOmitted) ?? 0
+    }
+  })
+}
 
 /** Verdict events have their own identities even when successive reviews share a round number. */
 function reviewsOf(records: readonly OtelRecord[]): {
@@ -962,10 +1213,8 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     finished ? figureOf(value, reason) : unknown(notEnded)
 
   const roundRecords = summarizeRounds(records)
-  const stop = records
-    .filter((r) => isEvent(r, E.stopRuleMet))
-    .sort(byTime)
-    .at(-1)
+  const stops = records.filter((r) => isEvent(r, E.stopRuleMet)).sort(byTime)
+  const stop = stops.at(-1)
   // A run carried on by more than one process (it exited and a later process took it up) ends with the figures of
   // its last process alone. Read the total and time to green over the whole run.
   const legs = records.filter((r) => isEvent(r, E.exited)).length
@@ -1014,6 +1263,8 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   })
   const phaseSpans = records.filter((r) => isSpan(r, S.phase))
 
+  const writer = str(records.find((r) => r.name === E.runStarted)?.resource ?? {}, A.serviceName)
+  const testFile = writer !== null && /\.test\.[cm]?[jt]sx?$/.test(writer) ? writer : null
   const resourceOf = (key: string): string | null => {
     for (const r of [anchor, ...records]) {
       const value = str(r.resource, key) ?? str(r.attributes, key)
@@ -1053,6 +1304,12 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   const swept =
     finished && str(spanAttrs, A.actor) === 'sweep' ? (str(spanAttrs, A.reason) ?? 'no rule recorded') : null
 
+  const lastExit = records
+    .filter((r) => isEvent(r, E.exited))
+    .sort(byTime)
+    .at(-1)
+  const exitError = lastExit === undefined ? null : str(lastExit.attributes, A.errorType)
+
   return {
     runId: figureOf(own(A.runId), 'no run id recorded'),
     traceId: anchor.traceId,
@@ -1062,10 +1319,12 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     finished,
     ...(swept === null ? {} : { sweptBecause: swept }),
     outcome: ended(str(spanAttrs, A.runOutcome), 'no run outcome recorded'),
+    ...(exitError === null ? {} : { exitError }),
     stopRule:
       stop === undefined
         ? unknown('no stop rule recorded')
         : figureOf(str(stop.attributes, A.rule), 'the stop rule names no rule'),
+    stopRulesMet: distinct(stops.flatMap((r) => str(r.attributes, A.rule) ?? [])),
     rounds: ended(rounds, 'no round count recorded'),
     totalMs: !finished
       ? unknown(notEnded)
@@ -1076,6 +1335,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
           : unknown('no total time recorded'),
     timeToGreenMs: ended(timeToGreen, 'no time to green recorded'),
     ...reviewsOf(records),
+    sendBacks: sendBacksOf(records),
     approvedAt: timeOf(approved?.time ?? null, 'no approval time recorded'),
     publishedAt: timeOf(published?.time ?? null, 'no end of the publication step recorded'),
     mergedAt: timeOf(merged?.time ?? null, 'no merge time recorded'),
@@ -1083,6 +1343,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     waitedMs:
       pauses.length === 0 ? known(0) : openPauses > 0 ? unknown(`${openPauses} pause(s) not ended`) : known(waited),
     seats,
+    stretches: stretchesOf(records),
     agentClockMs: intervals.length === 0 ? unknown('no agent span ended') : known(clockOf(intervals)),
     roundSummaries: roundRecords,
     checks:
@@ -1109,6 +1370,16 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
         .filter((r) => str(r.attributes, A.checkWhere) === 'ci')
         .flatMap((r) => strings(r.attributes, A.failedNames) ?? [])
     ),
+    ciReadings: checkSpans
+      .filter((r) => str(r.attributes, A.checkWhere) === 'ci')
+      .sort(byTime)
+      .flatMap((r) => {
+        const commit = str(r.attributes, A.workCommit)
+        const at = ns(r.startTime ?? r.time)
+        return commit === null || at === null
+          ? []
+          : [{ commit, atMs: ms(at), failed: distinct(strings(r.attributes, A.failedNames) ?? []) }]
+      }),
     checkTimeMs:
       checkSpans.length === 0
         ? unknown('no check span recorded')
@@ -1118,8 +1389,15 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
         ? unknown('no phase span recorded')
         : known(totals(phaseSpans, (r) => str(r.attributes, A.phaseName) ?? 'unrecorded')),
     processName: figureOf(own(A.processName), 'no process name recorded'),
+    ...(testFile === null ? {} : { testFile }),
     processVersion: figureOf(own(A.processVersion) ?? resourceOf(A.processVersion), 'no process version recorded'),
     flowVersion: figureOf(resourceOf(A.flowVersion), 'no flow version recorded'),
+    flowId: figureOf(resourceOf(A.flowId), 'no flow id recorded'),
+    engine: figureOf(
+      [resourceOf(A.runnerName), resourceOf(A.runnerVersion)].filter((part) => part !== null).join(' ') || null,
+      'no engine recorded'
+    ),
+    cliVersion: figureOf(resourceOf(A.cliVersion), 'no Vinaya release recorded'),
     processDigest: figureOf(resourceOf(A.processDigest), 'no process digest recorded'),
     workflow: workflowOf(),
     projects: projectsOf(),

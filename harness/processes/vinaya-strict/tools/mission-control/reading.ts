@@ -9,15 +9,16 @@
  * translation the shell follower shares (`../record-lines.ts`), which gives
  * each task its terminal lines apart from its story.
  *
- * It reads only the Log. A task enters the picture with any record of a run
- * that names its task.
+ * It reads only the Log. A task enters the picture with a record of a run that
+ * names its task; one known only from its end, or only from an agent session's
+ * own records, is held off the board (`Picture.held`).
  */
 
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
 import { identityOf, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { type NarratableRecord, narrate as narrateRecord, type SeatNames } from '@attalabs/vinaya-log-sdk/narration'
 import { pauseWords, reasonWaitsOn } from '@harness/kernel/log/client/narration'
-import { emptyRecordMemory, isStage, rememberAgent, translateRecord } from '../record-lines'
+import { emptyRecordMemory, isStage, rememberAgent, type Stage, translateRecord } from '../record-lines'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
@@ -29,12 +30,16 @@ import {
   type Picture,
   PRESUMED_DEAD_AFTER_MS,
   type PullRequestState,
+  type RanPicture,
   type RecordEvent,
   type ReviewerOutcome,
   type ReviewerVerdict,
   type RoleTokens,
   type RoundPicture,
+  type SeatPicture,
   type SeatState,
+  type SeatTurn,
+  TURNS_PER_SEAT_MAX,
   STAGE_STEP_MS,
   TASK_STATES,
   type TaskPicture,
@@ -89,6 +94,38 @@ function storyWith(
 const PRINCIPAL = 'the Principal'
 const LOOP = 'the loop'
 const NO_ONE = 'no one'
+const SESSION = 'the session that made the change'
+
+/** The most vibe review runs of a task whose verdicts it keeps. */
+const REVIEW_VERDICTS_KEPT = 20
+
+/** The words a vibe review records for why it stopped. */
+const REVIEW_STOP_WORDS: ReadonlySet<string> = new Set([
+  'review_refused',
+  'review_missing',
+  'secret_scan_not_passed',
+  'source_unavailable',
+  'input_changed',
+  'publisher_not_allowed',
+  'verdict_not_posted',
+  'review_failed'
+])
+
+/**
+ * The reason code of a task stopped by a vibe review. A refusal reads by what the verdicts of that same run ask; a
+ * missing word, and one not known, reads as a failed review.
+ */
+function reviewStopCode({ signals }: TaskPicture): string | null {
+  const review = signals.stop?.review
+  if (review === undefined) return null
+  const { run, word } = review
+  if (word === 'review_refused') {
+    const asks = signals.reviewVerdicts?.[run]
+    if (asks === 'change') return 'review_change_requested'
+    return asks === 'question' ? 'review_question' : word
+  }
+  return word !== null && REVIEW_STOP_WORDS.has(word) ? word : 'review_failed'
+}
 
 function whole(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) ? value : null
@@ -164,8 +201,16 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
   }
   // A pause with a cause that waits on the loop is retried by the run itself: no earlier stop or ready end decides it.
   if (caused === null) {
-    if (stop) return { state: 'stopped_itself', amber: false, reason: reasonSentence(stop.condition), decision: null }
-    if (endedReady) return { state: 'ready_to_merge', amber: false, reason: null, decision: null }
+    if (stop) {
+      const reason = reasonSentence(reviewStopCode(task) ?? stop.condition)
+      return { state: 'stopped_itself', amber: false, reason, decision: null }
+    }
+    if (endedReady) {
+      const waiting = readyWaitsFor(task)
+      if (waiting === null) return { state: 'ready_to_merge', amber: false, reason: null, decision: null }
+      // While its run goes on it is at work; once over, a person looks at what is still missing.
+      if (task.signals.over) return { state: 'needs_a_look', amber: false, reason: waiting, decision: null }
+    }
   }
   if (exit && exit.reason !== 'reexec') {
     // A driver that exited with nothing recorded that explains why: not
@@ -177,8 +222,25 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
   return { state: 'running', amber: silence >= AMBER_AFTER_MS, reason: null, decision: null }
 }
 
+/**
+ * What an approved task still lacks to be ready to merge, as its now line says it: a pull request, or checks of it
+ * that ran and passed. `null` when it lacks nothing. A result nothing records is never read as passed.
+ */
+function readyWaitsFor(task: TaskPicture): string | null {
+  if (task.pr === null) return 'Approved. Waiting for the pull request.'
+  const result = task.signals.checks?.result
+  if (result === 'green') return null
+  if (result === 'red') return 'Approved. The checks failed.'
+  if (result === 'skipped') return 'Approved. No checks ran.'
+  if (result === undefined && task.signals.over) return "Approved. The checks' result is not recorded."
+  return 'Approved. Waiting for the checks.'
+}
+
+const isReady = (task: TaskPicture): boolean => task.signals.endedReady && readyWaitsFor(task) === null
+
 function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; command: string | null } {
-  const pr = task.pr
+  // an approved task that lacks its pull request or a passed check asks for no ruling
+  const pr = state === 'needs_a_look' && task.signals.endedReady ? null : task.pr
   switch (state) {
     case 'running':
       return { whoActs: LOOP, command: null }
@@ -193,6 +255,10 @@ function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; 
       // the `vinaya task run` continue command only when that run is paused.
       return { whoActs: PRINCIPAL, command: pr === null ? null : 'vinaya task status' }
     default:
+      // Only the session that made the change can answer a request for one: there is nothing for the Principal to run.
+      if (state === 'stopped_itself' && reviewStopCode(task) === 'review_change_requested') {
+        return { whoActs: SESSION, command: null }
+      }
       return { whoActs: PRINCIPAL, command: pr === null ? null : `vinaya pr rule ${pr} --file <ruling.md>` }
   }
 }
@@ -235,7 +301,17 @@ const REASON_SENTENCES: Record<string, string> = {
   signal: 'the driver was stopped by a signal',
   unknown: 'the driver exited without saying why',
   strategy: 'a person was asked for a strategy decision',
-  handoff: 'a person was asked to take over'
+  handoff: 'a person was asked to take over',
+  review_change_requested: 'stopped: a reviewer asked for a change',
+  review_question: 'stopped: a question from a reviewer is open',
+  review_refused: 'stopped: the review ended without both approvals',
+  review_missing: 'stopped: a reviewer gave no accepted review',
+  secret_scan_not_passed: 'stopped: the secret scan did not pass',
+  source_unavailable: 'stopped: a required source could not be read',
+  input_changed: 'stopped: what was under review changed',
+  publisher_not_allowed: 'stopped: the account may not publish review verdicts',
+  verdict_not_posted: 'stopped: a review verdict could not be posted',
+  review_failed: 'stopped: the review failed with an error'
 }
 
 /** A code as a plain sentence, or as recorded when no sentence is known. A missing code stays missing. */
@@ -245,6 +321,33 @@ export function reasonSentence(code: string | null): string | null {
 }
 
 const capital = (sentence: string): string => `${sentence[0]?.toUpperCase() ?? ''}${sentence.slice(1)}`
+
+/** The stages whose own words say more than the story's latest line, which was recorded before the stage began. */
+const STAGE_LINES: Partial<Record<Stage, string>> = {
+  local_checks: 'The local checks are running.',
+  focused_checks: 'The focused checks are running.',
+  required_ci: 'Waiting for the required checks on GitHub.'
+}
+
+/**
+ * What a running task is at, by the stage the loop recorded, when the story's latest line is older news; else `null`.
+ * In review, once every reviewer's turn has ended, the round is still open and the Log does not say what the loop is
+ * doing: the round's tests are recorded when they end, never when they start. The line says that much and no more.
+ */
+function stageLineOf(task: TaskPicture, latestPosition: number | null): string | null {
+  const stage = task.terminalStage
+  if (stage === null) return null
+  if (stage.stage === 'review') {
+    const round = task.rounds.find((r) => r.n === stage.round)
+    const reviewers = round?.seats.filter((s) => s.seat !== DEVELOPER_SEAT) ?? []
+    const open = round !== undefined && round.endedAt === null && round.reviewers.length === 0
+    return open && reviewers.length > 0 && reviewers.every((s) => s.state === 'done' || s.state === 'no_verdict')
+      ? `Round ${stage.round}: the reviewers have finished, and the round is still open.`
+      : null
+  }
+  const newer = latestPosition === null || stage.position > latestPosition
+  return newer ? (STAGE_LINES[stage.stage] ?? null) : null
+}
 
 /** The story's line for a pause with a recorded cause. */
 function pauseLine(code: string | null, cause: string): string | null {
@@ -260,19 +363,15 @@ function pauseLine(code: string | null, cause: string): string | null {
 
 function nowLineOf(task: TaskPicture, standing: Standing): string {
   const { pause } = task.signals
-  let latest: string | null = null
-  for (let i = task.feed.length - 1; i >= 0; i -= 1) {
-    const entry = task.feed[i]
-    // A question's line says nothing of where the task is, so the line before it stays.
-    if (entry && entry.position !== null && entry.text !== QUESTION_LINE) {
-      latest = entry.text
-      break
-    }
-  }
+  // A question's line says nothing of where the task is, so the line before it stays.
+  const newest = task.feed.filter((entry) => entry.position !== null && entry.text !== QUESTION_LINE).at(-1)
+  const latest = newest?.text ?? null
   switch (standing.state) {
     case 'presumed_dead':
       return 'No sign of life for ten minutes or more, and no exit recorded.'
     case 'needs_a_look':
+      if (task.signals.endedReady && task.signals.over && standing.reason?.startsWith('Approved.'))
+        return standing.reason
       return standing.reason !== null && Object.values(REASON_SENTENCES).includes(standing.reason)
         ? `${capital(standing.reason)}.`
         : `Stopped: ${standing.reason ?? standing.decision}.`
@@ -280,16 +379,27 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
       if (standing.amber) return 'No sign of life for five minutes or more.'
       // The round's end can be recorded after the pause, so a run retrying after a pause keeps the pause's line.
       const retried = pause?.cause === undefined ? null : pauseLine(pause.code, pause.cause)
-      return retried ?? latest ?? 'Running.'
+      const missing = task.signals.endedReady ? readyWaitsFor(task) : null
+      return retried ?? stageLineOf(task, newest?.position ?? null) ?? missing ?? latest ?? 'Running.'
     }
-    case 'needs_you':
+    case 'needs_you': {
       // The story's newest line can say that the loop paused itself, so the cause's own reason is told.
       if (pause?.cause !== undefined && standing.reason !== null) return `${capital(standing.reason)}.`
+      // The driver leaving because it paused says nothing about why: the line says what the pause waits for.
+      const why = standing.reason?.startsWith('paused: ') ? standing.reason.slice('paused: '.length) : null
+      if (why !== null && latest?.startsWith('The driver stopped because the loop paused'))
+        return `The loop paused for a person: ${why}.`
       return latest ?? 'Waiting for a person.'
+    }
     case 'stopped_itself':
+      // A vibe review's two end records are read in either order, so the story's latest line is not the reason.
+      if (task.signals.stop?.review && standing.reason !== null) {
+        return `${capital(standing.reason.slice('stopped: '.length))}.`
+      }
       return latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':
-      return latest ?? 'Ready to merge.'
+      // A vibe review's end writes several records, so here too the story's latest line depends on their order.
+      return task.signals.reviewEnd ? 'Ready to merge.' : (latest ?? 'Ready to merge.')
     case 'merged':
       return latest ?? 'Merged.'
     case 'closed':
@@ -358,7 +468,7 @@ function withWait(task: TaskPicture, receivedAt: number): TaskPicture {
  * own takes its receipt time.
  */
 function withReadyTime(task: TaskPicture, wasReady: boolean, record: OtelRecord, event: RecordEvent): TaskPicture {
-  if (!task.signals.endedReady) return task.readyAt == null ? task : { ...task, readyAt: null }
+  if (!isReady(task)) return task.readyAt == null ? task : { ...task, readyAt: null }
   if (wasReady) return task
   const at = nanosToMs(record.time) ?? (event.receivedAt > 0 ? event.receivedAt : null)
   return { ...task, readyAt: at }
@@ -382,6 +492,7 @@ function newTask(task: number, at: number): TaskPicture {
     sources: [],
     startedAt: null,
     roundLimit: null,
+    ran: null,
     readyAt: null,
     waitedMs: 0,
     state: 'running',
@@ -430,6 +541,41 @@ function emptyRound(n: number, runSeats: readonly string[] = []): RoundPicture {
     findings: null,
     tokens: {}
   }
+}
+
+/** The round read as open again when work of it started after its newest close: its old result no longer holds. */
+function reopened(round: RoundPicture, startedAt: number | null): RoundPicture {
+  if (startedAt === null || round.closedAt == null || startedAt <= round.closedAt) return round
+  return { ...round, endedAt: null, wallMs: null, outcome: null }
+}
+
+/**
+ * The round a review naming none belongs to: the newest one, when the review was recorded after that round closed.
+ * Work carried on past a close is recorded with no round number.
+ */
+function carriedOnRound(task: TaskPicture, record: OtelRecord): number | null {
+  const round = task.rounds.at(-1)
+  const at = nanosToMs(record.time)
+  return round?.closedAt != null && at !== null && at > round.closedAt ? round.n : null
+}
+
+/**
+ * The newest round of a task that ended ready, when it closed with another result or was reopened: green once every
+ * verdict it holds approves and no seat is at work, ending when its last turn did. Some runs record that every review
+ * passed with no second close of the round.
+ */
+function withReadyRound(task: TaskPicture): TaskPicture {
+  const round = task.rounds.at(-1)
+  if (!task.signals.endedReady || round === undefined || round.closedAt == null || round.outcome === 'green')
+    return task
+  if (round.reviewers.some((v) => v.outcome !== 'approve')) return task
+  if (round.reviewers.length === 0 && !round.greenClose) return task
+  if (round.seats.some((s) => s.state === 'working')) return task
+  // Closed green with no review since: the close's own length stands.
+  const kept = round.greenClose && !round.greenClose.reviewedAfter ? round.greenClose : null
+  const end = kept ? round.closedAt : Math.max(round.closedAt, ...round.seats.map((s) => s.endedAt ?? 0))
+  const wallMs = kept ? kept.wallMs : round.openedAt != null ? end - round.openedAt : round.wallMs
+  return withRound(task, round.n, (r) => ({ ...r, outcome: 'green', endedAt: end, wallMs }))
 }
 
 /** The task with round `n` replaced by what `change` makes of it (an empty round when it is new); rounds stay in number order. */
@@ -587,6 +733,9 @@ function addSilence(task: TaskPicture, timeZone?: string): TaskPicture {
 /** The most runs of tasks that left the picture it remembers, so their late records stay away. */
 export const LEFT_RUNS_KEPT = 500
 
+/** The most tasks known only from an agent session's own records it holds off the board, the longest silent dropped first. */
+export const HELD_SESSION_TASKS_KEPT = 100
+
 /** Every run of a task on the board, and the latest `LEFT_RUNS_KEPT` runs of tasks that left it. */
 function boundedLoops(loops: Picture['loops'], tasks: readonly { task: number }[]): Picture['loops'] {
   const onBoard = new Set(tasks.map((t) => t.task))
@@ -629,18 +778,18 @@ export function tick(
     }
     tasks.push(next)
   }
-  // A held end-only task leaves an hour after its end record too, keeping its loops like any task that left.
+  // A task held with its end leaves an hour after that record too, keeping its loops like any task that left.
   let loops = picture.loops
-  let endOnly: Picture['endOnly']
-  for (const [key, held] of Object.entries(picture.endOnly ?? {})) {
-    if (hasLeft(held, now)) loops = withLoops(loops, held.loopIds, held.task)
-    else endOnly = { ...endOnly, [key]: held }
+  let held: Picture['held']
+  for (const [key, task] of Object.entries(picture.held ?? {})) {
+    if (hasLeft(task, now)) loops = withLoops(loops, task.loopIds, task.task)
+    else held = { ...held, [key]: task }
   }
   // A task that left keeps its loops, so a later record of the same run is known as the run of a task that left and is
   // not read into a fresh task (`reduceRecord`). The runs of tasks that left are kept up to a fixed count, the oldest
   // dropped first, so a server that runs for months holds a bounded map.
   return {
-    picture: withEndOnly({ ...picture, now, tasks: ordered(tasks), loops: boundedLoops(loops, tasks) }, endOnly),
+    picture: withHeld({ ...picture, now, tasks: ordered(tasks), loops: boundedLoops(loops, tasks) }, held),
     changed: changed.sort((a, b) => a - b),
     removed: removed.sort((a, b) => a - b)
   }
@@ -729,6 +878,18 @@ function isVibeRecord(record: OtelRecord): boolean {
   return record.resource[A.flowId] === 'vibe' || record.attributes[A.workflowName] === 'vibe'
 }
 
+/** The names the log SDK's session hooks write under: Claude Code's and Codex's own, one for each host. */
+const SESSION_WRITERS: ReadonlySet<unknown> = new Set(['claude-code', 'codex'])
+
+/**
+ * Whether an agent session's own hooks wrote the record: its start and end, its agents' turns, their steps. A session
+ * marked with a task keeps that mark after the task is merged, so such a record says a chat goes on, not that the task
+ * does. A review run, a loop run and the forge sync write under other names, so their records are never one of these.
+ */
+function isSessionRecord(record: OtelRecord): boolean {
+  return SESSION_WRITERS.has(record.resource[A.serviceName])
+}
+
 function changeNumber(value: unknown): number | null {
   const raw = typeof value === 'number' ? String(value) : text(value)
   return raw !== null && /^\d+$/.test(raw) && Number(raw) > 0 ? Number(raw) : null
@@ -745,16 +906,56 @@ function withSeat(
   round: RoundPicture,
   seat: string,
   state: SeatState,
-  times: { startedAt?: number | null; endedAt?: number | null } = {}
+  change: { startedAt?: number | null; endedAt?: number | null; turnStartedAt?: number | null } = {}
 ): RoundPicture {
+  const { turnStartedAt: _, ...times } = change
   const known = round.seats.some((s) => s.seat === seat)
+  const changed = (s: SeatPicture): SeatPicture => {
+    const turns = turnsAfter(s.turns ?? [], state, change)
+    return { ...s, ...times, seat, state, ...(turns.length > 0 ? { turns } : {}) }
+  }
   const seats = known
-    ? round.seats.map((s) => (s.seat === seat ? { ...s, ...times, seat, state } : s))
-    : [...round.seats, { startedAt: null, endedAt: null, ...times, seat, state }]
+    ? round.seats.map((s) => (s.seat === seat ? changed(s) : s))
+    : [...round.seats, changed({ startedAt: null, endedAt: null, seat, state })]
   return { ...round, seats }
 }
 
+/**
+ * A seat's turns after a change to it. A start with no end opens a new turn. An end closes the open turn, or is a turn
+ * of its own when none is open. A change of state alone, such as a verdict read, is the newest turn's.
+ */
+function turnsAfter(
+  turns: readonly SeatTurn[],
+  state: SeatState,
+  times: { startedAt?: number | null; endedAt?: number | null; turnStartedAt?: number | null }
+): SeatTurn[] {
+  const newest = turns.at(-1)
+  const open = newest !== undefined && newest.endedAt === null && newest.state === 'working'
+  const ends = times.endedAt !== undefined && times.endedAt !== null
+  if (times.startedAt !== undefined && times.endedAt === null) {
+    return [...turns, { state, startedAt: times.startedAt, endedAt: null }].slice(-TURNS_PER_SEAT_MAX)
+  }
+  if (ends) {
+    const turn = {
+      state,
+      startedAt: open ? newest.startedAt : (times.turnStartedAt ?? null),
+      endedAt: times.endedAt ?? null
+    }
+    return [...(open ? turns.slice(0, -1) : turns), turn].slice(-TURNS_PER_SEAT_MAX)
+  }
+  return newest === undefined ? [] : [...turns.slice(0, -1), { ...newest, state }]
+}
+
 /** A seat's state when its turn ended: an error is no word back, an escalation needs a person, anything else is done. */
+/** The round with each reviewer that finished without a verdict read as done: its run says every reviewer approved. */
+function withApprovals(round: RoundPicture): RoundPicture {
+  const read = <T extends { state: SeatState }>(at: T): T => (at.state === 'no_verdict' ? { ...at, state: 'done' } : at)
+  return {
+    ...round,
+    seats: round.seats.map((s) => read(s.turns ? { ...s, turns: s.turns.map(read) } : s))
+  }
+}
+
 function seatStateAfterTurn(record: OtelRecord): { seat: SeatState; agent: RoundPicture['agents'][string] } {
   if (record.attributes[A.errorType] !== undefined) return { seat: 'no_word', agent: 'failed' }
   if (record.attributes[A.agentOutcome] === 'escalation') return { seat: 'needs_you', agent: 'escalated' }
@@ -831,6 +1032,22 @@ function verdictsOfRecord(round: RoundPicture, record: OtelRecord): RoundPicture
   return next
 }
 
+/**
+ * The runs' verdicts with this review run's added. A vibe review reads an escalation as `changes_requested` and counts
+ * no blocker for it, so more of those words than the blocking count means a question is open.
+ */
+function withReviewVerdicts(
+  before: TaskPicture['signals']['reviewVerdicts'],
+  { traceId, attributes }: OtelRecord
+): TaskPicture['signals']['reviewVerdicts'] {
+  const asked = list(attributes[A.verdicts]).filter((word) => word === 'changes_requested').length
+  const blocking = whole(attributes[A.blockingCount])
+  const { [traceId]: _replaced, ...others } = before ?? {}
+  if (asked === 0 || blocking === null || asked < blocking) return others
+  const entries = [...Object.entries(others), [traceId, asked === blocking ? 'change' : 'question'] as const]
+  return Object.fromEntries(entries.slice(-REVIEW_VERDICTS_KEPT))
+}
+
 function addUsage(task: TaskPicture, seat: string, a: OtelRecord['attributes'], round: number | null): TaskPicture {
   const input = a[A.usageInputTokens]
   const output = a[A.usageOutputTokens]
@@ -848,10 +1065,22 @@ function freshRun(task: TaskPicture): TaskPicture {
     prUrl: null,
     startedAt: null,
     roundLimit: null,
+    ran: null,
     readyAt: null,
     waitedMs: 0,
     gateReads: {},
     signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null, change: null }
+  }
+}
+
+/** What the started record says ran, in its own words. */
+function ranOf({ attributes, resource }: OtelRecord): RanPicture {
+  const engine = [text(resource[A.runnerName]), text(resource[A.runnerVersion])].filter((part) => part !== null)
+  return {
+    release: text(resource[A.cliVersion]),
+    engine: engine.length > 0 ? engine.join(' ') : null,
+    loop: text(resource[A.flowId]),
+    rules: text(attributes[A.processVersion]) ?? text(resource[A.processVersion])
   }
 }
 
@@ -876,6 +1105,7 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
     // The started record's own time, never when the reading first saw the task; unknown when the record carries none.
     startedAt: nanosToMs(record.time),
     roundLimit: limit !== null && limit > 0 ? limit : null,
+    ran: ranOf(record),
     runSeats,
     reviewerRoles: runSeats.filter((seat) => seat !== DEVELOPER_SEAT),
     models: { ...models, ...task.models }
@@ -900,12 +1130,30 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   next = withPr(next, changeNumber(a[A.workChange]))
   const machine = machineName(record.resource[A.osType])
   if (machine) next.machine = machine
+  // A vibe review ends with two records, its run's span and its exit, delivered in either order.
+  const vibe = isVibeRecord(record)
+  const outcome = a[A.runOutcome]
+  const reviewSpan = vibe && isSpanOf(record, S.run) && (outcome === 'ready' || outcome === 'stopped')
+  const reviewEnds = reviewSpan || (vibe && record.name === E.exited)
+  const pair = reviewEnds && signals.reviewEnd?.run === record.traceId ? signals.reviewEnd : undefined
   // A record recorded before the newest end signal never clears one: it was delivered late.
-  const late = (signals.endedAt ?? 0) > event.receivedAt
+  const late = (pair?.before ?? signals.endedAt ?? 0) > event.receivedAt
   const markEnd = (): void => {
-    if (event.receivedAt > (signals.endedAt ?? 0)) signals.endedAt = event.receivedAt
+    if (event.receivedAt <= (signals.endedAt ?? 0)) return
+    signals.endedAt = event.receivedAt
+    if (!reviewEnds) delete signals.reviewEnd
   }
-  if (record.name !== E.exited && !late) signals.exit = null
+  // Neither a review's own end span nor its verdicts say that a driver which exited is at work again.
+  const keepsExit = record.name === E.exited || reviewSpan || (vibe && record.name === E.reviewVerdicts)
+  if (!keepsExit && !late) signals.exit = null
+  /** Notes this end of a vibe review's run and returns the word its end records give so far. */
+  const noteReviewEnd = (): string | null => {
+    const word = pair?.word ?? safeWord(a[A.errorType])
+    signals.reviewEnd = { run: record.traceId, word, before: pair?.before ?? signals.endedAt ?? 0 }
+    if (signals.stop?.review?.run === record.traceId)
+      signals.stop = { ...signals.stop, review: { run: record.traceId, word } }
+    return word
+  }
   const round = roundOfRecord(record)
   const seat = safeWord(a[A.agentName]) ?? safeWord(a[A.seat])
 
@@ -916,6 +1164,8 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.pause = null
       signals.stop = null
       signals.endedReady = false
+      signals.over = false
+      delete signals.checks
       // The resume is a watermark too: a signal recorded before it and delivered after it is not set again.
       markEnd()
     }
@@ -925,12 +1175,29 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       const startedAt = nanosToMs(record.startTime)
       const endedAt = nanosToMs(record.time)
       const outcome = a[A.roundOutcome]
-      next = withRound(next, round, (r) => ({
-        ...r,
-        endedAt: event.receivedAt,
-        wallMs: startedAt !== null && endedAt !== null && endedAt >= startedAt ? endedAt - startedAt : r.wallMs,
-        outcome: outcome === 'green' || outcome === 'changes_requested' || outcome === 'escalated' ? outcome : r.outcome
-      }))
+      next = withRound(next, round, (r) => {
+        // An earlier close delivered late says nothing about a round closed again since.
+        if (endedAt !== null && r.closedAt != null && endedAt < r.closedAt) return r
+        const workedSince = r.seats.some((s) => r.closedAt != null && (s.startedAt ?? 0) > r.closedAt)
+        // A resume closes what it finds open as stopped: with no turn since the earlier close, that result stands.
+        if (outcome === 'stopped' && r.closedAt != null && !workedSince) return r
+        // A round closed again runs from its first close's start; one closed once, from its own.
+        const openedAt = r.openedAt != null && startedAt !== null ? Math.min(r.openedAt, startedAt) : startedAt
+        const closed: RoundPicture = {
+          ...r,
+          openedAt,
+          closedAt: endedAt ?? r.closedAt,
+          endedAt: event.receivedAt,
+          wallMs: openedAt !== null && endedAt !== null && endedAt >= openedAt ? endedAt - openedAt : r.wallMs,
+          outcome:
+            outcome === 'green' || outcome === 'changes_requested' || outcome === 'escalated' ? outcome : r.outcome
+        }
+        if (closed.outcome === 'green') closed.greenClose = { wallMs: closed.wallMs, reviewedAfter: false }
+        else delete closed.greenClose
+        // A turn that started after this close, read before it, still holds the round open.
+        const turnAfter = Math.max(...r.seats.map((s) => s.startedAt ?? 0), 0)
+        return reopened(closed, turnAfter === 0 ? null : turnAfter)
+      })
     }
   } else if (record.name === E.agentStarted) {
     if (seat !== null) {
@@ -943,7 +1210,13 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
         // A turn starts here: its start is this record's time, and an end from an earlier turn of the seat is cleared.
         const startedAt = nanosToMs(record.time)
         next = withRound(next, round, (r) =>
-          withSeat({ ...r, agents: { ...r.agents, [seat]: 'working' } }, seat, 'working', { startedAt, endedAt: null })
+          reopened(
+            withSeat({ ...r, agents: { ...r.agents, [seat]: 'working' } }, seat, 'working', {
+              startedAt,
+              endedAt: null
+            }),
+            startedAt
+          )
         )
       }
     }
@@ -960,12 +1233,16 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
         next = withRound(next, round, (r) => {
           // A reviewer's verdict, read before its turn ended, is its seat's state: a finished turn never overwrites it.
           const verdictRead = after.seat === 'done' && r.reviewers.some((v) => v.role === role)
-          const state = verdictRead ? (r.seats.find((s) => s.seat === role)?.state ?? after.seat) : after.seat
+          // A reviewer that finished has approved nothing until its verdict is read.
+          const finished = after.seat === 'done' && role !== DEVELOPER_SEAT ? 'no_verdict' : after.seat
           const seatNow = r.seats.find((s) => s.seat === role)
+          // A seat still working has had no verdict read during this turn, whatever an earlier one gave.
+          const state = verdictRead && seatNow?.state !== 'working' ? (seatNow?.state ?? finished) : finished
           // The turn's end is the span's end; its start stays the started record's, else the span's own start.
           const times = {
             startedAt: seatNow?.startedAt ?? nanosToMs(record.startTime),
-            endedAt: nanosToMs(record.time)
+            endedAt: nanosToMs(record.time),
+            turnStartedAt: nanosToMs(record.startTime)
           }
           return withSeat({ ...r, agents: { ...r.agents, [role]: after.agent } }, role, state, times)
         })
@@ -1000,7 +1277,14 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       }))
     }
   } else if (record.name === E.reviewVerdicts) {
-    if (round !== null) next = withRound(next, round, (r) => verdictsOfRecord(r, record))
+    if (vibe) signals.reviewVerdicts = withReviewVerdicts(signals.reviewVerdicts, record)
+    const of = round ?? carriedOnRound(next, record)
+    if (of !== null) {
+      next = withRound(next, of, (r) => {
+        const read = verdictsOfRecord(r, record)
+        return round === null && r.greenClose ? { ...read, greenClose: { ...r.greenClose, reviewedAfter: true } } : read
+      })
+    }
   } else if (record.name === E.pauseStarted) {
     // Only a reason the narration's table or the loop's own person-needed codes know is kept; free text is not.
     const recorded = text(a[A.pauseWhy])
@@ -1033,32 +1317,68 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       markEnd()
     }
   } else if (record.name === E.exited) {
+    // A review's exit delivered behind a newer end of the task changes nothing, like its run's end.
+    if (vibe && late) return next
     const kind = text(a[A.exitKind])
     const reason = kind === null ? 'unknown' : (REASON_OF_EXIT_KIND[kind] ?? kind)
     signals.exit = { reason, lastDecision: safeWord(a[A.errorType]) ?? reason }
-    if (reason === 'finished') signals.endedReady = true
+    if (reason === 'finished') {
+      signals.endedReady = true
+      signals.over = true
+    }
+    if (vibe) {
+      // A newer review that crashed wrote no end of its own: the earlier review's stop no longer says where the task is.
+      const earlier = signals.stop?.review
+      const crashed = reason !== 'finished' && !isSessionRecord(record)
+      if (crashed && earlier && earlier.run !== record.traceId) signals.stop = null
+      noteReviewEnd()
+    }
     markEnd()
-  } else if (isSpanOf(record, S.run) && isVibeRecord(record)) {
+  } else if (isSpanOf(record, S.run) && vibe) {
     // A vibe task is reviewed by separate review runs, none of which writes a round: the newest review's end replaces
     // what an earlier review's end set, and an end delivered behind a newer end of the task changes nothing.
-    const outcome = a[A.runOutcome]
     if (!late && (outcome === 'ready' || outcome === 'stopped')) {
+      const word = noteReviewEnd()
       signals.endedReady = outcome === 'ready'
-      signals.stop = outcome === 'stopped' ? { condition: 'stopped' } : null
+      signals.over = outcome === 'ready'
+      signals.stop = outcome === 'stopped' ? { condition: 'stopped', review: { run: record.traceId, word } } : null
+      // A vibe review ends ready only once both approvals are posted, so a reviewer's finished turn here approved.
+      if (outcome === 'ready') next = { ...next, rounds: next.rounds.map(withApprovals) }
       markEnd()
     }
   } else if (isSpanOf(record, S.run)) {
-    if (a[A.runOutcome] === 'ready') {
+    if (outcome === 'ready') {
       signals.endedReady = true
+      signals.over = true
       markEnd()
-    } else if (a[A.runOutcome] === 'stopped' && signals.stop === null && !signals.endedReady) {
+    } else if (outcome === 'stopped' && signals.stop === null && !signals.endedReady) {
       signals.stop = { condition: 'stopped' }
       markEnd()
     }
   } else if (record.name === E.changeOpened) {
     next = { ...withPr(next, changeNumber(a[A.change])), prUrl: text(a[A.changeLink]) }
   } else if (record.name === E.changeConflicted) {
-    if (!late) signals.endedReady = false
+    if (!late) {
+      signals.endedReady = false
+      signals.over = false
+      delete signals.checks
+    }
+  } else if (record.name === E.stageChanged) {
+    // An approved run sent back to its developer, such as by a failed required check, is at work again and not ready.
+    if (!late && a[A.stageTo] === 'develop') {
+      signals.endedReady = false
+      signals.over = false
+      delete signals.checks
+    }
+  } else if (isSpanOf(record, S.checks) && a[A.checkWhere] === 'ci') {
+    // The pull request's own checks. The newest read stands, whenever it is delivered.
+    const result = a[A.result]
+    const at = nanosToMs(record.time) ?? event.receivedAt
+    if (
+      (result === 'green' || result === 'red' || result === 'pending' || result === 'skipped') &&
+      at >= (signals.checks?.at ?? 0)
+    )
+      signals.checks = { result, at }
   } else if (record.name === E.changeMerged || record.name === E.changeClosed) {
     signals.change = {
       state: record.name === E.changeMerged ? 'merged' : 'closed',
@@ -1305,8 +1625,11 @@ function addTerminal(task: TaskPicture, { record, position, receivedAt }: Record
   if (line == null) return next
   const open = next.terminalStage
   if (open && open.reported > (open.sealed ?? 0)) {
-    next = sealStageSteps(next, open, open.reported)
-    next.terminalStage = { ...open, sealed: open.reported }
+    // The clock ran ahead of the Log: a record written earlier keeps only the lines up to its own time.
+    const upTo = stageSteps(open, nanosToMs(record.time) ?? receivedAt, committedTerminalEnd(next))
+    if (upTo < open.reported) next.terminalRevision = (next.terminalRevision ?? 0) + 1
+    next = sealStageSteps(next, open, upTo)
+    next.terminalStage = { ...open, reported: upTo, sealed: upTo }
   }
   const n = committedTerminalEnd(next) + 1
   if (n > TERMINAL_CURSOR_MAX) return next
@@ -1339,11 +1662,13 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   if (known === undefined && record.traceId !== '' && read.loops[record.traceId] === id) {
     return read
   }
-  // A merged or closed record alone adds no row: a task the picture holds no other record of would have no title, no
-  // rounds and no pull request. It is held off the board, its end read, until another record of the task arrives.
-  const held = known === undefined ? read.endOnly?.[String(id)] : undefined
+  // Two kinds of task add no row, since it would have no title, no rounds and no pull request: one the picture holds
+  // only a merged or closed record of, and one it holds only an agent session's own records of. Each is held off the
+  // board, all of it read, until a record that is not of its kind arrives.
+  const held = known === undefined ? read.held?.[String(id)] : undefined
+  const heldEnded = held === undefined ? null : held.signals.change !== null
   const endRecord = record.name === E.changeMerged || record.name === E.changeClosed
-  const holdsEndOnly = known === undefined && endRecord
+  const holds = known === undefined && (endRecord ? heldEnded !== false : isSessionRecord(record) && heldEnded !== true)
   let task = known ?? held ?? newTask(id, event.receivedAt)
   // A run started on another trace begins the task over. A vibe task's review and session runs are traces of one task,
   // so a start of either joins what the other recorded (its pull request, its merge) and never begins it over.
@@ -1359,8 +1684,8 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   if (record.traceId !== '' && !task.loopIds.includes(record.traceId)) {
     task = { ...task, loopIds: [...task.loopIds, record.traceId] }
   }
-  const wasReady = task.signals.endedReady
-  task = readOtelRecord(task, record, event)
+  const wasReady = isReady(task)
+  task = withReadyRound(readOtelRecord(task, record, event))
   task = withReadyTime(task, wasReady, record, event)
   task = withWait(task, event.receivedAt)
   task = addStory(task, record, event)
@@ -1368,26 +1693,35 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
 
   const settled = settle(task, read.now)
   const left = hasLeft(settled, read.now)
-  const endOnly = withoutHeld(read.endOnly, id)
-  if (holdsEndOnly && !left) return { ...read, endOnly: { ...endOnly, [String(id)]: settled } }
+  const others = withoutHeld(read.held, id)
+  if (holds && !left) return { ...read, held: boundedHeld({ ...others, [String(id)]: settled }) }
   // The record's run belongs to the task; a task that was held also keeps the runs its held end was read on.
   const loops = withLoops(read.loops, held === undefined ? [record.traceId] : task.loopIds, id)
-  const others = read.tasks.filter((t) => t.task !== id)
-  const kept = left ? others : [...others, settled]
-  return withEndOnly({ ...read, loops, tasks: ordered(kept) }, endOnly)
+  const rest = read.tasks.filter((t) => t.task !== id)
+  const kept = left ? rest : [...rest, settled]
+  return withHeld({ ...read, loops, tasks: ordered(kept) }, others)
 }
 
-/** The picture holding the end-only tasks given; with no `endOnly` key at all when there are none. */
-function withEndOnly(picture: Picture, endOnly: Picture['endOnly']): Picture {
-  const { endOnly: _previous, ...rest } = picture
-  return endOnly === undefined ? rest : { ...rest, endOnly }
+/** The picture holding the off-board tasks given; with no `held` key at all when there are none. */
+function withHeld(picture: Picture, held: Picture['held']): Picture {
+  const { held: _previous, ...rest } = picture
+  return held === undefined ? rest : { ...rest, held }
 }
 
-/** The held end-only tasks without one task; absent when none is left. */
-function withoutHeld(endOnly: Picture['endOnly'], id: number): Picture['endOnly'] {
-  if (endOnly === undefined || !(String(id) in endOnly)) return endOnly
-  const { [String(id)]: _gone, ...rest } = endOnly
+/** The held tasks without one task; absent when none is left. */
+function withoutHeld(held: Picture['held'], id: number): Picture['held'] {
+  if (held === undefined || !(String(id) in held)) return held
+  const { [String(id)]: _gone, ...rest } = held
   return Object.keys(rest).length > 0 ? rest : undefined
+}
+
+/** The held tasks, those known only from session records kept to the newest `HELD_SESSION_TASKS_KEPT` by last sign. */
+function boundedHeld(held: Record<string, TaskPicture>): Record<string, TaskPicture> {
+  const sessions = Object.entries(held).filter(([, task]) => task.signals.change === null)
+  if (sessions.length <= HELD_SESSION_TASKS_KEPT) return held
+  sessions.sort(([, a], [, b]) => a.lastSign - b.lastSign)
+  const dropped = new Set(sessions.slice(0, sessions.length - HELD_SESSION_TASKS_KEPT).map(([key]) => key))
+  return Object.fromEntries(Object.entries(held).filter(([key]) => !dropped.has(key)))
 }
 
 /** The loops map with each of the runs given belonging to the task; the same map when it already says so. */

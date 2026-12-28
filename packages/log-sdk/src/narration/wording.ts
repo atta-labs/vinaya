@@ -235,11 +235,17 @@ export function verdictsLine(detail: {
     const who = parts.length === 0 ? startOfSentence(entry.subject) : entry.subject
     if (entry.outcome === 'approve') parts.push(`${who} approved`)
     else if (entry.outcome === 'changes_requested')
-      parts.push(`${who} asked for changes (${entry.blockers ?? 0} blocking)`)
+      parts.push(`${who} asked for changes${entry.blockers === null ? '' : ` (${entry.blockers} blocking)`}`)
     else if (entry.outcome === 'not_reviewed') parts.push(`${who} did not review`)
   }
   const approved = detail.allApprove
-  const text = parts.length > 0 ? parts.join('; ') : approved ? 'approved' : `${detail.blockers ?? 0} blocking`
+  const total = detail.blockers === null ? 'blocking count unknown' : `${detail.blockers} blocking`
+  // A count the record gives for the whole round only is said once, for the round: it is no seat's own.
+  const unshared = detail.reviewers.some(
+    ({ outcome, blockers }) => outcome === 'changes_requested' && blockers === null
+  )
+  if (unshared && detail.blockers) parts.push(`${total} in all`)
+  const text = parts.length > 0 ? parts.join('; ') : approved ? 'approved' : total
   return { kind: approved ? 'done' : 'information', text: `${label} verdicts: ${text}.` }
 }
 
@@ -265,6 +271,12 @@ export function roundEndedLine(detail: {
   }
 }
 
+/** How a review run that posted no verdicts ended, by the error its exit names. The cause itself is not recorded. */
+const REVIEW_ENDINGS: Readonly<Record<string, string | undefined>> = {
+  review_refused: 'The review ended without both approvals.',
+  review_failed: 'The review stopped before it was complete. Why is not recorded.'
+}
+
 export function driverExitedLine(detail: {
   reason: unknown
   exitCode: number | null
@@ -278,17 +290,41 @@ export function driverExitedLine(detail: {
       return { kind: 'paused', text: `The driver stopped because the loop paused${exitWords}.` }
     case 'reexec':
       return { kind: 'information', text: 'The driver restarted itself on updated code.' }
-    case 'error':
+    case 'error': {
+      const plain = REVIEW_ENDINGS[detail.errorClass ?? '']
+      if (plain !== undefined) return { kind: 'failed', text: plain }
       return {
         kind: 'failed',
         text: `The driver stopped on an error${detail.errorClass ? ` (${detail.errorClass})` : ''}${exitWords}.`
       }
+    }
     case 'signal':
       return { kind: 'failed', text: `The driver was stopped by a signal${exitWords}.` }
     default: {
       const named = codeOf(detail.reason)
       return { kind: 'information', text: `The driver exited${named === null ? '' : `: ${named}`}${exitWords}.` }
     }
+  }
+}
+
+const SEND_BACK_WORDS: Readonly<Record<string, string>> = {
+  'review-remark': "a reviewer's remark",
+  'round-test': "a test of the round's own run failed",
+  'local-checks': 'the local checks failed before any review',
+  'refused-push': 'the push was refused',
+  'red-ci': 'a check on the code host failed',
+  conflict: 'it conflicts with the default branch',
+  'live-check': 'a live check failed',
+  'person-decision': 'a person sent it back',
+  'no-result': 'the turn gave no usable result'
+}
+
+export function sentBackLine(round: number | null, cause: string | null): NarrationLine {
+  const words =
+    cause !== null && Object.hasOwn(SEND_BACK_WORDS, cause) ? SEND_BACK_WORDS[cause] : 'the cause is not known'
+  return {
+    kind: 'working',
+    text: `${round === null ? 'The round' : `Round ${round}`} was sent back to the Developer: ${words}.`
   }
 }
 

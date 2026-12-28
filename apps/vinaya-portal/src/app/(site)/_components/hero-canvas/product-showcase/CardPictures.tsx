@@ -1,15 +1,15 @@
 'use client'
 
-import { cn, Text } from '@vinaya/ui'
+import { cn, Text, STATION_ONE_INK as ONE_INK, STATION_TONES as TILE, WireLight } from '@vinaya/ui'
 import { Check, GitMerge, Pause, Play, Wrench } from 'lucide-react'
 import { animate, type MotionValue, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import { NamedIcon } from '../../icons'
+import { ShippingIcon } from '../../icons/topics'
 import { PIPE } from '../../hero-factory/deploy'
 import { TUBE } from '../../hero-factory/deploy-pipe'
 import { move } from '../../hero-spec/motion'
-import { type At, ONE_INK, TILE } from './HarnessShot'
-import { WireLight } from './line-parts'
+import type { At } from './HarnessShot'
 
 /* The landing cards' pictures, one to a product: a few large shapes and at most three words, still until the
    card is pointed at or focused from the keyboard, and then one quiet motion. They are
@@ -182,7 +182,7 @@ function Reworded({
 }
 
 /** A large tile with one drawing in it, in a station's inks, or in the accent for what is proposed. */
-function Tile({ at, children }: { at: At | 'proposed'; children: ReactNode }) {
+function Tile({ at, children }: { at: At | 'finished' | 'proposed'; children: ReactNode }) {
   return (
     <span
       className={cn(
@@ -292,13 +292,16 @@ const LIGHT_AT = 46
 /** What the light goes in one round: all of the way, and its own length out of sight. */
 const LIGHT_ROUND = 100 + 46
 
+/** Shipped code's blue: the theme's blue is its second series colour in light and its third in dark. */
+const SHIPPED = 'border-chart-2 bg-chart-2/10 text-chart-2 dark:border-chart-3 dark:bg-chart-3/10 dark:text-chart-3'
+
 /** The Factory: a document, one flat pipe, shipped code. The pipe has the measures of the Factory page's (deploy-pipe.js).
- * Pointed at, the light runs on into the shipped code, which lights as it takes it in, and another comes from the
- * document. */
+ * Pointed at, the light runs on into the shipped code, whose grey ship turns blue as it takes it in and grey again before
+ * the next one comes from the document. */
 export function FactoryPicture() {
   const { ref, pointed } = usePointed<HTMLDivElement>()
   const run = useRun('loop', pointed)
-  const taken = useTransform(run, (at) => swell(at, 0.25, 0.75))
+  const taken = useTransform(run, [0.25, 0.45, 0.75, 1], [0, 1, 1, 0])
   const strokeDashoffset = useTransform(run, (at) => {
     const gone = at * LIGHT_ROUND
     // once it is wholly in the shipped code it is behind the document
@@ -349,9 +352,11 @@ export function FactoryPicture() {
           ))}
         </motion.g>
       </svg>
-      <Tile at='done'>
-        <Turned opacity={taken} className='border-success bg-success/20' />
-        <GitMerge {...MARK} />
+      <Tile at='finished'>
+        <ShippingIcon className='size-11' />
+        <Turned opacity={taken} className={SHIPPED}>
+          <ShippingIcon className='size-11' />
+        </Turned>
       </Tile>
     </Picture>
   )

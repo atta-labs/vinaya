@@ -704,7 +704,8 @@ const ROUND_AND_CHANGE_EVENTS: ReadonlySet<string> = new Set([
   'ci_result_read',
   'pr_opened',
   'conflict_reentry',
-  'unpushed_work_resume'
+  'unpushed_work_resume',
+  'sent_back'
 ])
 
 /** Whether `event` is a run lifecycle event: one the process writes through the run's Log handle. */

@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 import { SPAN_NAMES as S, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk/catalogue'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
-import { type RunSummary, summarizeRun } from '../statistics/summary'
+import { type RunSummary, stretchesOf, summarizeRun } from '../statistics/summary'
 import {
   computeFindings,
   DEFAULT_THRESHOLDS,
@@ -206,7 +206,10 @@ export function parseKey(text: string, name: string): ExamKey {
   return { problems }
 }
 
-/** Single tool calls and step starts feed no finding and are most of the volume, so a replay leaves them out. */
+/**
+ * Single tool calls and step starts feed no finding by themselves and are most of the volume, so a replay leaves them
+ * out. They do show a run at work, so the stretches without a record are read from all records.
+ */
 function replayed(record: OtelRecord): boolean {
   if (record.name === E.stepStarted) return false
   return !(record.name === S.step || record.name.startsWith(`${S.step} `))
@@ -225,10 +228,7 @@ export function replayFindings(
 ): Moment[] {
   const states = runs.map((records) => {
     // A time of zero is an unset one: nothing says the record was written by any moment.
-    const timed = records
-      .filter(replayed)
-      .map((record) => ({ record, time: BigInt(record.time) }))
-      .filter((entry) => entry.time > 0n)
+    const timed = records.map((record) => ({ record, time: BigInt(record.time) })).filter((entry) => entry.time > 0n)
     const times = timed.map((entry) => entry.time).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     return { timed, times, inside: 0, summary: null as RunSummary | null }
   })
@@ -241,7 +241,9 @@ export function replayFindings(
       while (inside < state.times.length && (state.times[inside] as bigint) <= limit) inside += 1
       if (inside === state.inside) continue
       state.inside = inside
-      state.summary = summarizeRun(state.timed.filter((e) => e.time <= limit).map((e) => e.record))
+      const written = state.timed.filter((e) => e.time <= limit).map((e) => e.record)
+      const summary = summarizeRun(written.filter(replayed))
+      state.summary = summary === null ? null : { ...summary, stretches: stretchesOf(written) }
       changed = true
     }
     if (changed) {

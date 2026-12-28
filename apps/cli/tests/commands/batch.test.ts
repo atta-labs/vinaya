@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { batchRunCommand } from '../../src/commands/batch.js'
+import { batchRunCommand, batchStatusCommand } from '../../src/commands/batch.js'
 
 type Run = Parameters<typeof batchRunCommand>[1]
 
@@ -57,5 +57,67 @@ describe('batch run command', () => {
     expect(inputs).toEqual([{ tranche: 'plan', agent: 'claude', model: undefined, effort: undefined }])
     expect(JSON.parse(out.join('\n'))).toEqual({ id: 'batch-1' })
     expect(process.exitCode).toBe(3)
+  })
+})
+
+describe('batch run over every plan', () => {
+  test('every plan: --all --dry-run is accepted without a plan name and prints the table', async () => {
+    const inputs: unknown[] = []
+    await batchRunCommand(['--all', '--dry-run', '--capacity', '2'], async (input, hooks) => {
+      inputs.push(input)
+      hooks.onTable('the table')
+      return { exitCode: 0 }
+    })
+    expect(inputs).toEqual([{ all: true, capacity: 2 }])
+    expect(out).toEqual(['the table'])
+    expect(process.exitCode ?? 0).toBe(0)
+  })
+
+  for (const [args, message] of [
+    [['plan', '--agent', 'claude', '--dry-run'], '--dry-run works only together with --all.'],
+    [['--all'], '--agent requires claude or codex.'],
+    [['plan', '--all', '--dry-run'], '--all takes every plan: it takes no tranche slug.']
+  ] as const) {
+    test(`every plan: ${args.join(' ')} is refused and names what is wrong`, async () => {
+      let ran = false
+      await batchRunCommand([...args], async () => {
+        ran = true
+        return { exitCode: 0 }
+      })
+      expect(err.join('\n')).toContain(message)
+      expect(process.exitCode).toBe(2)
+      expect(ran).toBe(false)
+    })
+  }
+})
+
+describe('the batch over every plan', () => {
+  test('every plan: --all --agent runs the batch with the options of a batch of one plan', async () => {
+    const inputs: unknown[] = []
+    await batchRunCommand(['--all', '--agent', 'codex', '--capacity', '2', '--background'], async (input, hooks) => {
+      inputs.push(input)
+      hooks.onBackground({ pid: 7, logFile: null, started: true })
+      return { exitCode: 0 }
+    })
+    expect(inputs).toEqual([
+      { all: true, agent: 'codex', model: undefined, effort: undefined, capacity: 2, background: true }
+    ])
+    expect(out.join('\n')).toContain('process 7')
+    expect(process.exitCode ?? 0).toBe(0)
+  })
+
+  test('every plan: status --all reads the batch over every plan and takes no plan name', async () => {
+    const asked: [string | null, boolean][] = []
+    const read = async (tranche: string | null, json: boolean) => {
+      asked.push([tranche, json])
+      return 'rows'
+    }
+    await batchStatusCommand(['--all', '--json'], read)
+    expect(asked).toEqual([[null, true]])
+    expect(out).toEqual(['rows'])
+    await batchStatusCommand(['--all', 'plan'], read)
+    expect(err.join('\n')).toContain('--all takes every plan: it takes no tranche slug.')
+    expect(process.exitCode).toBe(2)
+    expect(asked).toHaveLength(1)
   })
 })

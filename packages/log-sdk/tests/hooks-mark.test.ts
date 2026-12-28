@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test'
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ATTRIBUTE_NAMES as A } from '../src/contract/catalogue.js'
 import { traceIdFor } from '../src/contract/ids.js'
-import { hookRunId } from '../src/hooks/core.js'
+import { clearSessionMark, hookRunId, MARK_CHECK_MS } from '../src/hooks/core.js'
+import { createFolderSource } from '../src/reader/folder-source.js'
 import { fixture } from './bin-fixture.js'
 
 const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
@@ -165,6 +167,147 @@ test('a live record entry not shaped as a session run id is never counted or mar
     const result = c.mark(work)
     expect(result.code).toBe(0)
     expect(result.stdout).toContain(hookRunId('codex', 'one'))
+  } finally {
+    c.clean()
+  }
+}, 60_000)
+
+/** A session's hooks in a repository whose `gh` answers with one pull request of the marked Issue's task branch. */
+function withForge(host: 'claude-code' | 'codex') {
+  const log = fixture()
+  const bin = join(log.cwd, 'fake-bin')
+  mkdirSync(bin)
+  const answer = join(log.cwd, 'pulls.json')
+  const asked = join(log.cwd, 'gh-asked')
+  // The answer is read before the ask is written down: a test that sees the ask may change the answer at once.
+  const stub = `#!/bin/sh\nsaid=$(cat '${answer}')\necho "$@" >> '${asked}'\nprintf '%s' "$said"\n`
+  writeFileSync(join(bin, 'gh'), stub, { mode: 0o755 })
+  const { CLAUDE_CODE_SESSION_ID: _id, CLAUDE_PROJECT_DIR: _dir, ...rest } = process.env
+  const env = {
+    ...rest,
+    PATH: [bin, process.env.PATH].join(delimiter),
+    VINAYA_REPO: 'acme/widgets',
+    VINAYA_WORK_REF: '',
+    VINAYA_LOG_FORGE_SYNC: '',
+    ...(host === 'claude-code' ? { CLAUDE_PROJECT_DIR: log.cwd } : {})
+  }
+  const runId = hookRunId(host, 'one')
+  const folder = () => {
+    const logs = join(log.folder, '..')
+    return join(logs, readdirSync(logs)[0] ?? '')
+  }
+  const run = async (args: string[], stdin = '') => {
+    const child = Bun.spawn([process.execPath, entry, ...args], {
+      cwd: log.cwd,
+      env,
+      stdin: Buffer.from(stdin),
+      stdout: 'pipe',
+      stderr: 'pipe'
+    })
+    const [status, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+    expect({ status, stderr }).toEqual({ status: 0, stderr: '' })
+  }
+  return {
+    ...log,
+    runId,
+    folder,
+    hook: (event: string, more: object = {}) =>
+      run(['hook', host], JSON.stringify({ hook_event_name: event, session_id: 'one', model: 'm', ...more })),
+    mark: (ref: string) => run(['mark', '--work', ref, '--workflow', 'vibe']),
+    forgeSays: (state: 'OPEN' | 'MERGED' | 'CLOSED') =>
+      writeFileSync(
+        answer,
+        JSON.stringify([
+          { number: 7, url: 'u', state, headRefOid: 'a', baseRefName: 'main', createdAt: '2026-01-01T00:00:00Z' }
+        ])
+      ),
+    asks: () => (existsSync(asked) ? readFileSync(asked, 'utf8').trim().split('\n') : []),
+    marked: () => JSON.parse(readFileSync(join(folder(), '.hook-state', `${runId}.json`), 'utf8')).mark,
+    records: async () => (await createFolderSource({ runId, folder: folder() }).read()).records
+  }
+}
+
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 20_000
+  while (!condition() && Date.now() < deadline) await Bun.sleep(50)
+  expect(condition()).toBe(true)
+}
+
+const call = (id: string) => ({ tool_name: 'Bash', tool_use_id: id, tool_input: { command: 'ls' } })
+
+for (const host of ['claude-code', 'codex'] as const) {
+  test(`${host}: a tool call finds the marked Issue's pull request merged elsewhere, and later records carry no work`, async () => {
+    const c = withForge(host)
+    try {
+      await c.hook('SessionStart')
+      await c.hook('UserPromptSubmit')
+      await c.mark('acme/widgets#12')
+      c.forgeSays('OPEN')
+      await c.hook('PreToolUse', call('open'))
+      await until(() => c.asks().length === 1)
+      expect(c.asks()[0]).toContain('pr list --repo acme/widgets --head task/issue-12 --state all')
+
+      // The forge is not asked again at once, however many tools are called.
+      c.forgeSays('MERGED')
+      const stamp = join(c.folder(), '.hook-state', `${c.runId}.mark-checked`)
+      await c.hook('PostToolUse', call('open'))
+      await Bun.sleep(1500)
+      expect(c.asks().length).toBe(1)
+      expect(c.marked()).toEqual({ workRef: 'acme/widgets#12', workflow: 'vibe' })
+
+      const past = new Date(Date.now() - MARK_CHECK_MS - 1000)
+      utimesSync(stamp, past, past)
+      await c.hook('PreToolUse', call('merged'))
+      await until(() => c.marked() === undefined)
+
+      await c.hook('PreToolUse', call('after'))
+      await c.hook('PostToolUse', call('after'))
+      const steps = (await c.records()).filter((r) => r.attributes[A.toolCallId] !== undefined)
+      const workOf = (id: string) =>
+        steps
+          .filter((r) => r.attributes[A.toolCallId] === id)
+          .map((r) => [r.attributes[A.workRef], r.attributes[A.workflowName]])
+      expect(workOf('open')).toEqual([
+        ['acme/widgets#12', 'vibe'],
+        ['acme/widgets#12', 'vibe']
+      ])
+      expect(workOf('after')).toEqual([
+        [undefined, undefined],
+        [undefined, undefined]
+      ])
+      // Work shipped next marks the session again.
+      await c.mark('acme/widgets#13')
+      expect(c.marked()).toEqual({ workRef: 'acme/widgets#13', workflow: 'vibe' })
+    } finally {
+      c.clean()
+    }
+  }, 60_000)
+
+  test(`${host}: a turn that ends with no recorded branch still ends the mark of an Issue whose pull request closed`, async () => {
+    const c = withForge(host)
+    try {
+      await c.hook('SessionStart')
+      await c.hook('UserPromptSubmit')
+      await c.mark('acme/widgets#12')
+      c.forgeSays('CLOSED')
+      await c.hook('Stop')
+      await until(() => c.marked() === undefined)
+    } finally {
+      c.clean()
+    }
+  }, 60_000)
+}
+
+test('only the mark whose work ended is taken off: a session marked with other work meanwhile keeps it', async () => {
+  const c = checkout()
+  try {
+    await c.hook('codex', 'UserPromptSubmit', 'one')
+    expect(c.mark(work).code).toBe(0)
+    const runId = hookRunId('codex', 'one')
+    expect(await clearSessionMark(c.folder, runId, { workRef: 'acme/widgets#11', workflow: 'vibe' })).toBe(false)
+    expect(c.state(runId).mark).toEqual({ workRef: 'acme/widgets#12', workflow: 'vibe' })
+    expect(await clearSessionMark(c.folder, runId, { workRef: 'acme/widgets#12', workflow: 'vibe' })).toBe(true)
+    expect(c.state(runId).mark).toBeUndefined()
   } finally {
     c.clean()
   }

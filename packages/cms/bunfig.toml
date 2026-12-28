@@ -1,0 +1,3 @@
+# A test run carries no Log server credential (Bun reads this file only from the folder the run starts in).
+[test]
+preload = "../../scripts/test-no-log-token.ts"

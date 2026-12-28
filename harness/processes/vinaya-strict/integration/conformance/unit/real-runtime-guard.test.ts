@@ -65,6 +65,7 @@ import { CLI_OPERATION_STREAM } from '@harness/kernel/log/client/cli-operation-l
 import { type BatchScope, PLAN_DRAFTS_DIRNAME, runPath } from '@harness/kernel/run-paths'
 import { STATISTICS_DIRNAME } from '@harness/kernel/telemetry/statistics/store'
 import { refusalLedgerPath } from '@harness/workflow/executing/actions'
+import { runWordsPath } from '@harness/workflow/executing/run-words'
 import {
   generatedOutputEvidencePath,
   generatedOutputObservationsPath
@@ -918,6 +919,7 @@ describe('real runtime directory guard', () => {
         join('logs', 'ran.ndjson'),
         join('logs', 'owner-repo', 'ran.ndjson'),
         join('developer-refusals', 'ran.jsonl'),
+        join('run-words', 'ran.jsonl'),
         join('generated-output', 'ran.jsonl'),
         join('generated-output', 'ran.observations.jsonl')
       ])
@@ -951,6 +953,7 @@ describe('real runtime directory guard', () => {
   /** Each per-task store's path for `task`, built by its real writer's own path function. */
   const storeWriterPaths = (root: string, task: string): string[] => [
     refusalLedgerPath(root, Number(task)),
+    runWordsPath(root, Number(task)),
     generatedOutputEvidencePath(root, task),
     generatedOutputObservationsPath(root, task)
   ]

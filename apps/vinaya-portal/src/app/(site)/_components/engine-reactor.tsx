@@ -1,7 +1,17 @@
 'use client'
 
-import { FINE, Glyph, type GlyphAlign, type GlyphWeight, type IconSize, LINE, MARK, SIGNATURE } from '@vinaya/ui'
-import { motion, useReducedMotion } from 'motion/react'
+import {
+  FINE,
+  Glyph,
+  type GlyphAlign,
+  type GlyphWeight,
+  type IconSize,
+  LINE,
+  MARK,
+  SIGNATURE,
+  useIconStill
+} from '@vinaya/ui'
+import { motion } from 'motion/react'
 import { useId } from 'react'
 
 /**
@@ -99,7 +109,7 @@ export function EngineReactor({
   /** shown on and holding still, as under reduced motion */
   still?: boolean
 }) {
-  const reduced = Boolean(useReducedMotion()) || still
+  const reduced = useIconStill(still)
   const compact = size === 'row' || size === 'sidebar'
   const large = stroke === 'light'
   const core = large ? CORE_LARGE : CORE_ROUND

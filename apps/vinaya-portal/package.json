@@ -15,6 +15,8 @@
     "@vercel/analytics": "^2.0.1",
     "@vinaya/cms": "workspace:*",
     "@vinaya/mission-control": "workspace:*",
+    "@vinaya/mission-control-reading": "workspace:*",
+    "@vinaya/statistics-reading": "workspace:*",
     "@vinaya/ui": "workspace:*",
     "culori": "^4.0.2",
     "lucide-react": "^1.7.0",
@@ -32,6 +34,7 @@
     "@vinaya/statistics": "workspace:*"
   },
   "devDependencies": {
+    "@attalabs/vinaya-log-sdk": "workspace:*",
     "@types/culori": "^4.0.0",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.0.0",

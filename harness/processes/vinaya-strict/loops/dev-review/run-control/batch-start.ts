@@ -19,6 +19,7 @@ import {
   type BatchIdentity,
   type BatchRecord,
   type BatchTask,
+  EVERY_PLAN_BATCH,
   existingBatch,
   readBatchCompletion,
   readBatchRecord,
@@ -54,11 +55,11 @@ type BatchStartDeps = {
 type OpenTask = Task & { issue: number }
 type TrancheSnapshot = Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
 
-function escapeDiagnostic(text: string): string {
+export function escapeDiagnostic(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`)
 }
 
-function validatePlan(tranche: string, snapshot: TrancheSnapshot) {
+export function validatePlan(tranche: string, snapshot: TrancheSnapshot) {
   const { openIssues } = snapshot
   const open = (task: Task): task is OpenTask => task.issue !== null && openIssues.has(task.issue)
   const { tasks, conflicts } = resolveDuplicateTasks(snapshot.tranche.tasks, (issue) => openIssues.has(issue))
@@ -222,4 +223,26 @@ export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): 
     batchId: fresh.id
   })
   return fresh
+}
+
+/**
+ * Reserve the batch over every plan on this host. Its record starts with no task: each reading of the code host adds
+ * the open tasks of every published plan. It never completes, so its options stay as first recorded.
+ */
+export function startEveryPlanBatch(
+  input: Omit<BatchStartInput, 'tranche'>,
+  deps: Pick<BatchStartDeps, 'runtimeDir' | 'repo' | 'maxCapacity' | 'onCreated'>
+): BatchRecord {
+  const capacity = input.capacity ?? DEFAULT_BATCH_CAPACITY
+  if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Batch capacity must be a positive integer.')
+  const maxCapacity = deps.maxCapacity ?? DEFAULT_BATCH_CAPACITY
+  const capacityError =
+    capacity > maxCapacity
+      ? `Batch capacity ${capacity} exceeds the configured maximum (batch.maxCapacity = ${maxCapacity}).`
+      : undefined
+  const identity = { ...input, tranche: EVERY_PLAN_BATCH, capacity }
+  const existing = existingBatch(deps.runtimeDir, deps.repo, identity, capacityError)
+  if (existing) return existing
+  if (capacityError) throw new Error(capacityError)
+  return recordBatch(deps.runtimeDir, deps.repo, identity, [], deps.onCreated)
 }

@@ -102,7 +102,7 @@ function startForgeSync(repoRoot: string, runId: string): void {
     child.on('error', () => {})
     child.unref()
   } catch {
-    // The sync is tried again at the next turn's end and by `vinaya-log forge sync`.
+    // The sync is tried again at a later hook and by `vinaya-log forge sync`.
   }
 }
 

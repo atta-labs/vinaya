@@ -67,6 +67,7 @@ describe('router -> COMMANDS coverage', () => {
         'stats',
         'findings',
         'council investigate',
+        'council next',
         'council list',
         'council show',
         'council decide',
@@ -75,6 +76,7 @@ describe('router -> COMMANDS coverage', () => {
         'new noop-check',
         'new role',
         'pr rule',
+        'task continue',
         'task rule',
         'task run',
         'task status',
@@ -121,6 +123,12 @@ describe('COMMANDS -> needs declaration', () => {
     expect(needs('task status')).toEqual(['forge'])
     expect(needs('doctrine')).toEqual([])
   })
+})
+
+it('task continue is in the list of commands with its flag', () => {
+  const command = COMMANDS.find((c) => c.name === 'task continue')
+  expect(command?.status).toBe('shipped')
+  expect(command?.flags?.map((f) => f.flag)).toEqual(['--list'])
 })
 
 describe('task command group help', () => {

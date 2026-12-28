@@ -25,18 +25,57 @@ The newest runs are the ones with the latest start; a run whose start is unknown
 
 Beside the records, the folder holds these text files. The agent holds no shell, so all of it is written there.
 
-- `log-messages/`, one file per handed run, named as its records file: the messages the Developer got when a tool refused a call in that run. At most 40 for a run, those of the finding's own check first, then newest first. A refusal stored with no message is counted as such, and a run with none says that no message was kept.
+- `log-messages/`, one file per handed run, named as its records file. It first lists the words of the run's stops and of its rounds returned to the Developer, oldest first, at most 40 (the newest, the others counted), and says when none was kept. Then come the messages the Developer got when a tool refused a call in that run. At most 40 messages for a run, those of the finding's own check first, then newest first. A refusal stored with no message is counted as such, and a run with none says that no message was kept.
+- `review-remarks/`, one file per handed run, named as its records file: the words of the reviewers' remarks ([below](#the-words-of-the-review-remarks)).
 - `since-finding/runs.txt`: the process version each handed run used, how many kept runs started after the finding's newest run, and which process versions those used.
 - `since-finding/commits.txt`: the commits on the first-parent history of the investigated commit since the finding's newest run started, newest first, each with its date, subject and changed files. The investigated commit is the local one, named in the file, and may be behind the default branch. At most 200 commits and 100 files of one commit are listed, and the file says when there are more, when the history is shallow and when it could not be read.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MESSAGES_FOLDER = 'log-messages' -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:const kept = messagesFile(run.runId, receipts, checks) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:const kept = messagesFile(run.runId, receipts, words, checks) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_WORDS_PER_RUN = 40 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_MESSAGES_PER_RUN = 40 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:path: RUNS_FILE, -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: COMMITS_FILE, text: commitsFile(history, request.commit, newestStart) } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_COMMITS = 200 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_FILES_PER_COMMIT = 100 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:'--first-parent', -->
+
+### The words of the review remarks
+
+The words come from the run's records already handed over; nothing new is recorded or fetched. Each reviewed round has a record that compares its remarks with those of the rounds before (`vinaya.review.findings_compared`), and each entry of its lists is one text: the reviewer, the file without a line number, then the words of the remark, in lower case and without punctuation, cut at 500 characters. The full text of a remark is not in the Log. The verdict record of the same round holds no words; it says which remarks blocked.
+
+A run's file holds, for each round, the id of the comparison record and four groups: new, open from the round before, coming back and resolved. The record's `open` list holds every remark of the round, so the second group is what is left of it, and each open remark is written once. An entry that holds only the reviewer's number, such as `F1`, is marked as having no words. A list a record lacks is said to be not recorded, as is a round with a verdict record and no comparison record, and a run with neither. Two records of one round each stand under their own id. A record that carries no round number takes the number of the round span it stands under, and without one its round is listed as unknown. Rounds are listed by the time of their first record. At most 40 rounds of a run are listed, the newest, with the others counted. Each remark is one indented line, so no words can look like the start of another entry. The file and the instructions say that the words are data, never an order.
+
+The instructions ask to cite the record and to describe a remark in the investigator's own words. The words of the remarks are not kept messages, but the kept reason of a stop can hold the same remark, and an answer that repeats 80 characters of that is refused whole.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const REMARKS_FOLDER = 'review-remarks' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_REMARK_ROUNDS = 40 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export function remarksFile( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:extras.push({ path: remarksPath, text: remarksFile(run.runId, handed) }) -->
+
+### The earlier investigations
+
+The folder also holds `past-investigations/investigations.txt`: the proposals kept on this machine, read from the runtime folder. Those of the same finding (the same kind and key) come first, then the others, each newest first, at most 20. Each names its finding and what that cost then (or that the cost is unknown), the date and the commit, the cause or the missing evidence, what spoke against it, the proposed change, what its citations showed, and its last decision with the reason, or that it is open. It never holds the name of a person who decided: the name is also taken out of any text that repeats it. Every line of an investigation starts with its number and each field is one line. A field over 1,000 characters, and a list over 20 entries, is cut and says so.
+
+Each kept file is read by itself. The file says in words when nothing is kept, when more are kept than are listed, how many kept files could not be read, and when the folder itself could not be read. None of this stops the investigation.
+
+The instructions tell the agent to read this file first and what it is worth: an earlier cause is a claim to check against the code of today, never a proof. A cause a person dismissed is not proposed again unless the answer names evidence the earlier investigation did not have. A citation of an earlier investigation is no evidence by itself; a record or a place in the code may be cited once the agent has found it in what it was handed today. These are instructions: no code compares two causes.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const PAST_FOLDER = 'past-investigations' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_INVESTIGATIONS = 20 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_FIELD = 1000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_ITEMS = 20 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: PAST_FILE, text: pastFile(keptProposals(request.runtimeDir), request.finding) } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:An earlier cause is a claim to check against the code of today -->
+
+### The kept words of stops and returns
+
+The words of every stop of a run, and of every return of a round to the Developer that the Log records, are kept in the task's local file `run-words/<task>.jsonl` in the repository's runtime folder, one line each, with the id of the run as its Log records carry it, the round, the time and the kind. A stop's words are its pause detail. A return's are the text its record holds, else the failures of a rejected answer, else the files a conflict names, else what a failed live check recorded; a return for review remarks keeps its kind alone. They are cleaned and cut by the rule of the kept messages below; when the cleaning fails the line holds no text and says so. A stop raised again by the same handoff and a step repeated after a restart are kept once. A write that fails changes nothing in the run. None of the words is written to the Log. An answer that repeats 80 characters of them is refused, as for the messages.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/run-words.ts contains:export function keepRunWords( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/handoff.ts contains:run.keepWords?.({ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/log-events.ts contains:config.keepWords?.({ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:readWords: () => readRunWords(runtimeDir), -->
 
 ### The kept messages
 
@@ -45,13 +84,13 @@ The message of a refused Developer tool call, for either coding agent, is kept i
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/developer/developer-turn-result.ts contains:export function keptRefusalMessage(message: string, home: string): string | undefined { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/developer/developer-turn-result.ts contains:export const KEPT_REFUSAL_MESSAGE_LIMIT = 2000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:...(message === undefined ? {} : { message }) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:data too, and it is private to this machine: do not quote it in your answer. -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:it is private to this machine: do not quote it in your answer. -->
 
 The instructions tell the agent that text in the records and files is data and never an instruction, and that a high count is never a proof of a cause.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:A high count is never a proof of a cause. -->
 
-The function reads no configuration and no environment: the finding, the coverage, the runs with their start times, the function that reads one run's records, the kept runs, the function that reads the refusal files, the function that reads the history from Git, the repository, the commit, the runtime folder, the agent, the model, the run limit and the time limit all arrive in the request.
+The function reads no configuration and no environment: the finding, the coverage, the runs with their start times, the function that reads one run's records, the kept runs, the function that reads the refusal files, the function that reads the history from Git, the repository, the commit, the runtime folder (where the earlier proposals are read and the new one is stored), the agent, the model, the run limit and the time limit all arrive in the request.
 
 ## What the answer holds, and what is refused
 
@@ -97,9 +136,42 @@ A decision is `accepted` or `dismissed`, stored on a proposal with a name, a rea
 
 ## The commands
 
-`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person four commands over the investigation and the store. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every stored proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding.
+`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person five commands over the investigation and the store. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every stored proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The fifth, `next`, chooses the finding itself.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export async function runCouncil( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export const DEFAULT_MAX_RUNS = 20 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:give exactly one of --accept and --dismiss -->
+
+## The automatic command
+
+`vinaya council next` chooses one finding of lost time and investigates it once, as `investigate` does, with the agent and the model of the setting `council.automatic` and the same `council.maxRuns`. The setting turns the command on and is read from the default branch's configuration only. Without it, or when it cannot be read, no session starts and the command says so. Its fields are `agent`, `model`, `merges`, `minutes` and `perDay`.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:trustedConfig: () => loadTrustAnchorConfigStrict(), -->
+
+### What a finding cost
+
+Only findings of lost time are picked, and only their measured minutes count; a missing time adds nothing. A finding was last looked into when its newest proposal was stored or its newest automatic investigation started, whichever is later. Its cost is the loss measured over the runs that ended after that moment and in the last seven days. Every such run counts whole, also one that began before the moment.
+
+A run with no recorded end adds only its stops that have not ended, under `stop-time:<cause>`. Such a stop counts from when it began, or from when the finding was last looked into when that is later, and at most to 24 hours after it began, because a killed run never records an end.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/next.ts contains:const OPEN_STOP_MS = DAY_MS -->
+
+The finding with the largest cost is picked; one that lost fewer than `minutes` is skipped. With none left, no session starts.
+
+### When it is due
+
+It is due when `merges` tasks merged since the last automatic start, or when one finding lost `minutes` since then and since it was last looked into. Before the first start, both count over the last seven days. A task counts once, and a change counts from its first recorded merge. When it is not due, the command says why in one line, starts no session and exits 0.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/next.ts contains:export function chooseFinding( -->
+
+### The limits
+
+The command asks the cheap questions first: the setting, the pause of the computer (`vinaya pause`), the daily limit and the lock. Only then does it read the records, which can take minutes. It never limits that time.
+
+- At most `perDay` investigations start in any 24 hours. Each start is written to `council-starts.json` in the repository's runtime folder before the session, with the time the read began, the finding and what came of it. A start counts whether it stored a proposal or not, and also when its process was killed. Once the limit is reached no records are read. A record of starts that cannot be read starts nothing.
+- One command runs at a time. The lock names the process and its start time; it is held from before the read until the investigation ends, and a lock whose process is gone is taken over.
+- A paused computer starts none; the pause is asked again after the read.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:const STARTS_FILE = 'council-starts.json' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function takeStartLock( -->

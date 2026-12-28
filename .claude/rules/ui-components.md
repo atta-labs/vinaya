@@ -39,11 +39,11 @@ import { Button, Heading, NextLink, Text, cn } from '@vinaya/ui'
 | `@vinaya/ui/format` | The one way to write a time, a duration and a number: `durationText`, `waitText`, `ageText`, `clockText`, `updateTimeText`, `countText`, `tokenText`, `percentText`. A missing time, duration or token count reads "unknown", never zero. It has no React in it, so a server imports it too. |
 | `@vinaya/ui/styles/globals.css` | The global stylesheet, imported once by each app's own stylesheet. |
 
-A component only one app needs is not shared: it lives in that app's own `src/ui` folder and is imported as `@/ui/<name>` — the portal's top bar (`apps/vinaya-portal/src/ui/topbar`, with its site stylesheet `src/ui/styles/site.css`), Studio's header (`apps/vinaya-studio/src/ui/header`). App UI builds from the library; it is not part of it. When a second app needs it, it moves into `@vinaya/ui`, as the Vinaya footer did: the portal and Studio both render `VinayaFooter` from `@vinaya/ui` (`packages/ui/src/footer`), the CMS logo lockup and the site's links, with the CMS logo read through `getLogoMarkup` from `@vinaya/cms/logo`.
+A component only one app needs is not shared: it lives in that app's own `src/ui` folder and is imported as `@/ui/<name>` — the portal's top bar (`apps/vinaya-portal/src/ui/topbar`, with its site stylesheet `src/ui/styles/site.css`). App UI builds from the library; it is not part of it. When a second app needs it, it moves into `@vinaya/ui`, as the Vinaya footer did: the portal and Studio both render `VinayaFooter` from `@vinaya/ui` (`packages/ui/src/footer`), the CMS logo lockup and the site's links, with the CMS logo read through `getLogoMarkup` from `@vinaya/cms/logo`. Vinaya Brain's own chrome moved the same way: `BrainShell`, `BrainHeader` and `ScreenPlaceholder` (`packages/ui/src/brain`) draw both Studio and the portal's live Brain at `/live`; each app gives the header its own screens, repositories, workflows, live pulse and website address, which the header's Settings (`BrainAbout`) holds beside the theme, surface, scheme and motion settings, and the portal turns the shell's footer off (`footer={false}`).
 
 Mission Control's components — the board and its feed, the task drawer, the terminal and the task page — are feature components in `packages/ui/src/mission-control/`, built from the library's atoms and imported from the package root. Their data, with no React in it — the wire format, the picture the board draws, the seats' titles and the mock engine — is its own package, `@vinaya/mission-control` under `packages/mission-control`, which `@vinaya/ui`, a server and a page all import.
 
-Statistics' components — the board with its filters and answer cards, the short list of every question, and one answer opened with its table and the runs behind a figure — are feature components in `packages/ui/src/statistics/`. A page imports the screens from the package root: `StatisticsBoard`, `StatisticsQuestionList`, `StatisticsAnswerPage` and `StatisticsAnswerCard`. The reading, empty and source-not-reached states are internal: `StatisticsBoard` draws them itself, from the picture it is given. Their data, with no React in it — the filters, the picture, the endpoint's reply, page links and the snapshot of real answers — is its own package, `@vinaya/statistics` under `packages/statistics`.
+Statistics' components — the board with its filters and answer cards, the short list of every question, and one answer opened with its table and the runs behind a figure — are feature components in `packages/ui/src/statistics/`. A page imports the screens from the package root: `StatisticsBoard`, `StatisticsQuestionList`, `StatisticsAnswerPage` and `StatisticsAnswerCard`. The reading, empty and source-not-reached states are internal: `StatisticsBoard` draws them itself, from the picture it is given. Their data, with no React in it — the filters, the picture, the endpoint's reply, page links and the snapshot of real answers — is its own package, `@vinaya/statistics` under `packages/statistics`. The server side, which turns runs into that picture, is `@vinaya/statistics-reading` under `packages/statistics-reading`; no component imports it.
 
 ## Rule 1 — every component is built in the library, on an Ariakit primitive
 
@@ -69,7 +69,7 @@ The library today pairs each shadcn component with its Ariakit primitive:
 | `Tooltip` | `TooltipProvider`, `TooltipAnchor`, `Tooltip` |
 | `Breadcrumb`, `Sidebar*`, any `asChild` part | `Role` |
 
-A status is never drawn by hand: its icon, colour and word come from `STATUS_TABLE`, through `StatusMark`. A screen never says 'none' when it could not read: `StatePanel` has a state for loading, empty, failed, not found, partly read and disconnected. `Tooltip` names what shows only a drawing, as the theme hexagons in the design system bar's switch do. Inside a panel, make Escape close both. A value the page keeps showing in a field is a `Select`. A `DropdownMenu` lists actions; `DropdownMenuRadioItem` belongs only inside such a menu, for one setting among its actions. `RadioGroup` gives behaviour only and has no look; the call site draws the option. `Badge` is a plain `span` and takes no `href` or `onClick`: for something to press, use `Button`, `Toggle` or `NextLink`, or put the badge inside one.
+A status is never drawn by hand: its icon, colour and word come from `STATUS_TABLE`, through `StatusMark`. A thing that has a state stands in the hexagon: a task, a pull request, a run, an agent. A result is its sign alone: how a round ended, a reviewer's verdict. A screen never says 'none' when it could not read: `StatePanel` has a state for loading, empty, failed, not found, partly read and disconnected. `Tooltip` names what shows only a drawing, as the theme hexagons in the design system bar's switch do. Inside a panel, make Escape close both. A value the page keeps showing in a field is a `Select`. A `DropdownMenu` lists actions; `DropdownMenuRadioItem` belongs only inside such a menu, for one setting among its actions. `RadioGroup` gives behaviour only and has no look; the call site draws the option. `Badge` is a plain `span` and takes no `href` or `onClick`: for something to press, use `Button`, `Toggle` or `NextLink`, or put the badge inside one.
 
 Three display components each have one job. `Alert` is a notice beside content that stands: something to know, a warning or a failure; `emphasis='strong'` is only for work that waits on a person. `Stat` is one figure and what it counts; `value={null}` draws a dash and says "not known". `DescriptionList` holds facts about one thing, each a `DescriptionItem` with its name and value; the same facts about several things are a `Table`.
 
@@ -131,6 +131,19 @@ Library components are used as the library ships them: their own `variant` and `
 
 - In `Text` and `Heading`, a prop you write beats the role's own, at every width.
 - `Heading`'s `level` sets the tag, `variant` the look. `plain` draws the look with no heading tag: use it inside a picture of the app.
+
+### Text size
+
+Size follows what the reader does with the words. Grey (`tone='muted'`) says less important, never smaller.
+
+| The words | Size |
+| --- | --- |
+| A sentence that explains something: a description, help in a form, a message, an empty state | `md`, 16px |
+| Table rows and lists the reader scans | `sm`, 14px, at least |
+| A column label, a badge, fine print of a few words | `sm` or `xs`, 14px or 12px |
+| `2xs`, 11px | Never in new code |
+
+A shared part starts at these sizes. A call site does not make a sentence smaller to fit more in.
 
 ### Heading order
 

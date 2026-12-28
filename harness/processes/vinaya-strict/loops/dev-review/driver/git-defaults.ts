@@ -156,13 +156,19 @@ export function defaultRunSecurityScanSubprocess(command: readonly string[], sca
  */
 export function defaultResolveTaskSurface(task: number): IssueSurface | null {
   try {
-    const out = sh('gh', ['issue', 'view', String(task), '--json', 'body'])
-    const body = (JSON.parse(out) as { body?: string }).body ?? ''
-    const parsed = parseIssueSurface(body)
-    return parsed.ok ? parsed.value : null
+    return readTaskSurface(task)
   } catch {
     return null
   }
+}
+
+/** Returns null for a readable Issue without a parseable Surface. Throws when the Issue body cannot be read. */
+export function readTaskSurface(task: number): IssueSurface | null {
+  const out = sh('gh', ['issue', 'view', String(task), '--json', 'body'])
+  const { body } = JSON.parse(out) as { body?: unknown }
+  if (typeof body !== 'string') throw new Error('the Issue response did not contain a body')
+  const parsed = parseIssueSurface(body)
+  return parsed.ok ? parsed.value : null
 }
 
 /** issue-711 O1 — this driver's base is always `main`, the same hardcoded base `gitRevParseOriginMain`/`defaultPullDefaultBranch` already use; never the PR's own `baseRefName` (the loop has no forge PR object to read one from). */

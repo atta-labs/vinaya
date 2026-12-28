@@ -1281,3 +1281,38 @@ describe('a document with a long file name', () => {
     expect(planners(w)).toBe(0)
   })
 })
+
+describe('a plan published while the batch over every plan runs', () => {
+  async function approved(w: World) {
+    const fingerprint = fingerprintOf((await first(w)).message)
+    const after = await runBuild({ approve: fingerprint }, w.deps)
+    const later = await first(w)
+    return { after: after.message, later: later.message, kind: after.kind }
+  }
+
+  it('names, for every plan, the batch that answered, its agent and a status command that answers', async () => {
+    const w = world({
+      startBatch: async () => ({ pid: 777, logFile: '/logs/all.log', started: false, everyPlan: { agent: 'claude' } })
+    })
+    const { after, later, kind } = await approved(w)
+    expect(kind).toBe('started')
+    expect(after).toContain(
+      'The batch over every plan was already running and takes its tasks, on claude: process 777.'
+    )
+    expect(later).toContain('The batch over every plan takes its tasks, on claude, as process 777.')
+    for (const message of [after, later]) {
+      expect(message).toContain('vinaya batch status --all')
+      expect(message).not.toContain(`vinaya batch status ${TRANCHE}`)
+    }
+  })
+
+  it('keeps, for every plan with a batch of its own, both messages as before', async () => {
+    const { after, later } = await approved(world())
+    expect(after).toContain('Its batch is running in the background on codex: process 4242.')
+    expect(later).toContain('Its batch was started on codex as process 4242.')
+    for (const message of [after, later]) {
+      expect(message).toContain(`vinaya batch status ${TRANCHE}`)
+      expect(message).not.toContain('every plan')
+    }
+  })
+})

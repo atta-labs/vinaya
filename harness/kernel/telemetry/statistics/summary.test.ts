@@ -118,6 +118,16 @@ describe('summarizeRun: the run', () => {
     expect(summary?.processDigest).toEqual({ known: true, value: 'sha256:abc' })
   })
 
+  test('names the error of the last exit, and nothing when it names none', () => {
+    expect(summarizeRun(baseRun())?.exitError).toBeUndefined()
+    const exits = [
+      ...baseRun(),
+      event(E.exited, 395, { [A.errorType]: 'review_failed' }),
+      event(E.exited, 380, { [A.errorType]: 'earlier' })
+    ]
+    expect(summarizeRun(exits)?.exitError).toBe('review_failed')
+  })
+
   test('the workflow is the latest name any record carries, else the flow id, else vinaya-loop, else session', () => {
     const marked = [...baseRun(), event(E.stopRuleMet, 390, { [A.workflowName]: 'vibe' })]
     expect(summarizeRun(marked)?.workflow).toBe('vibe')
@@ -467,6 +477,25 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     } else throw new Error('expected judged')
   })
 
+  test('keeps each CI result with the commit it was read on, in time order, and no other span', () => {
+    const ci = (time: number, commit: string | undefined, failed: string[]) =>
+      span(S.checks, time, time + 1, {
+        [A.checkWhere]: 'ci',
+        [A.failedNames]: failed,
+        ...(commit === undefined ? {} : { [A.workCommit]: commit })
+      })
+    const summary = summarizeRun([
+      ...baseRun(),
+      ci(130, 'c1', []),
+      ci(110, 'c1', ['unit', 'unit']),
+      ci(120, undefined, ['lint'])
+    ]) as NonNullable<ReturnType<typeof summarizeRun>>
+    expect(summary.ciReadings?.map((r) => [r.commit, r.failed])).toEqual([
+      ['c1', ['unit']],
+      ['c1', []]
+    ])
+  })
+
   test('a counted record adds its number to the judged calls and to its reason, and one with no number counts one', () => {
     const guard = { [A.toolJudgedBy]: ['command-guard'] }
     const refused = { ...guard, [A.toolRefusedBy]: 'command-guard', [A.toolRefusalReason]: 'hook-bypass' }
@@ -483,8 +512,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     expect(judged.value['command-guard']?.refusalReasons).toEqual({ known: true, value: { 'hook-bypass': 4 } })
   })
 
-  test('the summary version is raised for review and publication times', () => {
-    expect(SUMMARY_VERSION).toBe(11)
+  test('the summary version is 20', () => {
+    expect(SUMMARY_VERSION).toBe(20)
   })
 })
 
@@ -722,6 +751,39 @@ describe('summarizeRun: seats', () => {
   const agent = (seat: string, start: number, end: number, attrs: Attrs = {}) =>
     span(`${S.agent} ${seat}`, start, end, { [A.agentName]: seat, ...attrs }, RUN)
 
+  test('a short name asked for reads as the exact model another turn reported for it', () => {
+    const turn = (seat: string, from: number, attrs: Attrs) => agent(seat, from, from + 10, attrs)
+    const records = [
+      ...baseRun(),
+      turn('seat-a', 110, { [A.requestModel]: 'short', [A.responseModel]: 'exact-short-1' }),
+      turn('seat-b', 130, { [A.requestModel]: 'short' }),
+      turn('seat-b', 150, { [A.requestModel]: 'other' })
+    ]
+    const summary = summarizeRun(records)
+    expect(summary?.seats.find((s) => s.seat === 'seat-b')?.models).toEqual(['exact-short-1', 'other'])
+  })
+
+  test('a run a test file wrote names the file, and any other run names none', () => {
+    const wrote = (name: string) =>
+      summarizeRun(baseRun().map((r) => ({ ...r, resource: { ...r.resource, [A.serviceName]: name } })))?.testFile
+    expect(wrote('run-engine.test.ts')).toBe('run-engine.test.ts')
+    expect(wrote('vinaya')).toBeUndefined()
+    expect(wrote('latest.ts')).toBeUndefined()
+  })
+
+  test('an input recorded without its cache read has it added back, and one that includes it is kept', () => {
+    const turn = (from: number, input: number, cache: number) =>
+      agent('seat-a', from, from + 10, {
+        [A.usageInputTokens]: input,
+        [A.usageOutputTokens]: 1,
+        [A.usageCacheReadInputTokens]: cache
+      })
+    const records = [...baseRun(), turn(110, 5, 100), turn(130, 120, 100), turn(150, 7, 0)]
+    const seat = summarizeRun(records)?.seats.find((s) => s.seat === 'seat-a')
+    expect(seat?.inputTokens).toEqual({ known: true, value: 105 + 120 + 7 })
+    expect(seat?.cacheReadTokens).toEqual({ known: true, value: 200 })
+  })
+
   test('a seat sums its agent time, tokens and cost, and lists its models and intervals', () => {
     const records = [
       ...baseRun(),
@@ -793,6 +855,28 @@ describe('summarizeRun: seats', () => {
         agent('seat-a', 120, 130, { [A.codingAgent]: 'claude', [A.responseModel]: 'sonnet' })
       ])
     ).toEqual(['claude-sonnet-5-5', 'sonnet'])
+    // A turn that reported no model counts under the one it was asked for, beside what the other turns reported.
+    expect(
+      seatA([
+        ...named('claude'),
+        agent('seat-a', 110, 120, { [A.requestModel]: 'model-x' }),
+        agent('seat-a', 120, 130, { [A.requestModel]: 'sonnet', [A.responseModel]: 'claude-sonnet-5-5' })
+      ])
+    ).toEqual(['claude-sonnet-5-5', 'model-x'])
+    // Asked for one name and reported as two exact models, the turn that reported none keeps the name.
+    expect(
+      seatA([
+        ...named('claude'),
+        agent('seat-a', 110, 120, { [A.requestModel]: 'sonnet', [A.responseModel]: 'claude-sonnet-5-5' }),
+        agent('seat-a', 120, 130, { [A.requestModel]: 'sonnet', [A.responseModel]: 'claude-sonnet-5-6' }),
+        agent('seat-a', 130, 140, { [A.requestModel]: 'sonnet' })
+      ])
+    ).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-6', 'sonnet'])
+    // One turn that used two models reports both in one value.
+    expect(seatA([...named('claude'), agent('seat-a', 110, 120, { [A.responseModel]: 'model-x,model-y' })])).toEqual([
+      'model-x',
+      'model-y'
+    ])
   })
 
   test('a seat with no usage reads unknown, with a count and each distinct reason', () => {
@@ -1236,5 +1320,102 @@ describe('summarizeRun: checks, phases and the change', () => {
     const summary = summarizeRun(records)
     expect(summary?.reverts).toBe(1)
     expect(summary?.incidents).toBe(2)
+  })
+})
+
+describe('summarizeRun: a stretch without records', () => {
+  const MINUTE = 60
+  /** A run that starts at minute 1 and writes a record at each minute given, by one process. */
+  const written = (minutes: number[], extra: OtelRecord[] = []): OtelRecord[] => [
+    writer(event(E.runStarted, MINUTE, { [A.runId]: 'run-1' }, 'started', RUN), 'runner'),
+    ...minutes.map((minute) => writer(event(E.alive, minute * MINUTE), 'runner')),
+    ...extra
+  ]
+  const stretches = (records: OtelRecord[]) => summarizeRun(records)?.stretches
+  const between = (from: number, to: number) => ({ startMs: from * 60_000, endMs: to * 60_000 })
+
+  test('eleven minutes between two records give one stretch with its start and end', () => {
+    expect(stretches(written([2, 13, 14]))).toEqual(known([between(2, 13)]))
+  })
+
+  test('nine minutes give none', () => {
+    expect(stretches(written([2, 11]))).toEqual(known([]))
+  })
+
+  test('signs of life every two minutes give none', () => {
+    expect(stretches(written([3, 5, 7, 9, 11, 13, 15, 17, 19, 21]))).toEqual(known([]))
+  })
+
+  test('records in a wrong order give the same result', () => {
+    const records = written([2, 13, 14, 30])
+    expect(stretches([...records].reverse())).toEqual(stretches(records))
+    expect(stretches(records)).toEqual(known([between(2, 13), between(14, 30)]))
+  })
+
+  test('the time after the last record is no stretch', () => {
+    const open = written([2])
+    const ended = written([2], [writer(span(S.run, MINUTE, 3 * MINUTE, {}, null, RUN), 'runner')])
+    expect(stretches(open)).toEqual(known([]))
+    expect(stretches(ended)).toEqual(known([]))
+  })
+
+  test('a span shows the run writing at its start and at its end', () => {
+    const turn = writer(span(`${S.agent} developer`, 11 * MINUTE, 19 * MINUTE), 'runner')
+    expect(stretches(written([2, 27], [turn]))).toEqual(known([]))
+  })
+
+  test('a chat session without a sign of life reads unknown, however long it was quiet', () => {
+    const session = [
+      event(E.runStarted, MINUTE, {}, 'started', RUN),
+      event(E.stepStarted, 2 * MINUTE),
+      event(E.stepStarted, 600 * MINUTE)
+    ]
+    expect(stretches(session)).toEqual({ known: false, reason: expect.any(String) })
+  })
+
+  test('a merge and a check written hours later give none', () => {
+    const later = (writerId: string) => [
+      writer(event(E.changeMerged, 300 * MINUTE), writerId),
+      writer(span(S.checks, 301 * MINUTE, 302 * MINUTE), writerId),
+      writer(event(E.stopRuleMet, 303 * MINUTE, { [A.rule]: 'approved' }), writerId)
+    ]
+    expect(stretches(written([2, 3], later('sync')))).toEqual(known([]))
+    expect(stretches(written([2, 3], later('runner')))).toEqual(known([]))
+  })
+
+  test('a record after the run end gives none', () => {
+    const end = writer(span(S.run, MINUTE, 4 * MINUTE, {}, null, RUN), 'runner')
+    expect(stretches(written([2, 3], [end, writer(event(E.exited, 90 * MINUTE), 'runner')]))).toEqual(known([]))
+  })
+})
+
+describe('summarizeRun: a round closed with changes and carried on', () => {
+  const closed = (): OtelRecord[] => [
+    ...baseRun(),
+    event(E.roundStarted, 10, { [A.roundNumber]: 1 }, 'started', 'round-1'),
+    span(S.round, 10, 20, { [A.roundNumber]: 1, [A.roundOutcome]: 'changes_requested' }, null, 'round-1')
+  ]
+  const approvals = (seconds: number): OtelRecord =>
+    event(E.reviewVerdicts, seconds, { [A.roundNumber]: 1, [A.seats]: ['security'], [A.verdicts]: ['approve'] })
+  const turnAfter = span(`${S.agent} security`, 30, 40, { [A.roundNumber]: 1 })
+  const first = (records: OtelRecord[]) => summarizeRun(records)?.roundSummaries[0]
+
+  test('takes the newest close, over the whole round', () => {
+    const round = first([
+      ...closed(),
+      span(S.round, 25, 50, { [A.roundNumber]: 1, [A.roundOutcome]: 'green' }, null, 'round-1')
+    ])
+    expect(round?.outcome).toEqual({ known: true, value: 'green' })
+    expect(round?.timeMs).toEqual({ known: true, value: 40_000 })
+  })
+
+  test('has no result while reopened', () => {
+    expect(first([...closed(), turnAfter])?.outcome.known).toBe(false)
+  })
+
+  test('is green once the run records it ended ready with every verdict passing', () => {
+    const round = first([...closed(), turnAfter, approvals(41), event(E.stopRuleMet, 45, { [A.rule]: 'approved' })])
+    expect(round?.outcome).toEqual({ known: true, value: 'green' })
+    expect(round?.timeMs).toEqual({ known: true, value: 30_000 })
   })
 })

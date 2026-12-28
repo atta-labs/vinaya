@@ -13,7 +13,7 @@
     },
     "apps/cli": {
       "name": "@attalabs/vinaya",
-      "version": "0.49.0",
+      "version": "0.50.0",
       "bin": {
         "vinaya": "dist/index.js",
         "vinaya-select-tests": "dist/lib/pre-push-select-tests.js",
@@ -50,7 +50,7 @@
         "vinaya-supervised-command": "dist/programs/supervised-command.js",
       },
       "dependencies": {
-        "@attalabs/vinaya-log-sdk": "0.49.0",
+        "@attalabs/vinaya-log-sdk": "0.50.0",
         "gray-matter": "^4.0.3",
         "safe-regex2": "5.1.1",
         "zod": "3.25.76",
@@ -90,7 +90,9 @@
         "@vercel/analytics": "^2.0.1",
         "@vinaya/cms": "workspace:*",
         "@vinaya/mission-control": "workspace:*",
+        "@vinaya/mission-control-reading": "workspace:*",
         "@vinaya/statistics": "workspace:*",
+        "@vinaya/statistics-reading": "workspace:*",
         "@vinaya/ui": "workspace:*",
         "culori": "^4.0.2",
         "lucide-react": "^1.7.0",
@@ -107,6 +109,7 @@
         "three": "^0.185.1",
       },
       "devDependencies": {
+        "@attalabs/vinaya-log-sdk": "workspace:*",
         "@types/culori": "^4.0.0",
         "@types/jsdom": "^30.0.0",
         "@types/node": "^26.0.0",
@@ -120,13 +123,15 @@
     },
     "apps/vinaya-studio": {
       "name": "@vinaya/studio",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "dependencies": {
         "@attalabs/vinaya-log-sdk": "workspace:*",
         "@tailwindcss/postcss": "^4.0.0",
         "@vinaya/cms": "workspace:*",
         "@vinaya/mission-control": "workspace:*",
+        "@vinaya/mission-control-reading": "workspace:*",
         "@vinaya/statistics": "workspace:*",
+        "@vinaya/statistics-reading": "workspace:*",
         "@vinaya/ui": "workspace:*",
         "lucide-react": "^1.7.0",
         "next": "^16.2.1",
@@ -148,7 +153,7 @@
     },
     "harness/kernel": {
       "name": "@attalabs/harness",
-      "version": "0.0.8",
+      "version": "0.0.9",
       "dependencies": {
         "@attalabs/test-selection": "workspace:*",
         "@attalabs/vinaya-engine": "workspace:*",
@@ -166,7 +171,7 @@
     },
     "harness/processes/vinaya-strict": {
       "name": "@attalabs/process-vinaya",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "devDependencies": {
         "@atta/typescript-config": "workspace:*",
         "@attalabs/harness": "workspace:*",
@@ -202,7 +207,7 @@
     },
     "packages/log-sdk": {
       "name": "@attalabs/vinaya-log-sdk",
-      "version": "0.49.0",
+      "version": "0.50.0",
       "bin": {
         "vinaya-log": "dist/bin/vinaya-log.js",
       },
@@ -229,6 +234,20 @@
         "typescript": "^5.7.0",
       },
     },
+    "packages/mission-control-reading": {
+      "name": "@vinaya/mission-control-reading",
+      "version": "0.0.1",
+      "dependencies": {
+        "@attalabs/harness": "workspace:*",
+        "@attalabs/process-vinaya": "workspace:*",
+        "@attalabs/vinaya-log-sdk": "workspace:*",
+        "@vinaya/mission-control": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+    },
     "packages/statistics": {
       "name": "@vinaya/statistics",
       "version": "0.0.1",
@@ -237,9 +256,23 @@
         "typescript": "^5.7.0",
       },
     },
+    "packages/statistics-reading": {
+      "name": "@vinaya/statistics-reading",
+      "version": "0.0.1",
+      "dependencies": {
+        "@attalabs/harness": "workspace:*",
+        "@attalabs/vinaya-log-sdk": "workspace:*",
+        "@vinaya/statistics": "workspace:*",
+        "@vinaya/ui": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+    },
     "packages/test-selection": {
       "name": "@attalabs/test-selection",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "bin": {
         "test-selection": "dist/cli.js",
         "test-selection-record": "dist/record-command.js",
@@ -262,7 +295,7 @@
     },
     "packages/ui": {
       "name": "@vinaya/ui",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "dependencies": {
         "@ariakit/react": "0.4.40",
         "@attalabs/harness": "workspace:*",
@@ -797,9 +830,13 @@
 
     "@vinaya/mission-control": ["@vinaya/mission-control@workspace:packages/mission-control"],
 
+    "@vinaya/mission-control-reading": ["@vinaya/mission-control-reading@workspace:packages/mission-control-reading"],
+
     "@vinaya/portal": ["@vinaya/portal@workspace:apps/vinaya-portal"],
 
     "@vinaya/statistics": ["@vinaya/statistics@workspace:packages/statistics"],
+
+    "@vinaya/statistics-reading": ["@vinaya/statistics-reading@workspace:packages/statistics-reading"],
 
     "@vinaya/studio": ["@vinaya/studio@workspace:apps/vinaya-studio"],
 
@@ -1499,7 +1536,11 @@
 
     "@vinaya/mission-control/@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
+    "@vinaya/mission-control-reading/@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
+
     "@vinaya/statistics/@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
+
+    "@vinaya/statistics-reading/@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 
     "@vitest/mocker/estree-walker": ["estree-walker@3.0.3", "", { "dependencies": { "@types/estree": "^1.0.0" } }, "sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g=="],
 
@@ -1539,7 +1580,11 @@
 
     "@attalabs/vinaya/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
+    "@vinaya/mission-control-reading/@types/bun/bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
+
     "@vinaya/mission-control/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
+
+    "@vinaya/statistics-reading/@types/bun/bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 
     "@vinaya/statistics/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
@@ -1651,7 +1696,11 @@
 
     "@attalabs/vinaya/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 
+    "@vinaya/mission-control-reading/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
+
     "@vinaya/mission-control/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
+
+    "@vinaya/statistics-reading/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 
     "@vinaya/statistics/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
   }

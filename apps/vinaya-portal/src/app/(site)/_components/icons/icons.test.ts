@@ -69,8 +69,8 @@ describe('custom icon rendering', () => {
     expect(drawing.querySelector('[data-role-sign] path')!.getAttribute('d')).toBe('M20 40V16')
   })
 
-  it('renders the same still drawings when the browser requests reduced motion', () => {
-    // An isolated browser environment lets Motion read the actual media query at module initialization.
+  it('draws an icon mounted in a browser that requests reduced motion as its still drawing', () => {
+    // An isolated browser environment, so no other test's window is the one drawn into.
     const registry = new URL('./registry.ts', import.meta.url).href
     const child = Bun.spawnSync(
       [
@@ -79,24 +79,30 @@ describe('custom icon rendering', () => {
         `
       import { JSDOM } from 'jsdom'
       import { createElement } from 'react'
-      import { renderToStaticMarkup } from 'react-dom/server'
-      const dom = new JSDOM('')
+      const dom = new JSDOM('<!doctype html><div id="root"></div>')
       globalThis.window = dom.window
       globalThis.document = dom.window.document
-      window.matchMedia = () => ({ matches: true, addEventListener() {} })
+      window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} })
+      const { createRoot } = await import('react-dom/client')
+      const { flushSync } = await import('react-dom')
       const { ELEMENT_ICONS } = await import(${JSON.stringify(registry)})
-      console.log(JSON.stringify(Object.fromEntries(Object.entries(ELEMENT_ICONS).map(([key, Icon]) =>
-        [key, renderToStaticMarkup(createElement(Icon))]
-      ))))
+      const root = createRoot(document.getElementById('root'))
+      const drawn = (element) => {
+        flushSync(() => root.render(null))
+        flushSync(() => root.render(element))
+        // React numbers each drawing's own ids, so two mounts never share them
+        return document.getElementById('root').innerHTML.replace(/_r_[0-9a-z]+_/g, 'id')
+      }
+      console.log(JSON.stringify(Object.entries(ELEMENT_ICONS)
+        .filter(([, Icon]) => drawn(createElement(Icon)) !== drawn(createElement(Icon, { still: true })))
+        .map(([key]) => key)))
+      process.exit(0)
     `
       ],
       { cwd: new URL('../../../../../..', import.meta.url).pathname }
     )
     expect(child.exitCode).toBe(0)
-    const reduced = JSON.parse(child.stdout.toString())
-    for (const key of Object.keys(ELEMENT_ICONS) as (keyof typeof ELEMENT_ICONS)[]) {
-      expect(reduced[key]).toEqual(render(key))
-    }
+    expect(JSON.parse(child.stdout.toString())).toEqual([])
   })
 
   it('maps process phases and omits retired parts from docs artwork', () => {

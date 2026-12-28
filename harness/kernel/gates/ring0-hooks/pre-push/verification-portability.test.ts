@@ -232,7 +232,13 @@ describe('the package agrees with this repository', () => {
     const run = spawnSyncBudgeted(
       'bun',
       [INVENTORY_CHECK, '--json'],
-      { cwd: REPO_ROOT, encoding: 'utf8', env: { ...stripVinayaEnv(), ...privateRuntime() } },
+      // The whole inventory as JSON is longer than the default output buffer.
+      {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        env: { ...stripVinayaEnv(), ...privateRuntime() },
+        maxBuffer: 32 * 1024 * 1024
+      },
       60_000
     )
     expect(run.stderr).toBe('')

@@ -1,0 +1,261 @@
+import { describe, expect, it } from 'bun:test'
+import { existsSync, readdirSync } from 'node:fs'
+import type { TaskView, TerminalLineView } from '@vinaya/mission-control'
+import { BrainAbout, BrainHeader, boardStatus, LiveList } from '@vinaya/ui'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { boardState, livePulse, pulseText } from './board'
+import { liveScreens } from './screens'
+import { nextReadIn, NO_READS, sinceText, STALE_MS, standingOf } from './standing'
+import { ACTIVE_MS, liveStatusOf } from './status'
+import { createTerminalReader } from './terminal-reader'
+import { LIVE_REPOSITORY_ID, type LivePicture } from './wire'
+
+const NOW = 1_800_000_000_000
+const LIMITED = { complete: false, limits: [{ kind: 'opening-limited', detail: 'older records are not shown.' }] }
+const picture = (tasks: Partial<TaskView>[], coverage: object = { complete: true, limits: [] }): LivePicture =>
+  ({
+    repository: {
+      id: LIVE_REPOSITORY_ID,
+      remote: LIVE_REPOSITORY_ID,
+      status: { live: true, connection: 'live', reason: null },
+      coverage,
+      tasks
+    },
+    finished: [],
+    readAt: NOW
+  }) as unknown as LivePicture
+
+describe('standingOf', () => {
+  it('waits for a first answer, then tells a missing setting from an outage', () => {
+    expect(standingOf(NO_READS, NOW)).toBe('loading')
+    expect(standingOf({ picture: null, failure: 'not-configured', failures: 1 }, NOW)).toBe('unavailable')
+    expect(standingOf({ picture: null, failure: 'unreachable', failures: 1 }, NOW)).toBe('offline')
+  })
+
+  it('is live only while the picture is recent, forgiving one failed read', () => {
+    const held = picture([])
+    expect(standingOf({ picture: held, failure: null, failures: 0 }, NOW)).toBe('live')
+    expect(standingOf({ picture: held, failure: 'unreachable', failures: 1 }, NOW)).toBe('live')
+    expect(standingOf({ picture: held, failure: 'unreachable', failures: 2 }, NOW)).toBe('offline')
+    // A route that still answers, with a picture its server could not bring up to date, is not live either.
+    expect(standingOf({ picture: held, failure: null, failures: 0 }, NOW + STALE_MS)).toBe('offline')
+  })
+})
+
+describe('nextReadIn', () => {
+  it('waits longer after each failure, up to a minute', () => {
+    const waits = [1, 2, 3, 4, 5, 50].map(nextReadIn)
+    expect(waits).toEqual([...waits].sort((a, b) => a - b))
+    expect(waits.at(-1)).toBe(60_000)
+  })
+})
+
+describe('sinceText', () => {
+  it('never shows an age below zero when this device’s clock is behind', () => {
+    expect(sinceText(NOW, NOW + 5_000)).toBe('0s')
+  })
+})
+
+describe('the live Brain, standing by standing', () => {
+  const said = (held: LivePicture | null, standing: Parameters<typeof boardState>[1]) => {
+    const state = boardState(held, standing, 'UTC')
+    const pulse = livePulse(held, standing, NOW)
+    const board = renderToStaticMarkup(createElement(LiveList, { state, now: NOW }))
+    return { status: boardStatus(state).kind, pulse, title: pulseText(pulse, standing, held, NOW + 4_000), board }
+  }
+
+  it('shows no notice while the reading leaves older records out, and lights the dot all the same', () => {
+    const limited = said({ ...picture([], LIMITED), finished: [{ lastSign: NOW }] as TaskView[] }, 'live')
+    expect(limited.status).toBe('source-limited')
+    expect(limited.board).not.toContain('data-board-part="status"')
+    expect(limited.board).not.toContain('older records are not shown.')
+    expect(limited.pulse).toEqual({ tone: 'live', text: 'live' })
+    expect(limited.title).toBe('live · updated 4s ago')
+    expect(said(picture([]), 'live').board).not.toContain('data-board-part="status"')
+  })
+
+  it('lights the dot by the rule of the site’s “Live” link, for every answer that rule has', () => {
+    const notLive = picture([{ lastSign: NOW }])
+    notLive.repository = { ...notLive.repository, status: { live: false, connection: 'reconnecting', reason: null } }
+    for (const [held, state, tone, text] of [
+      [picture([{ lastSign: NOW - ACTIVE_MS + 1 }]), 'live', 'live', 'live'],
+      [{ ...picture([]), finished: [{ lastSign: NOW }] as TaskView[] }, 'live', 'live', 'live'],
+      [picture([{ lastSign: NOW - ACTIVE_MS }]), 'quiet', 'idle', 'the Log is quiet'],
+      [picture([]), 'quiet', 'idle', 'the Log is quiet'],
+      [notLive, 'down', 'down', 'not receiving from the Log']
+    ] as const) {
+      expect(liveStatusOf(held, NOW).state).toBe(state)
+      expect(livePulse(held, 'live', NOW)).toEqual({ tone, text })
+    }
+  })
+
+  it('is never live without a picture that is, and never shows a task it was not given', () => {
+    for (const [held, standing, status, tone, text] of [
+      [null, 'loading', 'catching-up', 'idle', 'connecting'],
+      [null, 'offline', 'disconnected', 'down', 'offline'],
+      [picture([]), 'offline', 'disconnected', 'down', 'offline'],
+      [null, 'unavailable', 'disconnected', 'down', 'not available']
+    ] as const) {
+      const shown = said(held, standing)
+      expect(shown.status).toBe(status)
+      expect(shown.pulse).toEqual({ tone, text })
+      expect(shown.board).not.toContain('data-task-row')
+    }
+    expect(said(null, 'unavailable').board).toContain('has no access to Vinaya&#x27;s Log')
+    // With no task on screen there is no picture that could be old.
+    for (const standing of ['unavailable', 'offline'] as const)
+      expect(said(null, standing).board).not.toContain('may be out of date')
+    expect(said(null, 'offline').board).toContain('The Log cannot be read right now')
+    expect(boardStatus(boardState(picture([{ task: 1 }]), 'offline')).detail).toContain('may be out of date')
+    expect(said(picture([]), 'offline').title).toBe('offline · this picture is from 4s ago')
+  })
+})
+
+describe('the live Brain’s screens', () => {
+  it('has a tab for each screen it shows and for no other, with inner pages on their own screen’s tab', () => {
+    expect(liveScreens('/live').map(({ label, href, active }) => [label, href, active])).toEqual([
+      ['Mission Control', '/live', true],
+      ['Statistics', '/live/statistics', false],
+      ['Findings', undefined, false],
+      ['Proposals', undefined, false]
+    ])
+    const activeOn = (path: string) =>
+      liveScreens(path)
+        .filter((screen) => screen.active)
+        .map((screen) => screen.label)
+    expect(activeOn('/live/task/7')).toEqual(['Mission Control'])
+    expect(activeOn('/live/statistics')).toEqual(['Statistics'])
+    expect(activeOn('/live/statistics/q1')).toEqual(['Statistics'])
+  })
+
+  it('has a page behind every tab, and none at an address without a tab', () => {
+    const app = new URL('../../app/', import.meta.url)
+    for (const { href } of liveScreens('/live').filter((screen) => screen.href))
+      expect(existsSync(new URL(`.${href}/page.tsx`, app))).toBe(true)
+    const inner = readdirSync(new URL('live/', app)).filter((name) => !/^_|\.tsx$/.test(name))
+    expect(inner.sort()).toEqual(['statistics', 'task'])
+  })
+
+  it('stands outside the site’s own bar and footer', () => {
+    const app = new URL('../../app/', import.meta.url)
+    expect(existsSync(new URL('live/page.tsx', app))).toBe(true)
+    expect(existsSync(new URL('(site)/live', app))).toBe(false)
+  })
+
+  const facts = {
+    website: '/',
+    repositories: [{ name: LIVE_REPOSITORY_ID, tasks: 1 }],
+    chosen: LIVE_REPOSITORY_ID,
+    onChoose: () => {},
+    workflows: ['vinaya-strict'] as const,
+    workflow: 'vinaya-strict' as const,
+    onChooseWorkflow: () => {},
+    lastUpdate: 'unknown'
+  }
+
+  it('names only the repository and workflow it is given, with nothing to choose between', () => {
+    const about = renderToStaticMarkup(createElement(BrainAbout, facts))
+    expect(about).toContain(LIVE_REPOSITORY_ID)
+    expect(about).toContain('Vinaya strict')
+    expect(about).not.toContain('Superpowers')
+    expect(about).not.toContain('data-about-choice')
+  })
+
+  it('says a version no run recorded is unknown, and one a start left out not recorded', () => {
+    expect(renderToStaticMarkup(createElement(BrainAbout, facts))).toMatch(/Vinaya<\/dt><dd[^>]*>unknown/)
+    const ran = { release: '0.50.0', engine: null, loop: 'vinaya-dev-review-v2', rules: '0.5.72' }
+    const about = renderToStaticMarkup(createElement(BrainAbout, { ...facts, ran }))
+    expect(about).toMatch(/Vinaya<\/dt><dd[^>]*>0\.50\.0/)
+    expect(about).toMatch(/Engine<\/dt><dd[^>]*>not recorded/)
+  })
+
+  it('reads an age on hover alone, and links only the screens that are there', () => {
+    const header = renderToStaticMarkup(
+      createElement(BrainHeader, {
+        ...facts,
+        homeHref: '/live',
+        screens: liveScreens('/live'),
+        pulse: { tone: 'live', text: 'live' },
+        pulseTitle: 'live · updated 4s ago'
+      })
+    )
+    expect(header).toContain('title="live · updated 4s ago"')
+    expect(header).toContain('data-board-field="pulse-text">live<')
+    expect(header).toContain('data-screen-soon="Findings"')
+    expect(header).not.toContain('href="/live/findings"')
+  })
+})
+
+describe('createTerminalReader', () => {
+  const line = (n: number, words: string): TerminalLineView => ({
+    n,
+    recordName: 'x',
+    position: n,
+    at: NOW,
+    mark: 'done',
+    seat: 'Loop',
+    round: 1,
+    words,
+    detail: null
+  })
+
+  /** A route answered by whichever reading is `current`, two lines a page. */
+  function route(readings: Record<string, string[]>) {
+    const state = { current: Object.keys(readings)[0] as string, down: false, rests: 0 }
+    const read = createTerminalReader(7, {
+      rest: async () => void state.rests++,
+      fetchImpl: async (url) => {
+        const after = Number(new URL(url, 'https://site.example').searchParams.get('after'))
+        const all = (readings[state.current] ?? []).map((words, i) => line(i + 1, words))
+        const lines = all.slice(after, after + 2)
+        const next = after + lines.length
+        const page = { lines, next, more: next < all.length, leftOut: 0, reading: state.current }
+        return { ok: !state.down, text: async () => JSON.stringify(page) }
+      }
+    })
+    /** Reads as the component does, until there is no more. */
+    async function readOn(after: number) {
+      const words: string[] = []
+      const numbers: number[] = []
+      for (let cursor = after; ; ) {
+        const page = await read(cursor)
+        if (typeof page === 'string') return { words, numbers, next: cursor, ended: page }
+        words.push(...page.lines.map((l) => l.words))
+        numbers.push(...page.lines.map((l) => l.n))
+        cursor = page.next
+        if (!page.more) return { words, numbers, next: cursor, ended: 'open' }
+      }
+    }
+    return { state, read, readOn }
+  }
+
+  it('hands every line once when another server answers with the same lines in another order', async () => {
+    const { state, readOn } = route({ a: ['one', 'same', 'same', 'four'], b: ['one', 'same', 'four', 'same', 'five'] })
+    const first = await readOn(0)
+    expect(first.words).toEqual(['one', 'same', 'same', 'four'])
+    state.current = 'b'
+    const second = await readOn(first.next)
+    expect(second.words).toEqual(['five'])
+    expect([...first.numbers, ...second.numbers]).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('starts over for a component that starts over, though an earlier run is still waiting for its answer', async () => {
+    const { read, readOn } = route({ a: ['one', 'two', 'three'] })
+    const abandoned = read(0)
+    expect((await readOn(0)).words).toEqual(['one', 'two', 'three'])
+    await abandoned
+  })
+
+  it('rests between reads that bring nothing more, and after a failure', async () => {
+    const { state, readOn } = route({ a: ['one', 'two', 'three'] })
+    const { next } = await readOn(0)
+    expect(state.rests).toBe(0)
+    state.down = true
+    expect((await readOn(next)).ended).toBe('failed')
+    expect(state.rests).toBe(1)
+    state.down = false
+    expect((await readOn(next)).words).toEqual([])
+    expect(state.rests).toBe(2)
+  })
+})

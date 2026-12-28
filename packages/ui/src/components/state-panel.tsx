@@ -138,7 +138,7 @@ export function StatePanel({
           </Heading>
         )}
         {children ? (
-          <Text as='div' size='sm' tone='muted' leading='normal'>
+          <Text as='div' size='md' tone='muted' leading='normal'>
             {children}
           </Text>
         ) : null}

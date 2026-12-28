@@ -141,7 +141,7 @@ export async function recordCodexHook(input: string, location: () => Location): 
   if (event === 'Stop') {
     if (agentId !== undefined) return
     const checked = checkedOut(directory.repoRoot)
-    let branch: string | undefined
+    let sync = false
     await withHookSession(
       runId,
       directory,
@@ -149,12 +149,12 @@ export async function recordCodexHook(input: string, location: () => Location): 
       (session) => {
         session.gsdScan(directory.repoRoot)
         session.noteBranch(checked)
-        branch = session.branch
+        sync = session.markCheckDue() || session.branch !== undefined
         session.endRun(session.summedUsage(undefined))
       },
       { end: true, live: false }
     )
-    return { turnEnded: runId, onBranch: branch !== undefined }
+    return { turnEnded: runId, onBranch: sync }
   }
   if (event === 'PostModelRequest') {
     await withHookSession(
@@ -178,6 +178,7 @@ export async function recordCodexHook(input: string, location: () => Location): 
   const tool = name(hook.tool_name)
   const callId = name(hook.tool_use_id)
   if (tool === undefined || callId === undefined) return
+  let sync = false
   await withHookSession(
     runId,
     directory,
@@ -198,7 +199,9 @@ export async function recordCodexHook(input: string, location: () => Location): 
         const { errorType, exitCode } = failure(hook.tool_response)
         session.endStep(agentId, describeStep(tool, callId, hook.tool_input), errorType, exitCode)
       }
+      sync = session.markCheckDue()
     },
     { agentId }
   )
+  return sync ? { turnEnded: runId, onBranch: true } : undefined
 }
