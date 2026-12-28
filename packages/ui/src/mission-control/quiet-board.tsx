@@ -7,11 +7,9 @@ import {
   Badge,
   Button,
   Card,
-  type CountedState,
   FindingsIcon,
   Heading,
   ProposalsIcon,
-  StateCounts,
   TaskStateIcon,
   TelemetryIcon,
   Text
@@ -106,11 +104,10 @@ const Merged = memo(function Merged({ entry, now }: { entry: MergedEntry; now: n
 })
 
 /**
- * The board with nothing at work, on one screen: the Brain listening, the counts as one line, what waits on someone
- * beside what was merged last, and the two steps to come. Everything the full board holds stays one press away.
+ * The board with nothing at work, on one screen: the Brain listening, the other screens, and what waits on
+ * someone beside what was merged last. Everything the full board holds stays one press away.
  */
 export function QuietBoard({
-  counts,
   waiting,
   waitingTotal,
   merged,
@@ -118,10 +115,8 @@ export function QuietBoard({
   site,
   statisticsHref,
   status,
-  onPick,
   onShowAll
 }: {
-  counts: Readonly<Record<CountedState, number>> | null
   /** The rows of the tasks that wait on someone, already drawn. */
   waiting: ReactNode
   waitingTotal: number
@@ -132,7 +127,6 @@ export function QuietBoard({
   statisticsHref: string
   /** What the screen says about the board under the radar. */
   status: string
-  onPick: (state: CountedState | null) => void
   onShowAll: () => void
 }) {
   return (
@@ -140,7 +134,6 @@ export function QuietBoard({
       <div role='status' data-board-empty={status}>
         <Listening title='No worker coding now' tight />
       </div>
-      <StateCounts variant='line' counts={counts} onPickedChange={onPick} />
       <nav aria-label='More of the Brain' className='grid grid-cols-3 gap-2 md:flex md:justify-center md:gap-4'>
         <Door name='Statistics' line='What the runs show' href={statisticsHref} icon={<TelemetryIcon size='fill' />} />
         <Door

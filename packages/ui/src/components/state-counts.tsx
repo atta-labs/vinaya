@@ -9,7 +9,6 @@ import { Frame } from './frame'
 import { Stat } from './stat'
 import { statusOf } from './status-table'
 import { Toggle } from './toggle'
-import { Text } from './typography/text'
 
 /** The six task states that are counted, in the product's order. Merged and closed have no count. */
 export const COUNTED_STATES = [
@@ -46,7 +45,6 @@ export function StateCounts({
   picked = null,
   onPickedChange,
   compact = false,
-  variant = 'tiles',
   className,
   ...props
 }: Omit<React.HTMLAttributes<HTMLDivElement>, 'children'> & {
@@ -56,57 +54,10 @@ export function StateCounts({
   onPickedChange?: (state: CountedState | null) => void
   /** Smaller marks and figures, for a narrow screen or a picture inside a page. */
   compact?: boolean
-  /** `line` draws every count as one quiet row, for a screen where nothing is at work. */
-  variant?: 'tiles' | 'line'
 }) {
   const still = useStillPreference()
   const held = COUNTED_STATES.filter((name) => (counts?.[name] ?? 0) > 0)
   const order = [...held, ...COUNTED_STATES.filter((name) => !held.includes(name))]
-  if (variant === 'line')
-    return (
-      <div
-        role='group'
-        aria-label='Counts'
-        className={cn(
-          'mx-auto grid w-full max-w-sm grid-cols-3 md:flex md:max-w-none md:flex-wrap md:justify-center md:gap-3',
-          className
-        )}
-        data-board-part='counts'
-        {...props}
-      >
-        {order.map((name) => {
-          const count = counts?.[name] ?? 0
-          const { word } = statusOf('task', name)
-          return (
-            <Toggle
-              key={name}
-              pressed={picked === name}
-              disabled={count === 0}
-              onPressedChange={(next) => onPickedChange?.(next ? name : null)}
-              aria-label={count === 0 ? `0 ${word.toLowerCase()}` : `${count} ${word.toLowerCase()}: show only these`}
-              data-count={name}
-              className='h-auto flex-col justify-center gap-0.5 whitespace-normal px-0 py-1 md:flex-row md:gap-2 md:px-3 md:py-2'
-            >
-              <TaskStateIcon state={name} size='md' className={count === 0 ? 'text-muted-foreground' : undefined} />
-              <span className='flex flex-col items-center md:flex-row md:gap-2'>
-                <Text
-                  as='span'
-                  size='md'
-                  weight='semibold'
-                  tone={count === 0 ? 'muted' : 'foreground'}
-                  data-slot='stat-value'
-                >
-                  {counts === null ? '–' : count}
-                </Text>
-                <Text as='span' size='sm' tone={count === 0 ? 'muted' : 'foreground'}>
-                  {word}
-                </Text>
-              </span>
-            </Toggle>
-          )
-        })}
-      </div>
-    )
   return (
     <div className={cn('@container/counts', className)} {...props}>
       <Frame

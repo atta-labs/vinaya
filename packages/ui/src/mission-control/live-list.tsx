@@ -830,14 +830,12 @@ export function LiveList({
         />
         {calm ? (
           <QuietBoard
-            counts={counted ? counts : null}
             status={aged ? 'aged-off' : own.kind}
             now={now}
             site={site}
             statisticsHref={statisticsHref}
             merged={merged}
             waitingTotal={waiting.length}
-            onPick={setShown}
             onShowAll={() => setWhole(true)}
             waiting={
               <ClockContext.Provider value={clock}>

@@ -717,6 +717,8 @@ describe('what the page says about its connection', () => {
     expect(out).toContain('data-quiet-door="findings"')
     expect(out).toContain('data-quiet-door="proposals"')
     expect(out).toContain('data-quiet-door="statistics"')
+    // the waiting rows say each task's state, so the screen repeats no counts
+    expect(out).not.toContain('data-count=')
     expect(out).not.toContain('Board view')
     expect(quietly([task(1)])).not.toContain('data-slot="quiet-board"')
     expect(html(stateOf([repo('widgets', [])]))).not.toContain('data-slot="quiet-board"')
