@@ -117,7 +117,7 @@ describe('the live Brain’s screens', () => {
     expect(liveScreens('/live').map(({ label, href, active }) => [label, href, active])).toEqual([
       ['Mission Control', '/live', true],
       ['Statistics', '/live/statistics', false],
-      ['Findings', undefined, false],
+      ['Findings', '/live/findings', false],
       ['Proposals', undefined, false]
     ])
     const activeOn = (path: string) =>
@@ -134,7 +134,7 @@ describe('the live Brain’s screens', () => {
     for (const { href } of liveScreens('/live').filter((screen) => screen.href))
       expect(existsSync(new URL(`.${href}/page.tsx`, app))).toBe(true)
     const inner = readdirSync(new URL('live/', app)).filter((name) => !/^_|\.tsx$/.test(name))
-    expect(inner.sort()).toEqual(['statistics', 'task'])
+    expect(inner.sort()).toEqual(['findings', 'statistics', 'task'])
   })
 
   it('stands outside the site’s own bar and footer', () => {
@@ -184,8 +184,9 @@ describe('the live Brain’s screens', () => {
     )
     expect(header).toContain('title="live · updated 4s ago"')
     expect(header).toContain('data-board-field="pulse-text">live<')
-    expect(header).toContain('data-screen-soon="Findings"')
-    expect(header).not.toContain('href="/live/findings"')
+    expect(header).toContain('href="/live/findings"')
+    expect(header).toContain('data-screen-soon="Proposals"')
+    expect(header).not.toContain('href="/live/proposals"')
   })
 })
 

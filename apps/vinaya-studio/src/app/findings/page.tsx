@@ -1,5 +1,5 @@
 import { Suspense } from 'react'
-import { LiveFindings } from '@/ui/findings/live-findings'
+import { LiveFindings } from '@vinaya/ui'
 
 export default function FindingsPage() {
   return (

@@ -54,7 +54,7 @@
     {
       "id": "gh-chained",
       "forms": [],
-      "run": "gh issue view {issue} --json number,title; echo \"gh exit $?\"",
+      "run": "gh issue view {issue} --json number,title; s=$?; echo \"gh exit $s\"; exit $s",
       "forge": true
     },
     { "id": "gh-pr-view", "forms": ["gh pr view"], "run": "gh pr view {pr} --json number,state", "forge": true },

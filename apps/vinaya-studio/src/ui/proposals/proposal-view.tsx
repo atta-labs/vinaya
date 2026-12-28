@@ -12,8 +12,8 @@ import {
   Wire
 } from '@vinaya/ui'
 import { FileSearch, Gavel, GitPullRequest, Lightbulb, Search } from 'lucide-react'
-import { decideCommand } from '@/lib/findings/commands'
-import type { ProposalAnswer } from '@/lib/findings/types'
+import { decideCommand } from '@vinaya/statistics'
+import type { ProposalAnswer } from '@vinaya/statistics'
 import {
   addressWith,
   counted,
@@ -26,7 +26,7 @@ import {
   Words,
   firstSentence,
   Rest
-} from '@/ui/findings/parts'
+} from '@vinaya/ui'
 
 /** One proposal whole, with a link back to its finding and, while it is open, the two commands that decide it. */
 

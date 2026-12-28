@@ -14,6 +14,7 @@ export function LiveBoard() {
       finished={picture?.finished}
       site=''
       statisticsHref='/live/statistics'
+      findingsHref='/live/findings'
       quietScreen
       keepView
     />

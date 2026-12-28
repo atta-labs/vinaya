@@ -211,7 +211,11 @@ function Stations({ task, now, animated }: { task: TaskView; now: number; animat
         done={developer?.state === 'done'}
       >
         <StationTile at={developer ? stationOf([developer]) : 'idle'} size='lg' pulse={false}>
-          {developer ? glyphs([developer]) : null}
+          {developer ? (
+            glyphs([developer])
+          ) : (
+            <ActivityGlyph size='lg' mark='developer' state='not_started' seat='developer' animated={animated} />
+          )}
         </StationTile>
       </Step>
       <Step

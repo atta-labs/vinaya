@@ -1,17 +1,25 @@
 'use client'
 
 import {
+  type FindingAnswer,
+  FINDINGS_PERIODS,
+  FINDINGS_ROUTE,
+  type FindingsAnswer,
+  type FindingsPeriodName,
+  type StatisticsCard
+} from '@vinaya/statistics'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { useState } from 'react'
+import {
   Alert,
   AlertTitle,
   Button,
-  NextLink,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
   StatePanel,
-  StatisticsAnswerCard,
   Table,
   TableBody,
   TableCell,
@@ -21,17 +29,9 @@ import {
   Text,
   ToggleGroup,
   ToggleGroupItem
-} from '@vinaya/ui'
-import type { StatisticsCard } from '@vinaya/statistics'
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useState } from 'react'
-import {
-  type FindingAnswer,
-  FINDINGS_PERIODS,
-  FINDINGS_ROUTE,
-  type FindingsAnswer,
-  type FindingsPeriodName
-} from '@/lib/findings/types'
+} from '../components'
+import { NextLink } from '../lib/next-link'
+import { StatisticsAnswerCard } from '../statistics/answer-card'
 import { FindingView } from './finding-view'
 import {
   addressWith,
@@ -58,8 +58,9 @@ import {
 } from './parts'
 
 /**
- * Findings of the chosen repository, computed by Studio's server: the list, in the server's order, or the one finding
- * the page address names. The page sorts and counts nothing.
+ * Findings of one repository, computed by the server behind `endpoint`: the list, in the server's order, or the one
+ * finding the page address names. The page sorts and counts nothing. Studio draws it with `decisions`, over the stored
+ * proposals of its machine; the public site has none, so it draws no status and offers no command.
  */
 
 /** The query parameter that names the opened finding. */
@@ -87,7 +88,9 @@ function shortLost(finding: FindingAnswer): string {
   return loss.knownMinutes > 0 ? `at least ${minutesText(loss.knownMinutes)}` : 'not recorded'
 }
 
-function FindingsTable({ findings, hrefOf }: { findings: readonly FindingAnswer[]; hrefOf: (key: string) => string }) {
+type Listed = { findings: readonly FindingAnswer[]; hrefOf: (key: string) => string; decisions: boolean }
+
+function FindingsTable({ findings, hrefOf, decisions }: Listed) {
   const [all, setAll] = useState(false)
   const shown = all ? findings : findings.slice(0, SHOWN_FIRST)
   return (
@@ -100,7 +103,7 @@ function FindingsTable({ findings, hrefOf }: { findings: readonly FindingAnswer[
             <TableHead className='whitespace-nowrap'>How often</TableHead>
             <TableHead>Tasks</TableHead>
             <TableHead>Last seen</TableHead>
-            <TableHead>Status</TableHead>
+            {decisions ? <TableHead>Status</TableHead> : null}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -129,9 +132,11 @@ function FindingsTable({ findings, hrefOf }: { findings: readonly FindingAnswer[
                 <Label>Last seen</Label>
                 {dayText(finding.lastSeen)}
               </TableCell>
-              <TableCell className={`${CELL} @4xl/tbl:whitespace-nowrap`}>
-                <StatusBadge finding={finding} />
-              </TableCell>
+              {decisions ? (
+                <TableCell className={`${CELL} @4xl/tbl:whitespace-nowrap`}>
+                  <StatusBadge finding={finding} />
+                </TableCell>
+              ) : null}
             </TableRow>
           ))}
         </TableBody>
@@ -146,7 +151,7 @@ function FindingsTable({ findings, hrefOf }: { findings: readonly FindingAnswer[
 }
 
 /** A finding as the Statistics card draws an answer: what it lost, and how big that is beside the largest loss. */
-function findingCard(finding: FindingAnswer, at: number, largest: number): StatisticsCard {
+function findingCard(finding: FindingAnswer, at: number, largest: number, decisions: boolean): StatisticsCard {
   const { loss, count } = finding
   const figure =
     loss === undefined
@@ -180,7 +185,7 @@ function findingCard(finding: FindingAnswer, at: number, largest: number): Stati
     segments:
       share > 0
         ? [
-            { share, tone: standingOf(finding.status)?.fill ?? 'muted' },
+            { share, tone: decisions ? (standingOf(finding.status)?.fill ?? 'muted') : 'warning' },
             { share: 1 - share, tone: 'muted' }
           ]
         : [],
@@ -192,7 +197,7 @@ function findingCard(finding: FindingAnswer, at: number, largest: number): Stati
 /** Two rows of three: what a desktop screen holds under the page's head. */
 const CARDS_FIRST = 6
 
-function FindingCards({ findings, hrefOf }: { findings: readonly FindingAnswer[]; hrefOf: (key: string) => string }) {
+function FindingCards({ findings, hrefOf, decisions }: Listed) {
   const [all, setAll] = useState(false)
   const shown = all ? findings : findings.slice(0, CARDS_FIRST)
   const largest = Math.max(0, ...findings.map((finding) => finding.loss?.knownMinutes ?? 0))
@@ -202,9 +207,9 @@ function FindingCards({ findings, hrefOf }: { findings: readonly FindingAnswer[]
         {shown.map((finding, at) => (
           <StatisticsAnswerCard
             key={finding.key}
-            answer={findingCard(finding, at, largest)}
+            answer={findingCard(finding, at, largest, decisions)}
             href={hrefOf(finding.key)}
-            badge={<StatusBadge finding={finding} />}
+            badge={decisions ? <StatusBadge finding={finding} /> : undefined}
           />
         ))}
       </div>
@@ -306,14 +311,22 @@ function NoFindings({ answer }: { answer: FindingsAnswer }) {
   )
 }
 
-export function LiveFindings() {
+export function LiveFindings({
+  endpoint = FINDINGS_ROUTE,
+  periods = FINDINGS_PERIODS,
+  decisions = true
+}: {
+  endpoint?: string
+  periods?: readonly FindingsPeriodName[]
+  decisions?: boolean
+} = {}) {
   const params = useSearchParams()
   const pathname = usePathname()
   const router = useRouter()
-  const period = FINDINGS_PERIODS.find((name) => name === params.get(PERIOD_PARAM)) ?? '7d'
+  const period = periods.find((name) => name === params.get(PERIOD_PARAM)) ?? '7d'
   const repository = params.get('repository')
   const query = new URLSearchParams({ ...(repository ? { repository } : {}), period }).toString()
-  const { read, retry } = useAnswer<FindingsAnswer>(`${FINDINGS_ROUTE}?${query}`)
+  const { read, retry } = useAnswer<FindingsAnswer>(`${endpoint}?${query}`)
   const opened = params.get(FINDING_PARAM)
   const view = params.get(VIEW_PARAM) === 'list' ? 'list' : 'overview'
 
@@ -341,13 +354,18 @@ export function LiveFindings() {
           answer={answer}
           params={params}
           listHref={listHref}
-          allRunsHref={period === 'all' ? null : addressWith(pathname, params, { [PERIOD_PARAM]: 'all' })}
+          decisions={decisions}
+          allRunsHref={
+            period === 'all' || !periods.includes('all')
+              ? null
+              : addressWith(pathname, params, { [PERIOD_PARAM]: 'all' })
+          }
         />
       </Screen>
     )
   }
   const missed = answer.sources.some((source) => source.source !== 'proposals' && source.state === 'not-read')
-  const status = params.get(STATUS_PARAM) ?? 'all'
+  const status = decisions ? (params.get(STATUS_PARAM) ?? 'all') : 'all'
   const listed = answer.findings.filter(
     (finding) => status === 'all' || (finding.status !== null && slug(finding.status) === status)
   )
@@ -384,7 +402,7 @@ export function LiveFindings() {
                 <SelectValue>{() => PERIOD_LABELS[period]}</SelectValue>
               </SelectTrigger>
               <SelectContent aria-label='Period'>
-                {FINDINGS_PERIODS.map((name) => (
+                {periods.map((name) => (
                   <SelectItem key={name} value={name}>
                     {PERIOD_LABELS[name]}
                   </SelectItem>
@@ -394,7 +412,11 @@ export function LiveFindings() {
           </div>
         }
       >
-        {answer.findings.length > 0 ? (
+        {answer.findings.length === 0 ? null : !decisions ? (
+          <Text as='p' size='lg' weight='semibold' tone='foreground' className='m-0'>
+            {counted(answer.findings.length, 'finding')}.
+          </Text>
+        ) : (
           <Standings
             findings={answer.findings}
             chosen={status}
@@ -404,7 +426,7 @@ export function LiveFindings() {
               })
             }
           />
-        ) : null}
+        )}
         <Coverage answer={answer} />
       </Head>
       {answer.tooFew ? (
@@ -420,19 +442,21 @@ export function LiveFindings() {
           <AlertTitle>A source of runs was not read, so these figures may miss some runs.</AlertTitle>
         </Alert>
       ) : null}
-      <ProposalNotices sources={answer.sources} unreadable={answer.unreadableProposals} />
+      {decisions ? <ProposalNotices sources={answer.sources} unreadable={answer.unreadableProposals} /> : null}
       {answer.findings.length === 0 ? (
         <NoFindings answer={answer} />
       ) : view === 'list' ? (
         <FindingsTable
           key={`${answer.repository} ${period} ${status}`}
           findings={listed}
+          decisions={decisions}
           hrefOf={(key) => addressWith(pathname, params, { [FINDING_PARAM]: key })}
         />
       ) : (
         <FindingCards
           key={`${answer.repository} ${period} ${status}`}
           findings={listed}
+          decisions={decisions}
           hrefOf={(key) => addressWith(pathname, params, { [FINDING_PARAM]: key })}
         />
       )}

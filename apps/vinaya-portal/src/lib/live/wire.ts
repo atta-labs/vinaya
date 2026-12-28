@@ -31,6 +31,11 @@ export const statisticsSinceMs = (now: number): number => Math.max(STATISTICS_SI
 export const statisticsSinceText = (now: number): string =>
   now - DAYS_MS > STATISTICS_SINCE_MS ? `Last ${STATISTICS_DAYS} days` : 'Since 0.49.0, 12 December 2026'
 export const LIVE_STATISTICS_ROUTE = '/api/live/statistics'
+export const LIVE_FINDINGS_ROUTE = '/api/live/findings'
+
+/** The periods the public Findings offer: the reading holds no run older than the Statistics period, so no "all". */
+export const LIVE_FINDINGS_PERIODS = ['7d', '30d'] as const
+export type LiveFindingsPeriod = (typeof LIVE_FINDINGS_PERIODS)[number]
 
 /** A task or a cursor in a terminal request: a whole number, no longer than any the Log can hold. */
 export const WHOLE_NUMBER = /^\d{1,15}$/

@@ -3,7 +3,7 @@
 import type { RanView } from '@vinaya/mission-control'
 import { STATISTICS_PROCESS_LABELS, type StatisticsProcess } from '@vinaya/statistics'
 import type { CMSTheme } from '@vinaya/cms'
-import { ArrowUpRight } from 'lucide-react'
+import { BookOpen } from 'lucide-react'
 import {
   AppearanceRows,
   DescriptionItem,
@@ -19,6 +19,8 @@ import {
   VinayaBrainIcon
 } from '../components'
 import { VINAYA_SITE_URL } from '../footer'
+import { GithubMark } from '../footer/marks/github-mark'
+import { VinayaMark } from '../footer/marks/vinaya-mark'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 
@@ -50,9 +52,9 @@ const REPOSITORY_URL = 'https://github.com/atta-labs/vinaya'
 
 /** The ways out of the Brain, under its facts. */
 const links = (website: string) => [
-  { words: 'Vinaya website', href: website },
-  { words: 'Docs', href: `${VINAYA_SITE_URL}/docs/start` },
-  { words: 'GitHub', href: REPOSITORY_URL }
+  { words: 'Vinaya website', href: website, Mark: VinayaMark },
+  { words: 'Docs', href: `${VINAYA_SITE_URL}/docs/start`, Mark: BookOpen },
+  { words: 'GitHub', href: REPOSITORY_URL, Mark: GithubMark }
 ]
 
 /** A version the Log recorded. One no run recorded is said in words, never guessed. */
@@ -202,12 +204,12 @@ export function BrainAbout({
         </div>
       </div>
       <div className={cn('flex min-h-12 flex-wrap items-center gap-x-6 border-t border-border', side)}>
-        {links(website).map(({ words, href }) => (
-          <NextLink key={href} href={href} variant='unstyled' className='flex min-h-11 items-center gap-1.5'>
+        {links(website).map(({ words, href, Mark }) => (
+          <NextLink key={href} href={href} variant='unstyled' className='flex min-h-11 items-center gap-2'>
+            <Mark className='size-4 shrink-0' />
             <Text as='span' size='sm'>
               {words}
             </Text>
-            <ArrowUpRight aria-hidden className='size-4 text-muted-foreground' />
           </NextLink>
         ))}
       </div>
