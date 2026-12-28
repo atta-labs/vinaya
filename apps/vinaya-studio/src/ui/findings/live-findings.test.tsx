@@ -360,8 +360,16 @@ test('a title that runs into a list is cut before the list', async () => {
 test('each status some finding has is a filter, and the list follows the one in the address', async () => {
   const findings = [finding(1), finding(2, { status: 'accepted', statusWords: 'accepted' })]
   await show(LiveFindings, 'view=list&status=accepted', answer({ findings }))
-  expect(text()).toContain('2 findings. Nobody has looked at 1 of them.')
+  expect(text()).toContain('2 findings. Nobody has looked at 1 of them on this machine.')
+  expect(text()).toContain('not looked at here 1')
   expect(text()).toContain('fix accepted 1')
   const listed = Array.from(container.querySelectorAll('tbody a'), (a) => a.textContent)
   expect(listed).toEqual([String(findings[1]?.detail)])
+})
+
+test('with no Log server read, a finding nobody investigated is said to be not looked at, with no word of a machine', async () => {
+  await show(LiveFindings, 'view=list', answer({ findings: [finding(1, { statusWords: 'new' })] }))
+  expect(text()).toContain('1 finding. Nobody has looked at 1 of them.')
+  expect(container.querySelector('tbody')?.textContent).toContain('not looked at')
+  expect(text()).not.toContain('not looked at here')
 })

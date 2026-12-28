@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanLocalCopy, resetCleanedFolders } from '../src/local-copy/file-exporters.js'
@@ -7,7 +7,9 @@ import { FINISHED_FILES, sendLocalCopy, writtenHere } from '../src/sender/send.j
 import { repoSegment } from '../src/writer/settings.js'
 
 const roots: string[] = []
+const unlistable: string[] = []
 afterEach(() => {
+  for (const state of unlistable.splice(0)) chmodSync(state, 0o700)
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
   writtenHere().clear()
   resetCleanedFolders()
@@ -37,7 +39,34 @@ async function posted(folder: string): Promise<string[]> {
   return bodies
 }
 
-test('a file the summary never listed is posted before anything the last send finished, and only once', async () => {
+/** The delivery state can be written and opened by name but not listed, so no pass that lists it can post anything. */
+function hideDeliveryState(directory: string) {
+  const state = join(directory, '.otlp-delivery')
+  chmodSync(state, 0o300)
+  unlistable.push(state)
+}
+
+test('a file the summary never listed is posted without listing the delivery state', async () => {
+  const { root, directory } = copy()
+  writeFileSync(join(directory, file('old')), '{"n":1}\n')
+  await posted(root)
+  writeFileSync(join(directory, file('new')), '{"n":2}\n')
+  hideDeliveryState(directory)
+  expect(await posted(root)).toEqual(['{"n":2}'])
+})
+
+test('a line appended to a finished file this process wrote is posted without listing the delivery state', async () => {
+  const { root, directory } = copy()
+  const path = join(directory, file('mine'))
+  writeFileSync(path, '{"n":1}\n')
+  await posted(root)
+  writtenHere().add(path)
+  writeFileSync(path, '{"n":1}\n{"n":2}\n')
+  hideDeliveryState(directory)
+  expect(await posted(root)).toContain('{"n":2}')
+})
+
+test('a file the summary never listed is posted once by the two passes, and joins the summary', async () => {
   const { root, directory } = copy()
   writeFileSync(join(directory, file('old')), '{"n":1}\n')
   expect(await posted(root)).toEqual(['{"n":1}'])

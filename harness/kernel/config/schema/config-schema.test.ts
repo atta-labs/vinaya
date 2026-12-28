@@ -249,6 +249,32 @@ describe('the kernel configuration resolvers', () => {
   })
 })
 
+describe('the limits a repository sets', () => {
+  test('missionControl takes two times in minutes and refuses a quiet time that is not the smaller, defaults counted', () => {
+    const order = ['missionControl: missionControl: quietMinutes must be less than presumedDeadMinutes']
+    for (const good of [
+      {},
+      { quietMinutes: 8, presumedDeadMinutes: 20 },
+      { quietMinutes: 9 },
+      { presumedDeadMinutes: 6 }
+    ])
+      expect(issues({ missionControl: good })).toEqual([])
+    for (const bad of [{ quietMinutes: 20, presumedDeadMinutes: 20 }, { quietMinutes: 10 }, { presumedDeadMinutes: 5 }])
+      expect(issues({ missionControl: bad })).toEqual(order)
+    expect(issues({ missionControl: { quietMinutes: 0.5 } })).toEqual([
+      'missionControl.quietMinutes: missionControl.quietMinutes: must be at least 1'
+    ])
+    expect(issues({ missionControl: { quiet: 5 } })).toHaveLength(1)
+  })
+
+  test('logs.sendSeconds is from 1 to 60, and logs.keepUnsentDays a whole number of days', () => {
+    for (const logs of [{ sendSeconds: 1 }, { sendSeconds: 60 }, { keepUnsentDays: 1 }])
+      expect(issues({ logs })).toEqual([])
+    for (const logs of [{ sendSeconds: 0 }, { sendSeconds: 61 }, { keepUnsentDays: 0 }, { keepUnsentDays: 1.5 }])
+      expect(issues({ logs })).not.toEqual([])
+  })
+})
+
 describe('ordered composition of fragments', () => {
   test('places each key in the given order', () => {
     const shape = orderedShape(['b', 'a'], { a: z.string() }, { b: z.number() })

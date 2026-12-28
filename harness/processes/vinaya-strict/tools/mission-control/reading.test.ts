@@ -993,6 +993,32 @@ describe('the record reading — O5, last sign and silence', () => {
     expect(new Set(lines.map((line) => line.id)).size).toBe(2)
   })
 
+  it("uses the picture's own limits for the states, the now line, the warnings and the start of the wait", async () => {
+    const { runId, log } = startRun(2705)
+    log.round.started({ number: 1 })
+    const events = await recordsOf(runId, T0, 0)
+    const silence = { quietMs: 8 * MIN, deadMs: 20 * MIN }
+    const picture = reduceAllRecords({ ...emptyPicture(), silence }, events)
+    expect(only(tick(picture, T0 + 8 * MIN - 1).picture)).toMatchObject({ state: 'running', amber: false })
+    const amber = tick(picture, T0 + 8 * MIN, 'UTC').picture
+    expect(only(amber)).toMatchObject({
+      state: 'running',
+      amber: true,
+      nowLine: 'No sign of life for 8 minutes or more.'
+    })
+    expect(only(tick(amber, T0 + 20 * MIN - 1).picture).state).toBe('running')
+    const dead = only(tick(amber, T0 + 20 * MIN, 'UTC').picture)
+    expect(dead).toMatchObject({
+      state: 'presumed_dead',
+      nowLine: 'No sign of life for 20 minutes or more, and no exit recorded.',
+      attentionSince: T0 + 20 * MIN
+    })
+    expect(dead.feed.filter((line) => line.position === null).map(({ at, text }) => ({ at, text }))).toEqual([
+      { at: T0 + 8 * MIN, text: 'Quiet for 8 min · last sign 10:00:00 UTC' },
+      { at: T0 + 20 * MIN, text: 'No sign of life for 20 min · presumed dead' }
+    ])
+  })
+
   it('writes the last sign in the zone it is given, named after the clock', async () => {
     const { runId, log } = startRun(2702)
     log.round.started({ number: 1 })

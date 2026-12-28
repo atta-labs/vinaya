@@ -361,14 +361,21 @@ function pauseLine(code: string | null, cause: string): string | null {
   return line?.text ?? null
 }
 
-function nowLineOf(task: TaskPicture, standing: Standing): string {
+/** A silence limit in words: the two default ones spelled out, another one as its number. */
+function limitWords(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  const words = minutes === 5 ? 'five' : minutes === 10 ? 'ten' : String(minutes)
+  return `${words} ${minutes === 1 ? 'minute' : 'minutes'}`
+}
+
+function nowLineOf(task: TaskPicture, standing: Standing, limits: SilenceLimits): string {
   const { pause } = task.signals
   // A question's line says nothing of where the task is, so the line before it stays.
   const newest = task.feed.filter((entry) => entry.position !== null && entry.text !== QUESTION_LINE).at(-1)
   const latest = newest?.text ?? null
   switch (standing.state) {
     case 'presumed_dead':
-      return 'No sign of life for ten minutes or more, and no exit recorded.'
+      return `No sign of life for ${limitWords(limits.deadMs)} or more, and no exit recorded.`
     case 'needs_a_look':
       if (task.signals.endedReady && task.signals.over && standing.reason?.startsWith('Approved.'))
         return standing.reason
@@ -376,7 +383,7 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
         ? `${capital(standing.reason)}.`
         : `Stopped: ${standing.reason ?? standing.decision}.`
     case 'running': {
-      if (standing.amber) return 'No sign of life for five minutes or more.'
+      if (standing.amber) return `No sign of life for ${limitWords(limits.quietMs)} or more.`
       // The round's end can be recorded after the pause, so a run retrying after a pause keeps the pause's line.
       const retried = pause?.cause === undefined ? null : pauseLine(pause.code, pause.cause)
       const missing = task.signals.endedReady ? readyWaitsFor(task) : null
@@ -441,7 +448,7 @@ function settle(task: TaskPicture, now: number | null, limits: SilenceLimits = D
     prState: prStateOf(task),
     prStateSince: task.signals.change?.at ?? null,
     attentionSince: attentionOf(task, standing.state, limits),
-    nowLine: nowLineOf(task, standing)
+    nowLine: nowLineOf(task, standing, limits)
   }
 }
 

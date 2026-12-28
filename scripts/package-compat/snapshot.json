@@ -797,7 +797,7 @@
             "ConfidenceStated": [
               "type ConfidenceStated = { /** 0 to 100; absent when the agent gave none. */ confidence?: number; reason?: string; afterExtraTurn?: boolean; agent?: SpanParent; };"
             ],
-            "ConnectOptions": ["sha256:e229f47e02d213c15d2d5032838cf13c584b196e93fe97b309855ab63c5e7a81"],
+            "ConnectOptions": ["sha256:430997fa83ac5fac4fc8b2dc8f00a547b35e4a8dc2a65c150aa7c32061a17155"],
             "ContractFailure": ["type ContractFailure = ReservedName;"],
             "ConvertedEarlierRecord": [
               "type ConvertedEarlierRecord = { resource: Resource; } & ({ type: 'span'; record: Span; } | { type: 'log'; record: LogRecord; });"
@@ -962,7 +962,7 @@
               "const PAUSE_CAUSES: readonly [\"forge-timeout\", \"forge-rate-limit\", \"ci-main-red\", \"build-race\", \"flaky-test\", \"checkpoint-mismatch\", \"dirty-worktree\", \"usage-limit\", \"sign-in-refused\", \"agent-launch-failed\", \"developer-stalled\", \"conflict-unresolved\", \"forge-unreadable\", \"ci-not-finished\", \"ci-setup-failed\", \"evidence-not-written\", \"run-setup-failed\", \"other\", \"unknown\"]"
             ],
             "PassedSettings": [
-              "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
+              "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; /** Replaces the settings files' `logs.keepUnsentDays`. */ keepUnsentDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
             ],
             "Pause": [
               "type Pause = { key?: string; round?: number; why?: string; /** The cause the pause reports; a value outside the closed list is left off. */ cause?: PauseCause; startTime?: TimeInput; };"
@@ -1021,7 +1021,7 @@
             ],
             "ReservedName": ["type ReservedName = { name: string; field: Field; };"],
             "ResolvedSettings": [
-              "type ResolvedSettings = { /** `false` when the repository turned the Log off; `undefined` when nothing is configured. */ logs: LogsSetting | undefined; runtimeDir: string; /** Days a local-copy file is kept after its last write. */ keepDays: number; };"
+              "type ResolvedSettings = { /** `false` when the repository turned the Log off; `undefined` when nothing is configured. */ logs: LogsSetting | undefined; runtimeDir: string; /** Days a local-copy file is kept after its last write. */ keepDays: number; /** Present only when the settings name one. */ keepUnsentDays?: number; sendSeconds?: number; };"
             ],
             "Resume": [
               "type Resume = { /** The pause span `paused` returned; with none, the handle's latest open pause. */ pause?: SpanParent; by: 'person' | 'run'; /** What a later process knows of the pause it resumes: when it began, its round and why. */ startTime?: TimeInput; round?: number; why?: string; /** The cause a later process knows of the pause it resumes. */ cause?: PauseCause; /** The kind of ruling that ended the pause; a value outside the closed list is left off. */ rulingKind?: LogRulingKind; endTime?: TimeInput; };"
@@ -2075,7 +2075,7 @@
             "ConfidenceStated": [
               "type ConfidenceStated = { /** 0 to 100; absent when the agent gave none. */ confidence?: number; reason?: string; afterExtraTurn?: boolean; agent?: SpanParent; };"
             ],
-            "ConnectOptions": ["sha256:e229f47e02d213c15d2d5032838cf13c584b196e93fe97b309855ab63c5e7a81"],
+            "ConnectOptions": ["sha256:430997fa83ac5fac4fc8b2dc8f00a547b35e4a8dc2a65c150aa7c32061a17155"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
             "EndRound": [
               "type EndRound = EndOptions & { filesChanged?: number; linesAdded?: number; linesRemoved?: number; outcome?: string; };"
@@ -2095,7 +2095,7 @@
             "LogHandle": ["sha256:a85b03bb35997ef3c3b89a6173b3f51efc4ac8e7e38d1880a513fda1bbc420ac"],
             "LogsSetting": ["type LogsSetting = z.infer<typeof logsSchema>;"],
             "PassedSettings": [
-              "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
+              "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; /** Replaces the settings files' `logs.keepUnsentDays`. */ keepUnsentDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
             ],
             "Pause": [
               "type Pause = { key?: string; round?: number; why?: string; /** The cause the pause reports; a value outside the closed list is left off. */ cause?: PauseCause; startTime?: TimeInput; };"
@@ -2113,7 +2113,7 @@
             "ReadableLogRecord": ["from @opentelemetry/sdk-logs"],
             "ReadableSpan": ["from @opentelemetry/sdk-trace"],
             "ResolvedSettings": [
-              "type ResolvedSettings = { /** `false` when the repository turned the Log off; `undefined` when nothing is configured. */ logs: LogsSetting | undefined; runtimeDir: string; /** Days a local-copy file is kept after its last write. */ keepDays: number; };"
+              "type ResolvedSettings = { /** `false` when the repository turned the Log off; `undefined` when nothing is configured. */ logs: LogsSetting | undefined; runtimeDir: string; /** Days a local-copy file is kept after its last write. */ keepDays: number; /** Present only when the settings name one. */ keepUnsentDays?: number; sendSeconds?: number; };"
             ],
             "Resume": [
               "type Resume = { /** The pause span `paused` returned; with none, the handle's latest open pause. */ pause?: SpanParent; by: 'person' | 'run'; /** What a later process knows of the pause it resumes: when it began, its round and why. */ startTime?: TimeInput; round?: number; why?: string; /** The cause a later process knows of the pause it resumes. */ cause?: PauseCause; /** The kind of ruling that ended the pause; a value outside the closed list is left off. */ rulingKind?: LogRulingKind; endTime?: TimeInput; };"

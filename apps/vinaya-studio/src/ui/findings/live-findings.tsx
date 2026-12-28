@@ -47,6 +47,7 @@ import {
   StatusBadge,
   STANDINGS,
   standingOf,
+  standingWords,
   useAnswer,
   Words,
   firstSentence,
@@ -250,16 +251,18 @@ function Standings({
   chosen: string
   onChoose: (status: string) => void
 }) {
-  const held = STANDINGS.map((standing) => ({
-    ...standing,
-    count: findings.filter((finding) => finding.status === standing.status).length
-  })).filter((standing) => standing.count > 0)
+  const held = STANDINGS.map((standing) => {
+    const those = findings.filter((finding) => finding.status === standing.status)
+    return { ...standing, words: those[0] ? standingWords(those[0]) : standing.words, count: those.length }
+  }).filter((standing) => standing.count > 0)
   const unseen = held.find((standing) => standing.status === 'new')?.count ?? 0
+  const onlyHere = findings.some((finding) => finding.status === 'new' && finding.statusWords !== 'new')
   const waiting = held.find((standing) => standing.status === 'proposal waiting')?.count ?? 0
   return (
     <div className='flex flex-col items-start gap-3'>
       <Text as='p' size='lg' weight='semibold' tone='foreground' className='m-0'>
-        {counted(findings.length, 'finding')}.{unseen ? ` Nobody has looked at ${unseen} of them.` : ''}
+        {counted(findings.length, 'finding')}.
+        {unseen ? ` Nobody has looked at ${unseen} of them${onlyHere ? ' on this machine' : ''}.` : ''}
         {waiting ? ` ${counted(waiting, 'fix')} waiting for your decision.` : ''}
       </Text>
       {held.length ? (

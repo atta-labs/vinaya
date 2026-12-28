@@ -286,6 +286,23 @@ describe('a repository with logs.otlp follows the records route', () => {
     expect(DEFAULT_STRETCH).toBe(5_000)
   })
 
+  test("a repository's own silence limits decide when its board shows a run quiet and presumed dead", async () => {
+    const folder = logFolder()
+    await writeRun(folder, 7)
+    const silence = { quietMs: 60 * 60_000, deadMs: 120 * 60_000 }
+    const b = boot([{ ...folderRepository(folder.repoDir), silence }], createRealSourceFactory({}))
+    await b.service.start()
+    const at = (minutes: number) => {
+      b.advance(minutes * 60_000)
+      b.timers.fire(TICK_INTERVAL_MS)
+      const task = b.snapshot().picture.tasks[0]
+      return { state: task?.state, amber: task?.amber }
+    }
+    expect(at(30)).toEqual({ state: 'running', amber: false })
+    expect(at(40)).toEqual({ state: 'running', amber: true })
+    expect(at(60)).toEqual({ state: 'presumed_dead', amber: false })
+  })
+
   test('a repeated record and a read after a failure add nothing twice', async () => {
     const folder = logFolder()
     await writeRun(folder, 5)

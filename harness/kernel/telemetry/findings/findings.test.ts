@@ -424,6 +424,14 @@ describe('lost time', () => {
     expect(losses(run('b', { pauses: 1 }))[0]).toMatchObject({ key: 'stop-time:unrecorded', loss: { missingTimes: 1 } })
   })
 
+  test('a stop whose cause was not recorded or is not known says so, and never names it as a cause', () => {
+    const detail = (cause: string) =>
+      losses(run('a', { pauses: 1, pauseEntries: known([{ ...pause(1, 30), cause }]) }))[0]?.detail
+    expect(detail('unrecorded')).toBe('Work stopped, and the reason was not recorded.')
+    expect(detail('unknown')).toBe('Work stopped, and the reason is not known.')
+    expect(detail('usage-limit')).toBe('Work stopped for usage-limit.')
+  })
+
   test('an older summary counts its send-back from its rounds, with the time unknown', () => {
     const round = (number: number, blocking: number): RunSummary['roundSummaries'][number] => ({
       confidence: U(),

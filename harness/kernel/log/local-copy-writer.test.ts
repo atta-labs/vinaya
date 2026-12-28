@@ -45,6 +45,37 @@ describe('the keep window beside the local copy folder', () => {
   })
 })
 
+describe('how long a command waits on sending', () => {
+  test('the sending time and the undelivered window are read from the settings beside the keep window', () => {
+    const cwd = tmp()
+    writeFileSync(join(cwd, 'vinaya.config.json'), JSON.stringify({ logs: { sendSeconds: 7, keepUnsentDays: 45 } }))
+    const base = { home: tmp(), cwd, handedRuntimeDir: undefined, unattended: false }
+    expect(localCopyWriter.resolveLocalCopySettings(base, 'a/b')).toMatchObject({ sendSeconds: 7, keepUnsentDays: 45 })
+  })
+
+  test("a drain gives up on a server that never answers after the place's own seconds, not the default three", async () => {
+    const folder = tmp()
+    mkdirSync(join(folder, 'a-b'))
+    writeFileSync(join(folder, 'a-b', 'run~w~000000000000.logs.jsonl'), '{"n":1}\n')
+    let asked = 0
+    const sender = localCopyWriter.createLocalCopySender({
+      warn: () => {},
+      address: () => ({ kind: 'address', url: 'http://127.0.0.1:9' }),
+      fetch: () => {
+        asked += 1
+        return new Promise<Response>(() => {})
+      }
+    })
+    sender.remember({ folder, repository: 'a/b', sendSeconds: 1 })
+    const started = performance.now()
+    await sender.drain()
+    const waited = performance.now() - started
+    expect(asked).toBe(1)
+    expect(waited).toBeGreaterThan(900)
+    expect(waited).toBeLessThan(2500)
+  })
+})
+
 describe('recording off gives every process no local copy', () => {
   const settingsAt = (settings: unknown): string => {
     const cwd = tmp()
