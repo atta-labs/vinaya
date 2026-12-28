@@ -129,7 +129,13 @@ export function QuietBoard({
           ) : (
             waiting
           )}
-          <Button variant='outline' size='sm' className='self-start' onClick={onShowAll} data-board-control='all'>
+          <Button
+            variant='outline'
+            size='sm'
+            className='self-center lg:self-start'
+            onClick={onShowAll}
+            data-board-control='all'
+          >
             {waitingTotal > WAITING_SHOWN ? `Show all ${waitingTotal} on the board` : 'Show the whole board'}
           </Button>
         </section>
