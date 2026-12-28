@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { MissionControlIcon, Text } from '../components'
-import { WorkingLine } from './working-line'
+import { useStill, WorkingLine } from './working-line'
 
 /** What the Brain says while nothing runs, one after another. Never records: they carry no time, task or count. */
 export const LISTENING_LINES: readonly string[] = [
@@ -22,17 +22,20 @@ const LINE_MS = 4_000
 
 /**
  * A board with nothing at work: the radar turning, what the screen says about it, and a line that changes, so it reads
- * as listening and not as broken. Under reduced motion all of it stands still.
+ * as listening and not as broken. With motion paused or reduced all of it stands still and the line stays. Assistive
+ * technology hears the title and the text, not the changing line.
  */
 export function Listening({ title, text }: { title?: string; text?: string }) {
   const [at, setAt] = useState(0)
+  const still = useStill()
   useEffect(() => {
+    if (still) return
     // a random one of the other lines, so the same line never comes twice in a row
     const next = (now: number) =>
       (now + 1 + Math.floor(Math.random() * (LISTENING_LINES.length - 1))) % LISTENING_LINES.length
     const timer = setInterval(() => setAt(next), LINE_MS)
     return () => clearInterval(timer)
-  }, [])
+  }, [still])
   return (
     <div
       data-slot='listening'
@@ -53,7 +56,9 @@ export function Listening({ title, text }: { title?: string; text?: string }) {
           ) : null}
         </span>
       ) : null}
-      <WorkingLine words={LISTENING_LINES[at] as string} />
+      <span aria-hidden data-slot='listening-line' className='flex justify-center'>
+        <WorkingLine words={LISTENING_LINES[at] as string} />
+      </span>
     </div>
   )
 }

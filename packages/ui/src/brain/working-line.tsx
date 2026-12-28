@@ -9,14 +9,19 @@ import { useMotion } from '../mission-control/motion'
 const DOT_STEP = 0.18
 const LETTER_STEP = 0.045
 
+/** Whether motion is to stand still: the page's pause switch, or the system's reduced motion. */
+export function useStill(): boolean {
+  const { paused } = useMotion()
+  return useReducedMotion() === true || paused
+}
+
 /**
  * A line that says work is going on, as an agent says it: three dots taking turns, a light running along the words and,
  * with `timed`, the seconds it has been there. With motion paused or reduced all of it stands still. Assistive
  * technology reads the words once, without the dots, the light or the seconds.
  */
 export function WorkingLine({ words, timed = false }: { words: string; timed?: boolean }) {
-  const { paused } = useMotion()
-  const still = useReducedMotion() || paused
+  const still = useStill()
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     if (!timed) return
@@ -26,7 +31,7 @@ export function WorkingLine({ words, timed = false }: { words: string; timed?: b
   }, [timed])
   return (
     <span data-slot='working-line' className='flex max-w-full items-center justify-center gap-3'>
-      <span aria-hidden className='flex shrink-0 gap-1'>
+      <span aria-hidden data-still={still || undefined} data-part='dots' className='flex shrink-0 gap-1'>
         {[0, 1, 2].map((dot) => (
           <motion.span
             key={dot}

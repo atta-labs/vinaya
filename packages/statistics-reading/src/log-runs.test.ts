@@ -165,18 +165,28 @@ describe('every run of a Log server, in memory', () => {
     expect(state.asked.some((url) => url.includes('run=older'))).toBe(false)
   })
 
-  test('does not read the Log from before the period', async () => {
-    const older = await runOf('long-ago')
-    const stretch = [...older, ...Array(RUNS_STRETCH - older.length).fill(filler)]
-    await new Promise((resolve) => setTimeout(resolve, 5))
-    const newer = await runOf('newer')
-    // Two full stretches of old records, then the new run; the period starts two days from the old ones.
-    const { state, open } = route([...stretch, ...stretch.map(() => older[0] as (typeof older)[number]), ...newer])
+  test('does not read the Log from before the period, and gives every run inside it', async () => {
     const day = 24 * 60 * 60 * 1000
-    const runs = open(undefined, () => Date.now() + 2 * day)
+    // A record written ten days ago: the times a record carries are what place the start.
+    const longAgo = (line: string) =>
+      line.replace(
+        /("(?:timeUnixNano|startTimeUnixNano|endTimeUnixNano|observedTimeUnixNano)":")(\d+)"/g,
+        (_, key, nanos) => `${key}${BigInt(nanos) - BigInt(10 * day) * 1_000_000n}"`
+      )
+    const older = (await runOf('long-ago')).map(({ run, line }) => ({ run, line: longAgo(line) }))
+    const old = older[0] as (typeof older)[number]
+    const since = Date.now() - 2 * day
+    const { state, open } = route([
+      ...older,
+      ...Array(2 * RUNS_STRETCH - older.length).fill(old),
+      ...(await runOf('inside'))
+    ])
+    const runs = open(undefined, () => since)
     await runs.refresh()
-    expect(state.asked.some((url) => url.includes('after=0&limit=1000'))).toBe(false)
-    expect(ids(runs)).toEqual([])
+    expect(state.asked.some((url) => url.includes('after=0&limit=1000') && !url.includes('run='))).toBe(false)
+    expect(ids(runs)).toEqual(['inside'])
+    const reach = runs.reach()
+    expect(reach?.read).toBe(reach?.total as number)
   })
 
   test('is kept for a later reading once its stretch of the Log is full, and never before', async () => {

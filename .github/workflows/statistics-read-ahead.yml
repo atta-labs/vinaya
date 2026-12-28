@@ -27,8 +27,10 @@ jobs:
         run: |
           for attempt in $(seq 1 30); do
             reply=$(curl -sS -m 70 https://vinaya.attalabs.dev/api/live/statistics || true)
+            # Whole figures, or a period with no run in it: any picture but the one still being read. A failure is asked again.
             case "$reply" in
-              '{"kind":"picture","picture":{"kind":"answers"'*) echo "read after $attempt"; exit 0 ;;
+              '{"kind":"picture","picture":{"kind":"reading"'*) ;;
+              '{"kind":"picture"'*) echo "read after $attempt"; exit 0 ;;
             esac
             sleep 10
           done

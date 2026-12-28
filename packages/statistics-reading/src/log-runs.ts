@@ -67,7 +67,10 @@ export type LogRuns = {
   merges(): VibeMerge[]
   /** Runs read and runs found; `null` until every run of the Log is found. */
   progress(): { read: number; total: number } | null
-  /** Records of the period looked through and records in it; `null` until the Log's end is known. */
+  /**
+   * Records looked through so far and records to look through, counted from where the reading starts, a little before
+   * the period; `null` until the Log's end is known.
+   */
   reach(): { read: number; total: number } | null
 }
 

@@ -696,6 +696,14 @@ describe('what the page says about its connection', () => {
     expect(html(empty)).toContain('data-board-empty="empty"')
   })
 
+  it('listens only while nothing runs: on an empty board, and under tasks that are stuck', () => {
+    const listens = (tasks: TaskView[]) => html(stateOf([repo('widgets', tasks)])).includes('data-slot="listening"')
+    expect(listens([])).toBe(true)
+    expect(listens([task(1, { state: 'presumed_dead' })])).toBe(true)
+    expect(listens([task(1)])).toBe(false)
+    expect(html(stateOf([], { phase: 'connecting', lastUpdateAt: null }))).not.toContain('data-slot="listening"')
+  })
+
   it('says every task left once each has outlived its hour, never that none was received', () => {
     const merged = task(1, { state: 'merged', prState: 'merged', prStateSince: NOW - 61 * MIN })
     const out = html(stateOf([repo('widgets', [merged])]))
