@@ -13,10 +13,9 @@ import {
   createLiveStatistics,
   type LiveStatisticsQuery,
   STATISTICS_FRESH_MS,
-  STATISTICS_OLD_MS,
-  STATISTICS_SINCE_MS
+  STATISTICS_OLD_MS
 } from './statistics-reading'
-import { STATISTICS_SINCE_TEXT } from './wire'
+import { STATISTICS_DAYS, STATISTICS_SINCE_MS, statisticsSinceMs, statisticsSinceText } from './wire'
 
 /* The live page's Statistics, over a records route that answers from records the Log SDK's own writer wrote. */
 
@@ -56,10 +55,11 @@ const stored = await finishedRun()
 function harness(options: { records?: string[]; env?: Record<string, string | undefined>; waitMs?: number } = {}) {
   const records = options.records ?? stored
   const asked: { url: string; headers: Record<string, string>; redirect: string }[] = []
-  const state = { now: Date.now(), status: 200, hold: null as Promise<void> | null }
+  // `free` requests are answered before `hold` keeps the rest waiting
+  const state = { now: Date.now(), status: 200, hold: null as Promise<void> | null, free: 0 }
   const fetchImpl: RunsFetch = async (url, init) => {
     asked.push({ url, ...init })
-    if (state.hold) await state.hold
+    if (state.hold && asked.length > state.free) await state.hold
     const query = new URL(url).searchParams
     const after = Number(query.get('after'))
     const page = records.slice(after, after + Number(query.get('limit')))
@@ -94,9 +94,14 @@ const stateOf = (picture: StatisticsPicture) =>
   )?.[1]
 
 describe('the live Statistics', () => {
-  it('names on the page the moment its figures start from', () => {
+  it('names on the page the period its figures cover: from the release, then the last days alone', () => {
     const day = new Date(STATISTICS_SINCE_MS).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'UTC' })
-    expect(STATISTICS_SINCE_TEXT).toEndWith(day)
+    const days = STATISTICS_DAYS * 24 * 60 * 60 * 1000
+    const early = STATISTICS_SINCE_MS + days
+    expect(statisticsSinceMs(early)).toBe(STATISTICS_SINCE_MS)
+    expect(statisticsSinceText(early)).toEndWith(day)
+    expect(statisticsSinceMs(early + 1)).toBe(STATISTICS_SINCE_MS + 1)
+    expect(statisticsSinceText(early + 1)).toBe('Last 30 days')
   })
 
   it('answers from the runs of the one repository, asked for with the read token and no redirect', async () => {
@@ -156,6 +161,28 @@ describe('the live Statistics', () => {
     await statistics.settled()
     expect((await picture()).kind).toBe('answers')
   })
+
+  it('answers soon while the first read runs, saying how far into the Log it is', async () => {
+    const { statistics, state } = harness()
+    let release = () => {}
+    state.free = 1
+    state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    // the usual wait is far longer: before any figure a request gives up early
+    const late = new Promise<string>((resolve) => setTimeout(resolve, 8_000, 'still waiting'))
+    expect(await Promise.race([statistics.read(BOARD), late])).toMatchObject({
+      settled: false,
+      reply: {
+        picture: {
+          kind: 'reading',
+          log: { read: 0, total: stored.length, since: new Date(statisticsSinceMs(state.now)).toISOString() }
+        }
+      }
+    })
+    release()
+    await statistics.settled()
+  }, 12_000)
 
   it('tells a missing token, an unreachable Log and a Log with no runs apart', async () => {
     const closed = harness({ env: {} })

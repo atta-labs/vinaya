@@ -98,7 +98,15 @@ const commitPulls = z.array(
 
 const checkRuns = z.object({
   total_count: z.number().int().nonnegative().optional(),
-  check_runs: z.array(z.object({ name: z.string(), status: z.string(), conclusion: z.string().nullable() }))
+  check_runs: z.array(
+    z.object({
+      name: z.string(),
+      status: z.string(),
+      conclusion: z.string().nullable(),
+      started_at: z.string().nullable().optional(),
+      app: z.object({ id: z.number() }).nullable().optional()
+    })
+  )
 })
 const commitStatus = z.object({ statuses: z.array(z.object({ context: z.string(), state: z.string() })) })
 const commits = z.array(
@@ -311,6 +319,20 @@ function checkRunsOf(gh: Gh, repository: string, sha: string) {
 }
 
 /**
+ * The newest run of each check, by name and the app that ran it. A commit keeps every attempt: a check that failed and
+ * was run again, such as a review gate before and after its verdicts, stands as its newest run says.
+ */
+function newestOfEach(runs: NonNullable<ReturnType<typeof checkRunsOf>>) {
+  const latest = new Map<string, (typeof runs)[number]>()
+  for (const run of runs) {
+    const key = `${run.app?.id ?? ''}/${run.name}`
+    const seen = latest.get(key)
+    if (!seen || (run.started_at ?? '') >= (seen.started_at ?? '')) latest.set(key, run)
+  }
+  return [...latest.values()]
+}
+
+/**
  * The commit's CI once every check run and every commit status has finished; `undefined` while any is still going,
  * when the commit has neither, or when the forge cannot be read. A commit status is CI too: some CI reports only so.
  */
@@ -319,7 +341,11 @@ function settledChecks(gh: Gh, repository: string, sha: string) {
   const status = readJson(gh, ['api', `repos/${repository}/commits/${sha}/status?per_page=100`], commitStatus)
   if (runs === undefined || status === undefined) return undefined
   const checks = [
-    ...runs.map((run) => ({ name: run.name, done: run.status === 'completed', result: run.conclusion ?? 'unknown' })),
+    ...newestOfEach(runs).map((run) => ({
+      name: run.name,
+      done: run.status === 'completed',
+      result: run.conclusion ?? 'unknown'
+    })),
     ...status.statuses.map((one) => ({ name: one.context, done: one.state !== 'pending', result: one.state }))
   ]
   if (checks.length === 0 || checks.some((check) => !check.done)) return undefined

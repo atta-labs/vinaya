@@ -40,13 +40,48 @@ const CHIP = 'flex-none rounded-full px-3.5 text-foreground'
 function PeriodMenu({ period, onChange }: { period: StatisticsPeriod; onChange: (period: StatisticsPeriod) => void }) {
   return (
     <Select<string> value={period} onValueChange={(value) => onChange(value as StatisticsPeriod)}>
-      <SelectTrigger size='sm' aria-label='Period' data-statistics-control='period'>
+      <SelectTrigger
+        size='sm'
+        aria-label='Period'
+        className='w-full @min-[701px]:w-auto'
+        data-statistics-control='period'
+      >
         <SelectValue>{() => STATISTICS_PERIOD_LABELS[period]}</SelectValue>
       </SelectTrigger>
       <SelectContent aria-label='Period'>
         {STATISTICS_PERIODS.map((value) => (
           <SelectItem key={value} value={value}>
             {STATISTICS_PERIOD_LABELS[value]}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+type StatisticsTopic = StatisticsShown['topic']
+
+/** The topic choice as a list, for a screen too narrow for the chips. */
+function TopicMenu({ topic, onChange }: { topic: StatisticsTopic; onChange: (topic: StatisticsTopic) => void }) {
+  const options = [{ id: null, title: 'All' }, ...STATISTICS_TOPICS]
+  const title = options.find((option) => option.id === topic)?.title ?? 'All'
+  return (
+    <Select<string>
+      value={title}
+      onValueChange={(value) => onChange(options.find((o) => o.title === value)?.id ?? null)}
+    >
+      <SelectTrigger
+        size='sm'
+        aria-label='Topic'
+        className='w-full @min-[701px]:hidden'
+        data-statistics-control='topic'
+      >
+        <SelectValue>{() => (topic === null ? 'All topics' : title)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent aria-label='Topic'>
+        {options.map((option) => (
+          <SelectItem key={option.title} value={option.title}>
+            {option.id === null ? 'All topics' : option.title}
           </SelectItem>
         ))}
       </SelectContent>
@@ -72,7 +107,12 @@ function ProjectMenu({
       value={project ?? ALL_PROJECTS}
       onValueChange={(value) => onChange(value === ALL_PROJECTS ? null : value)}
     >
-      <SelectTrigger size='sm' aria-label='Project' data-statistics-control='project'>
+      <SelectTrigger
+        size='sm'
+        aria-label='Project'
+        className='w-full @min-[701px]:w-auto'
+        data-statistics-control='project'
+      >
         <SelectValue>{() => project ?? 'All projects'}</SelectValue>
       </SelectTrigger>
       <SelectContent aria-label='Project'>
@@ -145,7 +185,7 @@ export function StatisticsHead({
               variant='outline'
               size='sm'
               // a picture shows one view and offers no other
-              className={picture ? 'hidden' : undefined}
+              className={picture ? 'hidden' : 'w-full @min-[701px]:w-auto [&>*]:flex-1'}
               aria-label='View'
               value={shown.view}
               onValueChange={(view) => onShownChange({ ...shown, view: view as StatisticsView })}
@@ -166,6 +206,8 @@ export function StatisticsHead({
                   variant='outline'
                   size='sm'
                   aria-label='Kind of work'
+                  // on a phone the two kinds share the row in halves
+                  className='w-full @min-[701px]:w-auto [&>*]:flex-1'
                   value={shown.kind}
                   onValueChange={(kind) => onShownChange({ ...shown, kind: kind as StatisticsKind, picked: null })}
                 >
@@ -177,7 +219,7 @@ export function StatisticsHead({
                 </ToggleGroup>
               ) : null}
               {vibe || picture ? null : (
-                <div role='group' aria-label='Topic' className='flex flex-wrap gap-2'>
+                <div role='group' aria-label='Topic' className='hidden flex-wrap gap-2 @min-[701px]:flex'>
                   {[{ id: null, title: 'All' }, ...STATISTICS_TOPICS].map((topic) => (
                     <Toggle
                       key={topic.title}
@@ -192,7 +234,14 @@ export function StatisticsHead({
                   ))}
                 </div>
               )}
-              <div className='flex flex-wrap items-center gap-2 @min-[701px]:ml-auto'>
+              <div className='grid w-full auto-cols-fr grid-flow-col gap-2 @min-[701px]:ml-auto @min-[701px]:flex @min-[701px]:w-auto @min-[701px]:flex-wrap @min-[701px]:items-center'>
+                {/* a phone has no room for the topic chips: one menu holds them, beside the other filters */}
+                {vibe || picture ? null : (
+                  <TopicMenu
+                    topic={shown.topic}
+                    onChange={(topic) => onShownChange({ ...shown, topic, picked: null })}
+                  />
+                )}
                 {fixedPeriod ? null : (
                   <PeriodMenu period={filters.period} onChange={(period) => onFiltersChange({ ...filters, period })} />
                 )}

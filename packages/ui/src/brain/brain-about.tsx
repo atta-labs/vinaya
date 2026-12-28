@@ -46,8 +46,7 @@ export type BrainAboutProps = {
 }
 
 /** A version the Log recorded. One no run recorded is said in words, never guessed. */
-const recorded = (ran: RanView | null | undefined, name: keyof RanView) =>
-  ran ? (ran[name] ?? 'not recorded') : 'unknown'
+const recorded = (ran: RanView, name: keyof RanView) => ran[name] ?? 'not recorded'
 
 /** One value among several, chosen in place. */
 function Choice({
@@ -161,21 +160,28 @@ export function BrainAbout({
                 STATISTICS_PROCESS_LABELS[workflow]
               )}
             </DescriptionItem>
-            <DescriptionItem term='Vinaya' termTone='muted' data-about='release'>
-              {recorded(ran, 'release')}
-            </DescriptionItem>
-            <DescriptionItem term='Engine' termTone='muted' data-about='engine'>
-              {recorded(ran, 'engine')}
-            </DescriptionItem>
-            <DescriptionItem term='Loop' termTone='muted' data-about='loop'>
-              {recorded(ran, 'loop')}
-            </DescriptionItem>
-            <DescriptionItem term='Loop rules' termTone='muted' data-about='rules'>
-              {recorded(ran, 'rules')}
-            </DescriptionItem>
-            <DescriptionItem term='Last update' termTone='muted' data-about='last-update'>
-              {lastUpdate}
-            </DescriptionItem>
+            {/* what no run or read has told is left out, never listed as unknown */}
+            {ran ? (
+              <>
+                <DescriptionItem term='Vinaya' termTone='muted' data-about='release'>
+                  {recorded(ran, 'release')}
+                </DescriptionItem>
+                <DescriptionItem term='Engine' termTone='muted' data-about='engine'>
+                  {recorded(ran, 'engine')}
+                </DescriptionItem>
+                <DescriptionItem term='Loop' termTone='muted' data-about='loop'>
+                  {recorded(ran, 'loop')}
+                </DescriptionItem>
+                <DescriptionItem term='Loop rules' termTone='muted' data-about='rules'>
+                  {recorded(ran, 'rules')}
+                </DescriptionItem>
+              </>
+            ) : null}
+            {lastUpdate === 'unknown' ? null : (
+              <DescriptionItem term='Last update' termTone='muted' data-about='last-update'>
+                {lastUpdate}
+              </DescriptionItem>
+            )}
           </DescriptionList>
         </div>
       </div>

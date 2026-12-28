@@ -30,6 +30,10 @@ const STRETCHES_AT_ONCE = 6
 const RUNS_AT_ONCE = 4
 /** Times one page is asked for before the read fails. */
 const TRIES = 3
+/** Records read at each step of the search for where a date starts. */
+const PROBE = 100
+/** How far before the date the reading starts: a record may reach the server some hours after it was written. */
+const LATE_MS = 24 * 60 * 60 * 1000
 
 export type RunsFetch = (
   url: string,
@@ -47,8 +51,11 @@ export type LogRunsOptions = {
   fetchImpl: RunsFetch
   /** By default nothing outlives this reading. */
   remember?: Remember
-  /** Only runs started at or after this time are read whole and given; by default every run is. */
-  sinceMs?: number
+  /**
+   * Only runs started at or after this time are read whole and given, and the Log before it is left unread; by default
+   * every run is. A function is asked at each use, for a period that moves.
+   */
+  sinceMs?: number | (() => number)
 }
 
 export type LogRuns = {
@@ -60,6 +67,11 @@ export type LogRuns = {
   merges(): VibeMerge[]
   /** Runs read and runs found; `null` until every run of the Log is found. */
   progress(): { read: number; total: number } | null
+  /**
+   * Records looked through so far and records to look through, counted from where the reading starts, a little before
+   * the period; `null` until the Log's end is known.
+   */
+  reach(): { read: number; total: number } | null
 }
 
 /** What a part of the Log says: the id and the time of each run that started in it (`null` when unknown), every trace written to, and the merges it names. */
@@ -137,6 +149,9 @@ export function createLogRuns({
   remember = (_, make) => make(),
   sinceMs = Number.NEGATIVE_INFINITY
 }: LogRunsOptions): LogRuns {
+  const since = typeof sinceMs === 'function' ? sinceMs : () => sinceMs
+  /** The stretch the reading starts at; `null` until it is looked for. */
+  let first: number | null = null
   /** The run id of each trace that started a run. */
   const runs = new Map<string, string>()
   /** The position each trace was last written to by, as far as the Log was noted. */
@@ -147,6 +162,7 @@ export function createLogRuns({
   /** The Log is noted to here. */
   let noted = 0
   let found = false
+  let newest = 0
 
   /** One page, asked for again when it does not come: a first read of a long Log makes thousands of requests. */
   async function page(after: number, limit: number, run?: string): Promise<Page> {
@@ -197,10 +213,27 @@ export function createLogRuns({
     return { started, touched: [...touched], merges }
   }
 
+  /**
+   * The start of a stretch that holds nothing later than `bound`, found by halving: positions grow as records arrive,
+   * so only a few pages are read. The newest time of a page decides, so one record delivered late does not mislead.
+   */
+  async function startOf(head: number, bound: number): Promise<number> {
+    let low = 0
+    let high = head
+    while (Number.isFinite(bound) && high - low > RUNS_STRETCH) {
+      const middle = Math.floor((low + high) / 2)
+      const { lines } = await page(middle, PROBE)
+      const times = (await decode(lines)).map(timeOf).filter(Number.isFinite)
+      if (times.length > 0 && Math.max(...times) < bound) low = middle
+      else high = middle
+    }
+    return low - (low % RUNS_STRETCH)
+  }
+
   function keep({ started, touched, merges }: Noted, end: number): void {
     merged.push(...merges)
     // A span's time is its end, so a run may be read whole and still prove too old: `summaries` leaves it out.
-    for (const [trace, run, atMs] of started) if (atMs === null || atMs >= sinceMs) runs.set(trace, run)
+    for (const [trace, run, atMs] of started) if (atMs === null || atMs >= since()) runs.set(trace, run)
     for (const trace of touched) written.set(trace, Math.max(end, written.get(trace) ?? 0))
   }
 
@@ -234,21 +267,25 @@ export function createLogRuns({
     return read === null ? null : withSummaryVersion(read)
   }
 
-  const startedLateEnough = ({ startedAt }: RunSummary): boolean =>
-    sinceMs === Number.NEGATIVE_INFINITY || (startedAt.known && Date.parse(startedAt.value) >= sinceMs)
+  const startedLateEnough = ({ startedAt }: RunSummary): boolean => {
+    const bound = since()
+    return bound === Number.NEGATIVE_INFINITY || (startedAt.known && Date.parse(startedAt.value) >= bound)
+  }
 
   return {
     async refresh() {
       const { head } = await page(noted, 1)
+      first ??= await startOf(head, since() - LATE_MS)
+      newest = head
       const settled = head - (head % RUNS_STRETCH)
       const whole: number[] = []
-      for (let start = 0; start < settled; start += RUNS_STRETCH) if (!stretches.has(start)) whole.push(start)
+      for (let start = first; start < settled; start += RUNS_STRETCH) if (!stretches.has(start)) whole.push(start)
       await each(whole, STRETCHES_AT_ONCE, async (start) => {
         const end = start + RUNS_STRETCH
         keep(await remember(`${recordsUrl} stretch 3 ${start}-${end}`, () => note(start, end)), end)
         stretches.add(start)
       })
-      const from = Math.max(noted, settled)
+      const from = Math.max(noted, settled, first)
       if (head > from) keep(await note(from, head), head)
       noted = Math.max(noted, head)
       found = true
@@ -265,6 +302,11 @@ export function createLogRuns({
     summaries: () =>
       [...held.values()].flatMap(({ summary: read }) => (read === null || !startedLateEnough(read) ? [] : [read])),
     merges: () => [...merged],
-    progress: () => (found ? { read: held.size, total: runs.size } : null)
+    progress: () => (found ? { read: held.size, total: runs.size } : null),
+    reach: () => {
+      if (first === null) return null
+      const total = newest - first
+      return { read: found ? total : Math.min(total, stretches.size * RUNS_STRETCH), total }
+    }
   }
 }

@@ -1585,6 +1585,27 @@ describe('the record reading — one Issue across separate vibe review and sessi
     return { session, review, sessionId: `session-${runCounter}`, reviewId: `review-${runCounter}` }
   }
 
+  it("closes the round with a vibe review's verdicts, which name no round", async () => {
+    runCounter += 1
+    const run = `review-only-${runCounter}`
+    const review = vibeHandle(run, ISSUE_REF)
+    review.run.started({ process: 'vibe', seats: [{ seat: 'code-reviewer' }, { seat: 'security' }] })
+    turn(review, 'code-reviewer', 1)
+    turn(review, 'security', 1)
+    review.review.verdicts({
+      seats: [
+        { seat: 'code-reviewer', verdict: 'approve' },
+        { seat: 'security', verdict: 'approve' }
+      ],
+      blockingCount: 0,
+      findings: []
+    })
+    await review.shutdown()
+    const round = only(await readRun(run)).rounds.at(-1)
+    expect(round?.outcome).toBe('green')
+    expect(round?.reviewers.map((v) => v.outcome)).toEqual(['approve', 'approve'])
+  })
+
   it('joins the review trace and the session trace into one task with the recorded title, model and exit', async () => {
     const t = await vibeTask()
     await t.session.shutdown()

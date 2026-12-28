@@ -1032,6 +1032,15 @@ function verdictsOfRecord(round: RoundPicture, record: OtelRecord): RoundPicture
   return next
 }
 
+/** The round closed by the verdicts of a review that records no close: green when every one of them approves. */
+function closedByVerdicts(round: RoundPicture, { attributes, time }: OtelRecord): RoundPicture {
+  const words = list(attributes[A.verdicts]).filter((word) => typeof word === 'string' && word !== '')
+  const at = nanosToMs(time)
+  if (words.length === 0 || at === null) return round
+  const outcome = words.every((word) => VERDICT_WORDS[word as string] === 'approve') ? 'green' : 'changes_requested'
+  return { ...round, outcome, closedAt: at, endedAt: at }
+}
+
 /**
  * The runs' verdicts with this review run's added. A vibe review reads an escalation as `changes_requested` and counts
  * no blocker for it, so more of those words than the blocking count means a question is open.
@@ -1278,10 +1287,15 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     }
   } else if (record.name === E.reviewVerdicts) {
     if (vibe) signals.reviewVerdicts = withReviewVerdicts(signals.reviewVerdicts, record)
-    const of = round ?? carriedOnRound(next, record)
+    // A vibe review records no round and closes none: its verdicts are of the newest one, and they close it.
+    const of = round ?? carriedOnRound(next, record) ?? (vibe ? (next.rounds.at(-1)?.n ?? null) : null)
     if (of !== null) {
       next = withRound(next, of, (r) => {
+        const at = nanosToMs(record.time)
+        // An earlier review delivered late says nothing about a round a later one closed.
+        if (vibe && round === null && at !== null && r.closedAt != null && at < r.closedAt) return r
         const read = verdictsOfRecord(r, record)
+        if (vibe && round === null) return closedByVerdicts(read, record)
         return round === null && r.greenClose ? { ...read, greenClose: { ...r.greenClose, reviewedAfter: true } } : read
       })
     }

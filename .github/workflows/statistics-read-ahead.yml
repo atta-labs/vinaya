@@ -1,0 +1,38 @@
+name: Statistics read ahead
+
+# The public Statistics page is read from the whole Log of its period by a server function that lives sixty seconds, and
+# keeps what it read in the site's data cache. This asks for the page's figures ahead of visitors, again and again until
+# they are whole, so a visitor does not wait for the Log. It reads one public address and holds no credential.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  deployment_status:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: statistics-read-ahead
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: >-
+      github.repository == 'atta-labs/vinaya' && (github.event_name != 'deployment_status' ||
+      (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production'))
+    runs-on: ubuntu-latest
+    # thirty tries of at most 80 seconds each, so the loop ends by itself and says so
+    timeout-minutes: 45
+    steps:
+      - name: Ask until the figures are whole
+        run: |
+          for attempt in $(seq 1 30); do
+            reply=$(curl -sS -m 70 https://vinaya.attalabs.dev/api/live/statistics || true)
+            # Whole figures, or a period with no run in it: any picture but the one still being read. A failure is asked again.
+            case "$reply" in
+              '{"kind":"picture","picture":{"kind":"reading"'*) ;;
+              '{"kind":"picture"'*) echo "read after $attempt"; exit 0 ;;
+            esac
+            sleep 10
+          done
+          echo "::warning::the figures were not whole after 30 requests"

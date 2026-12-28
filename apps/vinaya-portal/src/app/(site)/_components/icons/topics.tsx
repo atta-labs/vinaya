@@ -14,6 +14,7 @@ import {
   type IconProps,
   LINE,
   MARK,
+  MissionControlIcon,
   SIGNATURE,
   swapMotion,
   useIconStill
@@ -22,6 +23,8 @@ import {
 // The subjects the top bar's menus name that are neither a product, an agent nor a docs subject: how you work with
 // the harness, where it works, what it guarantees, what you can set, the sizes of work, and the Log's parts. Drawn
 // like the rest of the family: the outline in the text's ink, one detail in the accent, one move.
+
+export { MissionControlIcon }
 
 /** The family's hexagon, point up, as a path: its centre and its radius on the 24-unit grid. */
 function hex(cx: number, cy: number, r: number): string {
@@ -33,9 +36,6 @@ function hex(cx: number, cy: number, r: number): string {
 
 /** A detail that scales or turns about its own centre. */
 const CENTRED = 'origin-center! [transform-box:fill-box]!'
-
-/** A detail that turns about the middle of the 24-unit grid. */
-const ABOUT_MIDDLE = 'origin-[12px_12px]! [transform-box:view-box]!'
 
 /** A brand's mark in the text's ink, `size` units wide with its top-left corner at `at`. */
 function BrandMark({ brand, at, size }: { brand: Brand; at: number; size: number }) {
@@ -411,25 +411,6 @@ export function ToolCatalogueIcon({ className, size, weight, align, still = fals
       <path {...LINE} d='M3 9H21V20H3ZM9 9V6H15V9M3 13.5H9M15 13.5H21' />
       <motion.g key={paused ? 'still-1' : 'moving-1'} {...iconMotion('mv-blink', paused)}>
         <path {...MARK} d='M10.5 12V15H13.5V12' />
-      </motion.g>
-    </Glyph>
-  )
-}
-
-export function MissionControlIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 2.571 18.857 18.857'>
-      {/* A radar: the sweep turns at one even speed and lights the blip as it passes. */}
-      <circle {...LINE} cx='12' cy='12' r='9' />
-      <circle {...LINE} cx='12' cy='12' r='4.5' />
-      <motion.g key={paused ? 'still-1' : 'moving-1'} className={ABOUT_MIDDLE} {...iconMotion('mv-sweep', paused)}>
-        <path fill='currentColor' stroke='none' className='fill-ring/15' d='M12 12L4.21 7.5A9 9 0 0 1 7.5 4.21Z' />
-        <path fill='currentColor' stroke='none' className='fill-ring/35' d='M12 12L7.5 4.21A9 9 0 0 1 12 3Z' />
-        <path {...MARK} d='M12 12V3' />
-      </motion.g>
-      <motion.g key={paused ? 'still-2' : 'moving-2'} {...iconMotion('mv-blip', paused)}>
-        <path {...DOT} d={hex(16.6, 8.2, 1.4)} />
       </motion.g>
     </Glyph>
   )

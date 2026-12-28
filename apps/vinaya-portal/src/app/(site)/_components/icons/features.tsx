@@ -1,7 +1,7 @@
 'use client'
 
 import { motion } from 'motion/react'
-import { DOT, FINE, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
+import { DOT, FINE, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill, TelemetryIcon } from '@vinaya/ui'
 
 /* The Log: a terminal window with LOGS in its top bar and the lines of the log; the newest line writes itself in. */
 const LOGS_WORD =
@@ -51,24 +51,8 @@ export function NarrationIcon({ className, size, weight, align, still = false }:
   )
 }
 
-export function TelemetryIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 3.8 18.857 17.735'>
-      <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' />
-      <motion.g
-        key={paused ? 'still-2' : 'moving-2'}
-        className='origin-bottom! [transform-box:fill-box]!'
-        {...iconMotion('mv-grow', paused)}
-      >
-        <path {...MARK} d='M19 21V9.2' />
-      </motion.g>
-      <motion.g key={paused ? 'still-3' : 'moving-3'} {...iconMotion('mv-rise', paused)}>
-        <path {...DOT} d='M19.00 3.80 L21.07 5.00 L21.07 7.40 L19.00 8.60 L16.92 7.40 L16.92 5.00Z' />
-      </motion.g>
-    </Glyph>
-  )
-}
+// Telemetry's drawing is in the shared library, since the Brain shows it for Statistics too.
+export { TelemetryIcon }
 
 export function StudioIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)

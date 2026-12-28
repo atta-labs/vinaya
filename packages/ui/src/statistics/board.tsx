@@ -96,13 +96,17 @@ export function StatisticsBoard({
   const onPick = (picked: string) => change({ ...shown, picked })
   // nothing read: no head, tab or filter stands over figures that are not there
   if (picture.kind === 'reading') {
-    const { progress } = picture
+    const { progress, log } = picture
+    const facts = [
+      log ? `${countText(log.read)} of ${countText(log.total)} records` : null,
+      log?.since
+        ? `from ${new Date(log.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })}`
+        : null,
+      progress ? `${countText(progress.read)} of ${countText(progress.total)} runs` : null
+    ].filter(Boolean)
     return (
       <div data-slot='statistics-board' data-state={state} className='flex flex-1 flex-col'>
-        <ReadingLog
-          label='Reading the Log'
-          detail={progress ? `${countText(progress.read)} of ${countText(progress.total)} runs` : undefined}
-        />
+        <ReadingLog label='Reading the Log' detail={facts.length > 0 ? facts.join(' · ') : undefined} />
       </div>
     )
   }
@@ -151,7 +155,10 @@ export function StatisticsBoard({
         {picture.kind === 'answers' && picture.gap ? (
           <StatisticsGapNotice gap={picture.gap} onRetry={onRetry} retrying={retrying} />
         ) : null}
-        {picture.kind !== 'empty' ? null : (
+        {state !== 'failed' || picture.kind !== 'empty' || picture.gap === null ? null : (
+          <StatisticsFailed gap={picture.gap} onRetry={onRetry} retrying={retrying} picture={asPicture} />
+        )}
+        {picture.kind !== 'empty' || state === 'failed' ? null : (
           <FrameSurface className='flex flex-col'>
             {picture.gap === null ? (
               <StatisticsEmpty
@@ -160,8 +167,6 @@ export function StatisticsBoard({
                 fixedPeriod={fixedPeriod !== undefined}
                 picture={asPicture}
               />
-            ) : state === 'failed' ? (
-              <StatisticsFailed gap={picture.gap} onRetry={onRetry} retrying={retrying} picture={asPicture} />
             ) : (
               <StatisticsPartlyRead gap={picture.gap} onRetry={onRetry} retrying={retrying} picture={asPicture} />
             )}
@@ -200,7 +205,9 @@ export function StatisticsBoard({
         )}
         {inList ? null : about}
       </div>
-      {inList ? null : <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>{describeOnly}</footer>}
+      {inList || state === 'failed' ? null : (
+        <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>{describeOnly}</footer>
+      )}
     </div>
   )
 }

@@ -2,10 +2,10 @@
 
 import { STATISTICS_PROCESS_LABELS, type StatisticsProcess } from '@vinaya/statistics'
 import { Alert, AlertDescription, AlertTitle, LiveList as SharedLiveList, type LiveListProps } from '@vinaya/ui'
-import { useSearchParams } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
 import type { MissionControlState } from '@/lib/mission-control/connection'
 import { repositoryChosenIn, useChosenWorkflow } from '@/ui/header/chosen-repository'
-import { REPOSITORY_PARAM } from '@/ui/header/screens'
+import { hrefWithRepository, REPOSITORY_PARAM, screenHref } from '@/ui/header/screens'
 import { useSharedMissionControl } from './connection-provider'
 import { useStudioLinks } from './links'
 
@@ -34,7 +34,16 @@ export function LiveList(props: LiveListProps) {
 export function MissionControlLiveList() {
   const { state, now, retry } = useSharedMissionControl()
   const named = useSearchParams()?.get(REPOSITORY_PARAM) || null
-  return <MissionControlLiveView state={state} named={named} workflow={useChosenWorkflow()} now={now} onRetry={retry} />
+  return (
+    <MissionControlLiveView
+      state={state}
+      named={named}
+      workflow={useChosenWorkflow()}
+      pathname={usePathname()}
+      now={now}
+      onRetry={retry}
+    />
+  )
 }
 
 export type MissionControlLiveViewProps = {
@@ -42,12 +51,21 @@ export type MissionControlLiveViewProps = {
   /** The repository the page address names, if any; the board shows the launch's first when it names none it has. */
   named: string | null
   workflow: StatisticsProcess
+  /** The page's path, so a link to another screen stays in the demo when the board does. */
+  pathname?: string | null
   now: number
   onRetry?: () => void
 }
 
 /** The connected list's markup, from its props alone: one repository's tasks, or the notice for another workflow. */
-export function MissionControlLiveView({ state, named, workflow, now, onRetry }: MissionControlLiveViewProps) {
+export function MissionControlLiveView({
+  state,
+  named,
+  workflow,
+  pathname = null,
+  now,
+  onRetry
+}: MissionControlLiveViewProps) {
   if (workflow !== 'vinaya-strict') {
     return (
       <Alert className='p-6' data-board-part='workflow-not-read'>
@@ -59,5 +77,15 @@ export function MissionControlLiveView({ state, named, workflow, now, onRetry }:
       </Alert>
     )
   }
-  return <LiveList state={state} repository={repositoryChosenIn(state, named)} now={now} onRetry={onRetry} keepView />
+  return (
+    <LiveList
+      state={state}
+      repository={repositoryChosenIn(state, named)}
+      now={now}
+      onRetry={onRetry}
+      quietScreen
+      statisticsHref={hrefWithRepository(screenHref(pathname, '/statistics'), named, workflow)}
+      keepView
+    />
+  )
 }

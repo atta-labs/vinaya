@@ -15,8 +15,21 @@ export const LIVE_REPOSITORY_ID = `${LIVE_REPOSITORY.owner}/${LIVE_REPOSITORY.re
 
 export const LIVE_PICTURE_ROUTE = '/api/live/mission-control'
 export const LIVE_TERMINAL_ROUTE = '/api/live/terminal'
-/** The period of the public Statistics in words, for the page. The server's `STATISTICS_SINCE_MS` is the same moment. */
-export const STATISTICS_SINCE_TEXT = 'Since 0.49.0, 12 December 2026'
+/**
+ * The first moment the public Statistics may cover: the release of Vinaya 0.49 to npm, from which nearly every run ends
+ * green.
+ */
+export const STATISTICS_SINCE_MS = Date.parse('2026-12-12T09:45:20.357Z')
+/** The most days the public Statistics cover, so the Log they are read from does not grow with time. */
+export const STATISTICS_DAYS = 30
+const DAYS_MS = STATISTICS_DAYS * 24 * 60 * 60 * 1000
+
+/** Where the public Statistics start at `now`: the release, or `STATISTICS_DAYS` ago once that is later. */
+export const statisticsSinceMs = (now: number): number => Math.max(STATISTICS_SINCE_MS, now - DAYS_MS)
+
+/** That period in words, for the page. */
+export const statisticsSinceText = (now: number): string =>
+  now - DAYS_MS > STATISTICS_SINCE_MS ? `Last ${STATISTICS_DAYS} days` : 'Since 0.49.0, 12 December 2026'
 export const LIVE_STATISTICS_ROUTE = '/api/live/statistics'
 
 /** A task or a cursor in a terminal request: a whole number, no longer than any the Log can hold. */
