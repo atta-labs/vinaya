@@ -278,7 +278,8 @@ describe('a shipped vibe branch on the Log', () => {
   it('reads like a loop task: the developer’s seat, model, tokens, times, checks and rounds', async () => {
     const said = await recordVibeWork(input, deps(START + 40 * 60_000))
     expect(said).toContain('Recorded round 1')
-    expect(said).toContain('claude-code (claude-opus, 136 input and 14 output tokens)')
+    expect(said).toContain(`claude-code (claude-opus, 136 input and 14 output tokens, ${at(0)} to ${at(5)})`)
+    expect(said).toContain('Recorded the checks as passed. Sources: specs/planned.md, specs/read.md.')
     expect(await recordVibeWork(input, deps(START + 41 * 60_000))).toContain('already recorded')
     await picture()
     await review('review-1', 'changes_requested', START + 42 * 60_000)
@@ -300,6 +301,8 @@ describe('a shipped vibe branch on the Log', () => {
       ['security', 'done']
     ])
     expect(task.state).toBe('stopped_itself')
+    // The verdicts name no round: they still decide the result of the round they landed on.
+    expect(task.rounds[0]?.outcome).toBe('changes_requested')
 
     // The fixes, shipped again, are a second round; a later review's "round one" lands on it.
     writeFileSync(
@@ -334,12 +337,16 @@ describe('a shipped vibe branch on the Log', () => {
     expect(task.tokens.developer).toEqual({ input: 180, output: 19, unknownTurns: 0 })
     expect(task.tokens.main).toBeUndefined()
     expect(task.models.main).toBeUndefined()
+
+    // A later review of the same round that refuses takes the approval back.
+    await review('review-3', 'changes_requested', START + 58 * 60_000)
+    expect((await picture()).rounds[1]?.outcome).toBe('changes_requested')
   })
 
   it('keeps a review on its own round when the next round’s work began before the review ended', async () => {
     const nanos = (minutes: number) => String(BigInt(START + minutes * 60_000) * 1_000_000n)
     const reviewed = received.filter((record) => record.name === 'vinaya.review.verdicts')
-    expect(reviewed).toHaveLength(2)
+    expect(reviewed).toHaveLength(3)
     // As a later reader meets them: by recorded time, the first review's verdicts at minute 46, after round two's work
     // began at minute 45 and before it was shipped at minute 50.
     const events = received

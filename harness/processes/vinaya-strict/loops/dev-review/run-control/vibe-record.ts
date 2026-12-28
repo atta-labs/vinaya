@@ -102,6 +102,12 @@ function readRounds(path: string): Rounds | null {
   }
 }
 
+/** What else the round holds, so a person can see that a named document or the checks were written. */
+function alsoRecorded(checks: VibeWorkInput['checks'], sources: readonly string[]): string {
+  const ran = checks === undefined ? 'No checks were recorded.' : 'Recorded the checks as passed.'
+  return sources.length === 0 ? `${ran} No source document was recorded.` : `${ran} Sources: ${sources.join(', ')}.`
+}
+
 function summary(round: number, works: readonly SessionWork[]): string {
   if (works.length === 0) {
     return `Recorded round ${round} on the Log. No session record of this branch was found on this machine, so the model, tokens and time of the work are not recorded.`
@@ -111,7 +117,8 @@ function summary(round: number, works: readonly SessionWork[]): string {
       work.inputTokens === undefined
         ? 'tokens not recorded'
         : `${work.inputTokens} input and ${work.outputTokens} output tokens`
-    return `${work.agent} (${work.model ?? 'model not recorded'}, ${tokens})`
+    const span = `${new Date(work.startMs).toISOString()} to ${new Date(work.endMs).toISOString()}`
+    return `${work.agent} (${work.models.join(', ') || 'model not recorded'}, ${tokens}, ${span})`
   })
   return `Recorded round ${round} on the Log, with the work of ${each.join(' and ')}.`
 }
@@ -215,7 +222,7 @@ export async function recordVibeWork(input: VibeWorkInput, deps: VibeWorkDeps = 
       return `The Log did not take the work of ${input.head}; shipping the commit again records it.`
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, `${JSON.stringify({ round, head: input.head, untilMs: now } satisfies Rounds)}\n`)
-    return summary(round, works)
+    return `${summary(round, works)} ${alsoRecorded(input.checks, sources)}`
   } catch (error) {
     return `The work could not be recorded on the Log; the ship goes on: ${error instanceof Error ? error.message : String(error)}`
   } finally {

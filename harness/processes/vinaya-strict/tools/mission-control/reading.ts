@@ -1352,9 +1352,10 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       next = withRound(next, of, (r) => {
         const at = nanosToMs(record.time)
         // An earlier review delivered late says nothing about a round a later one closed.
-        if (vibe && round === null && at !== null && r.closedAt != null && at < r.closedAt) return r
+        if (vibe && at !== null && r.closedAt != null && at < r.closedAt) return r
         const read = verdictsOfRecord(r, record)
-        if (vibe && round === null) return closedByVerdicts(read, record)
+        // A vibe review records no round end: its verdicts are the round's result, whichever round they landed on.
+        if (vibe) return closedByVerdicts(read, record)
         return round === null && r.greenClose ? { ...read, greenClose: { ...r.greenClose, reviewedAfter: true } } : read
       })
     }
