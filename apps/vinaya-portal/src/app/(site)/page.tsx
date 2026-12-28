@@ -1,3 +1,5 @@
+import type { ResolvingMetadata } from 'next'
+import { homeMetadata } from '@/lib/site-metadata'
 import { SELF_PLAYING_TIMELINE } from './_components/hero-canvas/hero-timeline'
 import { ProductPortals } from './_components/hero-canvas/ProductPortals'
 import { SkyPage } from './_components/hero-canvas/SkyPage'
@@ -7,6 +9,8 @@ import { PART_WORDS } from './_components/hero-canvas/part-words'
 import { VinayaIntro } from './_components/hero-canvas/VinayaIntro'
 import { ZeroLockInSection } from './_components/landing/ZeroLockInSection'
 import { HarnessSteps } from './vinaya-process/_components/HarnessSteps'
+
+export const generateMetadata = async (_props: unknown, parent: ResolvingMetadata) => homeMetadata(await parent)
 
 /* The landing, as one scroll over one sky (SkyPage.tsx): the hero, one screen that plays on its own clock
    (hero-timeline.ts), then what Vinaya is, in one statement and six cards (VinayaIntro.tsx), then the

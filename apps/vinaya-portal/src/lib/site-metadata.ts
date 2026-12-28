@@ -1,4 +1,4 @@
-import type { Metadata, MetadataRoute } from 'next'
+import type { Metadata, MetadataRoute, ResolvedMetadata } from 'next'
 import { DOCS_PAGES } from '@/app/(site)/docs/_lib/portal-docs'
 
 /**
@@ -18,10 +18,14 @@ export const SHARE_PICTURE_ALT = `${SITE_TITLE}. ${SITE_DESCRIPTION}`
 
 const absolute = (path: string) => (path === '/' ? SITE_ORIGIN : `${SITE_ORIGIN}${path}`)
 
+/** What every page's card says beside its own title, description, address and picture. */
+const CARD = { type: 'website', siteName: SITE_TITLE, locale: 'en_US' } as const
+
 /**
  * The root layout's whole metadata. `openGraph` and `twitter` name no title or description on purpose: Next fills
  * them from each page's own. `./` resolves to each page's own path. The picture comes from `app/opengraph-image.tsx`.
- * A page that sets its own `openGraph` or `alternates` replaces this whole set, so none should.
+ * A page that sets its own `openGraph` or `alternates` replaces this whole set, so none but the home page should, and
+ * that one through `homeMetadata`.
  */
 export function rootMetadata(icons: Metadata['icons']): Metadata {
   return {
@@ -29,9 +33,21 @@ export function rootMetadata(icons: Metadata['icons']): Metadata {
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
     alternates: { canonical: './' },
-    openGraph: { type: 'website', siteName: SITE_TITLE, locale: 'en_US', url: './' },
+    openGraph: { ...CARD, url: './' },
     twitter: { card: 'summary_large_image' },
     icons
+  }
+}
+
+/**
+ * The home page's own address, written out in full. A host may ask the server for the home page as `/index`, and `./`
+ * would then name that path. `openGraph` replaces the root's set, so it repeats the card and takes the picture the
+ * root resolved; the title, the description and the `twitter` set still come from the root.
+ */
+export function homeMetadata(root: Pick<ResolvedMetadata, 'openGraph'>): Metadata {
+  return {
+    alternates: { canonical: SITE_ORIGIN },
+    openGraph: { ...CARD, url: SITE_ORIGIN, images: root.openGraph?.images }
   }
 }
 

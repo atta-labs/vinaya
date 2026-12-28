@@ -10,6 +10,7 @@ import { CHECKS } from '@/content/checks'
 import robots from '@/app/robots'
 import sitemap from '@/app/sitemap'
 import {
+  homeMetadata,
   LEFT_OUT_PAGES,
   rootMetadata,
   SITE_DESCRIPTION,
@@ -79,6 +80,26 @@ describe('share tags', () => {
       .filter((file) => file !== 'layout.tsx')
       .filter((file) => /\b(openGraph|twitter)\b['"]?\s*[:,}]/.test(readFileSync(join(APP_ROOT, file), 'utf-8')))
     expect(own).toEqual([])
+  })
+
+  it('only the home page takes the home metadata, and it hands over what the root resolved', () => {
+    const source = (file: string) => readFileSync(join(APP_ROOT, file), 'utf-8')
+    expect(routeFiles.filter((file) => source(file).includes('homeMetadata'))).toEqual(['(site)/page.tsx'])
+    expect(source('(site)/page.tsx')).toMatch(
+      /export const generateMetadata = async \(_props: unknown, parent: ResolvingMetadata\) => homeMetadata\(await parent\)/
+    )
+  })
+
+  it('the home page names the site address in full and keeps the rest of the root card', () => {
+    const images = [{ url: new URL('https://vinaya.attalabs.dev/opengraph-image'), width: 1200, height: 630 }]
+    const home = homeMetadata({ openGraph: { type: 'website', title: null, images } as never })
+    const address = sitemap()[0]?.url
+    expect(address).toBe('https://vinaya.attalabs.dev')
+    // no relative part, so the path the server is asked for cannot change either address
+    expect(home.alternates?.canonical).toBe(address)
+    expect(home.openGraph).toEqual({ ...rootMetadata([]).openGraph, url: address, images })
+    // anything else set here would replace what the root says
+    expect(Object.keys(home).sort()).toEqual(['alternates', 'openGraph'])
   })
 
   it('each docs page is described by its own line from the docs nav', async () => {
