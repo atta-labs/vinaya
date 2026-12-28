@@ -247,7 +247,7 @@ export type StatisticsLinks = {
 }
 
 /**
- * The Studio server's Statistics route. `GET` with `repository` (`owner/repo`), `period` and `process` answers the
+ * The Brain server's Statistics route. `GET` with `repository` (`owner/repo`), `period` and `process` answers the
  * board's picture of that one repository and process; a missing repository, or one the launch does not have, reads
  * the launch's first by `owner/repo`, and a missing process reads Vinaya strict. The picture's filters name what was
  * read; add `answer` (a question id) for that answer opened. The answer is a `StatisticsReply`: the finished picture,

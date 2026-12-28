@@ -10,7 +10,7 @@ import { isPrincipal } from '../../task-contract/waiver-label'
  * artifacts says every role already produces on its own turn — the
  * Developer's "Token report" section in a PR body, and the Reviewer's /
  * Security's / Planner's one-line `Tokens: …` report in a verdict comment,
- * PR body, or planning report. Nothing here does I/O — the caller (Studio's
+ * PR body, or planning report. Nothing here does I/O — the caller (the Brain's
  * forge adapter, `apps/vinaya/web/src/lib/forge/fetch-token-ledger.ts`)
  * fetches the PR bodies/comments and hands them to `aggregateTaskTokenRows`.
  *

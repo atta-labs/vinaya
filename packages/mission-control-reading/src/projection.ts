@@ -113,7 +113,7 @@ function roundView(round: RoundPicture): RoundView {
 
 /** The opaque identity of a story entry: a hash of the source event's own identity, the same on every replay and reconnect. */
 export function storyId(identity: string): string {
-  return createHash('sha256').update(`vinaya-studio:story:${identity}`).digest('hex').slice(0, 24)
+  return createHash('sha256').update(`vinaya-brain:story:${identity}`).digest('hex').slice(0, 24)
 }
 
 function storyEntry(line: FeedLine): StoryEntryView {

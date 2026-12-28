@@ -108,7 +108,7 @@ describe('pre-task-log-v1 fixtures — dev_review_loop family', () => {
       ...loopBase,
       event: 'loop_started' as const,
       task: 412,
-      title: '[studio-v1] 3 — A loop records its task title',
+      title: '[brain-v1] 3 — A loop records its task title',
       policy: { max_rounds: 5, reviewers: ['code-reviewer', 'security'], models: { 'code-reviewer': 'sonnet' } }
     }
     const parsed = LogEventSchema.safeParse(line)
@@ -266,7 +266,7 @@ describe('pre-task-log-v1 fixtures — forge_write family', () => {
  * fabricated default (a coerced `0`, a guessed `'unavailable'`, an injected
  * key that was never in the payload). Every assertion below reads the
  * schema's own parsed output directly; none of it calls a report-rendering
- * function (`renderPublishedMarker`, `vinaya pr report`'s engine, or any Studio
+ * function (`renderPublishedMarker`, `vinaya pr report`'s engine, or any Brain
  * artifact) — capture completeness is verified against the typed event
  * itself, never against a generated report (Traps to avoid).
  */

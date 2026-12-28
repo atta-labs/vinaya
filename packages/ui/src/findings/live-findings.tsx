@@ -59,7 +59,7 @@ import {
 
 /**
  * Findings of one repository, computed by the server behind `endpoint`: the list, in the server's order, or the one
- * finding the page address names. The page sorts and counts nothing. Studio draws it with `decisions`, over the stored
+ * finding the page address names. The page sorts and counts nothing. The Brain draws it with `decisions`, over the stored
  * proposals of its machine; the public site has none, so it draws no status and offers no command.
  */
 

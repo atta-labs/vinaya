@@ -3,7 +3,7 @@
  * turns doctrine (`enforcement.md` rings/gates/checks + role/contract
  * frontmatter + the canonical `ACTIONS` set) plus declarative config plus
  * live status into a renderer-agnostic `DiagramModel`. Every diagram consumer
- * (Studio, the Vinaya portal, a CLI visualizer) reads THIS model; none
+ * (the Brain, the Vinaya portal, a CLI visualizer) reads THIS model; none
  * re-implements the governance logic. Zero I/O, zero `fs`/`node:`
  * imports — doctrine arrives already-read through `DoctrineContent`;
  * the file reads live behind `DoctrineSource` in `@attalabs/vinaya-sources`.

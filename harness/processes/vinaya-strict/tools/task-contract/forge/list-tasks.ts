@@ -221,7 +221,7 @@ function parseFieldValue(value: string): ProjectField {
 /**
  * The declared project names, and only those — the `Task.projects` shape every
  * consumer already reads. Signature-identical to its pre-fence-fix form on
- * purpose: `checkProjectsRegistered` (the gate) and the Studio board derivation
+ * purpose: `checkProjectsRegistered` (the gate) and the Brain board derivation
  * both call it, and a change that moved one of them and not the other would
  * create the gate/board disagreement the shared parser exists to prevent.
  *

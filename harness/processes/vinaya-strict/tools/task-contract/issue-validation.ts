@@ -1596,7 +1596,7 @@ const MESSAGE_VALUE_MAX = 64
  * terminal, where they can repaint or hide the very failure being reported.
  *
  * Sanitising here rather than at `parseRegistry` is deliberate: the registry's
- * tolerance is load-bearing (a typo'd row must not crash Studio), and a name that
+ * tolerance is load-bearing (a typo'd row must not crash the Brain), and a name that
  * is merely *odd* must still resolve for exact-match purposes. The constraint
  * belongs where the value crosses into a rendered message, which is here.
  *

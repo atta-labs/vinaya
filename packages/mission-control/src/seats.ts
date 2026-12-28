@@ -1,6 +1,6 @@
 /**
  * Each Log seat's title, as the Log's own roles name it: what a task page shows beside a seat's glyph. A seat with no
- * title here reads as recorded. Studio's tests hold this table to Vinaya's Log roles, so the two never drift.
+ * title here reads as recorded. The Brain's tests hold this table to Vinaya's Log roles, so the two never drift.
  */
 export const SEAT_TITLES: Readonly<Record<string, string>> = {
   planner: 'Planner',

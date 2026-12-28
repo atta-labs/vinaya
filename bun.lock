@@ -121,8 +121,8 @@
         "typescript": "^5.7.0",
       },
     },
-    "apps/vinaya-studio": {
-      "name": "@vinaya/studio",
+    "apps/vinaya-brain": {
+      "name": "@vinaya/brain",
       "version": "0.0.4",
       "dependencies": {
         "@attalabs/vinaya-log-sdk": "workspace:*",
@@ -839,7 +839,7 @@
 
     "@vinaya/statistics-reading": ["@vinaya/statistics-reading@workspace:packages/statistics-reading"],
 
-    "@vinaya/studio": ["@vinaya/studio@workspace:apps/vinaya-studio"],
+    "@vinaya/brain": ["@vinaya/brain@workspace:apps/vinaya-brain"],
 
     "@vinaya/ui": ["@vinaya/ui@workspace:packages/ui"],
 

@@ -1,6 +1,6 @@
 /**
  * The demo's runs: made-up tasks, each told once as a script of rounds. The mock engine (`mock.ts`) plays them on the
- * Mission Control board, and Studio's demo-statistics script writes the same runs as a Log and has the real Statistics
+ * Mission Control board, and the Brain's demo-statistics script writes the same runs as a Log and has the real Statistics
  * answer over it, so the two pictures hold the same tasks, rounds, findings, checks and times. No clock and no
  * randomness: everything a run does, and when, follows from its script.
  */
@@ -320,17 +320,13 @@ const PUBLIC_API = {
 }
 const BOARD = {
   milestone: 'Mission Control',
-  group: 'studio-canvas-v1',
-  sources: [
-    'apps/vinaya-studio/specs/mission-control.md',
-    'apps/vinaya-studio/specs/studio.md',
-    'docs/design/terminal.md'
-  ]
+  group: 'brain-canvas-v1',
+  sources: ['apps/vinaya-brain/specs/mission-control.md', 'apps/vinaya-brain/specs/brain.md', 'docs/design/terminal.md']
 }
 const STATISTICS = {
   milestone: 'Statistics',
   group: 'statistics-otel-v1',
-  sources: ['apps/vinaya-studio/specs/statistics.md', 'docs/specs/run-summaries.md']
+  sources: ['apps/vinaya-brain/specs/statistics.md', 'docs/specs/run-summaries.md']
 }
 const PLATFORM = {
   milestone: 'Platform speed',
@@ -481,31 +477,31 @@ const RUNS = {
     title: 'Statistics read run summaries',
     model: TERRA,
     machine: 'linux',
-    test: 'apps/studio/src/statistics/summary.test.ts',
+    test: 'apps/brain/src/statistics/summary.test.ts',
     roundLimit: 3,
     pace: 1,
     end: 'stopped',
     rounds: [
       {
-        files: ['apps/studio/src/statistics/summary.ts', 'apps/studio/src/statistics/store.ts'],
+        files: ['apps/brain/src/statistics/summary.ts', 'apps/brain/src/statistics/store.ts'],
         confidence: 70,
-        code: [['major', 'apps/studio/src/statistics/summary.ts:112', 'A run with no end is counted as green.']]
+        code: [['major', 'apps/brain/src/statistics/summary.ts:112', 'A run with no end is counted as green.']]
       },
       {
-        files: ['apps/studio/src/statistics/summary.ts', 'apps/studio/src/statistics/collect.ts'],
+        files: ['apps/brain/src/statistics/summary.ts', 'apps/brain/src/statistics/collect.ts'],
         confidence: 74,
         fails: ['unit tests', 'expected 3 unfinished runs, received 0'],
         code: [
-          ['major', 'apps/studio/src/statistics/collect.ts:58', 'Runs that cross midnight are counted on both days.']
+          ['major', 'apps/brain/src/statistics/collect.ts:58', 'Runs that cross midnight are counted on both days.']
         ]
       },
       {
-        files: ['apps/studio/src/statistics/collect.ts', 'apps/studio/src/statistics/store.ts'],
+        files: ['apps/brain/src/statistics/collect.ts', 'apps/brain/src/statistics/store.ts'],
         confidence: 61,
         code: [
-          ['major', 'apps/studio/src/statistics/store.ts:40', 'The cached total is not cleared when a summary changes.']
+          ['major', 'apps/brain/src/statistics/store.ts:40', 'The cached total is not cleared when a summary changes.']
         ],
-        security: [['minor', 'apps/studio/src/statistics/store.ts:12', 'The folder path is written to the error text.']]
+        security: [['minor', 'apps/brain/src/statistics/store.ts:12', 'The folder path is written to the error text.']]
       }
     ]
   },
@@ -650,15 +646,15 @@ const RUNS = {
     title: 'Search tasks by branch',
     model: SONNET,
     machine: 'mac',
-    test: 'apps/studio/src/search/query.test.ts',
+    test: 'apps/brain/src/search/query.test.ts',
     roundLimit: 6,
     pace: 1,
     end: { merged: 75 },
     rounds: [
       {
-        files: ['apps/studio/src/search/query.ts', 'apps/studio/src/search/search-box.tsx'],
+        files: ['apps/brain/src/search/query.ts', 'apps/brain/src/search/search-box.tsx'],
         confidence: 85,
-        code: [['minor', 'apps/studio/src/search/query.ts:30', 'A branch with a slash matches only its last part.']]
+        code: [['minor', 'apps/brain/src/search/query.ts:30', 'A branch with a slash matches only its last part.']]
       }
     ]
   },
@@ -668,17 +664,17 @@ const RUNS = {
     title: 'Keyboard shortcuts on the board',
     model: TERRA,
     machine: 'mac',
-    test: 'apps/studio/src/keys/shortcuts.test.tsx',
+    test: 'apps/brain/src/keys/shortcuts.test.tsx',
     roundLimit: 6,
     pace: 1,
     end: { merged: 90 },
     rounds: [
       {
-        files: ['apps/studio/src/keys/shortcuts.ts', 'apps/studio/src/keys/help-dialog.tsx'],
+        files: ['apps/brain/src/keys/shortcuts.ts', 'apps/brain/src/keys/help-dialog.tsx'],
         confidence: 79,
-        code: [['major', 'apps/studio/src/keys/shortcuts.ts:45', 'The shortcuts fire while typing in the find box.']]
+        code: [['major', 'apps/brain/src/keys/shortcuts.ts:45', 'The shortcuts fire while typing in the find box.']]
       },
-      { files: ['apps/studio/src/keys/shortcuts.ts', 'apps/studio/src/keys/focus.ts'], confidence: 95 }
+      { files: ['apps/brain/src/keys/shortcuts.ts', 'apps/brain/src/keys/focus.ts'], confidence: 95 }
     ]
   },
   2606: {
@@ -721,19 +717,19 @@ const RUNS = {
     title: 'Export runs as CSV',
     model: SONNET,
     machine: 'linux',
-    test: 'apps/studio/src/export/csv.test.ts',
+    test: 'apps/brain/src/export/csv.test.ts',
     roundLimit: 6,
     pace: 1,
     end: { merged: 100 },
     rounds: [
       {
-        files: ['apps/studio/src/export/csv.ts', 'apps/studio/src/export/export-button.tsx'],
+        files: ['apps/brain/src/export/csv.ts', 'apps/brain/src/export/export-button.tsx'],
         confidence: 78,
-        code: [['minor', 'apps/studio/src/export/csv.ts:18', 'Dates are written in the reader’s zone.']],
-        security: [['major', 'apps/studio/src/export/csv.ts:41', 'A title that starts with = runs as a formula.']],
+        code: [['minor', 'apps/brain/src/export/csv.ts:18', 'Dates are written in the reader’s zone.']],
+        security: [['major', 'apps/brain/src/export/csv.ts:41', 'A title that starts with = runs as a formula.']],
         selfPause: 190
       },
-      { files: ['apps/studio/src/export/csv.ts', 'apps/studio/src/export/escape.ts'], confidence: 90 }
+      { files: ['apps/brain/src/export/csv.ts', 'apps/brain/src/export/escape.ts'], confidence: 90 }
     ]
   },
   2599: {

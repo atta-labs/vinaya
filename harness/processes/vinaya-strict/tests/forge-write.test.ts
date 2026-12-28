@@ -729,7 +729,7 @@ describe('validateForgeWrite — branch grammar', () => {
   })
 
   it('still grades a brief-shaped body on a non-task branch (bypass is not a blanket skip)', () => {
-    // `fix/studio-tranche-href`'s failure mode: a standalone fix brief IS a
+    // `fix/brain-tranche-href`'s failure mode: a standalone fix brief IS a
     // brief, so its sections are still enforced — only Closes #N is dropped.
     const errors = validateForgeWrite({
       ...base,

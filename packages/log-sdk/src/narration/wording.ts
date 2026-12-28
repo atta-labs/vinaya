@@ -2,7 +2,7 @@
  * The Log's narration wording: every sentence, the reason table and the
  * confidence clause, built from plain values (a seat's reading, a round, a
  * reason code). Pure code with no import at all, so the terminal, Mission
- * Control's feed and Studio's bundle say the same words from the same table.
+ * Control's feed and the Brain's bundle say the same words from the same table.
  * Reading a record or an earlier event into those plain values is the
  * caller's work.
  */

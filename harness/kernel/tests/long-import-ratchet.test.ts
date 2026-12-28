@@ -157,7 +157,7 @@ describe('long import ratchet', () => {
     expect(() => checkLongImportExceptions(root)).toThrow('a file, a specifier and a reason')
   })
 
-  test('refuses an excepted kernel or workflow specifier outside the Studio app, and allows it inside', () => {
+  test('refuses an excepted kernel or workflow specifier outside the Brain app, and allows it inside', () => {
     const kernelSpecifier = '../../../../harness/kernel/target.js'
     const folder = 'apps/other/src/deep'
     const outside = `${folder}/example.ts`
@@ -175,10 +175,10 @@ describe('long import ratchet', () => {
 
     rmSync(join(root, outside))
     rmSync(join(root, workflow))
-    const studio = 'apps/vinaya-studio/src/server/example.ts'
-    write(studio, `import '${'../../../../harness/kernel/target.js'}'`)
+    const brain = 'apps/vinaya-brain/src/server/example.ts'
+    write(brain, `import '${'../../../../harness/kernel/target.js'}'`)
     stage()
-    list(exception(studio, '../../../../harness/kernel/target.js'))
+    list(exception(brain, '../../../../harness/kernel/target.js'))
     expect(checkLongImportExceptions(root)).toEqual([])
   })
 

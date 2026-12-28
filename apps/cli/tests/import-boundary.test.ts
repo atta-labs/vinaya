@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 
 /**
  * One-way import boundary: the command line is a published package and must
- * never import another application of this repository (the portal, Studio, the
+ * never import another application of this repository (the portal, the Brain, the
  * Log server and any application added later), whose internals are private.
  *
  * The guarded applications are read from the applications folder when the test

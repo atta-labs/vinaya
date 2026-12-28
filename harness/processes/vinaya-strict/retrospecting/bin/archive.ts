@@ -157,7 +157,7 @@ export type ArchiveTokensResult = { line: string | null; dangling: string | null
  * env needed. Mirrors `roles/reviewer.md`/`security.md`'s bare-line
  * convention (never the Developer's table row): appended as its own line in
  * the provenance comment, `parseTokensLines` already scans any comment body
- * for that shape, so Studio's live token-ledger read picks this up with no
+ * for that shape, so the Brain's live token-ledger read picks this up with no
  * new parser — closing the exact gap `roles/archivist.md` flags as having
  * "no durable home today" for the Archivist's own turn.
  *

@@ -157,7 +157,7 @@ export const COLOUR_EXTRAS: readonly { name: string; line: string }[] = [
   { name: 'primary-hover', line: 'The hover fill of a primary control.' },
   { name: 'secondary-hover', line: 'The hover fill of a secondary control.' },
   { name: 'shadow-color', line: 'The colour of the theme’s shadows, separate from `border`.' },
-  { name: 'header-background', line: 'The site header’s background. Studio’s header and one picture use it.' },
+  { name: 'header-background', line: 'The site header’s background. The Brain’s header and one picture use it.' },
   { name: 'gradient-primary', line: 'A theme gradient.' },
   { name: 'gradient-background', line: 'A theme gradient.' },
   { name: 'gradient-card', line: 'A theme gradient.' }

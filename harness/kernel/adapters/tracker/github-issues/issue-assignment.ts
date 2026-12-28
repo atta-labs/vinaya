@@ -6,7 +6,7 @@
  * facts — who is currently assigned, who `gh` is authenticated as — and this
  * evaluator decides whether to assign.
  *
- * Produces the signal Studio's dispatch-visibility chip
+ * Produces the signal the Brain's dispatch-visibility chip
  * renders: `facts.assigned = assigneesCount > 0`. Without it, assignment
  * happened only when the Principal remembered to assign by hand, so a
  * genuinely in-flight task looked identical to an untouched one. A task run

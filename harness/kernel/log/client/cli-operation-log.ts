@@ -62,7 +62,7 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set([
   'eject',
   'demo',
   'waiver',
-  'studio',
+  'brain',
   'quickstart',
   'release',
   'dispatch',

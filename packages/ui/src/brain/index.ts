@@ -1,4 +1,4 @@
-// Vinaya Brain's own chrome: the frame, the header and the page of a screen that is not there yet. Studio draws them on
+// Vinaya Brain's own chrome: the frame, the header and the page of a screen that is not there yet. The Brain draws them on
 // the user's machine and the Vinaya site draws them on its live Brain, so both are the same app to look at.
 
 export { BrainAbout, type BrainAboutProps } from './brain-about'

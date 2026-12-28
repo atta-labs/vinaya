@@ -16,7 +16,7 @@ None
 
 ## Planner's rationale
 
-**Boundary** — Add the function in `packages/statistics/src/filters.ts`, directly after the function `isStatisticsProcess` and before whatever follows it there, and export it under exactly that name. Add nothing anywhere else. Pinned files: `packages/statistics/src/filters.ts`. Out: `apps/vinaya-portal`, `apps/vinaya-studio`, `packages/statistics-reading/src`, `packages/ui/src/brain`, `packages/ui/src/mission-control` and `packages/ui/src/statistics`, whose uses of this module need no change.
+**Boundary** — Add the function in `packages/statistics/src/filters.ts`, directly after the function `isStatisticsProcess` and before whatever follows it there, and export it under exactly that name. Add nothing anywhere else. Pinned files: `packages/statistics/src/filters.ts`. Out: `apps/vinaya-portal`, `apps/vinaya-studio`, `apps/vinaya-brain`, `packages/statistics-reading/src`, `packages/ui/src/brain`, `packages/ui/src/mission-control` and `packages/ui/src/statistics`, whose uses of this module need no change.
 
 **Sizing** — One objective, one pull request.
 

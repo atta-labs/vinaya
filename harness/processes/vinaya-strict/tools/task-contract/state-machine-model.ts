@@ -26,7 +26,7 @@
  * up used to be swallowed by `branch-exists` and read as permanently
  * `in-flight` instead of `dropped`/`incoherent` (issue-545, O6). `deriveStatus`
  * (`derive-tranche.ts`) executes this list verbatim, so reordering entries
- * here changes real status everywhere — every gate, the Studio, and the CLI
+ * here changes real status everywhere — every gate, the Brain, and the CLI
  * read their status through it.
  *
  * **Deliberately not imported here: the label vocabulary.** Derivation works

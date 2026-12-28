@@ -113,7 +113,7 @@ function isEmptyMarker(s: string): boolean {
  * legitimately repeat an id (`` `Depends-on: 1, 1` ``), and the repeat carries
  * no new edge. Fixed after a bare continuation span re-mentioning an
  * already-captured id still reached this list: the duplicate propagated all
- * the way to a React key collision in Vinaya Studio's task table. Removing
+ * the way to a React key collision in Vinaya Brain's task table. Removing
  * the bare-continuation-span path entirely — no bare span reaches an edge
  * list any more — leaves this guard needed only for the within-span repeat. */
 function pushUnique(arr: string[], ids: string[]): void {

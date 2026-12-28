@@ -380,7 +380,7 @@ export async function runQuickstart(args: string[], deps: QuickstartDeps): Promi
       stepHeader(
         3,
         'Register a project',
-        "Optional. Writes `.vinaya/projects.md` so Studio's board can resolve this project. Skip with N — you'll be asked to register another after each one."
+        "Optional. Writes `.vinaya/projects.md` so the Brain's board can resolve this project. Skip with N — you'll be asked to register another after each one."
       )
     )
     const registerProject = await autoConfirm('Register this as a tracked project?', false)

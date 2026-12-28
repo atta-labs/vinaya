@@ -2,7 +2,7 @@
 //
 // Reverses the 2026-07-23 minimal-manifest re-ruling's premise for THIS one
 // artifact: that ruling cut the registry row because "no shipped check
-// consumes it" (see artifacts.ts's header comment). Vinaya Studio now does —
+// consumes it" (see artifacts.ts's header comment). Vinaya Brain now does —
 // its tranche board resolves a project's board route only against a row here
 // (`apps/vinaya/web/src/lib/repo-state/read-root.ts`'s `readRegistry()`).
 // `init product` writing nothing left that consumer permanently unreachable.

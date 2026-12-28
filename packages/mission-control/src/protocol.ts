@@ -1,5 +1,5 @@
 /**
- * The Mission Control wire protocol: what the application WebSocket carries between Studio's server and the page.
+ * The Mission Control wire protocol: what the application WebSocket carries between the Brain's server and the page.
  * Imports nothing, so the server endpoint and the browser subscription read the same types, limits and checks.
  *
  * Every message names its protocol version. The server sends a whole snapshot, then whole replacements of changed
@@ -223,7 +223,7 @@ export type RepositoryView = {
   remote: string | null
   status: StatusView
   coverage: CoverageView
-  /** The zone every time of this repository is read in (the machine Studio runs on); absent on earlier frames. */
+  /** The zone every time of this repository is read in (the machine the Brain runs on); absent on earlier frames. */
   timeZone?: string
   tasks: TaskView[]
 }

@@ -63,7 +63,7 @@ export function StatisticsBoard({
 }: {
   picture: StatisticsPicture
   links: StatisticsLinks
-  /** Whether the board offers its own process chips; Studio's header picks the process instead. */
+  /** Whether the board offers its own process chips; the Brain's header picks the process instead. */
   processChips?: boolean
   /** The period in words, for a page that offers no choice of one. */
   fixedPeriod?: string

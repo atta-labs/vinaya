@@ -22,7 +22,7 @@ const cmsConfig = {
  * `vinayaPortal` and `vinayaStudio` deliberately share `vinaya`'s project id:
  * they are two additional product documents inside the same Sanity project,
  * not new projects. Both keys are read directly today — `vinaya-portal-web`
- * and `vinaya-studio-web`'s own root layouts each pass their own key to
+ * and `vinaya-brain-web`'s own root layouts each pass their own key to
  * `getProductCms`, and `tools/admin`'s root layout reads both for branding.
  * The bare `vinaya` key still exists, but no current call site targets it.
  */

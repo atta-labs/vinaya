@@ -1,5 +1,5 @@
 // Mission Control's components: the board and its feed, the task drawer, the terminal and the task page, drawn from a
-// picture passed in as props. Studio feeds them its live Log reading; a landing page feeds them the mock engine. The
+// picture passed in as props. The Brain feeds them its live Log reading; a landing page feeds them the mock engine. The
 // data itself, with no React in it, is its own package, `@vinaya/mission-control`.
 
 export { ClockContext } from './line-rounds'

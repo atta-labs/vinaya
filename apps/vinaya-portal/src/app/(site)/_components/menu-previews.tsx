@@ -183,7 +183,7 @@ export function TelemetryScene() {
   )
 }
 
-/* ── Studio: the dev review loop monitor lighting its rounds ── */
+/* ── The Brain: the dev review loop monitor lighting its rounds ── */
 
 type Role = 'dev' | 'code' | 'sec'
 type CellState = 'pend' | 'run' | 'ok' | 'bad'
@@ -259,8 +259,8 @@ function Cell({ state, fresh, children }: { state: CellState; fresh: boolean; ch
   )
 }
 
-export function StudioScene() {
-  const e = usePlayOnce('studio', LOOP_EVENTS.length * LOOP_STEP)
+export function BrainScene() {
+  const e = usePlayOnce('brain', LOOP_EVENTS.length * LOOP_STEP)
   const k = Math.min(LOOP_EVENTS.length, Math.max(0, Math.floor(e / LOOP_STEP) + 1))
   const rounds = LOOP_START.map((task) => task.map((round) => ({ ...round })))
   for (const [task, round, roles, state] of LOOP_EVENTS.slice(0, k)) {

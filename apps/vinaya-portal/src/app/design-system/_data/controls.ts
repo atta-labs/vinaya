@@ -1,4 +1,4 @@
-/* The controls a page of the site or of Studio really uses, in the order the Controls page shows them. Each has its rows
+/* The controls a page of the site or of the Brain really uses, in the order the Controls page shows them. Each has its rows
    in `SPECIMENS` (`_components/controls/specimens.tsx`), by its name: an entry without one is a type error.
 
    Update this file when the library changes: a control added, or no longer used by any page. */

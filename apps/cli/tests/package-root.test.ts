@@ -43,7 +43,7 @@ describe('packageRoot', () => {
   })
 
   it('does not walk past the enclosing git repository to a planted package.json', () => {
-    // Security review, PR #94: same walk class as studio.ts/config.ts. When
+    // Security review, PR #94: same walk class as brain.ts/config.ts. When
     // no package.json exists inside the enclosing repo, the walk must stop
     // at the repo root rather than resolving a planted ancestor file.
     writeFileSync(join(tmpDir, 'package.json'), JSON.stringify({ name: 'planted' }))

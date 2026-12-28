@@ -78,7 +78,7 @@ export function useAnswer<T>(address: string): { read: Read<T>; retry: () => voi
   return { read: held?.key === key ? held.read : { state: 'reading' }, retry }
 }
 
-/** The address of a Studio page or endpoint: `path`, the current query, and `changes` to it (`null` removes one). */
+/** The address of a Brain page or endpoint: `path`, the current query, and `changes` to it (`null` removes one). */
 export function addressWith(
   path: string,
   current: { toString: () => string },

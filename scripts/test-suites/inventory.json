@@ -28,10 +28,10 @@
       "preload": "scripts/test-no-log-token.ts"
     },
     {
-      "id": "studio",
-      "owner": "@vinaya/studio",
+      "id": "brain",
+      "owner": "@vinaya/brain",
       "kind": "workspace",
-      "dir": "apps/vinaya-studio",
+      "dir": "apps/vinaya-brain",
       "runner": "bun",
       "preload": "scripts/test-no-log-token.ts"
     },
@@ -159,11 +159,11 @@
   "typeInputs": [
     {
       "path": "packages/mission-control",
-      "role": "Mission Control's React-free data package (wire format, board picture, seat titles, mock engine) with no tests of its own; Studio's suite runs its code through the components that import it"
+      "role": "Mission Control's React-free data package (wire format, board picture, seat titles, mock engine) with no tests of its own; the Brain's suite runs its code through the components that import it"
     },
     {
       "path": "packages/statistics",
-      "role": "Statistics' React-free data package (filters, picture, endpoint reply, mock picture, snapshot of real answers) with no tests of its own; Studio's statistics suite runs its code through the server translator that imports it"
+      "role": "Statistics' React-free data package (filters, picture, endpoint reply, mock picture, snapshot of real answers) with no tests of its own; the Brain's statistics suite runs its code through the server translator that imports it"
     },
     {
       "path": "packages/typescript-config",
@@ -205,7 +205,7 @@
             "cli",
             "log-server",
             "portal",
-            "studio",
+            "brain",
             "cms",
             "ui",
             "mission-control-reading",

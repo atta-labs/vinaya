@@ -1,0 +1,38 @@
+{
+  "name": "@vinaya/brain",
+  "version": "0.0.4",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3008",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 3008",
+    "typecheck": "rm -rf .next/types .next/dev/types && next typegen && tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@attalabs/vinaya-log-sdk": "workspace:*",
+    "@tailwindcss/postcss": "^4.0.0",
+    "@vinaya/cms": "workspace:*",
+    "@vinaya/mission-control": "workspace:*",
+    "@vinaya/mission-control-reading": "workspace:*",
+    "@vinaya/statistics-reading": "workspace:*",
+    "@vinaya/ui": "workspace:*",
+    "lucide-react": "^1.7.0",
+    "next": "^16.2.1",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "server-only": "^0.0.1",
+    "tailwindcss": "^4.0.0",
+    "ws": "^8.18.0",
+    "@vinaya/statistics": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.18.2",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.7.0"
+  }
+}

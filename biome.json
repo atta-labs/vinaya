@@ -13,14 +13,14 @@
       "!**/build",
       "!**/.next",
       "!**/.turbo",
-      "!apps/cli/studio-standalone",
+      "!apps/cli/brain-standalone",
       "!**/public",
       "!**/tsconfig*.json",
       "!.worktrees",
       "!packages/ui/src/components/table/installed.tsx",
       "!packages/ui/src/libraries/*/installed",
       "!apps/vinaya-portal/next-env.d.ts",
-      "!apps/vinaya-studio/next-env.d.ts"
+      "!apps/vinaya-brain/next-env.d.ts"
     ]
   },
   "linter": {

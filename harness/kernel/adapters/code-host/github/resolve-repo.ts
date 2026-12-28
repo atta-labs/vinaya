@@ -1,5 +1,5 @@
 /**
- * Discovers the `{ owner, repo }` for the current Studio repository.
+ * Discovers the `{ owner, repo }` for the current Brain repository.
  *
  * Resolution order:
  *   1. `VINAYA_REPO` env (`owner/repo`).
@@ -15,7 +15,7 @@
  * are cached for the process lifetime. A git-remote lookup that *throws*
  * (timeout, spawn failure) is NOT cached — it returns `null` and warns, and
  * the next call retries. Otherwise one transient failure during a dev-server
- * startup burst would poison the cache for the whole process, making Studio
+ * startup burst would poison the cache for the whole process, making the Brain
  * render "No active tranches" indistinguishably from truth.
  *
  * The warning is the caller's to ask for: a caller passing `{ quiet: true }`

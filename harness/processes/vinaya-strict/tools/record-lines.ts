@@ -61,7 +61,7 @@ export function stageWords(change: { round: number | string; stage: Stage; reaso
 /** How often a lasting stage is reported, in minutes. */
 export const STILL_IN_STAGE_EVERY_MINUTES = 5
 
-/** The words both the shell follower and Studio use when a stage lasts. */
+/** The words both the shell follower and the Brain use when a stage lasts. */
 export function stillInStageWords(stage: Stage, round: number, minutes: number): string {
   return `Still in ${STAGES[stage]} (round ${round}) after ${minutes}m`
 }

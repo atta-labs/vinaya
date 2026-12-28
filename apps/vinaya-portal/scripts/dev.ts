@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 
-// The portal owns 3007/3107, distinct from the studio's 3008/3108. Two apps that
+// The portal owns 3007/3107, distinct from the brain's 3008/3108. Two apps that
 // render the same product under the same theme look alike, so a shared port pair
 // would let whichever boots second land on the other's fallback unnoticed.
 const PRIMARY_PORT = 3007

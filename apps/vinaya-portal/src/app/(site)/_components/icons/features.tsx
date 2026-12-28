@@ -54,7 +54,7 @@ export function NarrationIcon({ className, size, weight, align, still = false }:
 // Telemetry's drawing is in the shared library, since the Brain shows it for Statistics too.
 export { TelemetryIcon }
 
-export function StudioIcon({ className, size, weight, align, still = false }: IconProps) {
+export function RunBrainIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
     <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.071 3.071 19.857 18.357'>

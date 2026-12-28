@@ -9,7 +9,7 @@ import type { Project, Registry } from './types'
  * (`<path>`) used in the live file's columns 2 + 3 + (when present) 4.
  *
  * The function is forgiving: a malformed row is skipped rather than throwing,
- * so a typo in the markdown does not crash all of Studio. Validation of
+ * so a typo in the markdown does not crash all of the Brain. Validation of
  * `Project:` references against the result is a separate concern.
  */
 export function parseRegistry(md: string): Registry {

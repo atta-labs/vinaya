@@ -1,5 +1,5 @@
 /**
- * What the Findings and Proposals endpoints answer, and Studio's addresses of them. Studio and the public site share
+ * What the Findings and Proposals endpoints answer, and the Brain's addresses of them. The Brain and the public site share
  * the screens drawn from these, so this file imports types only and nothing that needs Node. Every text inside an answer is data a record or an
  * investigation held, never markup.
  */

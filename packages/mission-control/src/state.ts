@@ -25,7 +25,7 @@ export type MissionControlState = {
   attempts: number
 }
 
-/** Reads a task's terminal lines after a cursor: Studio's endpoint, a test's stub or the mock engine. */
+/** Reads a task's terminal lines after a cursor: The Brain's endpoint, a test's stub or the mock engine. */
 export type TerminalFetch = (after: number) => Promise<TerminalPageView | 'not-found' | 'failed'>
 
 /**
