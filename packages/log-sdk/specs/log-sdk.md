@@ -269,7 +269,7 @@ A writer goes on while its files are read one after another, so each read of the
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/reader/folder-source.ts contains:writerId === writer && seq !== null && seq < limit -->
 
-`narrate(record, seatNames, earlier)` returns one line, a kind and a sentence, for any record the SDK writes, and `null` for anything else. It never throws. `seatNames` maps a seat to the reading's name for it; a step's agent is read from the agent's started record among `earlier`. A value the wording does not know reads as its code. The signature is:
+`narrate(record, seatNames, earlier)` returns one line, a kind and a sentence, for any record the SDK writes, and `null` for anything else. It never throws. Mission Control's feed and the Brain take their words from this one table. `seatNames` maps a seat to the reading's name for it; a step's agent is read from the agent's started record among `earlier`. A value the wording does not know reads as its code. The signature is:
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:export function narrate( -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:seatNames?: SeatNames, -->
