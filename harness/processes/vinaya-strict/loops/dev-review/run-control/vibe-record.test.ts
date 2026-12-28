@@ -164,6 +164,30 @@ describe('reading what the sessions recorded', () => {
     ])
   })
 
+  it('gives no token total when one of an agent’s sessions reports no usage', () => {
+    const home = join(root, 'codex-partial')
+    const day = join(home, '.codex', 'sessions', '2026', '01', '01')
+    mkdirSync(day, { recursive: true })
+    const thread = (name: string, ...entries: object[]) =>
+      writeFileSync(
+        join(day, `rollout-${name}.jsonl`),
+        lines([
+          { type: 'session_meta', timestamp: at(10), payload: { cwd: repo, git: { branch: BRANCH } } },
+          { type: 'turn_context', timestamp: at(11), payload: { turn_id: name, model: 'gpt-test' } },
+          ...entries
+        ])
+      )
+    thread('counted', {
+      type: 'token_usage_record',
+      timestamp: at(12),
+      payload: { response_id: 'r9', model: 'gpt-test', usage: { input_tokens: 4, output_tokens: 1 } }
+    })
+    thread('uncounted')
+    const [work] = readSessionWork({ HOME: home }, WINDOW)
+    expect(work?.models).toEqual(['gpt-test'])
+    expect(work?.inputTokens).toBeUndefined()
+  })
+
   it('leaves out what was written before the window, and answers nothing for a branch no record names', () => {
     expect(readSessionWork(env, { ...WINDOW, sinceMs: START + 11 * 60_000 }).map((w) => w.agent)).toContain('codex')
     expect(readSessionWork(env, { ...WINDOW, branch: 'vibe/none' })).toEqual([])

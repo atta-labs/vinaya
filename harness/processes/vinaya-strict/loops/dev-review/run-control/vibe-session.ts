@@ -20,7 +20,10 @@ export type SessionWork = {
   models: string[]
   /** The model of the newest main-conversation message; absent when no record names one. */
   model?: string
-  /** Every input token, the cached ones included; absent with `outputTokens` when no record reports usage. */
+  /**
+   * Every input token, the cached ones included; absent with `outputTokens` when no record reports usage, or when one
+   * session that worked with a model reports none: a sum without it would be a smaller number, not the total.
+   */
   inputTokens?: number
   outputTokens?: number
   cacheReadInputTokens?: number
@@ -208,6 +211,10 @@ function workOf(agent: CodingAgent, sessions: Session[], window: SessionWindow):
   const messages = own.flatMap((s) => [...s.messages.values()].filter((m) => within(m.atMs)))
   const main = messages.filter((m) => m.main && m.model !== undefined).sort((a, b) => a.atMs - b.atMs)
   const used = messages.flatMap((m) => (m.usage ? [m.usage] : []))
+  const partial = own.some((s) => {
+    const inWindow = [...s.messages.values()].filter((m) => within(m.atMs))
+    return inWindow.length > 0 && inWindow.every((m) => m.usage === undefined)
+  })
   const sum = (key: keyof Usage): number => used.reduce((total, usage) => total + usage[key], 0)
   const model = main.at(-1)?.model
   return {
@@ -216,7 +223,7 @@ function workOf(agent: CodingAgent, sessions: Session[], window: SessionWindow):
     endMs: times.reduce((a, b) => Math.max(a, b)),
     models: [...new Set(main.map((m) => m.model as string))],
     ...(model === undefined ? {} : { model }),
-    ...(used.length === 0
+    ...(used.length === 0 || partial
       ? {}
       : { inputTokens: sum('input'), outputTokens: sum('output'), cacheReadInputTokens: sum('cacheRead') })
   }

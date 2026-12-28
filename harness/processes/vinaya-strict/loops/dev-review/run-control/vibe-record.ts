@@ -193,7 +193,7 @@ export async function recordVibeWork(input: VibeWorkInput, deps: VibeWorkDeps = 
       log.usage.recorded({
         agent,
         ...(work.inputTokens === undefined
-          ? { unknownReason: 'the session records no usage' }
+          ? { unknownReason: 'a session records no usage' }
           : {
               inputTokens: work.inputTokens,
               outputTokens: work.outputTokens as number,
