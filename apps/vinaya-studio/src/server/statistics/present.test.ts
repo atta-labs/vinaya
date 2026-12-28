@@ -416,8 +416,16 @@ describe('the picture', () => {
     test('show what the developer’s work took, from its own runs, and count no work run as a review', () => {
       const work = review('w1', '10', 3.5, {
         outcome: U(),
-        totalMs: known(3_600_000),
-        seats: [seat('developer', { models: ['opus'], inputTokens: known(9000), outputTokens: known(1000) })]
+        // Shipped a day after the sessions ran: the wait is no working time.
+        totalMs: known(86_400_000),
+        seats: [
+          seat('developer', {
+            models: ['opus'],
+            agentTimeMs: known(3_600_000),
+            inputTokens: known(9000),
+            outputTokens: known(1000)
+          })
+        ]
       })
       const picture = presentStatisticsPicture([run('a'), ...reviews, work], ALL, NOW, READ)
       if (picture.kind !== 'answers') throw new Error('no answers')
@@ -435,6 +443,17 @@ describe('the picture', () => {
       const picture = presentStatisticsPicture([run('a'), ...reviews, work], ALL, NOW, READ)
       if (picture.kind !== 'answers') throw new Error('no answers')
       expect(card(picture, 'V7').figure).toBeNull()
+    })
+
+    test('show no working time for a ship with no session record', () => {
+      const work = review('w1', '10', 3.5, {
+        outcome: U(),
+        totalMs: known(3_600_000),
+        seats: [seat('developer', { agentTimeMs: U() })]
+      })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, work], ALL, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(card(picture, 'V7').line ?? null).toBeNull()
     })
 
     test('are dated by the first review, however long before it the work started', () => {

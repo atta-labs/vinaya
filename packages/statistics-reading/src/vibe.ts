@@ -168,8 +168,10 @@ export function presentVibe(
     const each = issue.work.map((run) => (run.seats.some((seat) => seat.unknownUsageSpans > 0) ? null : tokensOf(run)))
     if (issue.work.length === 0 || each.some((tokens) => tokens === null)) noWork += 1
     else developerTokens.push(each.reduce<number>((sum, tokens) => sum + (tokens ?? 0), 0))
-    if (issue.work.length > 0 && issue.work.every((run) => run.totalMs.known))
-      developerTimes.push(issue.work.reduce((sum, run) => sum + (run.totalMs.known ? run.totalMs.value : 0), 0))
+    // The sessions' own times: a work run also lasts while it waits to be shipped.
+    const timed = seats.map((seat) => seat.agentTimeMs)
+    if (issue.work.length > 0 && timed.length === issue.work.length && timed.every((time) => time.known))
+      developerTimes.push(timed.reduce((sum, time) => sum + (time.known ? time.value : 0), 0))
     const named = new Set(seats.flatMap((seat) => seat.models))
     if (named.size === 0) noWorkModel += 1
     for (const model of named) developerModels.set(model, (developerModels.get(model) ?? 0) + 1)
@@ -328,7 +330,7 @@ export function presentVibe(
         noWork > 0
           ? [{ what: `Tokens of ${plural(noWork, 'issue')}`, why: 'no record of the work, or no count in it' }]
           : [],
-      ...(midWorkTime === null ? {} : { line: `The median issue was worked on for ${durationWords(midWorkTime)}` })
+      ...(midWorkTime === null ? {} : { line: `The median issue’s sessions ran for ${durationWords(midWorkTime)}` })
     }),
     card('V8', 'Which models do the work?', {
       figure: countText(workModels.length),

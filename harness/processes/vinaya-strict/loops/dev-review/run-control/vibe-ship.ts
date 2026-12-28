@@ -165,7 +165,6 @@ type ShipRecord = {
   marked?: boolean
   /** When the checks of the commit to send ran and passed. */
   checks?: CheckTimes
-  /** When the Planner was drafting: the session it ran in is not the person's work. */
   /** The document paths the person's agent named with `--source`. */
   sources?: string[]
 }
@@ -1465,6 +1464,8 @@ function openPullRequest(
                 branch: fit.branch,
                 roots: repositoryFolders(deps.cwd),
                 sinceMs: branchSinceMs(deps.cwd, fit.branch, Date.now()),
+                // Vinaya's own Planner worked on this branch too: its model is not the person's.
+                dispatched: plannerSpans(deps, vibeDraftName(fit.branch)),
                 untilMs: Date.now()
               }).find((work) => work.agent === 'codex')?.models ?? [])
             : []
@@ -1833,6 +1834,7 @@ async function updateShippedBranch(
       head: fit.head,
       base: fit.base,
       checks: localChecks,
+      dispatched: plannerSpans(deps, vibeDraftName(fit.branch)),
       sources: input.sources ?? []
     })
   )

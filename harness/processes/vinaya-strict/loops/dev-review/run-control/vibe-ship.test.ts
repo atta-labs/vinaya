@@ -1616,7 +1616,11 @@ describe('vibe ship again on a branch whose pull request is open', () => {
     expect(w.issues.get(ISSUE)?.body).toContain('`.github/workflows/glow.yml`')
     // Once on the Issue the path is no longer new: a later update asks for nothing.
     commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
-    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('updated')
+    // Each update records the work too, leaving out the Planner that drafted the first ship.
+    expect(w.recorded.at(-1)).toMatchObject({ issue: ISSUE, head, branch: 'feature/shine', sources: [] })
+    expect(w.recorded.at(-1)?.dispatched).toHaveLength(1)
+    expect((await runVibeShip({ agent: 'claude', sources: ['specs/glow.md'] }, w.deps)).kind).toBe('updated')
+    expect(w.recorded.at(-1)?.sources).toEqual(['specs/glow.md'])
   })
 
   it('asks no update for a protected path without a file ending that the first ship approved', async () => {
@@ -2207,10 +2211,30 @@ describe('the For line of a shipped pull request', () => {
         .map((line) => JSON.stringify(line))
         .join('\n')
     )
+    // The Planner's own session, on the same branch: never named as the person's.
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = (role, agent, prompt, options) => {
+      const at = new Date().toISOString()
+      writeFileSync(
+        join(day, 'rollout-planner.jsonl'),
+        [
+          {
+            type: 'session_meta',
+            timestamp: at,
+            payload: { cwd: realpathSync(w.work), git: { branch: 'feature/shine' } }
+          },
+          { type: 'turn_context', timestamp: at, payload: { turn_id: 'p1', model: 'gpt-planner' } }
+        ]
+          .map((line) => JSON.stringify(line))
+          .join('\n')
+      )
+      return dispatch(role, agent, prompt, options)
+    }
     await runVibeShip({ agent: 'codex' }, w.deps)
     const result = await runVibeShip({ approve: FINGERPRINT }, { ...w.deps, env: { CODEX_HOME: home } })
     expect(result.kind, result.message).toBe('opened')
     expect(w.programCwds.created).toContain('Codex running `gpt-test`')
+    expect(w.programCwds.created).not.toContain('gpt-planner')
   })
 
   it('never names a Claude model for Codex, and no model for a ship record with no agent', async () => {

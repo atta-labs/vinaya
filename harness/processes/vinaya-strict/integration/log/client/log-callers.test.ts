@@ -53,6 +53,7 @@ const TASK_TOOLS_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review
 const TASK_TOOLS_CANCEL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/cancel.ts'
 const RUNNER_PATH = 'harness/kernel/gates/checks/runner.ts'
 const START_REFUSAL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/start-refusal.ts'
+const VIBE_RECORD_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-record.ts'
 const FLOW_V2_EVENTS_PATH = 'harness/processes/vinaya-strict/loops/dev-review/flow-v2-events.ts'
 /**
  * The webhook destination is the sink's own delivery mechanism for a
@@ -1032,8 +1033,9 @@ const CLI_SERVICES_PATH = 'harness/processes/vinaya-strict/integration/cli-servi
 /** The archivist's post-merge program, the one writer of a task's merge besides the loop's own watch. */
 const ARCHIVE_PROGRAM_PATH = 'harness/processes/vinaya-strict/retrospecting/bin/archive.ts'
 const SUBJECT_OWNERS: Record<string, readonly string[]> = {
-  agents: [DISPATCH_PATH, RUN_ENGINE_PATH, ACTIONS_PATH],
-  usage: [DISPATCH_PATH, RUN_ENGINE_PATH],
+  // A vibe Issue's work is done in a person's own session: its turn and usage are written when it is shipped.
+  agents: [DISPATCH_PATH, RUN_ENGINE_PATH, ACTIONS_PATH, VIBE_RECORD_PATH],
+  usage: [DISPATCH_PATH, RUN_ENGINE_PATH, VIBE_RECORD_PATH],
   // A run's lifecycle: its start, end, pause, resume, cancel, retry, stop rule and exit, both runners alike, written
   // from the one driver lifecycle module; the earlier `loop_started`, `journal_finalized`, `paused`, `resumed`,
   // `cancelled`, `infrastructure_retry`, `stop_condition_met`, `driver_heartbeat` and `driver_exited` lines are
@@ -1041,17 +1043,19 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   // The vibe review's own run (start, end, exit) is written from its run-control file.
   run: [
     DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH,
-    'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts'
+    'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts',
+    VIBE_RECORD_PATH
   ],
   // A run's rounds and phases: each round one `vinaya.round {n}` span, each phase's time; the earlier `round_started`,
   // `round_ended` and `phase_time` lines are never written for them.
-  round: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  round: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH, VIBE_RECORD_PATH],
   // A round's review, its gate read and its stated confidence; the earlier `verdicts_read`, `findings_compared` and
   // `gate_result_read` lines are never written for them.
   // The vibe review writes the same verdicts record for its own run, which has no round.
   review: [
     DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH,
-    'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts'
+    'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts',
+    VIBE_RECORD_PATH
   ],
   // The change: saved, pushed, opened, conflicted, recovered, and the merge or close from the run's own watch of its
   // pull request; the earlier `storage_push`, `ready_push`, `pr_opened`, `conflict_reentry` and
@@ -1063,7 +1067,7 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   // loop's own local checks, CI read and failed-test rerun from the driver lifecycle module; the earlier `gate`
   // `checked` and `summary` lines and the `local_checks_run`, `ci_result_read` and `failed_tests_rerun` lines are never
   // written for them.
-  checks: [RUNNER_PATH, DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  checks: [RUNNER_PATH, DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH, VIBE_RECORD_PATH],
   // An outside action's final outcome: the effect executor's one `log.action.verified` per write, through the
   // outside-log writer; the earlier `effect` `verified` line is never written for it.
   action: [OUTSIDE_LOG_PATH, EFFECTS_PATH],
@@ -1393,15 +1397,16 @@ describe('log-callers — agents and usage are written through the run handle, o
     expect(subjectWritesOf('harness/kernel/x.ts', source).map((w) => w.subject)).toEqual(['custom'])
   })
 
-  it('names the owners of the checks subject: the check runner and the driver lifecycle module', () => {
-    expect(SUBJECT_OWNERS.checks).toEqual([RUNNER_PATH, DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH])
+  it('names the owners of the checks subject: the check runner, the driver lifecycle module and the vibe record', () => {
+    expect(SUBJECT_OWNERS.checks).toEqual([RUNNER_PATH, DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH, VIBE_RECORD_PATH])
   })
 
   it('names the owners of the round and review subjects', () => {
-    expect(SUBJECT_OWNERS.round).toEqual([DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH])
+    expect(SUBJECT_OWNERS.round).toEqual([DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH, VIBE_RECORD_PATH])
     expect(SUBJECT_OWNERS.review).toEqual([
       DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH,
-      'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts'
+      'harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts',
+      VIBE_RECORD_PATH
     ])
   })
 
