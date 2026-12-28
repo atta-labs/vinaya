@@ -70,6 +70,8 @@ export type StatePanelProps = Omit<React.HTMLAttributes<HTMLDivElement>, 'title'
   size?: 'panel' | 'line'
   /** Makes the title a heading of this level; without it, it is plain text and adds nothing to the page's outline. */
   level?: HeadingLevel
+  /** A drawing of the screen's own, in place of the small sign, where the panel is all there is to see. */
+  mark?: React.ReactNode
   /** Draws a button that tries again. */
   onRetry?: () => void
   /** The try is under way: the button stays, busy, and keeps the focus it was pressed with. */
@@ -93,6 +95,7 @@ export function StatePanel({
   detail,
   size = 'panel',
   level,
+  mark,
   onRetry,
   retrying = false,
   retryLabel = 'Try again',
@@ -117,16 +120,18 @@ export function StatePanel({
       )}
       {...props}
     >
-      <Icon
-        aria-hidden
-        strokeWidth={1.5}
-        className={cn(
-          'shrink-0',
-          panel ? 'size-5' : 'mt-0.5 size-4',
-          STATUS_INK[tone],
-          state === 'loading' && 'animate-spin motion-reduce:animate-none'
-        )}
-      />
+      {mark ?? (
+        <Icon
+          aria-hidden
+          strokeWidth={1.5}
+          className={cn(
+            'shrink-0',
+            panel ? 'size-5' : 'mt-0.5 size-4',
+            STATUS_INK[tone],
+            state === 'loading' && 'animate-spin motion-reduce:animate-none'
+          )}
+        />
+      )}
       <div className={cn('flex min-w-0 flex-col gap-1', panel ? 'max-w-md items-center' : 'flex-1 basis-60')}>
         {level === undefined ? (
           <Text as='div' {...heading}>

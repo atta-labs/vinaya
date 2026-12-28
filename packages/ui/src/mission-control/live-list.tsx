@@ -1,5 +1,6 @@
 'use client'
 
+import { UnreadMark } from '../brain/unread-mark'
 import { atNewest, type LogLineItem, LogLines } from './log-lines'
 import {
   Button,
@@ -699,6 +700,8 @@ export function LiveList({
   // Read, and nothing at work: the board says it is listening.
   // A Log read only in part (`source-limited`) is read all the same.
   const quiet = !reading && counts.running === 0 && (QUIET_STATUSES.includes(own.kind) || own.kind === 'source-limited')
+  // Nothing received and the Log not read: that is the whole screen, with no count, tab or control over nothing.
+  const blank = allRows.length === 0 && !aged && (own.kind === 'disconnected' || own.kind === 'credential-failure')
   const { paused: motionPaused } = useMotion()
   const [selection, setSelection] = useState<{ repository: string; task: number; open: boolean } | null>(null)
   const drawerTrigger = useRef<HTMLButtonElement>(null)
@@ -718,8 +721,21 @@ export function LiveList({
     >
       {/* The board scrolls on its own under the header on a wide screen; a phone scrolls the page. */}
       {reading ? <ReadingLog label='Reading the Log' /> : null}
+      {blank ? (
+        <StatePanel
+          state={PANEL_STATES[own.kind]}
+          mark={<UnreadMark />}
+          level={2}
+          title={own.kind === 'credential-failure' ? 'The Log refused the read credential' : 'The Log cannot be read'}
+          {...reconnect}
+          retryLabel='Reconnect'
+          data-board-empty={own.kind}
+        >
+          {full.phase === 'open' ? own.detail : full.phase === 'failed' ? 'Reconnecting stopped.' : 'Reconnecting.'}
+        </StatePanel>
+      ) : null}
       <KeepPlace
-        hidden={reading}
+        hidden={reading || blank}
         pending={reconnect.retrying}
         role='group'
         aria-label='Board'

@@ -5,6 +5,7 @@ import {
   type StatisticsGap,
   type StatisticsPicture
 } from '@vinaya/statistics'
+import { UnreadMark } from '../brain/unread-mark'
 import {
   Alert,
   AlertAction,
@@ -117,6 +118,7 @@ export function StatisticsFailed({
     <StatePanel
       state='failed'
       title='Statistics could not be read'
+      mark={<UnreadMark />}
       level={picture ? undefined : 2}
       detail={<Sources gap={gap} />}
       onRetry={onRetry}

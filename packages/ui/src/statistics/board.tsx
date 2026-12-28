@@ -155,7 +155,10 @@ export function StatisticsBoard({
         {picture.kind === 'answers' && picture.gap ? (
           <StatisticsGapNotice gap={picture.gap} onRetry={onRetry} retrying={retrying} />
         ) : null}
-        {picture.kind !== 'empty' ? null : (
+        {state !== 'failed' || picture.kind !== 'empty' || picture.gap === null ? null : (
+          <StatisticsFailed gap={picture.gap} onRetry={onRetry} retrying={retrying} picture={asPicture} />
+        )}
+        {picture.kind !== 'empty' || state === 'failed' ? null : (
           <FrameSurface className='flex flex-col'>
             {picture.gap === null ? (
               <StatisticsEmpty
@@ -164,8 +167,6 @@ export function StatisticsBoard({
                 fixedPeriod={fixedPeriod !== undefined}
                 picture={asPicture}
               />
-            ) : state === 'failed' ? (
-              <StatisticsFailed gap={picture.gap} onRetry={onRetry} retrying={retrying} picture={asPicture} />
             ) : (
               <StatisticsPartlyRead gap={picture.gap} onRetry={onRetry} retrying={retrying} picture={asPicture} />
             )}
@@ -204,7 +205,9 @@ export function StatisticsBoard({
         )}
         {inList ? null : about}
       </div>
-      {inList ? null : <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>{describeOnly}</footer>}
+      {inList || state === 'failed' ? null : (
+        <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>{describeOnly}</footer>
+      )}
     </div>
   )
 }
