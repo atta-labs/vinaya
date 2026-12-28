@@ -218,7 +218,9 @@ When the board has no row to show, under any state, it shows the state's message
 
 **Reading.** The reading screen stays unseen for its first 0.7 seconds, so a read answered at once never flashes it.
 
-**Log not read, nothing held.** When no task has been received and the Log cannot be read or refuses the credential, the screen holds one thing in its middle: the radar standing still, what is wrong in one sentence and, where there is one, Reconnect. No count, view switch, terminal or connection notice stands round it.
+**The quiet screen.** With the Log read and nothing running, the app's board is one screen: the radar with “No worker coding now” and the listening line; the six counts as one line; the tasks that wait on someone, at most four, beside the last five merged; and Findings and Proposals as two cards marked “Soon”. Pressing a count, or “Show the whole board”, brings back the board with its views and Terminal. The screen never swaps while a task is open, and whoever opens a task on the full board keeps the full board for that visit. Where a reader keeps the tasks that left the board, the merged list includes them; otherwise it lists the merged tasks still on the board.
+
+**Log not read, nothing held.** This replaces the rules above for a board that received nothing and cannot read the Log. When no task has been received and the Log cannot be read or refuses the credential, the screen holds one thing in its middle: the radar standing still, what is wrong in one sentence and, where there is one, Reconnect. No count, view switch, terminal or connection notice stands round it.
 
 **Listening.** While the Log is read and nothing runs, the board says it is listening: Mission Control's radar turns over a line that changes, shown as an agent shows its work: three dots and a light running along the words (`Listening`, `WorkingLine`), in the place of the empty board, or under the tasks that are over or stuck. A screen reader hears the board's own words and not the changing line, which stays put with motion paused or reduced.
 

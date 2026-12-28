@@ -59,5 +59,14 @@ export function MissionControlLiveView({ state, named, workflow, now, onRetry }:
       </Alert>
     )
   }
-  return <LiveList state={state} repository={repositoryChosenIn(state, named)} now={now} onRetry={onRetry} keepView />
+  return (
+    <LiveList
+      state={state}
+      repository={repositoryChosenIn(state, named)}
+      now={now}
+      onRetry={onRetry}
+      quietScreen
+      keepView
+    />
+  )
 }

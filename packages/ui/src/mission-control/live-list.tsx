@@ -22,6 +22,7 @@ import {
 import { COUNTED_STATES, type CountedState, StateCounts } from '../components/state-counts'
 import { Listening } from '../brain/listening'
 import { ReadingLog } from '../brain/reading-log'
+import { MERGED_SHOWN, type MergedEntry, QuietBoard, WAITING_SHOWN } from './quiet-board'
 import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
 import { KeepPlace } from '../lib/keep-place'
 import { SquareTerminal, X } from 'lucide-react'
@@ -609,6 +610,12 @@ export type LiveListProps = {
   compact?: boolean
   /** How each task's last sign reads: its largest unit unless a page asks for every second. */
   ages?: AgeDetail
+  /** Tasks that left the board, where the reader keeps them: the quiet screen lists the ones merged. */
+  finished?: readonly TaskView[]
+  /** With nothing at work, draw the one quiet screen instead of the board: the app's own board, never a picture. */
+  quietScreen?: boolean
+  /** Where Findings and Proposals are described; empty on the public site itself. */
+  site?: string
 }
 
 /** How the board draws its tasks. */
@@ -658,6 +665,35 @@ function useNarrow(): boolean {
   return narrow
 }
 
+/** The public site, where the steps still to come are described. */
+const VINAYA_SITE = 'https://vinaya.attalabs.dev'
+
+/** The newest merged tasks: the ones still on the board and, where the reader keeps them, the ones that left it. */
+function mergedOf(
+  repositories: readonly RepositoryState[],
+  finished: readonly TaskView[] | undefined,
+  links: LiveListProps['links']
+): MergedEntry[] {
+  const [first] = repositories
+  if (!first) return []
+  const found = new Map<string, { repository: RepositoryState; task: TaskView }>()
+  for (const repository of repositories)
+    for (const task of Object.values(repository.tasks)) found.set(`${repository.id}:${task.task}`, { repository, task })
+  for (const task of finished ?? []) {
+    const key = `${first.id}:${task.task}`
+    if (!found.has(key)) found.set(key, { repository: first, task })
+  }
+  return [...found]
+    .filter(([, { task }]) => task.prState === 'merged' && task.prStateSince !== null)
+    .sort(([, a], [, b]) => (b.task.prStateSince ?? 0) - (a.task.prStateSince ?? 0))
+    .slice(0, MERGED_SHOWN)
+    .map(([key, { repository, task }]) => ({
+      key,
+      task,
+      href: links?.taskHref?.(repository.remote ?? repository.id, task.task) ?? undefined
+    }))
+}
+
 /** The presentational list: the projected picture in, rows out. */
 export function LiveList({
   state: full,
@@ -667,7 +703,10 @@ export function LiveList({
   links,
   ages = 'unit',
   keepView = false,
-  compact = false
+  compact = false,
+  finished,
+  quietScreen = false,
+  site = VINAYA_SITE
 }: LiveListProps) {
   const [kept, setView] = useBoardView(keepView)
   const narrow = useNarrow()
@@ -705,11 +744,21 @@ export function LiveList({
   const { paused: motionPaused } = useMotion()
   const [selection, setSelection] = useState<{ repository: string; task: number; open: boolean } | null>(null)
   const drawerTrigger = useRef<HTMLButtonElement>(null)
+  // With nothing at work the board is one quiet screen, until someone asks for the whole of it.
+  const [whole, setWhole] = useState(false)
+  // The screen never swaps under an open task: what was drawn stays until its drawer closes.
+  const calmBefore = useRef(false)
+  if (selection?.open !== true) calmBefore.current = quietScreen && quiet && !compact && !whole && shown === null
+  const calm = calmBefore.current
   const open = useCallback((repository: string, task: number, button: HTMLButtonElement) => {
     drawerTrigger.current = button
+    // whoever opens a task from the whole board keeps the whole board, so the row they came from is there on return
+    if (!calmBefore.current) setWhole(true)
     setSelection({ repository, task, open: true })
   }, [])
   const clock = useMemo(() => ({ now, ages }), [now, ages])
+  const merged = mergedOf(Object.values(state.repositories), finished, links)
+  const waiting = allRows.filter(({ task }) => task.state !== 'merged' && task.state !== 'closed')
   const selectedRepository = selection ? full.repositories[selection.repository] : undefined
   const selectedTask = selection ? selectedRepository?.tasks[selection.task] : undefined
 
@@ -744,7 +793,7 @@ export function LiveList({
         data-unlit=''
       >
         {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
-        {view === 'console' ? null : (
+        {calm || view === 'console' ? null : (
           <StateCounts
             counts={counted ? counts : null}
             picked={shown}
@@ -776,91 +825,20 @@ export function LiveList({
             )
           }
         />
-        <Frame className='flex flex-col'>
-          <div className='flex flex-wrap items-center justify-between gap-2 px-2 pt-1'>
-            <Heading level={2} variant='subtitle'>
-              Tasks
-            </Heading>
-            <span className='flex w-full flex-wrap items-center gap-2 @min-[700px]/board:w-auto'>
-              {narrow || compact ? null : (
-                <ToggleGroup
-                  type='single'
-                  variant='outline'
-                  size='sm'
-                  aria-label='Board view'
-                  value={view}
-                  onValueChange={(next) => setView(next as BoardView)}
-                >
-                  {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => (
-                    <ToggleGroupItem key={name} value={name}>
-                      {BOARD_VIEWS[name]}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-              )}
-              <Toggle
-                variant='outline'
-                pressed={feedOpen}
-                onPressedChange={setFeedOpen}
-                aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-                title={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-                data-board-control='feed'
-                className='h-11 w-full bg-background @min-[700px]/board:h-9 @min-[700px]/board:w-auto @min-[700px]/board:px-3'
-              >
-                <SquareTerminal aria-hidden />
-                Terminal
-              </Toggle>
-            </span>
-          </div>
-          {(view === 'console' ? allRows : rows).length === 0 ? (
-            <FrameSurface className='flex flex-col'>
-              <div className='flex flex-1 flex-col' data-board-part='list'>
-                {quiet ? (
-                  <div role='status' data-board-empty={aged ? 'aged-off' : own.kind} className='flex flex-1 flex-col'>
-                    <Listening title={empty.title} text={empty.text} />
-                  </div>
-                ) : (
-                  <StatePanel
-                    state={aged ? 'empty' : PANEL_STATES[own.kind]}
-                    title={empty.title}
-                    // the connection notice above speaks a failure; this panel only says what it leaves here
-                    role='status'
-                    data-board-empty={aged ? 'aged-off' : own.kind}
-                  >
-                    {empty.text}
-                  </StatePanel>
-                )}
-              </div>
-            </FrameSurface>
-          ) : (
-            <ClockContext.Provider value={clock}>
-              {view === 'clock' ? (
-                <ClockView
-                  rows={rows.map(({ repository, task }) => ({
-                    repositoryId: repository.id,
-                    repository: repositoryName(repository),
-                    task
-                  }))}
-                  now={now}
-                  animated={!motionPaused}
-                  onOpen={open}
-                />
-              ) : view === 'console' ? (
-                <ConsoleView
-                  rows={allRows.map(({ repository, task }) => ({
-                    repositoryId: repository.id,
-                    repository: repositoryName(repository),
-                    task
-                  }))}
-                  zeroStates={COUNTED_STATES.filter((name) => counts[name] === 0)}
-                  now={now}
-                  links={links}
-                  animated={!motionPaused}
-                  onOpen={open}
-                />
-              ) : (
+        {calm ? (
+          <QuietBoard
+            counts={counted ? counts : null}
+            status={aged ? 'aged-off' : own.kind}
+            now={now}
+            site={site}
+            merged={merged}
+            waitingTotal={waiting.length}
+            onPick={setShown}
+            onShowAll={() => setWhole(true)}
+            waiting={
+              <ClockContext.Provider value={clock}>
                 <ul aria-label='Tasks' className='flex flex-col gap-2' data-board-part='list'>
-                  {rows.map(({ repository, task }) => (
+                  {waiting.slice(0, WAITING_SHOWN).map(({ repository, task }) => (
                     <LineRow
                       key={`${repository.id}:${task.task}`}
                       task={task}
@@ -868,17 +846,121 @@ export function LiveList({
                       repository={repositoryName(repository)}
                       selected={selection?.open === true && selectedRepository === repository && selectedTask === task}
                       animated={!motionPaused}
-                      compact={compact}
+                      compact
                       onOpen={open}
                     />
                   ))}
                 </ul>
-              )}
-            </ClockContext.Provider>
-          )}
-        </Frame>
+              </ClockContext.Provider>
+            }
+          />
+        ) : (
+          <Frame className='flex flex-col'>
+            <div className='flex flex-wrap items-center justify-between gap-2 px-2 pt-1'>
+              <Heading level={2} variant='subtitle'>
+                Tasks
+              </Heading>
+              <span className='flex w-full flex-wrap items-center gap-2 @min-[700px]/board:w-auto'>
+                {narrow || compact ? null : (
+                  <ToggleGroup
+                    type='single'
+                    variant='outline'
+                    size='sm'
+                    aria-label='Board view'
+                    value={view}
+                    onValueChange={(next) => setView(next as BoardView)}
+                  >
+                    {(Object.keys(BOARD_VIEWS) as BoardView[]).map((name) => (
+                      <ToggleGroupItem key={name} value={name}>
+                        {BOARD_VIEWS[name]}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                )}
+                <Toggle
+                  variant='outline'
+                  pressed={feedOpen}
+                  onPressedChange={setFeedOpen}
+                  aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
+                  title={feedOpen ? 'Close the live feed' : 'Open the live feed'}
+                  data-board-control='feed'
+                  className='h-11 w-full bg-background @min-[700px]/board:h-9 @min-[700px]/board:w-auto @min-[700px]/board:px-3'
+                >
+                  <SquareTerminal aria-hidden />
+                  Terminal
+                </Toggle>
+              </span>
+            </div>
+            {(view === 'console' ? allRows : rows).length === 0 ? (
+              <FrameSurface className='flex flex-col'>
+                <div className='flex flex-1 flex-col' data-board-part='list'>
+                  {quiet ? (
+                    <div role='status' data-board-empty={aged ? 'aged-off' : own.kind} className='flex flex-1 flex-col'>
+                      <Listening title={empty.title} text={empty.text} />
+                    </div>
+                  ) : (
+                    <StatePanel
+                      state={aged ? 'empty' : PANEL_STATES[own.kind]}
+                      title={empty.title}
+                      // the connection notice above speaks a failure; this panel only says what it leaves here
+                      role='status'
+                      data-board-empty={aged ? 'aged-off' : own.kind}
+                    >
+                      {empty.text}
+                    </StatePanel>
+                  )}
+                </div>
+              </FrameSurface>
+            ) : (
+              <ClockContext.Provider value={clock}>
+                {view === 'clock' ? (
+                  <ClockView
+                    rows={rows.map(({ repository, task }) => ({
+                      repositoryId: repository.id,
+                      repository: repositoryName(repository),
+                      task
+                    }))}
+                    now={now}
+                    animated={!motionPaused}
+                    onOpen={open}
+                  />
+                ) : view === 'console' ? (
+                  <ConsoleView
+                    rows={allRows.map(({ repository, task }) => ({
+                      repositoryId: repository.id,
+                      repository: repositoryName(repository),
+                      task
+                    }))}
+                    zeroStates={COUNTED_STATES.filter((name) => counts[name] === 0)}
+                    now={now}
+                    links={links}
+                    animated={!motionPaused}
+                    onOpen={open}
+                  />
+                ) : (
+                  <ul aria-label='Tasks' className='flex flex-col gap-2' data-board-part='list'>
+                    {rows.map(({ repository, task }) => (
+                      <LineRow
+                        key={`${repository.id}:${task.task}`}
+                        task={task}
+                        repositoryId={repository.id}
+                        repository={repositoryName(repository)}
+                        selected={
+                          selection?.open === true && selectedRepository === repository && selectedTask === task
+                        }
+                        animated={!motionPaused}
+                        compact={compact}
+                        onOpen={open}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </ClockContext.Provider>
+            )}
+          </Frame>
+        )}
         {/* the tasks on the board may all be over or stuck: the room under them says the Log is being listened to */}
-        {quiet && !compact && allRows.length > 0 ? <Listening /> : null}
+        {!calm && quiet && !compact && allRows.length > 0 ? <Listening /> : null}
       </KeepPlace>
       <Sheet open={feedOpen} onOpenChange={setFeedOpen}>
         <SheetContent

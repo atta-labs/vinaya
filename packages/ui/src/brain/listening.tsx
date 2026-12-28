@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { MissionControlIcon, Text } from '../components'
+import { Heading, MissionControlIcon, Text } from '../components'
+import { cn } from '../lib/utils'
 import { useStill, WorkingLine } from './working-line'
 
 /** What the Brain says while nothing runs, one after another. Never records: they carry no time, task or count. */
@@ -25,7 +26,7 @@ const LINE_MS = 4_000
  * as listening and not as broken. With motion paused or reduced all of it stands still and the line stays. Assistive
  * technology hears the title and the text, not the changing line.
  */
-export function Listening({ title, text }: { title?: string; text?: string }) {
+export function Listening({ title, text, tight = false }: { title?: string; text?: string; tight?: boolean }) {
   const [at, setAt] = useState(0)
   const still = useStill()
   useEffect(() => {
@@ -39,16 +40,25 @@ export function Listening({ title, text }: { title?: string; text?: string }) {
   return (
     <div
       data-slot='listening'
-      className='flex flex-1 flex-col items-center justify-center gap-5 px-6 py-12 text-center'
+      className={cn(
+        'flex flex-col items-center justify-center text-center',
+        tight ? 'gap-2' : 'flex-1 gap-5 px-6 py-12'
+      )}
     >
-      <span className='block size-24 text-foreground'>
+      <span className={cn('block text-foreground', tight ? 'size-20' : 'size-24')}>
         <MissionControlIcon size='fill' still={still} />
       </span>
       {title ? (
         <span className='flex max-w-xl flex-col items-center gap-1'>
-          <Text as='span' size='lg' tone='foreground'>
-            {title}
-          </Text>
+          {tight ? (
+            <Heading level={2} variant='title'>
+              {title}
+            </Heading>
+          ) : (
+            <Text as='span' size='lg' tone='foreground'>
+              {title}
+            </Text>
+          )}
           {text ? (
             <Text as='span' size='md' tone='muted'>
               {text}

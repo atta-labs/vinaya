@@ -704,6 +704,23 @@ describe('what the page says about its connection', () => {
     expect(html(stateOf([], { phase: 'connecting', lastUpdateAt: null }))).not.toContain('data-slot="listening"')
   })
 
+  it('draws the quiet screen only when asked and nothing runs: what waits, what was merged, what comes', () => {
+    const quietly = (tasks: TaskView[]) =>
+      renderToStaticMarkup(
+        createElement(LiveList, { state: stateOf([repo('widgets', tasks)]), now: NOW, quietScreen: true })
+      )
+    const merged = task(2, { state: 'merged', prState: 'merged', prStateSince: NOW - 3 * MIN })
+    const out = quietly([task(1, { state: 'needs_a_look' }), merged])
+    expect(out).toContain('data-slot="quiet-board"')
+    expect(out).toContain('No worker coding now')
+    expect(out).toContain('data-quiet-merged="2"')
+    expect(out).toContain('data-quiet-door="findings"')
+    expect(out).toContain('data-quiet-door="proposals"')
+    expect(out).not.toContain('Board view')
+    expect(quietly([task(1)])).not.toContain('data-slot="quiet-board"')
+    expect(html(stateOf([repo('widgets', [])]))).not.toContain('data-slot="quiet-board"')
+  })
+
   it('says every task left once each has outlived its hour, never that none was received', () => {
     const merged = task(1, { state: 'merged', prState: 'merged', prStateSince: NOW - 61 * MIN })
     const out = html(stateOf([repo('widgets', [merged])]))
