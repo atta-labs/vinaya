@@ -5,6 +5,8 @@
 // Log (`./snapshot`). A server, a page and the components in `@vinaya/ui` all read it.
 
 export * from './filters'
+export * from './findings'
+export * from './findings-commands'
 export * from './links'
 export * from './picture'
 export * from './shown'

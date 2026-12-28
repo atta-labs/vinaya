@@ -252,6 +252,7 @@
       "name": "@vinaya/statistics",
       "version": "0.0.1",
       "devDependencies": {
+        "@attalabs/harness": "workspace:*",
         "@types/bun": "latest",
         "typescript": "^5.7.0",
       },

@@ -1,19 +1,10 @@
 'use client'
 
-import {
-  DescriptionItem,
-  DescriptionList,
-  Frame,
-  FrameSurface,
-  NextLink,
-  Stat,
-  StatePanel,
-  StatisticsBarList,
-  TerminalCommand
-} from '@vinaya/ui'
-import { countText } from '@vinaya/ui/format'
-import { investigateCommand } from '@/lib/findings/commands'
-import type { FindingAnswer, FindingsAnswer } from '@/lib/findings/types'
+import { type FindingAnswer, type FindingsAnswer, investigateCommand } from '@vinaya/statistics'
+import { DescriptionItem, DescriptionList, Frame, FrameSurface, Stat, StatePanel, TerminalCommand } from '../components'
+import { countText } from '../lib/format'
+import { NextLink } from '../lib/next-link'
+import { StatisticsBarList } from '../statistics/parts'
 import {
   addressWith,
   counted,
@@ -150,8 +141,11 @@ export function FindingView({
   answer,
   params,
   listHref,
-  allRunsHref
+  allRunsHref,
+  decisions
 }: {
+  /** Whether stored proposals are part of the screen: their status, their list and the command that makes one. */
+  decisions: boolean
   /** `null` when the period's answer holds no finding under the address's key. */
   finding: FindingAnswer | null
   answer: FindingsAnswer
@@ -184,7 +178,7 @@ export function FindingView({
         back={back}
         eyebrow='Finding'
         title={firstSentence(finding.detail).first}
-        control={<StatusBadge finding={finding} />}
+        control={decisions ? <StatusBadge finding={finding} /> : undefined}
       >
         {/* the remarks by kind are drawn as bars below, so their sentence is not said twice */}
         {finding.loss?.blockingKinds ? null : <Rest>{firstSentence(finding.detail).rest}</Rest>}
@@ -192,48 +186,54 @@ export function FindingView({
           {answer.repository} · {finding.key} · Observed in the records, not a diagnosis.
         </Words>
       </Head>
-      <ProposalNotices sources={answer.sources} unreadable={answer.unreadableProposals} />
+      {decisions ? <ProposalNotices sources={answer.sources} unreadable={answer.unreadableProposals} /> : null}
       <Headline finding={finding} />
       <Columns
         main={
           <>
             {finding.loss?.blockingKinds ? <BlockingKinds kinds={finding.loss.blockingKinds} /> : null}
-            <Section title='Investigate'>
-              {command === null ? (
-                <Words>No command is shown: none can be written safely for this finding.</Words>
-              ) : (
-                <>
-                  <Words muted>Run it in the repository to look for the cause.</Words>
-                  <div>
-                    <TerminalCommand command={command} size='sm' />
-                  </div>
-                </>
-              )}
-            </Section>
-            <Section title='Stored proposals'>
-              {finding.proposals.length === 0 ? (
-                <Words muted>
-                  {finding.status === null ? 'Not known: the proposals could not be read.' : 'None on this machine.'}
-                </Words>
-              ) : (
-                <Lines
-                  items={finding.proposals.map((proposal) => (
-                    <NextLink
-                      key={proposal.id}
-                      href={addressWith('/proposals', params, {
-                        finding: null,
-                        period: null,
-                        view: null,
-                        id: proposal.id
-                      })}
-                    >
-                      {dayText(proposal.date)} · {proposal.decision} ·{' '}
-                      {proposal.established ? 'cause found' : 'no cause found'} · {proposal.id.slice(-8)}
-                    </NextLink>
-                  ))}
-                />
-              )}
-            </Section>
+            {decisions ? (
+              <>
+                <Section title='Investigate'>
+                  {command === null ? (
+                    <Words>No command is shown: none can be written safely for this finding.</Words>
+                  ) : (
+                    <>
+                      <Words muted>Run it in the repository to look for the cause.</Words>
+                      <div>
+                        <TerminalCommand command={command} size='sm' />
+                      </div>
+                    </>
+                  )}
+                </Section>
+                <Section title='Stored proposals'>
+                  {finding.proposals.length === 0 ? (
+                    <Words muted>
+                      {finding.status === null
+                        ? 'Not known: the proposals could not be read.'
+                        : 'None on this machine.'}
+                    </Words>
+                  ) : (
+                    <Lines
+                      items={finding.proposals.map((proposal) => (
+                        <NextLink
+                          key={proposal.id}
+                          href={addressWith('/proposals', params, {
+                            finding: null,
+                            period: null,
+                            view: null,
+                            id: proposal.id
+                          })}
+                        >
+                          {dayText(proposal.date)} · {proposal.decision} ·{' '}
+                          {proposal.established ? 'cause found' : 'no cause found'} · {proposal.id.slice(-8)}
+                        </NextLink>
+                      ))}
+                    />
+                  )}
+                </Section>
+              </>
+            ) : null}
             <Section title={`Tasks (${finding.tasks.length})`}>
               {finding.tasks.length === 0 ? (
                 <Words muted>No run behind it names a task.</Words>

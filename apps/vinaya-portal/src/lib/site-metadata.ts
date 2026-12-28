@@ -69,6 +69,7 @@ const FIXED_PAGES = [
   '/brain/proposals',
   '/live',
   '/live/statistics',
+  '/live/findings',
   '/factory',
   '/evals',
   '/docs/process/checks',
