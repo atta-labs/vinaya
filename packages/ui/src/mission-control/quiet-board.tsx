@@ -13,6 +13,7 @@ import {
   ProposalsIcon,
   StateCounts,
   TaskStateIcon,
+  TelemetryIcon,
   Text
 } from '../components'
 import { ageText } from '../lib/format'
@@ -34,21 +35,40 @@ function Eyebrow({ children }: { children: string }) {
   )
 }
 
-/** A step of the Brain that is not built yet, as one card that leads to what it will be. */
-function Door({ name, line, href, icon }: { name: string; line: string; href: string; icon: ReactNode }) {
+/** One other screen of the Brain as a centred card; `soon` marks one that is only described so far. */
+function Door({
+  name,
+  line,
+  href,
+  icon,
+  soon = false
+}: {
+  name: string
+  line: string
+  href: string
+  icon: ReactNode
+  soon?: boolean
+}) {
   return (
-    <NextLink href={href} variant='unstyled' aria-label={`${name}, soon`} data-quiet-door={name.toLowerCase()}>
-      <Card className='h-full px-5 py-3'>
-        <span className='flex items-center gap-4 md:gap-6'>
-          <span className='block size-12 shrink-0 md:size-16'>{icon}</span>
-          <span className='flex min-w-0 flex-col items-start gap-1'>
-            <span className='flex flex-wrap items-center gap-2'>
-              <Text as='span' size='lg' weight='semibold'>
+    <NextLink
+      href={href}
+      variant='unstyled'
+      aria-label={soon ? `${name}, soon` : name}
+      data-quiet-door={name.toLowerCase()}
+      className='min-w-0'
+    >
+      <Card className='h-full items-center justify-center px-2 py-3 md:px-5'>
+        {/* stacked on a phone, one row beside each other on a wide screen, centred in both */}
+        <span className='flex flex-col items-center gap-1.5 text-center md:flex-row md:gap-3 md:text-left'>
+          <span className='block size-11 shrink-0'>{icon}</span>
+          <span className='flex flex-col items-center md:items-start'>
+            <span className='flex flex-col items-center gap-1 md:flex-row md:gap-2'>
+              <Text as='span' size='md' weight='semibold'>
                 {name}
               </Text>
-              <Badge variant='label'>Soon</Badge>
+              {soon ? <Badge variant='label'>Soon</Badge> : null}
             </span>
-            <Text as='span' size='md' tone='muted'>
+            <Text as='span' size='sm' tone='muted' className='hidden md:block'>
               {line}
             </Text>
           </span>
@@ -96,6 +116,7 @@ export function QuietBoard({
   merged,
   now,
   site,
+  statisticsHref,
   status,
   onPick,
   onShowAll
@@ -108,17 +129,35 @@ export function QuietBoard({
   now: number
   /** The public site that says what Findings and Proposals will be. */
   site: string
+  statisticsHref: string
   /** What the screen says about the board under the radar. */
   status: string
   onPick: (state: CountedState | null) => void
   onShowAll: () => void
 }) {
   return (
-    <div className='mx-auto flex w-full max-w-7xl flex-1 flex-col justify-between gap-3' data-slot='quiet-board'>
+    <div className='mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 lg:gap-4' data-slot='quiet-board'>
       <div role='status' data-board-empty={status}>
         <Listening title='No worker coding now' tight />
       </div>
       <StateCounts variant='line' counts={counts} onPickedChange={onPick} />
+      <nav aria-label='More of the Brain' className='grid grid-cols-3 gap-2 md:flex md:justify-center md:gap-4'>
+        <Door name='Statistics' line='What the runs show' href={statisticsHref} icon={<TelemetryIcon size='fill' />} />
+        <Door
+          name='Findings'
+          line='What keeps costing you'
+          href={`${site}/brain/findings`}
+          icon={<FindingsIcon size='fill' />}
+          soon
+        />
+        <Door
+          name='Proposals'
+          line='It proposes. You decide'
+          href={`${site}/brain/proposals`}
+          icon={<ProposalsIcon size='fill' />}
+          soon
+        />
+      </nav>
       <div className='grid gap-6 lg:grid-cols-12 lg:gap-10'>
         <section aria-label='Waiting on someone' className='flex min-w-0 flex-col gap-2 lg:col-span-7'>
           <Eyebrow>Waiting on someone</Eyebrow>
@@ -150,20 +189,6 @@ export function QuietBoard({
           </section>
         ) : null}
       </div>
-      <nav aria-label='Coming next' className='grid grid-cols-2 gap-3 lg:gap-6'>
-        <Door
-          name='Findings'
-          line='What keeps costing you'
-          href={`${site}/brain/findings`}
-          icon={<FindingsIcon size='fill' />}
-        />
-        <Door
-          name='Proposals'
-          line='It proposes. You decide'
-          href={`${site}/brain/proposals`}
-          icon={<ProposalsIcon size='fill' />}
-        />
-      </nav>
     </div>
   )
 }

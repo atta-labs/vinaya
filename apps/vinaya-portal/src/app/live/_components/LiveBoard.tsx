@@ -7,6 +7,15 @@ import { LIVE_LINKS, useLive } from './live-picture'
 export function LiveBoard() {
   const { state, now, picture } = useLive()
   return (
-    <LiveList state={state} now={now} links={LIVE_LINKS} finished={picture?.finished} site='' quietScreen keepView />
+    <LiveList
+      state={state}
+      now={now}
+      links={LIVE_LINKS}
+      finished={picture?.finished}
+      site=''
+      statisticsHref='/live/statistics'
+      quietScreen
+      keepView
+    />
   )
 }

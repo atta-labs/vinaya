@@ -96,3 +96,24 @@ export function ProposalsIcon({ className, size, weight, align, still = false }:
     </Glyph>
   )
 }
+
+/* ── Statistics: rising bars with a hexagon over the newest ── */
+
+export function TelemetryIcon({ className, size, weight, align, still = false }: IconProps) {
+  const paused = useIconStill(still)
+  return (
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 3.8 18.857 17.735'>
+      <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' />
+      <motion.g
+        key={paused ? 'still-2' : 'moving-2'}
+        className='origin-bottom! [transform-box:fill-box]!'
+        {...iconMotion('mv-grow', paused)}
+      >
+        <path {...MARK} d='M19 21V9.2' />
+      </motion.g>
+      <motion.g key={paused ? 'still-3' : 'moving-3'} {...iconMotion('mv-rise', paused)}>
+        <path {...DOT} d='M19.00 3.80 L21.07 5.00 L21.07 7.40 L19.00 8.60 L16.92 7.40 L16.92 5.00Z' />
+      </motion.g>
+    </Glyph>
+  )
+}

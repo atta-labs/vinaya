@@ -67,7 +67,10 @@ export function StateCounts({
       <div
         role='group'
         aria-label='Counts'
-        className={cn('grid grid-cols-3 gap-1 md:flex md:flex-wrap md:justify-center md:gap-3', className)}
+        className={cn(
+          'mx-auto grid w-full max-w-sm grid-cols-3 md:flex md:max-w-none md:flex-wrap md:justify-center md:gap-3',
+          className
+        )}
         data-board-part='counts'
         {...props}
       >
@@ -82,7 +85,7 @@ export function StateCounts({
               onPressedChange={(next) => onPickedChange?.(next ? name : null)}
               aria-label={count === 0 ? `0 ${word.toLowerCase()}` : `${count} ${word.toLowerCase()}: show only these`}
               data-count={name}
-              className='h-auto flex-col justify-center gap-1 whitespace-normal px-1 py-2 md:flex-row md:gap-2 md:px-3'
+              className='h-auto flex-col justify-center gap-0.5 whitespace-normal px-0 py-1 md:flex-row md:gap-2 md:px-3 md:py-2'
             >
               <TaskStateIcon state={name} size='md' className={count === 0 ? 'text-muted-foreground' : undefined} />
               <span className='flex flex-col items-center md:flex-row md:gap-2'>
