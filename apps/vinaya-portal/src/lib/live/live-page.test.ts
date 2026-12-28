@@ -162,8 +162,10 @@ describe('the live Brain’s screens', () => {
     expect(about).not.toContain('data-about-choice')
   })
 
-  it('says a version no run recorded is unknown, and one a start left out not recorded', () => {
-    expect(renderToStaticMarkup(createElement(BrainAbout, facts))).toMatch(/Vinaya<\/dt><dd[^>]*>unknown/)
+  it('leaves out the versions no run recorded, and says one a start left out is not recorded', () => {
+    const before = renderToStaticMarkup(createElement(BrainAbout, { ...facts, lastUpdate: 'unknown' }))
+    for (const row of ['release', 'engine', 'loop', 'rules', 'last-update'])
+      expect(before).not.toContain(`data-about="${row}"`)
     const ran = { release: '0.50.0', engine: null, loop: 'vinaya-dev-review-v2', rules: '0.5.72' }
     const about = renderToStaticMarkup(createElement(BrainAbout, { ...facts, ran }))
     expect(about).toMatch(/Vinaya<\/dt><dd[^>]*>0\.50\.0/)

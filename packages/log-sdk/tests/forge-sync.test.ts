@@ -59,7 +59,7 @@ const withBranch = (p: Pr) => ({ ...p, headRefName: p.headRef ?? 'feature/x' })
 function forge() {
   const world = {
     pulls: [] as Pr[],
-    checks: {} as Record<string, { name: string; status: string; conclusion: string | null }[]>,
+    checks: {} as Record<string, { name: string; status: string; conclusion: string | null; started_at?: string }[]>,
     statuses: {} as Record<string, { context: string; state: string }[]>,
     commits: [] as { sha: string; commit: { message: string; committer: { date: string } } }[],
     revertPulls: [] as { number: number; mergedAt: string | null }[],
@@ -341,6 +341,27 @@ test('two syncs of one run at once, in two processes, write its pull request onc
     r.clean()
   }
 }, 60_000)
+
+test('a check that failed and passed on its next run is green, whatever order the forge lists them', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    const gate = (conclusion: string, at: string) => ({
+      name: 'review gate',
+      status: 'completed',
+      conclusion,
+      started_at: at
+    })
+    world.checks[HEAD] = [gate('success', '2026-01-01T02:49:00Z'), gate('failure', '2026-01-01T02:45:00Z')]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'checks.ci green'])
+    // A newer run that fails turns it red again.
+    world.checks[HEAD] = [...(world.checks[HEAD] ?? []), gate('failure', '2026-01-01T03:00:00Z')]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci red'])
+  } finally {
+    r.clean()
+  }
+})
 
 test('CI read from commit statuses too, every check-run page, and a re-run on the same head', async () => {
   const { world, gh } = forge()
