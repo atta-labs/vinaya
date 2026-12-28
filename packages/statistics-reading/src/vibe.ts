@@ -43,7 +43,8 @@ function issuesOf(summaries: readonly RunSummary[], spanMs: number | null, nowMs
         key,
         reviews: runs.filter((run) => !isVibeWork(run)),
         work: runs.filter(isVibeWork),
-        firstMs: Math.min(...runs.map(startOf))
+        // The first review dates the issue: its work may have started long before.
+        firstMs: Math.min(...runs.filter((run) => !isVibeWork(run)).map(startOf))
       }))
       // Every figure below is per reviewed issue: work shipped and not yet reviewed waits for its review.
       .filter((issue) => issue.reviews.length > 0)

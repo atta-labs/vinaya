@@ -2173,7 +2173,28 @@ describe('the For line of a shipped pull request', () => {
     expect(await shippedForLine({ CLAUDE_CODE_SESSION_ID: id, CLAUDE_CONFIG_DIR: config })).toBe(UNKNOWN)
   })
 
-  it('never names a model for Codex or for a ship record with no agent', async () => {
+  it('names the model a Codex session record of the branch holds, from another worktree of it too', async () => {
+    const home = tempDir('vinaya-codex-home-')
+    const w = world({ brief: TEMPLATE_BRIEF })
+    const day = join(home, 'sessions', '2026', '01', '01')
+    mkdirSync(day, { recursive: true })
+    const timestamp = new Date().toISOString()
+    writeFileSync(
+      join(day, 'rollout-a.jsonl'),
+      [
+        { type: 'session_meta', timestamp, payload: { cwd: realpathSync(w.main), git: { branch: 'feature/shine' } } },
+        { type: 'turn_context', timestamp, payload: { turn_id: 't1', model: 'gpt-test' } }
+      ]
+        .map((line) => JSON.stringify(line))
+        .join('\n')
+    )
+    await runVibeShip({ agent: 'codex' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, { ...w.deps, env: { CODEX_HOME: home } })
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.programCwds.created).toContain('Codex running `gpt-test`')
+  })
+
+  it('never names a Claude model for Codex, and no model for a ship record with no agent', async () => {
     const config = tempDir('vinaya-claude-config-')
     writeSession(config, SESSION, [entry('claude-opus-5-5')])
     const env = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config }

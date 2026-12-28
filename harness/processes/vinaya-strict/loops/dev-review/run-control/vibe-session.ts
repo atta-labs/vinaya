@@ -167,8 +167,16 @@ function codexSessions(env: NodeJS.ProcessEnv, window: SessionWindow): Session[]
       if (!entry || !Number.isFinite(atMs)) continue
       session.firstMs = Math.min(session.firstMs, atMs)
       session.times.push(atMs)
+      const payload = entry.payload as {
+        response_id?: unknown
+        turn_id?: unknown
+        model?: unknown
+        usage?: Record<string, unknown>
+      }
+      // Each turn names its model before any usage, and a record with no usage line still names it.
+      if (entry.type === 'turn_context' && modelName(payload?.model) !== undefined)
+        session.messages.set(`turn:${String(payload.turn_id)}`, { atMs, model: modelName(payload.model), main })
       if (entry.type !== 'token_usage_record') continue
-      const payload = entry.payload as { response_id?: unknown; model?: unknown; usage?: Record<string, unknown> }
       if (!payload?.usage) continue
       session.messages.set(
         typeof payload.response_id === 'string' ? payload.response_id : `${path}:${session.messages.size}`,

@@ -63,7 +63,7 @@ function tryGit(cwd: string, args: readonly string[]): string | null {
 }
 
 /** The main checkout and every worktree of the repository. */
-function repositoryFolders(cwd: string): string[] {
+export function repositoryFolders(cwd: string): string[] {
   const listed = tryGit(cwd, ['worktree', 'list', '--porcelain']) ?? ''
   const folders = listed.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [line.slice(9)] : []))
   const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
@@ -198,7 +198,8 @@ export async function recordVibeWork(input: VibeWorkInput, deps: VibeWorkDeps = 
       log.agent.returned({
         agent,
         outcome: round === 1 ? 'change opened' : 'round pushed',
-        ...(work.model === undefined ? {} : { responseModel: work.model }),
+        // Every model the agent worked with, the list the summary's reader splits.
+        ...(work.models.length === 0 ? {} : { responseModel: work.models.join(', ') }),
         endTime: work.endMs
       })
     }

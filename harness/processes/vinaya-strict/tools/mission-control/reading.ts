@@ -1217,6 +1217,10 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   // A vibe task's work is written when it is shipped, after it was done: its own times are the record's.
   const happenedAt = (vibe ? nanosToMs(record.time) : null) ?? event.receivedAt
 
+  // The session that shipped a vibe task goes on: its own turns hold the work already recorded as the Developer's,
+  // and other work besides, so once that is recorded they add no model and no tokens.
+  const countedAlready = vibe && isSessionRecord(record) && next.tokens[DEVELOPER_SEAT] !== undefined
+
   if (record.name === E.runStarted) {
     const started = readRunStarted(next, record)
     return vibe ? joinVibeStart(next, started) : started
@@ -1264,7 +1268,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     }
   } else if (record.name === E.agentStarted) {
     if (seat !== null) {
-      const model = text(a[A.requestModel])
+      const model = countedAlready ? null : text(a[A.requestModel])
       if (model) {
         next = { ...next, models: { ...next.models, [seat]: model } }
         if (seat === DEVELOPER_SEAT) next = { ...next, model }
@@ -1286,9 +1290,6 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (isSpanOf(record, S.agent)) {
     const role = seat ?? safeWord(record.name.slice(S.agent.length + 1))
     if (role !== null) {
-      // The session that shipped a vibe task goes on: its own turns hold the work already recorded as the
-      // Developer's, and other work besides, so once that is recorded they add no model and no tokens.
-      const countedAlready = vibe && isSessionRecord(record) && next.tokens[DEVELOPER_SEAT] !== undefined
       const model = countedAlready ? null : (text(a[A.responseModel]) ?? text(a[A.requestModel]))
       if (model) {
         next = { ...next, models: { ...next.models, [role]: model } }

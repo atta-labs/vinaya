@@ -104,13 +104,16 @@ writeFileSync(
   join(codexDay, 'rollout-a.jsonl'),
   lines([
     { type: 'session_meta', timestamp: at(10), payload: { cwd: repo, git: { branch: BRANCH } } },
+    { type: 'turn_context', timestamp: at(11), payload: { turn_id: 't1', cwd: repo, model: 'gpt-test' } },
     {
       type: 'token_usage_record',
       timestamp: at(12),
       payload: {
+        turn_id: 't1',
         response_id: 'r1',
         model: 'gpt-test',
-        usage: { input_tokens: 40, cached_input_tokens: 30, output_tokens: 4 }
+        // As Codex writes it: the input count already holds the cached tokens.
+        usage: { input_tokens: 40, cached_input_tokens: 30, output_tokens: 4, total_tokens: 44 }
       }
     }
   ])
@@ -120,6 +123,22 @@ const WINDOW = { branch: BRANCH, roots: [repo], untilMs: START + 60 * 60_000 }
 const DISPATCHED = { fromMs: START + 30 * 60_000, toMs: START + 32 * 60_000 }
 
 describe('reading what the sessions recorded', () => {
+  it('names a Codex model from the turn record when no usage line was written', () => {
+    const home = join(root, 'codex-only')
+    const day = join(home, '.codex', 'sessions', '2026', '01', '01')
+    mkdirSync(day, { recursive: true })
+    writeFileSync(
+      join(day, 'rollout-b.jsonl'),
+      lines([
+        { type: 'session_meta', timestamp: at(10), payload: { cwd: repo, git: { branch: BRANCH } } },
+        { type: 'turn_context', timestamp: at(11), payload: { turn_id: 't1', model: 'gpt-turn' } }
+      ])
+    )
+    const [work] = readSessionWork({ HOME: home }, WINDOW)
+    expect(work).toMatchObject({ agent: 'codex', models: ['gpt-turn'], model: 'gpt-turn' })
+    expect(work?.inputTokens).toBeUndefined()
+  })
+
   it('takes each agent’s models, tokens and times from records of this branch and this repository only', () => {
     expect(readSessionWork(env, { ...WINDOW, dispatched: DISPATCHED })).toEqual([
       {
@@ -313,6 +332,8 @@ describe('a shipped vibe branch on the Log', () => {
     expect(task.rounds[1]?.seats.map((s) => s.seat)).toEqual(['developer', 'code-reviewer', 'security'])
     expect(task.rounds[1]?.outcome).toBe('green')
     expect(task.tokens.developer).toEqual({ input: 180, output: 19, unknownTurns: 0 })
+    expect(task.tokens.main).toBeUndefined()
+    expect(task.models.main).toBeUndefined()
   })
 
   it('records no model, tokens or developer turn when no session record names the branch', async () => {

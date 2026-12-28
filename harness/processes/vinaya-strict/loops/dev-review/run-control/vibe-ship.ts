@@ -110,7 +110,7 @@ import {
   startPlannerSeat,
   tryGit
 } from './planner-seat.js'
-import { branchSinceMs, recordVibeWork } from './vibe-record.js'
+import { branchSinceMs, recordVibeWork, repositoryFolders } from './vibe-record.js'
 import { readSessionWork } from './vibe-session.js'
 
 /** The workflow name a shipped session's Log run is marked with. */
@@ -1444,7 +1444,7 @@ function openPullRequest(
           : agent === 'codex'
             ? (readSessionWork(deps.env, {
                 branch: fit.branch,
-                roots: [git(deps.cwd, ['rev-parse', '--show-toplevel'])],
+                roots: repositoryFolders(deps.cwd),
                 sinceMs: branchSinceMs(deps.cwd, fit.branch, Date.now()),
                 untilMs: Date.now()
               }).find((work) => work.agent === 'codex')?.models ?? [])

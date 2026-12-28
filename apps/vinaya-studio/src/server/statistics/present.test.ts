@@ -430,6 +430,13 @@ describe('the picture', () => {
       expect(card(picture, 'V8').unknowns[0]?.what).toBe('Model · 2 issues')
     })
 
+    test('are dated by the first review, however long before it the work started', () => {
+      const work = review('w1', '10', 90, { outcome: U(), seats: [seat('developer')] })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, work], { ...ALL, period: '30d' }, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(card(picture, 'V1').figure).toBe('2/2')
+    })
+
     test('belong to the period of their first review, and to no project and no other process', () => {
       expect(card(vibeOf({ ...ALL, period: '30d' }), 'V1').figure).toBe('2/2')
       const none = presentStatisticsPicture([run('a')], ALL, NOW, READ)
