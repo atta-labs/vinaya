@@ -4,7 +4,11 @@ import { BrainHero } from './_components/BrainHero'
 import { HowItLearns } from './_components/HowItLearns'
 import { NeverSection } from './_components/sections'
 
-export const metadata = { title: 'Vinaya Brain' }
+// the hero's lead word for word; BrainHero is a client file, so a constant of it cannot be read here (a test holds the two equal)
+export const metadata = {
+  title: 'Vinaya Brain',
+  description: 'Monitor your agents as they work. Measure every run.'
+}
 
 /* The Brain page, told the way every showcase page is: the hero, the showcase's page head over the landing's sky
    (BrainHero.tsx), with How it learns right under it on the same fill, both full-screen scenes of their own; How it

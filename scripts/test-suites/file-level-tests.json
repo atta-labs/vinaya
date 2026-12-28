@@ -85,6 +85,7 @@
     "apps/cli/tests/surface-spec-exports.test.ts": "holds the command specifications to their exports",
     "apps/vinaya-portal/src/lib/docs/private-source-links.test.ts": "refuses a documentation page that links a private source",
     "apps/vinaya-portal/src/lib/import-boundary.test.ts": "refuses an import across the portal boundary",
+    "apps/vinaya-portal/src/lib/site-metadata.test.ts": "holds the sitemap to the pages, and the share tags to the root layout",
     "packages/ui/src/focus.test.ts": "holds every component to the focus style rule",
     "harness/processes/vinaya-strict/checks/docs/docs-coherence.test.ts": "holds the documentation check to its stored pages",
     "harness/processes/vinaya-strict/checks/gate-audience.test.ts": "holds every standalone check to a declared audience",
