@@ -113,6 +113,10 @@ describe('the connected list scope', () => {
       })
     )
     expect(out).toContain('href="/demo/statistics?repository=acme%2Fwidgets"')
+    // Findings and Proposals are built here: each card opens its screen and none says "Soon"
+    expect(out).toContain('href="/findings?repository=acme%2Fwidgets"')
+    expect(out).toContain('href="/proposals?repository=acme%2Fwidgets"')
+    expect(out).not.toContain('Soon')
   })
 
   it('shows only the first repository by owner/repo when the address names none, or one the launch lacks', () => {
@@ -545,6 +549,37 @@ describe('the counts bar', () => {
   })
 })
 
+describe('the quiet screen', () => {
+  it('keeps the screen under an opened task, and gives the whole board when asked', async () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const saved = { window: globalThis.window, Node: globalThis.Node, document: globalThis.document }
+    Object.assign(globalThis, {
+      window: dom.window,
+      Node: dom.window.Node,
+      document: dom.window.document,
+      IS_REACT_ACT_ENVIRONMENT: true
+    })
+    try {
+      const container = dom.window.document.getElementById('root') as HTMLElement
+      const root = createRoot(container)
+      const state = stateOf([repo('widgets', [task(1, { state: 'needs_a_look' })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, quietScreen: true })))
+      const quiet = () => container.querySelector('[data-slot="quiet-board"]')
+      expect(quiet()).not.toBeNull()
+      const whole = Array.from(container.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('Show the whole board')
+      ) as HTMLButtonElement
+      await act(async () => whole.click())
+      expect(quiet()).toBeNull()
+      expect(container.querySelector('[data-task-row]')).not.toBeNull()
+      await act(async () => root.unmount())
+    } finally {
+      Object.assign(globalThis, saved, { IS_REACT_ACT_ENVIRONMENT: undefined })
+      dom.window.close()
+    }
+  })
+})
+
 describe('choosing a count', () => {
   it("shows only that state's rows, every row again when pressed twice, and never a count of zero", async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>')
@@ -623,15 +658,15 @@ const head = (state: MissionControlState, over: { chosen?: string | null; pathna
   )
 
 describe('the header', () => {
-  it('shows the Vinaya Brain mark, the four screens in order with the unbuilt two not links, and the live state', () => {
+  it('shows the Vinaya Brain mark, the four screens in order as links, and the live state', () => {
     const out = head(stateOf([repo('widgets', [task(1)])], { lastUpdateAt: NOW - 30_000 }))
     expect(out).toContain('aria-label="Vinaya Brain"')
     const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals'].map((l) => out.indexOf(`>${l}<`))
     expect(labels.every((i) => i > 0)).toBe(true)
     expect(labels).toEqual([...labels].sort((x, y) => x - y))
-    expect(out).toContain('data-screen-soon')
-    expect(out).not.toContain('href="/findings')
-    expect(out).not.toContain('href="/proposals')
+    expect(out).not.toContain('data-screen-soon')
+    expect(out).toContain('href="/findings')
+    expect(out).toContain('href="/proposals')
     expect(out).not.toContain('Milestones')
     expect(out).not.toMatch(/All\s+repositories/)
     expect(out).toContain('data-pulse="live"')

@@ -15,7 +15,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { JsonLogsSerializer, JsonTraceSerializer } from '@opentelemetry/otlp-transformer'
 import type { LogRecordExporter, ReadableLogRecord } from '@opentelemetry/sdk-logs'
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace-base'
-import { DELIVERY_STATE_DIRECTORY, deliveryStateOf } from '../sender/send.js'
+import { DELIVERY_STATE_DIRECTORY, deliveryStateOf, writtenHere } from '../sender/send.js'
 import { MAX_COMPONENT_BYTES, repoSegment, type ResolvedSettings } from '../writer/settings.js'
 
 const MAX_BYTES = 8 * 1024 * 1024
@@ -105,6 +105,11 @@ export function resetCleanedFolders(): void {
 export function cleanLocalCopy(options: {
   folder: string
   keepDays: number
+  /**
+   * Once a send has kept delivery state in the folder, a file holding a line with no receipt stays this many days
+   * instead. A folder nothing is sent from holds no state, and `keepDays` alone decides.
+   */
+  keepUnsentDays?: number
   now: number
   /** Files whose name contains this are never deleted. */
   keepWriterId?: string
@@ -120,7 +125,8 @@ export function cleanLocalCopy(options: {
       const path = join(state, name)
       if (lstatSync(path).isFile()) unlinkSync(path)
     })
-  const old: { name: string; markers: string[] }[] = []
+  const unsentCutoff = options.now - Math.max(options.keepDays, options.keepUnsentDays ?? 0) * DAY_MS
+  const old: { name: string; markers: string[]; keys: string[]; modified: number }[] = []
   const doomedKeys = new Set<string>()
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
     if (!entry.isFile() || !COPY_FILE.test(entry.name)) continue
@@ -132,8 +138,7 @@ export function cleanLocalCopy(options: {
     const data = unlessGone(() => readFileSync(path))
     if (data === undefined) continue
     const { markers, lineKeys } = deliveryStateOf(entry.name, data)
-    for (const key of lineKeys) doomedKeys.add(key)
-    old.push({ name: entry.name, markers })
+    old.push({ name: entry.name, markers, keys: lineKeys, modified: stat.mtimeMs })
   }
   if (old.length === 0) return 0
   // A line's receipts go first, so a file that stays after a failure is never sent twice.
@@ -143,9 +148,21 @@ export function cleanLocalCopy(options: {
   } catch {
     stateNames = []
   }
+  let sends = false
+  try {
+    sends = lstatSync(state).isDirectory()
+  } catch {
+    sends = false
+  }
+  // A line is done with once it was sent, or set aside as one the server will never take.
+  const done = new Set<string>()
+  for (const name of stateNames)
+    if (name.endsWith('.sent') || name.endsWith('.rejected.json')) done.add(name.slice(0, 64))
+  const going = old.filter((file) => !sends || file.modified < unsentCutoff || file.keys.every((key) => done.has(key)))
+  for (const file of going) for (const key of file.keys) doomedKeys.add(key)
   for (const name of stateNames) if (doomedKeys.has(name.slice(0, 64)) && name[64] === '.') removeState(name)
   let deleted = 0
-  for (const { name, markers } of old) {
+  for (const { name, markers } of going) {
     unlessGone(() => {
       unlinkSync(join(folder, name))
       deleted += 1
@@ -200,6 +217,7 @@ export function createFileExporters(options: FileCopyOptions): { spans: SpanExpo
       // so a writer's files stay numbered without a gap, and each record's sequence number keeps record order.
       // An oversized record occupies one whole file, and the next record of its signal rolls over.
       if (!previous) nextIndex += 1
+      writtenHere().add(path)
       let offset = 0
       while (offset < line.length) {
         const count = writeSync(fd, line, offset, line.length - offset)

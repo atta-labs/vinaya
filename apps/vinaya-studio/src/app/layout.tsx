@@ -1,8 +1,7 @@
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
 import { buildFaviconIcons } from '@vinaya/cms'
-import { getLogoMarkup } from '@vinaya/cms/logo'
-import { BrainShell, VINAYA_SITE_URL } from '@vinaya/ui'
+import { BrainShell } from '@vinaya/ui'
 import { NextWebShell } from '@vinaya/ui/server'
 import { getStudioCms, getStudioThemes } from '@/lib/studio-cms'
 import { StudioHeader } from '@/ui/header'
@@ -24,8 +23,6 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const [{ config, branding }, themes] = await Promise.all([getStudioCms(), getStudioThemes()])
-  const logoUrl = branding?.logoSolidDark?.url ?? branding?.logoSolidLight?.url ?? null
-  const logoMarkup = await getLogoMarkup(branding)
   return (
     <NextWebShell
       config={config}
@@ -35,8 +32,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     >
       <MissionControlProvider>
         <MotionProvider>
-          {/* The footer's pages are linked on the Vinaya site, and "Vinaya Brain" is this app. */}
-          <BrainShell logoUrl={logoUrl} logoMarkup={logoMarkup} siteUrl={VINAYA_SITE_URL} brainHref='/'>
+          {/* No footer: a screen is for its data, and Settings holds the links out. */}
+          <BrainShell footer={false}>
             <StudioHeader themes={themes} />
             <main className='flex flex-1 flex-col'>{children}</main>
           </BrainShell>

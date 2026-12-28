@@ -435,7 +435,15 @@ export function* terminalEntriesAfter(task: TaskPicture, after: number): Iterabl
   }
 }
 
+/** How long a run may say nothing before it is shown quiet, and before it is presumed dead. */
+export type SilenceLimits = { quietMs: number; deadMs: number }
+
+/** The limits of a picture that names none. */
+export const DEFAULT_SILENCE: SilenceLimits = { quietMs: AMBER_AFTER_MS, deadMs: PRESUMED_DEAD_AFTER_MS }
+
 export type Picture = {
+  /** The repository's own limits; `DEFAULT_SILENCE` when absent. */
+  silence?: SilenceLimits
   /** The time of the newest tick; `null` before the first. */
   now: number | null
   /**

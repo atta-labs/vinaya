@@ -58,7 +58,7 @@ Studio counts nothing itself. It reads each repository's Log the way `vinaya sta
 
 The translator (`presentStatisticsPicture` and `presentStatisticsDetail`, in the shared package `@vinaya/statistics-reading`; `src/server/statistics/present.ts` re-exports it) turns those answers into the picture the components draw: it filters the runs by period and process, writes every figure and every unknown reason in plain words, and lists the runs behind each key. It is a pure function of the summaries, the filters and the clock.
 
-- **Freshness.** A repository's summaries are kept for 15 seconds; a request inside that window reuses them, and a read that failed is never kept.
+- **Freshness.** A repository never has two reads running at once: a request joins the running one. A finished read's age counts from its end: under 15 seconds it is served as it is, from 15 seconds to 10 minutes it is served at once while one new read runs behind it, and after that the new read is waited for. A read behind that fails keeps the last good one until it is 10 minutes old.
 - **Credentials.** A Log server is read with the repository's `logs.readHeaders`, resolved on the server; a missing credential is reported by name, never by value, and never leaves the server.
 
 ## The endpoint

@@ -26,7 +26,11 @@ export type RepositorySource =
   | { ok: true; spec: LogSourceSpec }
   | { ok: false; code: SourceFailureCode; message: string }
 
-export type StudioRepository = LaunchRepository & { source: RepositorySource }
+export type StudioRepository = LaunchRepository & {
+  source: RepositorySource
+  /** The repository's own quiet and presumed-dead times, when its configuration names them. */
+  silence?: { quietMs: number; deadMs: number }
+}
 
 const VAR_REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g
 

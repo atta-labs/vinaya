@@ -185,7 +185,7 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
       feed: null,
       opened: false,
       busy: null,
-      picture: emptyPicture(),
+      picture: repository.silence ? { ...emptyPicture(), silence: repository.silence } : emptyPicture(),
       left: [],
       sequence: 0,
       seen: new Set(),

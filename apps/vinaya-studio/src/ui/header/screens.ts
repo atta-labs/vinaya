@@ -1,9 +1,9 @@
 /** Vinaya Brain's screens, in the order the header shows them; Brain opens on Mission Control. */
-export const STUDIO_SCREENS: readonly { label: string; href: string; soon?: boolean }[] = [
+export const STUDIO_SCREENS: readonly { label: string; href: string }[] = [
   { label: 'Mission Control', href: '/mission-control' },
   { label: 'Statistics', href: '/statistics' },
-  { label: 'Findings', href: '/findings', soon: true },
-  { label: 'Proposals', href: '/proposals', soon: true }
+  { label: 'Findings', href: '/findings' },
+  { label: 'Proposals', href: '/proposals' }
 ]
 
 /** The page-address search parameter that keeps the repository filter's choice. */
@@ -16,7 +16,7 @@ const DEMO_PREFIX = '/demo'
  * Whether `pathname` is on `href`'s screen: the screen's own subtree. A demo page counts as the screen it stands in
  * for, so `/demo/statistics` is on Statistics and `/demo/mission-control` on Mission Control.
  */
-/** The screens with a twin on the demo Log: built apps, not the pages that say they are not built yet. */
+/** The screens with a twin on the demo Log. Findings and Proposals have none. */
 const DEMO_SCREENS: ReadonlySet<string> = new Set(['/mission-control', '/statistics'])
 
 /** Where `href`'s tab leads from `pathname`: inside the demo, a screen with a demo twin stays in the demo. */

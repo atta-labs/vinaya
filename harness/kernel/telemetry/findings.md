@@ -145,6 +145,24 @@ The result states `runsRead`, `runsKept`, the earliest and latest start of the k
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export type FindingsCoverage = { -->
 
+## The status
+
+Every finding has one status, from its newest stored proposal. `findingStatus` in `harness/kernel/telemetry/findings/status.ts` picks it:
+
+| Status | Newest proposal |
+| --- | --- |
+| `new` | none |
+| `cause not found` | established no cause, and nobody decided |
+| `proposal waiting` | established a cause, and nobody decided |
+| `accepted` or `dismissed` | what the last decision says |
+
+`statusWords` gives the words shown. Proposals are files of one machine, while a Log server holds the runs of every machine, so when a Log server was read `new` reads `not investigated on this machine`. When the proposals could not be read, as when their folder exists and cannot be listed, every finding reads `unknown`. `vinaya findings` prints the status of every finding, in the short list and with `--all`, and gives it as `status` on each finding of `--json`. The module reads no file and no clock and imports nothing from Node, so a browser page can use it.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/status.ts contains:export function findingStatus( -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/status.ts contains:return 'not investigated on this machine' -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:export const logServerRead = -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:statusWords(proposals === null ? null : findingStatus(proposalOf(finding)), serverRead) -->
+
 ## The newest decision
 
 `vinaya findings` also shows, beside a finding that has stored council proposals (`harness/processes/vinaya-strict/tools/council/council.md`), the id and the decision of the newest of them, in its text and in the `newestProposal` field of its `--json` document. A decision never changes a finding and never hides one: a finding whose proposal was dismissed is listed like any other, and `computeFindings` never reads a proposal.

@@ -43,6 +43,17 @@ describe('resolveStudioRepositories', () => {
     })
   })
 
+  test("a repository's own silence limits are read in minutes, the one it leaves out at its default", () => {
+    const silence = (config: string) =>
+      resolveStudioRepositories([{ root: checkout(config), remote }], { env: {}, home })[0]?.silence
+    const of = (missionControl: Record<string, number>) => silence(JSON.stringify({ missionControl }))
+    expect(of({ quietMinutes: 8, presumedDeadMinutes: 20 })).toEqual({ quietMs: 480_000, deadMs: 1_200_000 })
+    expect(of({ quietMinutes: 8 })).toEqual({ quietMs: 480_000, deadMs: 600_000 })
+    expect(of({ presumedDeadMinutes: 20 })).toEqual({ quietMs: 300_000, deadMs: 1_200_000 })
+    expect(silence('{}')).toBeUndefined()
+    expect(silence('{ not json')).toBeUndefined()
+  })
+
   const OTLP = 'https://log.example/v1/repos/acme/widgets/otlp'
   const serverConfig = (extra: Record<string, unknown> = {}) =>
     JSON.stringify({

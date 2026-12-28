@@ -19,17 +19,19 @@ import {
   type CoverageReport,
   type FindingsConfig,
   FindingsReadError,
+  logServerRead,
   readFindings,
   thresholdsOf
 } from '@harness/kernel/telemetry/findings-live'
+import { findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status'
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 
 export { thresholdsOf }
 
-/** The id and decision of the newest stored council proposal of a finding. */
-export type NewestProposal = { id: string; decision: string }
+/** The newest stored council proposal of a finding. */
+export type NewestProposal = { id: string; decision: string; established: boolean }
 
 /** Reads the newest stored proposal of each finding, keyed `<kind>\0<key>`, from the runtime folder; the program's entry supplies it. */
 export type NewestProposalsReader = (
@@ -41,9 +43,9 @@ export type FindingsDeps = {
   place: () => Promise<StatsPlace>
   /** The configured `findings` key, or `undefined` when the configuration holds none. */
   config: () => FindingsConfig | undefined
-  /** The repository's runtime folder, where council proposals are kept; absent, no proposal is shown. */
+  /** The repository's runtime folder, where council proposals are kept; absent, no proposal is shown and every status is unknown. */
   runtimeDir?: () => Promise<string>
-  /** Reads the stored proposals; absent, none is shown. */
+  /** Reads the stored proposals; absent, none is shown and every status is unknown. */
   newestProposals?: NewestProposalsReader
   env: NodeJS.ProcessEnv
   fetch: (input: string, init?: RequestInit) => Promise<Response>
@@ -146,19 +148,20 @@ function terminalText(text: string): string {
 }
 
 /** A single finding line, including the stable key used by council. */
-function renderShort(finding: Finding, proposal: NewestProposal | undefined): string {
+function renderShort(finding: Finding, proposal: NewestProposal | undefined, status: string): string {
   const tasks = finding.tasks.length + finding.runsWithoutTask
   const council = proposal === undefined ? '' : ` · council: ${proposal.id} ${proposal.decision}`
   const minutes = minutesText(finding)
   const lost = minutes === null ? '' : ` · ${minutes}`
   return terminalText(
-    `${finding.detail} [${finding.key}]${lost} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'}${council}`
+    `${finding.detail} [${finding.key}]${lost} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'} · status: ${status}${council}`
   )
 }
 
-function renderFinding(finding: Finding, proposal: NewestProposal | undefined): string {
+function renderFinding(finding: Finding, proposal: NewestProposal | undefined, status: string): string {
   const lines = [
     `${finding.kind}  ${finding.key}`,
+    `  status: ${status}`,
     `  count: ${finding.count}`,
     `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rateText(finding)}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
     `  affected: ${finding.runs} runs, ${tasksText(finding)}${finding.tasks.length > 0 ? `: ${finding.tasks.join(', ')}` : ''}`,
@@ -233,16 +236,20 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   const { result, thresholds, coverage } = live
 
   // A stored proposal is shown beside its finding and never changes which findings there are.
-  let proposals = new Map<string, NewestProposal>()
+  // `null` when the proposals could not be read: then no finding is said to have none.
+  let proposals: Map<string, NewestProposal> | null = null
   if (deps.runtimeDir !== undefined && deps.newestProposals !== undefined) {
     try {
       proposals = await deps.newestProposals(await deps.runtimeDir())
     } catch {
-      proposals = new Map()
+      proposals = null
     }
   }
   const proposalOf = (finding: Finding): NewestProposal | undefined =>
-    proposals.get(`${finding.kind}\u0000${finding.key}`)
+    proposals?.get(`${finding.kind}\u0000${finding.key}`)
+  const serverRead = logServerRead(coverage)
+  const statusOf = (finding: Finding): string =>
+    statusWords(proposals === null ? null : findingStatus(proposalOf(finding)), serverRead)
 
   if (flags.json) {
     deps.stdout(
@@ -257,8 +264,10 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
           security: result.security,
           refusals: result.refusals,
           findings: result.findings.map((finding) => {
-            const newestProposal = proposalOf(finding)
-            return newestProposal === undefined ? finding : { ...finding, newestProposal }
+            const shown = { ...finding, status: statusOf(finding) }
+            const newest = proposalOf(finding)
+            if (newest === undefined) return shown
+            return { ...shown, newestProposal: { id: newest.id, decision: newest.decision } }
           }),
           coverage
         },
@@ -272,7 +281,8 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   const damage = result.findings.filter((finding) => finding.kind === 'severe-run')
   const problems = result.findings.filter((finding) => finding.kind !== 'severe-run')
   const parts = [damage.length === 0 ? 'Damage after merge: none recorded.' : 'Damage after merge']
-  const render = (finding: Finding) => (flags.all ? renderFinding : renderShort)(finding, proposalOf(finding))
+  const render = (finding: Finding) =>
+    (flags.all ? renderFinding : renderShort)(finding, proposalOf(finding), statusOf(finding))
   parts.push(...damage.map(render), renderPeriod(result.period), 'Every finding is observed, not a diagnosis.')
   if (result.status === 'not-enough-data') {
     parts.push(`Not enough data: ${result.runsKept} runs kept, at least ${result.minRuns} needed for recurring counts.`)

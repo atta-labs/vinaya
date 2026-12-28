@@ -177,9 +177,12 @@ describe("Studio's screens", () => {
     expect(html).not.toContain('not built yet')
   })
 
-  it('says Findings and Proposals are not built yet, and has no Milestones or Tasks page', async () => {
-    expect(renderToStaticMarkup(createElement(FindingsPage))).toContain('Findings is not built yet.')
-    expect(renderToStaticMarkup(createElement(ProposalsPage))).toContain('Proposals is not built yet.')
+  it('opens Findings and Proposals reading the records, and has no Milestones or Tasks page', () => {
+    for (const page of [FindingsPage, ProposalsPage]) {
+      const html = renderToStaticMarkup(createElement(page))
+      expect(html).toContain('Reading the Log')
+      expect(html).not.toContain('not built yet')
+    }
     expect(existsSync(new URL('./milestones/page.tsx', import.meta.url))).toBe(false)
     expect(existsSync(new URL('./tasks/page.tsx', import.meta.url))).toBe(false)
   })

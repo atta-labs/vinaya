@@ -263,6 +263,18 @@ export function logsSchema<Events extends z.ZodTypeAny>(events: Events) {
         .int({ message: 'must be a whole number of days' })
         .min(1, { message: 'must be at least 1' })
         .optional(),
+      // Days a file with a record not yet delivered is kept, when records are sent; 30 when absent.
+      keepUnsentDays: z
+        .number({ invalid_type_error: 'must be a whole number of days' })
+        .int({ message: 'must be a whole number of days' })
+        .min(1, { message: 'must be at least 1' })
+        .optional(),
+      // Seconds a process's exit waits on sending the local copy; 3 when absent.
+      sendSeconds: z
+        .number({ invalid_type_error: 'must be a number of seconds' })
+        .min(1, { message: 'must be at least 1' })
+        .max(60, { message: 'must be at most 60' })
+        .optional(),
       // The repository's own log events, declared by name.
       events: events.optional()
     })
@@ -284,6 +296,26 @@ const positiveNumber = (name: string) =>
     .number({ invalid_type_error: `${name}: must be a positive number` })
     .positive({ message: `${name}: must be a positive number` })
     .optional()
+
+const minutes = (name: string) =>
+  z
+    .number({ invalid_type_error: `${name}: must be a number of minutes` })
+    .min(1, { message: `${name}: must be at least 1` })
+    .optional()
+
+/** `missionControl`: when a silent run is shown quiet, and when it is presumed dead. */
+function missionControlSchema() {
+  return z
+    .object({
+      quietMinutes: minutes('missionControl.quietMinutes'),
+      presumedDeadMinutes: minutes('missionControl.presumedDeadMinutes')
+    })
+    .strict()
+    .refine((v) => (v.quietMinutes ?? 5) < (v.presumedDeadMinutes ?? 10), {
+      message: 'missionControl: quietMinutes must be less than presumedDeadMinutes'
+    })
+    .optional()
+}
 
 /** `findings`: the thresholds of `vinaya findings`. A value that is not a positive number is refused. */
 function findingsSchema() {
@@ -394,6 +426,7 @@ export function kernelConfigFragment<
     logs: logsSchema(leaves.logEvents),
     // The thresholds `vinaya findings` judges counts against; each a positive number, a documented default when absent.
     findings: findingsSchema(),
+    missionControl: missionControlSchema(),
     // How many runs one `vinaya council investigate` reads at most; a positive whole number, 20 when absent.
     council: councilSchema()
   }
@@ -418,6 +451,7 @@ export const KERNEL_CONFIG_KEYS = [
   'runner',
   'logs',
   'findings',
+  'missionControl',
   'council'
 ] as const satisfies readonly (keyof WidestKernelFragment)[]
 

@@ -145,19 +145,62 @@ export function readProposal(runtimeDir: string, id: string): Proposal {
   return parsed.data
 }
 
-/** The ids of the stored proposals, oldest first. */
-export function listProposalIds(runtimeDir: string): string[] {
-  let names: string[]
-  try {
-    names = readdirSync(proposalsFolder(runtimeDir))
-  } catch {
-    return []
-  }
-  return names
+const proposalIdsOf = (names: readonly string[]): string[] =>
+  names
     .filter((n) => n.endsWith('.json'))
     .map((n) => n.slice(0, -'.json'.length))
     .filter((id) => PROPOSAL_ID.test(id))
     .sort()
+
+/** The ids of the stored proposals, oldest first. */
+export function listProposalIds(runtimeDir: string): string[] {
+  try {
+    return proposalIdsOf(readdirSync(proposalsFolder(runtimeDir)))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Every stored proposal that can be read, newest first, with the ids of the files that cannot. A folder that does not
+ * exist holds none; one that exists and cannot be listed is an error, so it is never taken for an empty one.
+ */
+export function readStoredProposals(runtimeDir: string): { proposals: Proposal[]; unreadable: string[] } {
+  let names: string[]
+  try {
+    names = readdirSync(proposalsFolder(runtimeDir))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    names = []
+  }
+  const proposals: Proposal[] = []
+  const unreadable: string[] = []
+  // Ids sort by time, so the reversed list is newest first.
+  for (const id of proposalIdsOf(names).reverse()) {
+    try {
+      proposals.push(readProposal(runtimeDir, id))
+    } catch {
+      unreadable.push(id)
+    }
+  }
+  return { proposals, unreadable }
+}
+
+/** The newest stored proposal of a finding: its id, its decision and whether it established a cause. */
+export type NewestProposal = { id: string; decision: ProposalStatus; established: boolean }
+
+/**
+ * The newest stored proposal of each finding, by `findingId`; a proposal that cannot be read is left out. A folder
+ * that exists and cannot be listed is an error.
+ */
+export function newestProposals(runtimeDir: string): Map<string, NewestProposal> {
+  const newest = new Map<string, NewestProposal>()
+  for (const proposal of readStoredProposals(runtimeDir).proposals) {
+    const key = findingId(proposal.finding.kind, proposal.finding.key)
+    if (newest.has(key)) continue
+    newest.set(key, { id: proposal.id, decision: proposalStatus(proposal), established: proposal.established })
+  }
+  return newest
 }
 
 /** When the newest proposal of each finding was stored, by `findingId`; a proposal that cannot be read is left out. */

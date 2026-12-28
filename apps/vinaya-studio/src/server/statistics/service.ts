@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type CollectReport, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
-import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
+import { createStatisticsStore, type StartFact } from '@harness/kernel/telemetry/statistics/store.ts'
 import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
+import type { SourceState } from '../../lib/findings/types.ts'
 import {
   credentialVarNames,
   repositoryWireId,
@@ -14,13 +15,17 @@ import { type ProjectRegistryRow, parseProjectRegistry, type StatisticsReadSourc
 
 /**
  * Reads each repository's runs for the Statistics screens: its local copy and, when it names one, its Log server, into
- * the same statistics store `vinaya stats` keeps, then every summary the store holds. A read is shared by every request
- * that arrives while it runs, and kept for a short while after, so moving between filters reads the Log once. The
+ * the same statistics store `vinaya stats` keeps, then every summary the store holds. A repository has at most one read
+ * running, shared by every request that needs it. A finished read is served as it is while fresh, then served at once
+ * while a new one runs behind it, and waited for once it is too old. The
  * credential is resolved here, on the server, for one read; nothing of it reaches a browser.
  */
 
-/** How long a finished read serves later requests before the Log is read again. */
+/** How long after it ended a read serves later requests with no new read. */
 export const STATISTICS_FRESH_MS = 15_000
+
+/** How long after it ended a read is still served at once, while a new one runs behind it. */
+export const STATISTICS_STALE_MS = 600_000
 
 export type StatisticsRead = {
   readonly summaries: readonly RunSummary[]
@@ -29,6 +34,12 @@ export type StatisticsRead = {
   /** The project registry rows of the repositories read, from each checkout's `.vinaya/projects.md`. */
   readonly registry: readonly ProjectRegistryRow[]
   readonly sources: StatisticsReadSources['sources']
+  /** The records of starts the repositories' stores hold. */
+  readonly starts: readonly StartFact[]
+  /** Whether each source was read, in fixed words only: no folder, address or error text. */
+  readonly states: readonly SourceState[]
+  /** When the read ended, by the server's clock; of several repositories, the oldest. */
+  readonly readAt: number
 }
 
 export type StatisticsService = {
@@ -53,7 +64,16 @@ type RepositoryRead = {
   sources: StatisticsReadSources['sources']
   id: string | null
   registry: ProjectRegistryRow[]
+  starts: StartFact[]
+  states: SourceState[]
 }
+
+/** The fixed words for each way a Log server's read fails. */
+const SERVER_FAILURE = {
+  credential: 'the read credential was refused',
+  unreachable: 'not reached',
+  'server-error': 'the server answered with an error'
+} as const
 
 /** The checkout's project registry; a repository with no such file has no rows. */
 async function registryOf(root: string): Promise<ProjectRegistryRow[]> {
@@ -78,9 +98,20 @@ function sourceWords(report: CollectReport | null, kept: number, name: string): 
   return sources
 }
 
+function sourceStates(report: CollectReport, credentialMissing: boolean): SourceState[] {
+  const states: SourceState[] = [{ source: 'local-copy', state: 'read' }]
+  if (report.server.state === 'read') states.push({ source: 'log-server', state: 'read' })
+  if (report.server.state === 'failed')
+    states.push({ source: 'log-server', state: 'not-read', reason: SERVER_FAILURE[report.server.kind] })
+  if (credentialMissing)
+    states.push({ source: 'log-server', state: 'not-read', reason: 'the read credential is not set' })
+  return states
+}
+
 export function createStatisticsService(deps: StatisticsServiceDeps): StatisticsService {
   const collect = deps.collect ?? collectSummaries
-  const cache = new Map<string, { at: number; read: Promise<RepositoryRead> }>()
+  type Finished = { read: RepositoryRead; endedAt: number }
+  const cache = new Map<string, { last?: Finished; running?: Promise<Finished> }>()
 
   async function readOne(repository: StudioRepository): Promise<RepositoryRead> {
     const id = repositoryWireId(repository)
@@ -92,6 +123,14 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
         id,
         registry,
         summaries: [],
+        starts: [],
+        states: [
+          {
+            source: 'local-copy',
+            state: 'not-read',
+            reason: 'the configuration is unreadable or turns the Log off'
+          }
+        ],
         sources: [{ name, reached: false, detail: 'not read · its configuration is unreadable or turns the Log off' }]
       }
     }
@@ -123,6 +162,8 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
         id,
         registry,
         summaries: await stored(place.storeDir),
+        starts: await createStatisticsStore(place.storeDir).starts(),
+        states: [{ source: 'local-copy', state: 'not-read', reason: 'the store could not be written' }],
         sources: [{ name, reached: false, detail: `not collected · ${message}` }]
       }
     }
@@ -130,7 +171,8 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
     const sources = sourceWords(report, summaries.length, name)
     if (credential !== null)
       sources.push({ name: `${name} · Log server`, reached: false, detail: `not read · ${credential}` })
-    return { id, registry, summaries, sources }
+    const starts = await createStatisticsStore(place.storeDir).starts()
+    return { id, registry, summaries, sources, starts, states: sourceStates(report, credential !== null) }
   }
 
   async function stored(storeDir: string): Promise<RunSummary[]> {
@@ -143,15 +185,27 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
     return summaries
   }
 
-  function cachedRead(repository: StudioRepository): Promise<RepositoryRead> {
-    const key = repository.root
-    const hit = cache.get(key)
-    if (hit && deps.now() - hit.at < STATISTICS_FRESH_MS) return hit.read
-    const read = readOne(repository)
-    cache.set(key, { at: deps.now(), read })
-    // A failed read is never kept: the next request reads again.
-    read.catch(() => cache.delete(key))
-    return read
+  function cachedRead(repository: StudioRepository): Promise<Finished> {
+    const entry = cache.get(repository.root) ?? {}
+    cache.set(repository.root, entry)
+    const age = entry.last ? deps.now() - entry.last.endedAt : Number.POSITIVE_INFINITY
+    if (entry.last && age < STATISTICS_FRESH_MS) return Promise.resolve(entry.last)
+    if (!entry.running) {
+      entry.running = readOne(repository)
+        .then((read) => {
+          entry.last = { read, endedAt: deps.now() }
+          return entry.last
+        })
+        .finally(() => {
+          entry.running = undefined
+        })
+    }
+    if (entry.last && age < STATISTICS_STALE_MS) {
+      // the read behind: if it fails, the last good one stays until it is too old to serve
+      entry.running.catch(() => {})
+      return Promise.resolve(entry.last)
+    }
+    return entry.running
   }
 
   return {
@@ -161,14 +215,18 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
     async read(id) {
       const chosen = id === null ? deps.repositories : deps.repositories.filter((r) => repositoryWireId(r) === id)
       if (chosen.length === 0) return null
-      const reads = await Promise.all(chosen.map(cachedRead))
+      const finished = await Promise.all(chosen.map(cachedRead))
+      const reads = finished.map((each) => each.read)
       const owner = new Map<string, string | null>()
       for (const read of reads) for (const run of read.summaries) owner.set(keyOf(run), read.id)
       return {
         summaries: reads.flatMap((r) => r.summaries),
         repositoryOf: (key) => owner.get(key) ?? null,
         registry: reads.flatMap((r) => r.registry),
-        sources: reads.flatMap((r) => r.sources)
+        sources: reads.flatMap((r) => r.sources),
+        starts: reads.flatMap((r) => r.starts),
+        states: reads.flatMap((r) => r.states),
+        readAt: Math.min(...finished.map((each) => each.endedAt))
       }
     }
   }

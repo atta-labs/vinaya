@@ -85,6 +85,8 @@ export function MissionControlLiveView({
       onRetry={onRetry}
       quietScreen
       statisticsHref={hrefWithRepository(screenHref(pathname, '/statistics'), named, workflow)}
+      findingsHref={hrefWithRepository(screenHref(pathname, '/findings'), named, workflow)}
+      proposalsHref={hrefWithRepository(screenHref(pathname, '/proposals'), named, workflow)}
       keepView
     />
   )

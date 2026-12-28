@@ -22,6 +22,10 @@ export type LocalCopyPlace = {
   repository: string | undefined
   /** Days a file of the copy is kept after its last write; the Log's default window when absent. */
   keepDays?: number | undefined
+  /** Days a file with an undelivered record is kept; the Log's default when absent. */
+  keepUnsentDays?: number | undefined
+  /** Seconds a drain waits on sending; the Log's default when absent. */
+  sendSeconds?: number | undefined
 }
 
 /** What decides the local copy's folder for a repository. */
@@ -81,7 +85,7 @@ export function resolveLocalCopyFolder(
 export function resolveLocalCopySettings(
   inputs: LocalCopyFolderInputs,
   repository: string | undefined
-): { folder: string; keepDays: number } | undefined {
+): { folder: string; keepDays: number; keepUnsentDays?: number; sendSeconds?: number } | undefined {
   const vinayaHome = join(inputs.home, '.vinaya')
   if ((inputs.handedRuntimeDir || inputs.unattended) && recordingTurnedOff(inputs, vinayaHome, repository))
     return undefined
@@ -101,7 +105,9 @@ export function resolveLocalCopySettings(
       configured !== undefined && !isInsideRepo(configured, inputs.cwd)
         ? configured
         : join(resolved.settings.runtimeDir, 'logs'),
-    keepDays: resolved.settings.keepDays
+    keepDays: resolved.settings.keepDays,
+    keepUnsentDays: resolved.settings.keepUnsentDays,
+    sendSeconds: resolved.settings.sendSeconds
   }
 }
 
@@ -226,7 +232,8 @@ export function createLocalCopySender(deps: LocalCopySenderDeps) {
     async drain(): Promise<void> {
       if (target === undefined) return
       let expired: ReturnType<typeof setTimeout> | undefined
-      const deadline = now() + bound
+      const wait = deps.sendBoundMs ?? (target.sendSeconds === undefined ? bound : target.sendSeconds * 1000)
+      const deadline = now() + wait
       try {
         await Promise.race([
           (async () => {
@@ -238,7 +245,7 @@ export function createLocalCopySender(deps: LocalCopySenderDeps) {
             await sendOnce(deadline)
           })().catch(warnOnce),
           new Promise<void>((resolve) => {
-            expired = setTimeout(resolve, bound)
+            expired = setTimeout(resolve, wait)
           })
         ])
       } finally {

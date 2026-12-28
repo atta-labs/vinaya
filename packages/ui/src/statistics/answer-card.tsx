@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { StatisticsAnswer, StatisticsCard } from '@vinaya/statistics'
 import { ChevronRight, CircleDashed } from 'lucide-react'
 import { Button, FrameSurface, Heading, Text } from '../components'
@@ -32,13 +33,16 @@ export function StatisticsAnswerCard({
   answer,
   href,
   onOpen,
-  picture = false
+  picture = false,
+  badge
 }: {
   answer: StatisticsAnswer | StatisticsCard
   href?: string
   onOpen?: () => void
   /** Draw the question as plain text, so a picture inside a page adds no heading to its outline. */
   picture?: boolean
+  /** Where the thing asked about stands, above its question. */
+  badge?: ReactNode
 }) {
   const figure = answer.figure ?? UNKNOWN_FIGURE
   const notKnown = answer.notKnown ?? answer.unknowns.length
@@ -49,19 +53,25 @@ export function StatisticsAnswerCard({
       data-answer={answer.id}
       className='row-span-4 grid min-w-0 grid-rows-subgrid gap-y-0'
     >
-      <FrameSurface className='row-span-4 grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-y-0 px-5 pt-4.5 pb-4'>
-        <Heading
-          level={3}
-          plain={picture}
-          size='lg'
-          weight='semibold'
-          leading='snug'
-          tracking='normal'
-          tone='foreground'
-          className='m-0 pb-2.5'
-        >
-          {answer.question}
-        </Heading>
+      <FrameSurface
+        edged
+        className='row-span-4 grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid gap-y-0 px-5 pt-4.5 pb-4'
+      >
+        <div className='flex flex-col items-start gap-2.5 pb-2.5'>
+          {badge}
+          <Heading
+            level={3}
+            plain={picture}
+            size='lg'
+            weight='semibold'
+            leading='snug'
+            tracking='normal'
+            tone='foreground'
+            className='m-0'
+          >
+            {answer.question}
+          </Heading>
+        </div>
         <div className='flex flex-col gap-1 pb-4'>
           <Text
             as='span'

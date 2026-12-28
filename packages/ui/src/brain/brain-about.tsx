@@ -18,6 +18,7 @@ import {
   Text,
   VinayaBrainIcon
 } from '../components'
+import { VINAYA_SITE_URL } from '../footer'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 
@@ -44,6 +45,15 @@ export type BrainAboutProps = {
   /** The themes to offer; absent, there is no theme row. */
   themes?: CMSTheme[]
 }
+
+const REPOSITORY_URL = 'https://github.com/atta-labs/vinaya'
+
+/** The ways out of the Brain, under its facts. */
+const links = (website: string) => [
+  { words: 'Vinaya website', href: website },
+  { words: 'Docs', href: `${VINAYA_SITE_URL}/docs/start` },
+  { words: 'GitHub', href: REPOSITORY_URL }
+]
 
 /** A version the Log recorded. One no run recorded is said in words, never guessed. */
 const recorded = (ran: RanView, name: keyof RanView) => ran[name] ?? 'not recorded'
@@ -105,6 +115,7 @@ export function BrainAbout({
   columns = false
 }: BrainAboutProps & { columns?: boolean }) {
   const side = columns ? 'px-6' : ''
+  const tasks = repositories.find(({ name }) => name === chosen)?.tasks
   return (
     <div className='flex flex-col' data-slot='brain-about'>
       <div className={cn('flex items-center gap-4 border-b border-border py-5', side)}>
@@ -160,6 +171,11 @@ export function BrainAbout({
                 STATISTICS_PROCESS_LABELS[workflow]
               )}
             </DescriptionItem>
+            {tasks === undefined ? null : (
+              <DescriptionItem term='Tasks' termTone='muted' data-about='tasks'>
+                {tasks}
+              </DescriptionItem>
+            )}
             {/* what no run or read has told is left out, never listed as unknown */}
             {ran ? (
               <>
@@ -185,16 +201,16 @@ export function BrainAbout({
           </DescriptionList>
         </div>
       </div>
-      <NextLink
-        href={website}
-        variant='unstyled'
-        className={cn('flex min-h-12 items-center justify-between border-t border-border', side)}
-      >
-        <Text as='span' size='sm'>
-          Vinaya website
-        </Text>
-        <ArrowUpRight aria-hidden className='size-4 text-muted-foreground' />
-      </NextLink>
+      <div className={cn('flex min-h-12 flex-wrap items-center gap-x-6 border-t border-border', side)}>
+        {links(website).map(({ words, href }) => (
+          <NextLink key={href} href={href} variant='unstyled' className='flex min-h-11 items-center gap-1.5'>
+            <Text as='span' size='sm'>
+              {words}
+            </Text>
+            <ArrowUpRight aria-hidden className='size-4 text-muted-foreground' />
+          </NextLink>
+        ))}
+      </div>
     </div>
   )
 }

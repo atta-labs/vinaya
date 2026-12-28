@@ -11,6 +11,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { LOG_SERVER_VARIABLE, READ_TOKEN_VARIABLE } from './log-reading'
 import {
   createLiveStatistics,
+  type Keep,
+  type KeptReply,
   type LiveStatisticsQuery,
   STATISTICS_FRESH_MS,
   STATISTICS_OLD_MS
@@ -52,7 +54,9 @@ async function finishedRun(): Promise<string[]> {
 
 const stored = await finishedRun()
 
-function harness(options: { records?: string[]; env?: Record<string, string | undefined>; waitMs?: number } = {}) {
+function harness(
+  options: { records?: string[]; env?: Record<string, string | undefined>; waitMs?: number; keep?: Keep } = {}
+) {
   const records = options.records ?? stored
   const asked: { url: string; headers: Record<string, string>; redirect: string }[] = []
   // `free` requests are answered before `hold` keeps the rest waiting
@@ -72,7 +76,8 @@ function harness(options: { records?: string[]; env?: Record<string, string | un
     env: options.env ?? { [LOG_SERVER_VARIABLE]: 'https://log.example', [READ_TOKEN_VARIABLE]: TOKEN },
     fetchImpl,
     clock: () => state.now,
-    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs })
+    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
+    ...(options.keep ? { keep: options.keep } : {})
   })
   const picture = async (query: Partial<LiveStatisticsQuery> = {}): Promise<StatisticsPicture> => {
     const read = await statistics.read({ ...BOARD, ...query })
@@ -206,6 +211,57 @@ describe('the live Statistics', () => {
     expect(read).toMatchObject({ settled: false, reply: { picture: { kind: 'answers' } } })
     expect(text).toContain('Log server not reached.')
     for (const secret of [TOKEN, READ_TOKEN_VARIABLE, 'log.example', '503']) expect(text).not.toContain(secret)
+  })
+})
+
+describe('the last whole figures', () => {
+  const shelf = () => {
+    const kept = new Map<string, KeptReply>()
+    const keep: Keep = {
+      load: async (key) => kept.get(key) ?? null,
+      save: async (key, _now, value) => void kept.set(key, value)
+    }
+    return { kept, keep }
+  }
+
+  it('are served at once, with their age, by an instance that has read nothing yet', async () => {
+    const { kept, keep } = shelf()
+    const first = harness({ keep })
+    await first.statistics.read(BOARD)
+    await first.statistics.settled()
+    await first.statistics.read(BOARD)
+    expect(kept.size).toBe(1)
+
+    const later = harness({ keep })
+    later.state.hold = new Promise<void>(() => {})
+    later.state.now = first.state.now + 120_000
+    const read = await later.statistics.read(BOARD)
+    expect(read).toMatchObject({ settled: false, reply: { picture: { kind: 'answers' } } })
+    expect(JSON.stringify(read)).toContain('newer runs are being read')
+  })
+
+  it('are neither loaded nor saved for a named project', async () => {
+    const asked: string[] = []
+    const keep: Keep = {
+      load: async (key) => {
+        asked.push(`load ${key}`)
+        return null
+      },
+      save: async (key) => void asked.push(`save ${key}`)
+    }
+    const { statistics } = harness({ keep })
+    await statistics.read({ project: 'made-up', answer: null })
+    await statistics.settled()
+    await statistics.read({ project: 'made-up', answer: null })
+    expect(asked).toEqual([])
+  })
+
+  it('are never kept from a reading that is not whole', async () => {
+    const { kept, keep } = shelf()
+    const slow = harness({ keep, waitMs: 5 })
+    slow.state.hold = new Promise<void>(() => {})
+    await slow.statistics.read(BOARD)
+    expect(kept.size).toBe(0)
   })
 })
 

@@ -63,12 +63,26 @@ export function Frame({
  * (`CONTAINER_MATERIAL`), its corners running parallel to the frame's. A frame's band is plain, so what it holds is
  * either a tile that has its own surface or stands on one of these.
  */
-export function FrameSurface({ className, children }: { className?: string; children: ReactNode }) {
+export function FrameSurface({
+  edged = false,
+  className,
+  children
+}: {
+  /** A line round the surface in the dark scheme, where its own fill barely parts it from the frame behind it. */
+  edged?: boolean
+  className?: string
+  children: ReactNode
+}) {
   return (
     <div
       data-slot='frame-surface'
       data-texture={CONTAINER_MATERIAL}
-      className={cn('rounded-xl', textureClass(CONTAINER_MATERIAL, CONTAINER_TONE), className)}
+      className={cn(
+        'rounded-xl',
+        textureClass(CONTAINER_MATERIAL, CONTAINER_TONE),
+        edged && 'dark:border dark:border-muted-foreground/30',
+        className
+      )}
     >
       {children}
     </div>

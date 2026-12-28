@@ -114,6 +114,8 @@ export function QuietBoard({
   now,
   site,
   statisticsHref,
+  findingsHref,
+  proposalsHref,
   status,
   onShowAll
 }: {
@@ -122,9 +124,13 @@ export function QuietBoard({
   waitingTotal: number
   merged: readonly MergedEntry[]
   now: number
-  /** The public site that says what Findings and Proposals will be. */
+  /** The public site that describes a screen this app does not have yet. */
   site: string
   statisticsHref: string
+  /** Where the app's own Findings screen is; without one the card says "Soon" and leads to the public site. */
+  findingsHref?: string
+  /** The same for Proposals. */
+  proposalsHref?: string
   /** What the screen says about the board under the radar. */
   status: string
   onShowAll: () => void
@@ -142,16 +148,16 @@ export function QuietBoard({
         <Door
           name='Findings'
           line='What keeps costing you'
-          href={`${site}/brain/findings`}
+          href={findingsHref ?? `${site}/brain/findings`}
           icon={<FindingsIcon size='fill' />}
-          soon
+          soon={findingsHref === undefined}
         />
         <Door
           name='Proposals'
           line='It proposes. You decide'
-          href={`${site}/brain/proposals`}
+          href={proposalsHref ?? `${site}/brain/proposals`}
           icon={<ProposalsIcon size='fill' />}
-          soon
+          soon={proposalsHref === undefined}
         />
       </nav>
       <div className='grid gap-6 lg:grid-cols-12 lg:gap-10'>
