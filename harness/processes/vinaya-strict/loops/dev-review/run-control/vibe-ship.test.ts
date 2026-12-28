@@ -1,6 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
@@ -470,7 +479,15 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
       sources: ['specs/planned.md']
     })
     expect(work?.checks?.endMs).toBeGreaterThanOrEqual(work?.checks?.startMs as number)
-    expect(work?.dispatched?.toMs).toBeGreaterThanOrEqual(work?.dispatched?.fromMs as number)
+    expect(work?.dispatched).toHaveLength(1)
+  })
+
+  it('leaves out the Planner of a replaced draft too, not only the last one', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(w.recorded[0]?.dispatched).toHaveLength(2)
   })
 
   it('the brief preparation runs at the remote tip, detached', async () => {
@@ -569,7 +586,8 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     }
     const result = await runVibeShip({ agent: 'claude' }, w.deps)
     expect(result.kind).toBe('refused')
-    expect(existsSync(w.runtime)).toBe(false)
+    // No ship record: only the list of Planners to leave out of the work.
+    expect(readdirSync(join(w.runtime, 'vibe-ship'))).toEqual([`${vibeDraftName('feature/shine')}.planners.json`])
   })
 
   it('reads no review verdict in either invocation, and the Planner prompt names no plan review tool', async () => {
@@ -748,7 +766,8 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('outcome sentences')
     expect(w.toolsCalled).toEqual([])
-    expect(existsSync(w.runtime)).toBe(false)
+    // No ship record: only the list of Planners to leave out of the work.
+    expect(readdirSync(join(w.runtime, 'vibe-ship'))).toEqual([`${vibeDraftName('feature/shine')}.planners.json`])
   })
 
   it('starts no Planner on a branch whose draft already records a published Issue, and drafts no second one', async () => {

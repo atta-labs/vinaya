@@ -111,7 +111,7 @@ import {
   tryGit
 } from './planner-seat.js'
 import { branchSinceMs, recordVibeWork, repositoryFolders } from './vibe-record.js'
-import { readSessionWork } from './vibe-session.js'
+import { type DispatchSpan, readSessionWork } from './vibe-session.js'
 
 /** The workflow name a shipped session's Log run is marked with. */
 export const VIBE_WORKFLOW = 'vibe'
@@ -166,7 +166,6 @@ type ShipRecord = {
   /** When the checks of the commit to send ran and passed. */
   checks?: CheckTimes
   /** When the Planner was drafting: the session it ran in is not the person's work. */
-  dispatched?: { fromMs: number; toMs: number }
   /** The document paths the person's agent named with `--source`. */
   sources?: string[]
 }
@@ -811,6 +810,24 @@ function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: rea
   ].join('\n')
 }
 
+/** Kept beside the ship record, not in it: a refused or replaced draft's Planner worked on the branch too. */
+const plannerSpansPath = (deps: VibeShipDeps, draft: string): string =>
+  join(deps.runtimeDir(), 'vibe-ship', `${draft}.planners.json`)
+
+function plannerSpans(deps: VibeShipDeps, draft: string): DispatchSpan[] {
+  try {
+    return JSON.parse(readFileSync(plannerSpansPath(deps, draft), 'utf8')) as DispatchSpan[]
+  } catch {
+    return []
+  }
+}
+
+function keepPlannerSpan(deps: VibeShipDeps, draft: string, span: DispatchSpan): void {
+  const path = plannerSpansPath(deps, draft)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `${JSON.stringify([...plannerSpans(deps, draft), span])}\n`)
+}
+
 async function draftAndReview(
   deps: VibeShipDeps,
   agent: 'claude' | 'codex',
@@ -840,8 +857,11 @@ async function draftAndReview(
   const diff = git(deps.cwd, ['diff', '--no-ext-diff', '--no-textconv', fit.base, fit.head, '--'])
   const prompt = plannerPrompt(deps, fit, draft, changed, diff)
   const dispatchedFrom = Date.now()
-  await dispatchPlanner(deps, agent, prompt)
-  const dispatched = { fromMs: dispatchedFrom, toMs: Date.now() }
+  try {
+    await dispatchPlanner(deps, agent, prompt)
+  } finally {
+    keepPlannerSpan(deps, draft, { fromMs: dispatchedFrom, toMs: Date.now() })
+  }
   const seat = deps.planner(deps.cwd)
   let checked: Awaited<ReturnType<typeof checkDraft>>
   try {
@@ -859,7 +879,6 @@ async function draftAndReview(
     defaultBranch: fit.defaultBranch,
     agent,
     checks,
-    dispatched,
     ...(sources.length > 0 ? { sources: [...sources] } : {})
   }
   const path = recordPath(deps, draft)
@@ -1159,7 +1178,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     head: shippedHead,
     base: git(deps.cwd, ['merge-base', fit.remoteSha, shippedHead]),
     ...(record.checks === undefined ? {} : { checks: record.checks }),
-    ...(record.dispatched === undefined ? {} : { dispatched: record.dispatched }),
+    dispatched: plannerSpans(deps, record.draft),
     sources: record.sources ?? []
   })
   const reviewing = await reviewPullRequest(deps, { record, link, branch: `task/issue-${n}`, head: shippedHead, path })

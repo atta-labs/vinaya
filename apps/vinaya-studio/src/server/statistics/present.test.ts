@@ -430,6 +430,13 @@ describe('the picture', () => {
       expect(card(picture, 'V8').unknowns[0]?.what).toBe('Model · 2 issues')
     })
 
+    test('leave an issue out of the Developer’s tokens when one agent of a ship records no usage', () => {
+      const work = review('w1', '10', 3.5, { outcome: U(), seats: [seat('developer', { unknownUsageSpans: 1 })] })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, work], ALL, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(card(picture, 'V7').figure).toBeNull()
+    })
+
     test('are dated by the first review, however long before it the work started', () => {
       const work = review('w1', '10', 90, { outcome: U(), seats: [seat('developer')] })
       const picture = presentStatisticsPicture([run('a'), ...reviews, work], { ...ALL, period: '30d' }, NOW, READ)

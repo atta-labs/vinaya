@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import { runRecorder } from '@harness/kernel/log/run-recorder.js'
 import { issueStartOrNone } from '../driver/developer-dispatch.js'
-import { type CodingAgent, readSessionWork, type SessionWork } from './vibe-session.js'
+import { type CodingAgent, type DispatchSpan, readSessionWork, type SessionWork } from './vibe-session.js'
 
 export type VibeWorkInput = {
   env: NodeJS.ProcessEnv
@@ -28,7 +28,7 @@ export type VibeWorkInput = {
   /** When the local checks of the commit ran; they passed, or nothing would be sent. */
   checks?: { startMs: number; endMs: number }
   /** When the Planner Vinaya dispatched was drafting: its session is not the person's. */
-  dispatched?: { fromMs: number; toMs: number }
+  dispatched?: readonly DispatchSpan[]
   /** The document paths the person's agent named with `--source`. */
   sources: readonly string[]
 }
@@ -38,7 +38,7 @@ export type VibeWorkDeps = {
   now: () => number
   readWork: typeof readSessionWork
   readIssue: typeof issueStartOrNone
-  recorder: () => Pick<ReturnType<typeof runRecorder>, 'handle' | 'drain'>
+  recorder: () => Pick<ReturnType<typeof runRecorder>, 'handle' | 'drain' | 'failed'>
 }
 
 const LIVE: VibeWorkDeps = {
@@ -155,7 +155,6 @@ export async function recordVibeWork(input: VibeWorkInput, deps: VibeWorkDeps = 
     if (log === undefined) return 'The Log records nothing here, so the work is not recorded.'
 
     const startTime = works[0]?.startMs ?? input.checks?.startMs ?? now
-    const endTime = Math.max(input.checks?.endMs ?? 0, ...works.map((work) => work.endMs)) || now
     const model = works.at(-1)?.model
     log.run.started({
       process: 'vibe',
@@ -207,10 +206,13 @@ export async function recordVibeWork(input: VibeWorkInput, deps: VibeWorkDeps = 
       log.checks.local({ passed: true, startTime: input.checks.startMs, endTime: input.checks.endMs })
       log.checks.read({ round, green: true })
     }
-    log.round.ended({ ...changeSize(input.cwd, input.base, input.head), endTime })
+    // The round ends when it is shipped: a review of it can only follow.
+    log.round.ended({ ...changeSize(input.cwd, input.base, input.head), endTime: now })
     // No outcome: the review's run says how the round ends.
-    log.run.ended({ endTime })
+    log.run.ended({ endTime: now })
     await recorder.drain()
+    if (recorder.failed())
+      return `The Log did not take the work of ${input.head}; shipping the commit again records it.`
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, `${JSON.stringify({ round, head: input.head, untilMs: now } satisfies Rounds)}\n`)
     return summary(round, works)

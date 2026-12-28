@@ -26,6 +26,8 @@ export type SessionWork = {
   cacheReadInputTokens?: number
 }
 
+export type DispatchSpan = { fromMs: number; toMs: number }
+
 export type SessionWindow = {
   branch: string
   /** The repository's folders: its main checkout and every worktree of it. */
@@ -33,8 +35,8 @@ export type SessionWindow = {
   /** Only records written after this, in ms; absent reads from the first. */
   sinceMs?: number
   untilMs: number
-  /** A session that started inside this span is one Vinaya dispatched while shipping, not the person's. */
-  dispatched?: { fromMs: number; toMs: number }
+  /** A session that started inside one of these spans is one Vinaya dispatched while shipping, not the person's. */
+  dispatched?: readonly DispatchSpan[]
 }
 
 type Usage = { input: number; output: number; cacheRead: number }
@@ -200,9 +202,7 @@ function codexSessions(env: NodeJS.ProcessEnv, window: SessionWindow): Session[]
 function workOf(agent: CodingAgent, sessions: Session[], window: SessionWindow): SessionWork | null {
   const { dispatched } = window
   const within = (atMs: number): boolean => atMs > (window.sinceMs ?? 0) && atMs <= window.untilMs
-  const own = sessions.filter(
-    (s) => dispatched === undefined || s.firstMs < dispatched.fromMs || s.firstMs > dispatched.toMs
-  )
+  const own = sessions.filter((s) => !dispatched?.some((span) => s.firstMs >= span.fromMs && s.firstMs <= span.toMs))
   const times = own.flatMap((s) => s.times.filter(within))
   if (times.length === 0) return null
   const messages = own.flatMap((s) => [...s.messages.values()].filter((m) => within(m.atMs)))

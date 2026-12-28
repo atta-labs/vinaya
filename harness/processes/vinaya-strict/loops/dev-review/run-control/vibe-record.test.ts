@@ -120,7 +120,7 @@ writeFileSync(
 )
 
 const WINDOW = { branch: BRANCH, roots: [repo], untilMs: START + 60 * 60_000 }
-const DISPATCHED = { fromMs: START + 30 * 60_000, toMs: START + 32 * 60_000 }
+const DISPATCHED = [{ fromMs: START + 30 * 60_000, toMs: START + 32 * 60_000 }]
 
 describe('reading what the sessions recorded', () => {
   it('names a Codex model from the turn record when no usage line was written', () => {
@@ -334,6 +334,27 @@ describe('a shipped vibe branch on the Log', () => {
     expect(task.tokens.developer).toEqual({ input: 180, output: 19, unknownTurns: 0 })
     expect(task.tokens.main).toBeUndefined()
     expect(task.models.main).toBeUndefined()
+  })
+
+  it('keeps a review on its own round when the next round’s work began before the review ended', async () => {
+    const nanos = (minutes: number) => String(BigInt(START + minutes * 60_000) * 1_000_000n)
+    const reviewed = received.filter((record) => record.name === 'vinaya.review.verdicts')
+    expect(reviewed).toHaveLength(2)
+    // As a later reader meets them: by recorded time, the first review's verdicts at minute 46, after round two's work
+    // began at minute 45 and before it was shipped at minute 50.
+    const events = received
+      .map((record) => (record === reviewed[0] ? { ...record, time: nanos(46) } : record))
+      .sort((a, b) => Number(BigInt(a.time ?? 0) - BigInt(b.time ?? 0)))
+      .map((record, i) => ({ record, position: i + 1, receivedAt: Date.now() }))
+    const [task] = reduceAllRecords(emptyPicture(), events).tasks
+    expect(task?.rounds[0]?.reviewers.map((v) => v.role)).toEqual(['code-reviewer', 'security'])
+  })
+
+  it('says a Log that takes nothing took nothing, and records the commit on the next ship', async () => {
+    const failing = deps(START + 40 * 60_000)
+    const silent: VibeWorkDeps = { ...failing, recorder: () => ({ ...failing.recorder(), failed: () => true }) }
+    expect(await recordVibeWork({ ...input, issue: 11 }, silent)).toContain('did not take the work')
+    expect(await recordVibeWork({ ...input, issue: 11 }, failing)).toContain('Recorded round 1')
   })
 
   it('records no model, tokens or developer turn when no session record names the branch', async () => {

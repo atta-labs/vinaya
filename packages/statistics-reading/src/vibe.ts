@@ -164,7 +164,8 @@ export function presentVibe(
   let noWorkModel = 0
   for (const issue of issues) {
     const seats = issue.work.flatMap((run) => run.seats)
-    const each = issue.work.map(tokensOf)
+    // One agent with no usage makes the ship's count a smaller total, not a count.
+    const each = issue.work.map((run) => (run.seats.some((seat) => seat.unknownUsageSpans > 0) ? null : tokensOf(run)))
     if (issue.work.length === 0 || each.some((tokens) => tokens === null)) noWork += 1
     else developerTokens.push(each.reduce<number>((sum, tokens) => sum + (tokens ?? 0), 0))
     if (issue.work.length > 0 && issue.work.every((run) => run.totalMs.known))

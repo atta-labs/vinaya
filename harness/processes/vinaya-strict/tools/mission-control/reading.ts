@@ -919,7 +919,8 @@ function vibeRoundOf(task: TaskPicture, record: OtelRecord, seat: string | null)
     !isSessionRecord(record) && (record.name === E.reviewVerdicts || (seat !== null && seat !== DEVELOPER_SEAT))
   if (!reviews) return named
   const at = nanosToMs(record.time)
-  const shipped = task.rounds.filter((r) => r.startedAt !== null && (at === null || r.startedAt <= at))
+  // A round's end is when it was shipped; its start, the first of its work, may precede an earlier round's review.
+  const shipped = task.rounds.filter((r) => r.closedAt != null && (at === null || r.closedAt <= at))
   return shipped.at(-1)?.n ?? named
 }
 
