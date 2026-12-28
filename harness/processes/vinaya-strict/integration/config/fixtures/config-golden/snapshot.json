@@ -907,15 +907,6 @@
           },
           "keepDays": 3
         },
-        "council": {
-          "automatic": {
-            "agent": "claude",
-            "model": "claude-sonnet-5-6",
-            "merges": 10,
-            "minutes": 45,
-            "perDay": 2
-          }
-        },
         "decisionRecords": {
           "path": "docs/adr"
         },
@@ -1909,15 +1900,6 @@
                   "authorization": "Bearer ${VINAYA_LOG_READ_TOKEN}"
                 },
                 "keepDays": 3
-              },
-              "council": {
-                "automatic": {
-                  "agent": "claude",
-                  "model": "claude-sonnet-5-6",
-                  "merges": 10,
-                  "minutes": 45,
-                  "perDay": 2
-                }
               },
               "decisionRecords": {
                 "path": "docs/adr"
