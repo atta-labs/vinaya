@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
+import { trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { cliEntryFor, programFile } from '@harness/workflow/tools/programs.js'
 import type { dispatchRole, PlannerSeatRegistration } from '../dispatch/dispatch.js'
 
@@ -178,21 +179,37 @@ export function readForgeLogin(): string | null {
   }
 }
 
+/** Whether the publishing repository already holds an open or closed Issue of this tranche. */
+export function planTrancheHasIssues(tranche: string): boolean {
+  return (
+    ghApiGet<unknown[]>(
+      `repos/{owner}/{repo}/issues?state=all&per_page=1&labels=${encodeURIComponent(trancheLabel(tranche))}`
+    ).length > 0
+  )
+}
+
 /** Dispatches one Planner on `agent` with `prompt` in `cwd`, and refuses when the dispatch fails. */
 export async function dispatchPlanner(
   deps: { cwd: string; dispatch: typeof dispatchRole; plannerSeat: () => PlannerSeatRegistration },
   agent: 'claude' | 'codex',
-  prompt: string
+  prompt: string,
+  correction?: { tranche: string; fingerprint: string }
 ): Promise<void> {
   const scratch = mkdtempSync(join(tmpdir(), 'vinaya-planner-prompt-'))
   let handle: Awaited<ReturnType<typeof dispatchRole>>
   try {
     const promptFile = join(scratch, 'planner-prompt.md')
     writeFileSync(promptFile, prompt)
+    const plannerSeat = deps.plannerSeat()
     handle = await deps.dispatch('planner', agent, prompt, {
       promptFile,
       cwd: deps.cwd,
-      plannerSeat: deps.plannerSeat()
+      plannerSeat: correction
+        ? {
+            ...plannerSeat,
+            args: [...plannerSeat.args, `--plan-correction=${correction.tranche}:${correction.fingerprint}`]
+          }
+        : plannerSeat
     })
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -246,7 +263,7 @@ export async function approveAndPublish(
   { out, again, approve = true }: { out: (line: string) => void; again: string; approve?: boolean }
 ): Promise<{ task: number; issue: number }[]> {
   if (approve) await callPlanner(seat, 'plan_approve', { tranche, fingerprint }, 'The approval was refused')
-  const published = await callPlanner(seat, 'plan_publish', { tranche }, `Publishing ${what} was refused`)
+  const published = await callPlanner(seat, 'plan_publish', { tranche, fingerprint }, `Publishing ${what} was refused`)
   // A tool server that answers without the field names no task as missing its record.
   const missing = (published.withoutReviewRecord ?? []) as PublishFinding[]
   for (const warning of (published.warnings ?? []) as PublishFinding[]) {

@@ -142,6 +142,23 @@ const DRAFT = {
 }
 
 describe('the plan draft tools', () => {
+  it('binds each correction submission to the last draft the correcting seat wrote', async () => {
+    const fingerprints: (string | undefined)[] = []
+    const ops = stubOps({
+      submitPlanDraft: (_draft, expected) => {
+        fingerprints.push(expected)
+        return { ok: true, tranche: DRAFT.tranche, fingerprint: 'sha256:next', tasks: 1 }
+      }
+    })
+    const handlers = plannerToolHandlers(ops, { tranche: DRAFT.tranche, fingerprint: 'sha256:original' })
+    const submit = (input: unknown) => handlers.plan_draft_submit(input, { caller: null })
+    expect((await submit({ ...DRAFT, tranche: 'other-plan' })).ok).toBe(false)
+    expect((await handlers.plan_draft_from_issues({ tranche: DRAFT.tranche }, { caller: null })).ok).toBe(false)
+    expect((await submit({ ...DRAFT, expectedFingerprint: 'sha256:override' })).ok).toBe(true)
+    expect((await submit(DRAFT)).ok).toBe(true)
+    expect(fingerprints).toEqual(['sha256:original', 'sha256:next'])
+  })
+
   it('plan_draft_submit hands a whole draft to the store and returns its fingerprint', async () => {
     const ops = stubOps()
     const r = await call(ops, 'plan_draft_submit', DRAFT)

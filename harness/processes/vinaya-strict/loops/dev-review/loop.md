@@ -512,6 +512,8 @@ The `planning.autoApprove` key, off when absent and read from the default branch
 
 With automatic approval enabled, a build of a plan approved only by the configuration checks it again, including after a refused publication. If the check finds a problem and the stored draft and the forge both show that the plan has no Issues, the build can have the Planner correct it within the existing correction limit. The corrected plan goes through review and approval before publication. If a check passes after an interrupted correction, the build continues without dispatching a Planner for the old findings. A finding stops the build if any Issue exists or the Principal approved the plan. If the check or the Issue read fails, the build reports the read failure and starts no correction. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/build.ts contains:async function checkAndReview( -->
 
+On the same runtime, correction and publication take turns for each tranche. A correcting Planner's submission must still match the draft it started from or last submitted, and the tool checks again for Principal approval and published Issues before replacing it. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/build.ts contains:async function revisePlan( --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/thinking/planner/tools/planner-operations.ts contains:export function submitPlanDraft( -->
+
 `runtimeDir` is a **repo-local** `vinaya.config.json` setting; absent, it
 defaults to `~/.vinaya/runtime/<owner>-<repo>`. Four rules keep a configured
 value from becoming a way into this driver's own files:

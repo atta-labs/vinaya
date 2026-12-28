@@ -129,7 +129,8 @@ function world(over: Partial<BuildDeps> = {}): World {
           const refusal = (...messages: string[]) =>
             ({ ok: false, message: messages[0] as string, findings: messages }) as const
           if (tool === 'plan_draft_submit') {
-            const parsed = parsePlanDraft(args)
+            const { expectedFingerprint: _expected, ...draftInput } = args
+            const parsed = parsePlanDraft(draftInput)
             if (!parsed.ok) return refusal(...parsed.errors)
             plan.draft = parsed.draft
             return { ok: true, result: { fingerprint: draftFingerprint(parsed.draft) } }
@@ -1263,6 +1264,49 @@ describe('build corrects its own plan', () => {
       `batch ${TRANCHE} codex`
     ])
     expect(w.prompts[1]).toContain(missingLabel)
+    expect(w.writes).toEqual([1, 2])
+  })
+
+  it('refuses another build during publication and can correct after publication stops', async () => {
+    const w = turnedOn()
+    const startSeat = w.deps.planner
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    let pause = true
+    w.deps.planner = (...args) => {
+      const seat = startSeat(...args)
+      return {
+        ...seat,
+        call: async (tool, input) => {
+          if (tool === 'plan_publish' && pause) {
+            pause = false
+            entered.resolve()
+            await finish.promise
+          }
+          return seat.call(tool, input)
+        }
+      }
+    }
+    revising(w, () => {
+      w.answers.checkFindings = []
+    })
+    w.answers.publishError = 'label was missing'
+    w.answers.writeBeforeRefusal = false
+    const publishing = first(w)
+    await entered.promise
+    w.answers.checkFindings = [missingLabel]
+    try {
+      const competing = await first(w)
+      expect(competing.kind).toBe('refused')
+      expect(competing.message).toContain('already running')
+      expect(revisions(w)).toBe(0)
+    } finally {
+      finish.resolve()
+    }
+    expect((await publishing).kind).toBe('refused')
+    w.answers.publishError = null
+    expect((await first(w)).kind).toBe('started')
+    expect(revisions(w)).toBe(1)
     expect(w.writes).toEqual([1, 2])
   })
 

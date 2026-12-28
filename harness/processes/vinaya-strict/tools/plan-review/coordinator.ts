@@ -182,7 +182,8 @@ export function readReviewState(runtimeDir: string, tranche: string): ReviewStat
   let text: string
   try {
     text = readFileSync(reviewStatePath(runtimeDir, tranche), 'utf8')
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return emptyReviewState(tranche)
   }
   const parsed = ReviewStateSchema.safeParse(JSON.parse(text))

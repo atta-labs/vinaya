@@ -40,7 +40,7 @@ import {
   type RecordState,
   renderPlanReviewRecord
 } from '@harness/workflow/tools/plan-review/record'
-import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import { readPlanDraft, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   type CoordinatorDeps,
   type CoordinatorFinding,
@@ -50,6 +50,7 @@ import {
   approvePlanReview,
   decidePlanReview,
   planReviewStatus,
+  readReviewState,
   recordDraftCheck,
   resolveReviewerAgent,
   type ReviewStatus,
@@ -69,6 +70,7 @@ import {
   type VinayaConfig
 } from '@harness/workflow/integration/config/compose'
 import {
+  planTrancheHasIssues,
   readForgeLogin,
   refuseDispatchedSession,
   refuseUnlessPrincipal as refuseUnlessPrincipalLogin
@@ -1700,16 +1702,44 @@ export type DraftSubmitOutcome =
 export type DraftReadOutcome = { ok: true; draft: PlanDraft; fingerprint: string } | { ok: false; message: string }
 
 /** Validates `input` as a whole draft and stores it on this machine, replacing any earlier draft of the same tranche. */
-export function submitPlanDraft(input: unknown, runtimeDir: string = runtimeDirForThisRepo()): DraftSubmitOutcome {
+export function submitPlanDraft(
+  input: unknown,
+  runtimeDir: string = runtimeDirForThisRepo(),
+  expectedFingerprint?: string,
+  trancheHasIssues = planTrancheHasIssues
+): DraftSubmitOutcome {
   const parsed = parsePlanDraft(input)
   if (!parsed.ok) return { ok: false, errors: parsed.errors }
-  writePlanDraft(runtimeDir, parsed.draft)
-  return {
-    ok: true,
-    tranche: parsed.draft.tranche,
-    fingerprint: draftFingerprint(parsed.draft),
-    tasks: parsed.draft.tasks.length
+  const { draft } = parsed
+  const { tranche } = draft
+  const release = takePlanLock(runtimeDir, tranche, 'write')
+  if (!release) return { ok: false, errors: [planWriteBusy(tranche)] }
+  try {
+    if (expectedFingerprint !== undefined) {
+      const current = readPlanDraft(runtimeDir, tranche)
+      if (current === null || draftFingerprint(current) !== expectedFingerprint) {
+        return { ok: false, errors: [`the stored draft of "${tranche}" changed before the correction was submitted`] }
+      }
+      const { approvals } = readReviewState(runtimeDir, tranche)
+      if (approvals.some((approval) => approval.by === undefined && approval.fingerprint === expectedFingerprint)) {
+        return { ok: false, errors: [`the Principal approved the stored draft of "${tranche}"`] }
+      }
+      if (current.tasks.some((task) => task.issue !== null) || trancheHasIssues(tranche)) {
+        return { ok: false, errors: [`the plan "${tranche}" already has published Issues`] }
+      }
+      if (draft.singleIssue === true || draft.tasks.some((task) => task.issue !== null)) {
+        return { ok: false, errors: [`a build correction of "${tranche}" must remain an unpublished tranche draft`] }
+      }
+    }
+    writePlanDraft(runtimeDir, draft)
+    return { ok: true, tranche, fingerprint: draftFingerprint(draft), tasks: draft.tasks.length }
+  } finally {
+    release()
   }
+}
+
+function planWriteBusy(tranche: string): string {
+  return `the plan "${tranche}" is being written by another operation; retry when it finishes`
 }
 
 /**
@@ -2170,12 +2200,53 @@ async function judgeTasks(
  * publication and names them.
  */
 export async function publishApprovedTasks(
-  input: { tranche: string; tasks?: readonly number[] },
+  input: { tranche: string; tasks?: readonly number[]; fingerprint?: string },
   io: PlannerIo = {},
   forge: PlannerForge = realPlannerForge,
   runtimeDir: string = runtimeDirForThisRepo(),
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(runtimeDir),
   gate: ConfigurationGate = realConfigurationGate
+): Promise<PublishOutcome> {
+  if (!isSlug(input.tranche)) {
+    return {
+      ok: false,
+      findings: [makeCheckError(CHECK_PUBLISH, 'The plan name is not a tranche slug.', 'Name the stored tranche.')],
+      warnings: [],
+      published: []
+    }
+  }
+  const releaseCorrection = takePlanLock(runtimeDir, input.tranche, 'correction')
+  if (releaseCorrection) {
+    try {
+      const releaseWrite = takePlanLock(runtimeDir, input.tranche, 'write')
+      if (releaseWrite) {
+        try {
+          return await publishLockedPlan(input, io, forge, runtimeDir, deps, gate)
+        } finally {
+          releaseWrite()
+        }
+      }
+    } finally {
+      releaseCorrection()
+    }
+  }
+  return {
+    ok: false,
+    findings: [
+      makeCheckError(CHECK_PUBLISH, planWriteBusy(input.tranche), 'Retry publication once the active operation ends.')
+    ],
+    warnings: [],
+    published: []
+  }
+}
+
+async function publishLockedPlan(
+  input: { tranche: string; tasks?: readonly number[]; fingerprint?: string },
+  io: PlannerIo,
+  forge: PlannerForge,
+  runtimeDir: string,
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'>,
+  gate: ConfigurationGate
 ): Promise<PublishOutcome> {
   const stop = (message: string, recovery: string): PublishOutcome => ({
     ok: false,
@@ -2185,6 +2256,12 @@ export async function publishApprovedTasks(
   })
   const stored = readStoredPlanDraft(input.tranche, runtimeDir)
   if (!stored.ok) return stop(stored.message, 'Submit the draft with `plan_draft_submit` first.')
+  if (input.fingerprint !== undefined && input.fingerprint !== stored.fingerprint) {
+    return stop(
+      `the stored draft of "${input.tranche}" changed before publication`,
+      'Check and review the current draft.'
+    )
+  }
   const reviewed = readStoredPlanReviewStatus(input.tranche, deps)
   if (!reviewed.ok) return stop(reviewed.findings.map((f) => f.message).join('; '), 'Submit the draft first.')
   const { status } = reviewed
@@ -2731,5 +2808,22 @@ export function approveStoredPlanReview(
       ]
     }
   }
-  return approvePlanReview(deps, input)
+  const release = takePlanLock(deps.runtimeDir, input.tranche, 'write')
+  if (!release) {
+    return {
+      ok: false,
+      findings: [
+        {
+          check: 'plan-review',
+          message: planWriteBusy(input.tranche),
+          recovery: 'Retry approval once the active operation ends.'
+        }
+      ]
+    }
+  }
+  try {
+    return approvePlanReview(deps, input)
+  } finally {
+    release()
+  }
 }

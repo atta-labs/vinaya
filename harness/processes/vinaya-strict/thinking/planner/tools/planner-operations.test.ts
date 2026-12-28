@@ -17,7 +17,7 @@ import {
   parsePlanReviewRecord,
   renderPlanReviewRecord
 } from '@harness/workflow/tools/plan-review/record'
-import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import { readPlanDraft, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   applyRound,
   approvePlanReview,
@@ -60,7 +60,8 @@ import {
   renderBrief,
   updateVibeIssue,
   planReviewAgentAndModel,
-  realCoordinatorDeps
+  realCoordinatorDeps,
+  submitPlanDraft
 } from './planner-operations'
 
 const reviewedOf = (text: IssueText) => ({ parts: issueReviewedPartsHash(text), scope: issueScopeHashes(text) })
@@ -1136,6 +1137,70 @@ describe('publishApprovedTasks', () => {
     return { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
   }
   const cleanup = () => rmSync(dir, { recursive: true, force: true })
+
+  it('refuses publication while a correction holds the tranche', async () => {
+    const deps = setup()
+    const { forge, written } = recordingForge()
+    const release = takePlanLock(dir, TRANCHE, 'correction')
+    if (!release) throw new Error('the test could not take the correction lock')
+    try {
+      const blocked = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(blocked.ok).toBe(false)
+      expect(written).toEqual([])
+    } finally {
+      release()
+    }
+    expect((await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)).ok).toBe(true)
+    cleanup()
+  })
+
+  it('refuses approval while a draft write holds the tranche and permits a retry', () => {
+    const draft = plan()
+    const deps = setup([1, 2, 3], draft, null)
+    const input = { tranche: TRANCHE, fingerprint: draftFingerprint(draft) }
+    try {
+      const release = takePlanLock(dir, TRANCHE, 'write')
+      if (!release) throw new Error('the test could not take the write lock')
+      try {
+        expect(approveStoredPlanReview(input, deps)).toMatchObject({
+          ok: false,
+          findings: [{ recovery: 'Retry approval once the active operation ends.' }]
+        })
+      } finally {
+        release()
+      }
+      expect(approveStoredPlanReview(input, deps).ok).toBe(true)
+    } finally {
+      cleanup()
+    }
+  })
+
+  for (const change of ['principal approval', 'recorded Issue', 'forge-only Issue', 'different fingerprint'] as const) {
+    it(`refuses a correction submission after ${change} arrived`, () => {
+      const original = plan()
+      const deps = setup([1, 2, 3], original, null)
+      const expected = draftFingerprint(original)
+      const changed = { ...original, scopeDocument: 'A different scope.' }
+      const revision = { ...original, scopeDocument: 'The Planner correction.' }
+      if (change === 'principal approval') {
+        expect(approveStoredPlanReview({ tranche: TRANCHE, fingerprint: expected }, deps).ok).toBe(true)
+      } else if (change === 'recorded Issue') {
+        writePlanDraft(dir, {
+          ...original,
+          tasks: original.tasks.map((task) => ({ ...task, issue: 10 + task.number }))
+        })
+      } else if (change === 'different fingerprint') {
+        writePlanDraft(dir, changed)
+      }
+      const protectedDraft = readPlanDraft(dir, TRANCHE)
+      try {
+        expect(submitPlanDraft(revision, dir, expected, () => change === 'forge-only Issue').ok).toBe(false)
+        expect(readPlanDraft(dir, TRANCHE)).toEqual(protectedDraft)
+      } finally {
+        cleanup()
+      }
+    })
+  }
 
   /** A forge that records each Issue written (title, body, labels) and each gate call, and numbers the Issues from 101. */
   function recordingForge(over: Partial<PlannerForge> = {}) {

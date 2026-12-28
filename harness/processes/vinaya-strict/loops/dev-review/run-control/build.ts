@@ -29,7 +29,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
 import {
   identityOf,
   isSameProcessAlive,
@@ -48,6 +47,7 @@ import {
   type PlanDraft,
   resolveDraftEdges
 } from '@harness/workflow/tools/plan-draft/draft.js'
+import { takePlanLock } from '@harness/workflow/tools/plan-draft/store.js'
 import type { ReviewStatus, StoredFinding } from '@harness/workflow/tools/plan-review/coordinator.js'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
@@ -65,6 +65,7 @@ import {
   dispatchPlanner,
   git,
   plannerDoctrineCommand,
+  planTrancheHasIssues,
   type PlannerSeatClient,
   readForgeLogin,
   refusalText,
@@ -171,10 +172,7 @@ const LIVE: BuildDeps = {
   readActor: readForgeLogin,
   principals: () => resolveTrustedPrincipals(),
   loadTrustAnchor: liveTrustAnchor(),
-  trancheHasIssues: (tranche) =>
-    ghApiGet<unknown[]>(
-      `repos/{owner}/{repo}/issues?state=all&per_page=1&labels=${encodeURIComponent(trancheLabel(tranche))}`
-    ).length > 0,
+  trancheHasIssues: planTrancheHasIssues,
   loadBatch: () => import('./batch-run.js'),
   startBatch: async (tranche, agent, publishedIssues) => {
     let handle: BatchHandle | undefined
@@ -457,7 +455,12 @@ async function bindDocument(deps: BuildDeps, seat: PlannerSeatClient, record: Bu
     return refuse(checked.ok ? `${stopped}.` : refusalText(stopped, checked))
   }
   const bound = { ...draft, scopeDocument: text, reviewQuestionVersion: PLAN_REVIEW_QUESTION_VERSION }
-  await callPlanner(seat, 'plan_draft_submit', bound, `Storing the plan \`${tranche}\` with its document was refused`)
+  await callPlanner(
+    seat,
+    'plan_draft_submit',
+    { ...bound, expectedFingerprint: stored.fingerprint },
+    `Storing the plan \`${tranche}\` with its document was refused`
+  )
   return bound
 }
 
@@ -510,6 +513,34 @@ async function revisePlan(
   revision: Revision
 ): Promise<PlanDraft> {
   const { tranche } = record
+  const release = takePlanLock(deps.runtimeDir(), tranche, 'correction')
+  if (!release) return refuse(`The plan \`${tranche}\` is being corrected or published. Retry when it finishes.`)
+  try {
+    return await runCorrection(deps, seat, record, draft, text, revision)
+  } finally {
+    release()
+  }
+}
+
+async function runCorrection(
+  deps: BuildDeps,
+  seat: PlannerSeatClient,
+  record: BuildRecord,
+  draft: PlanDraft,
+  text: string,
+  revision: Revision
+): Promise<PlanDraft> {
+  const { tranche } = record
+  const current = await readDraft(seat, tranche)
+  if (current === null || current.fingerprint !== draftFingerprint(draft)) {
+    return refuse(`The stored plan \`${tranche}\` changed before correction. Run build again to check it.`)
+  }
+  const status = await readReviewStatus(seat, tranche)
+  if (status.principalApproved || hasPublishedIssues(deps, current.draft)) {
+    return refuse(
+      `The plan \`${tranche}\` gained Principal approval or published Issues before correction.\n${revision.findings.join('\n')}`
+    )
+  }
   const prompt = buildRevisionPrompt({
     doctrineCommand: deps.doctrineCommand(),
     draft,
@@ -522,7 +553,7 @@ async function revisePlan(
   writeRecord(deps, record)
   deps.out(`The Planner revises the plan \`${tranche}\` on ${record.agent}.`)
   try {
-    await dispatchPlanner(deps, record.agent, prompt)
+    await dispatchPlanner(deps, record.agent, prompt, { tranche, fingerprint: current.fingerprint })
   } finally {
     record.planning = null
     writeRecord(deps, record)
@@ -769,6 +800,26 @@ function publishedStanding(record: BuildRecord): string {
 async function buildDocument(deps: BuildDeps, path: string, agent: Agent): Promise<BuildResult> {
   const doc = readDocument(deps, path)
   const { name: tranche, full } = trancheNameOf(doc.id)
+  return withBuildLock(deps, tranche, () => buildTranche(deps, doc, agent, tranche, full))
+}
+
+async function withBuildLock<T>(deps: BuildDeps, tranche: string, run: () => Promise<T>): Promise<T> {
+  const release = takePlanLock(deps.runtimeDir(), tranche, 'build')
+  if (!release) return refuse(`A build of \`${tranche}\` is already running. Retry when it finishes.`)
+  try {
+    return await run()
+  } finally {
+    release()
+  }
+}
+
+async function buildTranche(
+  deps: BuildDeps,
+  doc: Document,
+  agent: Agent,
+  tranche: string,
+  full: string
+): Promise<BuildResult> {
   // A shortened name another document holds leaves this one no name that fits: the refusal says so.
   const limit = tranche === full ? '' : `${labelLimit(full)} Its shortened name \`${tranche}\` is taken. `
   let record = readRecord(recordPath(deps, tranche))
@@ -940,9 +991,15 @@ async function approveBuild(deps: BuildDeps, fingerprint: string): Promise<Build
     )
   }
   refuseUnlessPrincipal(deps, 'a plan')
-  const again = `vinaya build --approve ${fingerprint}`
-  if (record.issues === undefined) await publishPlan(deps, record, fingerprint, { again, approve: true, follow: false })
-  return startPublished(deps, record, again)
+  return withBuildLock(deps, record.tranche, async () => {
+    const current = readRecord(recordPath(deps, record.tranche))
+    if (current?.fingerprint !== fingerprint)
+      return refuse('The plan changed before approval. Run build again to check it.')
+    const again = `vinaya build --approve ${fingerprint}`
+    if (current.issues === undefined)
+      await publishPlan(deps, current, fingerprint, { again, approve: true, follow: false })
+    return startPublished(deps, current, again)
+  })
 }
 
 /** Starts the batch of a published plan and records it; `again` is the command that continues a failed start. */

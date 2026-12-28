@@ -345,6 +345,7 @@ export type CreateTaskToolsMcpServerOptions = {
   seat?: string | null
   /** When present, a call made after the checkout's revision moved is answered by `runFresh`. Absent, every call is answered in process. */
   sourceMoveGuard?: SourceMoveGuard
+  correction?: { tranche: string; fingerprint: string }
 }
 
 /**
@@ -357,7 +358,12 @@ export type CreateTaskToolsMcpServerOptions = {
  * seat's own entries, handlers and grant.
  */
 export function createTaskToolsMcpServer(opts: CreateTaskToolsMcpServerOptions): TaskToolsMcpServer {
-  const host = createSeatHost(selectSeat(vinayaToolSeats(opts.handlers), opts.seat ?? null))
+  const host = createSeatHost(
+    selectSeat(
+      vinayaToolSeats(opts.handlers, opts.correction ? plannerToolHandlers(undefined, opts.correction) : undefined),
+      opts.seat ?? null
+    )
+  )
   const ctx = opts.callerContext ?? { caller: null }
   return createMcpServerCore({
     protocolVersion: MCP_PROTOCOL_VERSION,
@@ -607,10 +613,15 @@ export async function serveTaskToolsStdio(serverVersion: string, argv: readonly 
   const seat = readSeatArgument(argv)
   const callerContext = resolveCallerFromEnv(process.env)
   const guard = productionSourceMoveGuard(argv)
+  const correctionArg = argv.find((arg) => arg.startsWith('--plan-correction='))
+  const correction = correctionArg?.match(/^--plan-correction=([a-z0-9-]+):(sha256:[a-f0-9]{64})$/i)
+  if (correctionArg !== undefined && (!correction || seat !== PLANNER_SEAT))
+    throw new Error('Invalid plan correction seat')
   const server = createTaskToolsMcpServer({
     serverVersion,
     callerContext,
     seat,
+    ...(correction ? { correction: { tranche: correction[1] as string, fingerprint: correction[2] as string } } : {}),
     ...(guard === null ? {} : { sourceMoveGuard: guard })
   })
 
