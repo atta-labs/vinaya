@@ -675,7 +675,11 @@ describe('brain service', () => {
     expect(unit).toContain('Restart=on-failure')
     expect(readFileSync(envFile(home), 'utf-8')).toBe('')
     expect(statSync(envFile(home)).mode & 0o777).toBe(0o600)
-    expect(calls).toEqual(['systemctl --user daemon-reload', 'systemctl --user enable --now vinaya-brain.service'])
+    expect(calls).toEqual([
+      'systemctl --user daemon-reload',
+      'systemctl --user enable vinaya-brain.service',
+      'systemctl --user restart vinaya-brain.service'
+    ])
     expect(out.join('\n')).toContain('sudo loginctl enable-linger brain')
   })
 
@@ -781,7 +785,7 @@ describe('brain service', () => {
       expect(statSync(envFile(home)).mode & 0o777).toBe(0o600)
       expect([...out, ...errors].join('\n')).not.toContain('old-secret-value')
       const stopped = calls.findIndex((call) => call.includes('vinaya-studio'))
-      const started = calls.findIndex((call) => /enable --now vinaya-brain|bootstrap/.test(call))
+      const started = calls.findIndex((call) => /enable vinaya-brain|bootstrap/.test(call))
       expect(calls[stopped]).toBe(
         platform === 'linux'
           ? 'systemctl --user disable --now vinaya-studio.service'
@@ -838,6 +842,16 @@ describe('brain service', () => {
     }
     expect(runBrainService(scratch(), ['install', '--host-name', 'a.example'], deps)).toBe(0)
     expect(existsSync(old.unit)).toBe(false)
+  })
+
+  test('install over an installed service restarts it, so it runs the newly pinned version', () => {
+    const { calls, deps } = setup('linux')
+    const args = ['install', '--host-name', 'a.example']
+    const cwd = scratch()
+    expect(runBrainService(cwd, args, deps)).toBe(0)
+    calls.length = 0
+    expect(runBrainService(cwd, args, deps)).toBe(0)
+    expect(calls.at(-1)).toBe('systemctl --user restart vinaya-brain.service')
   })
 
   test('--help prints the usage and starts nothing', () => {

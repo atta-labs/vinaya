@@ -875,7 +875,9 @@ export function runBrainService(cwd: string, args: string[], deps: ServiceDeps =
     writeFileSync(paths.unitFile, renderSystemdUnit({ command, cwd, envFile: paths.envFile, path: env.PATH }))
     for (const step of [
       ['--user', 'daemon-reload'],
-      ['--user', 'enable', '--now', `${SERVICE_NAME}.service`]
+      ['--user', 'enable', `${SERVICE_NAME}.service`],
+      // `restart` starts a stopped unit and moves a running one onto the command just written.
+      ['--user', 'restart', `${SERVICE_NAME}.service`]
     ]) {
       const r = run('systemctl', step)
       if (r.status !== 0) return failed(`systemctl ${step.join(' ')}`, r)
