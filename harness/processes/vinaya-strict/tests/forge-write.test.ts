@@ -22,6 +22,8 @@ import {
   readSharedPackages,
   resolveShippableArgs,
   runBodyChecks,
+  runGhWrite,
+  runGhWriteOutcome,
   runIssueChecks,
   validateForgeWrite,
   validateIssueContent
@@ -65,6 +67,26 @@ const base = {
   changedFiles: [] as string[],
   retryCommand: 'vinaya pr create --validate-only …'
 }
+
+it('gives the reason gh printed when it refuses an Issue write', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-refused-write-'))
+  const path = process.env.PATH
+  const reason = 'could not add label: label tier:1 not found'
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' '${reason}' >&2\nexit 1\n`, { mode: 0o755 })
+  process.env.PATH = `${dir}:${path ?? ''}`
+  try {
+    const args = ['--title', 'A task title']
+    const result = runGhWriteOutcome(['issue', 'create'], args, null)
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('expected a refused write')
+    expect(result.errors.map((error) => error.message)).toEqual([`The forge write failed: ${reason}`])
+    expect(() => runGhWrite(['issue', 'edit', '42'], args, null, false)).toThrow(`The forge write failed: ${reason}`)
+  } finally {
+    if (path === undefined) delete process.env.PATH
+    else process.env.PATH = path
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 describe('validateForgeWrite — brief-schema gate', () => {
   it('passes a fully-formed PR body against the full built-in section set', () => {

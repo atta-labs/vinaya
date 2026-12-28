@@ -296,6 +296,20 @@ describe('the plan draft check and preview tools', () => {
     }
   })
 
+  it('reports a check that could not run as infrastructure without findings', async () => {
+    const reason = 'Could not read repository label `vinaya/tier:1`: forge read timed out'
+    const answer = await call(
+      stubOps({
+        checkPlanDraft: async () => {
+          throw new Error(reason)
+        }
+      }),
+      'plan_draft_check',
+      { tranche: 'sample-plan' }
+    )
+    expect(answer).toEqual({ ok: false, error: { kind: 'infrastructure', message: reason } })
+  })
+
   it('plan_draft_check refuses an absent draft, naming the check and the fix', async () => {
     const f = refusalFindings(await call(stubOps(), 'plan_draft_check', { tranche: 'sample-plan' }))
     expect(f[0]?.check).toBe('plan-draft')

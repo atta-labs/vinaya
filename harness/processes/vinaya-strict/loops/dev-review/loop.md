@@ -510,6 +510,8 @@ The `planning.reviewRoundLimit` key of `vinaya.config.json` sets how many plan r
 The `planning.reviewModel` key names the model of a plan review round, one per agent (`claude`, `codex`); with none named for the reviewing agent, the round runs on that agent's own default. The loop itself never reads it. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:export function resolveReviewModel -->
 The `planning.autoApprove` key, off when absent and read from the default branch's configuration only, lets `vinaya build <document>` correct a plan its check or review blocked, approve a reviewed plan, publish it and start its batch without a person; the loop itself never reads it either. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:export function resolvePlanAutoApprove -->
 
+With automatic approval enabled, a build of a plan approved only by the configuration checks it again, including after a refused publication. If the check finds a problem and the stored draft and the forge both show that the plan has no Issues, the build can have the Planner correct it within the existing correction limit. The corrected plan goes through review and approval before publication. A finding stops the build if any Issue exists or the Principal approved the plan. If the check or the Issue read fails, the build reports the read failure and starts no correction.
+
 `runtimeDir` is a **repo-local** `vinaya.config.json` setting; absent, it
 defaults to `~/.vinaya/runtime/<owner>-<repo>`. Four rules keep a configured
 value from becoming a way into this driver's own files:
