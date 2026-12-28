@@ -1,6 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
@@ -106,6 +115,7 @@ type World = {
   scanReads: string[]
   sleeps: number[]
   reviews: string[]
+  recorded: Parameters<VibeShipDeps['recordWork']>[0][]
   /** The commit each vibe check judged, and the files its registered checks read there. */
   checkRuns: { commit: string; files: string[] }[]
   /** The published Issues the code host holds, by number. */
@@ -159,6 +169,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
   const scanReads: string[] = []
   const sleeps: number[] = []
   const reviews: string[] = []
+  const recorded: Parameters<VibeShipDeps['recordWork']>[0][] = []
   const checkRuns: { commit: string; files: string[] }[] = []
   const issues = new Map<number, { title: string; body: string }>()
   const reviewed = new Set<string>()
@@ -201,7 +212,8 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
 
   const deps: VibeShipDeps = {
     cwd: work,
-    env: {},
+    // A home of its own: no test reads the session records of whoever runs it.
+    env: { HOME: root },
     runtimeDir: () => runtime,
     remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
     projects: () => REGISTRY,
@@ -343,6 +355,11 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       return { number: 7, url: 'https://example.test/pull/7', state: self.pull.state, head, body: self.pull.body }
     },
     reviewCovers: async (pr, _issue, head) => reviewed.has(`${pr} ${head}`),
+    // What the Developer's recording was handed; `vibe-record.test.ts` proves what it writes.
+    recordWork: async (input) => {
+      recorded.push(input)
+      return `Recorded round ${recorded.length} on Issue ${input.issue}.`
+    },
     out: () => {}
   }
   const self: World = {
@@ -363,6 +380,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     scanReads,
     sleeps,
     reviews,
+    recorded,
     checkRuns
   }
   return self
@@ -442,6 +460,34 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     // The session is marked with the review run's own work reference, `owner/repo#n`.
     expect(w.marks).toEqual([[`atta-labs/vinaya#${ISSUE}`, VIBE_WORKFLOW]])
     expect(tip).toBeDefined()
+  })
+
+  it('records the Developer’s work on the Log after publishing and before the review, with its sources', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude', sources: ['specs/planned.md'] }, w.deps)
+    expect(w.recorded).toEqual([])
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.message).toContain(`Recorded round 1 on Issue ${ISSUE}.`)
+    expect(w.recorded).toHaveLength(1)
+    const [work] = w.recorded
+    expect(work).toMatchObject({
+      issue: ISSUE,
+      repository: 'atta-labs/vinaya',
+      pullRequest: 7,
+      branch: 'feature/shine',
+      head: git(w.work, 'rev-parse', 'HEAD'),
+      sources: ['specs/planned.md']
+    })
+    expect(work?.checks?.endMs).toBeGreaterThanOrEqual(work?.checks?.startMs as number)
+    expect(work?.dispatched).toHaveLength(1)
+  })
+
+  it('leaves out the Planner of a replaced draft too, not only the last one', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(w.recorded[0]?.dispatched).toHaveLength(2)
   })
 
   it('the brief preparation runs at the remote tip, detached', async () => {
@@ -540,7 +586,8 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     }
     const result = await runVibeShip({ agent: 'claude' }, w.deps)
     expect(result.kind).toBe('refused')
-    expect(existsSync(w.runtime)).toBe(false)
+    // No ship record: only the list of Planners to leave out of the work.
+    expect(readdirSync(join(w.runtime, 'vibe-ship'))).toEqual([`${vibeDraftName('feature/shine')}.planners.json`])
   })
 
   it('reads no review verdict in either invocation, and the Planner prompt names no plan review tool', async () => {
@@ -719,7 +766,8 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('outcome sentences')
     expect(w.toolsCalled).toEqual([])
-    expect(existsSync(w.runtime)).toBe(false)
+    // No ship record: only the list of Planners to leave out of the work.
+    expect(readdirSync(join(w.runtime, 'vibe-ship'))).toEqual([`${vibeDraftName('feature/shine')}.planners.json`])
   })
 
   it('starts no Planner on a branch whose draft already records a published Issue, and drafts no second one', async () => {
@@ -1568,7 +1616,11 @@ describe('vibe ship again on a branch whose pull request is open', () => {
     expect(w.issues.get(ISSUE)?.body).toContain('`.github/workflows/glow.yml`')
     // Once on the Issue the path is no longer new: a later update asks for nothing.
     commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
-    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('updated')
+    // Each update records the work too, leaving out the Planner that drafted the first ship.
+    expect(w.recorded.at(-1)).toMatchObject({ issue: ISSUE, head, branch: 'feature/shine', sources: [] })
+    expect(w.recorded.at(-1)?.dispatched).toHaveLength(1)
+    expect((await runVibeShip({ agent: 'claude', sources: ['specs/glow.md'] }, w.deps)).kind).toBe('updated')
+    expect(w.recorded.at(-1)?.sources).toEqual(['specs/glow.md'])
   })
 
   it('asks no update for a protected path without a file ending that the first ship approved', async () => {
@@ -2144,7 +2196,48 @@ describe('the For line of a shipped pull request', () => {
     expect(await shippedForLine({ CLAUDE_CODE_SESSION_ID: id, CLAUDE_CONFIG_DIR: config })).toBe(UNKNOWN)
   })
 
-  it('never names a model for Codex or for a ship record with no agent', async () => {
+  it('names the model a Codex session record of the branch holds, from another worktree of it too', async () => {
+    const home = tempDir('vinaya-codex-home-')
+    const w = world({ brief: TEMPLATE_BRIEF })
+    const day = join(home, 'sessions', '2026', '01', '01')
+    mkdirSync(day, { recursive: true })
+    const timestamp = new Date().toISOString()
+    writeFileSync(
+      join(day, 'rollout-a.jsonl'),
+      [
+        { type: 'session_meta', timestamp, payload: { cwd: realpathSync(w.main), git: { branch: 'feature/shine' } } },
+        { type: 'turn_context', timestamp, payload: { turn_id: 't1', model: 'gpt-test' } }
+      ]
+        .map((line) => JSON.stringify(line))
+        .join('\n')
+    )
+    // The Planner's own session, on the same branch: never named as the person's.
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = (role, agent, prompt, options) => {
+      const at = new Date().toISOString()
+      writeFileSync(
+        join(day, 'rollout-planner.jsonl'),
+        [
+          {
+            type: 'session_meta',
+            timestamp: at,
+            payload: { cwd: realpathSync(w.work), git: { branch: 'feature/shine' } }
+          },
+          { type: 'turn_context', timestamp: at, payload: { turn_id: 'p1', model: 'gpt-planner' } }
+        ]
+          .map((line) => JSON.stringify(line))
+          .join('\n')
+      )
+      return dispatch(role, agent, prompt, options)
+    }
+    await runVibeShip({ agent: 'codex' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, { ...w.deps, env: { CODEX_HOME: home } })
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.programCwds.created).toContain('Codex running `gpt-test`')
+    expect(w.programCwds.created).not.toContain('gpt-planner')
+  })
+
+  it('never names a Claude model for Codex, and no model for a ship record with no agent', async () => {
     const config = tempDir('vinaya-claude-config-')
     writeSession(config, SESSION, [entry('claude-opus-5-5')])
     const env = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config }

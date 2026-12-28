@@ -908,6 +908,22 @@ function changeNumber(value: unknown): number | null {
   return raw !== null && /^\d+$/.test(raw) && Number(raw) > 0 ? Number(raw) : null
 }
 
+/**
+ * A vibe review is a run of its own and numbers its turns and verdicts round one, whatever the round: they belong to
+ * the newest round the task's work was shipped in by the time of the record.
+ */
+function vibeRoundOf(task: TaskPicture, record: OtelRecord, seat: string | null): number | null {
+  const named = roundOfRecord(record)
+  // The turns of the session that shipped the work are no review's: they keep what they name, which is no round.
+  const reviews =
+    !isSessionRecord(record) && (record.name === E.reviewVerdicts || (seat !== null && seat !== DEVELOPER_SEAT))
+  if (!reviews) return named
+  const at = nanosToMs(record.time)
+  // A round's end is when it was shipped; its start, the first of its work, may precede an earlier round's review.
+  const shipped = task.rounds.filter((r) => r.closedAt != null && (at === null || r.closedAt <= at))
+  return shipped.at(-1)?.n ?? named
+}
+
 /** The round a record is about: the round number it names, else the round it was stamped in. */
 function roundOfRecord(record: OtelRecord): number | null {
   const a = record.attributes
@@ -1106,6 +1122,27 @@ function ranOf({ attributes, resource }: OtelRecord): RanPicture {
   }
 }
 
+/**
+ * A vibe task's start, joined to what its earlier runs recorded: its Developer's work and each of its reviews are runs
+ * of their own, and a later start names only its own seats and facts. The task keeps its first start time, every seat,
+ * and each fact a later start does not name.
+ */
+function joinVibeStart(before: TaskPicture, started: TaskPicture): TaskPicture {
+  const seats = [...new Set([...before.runSeats, ...started.runSeats])]
+  const sources = [...new Set([...(before.sources ?? []), ...(started.sources ?? [])])]
+  return {
+    ...started,
+    trackerUrl: started.trackerUrl ?? before.trackerUrl,
+    tracker: started.tracker ?? before.tracker,
+    group: started.group ?? before.group,
+    milestone: started.milestone ?? before.milestone,
+    sources,
+    startedAt: before.startedAt ?? started.startedAt,
+    runSeats: seats,
+    reviewerRoles: seats.filter((seat) => seat !== DEVELOPER_SEAT)
+  }
+}
+
 function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   const a = record.attributes
   const limit = whole(a[A.roundLimit])
@@ -1176,10 +1213,19 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.stop = { ...signals.stop, review: { run: record.traceId, word } }
     return word
   }
-  const round = roundOfRecord(record)
   const seat = safeWord(a[A.agentName]) ?? safeWord(a[A.seat])
+  const round = vibe ? vibeRoundOf(next, record, seat) : roundOfRecord(record)
+  // A vibe task's work is written when it is shipped, after it was done: its own times are the record's.
+  const happenedAt = (vibe ? nanosToMs(record.time) : null) ?? event.receivedAt
 
-  if (record.name === E.runStarted) return readRunStarted(next, record)
+  // The session that shipped a vibe task goes on: its own turns hold the work already recorded as the Developer's,
+  // and other work besides, so once that is recorded they add no model and no tokens.
+  const countedAlready = vibe && isSessionRecord(record) && next.tokens[DEVELOPER_SEAT] !== undefined
+
+  if (record.name === E.runStarted) {
+    const started = readRunStarted(next, record)
+    return vibe ? joinVibeStart(next, started) : started
+  }
 
   if (record.name === E.roundStarted) {
     if (!late) {
@@ -1191,7 +1237,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       // The resume is a watermark too: a signal recorded before it and delivered after it is not set again.
       markEnd()
     }
-    if (round !== null) next = withRound(next, round, (r) => ({ ...r, startedAt: r.startedAt ?? event.receivedAt }))
+    if (round !== null) next = withRound(next, round, (r) => ({ ...r, startedAt: r.startedAt ?? happenedAt }))
   } else if (isSpanOf(record, S.round)) {
     if (round !== null) {
       const startedAt = nanosToMs(record.startTime)
@@ -1223,7 +1269,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     }
   } else if (record.name === E.agentStarted) {
     if (seat !== null) {
-      const model = text(a[A.requestModel])
+      const model = countedAlready ? null : text(a[A.requestModel])
       if (model) {
         next = { ...next, models: { ...next.models, [seat]: model } }
         if (seat === DEVELOPER_SEAT) next = { ...next, model }
@@ -1245,7 +1291,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (isSpanOf(record, S.agent)) {
     const role = seat ?? safeWord(record.name.slice(S.agent.length + 1))
     if (role !== null) {
-      const model = text(a[A.responseModel]) ?? text(a[A.requestModel])
+      const model = countedAlready ? null : (text(a[A.responseModel]) ?? text(a[A.requestModel]))
       if (model) {
         next = { ...next, models: { ...next.models, [role]: model } }
         if (role === DEVELOPER_SEAT) next = { ...next, model }
@@ -1269,7 +1315,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
           return withSeat({ ...r, agents: { ...r.agents, [role]: after.agent } }, role, state, times)
         })
       }
-      next = addUsage(next, role, a, round)
+      if (!countedAlready) next = addUsage(next, role, a, round)
     }
   } else if (record.name === E.checkRead) {
     if (round !== null) {
@@ -1306,9 +1352,10 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       next = withRound(next, of, (r) => {
         const at = nanosToMs(record.time)
         // An earlier review delivered late says nothing about a round a later one closed.
-        if (vibe && round === null && at !== null && r.closedAt != null && at < r.closedAt) return r
+        if (vibe && at !== null && r.closedAt != null && at < r.closedAt) return r
         const read = verdictsOfRecord(r, record)
-        if (vibe && round === null) return closedByVerdicts(read, record)
+        // A vibe review records no round end: its verdicts are the round's result, whichever round they landed on.
+        if (vibe) return closedByVerdicts(read, record)
         return round === null && r.greenClose ? { ...read, greenClose: { ...r.greenClose, reviewedAfter: true } } : read
       })
     }

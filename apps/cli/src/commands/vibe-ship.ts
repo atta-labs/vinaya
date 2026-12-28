@@ -1,18 +1,22 @@
 const USAGE = [
-  'Usage: vinaya vibe ship --agent <claude|codex> [--adds "<sentence>"]... [--approve <fingerprint>]',
+  'Usage: vinaya vibe ship --agent <claude|codex> [--adds "<sentence>"]... [--source <path>]... [--approve <fingerprint>]',
   '   or: vinaya vibe ship --approve <fingerprint>'
 ].join('\n')
 
-type VibeShipInput = { agent: 'claude' | 'codex'; adds?: readonly string[]; approve?: string } | { approve: string }
+type VibeShipInput =
+  | { agent: 'claude' | 'codex'; adds?: readonly string[]; approve?: string; sources?: readonly string[] }
+  | { approve: string }
 
 /**
- * Parses the arguments, a flag and its value at a time: `--agent` once, `--adds` once per sentence, `--approve` at
- * most once. `null` for anything else, including `--adds` without `--agent`.
+ * Parses the arguments, a flag and its value at a time: `--agent` once, `--adds` once per sentence, `--source` once per
+ * document the work was done from, `--approve` at most once. `null` for anything else, including `--adds` or
+ * `--source` without `--agent`.
  */
 export function parseVibeShipArgs(args: readonly string[]): VibeShipInput | null {
   let agent: 'claude' | 'codex' | undefined
   let approve: string | undefined
   const adds: string[] = []
+  const sources: string[] = []
   if (args.length === 0 || args.length % 2 !== 0) return null
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i]
@@ -20,10 +24,16 @@ export function parseVibeShipArgs(args: readonly string[]): VibeShipInput | null
     if (flag === '--agent' && agent === undefined && (value === 'claude' || value === 'codex')) agent = value
     else if (flag === '--approve' && approve === undefined && /^\S+$/.test(value)) approve = value
     else if (flag === '--adds' && value.trim() !== '' && !/[\r\n]/.test(value)) adds.push(value)
+    else if (flag === '--source' && /^[^\r\n]+$/.test(value.trim())) sources.push(value.trim())
     else return null
   }
-  if (agent === undefined) return adds.length === 0 && approve !== undefined ? { approve } : null
-  return { agent, ...(adds.length > 0 ? { adds } : {}), ...(approve !== undefined ? { approve } : {}) }
+  if (agent === undefined) return adds.length + sources.length === 0 && approve !== undefined ? { approve } : null
+  return {
+    agent,
+    ...(adds.length > 0 ? { adds } : {}),
+    ...(approve !== undefined ? { approve } : {}),
+    ...(sources.length > 0 ? { sources } : {})
+  }
 }
 
 /**

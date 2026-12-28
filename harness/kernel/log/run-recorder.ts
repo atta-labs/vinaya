@@ -500,6 +500,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
         report(error)
       }
     },
+    /** Whether any write failed: the recorder never throws, so a caller that must know asks. */
+    failed: (): boolean => reported,
     /** Everything written is in the local copy, and the local copy is sent for at most the sender's bound. */
     async drain(): Promise<void> {
       try {

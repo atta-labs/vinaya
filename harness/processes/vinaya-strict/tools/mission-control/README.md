@@ -36,6 +36,8 @@ The second case has a cost. A reader that opens on the newest part of the Log ma
 
 The end record of a task on the board is read as usual. Queued tasks are not shown. A merged or closed task is shown for one hour after the loop's record of its end, then leaves the picture: a tick at or after that hour removes it, and a task already that old when it is read is not kept.
 
+**A vibe task is several runs.** `vinaya vibe ship` writes the Developer's work of the branch as one run (its round, turns, tokens, checks and sources), and each review is a run of its own that numbers its turns and verdicts round one. The reading joins them: the task keeps its first start time and every seat, a review's turns and verdicts go to the newest round shipped by the time of the record, and once the Developer's tokens are recorded, the turns of the session that shipped the work add no model and no tokens.
+
 ## The eight states
 
 Every task is in exactly one state. Screens list them in this order:

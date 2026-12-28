@@ -413,6 +413,56 @@ describe('the picture', () => {
       expect(card(picture, 'V5').unknowns[0]?.what).toBe('Tokens of 1 issue')
     })
 
+    test('show what the developer’s work took, from its own runs, and count no work run as a review', () => {
+      const work = review('w1', '10', 3.5, {
+        outcome: U(),
+        // Shipped a day after the sessions ran: the wait is no working time.
+        totalMs: known(86_400_000),
+        seats: [
+          seat('developer', {
+            models: ['opus'],
+            agentTimeMs: known(3_600_000),
+            inputTokens: known(9000),
+            outputTokens: known(1000)
+          })
+        ]
+      })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, work], ALL, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(picture.coverage.vibe).toBe(5)
+      expect(card(picture, 'V2').bars.map((b) => b.value)).toEqual(['2 issues', '0 issues', '1 issue'])
+      expect(card(picture, 'V7').figure).toContain('10')
+      expect(card(picture, 'V7').unknowns[0]?.what).toBe('Tokens of 2 issues')
+      expect(card(picture, 'V7').line).toContain('1h')
+      expect(values(card(picture, 'V8'))).toEqual(['opus: 1 of 3 issues'])
+      expect(card(picture, 'V8').unknowns[0]?.what).toBe('Model · 2 issues')
+    })
+
+    test('leave an issue out of the Developer’s tokens when one agent of a ship records no usage', () => {
+      const work = review('w1', '10', 3.5, { outcome: U(), seats: [seat('developer', { unknownUsageSpans: 1 })] })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, work], ALL, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(card(picture, 'V7').figure).toBeNull()
+    })
+
+    test('show no working time for a ship with no session record', () => {
+      const work = review('w1', '10', 3.5, {
+        outcome: U(),
+        totalMs: known(3_600_000),
+        seats: [seat('developer', { agentTimeMs: U() })]
+      })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, work], ALL, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(card(picture, 'V7').line ?? null).toBeNull()
+    })
+
+    test('are dated by the first review, however long before it the work started', () => {
+      const work = review('w1', '10', 90, { outcome: U(), seats: [seat('developer')] })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, work], { ...ALL, period: '30d' }, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(card(picture, 'V1').figure).toBe('2/2')
+    })
+
     test('belong to the period of their first review, and to no project and no other process', () => {
       expect(card(vibeOf({ ...ALL, period: '30d' }), 'V1').figure).toBe('2/2')
       const none = presentStatisticsPicture([run('a')], ALL, NOW, READ)

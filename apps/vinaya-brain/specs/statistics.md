@@ -29,11 +29,11 @@ A run counts under a process only when its records name that workflow: a Vinaya 
 
 ## Vibe issues
 
-A view of their own, picked with **Vibe issues**, offered only for Vinaya strict with no project chosen and only when a vibe issue was first reviewed in the period. It has Overview and List, and no topics. An issue belongs to the period of its first review and keeps every review it had. Six cards, `V1` to `V6`, with no page of their own: how many issues were approved, reviews per issue, how the reviews ended, the time from the first review to the merge, the reviewers' tokens, and the reviewers' models. They read the run each review records; a merge is joined by the Issue number a merge record names, and only the live page reads those records: elsewhere the card says so.
+A view of their own, picked with **Vibe issues**, offered only for Vinaya strict with no project chosen and only when a vibe issue was first reviewed in the period. It has Overview and List, and no topics. An issue belongs to the period of its first review and keeps every review it had, however long before that its work started. Eight cards, `V1` to `V8`, with no page of their own: how many issues were approved, reviews per issue, how the reviews ended, the time from the first review to the merge, the reviewers' tokens, the reviewers' models, the Developer's tokens and time, and the models that did the work. `V1` to `V6` read the run each review records, `V7` and `V8` the run each ship records of the work; a work run is never counted as a review. An issue with no record of its work, or with a ship that lacks a token count, is left out of the median and said to be. A merge is joined by the Issue number a merge record names, and only the live page reads those records: elsewhere the card says so.
 
 A review ends with both approvals, with a reviewer who did not approve or did not finish (`review_refused`), or because the review itself stopped (any other error); why it stopped is not recorded. A median of an even count is the lower of the two middle values, as everywhere on the page.
 
-Under the cards or the list, "Not recorded yet" names what the Log does not hold of this work, with the reason: the findings, the time before the pull request, work never shipped, the chat session's own tokens, time and model, the number of sessions, failed checks, and the area changed.
+Under the cards or the list, "Not recorded yet" names what the Log does not hold of this work, with the reason: the findings, work never shipped, the number of chat sessions, failed checks, and the area changed.
 
 ## States
 
