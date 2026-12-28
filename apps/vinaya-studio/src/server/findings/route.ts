@@ -165,6 +165,7 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
     const { runsKept } = result.coverage
     const answer: FindingsAnswer = {
       repository: request.id,
+      readAt: new Date(read.readAt).toISOString(),
       period: {
         name,
         from: result.period.from,

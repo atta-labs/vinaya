@@ -59,6 +59,8 @@ export type FindingAnswer = Finding & {
 
 export type FindingsAnswer = {
   readonly repository: string
+  /** When the server finished reading the runs these figures come from. */
+  readonly readAt: string
   readonly period: {
     readonly name: FindingsPeriodName
     /** The first and last start the period covers; both `null` for all runs, or when no run recorded a start. */

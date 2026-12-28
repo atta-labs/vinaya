@@ -9,7 +9,7 @@ import { known, type RunSummary, unknown } from '@harness/kernel/telemetry/stati
 import type { StatisticsReply } from '@vinaya/statistics'
 import { resolveStudioRepositories, type StudioRepository } from '../repositories.ts'
 import { createStatisticsRoute } from './route.ts'
-import { createStatisticsService, STATISTICS_FRESH_MS } from './service.ts'
+import { createStatisticsService, STATISTICS_FRESH_MS, STATISTICS_STALE_MS } from './service.ts'
 
 const U = (reason = 'not recorded') => unknown(reason)
 const NOW = Date.parse('2026-12-07T00:00:00.000Z')
@@ -157,13 +157,105 @@ describe('the statistics service', () => {
     expect(two?.summaries).toHaveLength(3)
   })
 
-  test('a read is shared while fresh, and the Log is read again after', async () => {
-    const { service, calls, tick } = setup()
-    await Promise.all([service.read('acme/one'), service.read('acme/one')])
-    expect(calls).toHaveLength(1)
-    tick(STATISTICS_FRESH_MS + 1)
+  /** One repository whose reads end when the test says so, by a clock the test moves. */
+  function held() {
+    const root = mkdtempSync(join(tmpdir(), 'studio-stats-held-'))
+    dirs.push(root)
+    let now = NOW
+    const reads: { end: () => void }[] = []
+    let failing = false
+    const service = createStatisticsService({
+      repositories: [repository('one', { ok: true, spec: { kind: 'folder', folderRoot: root, repoDir: root } })],
+      placeOf: () => {
+        if (failing) throw new Error('no place')
+        return { folder: root, storeDir: join(root, 'store') }
+      },
+      env: {},
+      fetch: async () => new Response(''),
+      now: () => now,
+      collect: () => new Promise((done) => reads.push({ end: () => done(REPORT) }))
+    })
+    const settled = () => new Promise((done) => setTimeout(done, 20))
+    return {
+      service,
+      reads,
+      settled,
+      tick: (ms: number) => (now += ms),
+      fail: () => (failing = true),
+      /** Reads, ending the read the request waits for. */
+      async first() {
+        const read = service.read('acme/one')
+        await settled()
+        reads.at(-1)?.end()
+        return read
+      }
+    }
+  }
+
+  test('one repository never has two reads running: a later request joins, however long it takes', async () => {
+    const { service, reads, settled, tick } = held()
+    const first = service.read('acme/one')
+    await settled()
+    tick(STATISTICS_STALE_MS * 2)
+    const second = service.read('acme/one')
+    await settled()
+    expect(reads).toHaveLength(1)
+    reads[0]?.end()
+    expect((await first)?.readAt).toBe((await second)?.readAt as number)
+  })
+
+  test('age counts from the end of the read, and a fresh one is served with no new read', async () => {
+    const { service, reads, settled, tick } = held()
+    const read = service.read('acme/one')
+    await settled()
+    tick(40_000)
+    reads[0]?.end()
+    expect((await read)?.readAt).toBe(NOW + 40_000)
+    tick(STATISTICS_FRESH_MS - 1)
     await service.read('acme/one')
-    expect(calls).toHaveLength(2)
+    await settled()
+    expect(reads).toHaveLength(1)
+  })
+
+  test('a stale read is served at once while one new read runs behind it', async () => {
+    const one = held()
+    await one.first()
+    one.tick(STATISTICS_FRESH_MS)
+    expect((await one.service.read('acme/one'))?.readAt).toBe(NOW)
+    expect((await one.service.read('acme/one'))?.readAt).toBe(NOW)
+    await one.settled()
+    expect(one.reads).toHaveLength(2)
+    one.tick(1_000)
+    one.reads[1]?.end()
+    await one.settled()
+    expect((await one.service.read('acme/one'))?.readAt).toBe(NOW + STATISTICS_FRESH_MS + 1_000)
+  })
+
+  test('a read ten minutes old is waited for', async () => {
+    const one = held()
+    await one.first()
+    one.tick(STATISTICS_STALE_MS)
+    let answered = false
+    const read = one.service.read('acme/one').then((value) => {
+      answered = true
+      return value
+    })
+    await one.settled()
+    expect(answered).toBe(false)
+    one.reads[1]?.end()
+    expect((await read)?.readAt).toBe(NOW + STATISTICS_STALE_MS)
+  })
+
+  test('a failed read behind keeps the last good one until it is ten minutes old', async () => {
+    const one = held()
+    await one.first()
+    one.fail()
+    one.tick(STATISTICS_FRESH_MS)
+    expect((await one.service.read('acme/one'))?.readAt).toBe(NOW)
+    await one.settled()
+    expect((await one.service.read('acme/one'))?.readAt).toBe(NOW)
+    one.tick(STATISTICS_STALE_MS)
+    await expect(one.service.read('acme/one')).rejects.toThrow('no place')
   })
 
   test('the read also gives the stored starts and the state of each source, in fixed words', async () => {

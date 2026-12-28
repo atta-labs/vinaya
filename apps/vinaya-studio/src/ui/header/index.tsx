@@ -37,9 +37,9 @@ export function StudioHeaderView({ state, pathname, chosen, workflow, ...header 
     <BrainHeader
       {...header}
       homeHref={hrefWithRepository('/', chosen, workflow)}
-      screens={STUDIO_SCREENS.map(({ label, href, soon }) => ({
+      screens={STUDIO_SCREENS.map(({ label, href }) => ({
         label,
-        href: soon ? undefined : hrefWithRepository(screenHref(pathname, href), chosen, workflow),
+        href: hrefWithRepository(screenHref(pathname, href), chosen, workflow),
         active: isOnScreen(pathname, href)
       }))}
       workflows={STATISTICS_PROCESSES}

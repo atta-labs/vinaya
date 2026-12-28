@@ -1,0 +1,349 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { JSDOM } from 'jsdom'
+import { act, createElement, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { FindingAnswer, FindingsAnswer, ProposalAnswer, ProposalRow, ProposalsAnswer } from '@/lib/findings/types'
+import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
+
+mockNextNavigation()
+const { LiveFindings } = await import('./live-findings')
+const { LiveProposals } = await import('@/ui/proposals/live-proposals')
+
+const finding = (n: number, over: Partial<FindingAnswer> = {}): FindingAnswer => ({
+  kind: 'pause',
+  key: `pause:red-ci:${n}`,
+  detail: `finding number ${n}`,
+  count: 3,
+  denominator: { known: false, reason: 'no population' },
+  per: 'none',
+  rate: null,
+  runsOutsideRate: 0,
+  runs: 2,
+  tasks: ['acme/one#1', 'acme/one#2'],
+  runsWithoutTask: 0,
+  keptTasks: 4,
+  cost: {
+    rounds: { known: true, value: 4 },
+    stops: { known: true, value: 0 },
+    minutes: { known: true, value: 20 }
+  },
+  loss: { knownMinutes: 20, missingTimes: 0 },
+  firstSeen: '2026-12-01T00:00:00.000Z',
+  lastSeen: '2026-12-07T00:00:00.000Z',
+  quiet: { since: null, laterRuns: null },
+  threshold: null,
+  runIds: ['r1', 'r2'],
+  status: 'new',
+  statusWords: 'not investigated on this machine',
+  proposals: [],
+  ...over
+})
+
+const answer = (over: Partial<FindingsAnswer> = {}): FindingsAnswer => ({
+  repository: 'acme/one',
+  readAt: '2026-12-07T10:42:00.000Z',
+  period: { name: '7d', from: '2026-11-30T00:00:00.000Z', to: '2026-12-07T00:00:00.000Z', unknownStartExcluded: 0 },
+  status: 'findings',
+  runsRead: 9,
+  runsKept: 8,
+  tooFew: null,
+  thresholds: {} as FindingsAnswer['thresholds'],
+  unknown: {},
+  security: { stoppedTasks: 0, lastApprovedTasks: 0 },
+  refusals: { count: 0, tasks: 0 },
+  findings: [],
+  sources: [
+    { source: 'local-copy', state: 'read' },
+    { source: 'log-server', state: 'read' },
+    { source: 'proposals', state: 'read' }
+  ],
+  unreadableProposals: 0,
+  ...over
+})
+
+const PROPOSAL_ID = '20261207T000000000Z-0123abcd'
+
+const row = (n: number, group: ProposalRow['group']): ProposalRow => ({
+  id: `20261207T00000000${n}Z-0123abcd`,
+  date: '2026-12-07T00:00:00.000Z',
+  decision: group === 'decided' ? 'accepted' : 'open',
+  established: group !== 'no-cause',
+  group,
+  finding: { kind: 'pause', key: `pause:${n}`, detail: `proposal of finding ${n}`, count: 3 },
+  cause: group === 'no-cause' ? null : `cause ${n}`,
+  causeKind: null,
+  change: null,
+  expectedEffect: null,
+  missingEvidence: group === 'no-cause' ? 'the records stop early' : null,
+  agent: 'claude-code',
+  model: null,
+  decided:
+    group === 'decided'
+      ? { decision: 'accepted', name: 'Ada', reason: 'worth it', date: '2026-12-07T00:00:00.000Z' }
+      : null
+})
+
+const whole = (): ProposalAnswer => ({
+  repository: 'acme/one',
+  proposal: {
+    schemaVersion: 1,
+    id: PROPOSAL_ID,
+    finding: finding(1),
+    coverage: { runsRead: 9, runsKept: 8, firstStart: null, lastStart: null, unknown: {} },
+    runs: { behind: 2, read: [{ runId: 'r1', startedAt: null, records: 5 }], unreadable: ['r2'] },
+    established: true,
+    cause: 'the <b>cache</b> is cold',
+    kind: null,
+    change: null,
+    expectedEffect: null,
+    missingEvidence: null,
+    against: ['a flaky test'],
+    citations: [],
+    agent: 'claude-code',
+    model: null,
+    commit: 'abc',
+    date: '2026-12-07T00:00:00.000Z',
+    decisions: [],
+    group: 'waiting',
+    decision: 'open'
+  },
+  sources: [{ source: 'proposals', state: 'read' }],
+  unreadableProposals: 0
+})
+
+let dom: JSDOM
+let root: Root
+let container: HTMLElement
+let answers: Response[] = []
+let asked: string[] = []
+const saved = new Map<string, PropertyDescriptor | undefined>()
+
+beforeAll(() => {
+  dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true })
+  const { window } = dom
+  const globals = {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    Element: window.Element,
+    Event: window.Event,
+    Node: window.Node,
+    MutationObserver: window.MutationObserver,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+    fetch: async (address: string) => {
+      asked.push(address)
+      return answers.shift() ?? new Response(null, { status: 500 })
+    },
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+})
+
+afterAll(() => {
+  for (const [name, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+    else Reflect.deleteProperty(globalThis, name)
+  }
+  dom.window.close()
+})
+
+beforeEach(() => {
+  answers = []
+  asked = []
+  container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+})
+
+async function show(screen: () => ReactNode, address: string, ...replies: unknown[]) {
+  answers = replies.map((reply) => (reply instanceof Response ? reply : Response.json(reply)))
+  await act(async () =>
+    root.render(
+      <TestSearchParams.Provider value={new URLSearchParams(address)}>
+        {createElement(screen)}
+      </TestSearchParams.Provider>
+    )
+  )
+}
+
+const text = () => container.textContent ?? ''
+const button = (label: string) =>
+  Array.from(container.querySelectorAll('button')).find((each) => each.textContent?.startsWith(label))
+const links = () => Array.from(container.querySelectorAll('a'), (a) => a.getAttribute('href') ?? '')
+
+const twelve = Array.from({ length: 12 }, (_, at) => finding(at + 1))
+
+test('findings show in the server’s order, ten first, and all on request', async () => {
+  const findings = [twelve[11], ...twelve.slice(0, 11)] as FindingAnswer[]
+  await show(LiveFindings, 'view=list', answer({ findings }))
+  const listed = () => Array.from(container.querySelectorAll('tbody a'), (a) => a.textContent)
+  expect(asked).toEqual(['/api/findings?period=7d'])
+  expect(listed()).toEqual(findings.slice(0, 10).map((each) => each.detail))
+  expect(text()).toContain('9 runs read, 8 kept')
+  expect(text()).toContain('observed, not a diagnosis')
+  await act(async () => button('Show all 12')?.click())
+  expect(listed()).toHaveLength(12)
+})
+
+test('time unknown for some cases is said so, never zero', async () => {
+  await show(
+    LiveFindings,
+    'view=list',
+    answer({
+      findings: [
+        finding(1, { loss: { knownMinutes: 0, missingTimes: 3 } }),
+        finding(2, { loss: { knownMinutes: 5, missingTimes: 1 } }),
+        finding(3, { loss: undefined })
+      ]
+    })
+  )
+  expect(text()).toContain('unknown for 3 of 3 times')
+  expect(text()).toContain('at least 5m 00s, unknown for 1 of 3 times')
+  expect(text()).toContain('not measured')
+  expect(text()).not.toContain('Time lost 0')
+})
+
+test('one finding opens from its address, with its figures, proposals and command', async () => {
+  const one = finding(1, {
+    proposals: [{ id: PROPOSAL_ID, date: '2026-12-07T00:00:00.000Z', decision: 'open', established: true }]
+  })
+  await show(LiveFindings, `finding=${encodeURIComponent(one.key)}`, answer({ findings: [finding(2), one] }))
+  expect(text()).toContain('finding number 1')
+  expect(text()).not.toContain('finding number 2')
+  expect(text()).toContain('acme/one#2')
+  expect(text()).toContain("vinaya council investigate 'pause:red-ci:1'")
+  expect(links()).toContain(`/proposals?id=${PROPOSAL_ID}`)
+})
+
+test('a key no safe command can be written for shows none', async () => {
+  await show(LiveFindings, 'finding=-x', answer({ findings: [finding(1, { key: '-x' })] }))
+  expect(text()).toContain('none can be written safely')
+  expect(text()).not.toContain('vinaya council investigate')
+})
+
+test('too few runs and sources not read are said', async () => {
+  await show(
+    LiveFindings,
+    '',
+    answer({
+      runsKept: 2,
+      tooFew: { runsKept: 2, minRuns: 5, missing: 3 },
+      sources: [
+        { source: 'local-copy', state: 'read' },
+        { source: 'log-server', state: 'not-read', reason: 'the read credential is not set' },
+        { source: 'proposals', state: 'not-read', reason: 'the folder cannot be listed' }
+      ],
+      unreadableProposals: null
+    })
+  )
+  expect(text()).toContain('3 missing')
+  expect(text()).toContain('Log server: not read (the read credential is not set)')
+  expect(text()).toContain('The stored proposals could not be read')
+})
+
+test('findings say they are reading, then that a read failed, and try again', async () => {
+  const fetch = globalThis.fetch
+  globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch
+  await show(LiveFindings, '')
+  expect(text()).toContain('Reading the Log')
+  globalThis.fetch = fetch
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(LiveFindings, '', new Response(null, { status: 500 }))
+  expect(text()).toContain('Findings could not be read')
+  answers = [Response.json(answer())]
+  await act(async () => button('Try again')?.click())
+  expect(text()).toContain('No findings in this period')
+})
+
+test('proposals show in three groups, in the server’s order', async () => {
+  const list: ProposalsAnswer = {
+    repository: 'acme/one',
+    proposals: [row(1, 'waiting'), row(2, 'no-cause'), row(3, 'decided')],
+    sources: [{ source: 'proposals', state: 'read' }],
+    unreadableProposals: 1
+  }
+  await show(LiveProposals, '', list)
+  const groups = Array.from(container.querySelectorAll('[data-group]'), (g) => g.getAttribute('data-group'))
+  expect(groups).toEqual(['waiting', 'no-cause', 'decided'])
+  expect(text()).toContain('Missing evidence: the records stop early')
+  expect(text()).toContain('accepted by Ada: worth it')
+  expect(text()).toContain('1 proposal file could not be read')
+})
+
+test('proposals that are unknown are never shown as none', async () => {
+  await show(LiveProposals, '', {
+    repository: 'acme/one',
+    proposals: null,
+    sources: [{ source: 'proposals', state: 'not-read', reason: 'the folder cannot be listed' }],
+    unreadableProposals: null
+  } satisfies ProposalsAnswer)
+  expect(text()).toContain('Proposals could not be read')
+  expect(text()).not.toContain('No proposals stored')
+})
+
+test('one proposal opens from its address, as text, with both commands', async () => {
+  await show(LiveProposals, `id=${PROPOSAL_ID}`, whole())
+  expect(asked).toEqual([`/api/proposals?id=${PROPOSAL_ID}`])
+  expect(text()).toContain('the <b>cache</b> is cold')
+  expect(container.querySelector('b')).toBeNull()
+  expect(text()).toContain(`vinaya council decide ${PROPOSAL_ID} --accept --reason ''`)
+  expect(text()).toContain(`vinaya council decide ${PROPOSAL_ID} --dismiss --reason ''`)
+  expect(links()).toContain('/findings?finding=pause%3Ared-ci%3A1&period=all')
+})
+
+test('an unknown proposal says so', async () => {
+  await show(LiveProposals, 'id=nope', Response.json({ error: 'no such proposal' }, { status: 404 }))
+  expect(text()).toContain('No such proposal')
+})
+
+test('the coverage line says when the runs were read', async () => {
+  await show(LiveFindings, '', answer())
+  const at = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  expect(text()).toContain(`read at ${at.format(Date.parse('2026-12-07T10:42:00.000Z'))}`)
+})
+
+test('a finding’s first sentence is its link and title, and the rest is kept under it', async () => {
+  const detail = 'Rounds came back since 0.49.0 began. The cause was not recorded.'
+  await show(LiveFindings, 'view=list', answer({ findings: [finding(1, { detail })] }))
+  expect(container.querySelector('tbody a')?.textContent).toBe('Rounds came back since 0.49.0 began.')
+  expect(text()).toContain('The cause was not recorded.')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(LiveFindings, 'finding=pause%3Ared-ci%3A1', answer({ findings: [finding(1, { detail })] }))
+  expect(container.querySelector('h1')?.textContent).toBe('Rounds came back since 0.49.0 began.')
+  expect(text()).toContain('The cause was not recorded.')
+})
+
+test('an opened finding shows ten tasks and runs first, and all on request', async () => {
+  const tasks = Array.from({ length: 12 }, (_, at) => `task-${at + 1}`)
+  const runIds = Array.from({ length: 11 }, (_, at) => `run-${at + 1}`)
+  await show(LiveFindings, 'finding=pause%3Ared-ci%3A1', answer({ findings: [finding(1, { tasks, runIds })] }))
+  expect(text()).not.toContain('task-11')
+  expect(text()).not.toContain('run-11')
+  await act(async () => button('Show all 12')?.click())
+  await act(async () => button('Show all 11')?.click())
+  expect(text()).toContain('task-12')
+  expect(text()).toContain('run-11')
+})
+
+test('the overview draws one card a finding, ten first, and never a zero for a time not recorded', async () => {
+  const findings = [finding(1, { loss: { knownMinutes: 0, missingTimes: 3 } }), ...twelve.slice(1)]
+  await show(LiveFindings, '', answer({ findings }))
+  const cards = () => container.querySelectorAll('[data-slot="statistics-answer-card"]')
+  expect(cards()).toHaveLength(10)
+  expect(cards()[0]?.textContent).toContain('Not known')
+  expect(cards()[0]?.textContent).toContain('3 not known')
+  expect(cards()[1]?.textContent).toContain('20m')
+  expect(links()).toContain('/?finding=pause%3Ared-ci%3A2')
+  await act(async () => button('Show all 12')?.click())
+  expect(cards()).toHaveLength(12)
+})

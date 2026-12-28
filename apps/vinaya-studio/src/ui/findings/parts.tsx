@@ -1,0 +1,340 @@
+'use client'
+
+import {
+  Alert,
+  AlertTitle,
+  Badge,
+  type BadgeTone,
+  Frame,
+  FrameSurface,
+  Heading,
+  ReadingLog,
+  StatePanel,
+  Text,
+  Button,
+  UnreadMark
+} from '@vinaya/ui'
+import { countText, durationText } from '@vinaya/ui/format'
+import { useCallback, useEffect, useState } from 'react'
+import type { FindingAnswer, FindingStatus, SourceState } from '@/lib/findings/types'
+
+/**
+ * What the Findings and Proposals screens share: reading one of Studio's endpoints, the page's frame, and the words for
+ * a date, a source and damaged proposal files. Everything an answer holds is drawn as text.
+ */
+
+export type Read<T> =
+  | { state: 'reading' }
+  | { state: 'read'; value: T }
+  | { state: 'failed'; status: number | null; message: string; sources: readonly SourceState[] }
+
+/** Reads `address`; a newer address replaces an older read, and `retry` asks the same one again. */
+export function useAnswer<T>(address: string): { read: Read<T>; retry: () => void } {
+  const [attempt, setAttempt] = useState(0)
+  const [held, setHeld] = useState<{ key: string; read: Read<T> } | null>(null)
+  const key = `${attempt} ${address}`
+  const retry = useCallback(() => setAttempt((made) => made + 1), [])
+  useEffect(() => {
+    const controller = new AbortController()
+    const answered = (read: Read<T>) => {
+      if (!controller.signal.aborted) setHeld({ key, read })
+    }
+    fetch(address, { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => {
+        if (response.ok) return answered({ state: 'read', value: (await response.json()) as T })
+        const body = (await response.json().catch(() => null)) as {
+          error?: string
+          sources?: readonly SourceState[]
+        } | null
+        answered({
+          state: 'failed',
+          status: response.status,
+          message: `Studio answered ${response.status}${body?.error ? `: ${body.error}` : ''}`,
+          sources: body?.sources ?? []
+        })
+      })
+      .catch((error: unknown) =>
+        answered({
+          state: 'failed',
+          status: null,
+          message: error instanceof Error ? error.message : 'the read failed',
+          sources: []
+        })
+      )
+    return () => controller.abort()
+  }, [address, key])
+  // an answer to an earlier address is never shown under this one
+  return { read: held?.key === key ? held.read : { state: 'reading' }, retry }
+}
+
+/** The address of a Studio page or endpoint: `path`, the current query, and `changes` to it (`null` removes one). */
+export function addressWith(
+  path: string,
+  current: { toString: () => string },
+  changes: Record<string, string | null>
+): string {
+  const query = new URLSearchParams(current.toString())
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === null) query.delete(name)
+    else query.set(name, value)
+  }
+  const text = query.toString()
+  return text ? `${path}?${text}` : path
+}
+
+export function Reading() {
+  return <ReadingLog label='Reading the Log' detail='The first read takes a while: the whole Log is read first.' />
+}
+
+export function NotRead({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
+  return <StatePanel state='failed' level={1} mark={<UnreadMark />} title={title} detail={message} onRetry={onRetry} />
+}
+
+/** The page's column, at the same insets as the Statistics board. */
+export function Screen({ slot, state, children }: { slot: string; state: string; children: React.ReactNode }) {
+  return (
+    <div
+      data-slot={slot}
+      data-state={state}
+      className='@container flex flex-1 flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:py-5'
+    >
+      {children}
+    </div>
+  )
+}
+
+/**
+ * The page's head, as the Statistics board draws its own: the name and what was read, with what changes the reading at
+ * the end of the row. `back` leads to the list and `eyebrow` names what an opened page is.
+ */
+export function Head({
+  title,
+  control,
+  back,
+  eyebrow,
+  children
+}: {
+  title: React.ReactNode
+  control?: React.ReactNode
+  back?: React.ReactNode
+  eyebrow?: string
+  children?: React.ReactNode
+}) {
+  return (
+    <Frame>
+      <FrameSurface className='flex flex-col gap-3 py-4 pr-4 pl-5'>
+        {back ? <div>{back}</div> : null}
+        <div className='flex flex-wrap items-start gap-3'>
+          <div className='flex min-w-0 flex-1 basis-64 flex-col gap-1'>
+            {eyebrow ? (
+              <Text as='span' variant='eyebrow' tone='muted'>
+                {eyebrow}
+              </Text>
+            ) : null}
+            <Heading level={1} size='xl' weight='semibold' tone='foreground' className='m-0 wrap-anywhere'>
+              {title}
+            </Heading>
+          </div>
+          {control}
+        </div>
+        {children}
+      </FrameSurface>
+    </Frame>
+  )
+}
+
+/** A band's name over what stands on it, as the Statistics board names a topic. */
+export function Band({ title, line, children }: { title: string; line?: string; children: React.ReactNode }) {
+  return (
+    <Frame className='flex flex-col'>
+      <div className='flex flex-wrap items-baseline gap-x-3 px-3 pt-2'>
+        <Heading level={2} size='lg' weight='semibold' tone='foreground' className='m-0'>
+          {title}
+        </Heading>
+        {line ? (
+          <Text as='span' size='md' tone='muted'>
+            {line}
+          </Text>
+        ) : null}
+      </div>
+      {children}
+    </Frame>
+  )
+}
+
+/** One part of an opened finding or proposal: its band over one surface. */
+export function Section({ title, line, children }: { title: string; line?: string; children: React.ReactNode }) {
+  return (
+    <Band title={title} line={line}>
+      <FrameSurface className='flex flex-col gap-3 px-5 py-4'>{children}</FrameSurface>
+    </Band>
+  )
+}
+
+/** An opened page's two columns: what to read and do, and beside it the record; one column on a narrow screen. */
+export function Columns({ main, side }: { main: React.ReactNode; side: React.ReactNode }) {
+  return (
+    <div className='grid items-start gap-2 sm:gap-4 @min-[900px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
+      <div className='flex min-w-0 flex-col gap-2 sm:gap-4'>{main}</div>
+      <div className='flex min-w-0 flex-col gap-2 sm:gap-4'>{side}</div>
+    </div>
+  )
+}
+
+export function Words({ muted, short, children }: { muted?: boolean; short?: boolean; children: React.ReactNode }) {
+  return (
+    <Text
+      as='p'
+      size='md'
+      tone={muted ? 'muted' : 'foreground'}
+      className={`m-0 wrap-anywhere ${short ? 'line-clamp-3' : ''}`}
+    >
+      {children}
+    </Text>
+  )
+}
+
+/** Recorded texts, one a line. */
+export function Lines({ items }: { items: readonly React.ReactNode[] }) {
+  return (
+    <ul className='m-0 flex list-none flex-col gap-1.5 p-0'>
+      {items.map((item, at) => (
+        <Text key={at} as='li' size='sm' family='mono' className='wrap-anywhere'>
+          {item}
+        </Text>
+      ))}
+    </ul>
+  )
+}
+
+const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+
+/** The day of a recorded moment, as `7 Dec 2026`; `unknown` when none was recorded. */
+export function dayText(at: string | null | undefined): string {
+  const time = Date.parse(at ?? '')
+  return Number.isFinite(time) ? DAY.format(time) : 'unknown'
+}
+
+const CLOCK = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
+/** The time of day of a moment, as `10:42`; `unknown` when it is none. */
+export function timeText(at: string): string {
+  const time = Date.parse(at)
+  return Number.isFinite(time) ? CLOCK.format(time) : 'unknown'
+}
+
+export const minutesText = (minutes: number): string => durationText(minutes * 60_000)
+
+export const counted = (count: number, noun: string): string => `${countText(count)} ${noun}${count === 1 ? '' : 's'}`
+
+const STATUS_TONES: Partial<Record<FindingStatus, BadgeTone>> = {
+  'proposal waiting': 'warning',
+  accepted: 'success'
+}
+
+export function StatusBadge({ finding }: { finding: Pick<FindingAnswer, 'status' | 'statusWords'> }) {
+  // a new or unknown status has nothing to mark, and its long words wrap as text, where a pill cannot
+  if (finding.status === null || finding.status === 'new') {
+    return (
+      <Text as='span' size='sm' tone='muted'>
+        {finding.statusWords}
+      </Text>
+    )
+  }
+  return (
+    <Badge variant='status' size='sm' className='whitespace-nowrap' tone={STATUS_TONES[finding.status]}>
+      {finding.statusWords}
+    </Badge>
+  )
+}
+
+/** The time a finding lost: never a zero where some or all of it was not recorded. */
+export function lostText({ loss, count }: Pick<FindingAnswer, 'loss' | 'count'>): string {
+  if (loss === undefined) return 'not measured'
+  if (loss.missingTimes === 0) return minutesText(loss.knownMinutes)
+  const missing = `unknown for ${loss.missingTimes} of ${counted(count, 'time')}`
+  return loss.knownMinutes > 0 ? `at least ${minutesText(loss.knownMinutes)}, ${missing}` : missing
+}
+
+const SOURCE_NAMES: Record<SourceState['source'], string> = {
+  'local-copy': 'Local copy',
+  'log-server': 'Log server',
+  proposals: 'Stored proposals'
+}
+
+export function sourcesText(sources: readonly SourceState[]): string {
+  return sources
+    .map((source) =>
+      source.state === 'read'
+        ? `${SOURCE_NAMES[source.source]}: read`
+        : `${SOURCE_NAMES[source.source]}: not read (${source.reason ?? 'no reason given'})`
+    )
+    .join(' · ')
+}
+
+/** What is missing of the stored proposals, when something is. */
+export function ProposalNotices({
+  sources,
+  unreadable
+}: {
+  sources: readonly SourceState[]
+  unreadable: number | null
+}) {
+  const stored = sources.find((source) => source.source === 'proposals')
+  return (
+    <>
+      {stored?.state === 'not-read' ? (
+        <Alert variant='warning'>
+          <AlertTitle>The stored proposals could not be read: {stored.reason ?? 'no reason given'}.</AlertTitle>
+        </Alert>
+      ) : null}
+      {unreadable ? (
+        <Alert variant='warning'>
+          <AlertTitle>{counted(unreadable, 'proposal file')} could not be read: damaged or of another form.</AlertTitle>
+        </Alert>
+      ) : null}
+    </>
+  )
+}
+
+export const SHOWN_FIRST = 10
+
+/** Short recorded texts side by side, the first ten until all are asked for. */
+export function FirstLines({ items }: { items: readonly string[] }) {
+  const [all, setAll] = useState(false)
+  return (
+    <div className='flex flex-col items-start gap-3'>
+      <div className='flex flex-wrap gap-2'>
+        {(all ? items : items.slice(0, SHOWN_FIRST)).map((item) => (
+          <Badge key={item} variant='code' size='sm' className='wrap-anywhere'>
+            {item}
+          </Badge>
+        ))}
+      </div>
+      {!all && items.length > SHOWN_FIRST ? (
+        <Button variant='outline' size='sm' onClick={() => setAll(true)}>
+          Show all {items.length}
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+/** A sentence ends at `.`, `!` or `?` followed by a new one; a dot inside a number or a name ends none. */
+const SENTENCE_END = /[.!?](?=\s+[\p{Lu}\p{N}"'(`])/u
+
+/** A recorded text cut for display after its first sentence; `rest` is empty when it holds only one. */
+export function firstSentence(text: string): { first: string; rest: string } {
+  const end = SENTENCE_END.exec(text)
+  if (end === null) return { first: text, rest: '' }
+  return { first: text.slice(0, end.index + 1), rest: text.slice(end.index + 1).trim() }
+}
+
+/** What follows a title's first sentence: smaller and muted, under it. */
+export function Rest({ children }: { children: string }) {
+  return children ? (
+    <Text as='p' size='sm' tone='muted' className='m-0 wrap-anywhere'>
+      {children}
+    </Text>
+  ) : null
+}

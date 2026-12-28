@@ -618,6 +618,10 @@ export type LiveListProps = {
   site?: string
   /** Where the Statistics screen is. */
   statisticsHref?: string
+  /** Where the app's own Findings screen is; absent, the quiet screen marks it "Soon". */
+  findingsHref?: string
+  /** The same for Proposals. */
+  proposalsHref?: string
 }
 
 /** How the board draws its tasks. */
@@ -709,7 +713,9 @@ export function LiveList({
   finished,
   quietScreen = false,
   site = VINAYA_SITE,
-  statisticsHref = '/statistics'
+  statisticsHref = '/statistics',
+  findingsHref,
+  proposalsHref
 }: LiveListProps) {
   const [kept, setView] = useBoardView(keepView)
   const narrow = useNarrow()
@@ -834,6 +840,8 @@ export function LiveList({
             now={now}
             site={site}
             statisticsHref={statisticsHref}
+            findingsHref={findingsHref}
+            proposalsHref={proposalsHref}
             merged={merged}
             waitingTotal={waiting.length}
             onShowAll={() => setWhole(true)}

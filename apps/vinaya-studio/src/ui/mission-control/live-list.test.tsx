@@ -113,6 +113,10 @@ describe('the connected list scope', () => {
       })
     )
     expect(out).toContain('href="/demo/statistics?repository=acme%2Fwidgets"')
+    // Findings and Proposals are built here: each card opens its screen and none says "Soon"
+    expect(out).toContain('href="/findings?repository=acme%2Fwidgets"')
+    expect(out).toContain('href="/proposals?repository=acme%2Fwidgets"')
+    expect(out).not.toContain('Soon')
   })
 
   it('shows only the first repository by owner/repo when the address names none, or one the launch lacks', () => {
@@ -623,15 +627,15 @@ const head = (state: MissionControlState, over: { chosen?: string | null; pathna
   )
 
 describe('the header', () => {
-  it('shows the Vinaya Brain mark, the four screens in order with the unbuilt two not links, and the live state', () => {
+  it('shows the Vinaya Brain mark, the four screens in order as links, and the live state', () => {
     const out = head(stateOf([repo('widgets', [task(1)])], { lastUpdateAt: NOW - 30_000 }))
     expect(out).toContain('aria-label="Vinaya Brain"')
     const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals'].map((l) => out.indexOf(`>${l}<`))
     expect(labels.every((i) => i > 0)).toBe(true)
     expect(labels).toEqual([...labels].sort((x, y) => x - y))
-    expect(out).toContain('data-screen-soon')
-    expect(out).not.toContain('href="/findings')
-    expect(out).not.toContain('href="/proposals')
+    expect(out).not.toContain('data-screen-soon')
+    expect(out).toContain('href="/findings')
+    expect(out).toContain('href="/proposals')
     expect(out).not.toContain('Milestones')
     expect(out).not.toMatch(/All\s+repositories/)
     expect(out).toContain('data-pulse="live"')
