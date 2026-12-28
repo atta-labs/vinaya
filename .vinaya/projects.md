@@ -21,9 +21,12 @@ is derived from the folder tree.
 | vinaya | `.` | `specs/` | (state tracked globally) |
 | vinaya-portal | `apps/vinaya-portal` | `apps/vinaya-portal/specs/` | (state tracked globally) |
 | vinaya-studio | `apps/vinaya-studio` | `apps/vinaya-studio/specs/` | (state tracked globally) |
+| vinaya-brain | `apps/vinaya-brain` | `apps/vinaya-brain/specs/` | (state tracked globally) |
 | ui | `packages/ui` | `packages/ui/specs/` | (state tracked globally) |
 | cms | `packages/cms` | `packages/cms/specs/` | (state tracked globally) |
 | log-sdk | `packages/log-sdk` | `packages/log-sdk/specs/` | (state tracked globally) |
+
+> The app is being renamed from `vinaya-studio` to `vinaya-brain`; the `vinaya-studio` row and this sentence go with the change that renames it.
 
 Each workspace package that is a work surface gets its own row, so a task's
 `Project:` names the package it actually touches rather than the repository
