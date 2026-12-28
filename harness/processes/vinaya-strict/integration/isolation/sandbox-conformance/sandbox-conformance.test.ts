@@ -38,7 +38,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -1087,6 +1087,14 @@ describe('the diagnosis changes no verdict', () => {
 describe('sandbox conformance — the command list', () => {
   const named = commandsTheTextsName()
   const forms = new Map(ENTRIES.flatMap((e) => e.forms.map((form) => [form, e.id] as const)))
+
+  it("the chained gh line exits with gh's own status, so a refused read never passes", () => {
+    const line = ENTRIES.find((e) => e.id === 'gh-chained')?.run ?? ''
+    for (const status of [0, 1])
+      expect(
+        spawnSync('bash', ['-c', `gh() { return ${status}; }; ${fillForgeItems(line, { issue: '1', pr: '1' })}`]).status
+      ).toBe(status)
+  })
 
   it('every command the doctrine and the rendered brief name has an entry in commands.json', () => {
     const missing = [...named].filter(([command]) => !forms.has(command)).map(([c, source]) => `${c}  (${source})`)
@@ -2562,15 +2570,13 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')('local ports in the live
           expect(read(unconfined.output)?.outsideDns, unconfined.output).toBe('OK')
           const inside = await session.run(command, {})
           const reached = allowLocalPorts ? 'OK' : 'EPERM'
-          // The one accepted exception: Codex's own local-ports rule also lets port 53 of any host out.
-          const nameService = agent === 'codex' && allowLocalPorts ? 'OK' : 'EPERM'
           expect(read(inside.output), inside.output).toEqual({
             listen: reached,
             own: allowLocalPorts ? 'OK' : 'none',
             local: reached,
             outside: 'EPERM',
-            outsideDns: nameService,
-            outsideDnsDatagram: nameService,
+            outsideDns: 'EPERM',
+            outsideDnsDatagram: 'EPERM',
             unlisted: '403'
           })
         } finally {
