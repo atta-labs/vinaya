@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { type CollectReport, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
 import { createStatisticsStore, type StartFact } from '@harness/kernel/telemetry/statistics/store.ts'
 import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
-import type { SourceState } from '../../lib/findings/types.ts'
+import type { SourceState } from '@vinaya/statistics'
 import {
   credentialVarNames,
   repositoryWireId,

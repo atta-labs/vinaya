@@ -1,4 +1,4 @@
-import { FINDINGS_ROUTE, PROPOSALS_ROUTE } from '../../lib/findings/types.ts'
+import { FINDINGS_ROUTE, PROPOSALS_ROUTE } from '@vinaya/statistics'
 import type { BrainComposition } from '../host.ts'
 import { findingsPlaceOf } from '../repositories.ts'
 import type { StatisticsService } from '../statistics/service.ts'

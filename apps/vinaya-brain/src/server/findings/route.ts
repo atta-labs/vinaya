@@ -1,10 +1,9 @@
 import type { ServerResponse } from 'node:http'
-import { computeFindings } from '@harness/kernel/telemetry/findings/findings.ts'
 import { findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status.ts'
 import { thresholdsOf } from '@harness/kernel/telemetry/findings-live.ts'
-import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
 import { findingId, proposalStatus, readStoredProposals } from '@harness/workflow/tools/council/store.ts'
 import { filtersFromParams } from '@vinaya/statistics'
+import { findingsOfRuns } from '@vinaya/statistics-reading'
 import {
   FINDINGS_PERIODS,
   type FindingProposal,
@@ -17,7 +16,7 @@ import {
   type ProposalRow,
   type ProposalsAnswer,
   type SourceState
-} from '../../lib/findings/types.ts'
+} from '@vinaya/statistics'
 import { chosenRepository } from '../../lib/scope.ts'
 import type { RouteHandler } from '../host.ts'
 import { type FindingsPlace, repositoryWireId, type BrainRepository } from '../repositories.ts'
@@ -36,8 +35,6 @@ export type FindingsRouteDeps = {
   /** The repository's runtime folder and findings limits; `null` when its configuration cannot be read. */
   placeOf: (repository: BrainRepository) => FindingsPlace | null
 }
-
-const DAY_MS = 86_400_000
 
 function answerJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status
@@ -97,18 +94,6 @@ function listRow(proposal: Proposal): ProposalRow {
   }
 }
 
-const startOf = (run: RunSummary): number => (run.startedAt.known ? Date.parse(run.startedAt.value) : Number.NaN)
-
-/** The newest run start, which the seven and the thirty days both end at; `null` when no run recorded one. */
-function newestStart(summaries: readonly RunSummary[]): number | null {
-  let newest: number | null = null
-  for (const run of summaries) {
-    const at = startOf(run)
-    if (Number.isFinite(at) && (newest === null || at > newest)) newest = at
-  }
-  return newest
-}
-
 const periodName = (value: string | null): FindingsPeriodName => FINDINGS_PERIODS.find((p) => p === value) ?? '7d'
 
 /** A request the route answers, with the repository it names; `null` when it was already answered with a refusal. */
@@ -144,17 +129,7 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
     }
     const place = deps.placeOf(request.repository)
     const name = periodName(request.query.get('period'))
-    const newest = newestStart(read.summaries)
-    const thresholds = thresholdsOf(place?.findings)
-    // The thirty days are the command's `--since`; seven days is its default, and all runs its `--all`.
-    const since = name === '30d' && newest !== null ? new Date(newest - 30 * DAY_MS).toISOString() : null
-    const result = computeFindings(
-      read.summaries,
-      since === null ? {} : { from: since },
-      thresholds,
-      name !== 'all' && since === null,
-      read.starts
-    )
+    const computed = findingsOfRuns(read.summaries, name, thresholdsOf(place?.findings), read.starts)
     const stored = storedProposals(place)
     const logServerRead = read.states.some((s) => s.source === 'log-server' && s.state === 'read')
     const ofFinding = new Map<string, Proposal[]>()
@@ -162,28 +137,11 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
       const key = findingId(proposal.finding.kind, proposal.finding.key)
       ofFinding.set(key, [...(ofFinding.get(key) ?? []), proposal])
     }
-    const { runsKept } = result.coverage
     const answer: FindingsAnswer = {
       repository: request.id,
       readAt: new Date(read.readAt).toISOString(),
-      period: {
-        name,
-        from: result.period.from,
-        to: name === 'all' || newest === null ? null : new Date(newest).toISOString(),
-        unknownStartExcluded: result.period.unknownStartExcluded
-      },
-      status: result.status,
-      runsRead: result.coverage.runsRead,
-      runsKept,
-      tooFew:
-        runsKept < thresholds.minRuns
-          ? { runsKept, minRuns: thresholds.minRuns, missing: thresholds.minRuns - runsKept }
-          : null,
-      thresholds,
-      unknown: result.coverage.unknown,
-      security: result.security,
-      refusals: result.refusals,
-      findings: result.findings.map((finding) => {
+      ...computed,
+      findings: computed.findings.map((finding) => {
         const proposals = (ofFinding.get(findingId(finding.kind, finding.key)) ?? []).map(rowOf)
         const status = stored.proposals === null ? null : findingStatus(proposals[0])
         return { ...finding, status, statusWords: statusWords(status, logServerRead), proposals }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
 import type { StatisticsPicture } from '@vinaya/statistics'
-import type { RunsFetch } from '@vinaya/statistics-reading'
+import type { FindingsOfRuns, RunsFetch } from '@vinaya/statistics-reading'
 import { StatisticsBoard } from '@vinaya/ui'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -14,6 +14,7 @@ import {
   type Keep,
   type KeptReply,
   type LiveStatisticsQuery,
+  publicFindings,
   STATISTICS_FRESH_MS,
   STATISTICS_OLD_MS
 } from './statistics-reading'
@@ -189,6 +190,40 @@ describe('the live Statistics', () => {
     await statistics.settled()
   }, 12_000)
 
+  it('gives a finding no status and no proposal', () => {
+    const computed = { findings: [{ kind: 'pause', key: 'pause:red-ci:1' }] } as unknown as FindingsOfRuns
+    expect(publicFindings(computed, 0, false).findings).toMatchObject([
+      { key: 'pause:red-ci:1', status: null, statusWords: 'unknown', proposals: [] }
+    ])
+  })
+
+  it('answers findings from the same runs, worked out once for one reading', async () => {
+    const { statistics } = harness({ waitMs: 60_000 })
+    const read = await statistics.findings('7d')
+    if (typeof read === 'string') throw new Error(read)
+    expect(read.answer).toMatchObject({
+      repository: 'atta-labs/vinaya',
+      runsRead: 1,
+      sources: [{ source: 'log-server', state: 'read' }],
+      unreadableProposals: null
+    })
+    const again = await statistics.findings('7d')
+    if (typeof again === 'string') throw new Error(again)
+    expect(again.answer).toBe(read.answer)
+  })
+
+  it('says findings are still being read, never that there are none', async () => {
+    const { statistics, state } = harness({ waitMs: 1 })
+    let release = () => {}
+    state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    expect(await statistics.findings('7d')).toBe('reading')
+    release()
+    await statistics.settled()
+    expect(await harness({ env: {} }).statistics.findings('7d')).toBe('not-configured')
+  })
+
   it('tells a missing token, an unreachable Log and a Log with no runs apart', async () => {
     const closed = harness({ env: {} })
     expect(await closed.statistics.read(BOARD)).toBe('not-configured')
@@ -291,6 +326,11 @@ describe('the route', () => {
       expect(asked.length).toBeGreaterThan(0)
       for (const url of asked) expect(new URL(url).pathname).toBe('/v1/repos/atta-labs/vinaya/otlp/records')
       expect((await get('answer=q99')).status).toBe(404)
+      // the findings come from the same reading of the same Log
+      const findings = await import('@/app/api/live/findings/route')
+      const reply = await findings.GET(new Request('https://site.example/api/live/findings?period=7d'))
+      expect(reply.status).toBe(200)
+      expect((await reply.json()).findings).toEqual([])
     } finally {
       globalThis.fetch = real
       delete process.env[READ_TOKEN_VARIABLE]

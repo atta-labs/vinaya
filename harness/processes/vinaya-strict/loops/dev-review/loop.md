@@ -783,7 +783,7 @@ Before live setup can write task state, the replacement registers with the same 
 
 ## Local ports for the agents
 
-A repository may let its agents use this machine's ports with the configuration key `agentLocalPorts`. The runner reads it once at each start of its process, from the default branch's configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read leaves it off. With it on, every role that runs commands launches with the key, on Claude Code and on Codex, and the driver log says so in one line. What it opens is `harness/kernel/isolation/isolation.md`'s "The local-ports opt-in". <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:allowLocalPorts: readTrustedAgentLocalPorts(), -->
+A repository may let its agents use this machine's ports with the configuration key `agentLocalPorts`. The runner reads it once at each start of its process, from the default branch's configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read leaves it off. With it on, every role that runs commands launches with the key, on Claude Code and on Codex, and the driver log says so in one line. What it opens, which depends on the Codex version installed, is `harness/kernel/isolation/isolation.md`'s "The local-ports opt-in". <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:allowLocalPorts: readTrustedAgentLocalPorts(), -->
 
 ## Switching a task's agent or model
 
