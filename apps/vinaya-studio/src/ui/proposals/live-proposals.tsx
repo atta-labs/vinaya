@@ -1,7 +1,8 @@
 'use client'
 
-import { FrameSurface, Heading, NextLink, StatePanel, Text, UnreadMark } from '@vinaya/ui'
+import { Button, FrameSurface, Heading, NextLink, StatePanel, Text, UnreadMark } from '@vinaya/ui'
 import { usePathname, useSearchParams } from 'next/navigation'
+import { useState } from 'react'
 import {
   PROPOSAL_GROUPS,
   PROPOSALS_ROUTE,
@@ -66,7 +67,7 @@ function Part({ label, children }: { label: string; children: string }) {
 function Row({ proposal, href }: { proposal: ProposalRow; href: string }) {
   const { finding, change } = proposal
   return (
-    <FrameSurface className='flex flex-col gap-3 px-5 pt-4.5 pb-4'>
+    <FrameSurface edged className='flex flex-col gap-3 px-5 pt-4.5 pb-4'>
       <div className='flex flex-col gap-1'>
         <Heading level={3} size='lg' weight='semibold' leading='snug' tone='foreground' className='m-0'>
           <NextLink href={href} className='wrap-anywhere'>
@@ -93,6 +94,43 @@ function Row({ proposal, href }: { proposal: ProposalRow; href: string }) {
         {dayText(proposal.date)} · {decisionText(proposal)}
       </Text>
     </FrameSurface>
+  )
+}
+
+/** What a column shows before it is asked for the rest, so the three stay on one desktop screen. */
+const COLUMN_FIRST = 2
+
+/** One group's proposals, the first ones and then all of them on request. */
+function Column({
+  group,
+  rows,
+  hrefOf
+}: {
+  group: ProposalGroup
+  rows: ProposalRow[]
+  hrefOf: (id: string) => string
+}) {
+  const [all, setAll] = useState(false)
+  return (
+    <section data-group={group} className='min-w-0'>
+      <Band title={GROUP_TITLES[group]} line={String(rows.length)}>
+        {rows.length === 0 ? (
+          <FrameSurface edged className='flex'>
+            <StatePanel state='empty' title='None.'>
+              {GROUP_EMPTY[group]}
+            </StatePanel>
+          </FrameSurface>
+        ) : null}
+        {(all ? rows : rows.slice(0, COLUMN_FIRST)).map((proposal) => (
+          <Row key={proposal.id} proposal={proposal} href={hrefOf(proposal.id)} />
+        ))}
+        {!all && rows.length > COLUMN_FIRST ? (
+          <Button variant='outline' size='sm' className='self-start' onClick={() => setAll(true)}>
+            Show all {rows.length}
+          </Button>
+        ) : null}
+      </Band>
+    </section>
   )
 }
 
@@ -143,29 +181,14 @@ function ProposalList({ repository }: { repository: string | null }) {
         </StatePanel>
       ) : (
         <div className='grid items-start gap-2 sm:gap-4 @min-[900px]:grid-cols-3'>
-          {PROPOSAL_GROUPS.map((group) => {
-            const rows = proposals.filter((proposal) => proposal.group === group)
-            return (
-              <section key={group} data-group={group} className='min-w-0'>
-                <Band title={GROUP_TITLES[group]} line={String(rows.length)}>
-                  {rows.length === 0 ? (
-                    <FrameSurface className='flex'>
-                      <StatePanel state='empty' title='None.'>
-                        {GROUP_EMPTY[group]}
-                      </StatePanel>
-                    </FrameSurface>
-                  ) : null}
-                  {rows.map((proposal) => (
-                    <Row
-                      key={proposal.id}
-                      proposal={proposal}
-                      href={addressWith(pathname, params, { [PROPOSAL_PARAM]: proposal.id })}
-                    />
-                  ))}
-                </Band>
-              </section>
-            )
-          })}
+          {PROPOSAL_GROUPS.map((group) => (
+            <Column
+              key={group}
+              group={group}
+              rows={proposals.filter((proposal) => proposal.group === group)}
+              hrefOf={(id) => addressWith(pathname, params, { [PROPOSAL_PARAM]: id })}
+            />
+          ))}
         </div>
       )}
     </Screen>

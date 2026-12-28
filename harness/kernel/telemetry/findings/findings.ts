@@ -188,6 +188,14 @@ const figureValue = <T>(figure: Figure<T> | undefined): T | null => (figure?.kno
 const UNKNOWN = 'unknown'
 /** A pause cause no record named, as the summary reads it. */
 const UNRECORDED = 'unrecorded'
+
+/** A stop's sentence. A cause that was not recorded, or is not known, is said in words and not named as one. */
+const stoppedFor = (cause: string): string => {
+  if (cause === UNRECORDED) return 'Work stopped, and the reason was not recorded.'
+  if (cause === UNKNOWN) return 'Work stopped, and the reason is not known.'
+  return `Work stopped for ${cause}.`
+}
+
 /** Joins the parts of a key; no check name, reason or cause holds it. */
 const SEP = String.fromCharCode(0)
 
@@ -1064,7 +1072,7 @@ function stopLosses(stops: readonly Stop[]): LossOccurrence[] {
       return {
         kind: 'stop-time',
         key: `stop-time:${stop.cause}`,
-        detail: `Work stopped for ${stop.cause}.`,
+        detail: stoppedFor(stop.cause),
         at: stop.start === null ? null : new Date(stop.start).toISOString(),
         ms,
         runs: [stop.run]

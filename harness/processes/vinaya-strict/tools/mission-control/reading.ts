@@ -20,7 +20,6 @@ import { type NarratableRecord, narrate as narrateRecord, type SeatNames } from 
 import { pauseWords, reasonWaitsOn } from '@harness/kernel/log/client/narration'
 import { emptyRecordMemory, isStage, rememberAgent, type Stage, translateRecord } from '../record-lines'
 import {
-  AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
   committedTerminalEnd,
   FEED_CAP,
@@ -28,7 +27,8 @@ import {
   type FindingCounts,
   PERSON_NEEDED_PAUSE_CODES,
   type Picture,
-  PRESUMED_DEAD_AFTER_MS,
+  type SilenceLimits,
+  DEFAULT_SILENCE,
   type PullRequestState,
   type RanPicture,
   type RecordEvent,
@@ -176,7 +176,7 @@ function causeReason(code: string | null, cause: string): string {
 }
 
 /** The one state a task is in at `now`, from its signals and its last sign. `now` `null` (no tick yet) reads as no silence at all. */
-export function standingOf(task: TaskPicture, now: number | null): Standing {
+export function standingOf(task: TaskPicture, now: number | null, limits: SilenceLimits = DEFAULT_SILENCE): Standing {
   const { pause, handoff, stop, endedReady, exit, change } = task.signals
   // The loop's own record that the pull request ended is the whole truth of the task: nothing after it competes.
   if (change) return { state: change.state, amber: false, reason: null, decision: null }
@@ -218,8 +218,8 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
     return { state: 'needs_a_look', amber: false, reason: reasonSentence(exit.reason), decision: exit.lastDecision }
   }
   const silence = now === null ? 0 : Math.max(0, now - task.lastSign)
-  if (silence >= PRESUMED_DEAD_AFTER_MS) return { state: 'presumed_dead', amber: false, reason: null, decision: null }
-  return { state: 'running', amber: silence >= AMBER_AFTER_MS, reason: null, decision: null }
+  if (silence >= limits.deadMs) return { state: 'presumed_dead', amber: false, reason: null, decision: null }
+  return { state: 'running', amber: silence >= limits.quietMs, reason: null, decision: null }
 }
 
 /**
@@ -409,12 +409,12 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
 
 /**
  * When the wait for a person began. A running task has none. A presumed-dead task's wait began when its silence
- * crossed the ten-minute line — the one rule the shared clock owns — and is unknown when no sign has a readable time.
+ * crossed the presumed-dead line — the one rule the shared clock owns — and is unknown when no sign has a readable time.
  * Every other waiting state keeps the time of the event that opened the wait, or `null` when that time was unknown.
  */
-function attentionOf(task: TaskPicture, state: TaskState): number | null {
+function attentionOf(task: TaskPicture, state: TaskState, limits: SilenceLimits): number | null {
   if (state === 'running' || state === 'merged' || state === 'closed') return null
-  if (state === 'presumed_dead') return task.lastSign > 0 ? task.lastSign + PRESUMED_DEAD_AFTER_MS : null
+  if (state === 'presumed_dead') return task.lastSign > 0 ? task.lastSign + limits.deadMs : null
   return task.signals.wait?.since ?? null
 }
 
@@ -432,15 +432,15 @@ function prStateOf(task: TaskPicture): PullRequestState | null {
 }
 
 /** The task with its state and everything worked out from the state brought up to `now`. */
-function settle(task: TaskPicture, now: number | null): TaskPicture {
-  const standing = standingOf(task, now)
+function settle(task: TaskPicture, now: number | null, limits: SilenceLimits = DEFAULT_SILENCE): TaskPicture {
+  const standing = standingOf(task, now, limits)
   return {
     ...task,
     ...standing,
     ...whoAndCommand(task, standing.state),
     prState: prStateOf(task),
     prStateSince: task.signals.change?.at ?? null,
-    attentionSince: attentionOf(task, standing.state),
+    attentionSince: attentionOf(task, standing.state, limits),
     nowLine: nowLineOf(task, standing)
   }
 }
@@ -706,10 +706,11 @@ function signText(at: number, timeZone: string = Intl.DateTimeFormat().resolvedO
   return `${clock} ${timeZone}`
 }
 
-function addSilence(task: TaskPicture, timeZone?: string): TaskPicture {
+function addSilence(task: TaskPicture, limits: SilenceLimits, timeZone?: string): TaskPicture {
   const dead = task.state === 'presumed_dead'
   if (!dead && !task.amber) return task
-  const at = task.lastSign + (dead ? PRESUMED_DEAD_AFTER_MS : AMBER_AFTER_MS)
+  const at = task.lastSign + (dead ? limits.deadMs : limits.quietMs)
+  const minutes = (ms: number) => Math.round(ms / 60_000)
   const warning = dead ? 'dead' : 'amber'
   if (task.silenceWarnings?.[warning] === at) return task
   const id = `silence:${task.task}:${dead ? 'presumed-dead' : 'amber'}:${at}`
@@ -719,7 +720,9 @@ function addSilence(task: TaskPicture, timeZone?: string): TaskPicture {
     position: null,
     at,
     kind: 'waiting',
-    text: dead ? 'No sign of life for 10 min · presumed dead' : `Quiet for 5 min · last sign ${lastSign}`,
+    text: dead
+      ? `No sign of life for ${minutes(limits.deadMs)} min · presumed dead`
+      : `Quiet for ${minutes(limits.quietMs)} min · last sign ${lastSign}`,
     personNeeded: false,
     command: null
   }
@@ -767,7 +770,10 @@ export function tick(
       removed.push(task.task)
       continue
     }
-    const next = previewStage(addSilence(settle(task, now), timeZone), now)
+    const next = previewStage(
+      addSilence(settle(task, now, picture.silence), picture.silence ?? DEFAULT_SILENCE, timeZone),
+      now
+    )
     if (
       next.state !== task.state ||
       next.amber !== task.amber ||
@@ -1705,7 +1711,7 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   task = addStory(task, record, event)
   task = addTerminal(task, event)
 
-  const settled = settle(task, read.now)
+  const settled = settle(task, read.now, read.silence)
   const left = hasLeft(settled, read.now)
   const others = withoutHeld(read.held, id)
   if (holds && !left) return { ...read, held: boundedHeld({ ...others, [String(id)]: settled }) }

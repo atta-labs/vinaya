@@ -1110,6 +1110,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       "A CI job never falls back to a folder, credentialed or not: it delivers to the configured `logs.url` when this job's own environment resolves every referenced header credential to a real value, and otherwise records nothing for this run and says so in the job's own output — never a tracker, a code-host comment, or a CI artifact. A job holding no credential (a fork pull request; GitHub withholds repository secrets from one) is exactly this second case, not a failure.",
       '`logs.otlp` is an optional OpenTelemetry HTTP(S) base address with a required `url` and optional `headers` supporting ${VAR_NAME} references. It can stand alone or accompany `logs.folder` or `logs.url`. The log send command appends `/v1/traces` and `/v1/logs` to its path and preserves its query string. Interactive calls read the working tree. Unattended calls and CI read the default branch, and CI requires every referenced credential.',
       "`logs.keepDays` is the number of whole days a run's local copy is kept, counted from each file's last write; at least 1, and 90 when absent. A run that opens a Log handle deletes the traces and logs files of its repository's local copy that were last written longer ago than the window, with their delivery state; newer files stay. An unattended run reads no working-tree setting for it and keeps the default window. A value below 1, or one that is not a whole number, is refused when the configuration loads, naming `logs.keepDays`.",
+      '`logs.keepUnsentDays` applies when records are sent to a server: a local file that still holds an undelivered record is kept this many days instead of `logs.keepDays`; 30 when absent, and never less than `logs.keepDays`.',
+      '`logs.sendSeconds` is the longest a command waits, when it ends, on sending its records; from 1 to 60, and 3 when absent.',
       '`logs.events` declares the repository\'s own log events by name, each `<namespace>.<event>` (lowercase, at most 64 characters; the `vinaya.` namespace is reserved) with at most 20 flat `fields`, each typed `"text"`, `"number"`, `"boolean"`, or a list of words the value must be one of. Every declared field is required; nested values and lists are never a value, and a text value is at most 500 characters. A declaration that breaks a rule is refused at load, naming the entry. A declared event is recorded as one `custom` line; an undeclared or malformed one writes none and records one `operation` refusal (`log.emit`) naming the reason and the field names, never the values. Not a destination, so not read from the default branch only.'
     ],
     example: `{
@@ -1121,6 +1123,14 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     }
   }
 }`
+  },
+  {
+    key: 'missionControl',
+    type: 'object (optional)',
+    semantics: [
+      'When Mission Control shows a silent run as quiet and when as presumed dead, in minutes. `quietMinutes` is 5 when absent and `presumedDeadMinutes` 10. Each is at least 1 and `quietMinutes` is the smaller; a configuration that breaks this is refused. Vinaya Studio reads them from each repository it shows.'
+    ],
+    example: `{ "missionControl": { "quietMinutes": 8, "presumedDeadMinutes": 20 } }`
   },
   {
     key: 'findings',

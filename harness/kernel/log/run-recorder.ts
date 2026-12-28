@@ -276,6 +276,7 @@ export function createRunRecorder(deps: RunRecorderDeps) {
       repoRoot: deps.cwd(),
       destination: { folder: place.folder },
       ...(place.keepDays === undefined ? {} : { keepDays: place.keepDays }),
+      ...(place.keepUnsentDays === undefined ? {} : { keepUnsentDays: place.keepUnsentDays }),
       vinayaHome: join(home, '.vinaya'),
       home,
       provenance: 'governed',

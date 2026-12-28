@@ -96,7 +96,7 @@ export function Screen({ slot, state, children }: { slot: string; state: string;
     <div
       data-slot={slot}
       data-state={state}
-      className='@container flex flex-1 flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:py-5'
+      className='@container mx-auto flex w-full max-w-7xl flex-1 flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:py-5'
     >
       {children}
     </div>
@@ -227,23 +227,30 @@ export const minutesText = (minutes: number): string => durationText(minutes * 6
 
 export const counted = (count: number, noun: string): string => `${countText(count)} ${noun}${count === 1 ? '' : 's'}`
 
-const STATUS_TONES: Partial<Record<FindingStatus, BadgeTone>> = {
-  'proposal waiting': 'warning',
-  accepted: 'success'
-}
+/**
+ * Where a finding stands, in the order it asks for attention: a few words, the badge's tone and the fill of its bar.
+ * A status of `null` means the stored proposals were not read.
+ */
+export const STANDINGS: readonly {
+  status: FindingStatus
+  words: string
+  tone?: BadgeTone
+  fill: 'primary' | 'warning' | 'destructive' | 'success' | 'muted'
+}[] = [
+  { status: 'proposal waiting', words: 'waiting for you', tone: 'primary', fill: 'primary' },
+  { status: 'new', words: 'not looked at', tone: 'warning', fill: 'warning' },
+  { status: 'cause not found', words: 'cause unknown', tone: 'destructive', fill: 'destructive' },
+  { status: 'accepted', words: 'fix accepted', tone: 'success', fill: 'success' },
+  { status: 'dismissed', words: 'dismissed', fill: 'muted' }
+]
+
+export const standingOf = (status: FindingStatus | null) => STANDINGS.find((each) => each.status === status)
 
 export function StatusBadge({ finding }: { finding: Pick<FindingAnswer, 'status' | 'statusWords'> }) {
-  // a new or unknown status has nothing to mark, and its long words wrap as text, where a pill cannot
-  if (finding.status === null || finding.status === 'new') {
-    return (
-      <Text as='span' size='sm' tone='muted'>
-        {finding.statusWords}
-      </Text>
-    )
-  }
+  const standing = standingOf(finding.status)
   return (
-    <Badge variant='status' size='sm' className='whitespace-nowrap' tone={STATUS_TONES[finding.status]}>
-      {finding.statusWords}
+    <Badge variant='status' size='sm' className='whitespace-nowrap' tone={standing?.tone}>
+      {standing?.words ?? finding.statusWords}
     </Badge>
   )
 }
@@ -323,9 +330,17 @@ export function FirstLines({ items }: { items: readonly string[] }) {
 /** A sentence ends at `.`, `!` or `?` followed by a new one; a dot inside a number or a name ends none. */
 const SENTENCE_END = /[.!?](?=\s+[\p{Lu}\p{N}"'(`])/u
 
+/** A first sentence longer than `max` is cut at a colon or semicolon that leaves at least `min` characters before it. */
+const TITLE_BEFORE_LIST = { min: 30, max: 110 }
+
 /** A recorded text cut for display after its first sentence; `rest` is empty when it holds only one. */
 export function firstSentence(text: string): { first: string; rest: string } {
   const end = SENTENCE_END.exec(text)
+  // a title that runs into a list is cut before the list
+  const list = text.search(/[:;] /)
+  if (list >= TITLE_BEFORE_LIST.min && (end?.index ?? text.length) > TITLE_BEFORE_LIST.max) {
+    return { first: `${text.slice(0, list)}.`, rest: text.slice(list + 2).trim() }
+  }
   if (end === null) return { first: text, rest: '' }
   return { first: text.slice(0, end.index + 1), rest: text.slice(end.index + 1).trim() }
 }

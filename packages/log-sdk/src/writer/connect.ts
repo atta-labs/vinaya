@@ -34,6 +34,7 @@ import * as review from './review.js'
 import * as round from './round.js'
 import * as run from './run.js'
 import {
+  DEFAULT_KEEP_UNSENT_DAYS,
   type LogsSetting,
   type PassedSettings,
   resolveSettings,
@@ -91,6 +92,8 @@ export type ConnectOptions = {
   destination?: LogsSetting
   /** Days the local copy is kept; replaces `logs.keepDays` from the settings files, which a passed destination replaces too. */
   keepDays?: number
+  /** Replaces `logs.keepUnsentDays` from the settings files. */
+  keepUnsentDays?: number
   headers?: Record<string, string>
   /** Carried on every record as vinaya.work.ref. */
   workRef?: string
@@ -307,6 +310,7 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
   const passed: PassedSettings = {}
   if (options.destination !== undefined) passed.destination = options.destination
   if (options.keepDays !== undefined) passed.keepDays = options.keepDays
+  if (options.keepUnsentDays !== undefined) passed.keepUnsentDays = options.keepUnsentDays
   if (options.headers !== undefined) passed.headers = options.headers
   if (options.runtimeDir !== undefined) passed.runtimeDir = options.runtimeDir
 
@@ -366,6 +370,7 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
               settings
             }),
             keepDays: settings.keepDays,
+            keepUnsentDays: settings.keepUnsentDays ?? DEFAULT_KEEP_UNSENT_DAYS,
             now: Date.now(),
             keepWriterId: writerId
           })

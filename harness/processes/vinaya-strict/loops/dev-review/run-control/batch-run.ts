@@ -390,6 +390,7 @@ export async function runBatch(
         repoRoot: repoRoot() ?? process.cwd(),
         destination: { folder: place.folder },
         ...(place.keepDays === undefined ? {} : { keepDays: place.keepDays }),
+        ...(place.keepUnsentDays === undefined ? {} : { keepUnsentDays: place.keepUnsentDays }),
         provenance: 'governed'
       })
     } catch {

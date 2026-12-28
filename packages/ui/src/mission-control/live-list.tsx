@@ -756,15 +756,19 @@ export function LiveList({
   // With nothing at work the board is one quiet screen, until someone asks for the whole of it.
   const [whole, setWhole] = useState(false)
   // The screen never swaps under an open task: what was drawn stays until its drawer closes.
-  const calmBefore = useRef(false)
-  if (selection?.open !== true) calmBefore.current = quietScreen && quiet && !compact && !whole && shown === null
-  const calm = calmBefore.current
-  const open = useCallback((repository: string, task: number, button: HTMLButtonElement) => {
-    drawerTrigger.current = button
-    // whoever opens a task from the whole board keeps the whole board, so the row they came from is there on return
-    if (!calmBefore.current) setWhole(true)
-    setSelection({ repository, task, open: true })
-  }, [])
+  const [calmHeld, setCalmHeld] = useState(false)
+  const calm = selection?.open === true ? calmHeld : quietScreen && quiet && !compact && !whole && shown === null
+  // adjusted while rendering, React's own pattern for state that follows other state
+  if (calm !== calmHeld) setCalmHeld(calm)
+  const open = useCallback(
+    (repository: string, task: number, button: HTMLButtonElement) => {
+      drawerTrigger.current = button
+      // whoever opens a task from the whole board keeps the whole board, so the row they came from is there on return
+      if (!calm) setWhole(true)
+      setSelection({ repository, task, open: true })
+    },
+    [calm]
+  )
   const clock = useMemo(() => ({ now, ages }), [now, ages])
   const merged = mergedOf(Object.values(state.repositories), finished, links)
   const waiting = allRows.filter(({ task }) => task.state !== 'merged' && task.state !== 'closed')

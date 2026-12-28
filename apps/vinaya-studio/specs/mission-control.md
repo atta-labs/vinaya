@@ -36,7 +36,7 @@ The story carries the Log's narration and the server clock's silence warnings. I
 
 ## Silence
 
-Silence is a state. A task that has said nothing for five minutes turns amber. At ten minutes it is presumed dead. Every record of a run, the two-minute sign of life the run writes by itself included, moves the task's last sign. Studio works silence out on its own clock, so a task can change state while no record arrives, and a record's arrival alone never turns a task amber or dead. A page that could not read the Log judges no silence: its tasks keep the states last read.
+Silence is a state. A task that has said nothing for five minutes turns amber. At ten minutes it is presumed dead. A repository sets both times with `missionControl.quietMinutes` and `missionControl.presumedDeadMinutes`; five and ten are the values when it names none, and the feed's lines name the minutes in use. Every record of a run, the two-minute sign of life the run writes by itself included, moves the task's last sign. Studio works silence out on its own clock, so a task can change state while no record arrives, and a record's arrival alone never turns a task amber or dead. A page that could not read the Log judges no silence: its tasks keep the states last read.
 
 When the clock sees amber, the feed adds “Quiet for 5 min · last sign <time>”, with the last sign as the clock to the second in the machine's own time zone, followed by the zone's name, or “unknown”. When it sees presumed dead, the feed adds “No sign of life for 10 min · presumed dead”. Both are warning lines. Each identity comes from the task and the time it crossed that threshold. The server remembers an emitted warning after its line ages out of the feed.
 
@@ -224,7 +224,7 @@ When the board has no row to show, under any state, it shows the state's message
 
 **Listening.** While the Log is read and nothing runs, the board says it is listening: Mission Control's radar turns over a line that changes, shown as an agent shows its work: three dots and a light running along the words (`Listening`, `WorkingLine`), in the place of the empty board, or under the tasks that are over or stuck. A screen reader hears the board's own words and not the changing line, which stays put with motion paused or reduced.
 
-With a few rows the rows sit at the top and the footer stays at the window's foot.
+With a few rows the rows sit at the top of the window.
 
 When several repositories disagree, the worst standing is the headline, and each repository's own standing is listed under it; one repository alone has no such list. The header's live hexagon always names the standing. The board's own connection section, with its detail line, each repository's standing and the reconnect control, shows only when there is something to explain: while it reads **Live**, **Live, no task on the board** or **Source-limited** the section is absent, because the hexagon already says it.
 

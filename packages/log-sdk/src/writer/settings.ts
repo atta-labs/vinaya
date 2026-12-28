@@ -23,6 +23,13 @@ const keepDaysSchema = z
   .int({ message: 'must be a whole number of days' })
   .min(1, { message: 'must be at least 1' })
 
+/** How many days a file holding a record not yet delivered is kept, when records are sent somewhere. */
+export const DEFAULT_KEEP_UNSENT_DAYS = 30
+const sendSecondsSchema = z
+  .number({ invalid_type_error: 'must be a number of seconds' })
+  .min(1, { message: 'must be at least 1' })
+  .max(60, { message: 'must be at most 60' })
+
 const logsObject = z
   .object({
     folder: absolutePath('logs.folder').optional(),
@@ -40,6 +47,8 @@ const logsObject = z
     headers: z.record(z.string()).optional(),
     readHeaders: z.record(z.string()).optional(),
     keepDays: keepDaysSchema.optional(),
+    keepUnsentDays: keepDaysSchema.optional(),
+    sendSeconds: sendSecondsSchema.optional(),
     events: z.unknown().optional()
   })
   .strict()
@@ -63,6 +72,8 @@ export type PassedSettings = {
   destination?: LogsSetting
   /** The keep window in days; it replaces the settings files' `logs.keepDays`. */
   keepDays?: number
+  /** Replaces the settings files' `logs.keepUnsentDays`. */
+  keepUnsentDays?: number
   headers?: Record<string, string>
   runtimeDir?: string
 }
@@ -73,6 +84,9 @@ export type ResolvedSettings = {
   runtimeDir: string
   /** Days a local-copy file is kept after its last write. */
   keepDays: number
+  /** Present only when the settings name one. */
+  keepUnsentDays?: number
+  sendSeconds?: number
 }
 
 export type SettingsResult =
@@ -197,5 +211,19 @@ export function resolveSettings(input: {
   // A passed destination replaces the file's `logs`, so the window falls back to the file's own `logs` when none is passed.
   const fileKeepDays = fileLogs === undefined || fileLogs === false ? undefined : fileLogs.keepDays
   const keepDays = passed.keepDays ?? (logs === false ? undefined : logs?.keepDays) ?? fileKeepDays ?? DEFAULT_KEEP_DAYS
-  return { ok: true, settings: { logs, runtimeDir, keepDays }, declarations }
+  const fileSettings = fileLogs === undefined || fileLogs === false ? undefined : fileLogs
+  const chosen = logs === false ? undefined : logs
+  const unsent = passed.keepUnsentDays ?? chosen?.keepUnsentDays ?? fileSettings?.keepUnsentDays
+  const sendSeconds = chosen?.sendSeconds ?? fileSettings?.sendSeconds
+  return {
+    ok: true,
+    settings: {
+      logs,
+      runtimeDir,
+      keepDays,
+      ...(unsent === undefined ? {} : { keepUnsentDays: unsent }),
+      ...(sendSeconds === undefined ? {} : { sendSeconds })
+    },
+    declarations
+  }
 }

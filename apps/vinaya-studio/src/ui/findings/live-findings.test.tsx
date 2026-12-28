@@ -205,8 +205,8 @@ test('time unknown for some cases is said so, never zero', async () => {
       ]
     })
   )
-  expect(text()).toContain('unknown for 3 of 3 times')
-  expect(text()).toContain('at least 5m 00s, unknown for 1 of 3 times')
+  expect(text()).toContain('Time lost not recorded')
+  expect(text()).toContain('at least 5m 00s')
   expect(text()).toContain('not measured')
   expect(text()).not.toContain('Time lost 0')
 })
@@ -311,11 +311,11 @@ test('the coverage line says when the runs were read', async () => {
   expect(text()).toContain(`read at ${at.format(Date.parse('2026-12-07T10:42:00.000Z'))}`)
 })
 
-test('a finding’s first sentence is its link and title, and the rest is kept under it', async () => {
+test('a finding’s first sentence is its link and title, and the rest is on the opened finding', async () => {
   const detail = 'Rounds came back since 0.49.0 began. The cause was not recorded.'
   await show(LiveFindings, 'view=list', answer({ findings: [finding(1, { detail })] }))
   expect(container.querySelector('tbody a')?.textContent).toBe('Rounds came back since 0.49.0 began.')
-  expect(text()).toContain('The cause was not recorded.')
+  expect(text()).not.toContain('The cause was not recorded.')
   await act(async () => root.unmount())
   root = createRoot(container)
   await show(LiveFindings, 'finding=pause%3Ared-ci%3A1', answer({ findings: [finding(1, { detail })] }))
@@ -335,15 +335,33 @@ test('an opened finding shows ten tasks and runs first, and all on request', asy
   expect(text()).toContain('run-11')
 })
 
-test('the overview draws one card a finding, ten first, and never a zero for a time not recorded', async () => {
+test('the overview draws one card a finding, six first, and never a zero for a time not recorded', async () => {
   const findings = [finding(1, { loss: { knownMinutes: 0, missingTimes: 3 } }), ...twelve.slice(1)]
   await show(LiveFindings, '', answer({ findings }))
   const cards = () => container.querySelectorAll('[data-slot="statistics-answer-card"]')
-  expect(cards()).toHaveLength(10)
+  expect(cards()).toHaveLength(6)
   expect(cards()[0]?.textContent).toContain('Not known')
   expect(cards()[0]?.textContent).toContain('3 not known')
   expect(cards()[1]?.textContent).toContain('20m')
   expect(links()).toContain('/?finding=pause%3Ared-ci%3A2')
   await act(async () => button('Show all 12')?.click())
   expect(cards()).toHaveLength(12)
+})
+
+test('a title that runs into a list is cut before the list', async () => {
+  const hosts = Array.from({ length: 12 }, (_, at) => `task ${at + 1} on one host`).join(', ')
+  const detail = `Infrastructure stops began in different tasks on one host; ${hosts}.`
+  await show(LiveFindings, 'view=list', answer({ findings: [finding(1, { detail })] }))
+  expect(container.querySelector('tbody a')?.textContent).toBe(
+    'Infrastructure stops began in different tasks on one host.'
+  )
+})
+
+test('each status some finding has is a filter, and the list follows the one in the address', async () => {
+  const findings = [finding(1), finding(2, { status: 'accepted', statusWords: 'accepted' })]
+  await show(LiveFindings, 'view=list&status=accepted', answer({ findings }))
+  expect(text()).toContain('2 findings. Nobody has looked at 1 of them.')
+  expect(text()).toContain('fix accepted 1')
+  const listed = Array.from(container.querySelectorAll('tbody a'), (a) => a.textContent)
+  expect(listed).toEqual([String(findings[1]?.detail)])
 })

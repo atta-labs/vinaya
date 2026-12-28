@@ -267,10 +267,18 @@ export function resolveStudioRepositories(
   repositories: readonly LaunchRepository[],
   deps: ResolveDeps = {}
 ): StudioRepository[] {
-  return repositories.map((repository) => ({
-    ...repository,
-    source: resolveSource(repository, deps)
-  }))
+  return repositories.map((repository) => {
+    const silence = silenceOf(repository.root)
+    return { ...repository, source: resolveSource(repository, deps), ...(silence ? { silence } : {}) }
+  })
+}
+
+/** The repository's own quiet and presumed-dead times; `undefined` when it names neither or cannot be read. */
+function silenceOf(root: string): StudioRepository['silence'] {
+  const read = readConfig(root)
+  const set = read.ok ? read.config?.missionControl : undefined
+  if (!set) return undefined
+  return { quietMs: (set.quietMinutes ?? 5) * 60_000, deadMs: (set.presumedDeadMinutes ?? 10) * 60_000 }
 }
 
 /** The browser-safe view of the resolved repositories. */

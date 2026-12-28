@@ -45,10 +45,11 @@ import {
   Screen,
   sourcesText,
   StatusBadge,
+  STANDINGS,
+  standingOf,
   useAnswer,
   Words,
   firstSentence,
-  Rest,
   SHOWN_FIRST,
   timeText,
   Band,
@@ -78,6 +79,13 @@ function Label({ children }: { children: string }) {
 
 const CELL = '@max-4xl/tbl:px-4 @max-4xl/tbl:py-1'
 
+/** The time lost in a few words, for one row; how many times have no recorded time is on the opened finding. */
+function shortLost(finding: FindingAnswer): string {
+  const { loss } = finding
+  if (loss === undefined || loss.missingTimes === 0) return lostText(finding)
+  return loss.knownMinutes > 0 ? `at least ${minutesText(loss.knownMinutes)}` : 'not recorded'
+}
+
 function FindingsTable({ findings, hrefOf }: { findings: readonly FindingAnswer[]; hrefOf: (key: string) => string }) {
   const [all, setAll] = useState(false)
   const shown = all ? findings : findings.slice(0, SHOWN_FIRST)
@@ -97,17 +105,16 @@ function FindingsTable({ findings, hrefOf }: { findings: readonly FindingAnswer[
         <TableBody>
           {shown.map((finding) => (
             <TableRow key={finding.key} className='@max-4xl/tbl:flex @max-4xl/tbl:flex-wrap @max-4xl/tbl:py-2'>
-              <TableCell className={`${CELL} @max-4xl/tbl:w-full`}>
-                <Text as='div' size='md' tone='foreground'>
+              <TableCell className={`${CELL} @max-4xl/tbl:w-full @4xl/tbl:w-full @4xl/tbl:max-w-0`}>
+                <Text as='div' size='md' tone='foreground' className='@4xl/tbl:truncate'>
                   <NextLink href={hrefOf(finding.key)} className='wrap-anywhere'>
                     {firstSentence(finding.detail).first}
                   </NextLink>
                 </Text>
-                <Rest>{firstSentence(finding.detail).rest}</Rest>
               </TableCell>
-              <TableCell className={`${CELL} @4xl/tbl:w-52`}>
+              <TableCell className={`${CELL} @4xl/tbl:whitespace-nowrap`}>
                 <Label>Time lost</Label>
-                {lostText(finding)}
+                {shortLost(finding)}
               </TableCell>
               <TableCell className={`${CELL} whitespace-nowrap`}>
                 <Label>How often</Label>
@@ -121,7 +128,7 @@ function FindingsTable({ findings, hrefOf }: { findings: readonly FindingAnswer[
                 <Label>Last seen</Label>
                 {dayText(finding.lastSeen)}
               </TableCell>
-              <TableCell className={`${CELL} @4xl/tbl:w-40`}>
+              <TableCell className={`${CELL} @4xl/tbl:whitespace-nowrap`}>
                 <StatusBadge finding={finding} />
               </TableCell>
             </TableRow>
@@ -137,8 +144,8 @@ function FindingsTable({ findings, hrefOf }: { findings: readonly FindingAnswer[
   )
 }
 
-/** A finding as the Statistics card draws an answer: what it lost, and how much of that is recorded. */
-function findingCard(finding: FindingAnswer, at: number): StatisticsCard {
+/** A finding as the Statistics card draws an answer: what it lost, and how big that is beside the largest loss. */
+function findingCard(finding: FindingAnswer, at: number, largest: number): StatisticsCard {
   const { loss, count } = finding
   const figure =
     loss === undefined
@@ -154,7 +161,10 @@ function findingCard(finding: FindingAnswer, at: number): StatisticsCard {
         : figure === null
           ? 'time lost'
           : 'lost, at least'
-  const share = loss === undefined || count === 0 ? 0 : (count - loss.missingTimes) / count
+  const share = largest > 0 ? (loss?.knownMinutes ?? 0) / largest : 0
+  const tasks = counted(finding.tasks.length, 'task')
+  // where the figure is already the count, the line does not say it again
+  const often = loss === undefined ? `In ${tasks}` : `${counted(count, 'time')} in ${tasks}`
   return {
     id: finding.key,
     number: String(at + 1),
@@ -167,25 +177,34 @@ function findingCard(finding: FindingAnswer, at: number): StatisticsCard {
     note: null,
     coverage: '',
     segments:
-      loss === undefined
-        ? []
-        : [
-            { share, tone: 'warning' },
+      share > 0
+        ? [
+            { share, tone: standingOf(finding.status)?.fill ?? 'muted' },
             { share: 1 - share, tone: 'muted' }
-          ],
-    line: `${counted(count, 'time')} in ${counted(finding.tasks.length, 'task')}, last ${dayText(finding.lastSeen)}. Status: ${finding.statusWords}.`,
+          ]
+        : [],
+    line: `${often}, last ${dayText(finding.lastSeen)}.`,
     notKnown: loss?.missingTimes ?? 0
   }
 }
 
+/** Two rows of three: what a desktop screen holds under the page's head. */
+const CARDS_FIRST = 6
+
 function FindingCards({ findings, hrefOf }: { findings: readonly FindingAnswer[]; hrefOf: (key: string) => string }) {
   const [all, setAll] = useState(false)
-  const shown = all ? findings : findings.slice(0, SHOWN_FIRST)
+  const shown = all ? findings : findings.slice(0, CARDS_FIRST)
+  const largest = Math.max(0, ...findings.map((finding) => finding.loss?.knownMinutes ?? 0))
   return (
-    <Band title='Time lost' line='What happens again, largest loss first.'>
+    <Band title='Time lost' line='Largest loss first. Each bar is its size beside the largest one.'>
       <div className='grid gap-2 @min-[701px]:grid-cols-2 @min-[1200px]:grid-cols-3'>
         {shown.map((finding, at) => (
-          <StatisticsAnswerCard key={finding.key} answer={findingCard(finding, at)} href={hrefOf(finding.key)} />
+          <StatisticsAnswerCard
+            key={finding.key}
+            answer={findingCard(finding, at, largest)}
+            href={hrefOf(finding.key)}
+            badge={<StatusBadge finding={finding} />}
+          />
         ))}
       </div>
       {shown.length < findings.length ? (
@@ -208,14 +227,60 @@ function periodText({ period }: FindingsAnswer): string {
 function Coverage({ answer }: { answer: FindingsAnswer }) {
   const { unknownStartExcluded } = answer.period
   return (
-    <>
-      <Words muted>
-        {answer.repository} · {counted(answer.runsRead, 'run')} read, {answer.runsKept} kept · {periodText(answer)} ·
-        read at {timeText(answer.readAt)}
-        {unknownStartExcluded ? ` · ${counted(unknownStartExcluded, 'run')} with no start left out` : ''}
-      </Words>
-      <Words muted>{sourcesText(answer.sources)}</Words>
-    </>
+    <Words muted>
+      {answer.repository} · {counted(answer.runsRead, 'run')} read, {answer.runsKept} kept · {periodText(answer)} · read
+      at {timeText(answer.readAt)}
+      {unknownStartExcluded ? ` · ${counted(unknownStartExcluded, 'run')} with no start left out` : ''} ·{' '}
+      {sourcesText(answer.sources)} · observed, not a diagnosis
+    </Words>
+  )
+}
+
+const STATUS_PARAM = 'status'
+/** A status as the page address writes it. */
+const slug = (status: string) => status.replaceAll(' ', '-')
+
+/** One sentence that says how bad it is, then a filter for each standing that some finding has. */
+function Standings({
+  findings,
+  chosen,
+  onChoose
+}: {
+  findings: readonly FindingAnswer[]
+  chosen: string
+  onChoose: (status: string) => void
+}) {
+  const held = STANDINGS.map((standing) => ({
+    ...standing,
+    count: findings.filter((finding) => finding.status === standing.status).length
+  })).filter((standing) => standing.count > 0)
+  const unseen = held.find((standing) => standing.status === 'new')?.count ?? 0
+  const waiting = held.find((standing) => standing.status === 'proposal waiting')?.count ?? 0
+  return (
+    <div className='flex flex-col items-start gap-3'>
+      <Text as='p' size='lg' weight='semibold' tone='foreground' className='m-0'>
+        {counted(findings.length, 'finding')}.{unseen ? ` Nobody has looked at ${unseen} of them.` : ''}
+        {waiting ? ` ${counted(waiting, 'fix')} waiting for your decision.` : ''}
+      </Text>
+      {held.length ? (
+        <ToggleGroup
+          type='single'
+          variant='outline'
+          size='sm'
+          aria-label='Status'
+          className='flex-wrap'
+          value={chosen}
+          onValueChange={onChoose}
+        >
+          <ToggleGroupItem value='all'>All {findings.length}</ToggleGroupItem>
+          {held.map((standing) => (
+            <ToggleGroupItem key={standing.status} value={slug(standing.status)}>
+              {standing.words} {standing.count}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      ) : null}
+    </div>
   )
 }
 
@@ -279,6 +344,10 @@ export function LiveFindings() {
     )
   }
   const missed = answer.sources.some((source) => source.source !== 'proposals' && source.state === 'not-read')
+  const status = params.get(STATUS_PARAM) ?? 'all'
+  const listed = answer.findings.filter(
+    (finding) => status === 'all' || (finding.status !== null && slug(finding.status) === status)
+  )
   return (
     <Screen slot='findings' state='read'>
       <Head
@@ -322,7 +391,17 @@ export function LiveFindings() {
           </div>
         }
       >
-        <Words>What the records show happening again. A finding is observed, not a diagnosis.</Words>
+        {answer.findings.length > 0 ? (
+          <Standings
+            findings={answer.findings}
+            chosen={status}
+            onChoose={(next) =>
+              router.replace(addressWith(pathname, params, { [STATUS_PARAM]: next === 'all' ? null : next }), {
+                scroll: false
+              })
+            }
+          />
+        ) : null}
         <Coverage answer={answer} />
       </Head>
       {answer.tooFew ? (
@@ -343,14 +422,14 @@ export function LiveFindings() {
         <NoFindings answer={answer} />
       ) : view === 'list' ? (
         <FindingsTable
-          key={`${answer.repository} ${period}`}
-          findings={answer.findings}
+          key={`${answer.repository} ${period} ${status}`}
+          findings={listed}
           hrefOf={(key) => addressWith(pathname, params, { [FINDING_PARAM]: key })}
         />
       ) : (
         <FindingCards
-          key={`${answer.repository} ${period}`}
-          findings={answer.findings}
+          key={`${answer.repository} ${period} ${status}`}
+          findings={listed}
           hrefOf={(key) => addressWith(pathname, params, { [FINDING_PARAM]: key })}
         />
       )}

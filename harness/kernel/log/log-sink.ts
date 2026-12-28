@@ -2250,7 +2250,7 @@ export function processLocalCopyPlace(repository: string | undefined): LocalCopy
     },
     repository
   )
-  return found === undefined ? undefined : { folder: found.folder, repository, keepDays: found.keepDays }
+  return found === undefined ? undefined : { ...found, repository }
 }
 
 let processSender: LocalCopySender | undefined

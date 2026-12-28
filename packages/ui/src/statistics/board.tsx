@@ -133,7 +133,7 @@ export function StatisticsBoard({
     <div data-slot='statistics-board' data-state={state} className='@container flex flex-1 flex-col'>
       <div
         className={cn(
-          'flex flex-1 flex-col gap-2 p-2 @min-[701px]:gap-4 @min-[701px]:px-7 @min-[701px]:pt-5',
+          'mx-auto flex w-full max-w-7xl flex-1 flex-col gap-2 p-2 @min-[701px]:gap-4 @min-[701px]:px-7 @min-[701px]:pt-5',
           inList && '@min-[701px]:pb-5'
         )}
       >

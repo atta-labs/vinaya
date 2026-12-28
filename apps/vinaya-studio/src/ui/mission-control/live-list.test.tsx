@@ -549,6 +549,37 @@ describe('the counts bar', () => {
   })
 })
 
+describe('the quiet screen', () => {
+  it('keeps the screen under an opened task, and gives the whole board when asked', async () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const saved = { window: globalThis.window, Node: globalThis.Node, document: globalThis.document }
+    Object.assign(globalThis, {
+      window: dom.window,
+      Node: dom.window.Node,
+      document: dom.window.document,
+      IS_REACT_ACT_ENVIRONMENT: true
+    })
+    try {
+      const container = dom.window.document.getElementById('root') as HTMLElement
+      const root = createRoot(container)
+      const state = stateOf([repo('widgets', [task(1, { state: 'needs_a_look' })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, quietScreen: true })))
+      const quiet = () => container.querySelector('[data-slot="quiet-board"]')
+      expect(quiet()).not.toBeNull()
+      const whole = Array.from(container.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('Show the whole board')
+      ) as HTMLButtonElement
+      await act(async () => whole.click())
+      expect(quiet()).toBeNull()
+      expect(container.querySelector('[data-task-row]')).not.toBeNull()
+      await act(async () => root.unmount())
+    } finally {
+      Object.assign(globalThis, saved, { IS_REACT_ACT_ENVIRONMENT: undefined })
+      dom.window.close()
+    }
+  })
+})
+
 describe('choosing a count', () => {
   it("shows only that state's rows, every row again when pressed twice, and never a count of zero", async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>')

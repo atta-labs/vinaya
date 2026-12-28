@@ -356,6 +356,17 @@ function readFinishedFiles(bytes: Buffer): Map<string, number> {
   return sizes
 }
 
+/**
+ * The local-copy files this process wrote, which a send reads again even once the summary lists them: a writer
+ * appends to its open file. Held on the process, so the writer's and the sender's builds see one set.
+ */
+export function writtenHere(): Set<string> {
+  const holder = globalThis as unknown as Record<symbol, Set<string> | undefined>
+  const key = Symbol.for('vinaya.log.written-files')
+  holder[key] ??= new Set()
+  return holder[key]
+}
+
 /** Send immutable, newline-terminated records without taking a writer or sender lock. */
 export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<LocalCopyReport> {
   const directory = join(options.folder, repoSegment(options.repository))
@@ -364,8 +375,15 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
   const report: LocalCopyReport = { sent: 0, setAside: [], failures: [] }
   let stopped = false
   const stop = new AbortController()
+  // A record one pass posted is not posted again by the next pass of the same call.
+  const queued = new Set<string>()
 
-  async function send(): Promise<void> {
+  /**
+   * One pass over the local copy. The `newest` pass takes only the files the summary never listed and the ones
+   * this process wrote, and lists no delivery state: listing that and reading every kept file's size can take
+   * longer than a send's whole deadline, so the newest records leave first.
+   */
+  async function send(newest: boolean): Promise<void> {
     const home = options.home ?? homedir()
     const endpoints = { traces: otlpSignalUrl(options.url, 'traces'), logs: otlpSignalUrl(options.url, 'logs') }
     const endpointHashes = {
@@ -374,9 +392,26 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
     }
     const headers = new Headers(options.headers)
     headers.set('content-type', 'application/json')
-    const files = await list(directory)
+    const summaryPath = join(state, FINISHED_FILES)
+    let summary = new Map<string, number>()
+    let summaryText: string | undefined
     await checkState(state)
-    const entries = await list(state)
+    try {
+      const bytes = await snapshot(summaryPath)
+      if (bytes) {
+        summary = readFinishedFiles(bytes)
+        summaryText = bytes.toString('utf8')
+      }
+    } catch {
+      summary = new Map()
+    }
+    // Without a summary every file is new, and only the full pass can judge each from its markers.
+    if (newest && summary.size === 0) return
+    const own = writtenHere()
+    const files = (await list(directory)).filter(
+      (entry) => !newest || !summary.has(entry.name) || own.has(join(directory, entry.name))
+    )
+    const entries = newest ? [] : await list(state)
     // Receipts are judged by the listing: a record whose `.sent` or rejected receipt is listed is not opened.
     const listed = new Set<string>()
     for (const entry of entries) if (entry.isFile()) listed.add(entry.name)
@@ -418,18 +453,6 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
 
     // One read of the summary replaces two marker opens per finished file. Without a readable summary, a file's
     // own markers say how far it was staged, and the summary is written back from them below.
-    const summaryPath = join(state, FINISHED_FILES)
-    let summary = new Map<string, number>()
-    let summaryText: string | undefined
-    try {
-      const bytes = await snapshot(summaryPath)
-      if (bytes) {
-        summary = readFinishedFiles(bytes)
-        summaryText = bytes.toString('utf8')
-      }
-    } catch {
-      summary = new Map()
-    }
     async function stagedThrough(name: string): Promise<number | undefined> {
       const listedSize = summary.get(name)
       if (listedSize !== undefined) return listedSize
@@ -481,7 +504,7 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
     // The writer (local-copy/file-exporters.ts) numbers one run's files per writer from 0 with one
     // counter shared by both signals, advanced only after a file is created, so a missing index
     // below the highest one seen is a file that was removed.
-    for (const [prefix, positions] of writers) {
+    for (const [prefix, positions] of newest ? [] : writers) {
       let expected = 0
       for (const index of [...positions].sort((a, b) => a - b)) {
         if (stopped || Date.now() >= deadline) return
@@ -500,7 +523,6 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
 
     // Requests start as soon as a record is staged; staging goes on while up to REQUESTS_IN_FLIGHT are answered.
     const queue: Queued[] = []
-    const queued = new Set<string>()
     let staging = true
     let wakeWorkers = () => {}
     let workAvailable = new Promise<void>((resolve) => (wakeWorkers = resolve))
@@ -670,7 +692,8 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
       for (const name of [...new Set([...finished.keys(), ...summary.keys()])].sort()) {
         const size = finished.get(name) ?? (onDisk.has(name) ? undefined : summary.get(name))
         if (size === undefined) continue
-        if (!onDisk.has(name) && !listed.has(markerName(name, 'seen'))) continue
+        // The newest pass listed only some files, so it keeps every other entry as it found it.
+        if (!newest && !onDisk.has(name) && !listed.has(markerName(name, 'seen'))) continue
         summaryFiles[name] = size
       }
       const text = JSON.stringify({ files: summaryFiles })
@@ -705,7 +728,11 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined
-  const work = send().catch(() => {
+  const passes = async () => {
+    await send(true)
+    if (!stopped && Date.now() < deadline) await send(false)
+  }
+  const work = passes().catch(() => {
     if (!stopped) report.failures.push({ reason: 'could not prepare OpenTelemetry delivery' })
   })
   try {

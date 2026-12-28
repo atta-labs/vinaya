@@ -44,7 +44,28 @@ export type LiveStatistics = {
 /** `settled` says whether the figures are whole and fresh, so that everyone may be served the same answer for a while. */
 export type LiveStatisticsReply = { reply: StatisticsReply; settled: boolean }
 
+/** A whole reply as one instance served it, and when its runs were read. */
+export type KeptReply = { at: number; reply: StatisticsReply }
+
+/**
+ * Where the last whole figures are kept for instances that have read nothing yet: a new one serves them at once, with
+ * their age, while its own reading goes on. A failure to load or save only means the reader waits for the reading.
+ */
+export type Keep = {
+  load(key: string, now: number): Promise<KeptReply | null>
+  save(key: string, now: number, kept: KeptReply): Promise<void>
+}
+
+/** The kept reply with its age said on the picture, so old figures are never read as new. */
+function aged({ at, reply }: KeptReply, now: number): StatisticsReply {
+  if (reply.kind !== 'picture' || reply.picture.kind !== 'answers') return reply
+  const { footLine } = reply.picture
+  const age = `Read ${sinceText(now, at)} ago; newer runs are being read.`
+  return { kind: 'picture', picture: { ...reply.picture, footLine: footLine ? `${footLine} ${age}` : age } }
+}
+
 export type LiveStatisticsOptions = {
+  keep?: Keep
   env: Record<string, string | undefined>
   fetchImpl: RunsFetch
   remember?: Remember
@@ -56,6 +77,7 @@ export function createLiveStatistics({
   env,
   fetchImpl,
   remember,
+  keep,
   clock = Date.now,
   waitMs = STATISTICS_WAIT_MS
 }: LiveStatisticsOptions): LiveStatistics {
@@ -118,6 +140,12 @@ export function createLiveStatistics({
       if (!token) return 'not-configured'
       runs ??= open(token)
       if (busy === null && clock() - triedAt >= (failed ? RETRY_MS : STATISTICS_FRESH_MS)) busy = follow(runs)
+      // A project is any name a visitor writes, so only the board and its known answers are kept: a bounded set of keys.
+      const key = project === null ? (answer ?? '') : null
+      if (readAt === 0 && keep && key !== null) {
+        const kept = await keep.load(key, clock()).catch(() => null)
+        if (kept) return { reply: aged(kept, clock()), settled: false }
+      }
       if (readAt === 0) await wait(Math.min(waitMs, FIRST_WAIT_MS))
       else if (clock() - readAt >= STATISTICS_OLD_MS) await wait(waitMs)
       const filters: StatisticsFilters = {
@@ -144,6 +172,7 @@ export function createLiveStatistics({
       const detail = answer === null ? null : presentStatisticsDetail(answer, ...read)
       const reply: StatisticsReply =
         detail === null ? { kind: 'picture', picture: presentStatisticsPicture(...read) } : { kind: 'detail', detail }
+      if (!failed && key !== null) await keep?.save(key, now, { at: readAt, reply }).catch(() => {})
       return { reply, settled: !failed && busy === null }
     },
     settled: async () => {

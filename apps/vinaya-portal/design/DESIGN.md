@@ -80,6 +80,8 @@ Two names mislead. `Text`'s `tone='accent'` is the `ring` variable, the site's a
 | Worn, on the popover colour | The panel of the `compact` switch, so a pick shows on the panel itself |
 | Never | The band of a `Frame` (plain `secondary`), `Card` in every other variant, `ChromeFrame`, `CodeWindow`, `TerminalCommand`, `CodeBlock`, `Table`, dropdown menus, dialogs, sheets, fields, buttons, badges |
 
+A `FrameSurface` with `edged` has a thin line round it in dark, where its own fill barely parts it from the frame behind it. Use it for cards that stand side by side, such as the answer cards of the Brain's Statistics.
+
 A title and a few lines may sit on a material. Logs, code, tables and other dense or mono text may not: put them in a `ChromeFrame` window, or a `flat`, `inset` or `terminal` card. No component takes a material from its call site; `Card texture={false}` only leaves it off. Do not tile a metal picture of your own. A surface must still read when the visitor picks flat, so its border or hairline stays.
 
 A mark carved into a material is `EngravedMark`: fire cuts it when it first comes into view, and again under the pointer where a page allows it. The tile heroes' carved words light on hover from one set of values in `packages/ui/src/lib/engraving.ts`: on a dark page a lit tile's carving turns to light grey with a thin black edge, the fire stays on the tile's rim, and the plate stays as dark as at rest.
