@@ -3,6 +3,7 @@
 // checkout and no disk. Studio's server presents its collected runs through it; the portal's live page also reads
 // through it.
 
+export { findingsOfRuns, type FindingsOfRuns } from './findings'
 export * from './log-runs'
 export * from './present'
 export type { VibeMerge } from './vibe'

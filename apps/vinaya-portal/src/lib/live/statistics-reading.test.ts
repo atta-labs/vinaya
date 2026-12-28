@@ -189,6 +189,31 @@ describe('the live Statistics', () => {
     await statistics.settled()
   }, 12_000)
 
+  it('answers findings from the same runs, with no stored proposal and no status', async () => {
+    const { statistics } = harness({ waitMs: 60_000 })
+    const read = await statistics.findings('7d')
+    if (typeof read === 'string') throw new Error(read)
+    expect(read.answer).toMatchObject({
+      repository: 'atta-labs/vinaya',
+      runsRead: 1,
+      sources: [{ source: 'log-server', state: 'read' }],
+      unreadableProposals: null
+    })
+    for (const finding of read.answer.findings) expect(finding).toMatchObject({ status: null, proposals: [] })
+  })
+
+  it('says findings are still being read, never that there are none', async () => {
+    const { statistics, state } = harness({ waitMs: 1 })
+    let release = () => {}
+    state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    expect(await statistics.findings('7d')).toBe('reading')
+    release()
+    await statistics.settled()
+    expect(await harness({ env: {} }).statistics.findings('7d')).toBe('not-configured')
+  })
+
   it('tells a missing token, an unreachable Log and a Log with no runs apart', async () => {
     const closed = harness({ env: {} })
     expect(await closed.statistics.read(BOARD)).toBe('not-configured')

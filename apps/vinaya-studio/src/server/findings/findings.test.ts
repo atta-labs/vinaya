@@ -3,7 +3,7 @@ import { type CollectOptions, collectSummaries } from '@harness/kernel/telemetry
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
 import { type FindingsConfig, readFindings } from '@harness/kernel/telemetry/findings-live.ts'
 import { decideProposal } from '@harness/workflow/tools/council/store.ts'
-import type { FindingsAnswer } from '../../lib/findings/types.ts'
+import type { FindingsAnswer } from '@vinaya/statistics'
 import { findingsPlaceOf } from '../repositories.ts'
 import { createStatisticsService } from '../statistics/service.ts'
 import { createFindingsRoute } from './route.ts'

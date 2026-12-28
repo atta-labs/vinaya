@@ -10,6 +10,29 @@
 
 export * from './brain'
 export * from './components'
+export { LiveFindings } from './findings/live-findings'
+export {
+  addressWith,
+  Band,
+  Columns,
+  counted,
+  dayText,
+  Head,
+  Lines,
+  lostText,
+  NotRead,
+  ProposalNotices,
+  Reading,
+  Rest,
+  Screen,
+  Section,
+  firstSentence,
+  SHOWN_FIRST,
+  sourcesText,
+  StatusBadge,
+  useAnswer,
+  Words
+} from './findings/parts'
 export * from './footer'
 export * from './lib/color-scheme'
 export { ColorSchemeToggle } from './lib/color-scheme-toggle'

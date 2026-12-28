@@ -160,8 +160,8 @@ export function QuietBoard({
           soon={proposalsHref === undefined}
         />
       </nav>
-      <div className='grid gap-6 lg:grid-cols-12 lg:gap-10'>
-        <section aria-label='Waiting on someone' className='flex min-w-0 flex-col gap-2 lg:col-span-7'>
+      <div className='grid gap-6 lg:grid-cols-2 lg:gap-10'>
+        <section aria-label='Waiting on someone' className='flex min-w-0 flex-col gap-2'>
           <Eyebrow>Waiting on someone</Eyebrow>
           {waitingTotal === 0 ? (
             <Text as='p' size='md' tone='muted'>
@@ -181,7 +181,7 @@ export function QuietBoard({
           </Button>
         </section>
         {merged.length > 0 ? (
-          <section aria-label='Last merged' className='flex min-w-0 flex-col gap-2 lg:col-span-5'>
+          <section aria-label='Last merged' className='flex min-w-0 flex-col gap-2'>
             <Eyebrow>Last merged</Eyebrow>
             <ul aria-label='Last merged tasks' className='flex flex-col'>
               {merged.map((entry) => (

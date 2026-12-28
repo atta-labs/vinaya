@@ -10,7 +10,7 @@ import {
   type ProposalGroup,
   type ProposalRow,
   type ProposalsAnswer
-} from '@/lib/findings/types'
+} from '@vinaya/statistics'
 import {
   addressWith,
   dayText,
@@ -25,7 +25,7 @@ import {
   firstSentence,
   Band,
   counted
-} from '@/ui/findings/parts'
+} from '@vinaya/ui'
 import { ProposalView } from './proposal-view'
 
 /**

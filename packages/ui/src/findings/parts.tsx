@@ -1,25 +1,25 @@
 'use client'
 
+import type { FindingAnswer, FindingStatus, SourceState } from '@vinaya/statistics'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   AlertTitle,
   Badge,
   type BadgeTone,
+  Button,
   Frame,
   FrameSurface,
   Heading,
-  ReadingLog,
   StatePanel,
-  Text,
-  Button,
-  UnreadMark
-} from '@vinaya/ui'
-import { countText, durationText } from '@vinaya/ui/format'
-import { useCallback, useEffect, useState } from 'react'
-import type { FindingAnswer, FindingStatus, SourceState } from '@/lib/findings/types'
+  Text
+} from '../components'
+import { countText, durationText } from '../lib/format'
+import { ReadingLog } from '../brain/reading-log'
+import { UnreadMark } from '../brain/unread-mark'
 
 /**
- * What the Findings and Proposals screens share: reading one of Studio's endpoints, the page's frame, and the words for
+ * What the Findings and Proposals screens share: reading one of their endpoints, the page's frame, and the words for
  * a date, a source and damaged proposal files. Everything an answer holds is drawn as text.
  */
 
@@ -27,6 +27,8 @@ export type Read<T> =
   | { state: 'reading' }
   | { state: 'read'; value: T }
   | { state: 'failed'; status: number | null; message: string; sources: readonly SourceState[] }
+
+const ASK_AGAIN_MS = 3_000
 
 /** Reads `address`; a newer address replaces an older read, and `retry` asks the same one again. */
 export function useAnswer<T>(address: string): { read: Read<T>; retry: () => void } {
@@ -36,11 +38,17 @@ export function useAnswer<T>(address: string): { read: Read<T>; retry: () => voi
   const retry = useCallback(() => setAttempt((made) => made + 1), [])
   useEffect(() => {
     const controller = new AbortController()
+    let again: ReturnType<typeof setTimeout> | undefined
     const answered = (read: Read<T>) => {
       if (!controller.signal.aborted) setHeld({ key, read })
     }
-    fetch(address, { cache: 'no-store', signal: controller.signal })
-      .then(async (response) => {
+    const ask = () =>
+      fetch(address, { cache: 'no-store', signal: controller.signal }).then(async (response) => {
+        // the server is still reading the Log: nothing is shown as none, and it is asked again
+        if (response.status === 202) {
+          again = setTimeout(() => void ask().catch(failed), ASK_AGAIN_MS)
+          return
+        }
         if (response.ok) return answered({ state: 'read', value: (await response.json()) as T })
         const body = (await response.json().catch(() => null)) as {
           error?: string
@@ -49,19 +57,22 @@ export function useAnswer<T>(address: string): { read: Read<T>; retry: () => voi
         answered({
           state: 'failed',
           status: response.status,
-          message: `Studio answered ${response.status}${body?.error ? `: ${body.error}` : ''}`,
+          message: `The server answered ${response.status}${body?.error ? `: ${body.error}` : ''}`,
           sources: body?.sources ?? []
         })
       })
-      .catch((error: unknown) =>
-        answered({
-          state: 'failed',
-          status: null,
-          message: error instanceof Error ? error.message : 'the read failed',
-          sources: []
-        })
-      )
-    return () => controller.abort()
+    const failed = (error: unknown) =>
+      answered({
+        state: 'failed',
+        status: null,
+        message: error instanceof Error ? error.message : 'the read failed',
+        sources: []
+      })
+    void ask().catch(failed)
+    return () => {
+      controller.abort()
+      clearTimeout(again)
+    }
   }, [address, key])
   // an answer to an earlier address is never shown under this one
   return { read: held?.key === key ? held.read : { state: 'reading' }, retry }

@@ -55,7 +55,7 @@ const STATS_LINKS = statisticsPageLinks('/brain/statistics', null)
 const SCREENS = [
   { label: 'Mission Control', href: '/brain/mission-control' },
   { label: 'Statistics', href: '/brain/statistics' },
-  { label: 'Findings' },
+  { label: 'Findings', href: '/brain/findings' },
   { label: 'Proposals' }
 ]
 const nothing = () => {}

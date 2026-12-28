@@ -1,6 +1,9 @@
-import type { StatisticsAnswerId, StatisticsFilters, StatisticsReply } from '@vinaya/statistics'
+import { DEFAULT_THRESHOLDS } from '@harness/kernel/telemetry/findings/findings'
+import { statusWords } from '@harness/kernel/telemetry/findings/status'
+import type { FindingsAnswer, StatisticsAnswerId, StatisticsFilters, StatisticsReply } from '@vinaya/statistics'
 import {
   createLogRuns,
+  findingsOfRuns,
   type LogRuns,
   presentStatisticsDetail,
   presentStatisticsPicture,
@@ -10,7 +13,7 @@ import {
 } from '@vinaya/statistics-reading'
 import { LOG_SERVER_VARIABLE, READ_TOKEN_VARIABLE, recordsBase } from './log-reading'
 import { sinceText } from './standing'
-import { LIVE_REPOSITORY_ID, type LiveFailure, statisticsSinceMs } from './wire'
+import { LIVE_REPOSITORY_ID, type LiveFailure, type LiveFindingsPeriod, statisticsSinceMs } from './wire'
 
 /* The live page's Statistics: every run of the one repository's Log in the period `statisticsSinceMs` gives, summarized once per server instance and answered
    with Studio's own translation. The first read can take over a minute, so a request waits a bounded time and
@@ -37,6 +40,8 @@ export type LiveStatisticsQuery = {
 export type LiveStatistics = {
   /** The board's picture, or one answer opened; the picture too when the answer has no run behind it or is not read yet. */
   read(query: LiveStatisticsQuery): Promise<LiveStatisticsReply | LiveFailure>
+  /** What happens again in those runs; `'reading'` until every run is read once, never an empty answer. */
+  findings(period: LiveFindingsPeriod): Promise<{ answer: FindingsAnswer; settled: boolean } | 'reading' | LiveFailure>
   /** Resolves once the reading under way, if any, has ended. */
   settled(): Promise<void>
 }
@@ -134,12 +139,43 @@ export function createLiveStatistics({
     }
   }
 
+  /** The runs, with a new reading started when the last one is old enough; `null` without the read credential. */
+  function current(): LogRuns | null {
+    const token = env[READ_TOKEN_VARIABLE]
+    if (!token) return null
+    runs ??= open(token)
+    if (busy === null && clock() - triedAt >= (failed ? RETRY_MS : STATISTICS_FRESH_MS)) busy = follow(runs)
+    return runs
+  }
+
   return {
+    async findings(period) {
+      const reading = current()
+      if (reading === null) return 'not-configured'
+      if (readAt === 0 || clock() - readAt >= STATISTICS_OLD_MS) await wait(waitMs)
+      if (readAt === 0) return busy === null ? 'unreachable' : 'reading'
+      const computed = findingsOfRuns(reading.summaries(), period, DEFAULT_THRESHOLDS)
+      const answer: FindingsAnswer = {
+        repository: LIVE_REPOSITORY_ID,
+        readAt: new Date(readAt).toISOString(),
+        ...computed,
+        // Stored proposals are files of the machine that investigated, which this server does not have: no status.
+        findings: computed.findings.map((finding) => ({
+          ...finding,
+          status: null,
+          statusWords: statusWords(null, true),
+          proposals: []
+        })),
+        sources: [
+          { source: 'log-server', state: failed ? 'not-read' : 'read', ...(failed ? { reason: 'not reached' } : {}) }
+        ],
+        unreadableProposals: null
+      }
+      return { answer, settled: !failed && busy === null }
+    },
     async read({ project, answer }) {
-      const token = env[READ_TOKEN_VARIABLE]
-      if (!token) return 'not-configured'
-      runs ??= open(token)
-      if (busy === null && clock() - triedAt >= (failed ? RETRY_MS : STATISTICS_FRESH_MS)) busy = follow(runs)
+      const reading = current()
+      if (reading === null) return 'not-configured'
       // A project is any name a visitor writes, so only the board and its known answers are kept: a bounded set of keys.
       const key = project === null ? (answer ?? '') : null
       if (readAt === 0 && keep && key !== null) {
@@ -157,18 +193,18 @@ export function createLiveStatistics({
       }
       if (readAt === 0) {
         if (busy === null) return 'unreachable'
-        const reach = runs.reach()
+        const reach = reading.reach()
         const since = new Date(statisticsSinceMs(clock())).toISOString()
         const picture = {
           kind: 'reading',
           filters,
-          progress: runs.progress(),
+          progress: reading.progress(),
           ...(reach ? { log: { ...reach, since } } : {})
         } as const
         return { reply: { kind: 'picture', picture }, settled: false }
       }
       const now = clock()
-      const read = [runs.summaries(), filters, now, sources(now)] as const
+      const read = [reading.summaries(), filters, now, sources(now)] as const
       const detail = answer === null ? null : presentStatisticsDetail(answer, ...read)
       const reply: StatisticsReply =
         detail === null ? { kind: 'picture', picture: presentStatisticsPicture(...read) } : { kind: 'detail', detail }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FINDINGS_ROUTE, PROPOSALS_ROUTE } from '../../lib/findings/types.ts'
+import { FINDINGS_ROUTE, PROPOSALS_ROUTE } from '@vinaya/statistics'
 import { createStudioHost, type NextFactory, type StudioHost } from '../host.ts'
 import { BOOTSTRAP_ROUTE, createLaunchSecret } from '../session.ts'
 import { createStatisticsService, type StatisticsServiceDeps } from '../statistics/service.ts'

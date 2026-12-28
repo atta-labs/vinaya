@@ -2,11 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:te
 import { JSDOM } from 'jsdom'
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { FindingAnswer, FindingsAnswer, ProposalAnswer, ProposalRow, ProposalsAnswer } from '@/lib/findings/types'
+import type { FindingAnswer, FindingsAnswer, ProposalAnswer, ProposalRow, ProposalsAnswer } from '@vinaya/statistics'
 import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
 
 mockNextNavigation()
-const { LiveFindings } = await import('./live-findings')
+const { LiveFindings } = await import('@vinaya/ui')
 const { LiveProposals } = await import('@/ui/proposals/live-proposals')
 
 const finding = (n: number, over: Partial<FindingAnswer> = {}): FindingAnswer => ({
@@ -372,4 +372,14 @@ test('with no Log server read, a finding nobody investigated is said to be not l
   expect(text()).toContain('1 finding. Nobody has looked at 1 of them.')
   expect(container.querySelector('tbody')?.textContent).toContain('not looked at')
   expect(text()).not.toContain('not looked at here')
+})
+
+test('drawn without decisions, the screen shows no status, no command and no stored proposal', async () => {
+  const Public = () => <LiveFindings decisions={false} />
+  await show(Public, 'view=list', answer())
+  expect(document.body.textContent).not.toContain('Status')
+  expect(document.body.textContent).not.toContain('Nobody has looked')
+  await show(Public, 'finding=pause%3Ared-ci%3A1', answer())
+  expect(document.body.textContent).not.toContain('Investigate')
+  expect(document.body.textContent).not.toContain('Stored proposals')
 })
