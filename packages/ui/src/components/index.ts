@@ -43,6 +43,7 @@ export {
   MARK
 } from './glyph'
 export { iconMotion, type IconProps, SIGNATURE, swapMotion, useIconStill } from './icon-motion'
+export { MissionControlIcon } from './mission-control-icon'
 export { BrainMark, CENTRED, hexPath, VinayaBrainIcon } from './vinaya-brain-icon'
 export {
   Alert,

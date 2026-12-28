@@ -704,7 +704,9 @@ describe('the Product page', () => {
     ).toEqual(['Empty'])
     expect(states?.querySelectorAll('[data-slot=chrome-frame]')).toHaveLength(1)
     const panels = [...(states?.querySelectorAll('[data-slot=state-panel]') ?? [])]
-    expect(panels.map((panel) => panel.getAttribute('data-state'))).toEqual(['empty'])
+    // an empty board has nothing at work, so it listens in place of a state panel
+    expect(panels).toHaveLength(0)
+    expect(states?.querySelectorAll('[data-board-empty=empty] [data-slot=listening]')).toHaveLength(1)
   })
 })
 

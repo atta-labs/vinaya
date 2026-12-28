@@ -1,0 +1,59 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import { MissionControlIcon, Text } from '../components'
+import { WorkingLine } from './working-line'
+
+/** What the Brain says while nothing runs, one after another. Never records: they carry no time, task or count. */
+export const LISTENING_LINES: readonly string[] = [
+  'Listening to the Log',
+  'Waiting for workers',
+  'Listening for the first record',
+  'Keeping an ear on the repository',
+  'Ready to write down the next round',
+  'Watching for a developer to start',
+  'Waiting for a review to come in',
+  'Nothing running, still listening',
+  'Ears open, pen ready',
+  'The next run appears here by itself'
+]
+/** How long one line stays. */
+const LINE_MS = 4_000
+
+/**
+ * A board with nothing at work: the radar turning, what the screen says about it, and a line that changes, so it reads
+ * as listening and not as broken. Under reduced motion all of it stands still.
+ */
+export function Listening({ title, text }: { title?: string; text?: string }) {
+  const [at, setAt] = useState(0)
+  useEffect(() => {
+    // a random one of the other lines, so the same line never comes twice in a row
+    const next = (now: number) =>
+      (now + 1 + Math.floor(Math.random() * (LISTENING_LINES.length - 1))) % LISTENING_LINES.length
+    const timer = setInterval(() => setAt(next), LINE_MS)
+    return () => clearInterval(timer)
+  }, [])
+  return (
+    <div
+      data-slot='listening'
+      className='flex flex-1 flex-col items-center justify-center gap-5 px-6 py-12 text-center'
+    >
+      <span className='block size-24 text-foreground'>
+        <MissionControlIcon size='fill' />
+      </span>
+      {title ? (
+        <span className='flex max-w-xl flex-col items-center gap-1'>
+          <Text as='span' size='lg' tone='foreground'>
+            {title}
+          </Text>
+          {text ? (
+            <Text as='span' size='md' tone='muted'>
+              {text}
+            </Text>
+          ) : null}
+        </span>
+      ) : null}
+      <WorkingLine words={LISTENING_LINES[at] as string} />
+    </div>
+  )
+}

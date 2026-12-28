@@ -211,6 +211,7 @@ The page always says which of these it is, and a connected socket alone never me
 When the board has no row to show, under any state, it shows the state's message where the rows would stand, under the Tasks heading. It never takes a Log it has not read for an empty one:
 
 - **Read in full, no task** — “No task is on the board.”, adding that a task appears as soon as its run records its first event and leaves one hour after it is merged or closed.
+- **Listening.** While the Log is read and nothing runs, the board says it is listening: Mission Control's radar turns over a line that changes, shown as an agent shows its work: three dots and a light running along the words (`Listening`, `WorkingLine`), in the place of the empty board, or under the tasks that are over or stuck. A screen reader hears the board's own words and not these lines.
 - **Every task has left** — “Every task received has left the board.”, when the page received tasks and the last of them has outlived its hour.
 - **Any other standing** — the standing and that no task was received, such as “Disconnected; no tasks received.”; for a source-limited Log, “No recent task on the board.”
 

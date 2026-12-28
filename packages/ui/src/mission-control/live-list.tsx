@@ -19,6 +19,7 @@ import {
   toneClasses
 } from '../components'
 import { COUNTED_STATES, type CountedState, StateCounts } from '../components/state-counts'
+import { Listening } from '../brain/listening'
 import { ReadingLog } from '../brain/reading-log'
 import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
 import { KeepPlace } from '../lib/keep-place'
@@ -695,6 +696,9 @@ export function LiveList({
   const rows = shown === null ? allRows : allRows.filter(({ task }) => task.state === shown)
   // Nothing read yet: only that it is being read, with no count, notice or control over nothing.
   const reading = allRows.length === 0 && !aged && PANEL_STATES[own.kind] === 'loading'
+  // Read, and nothing at work: the board says it is listening.
+  // A Log read only in part (`source-limited`) is read all the same.
+  const quiet = !reading && counts.running === 0 && (QUIET_STATUSES.includes(own.kind) || own.kind === 'source-limited')
   const { paused: motionPaused } = useMotion()
   const [selection, setSelection] = useState<{ repository: string; task: number; open: boolean } | null>(null)
   const drawerTrigger = useRef<HTMLButtonElement>(null)
@@ -795,15 +799,21 @@ export function LiveList({
           {(view === 'console' ? allRows : rows).length === 0 ? (
             <FrameSurface className='flex flex-col'>
               <div className='flex flex-1 flex-col' data-board-part='list'>
-                <StatePanel
-                  state={aged ? 'empty' : PANEL_STATES[own.kind]}
-                  title={empty.title}
-                  // the connection notice above speaks a failure; this panel only says what it leaves here
-                  role='status'
-                  data-board-empty={aged ? 'aged-off' : own.kind}
-                >
-                  {empty.text}
-                </StatePanel>
+                {quiet ? (
+                  <div role='status' data-board-empty={aged ? 'aged-off' : own.kind} className='flex flex-1 flex-col'>
+                    <Listening title={empty.title} text={empty.text} />
+                  </div>
+                ) : (
+                  <StatePanel
+                    state={aged ? 'empty' : PANEL_STATES[own.kind]}
+                    title={empty.title}
+                    // the connection notice above speaks a failure; this panel only says what it leaves here
+                    role='status'
+                    data-board-empty={aged ? 'aged-off' : own.kind}
+                  >
+                    {empty.text}
+                  </StatePanel>
+                )}
               </div>
             </FrameSurface>
           ) : (
@@ -851,6 +861,8 @@ export function LiveList({
             </ClockContext.Provider>
           )}
         </Frame>
+        {/* the tasks on the board may all be over or stuck: the room under them says the Log is being listened to */}
+        {quiet && !compact && allRows.length > 0 ? <Listening /> : null}
       </KeepPlace>
       <Sheet open={feedOpen} onOpenChange={setFeedOpen}>
         <SheetContent

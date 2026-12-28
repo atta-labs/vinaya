@@ -1,5 +1,6 @@
 import { Text, VinayaBrainIcon } from '../components'
 import { IdleLog } from './idle-log'
+import { WorkingLine } from './working-line'
 
 /**
  * A Brain screen before anything is read: its mark at work, one line, and under it a few light words from the agents
@@ -18,9 +19,7 @@ export function ReadingLog({ label, detail }: { label: string; detail?: string }
         <VinayaBrainIcon size='fill' />
       </span>
       <span className='flex flex-col items-center gap-1'>
-        <Text as='span' size='md' tone='foreground'>
-          {label}
-        </Text>
+        <WorkingLine words={label} timed />
         {detail ? (
           <Text as='span' size='sm' tone='muted'>
             {detail}
