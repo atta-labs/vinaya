@@ -102,6 +102,19 @@ describe('the connected list scope', () => {
   const view = (named: string | null, workflow: 'vinaya-strict' | 'superpowers' | 'gsd' = 'vinaya-strict') =>
     renderToStaticMarkup(createElement(MissionControlLiveView, { state: two, named, workflow, now: NOW }))
 
+  it("points the quiet screen's Statistics card into the demo, with the chosen repository", () => {
+    const out = renderToStaticMarkup(
+      createElement(MissionControlLiveView, {
+        state: stateOf([repo('widgets', [task(1, { state: 'needs_a_look' })])]),
+        named: 'acme/widgets',
+        workflow: 'vinaya-strict',
+        pathname: '/demo/mission-control',
+        now: NOW
+      })
+    )
+    expect(out).toContain('href="/demo/statistics?repository=acme%2Fwidgets"')
+  })
+
   it('shows only the first repository by owner/repo when the address names none, or one the launch lacks', () => {
     for (const named of [null, 'acme/none']) {
       const out = view(named)
