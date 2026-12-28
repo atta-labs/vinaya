@@ -413,6 +413,23 @@ describe('the picture', () => {
       expect(card(picture, 'V5').unknowns[0]?.what).toBe('Tokens of 1 issue')
     })
 
+    test('show what the developer’s work took, from its own runs, and count no work run as a review', () => {
+      const work = review('w1', '10', 3.5, {
+        outcome: U(),
+        totalMs: known(3_600_000),
+        seats: [seat('developer', { models: ['opus'], inputTokens: known(9000), outputTokens: known(1000) })]
+      })
+      const picture = presentStatisticsPicture([run('a'), ...reviews, work], ALL, NOW, READ)
+      if (picture.kind !== 'answers') throw new Error('no answers')
+      expect(picture.coverage.vibe).toBe(5)
+      expect(card(picture, 'V2').bars.map((b) => b.value)).toEqual(['2 issues', '0 issues', '1 issue'])
+      expect(card(picture, 'V7').figure).toContain('10')
+      expect(card(picture, 'V7').unknowns[0]?.what).toBe('Tokens of 2 issues')
+      expect(card(picture, 'V7').line).toContain('1h')
+      expect(values(card(picture, 'V8'))).toEqual(['opus: 1 of 3 issues'])
+      expect(card(picture, 'V8').unknowns[0]?.what).toBe('Model · 2 issues')
+    })
+
     test('belong to the period of their first review, and to no project and no other process', () => {
       expect(card(vibeOf({ ...ALL, period: '30d' }), 'V1').figure).toBe('2/2')
       const none = presentStatisticsPicture([run('a')], ALL, NOW, READ)

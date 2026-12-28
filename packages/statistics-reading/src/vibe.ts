@@ -5,8 +5,9 @@ import { bar, durationWords, median, percent, plural, share, tokenWords } from '
 
 /**
  * Vibe issues: work a person and an agent do together in a chat session, which `vinaya vibe ship` reviews outside the
- * loop. The Log holds one run per review, so every figure here is of the reviews and of the merge records that name the
- * same Issue. Nothing here enters the eleven answers, and what the Log does not hold is named, never guessed.
+ * loop. The Log holds one run per ship, the Developer's work read from the sessions, and one per review, so every
+ * figure here is of those runs and of the merge records that name the same Issue. Nothing here enters the eleven
+ * answers, and what the Log does not hold is named, never guessed.
  */
 
 /** One merge the Log records: the work reference it names, and when. */
@@ -15,7 +16,11 @@ export type VibeMerge = { readonly workRef: string; readonly atMs: number }
 /** The process name a vibe issue's review run is started with. */
 const VIBE_PROCESS = 'vibe'
 
-type Issue = { key: string; reviews: RunSummary[]; firstMs: number }
+type Issue = { key: string; reviews: RunSummary[]; work: RunSummary[]; firstMs: number }
+
+/** Whether a run holds the Developer's work of one ship, not a review: its only seat is the Developer's. */
+export const isVibeWork = (run: RunSummary): boolean =>
+  run.seats.length > 0 && run.seats.every((seat) => seat.seat === 'developer')
 
 /** The Issue number a reference names: a review names `owner/repo#12`, a merge `12`. */
 const issueOf = (workRef: string): string => /(\d+)$/.exec(workRef)?.[1] ?? workRef
@@ -32,22 +37,25 @@ function issuesOf(summaries: readonly RunSummary[], spanMs: number | null, nowMs
     const key = issueOf(run.workRef.value)
     byIssue.set(key, [...(byIssue.get(key) ?? []), run])
   }
-  return [...byIssue]
-    .map(([key, reviews]) => ({ key, reviews, firstMs: Math.min(...reviews.map(startOf)) }))
-    .filter((issue) => spanMs === null || issue.firstMs >= nowMs - spanMs)
+  return (
+    [...byIssue]
+      .map(([key, runs]) => ({
+        key,
+        reviews: runs.filter((run) => !isVibeWork(run)),
+        work: runs.filter(isVibeWork),
+        firstMs: Math.min(...runs.map(startOf))
+      }))
+      // Every figure below is per reviewed issue: work shipped and not yet reviewed waits for its review.
+      .filter((issue) => issue.reviews.length > 0)
+      .filter((issue) => spanMs === null || issue.firstMs >= nowMs - spanMs)
+  )
 }
 
 const NOT_RECORDED: readonly StatisticsUnknown[] = [
   { what: 'What the reviewers found', why: 'a review records neither its verdicts nor its findings' },
-  { what: 'From the first work to the pull request', why: 'a chat session is tied to its Issue only once it ships' },
   { what: 'Work started and never shipped', why: 'an Issue is first recorded when it ships' },
-  {
-    what: 'Tokens and time of the chat session',
-    why: 'one session can work on several Issues, and its turns are not split between them'
-  },
-  { what: 'Model that did the work', why: 'a chat session names the models of its helpers, and seldom its own' },
-  { what: 'Chat sessions per Issue', why: 'only the session that ships is tied to the Issue' },
-  { what: 'Checks that failed', why: 'a review holds no check results' },
+  { what: 'Chat sessions per Issue', why: 'a ship records the work of its branch, not the sessions it was done in' },
+  { what: 'Checks that failed', why: 'work is recorded only once its checks pass' },
   { what: 'Area changed', why: 'a review names no changed files and no project' }
 ]
 
@@ -146,6 +154,27 @@ export function presentVibe(
   }
   const midTokens = median(issueTokens)
   const allTokens = [...seatTokens.values()].reduce((sum, tokens) => sum + tokens, 0)
+
+  // The Developer's work: an Issue with a ship that lacks a figure is left out, never counted as a smaller total.
+  const developerTokens: number[] = []
+  const developerTimes: number[] = []
+  const developerModels = new Map<string, number>()
+  let noWork = 0
+  let noWorkModel = 0
+  for (const issue of issues) {
+    const seats = issue.work.flatMap((run) => run.seats)
+    const each = issue.work.map(tokensOf)
+    if (issue.work.length === 0 || each.some((tokens) => tokens === null)) noWork += 1
+    else developerTokens.push(each.reduce<number>((sum, tokens) => sum + (tokens ?? 0), 0))
+    if (issue.work.length > 0 && issue.work.every((run) => run.totalMs.known))
+      developerTimes.push(issue.work.reduce((sum, run) => sum + (run.totalMs.known ? run.totalMs.value : 0), 0))
+    const named = new Set(seats.flatMap((seat) => seat.models))
+    if (named.size === 0) noWorkModel += 1
+    for (const model of named) developerModels.set(model, (developerModels.get(model) ?? 0) + 1)
+  }
+  const workModels = [...developerModels].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const midWorkTokens = median(developerTokens)
+  const midWorkTime = median(developerTimes)
 
   // Models
   const byModel = new Map<string, number>()
@@ -288,6 +317,27 @@ export function presentVibe(
       ...(busiest
         ? { line: `${busiest[0]} most often: ${countText(busiest[1])} of ${plural(ended.length, 'review')}` }
         : {})
+    }),
+    card('V7', 'What does the work cost?', {
+      figure: midWorkTokens === null ? null : tokenWords(midWorkTokens),
+      figureLabel: 'tokens of the developer for the median issue, cache reads included',
+      bars: [],
+      unknowns:
+        noWork > 0
+          ? [{ what: `Tokens of ${plural(noWork, 'issue')}`, why: 'no record of the work, or no count in it' }]
+          : [],
+      ...(midWorkTime === null ? {} : { line: `The median issue was worked on for ${durationWords(midWorkTime)}` })
+    }),
+    card('V8', 'Which models do the work?', {
+      figure: countText(workModels.length),
+      figureLabel: `${workModels.length === 1 ? 'model' : 'models'} named for the developer`,
+      bars: workModels.map(([model, count]) =>
+        bar(model, `${count} of ${plural(issues.length, 'issue')}`, share(count, issues.length), 'foreground')
+      ),
+      unknowns:
+        noWorkModel > 0
+          ? [{ what: `Model · ${plural(noWorkModel, 'issue')}`, why: 'no record of the work names one' }]
+          : []
     })
   ]
   return {

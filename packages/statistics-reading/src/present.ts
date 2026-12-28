@@ -29,7 +29,7 @@ import {
   type StatisticsUnknown
 } from '@vinaya/statistics'
 import { countText } from '@vinaya/ui/format'
-import { presentVibe, type VibeMerge } from './vibe'
+import { isVibeWork, presentVibe, type VibeMerge } from './vibe'
 import { bar, durationWords, median, percent, plural, share, tokenWords } from './words'
 
 export { median } from './words'
@@ -1201,6 +1201,7 @@ export function presentStatisticsPicture(
           r.testFile === undefined &&
           r.processName.known &&
           r.processName.value === 'vibe' &&
+          !isVibeWork(r) &&
           inPeriod(r, filters.period, nowMs)
       ).length
     },

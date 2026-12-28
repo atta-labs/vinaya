@@ -106,6 +106,7 @@ type World = {
   scanReads: string[]
   sleeps: number[]
   reviews: string[]
+  recorded: Parameters<VibeShipDeps['recordWork']>[0][]
   /** The commit each vibe check judged, and the files its registered checks read there. */
   checkRuns: { commit: string; files: string[] }[]
   /** The published Issues the code host holds, by number. */
@@ -159,6 +160,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
   const scanReads: string[] = []
   const sleeps: number[] = []
   const reviews: string[] = []
+  const recorded: Parameters<VibeShipDeps['recordWork']>[0][] = []
   const checkRuns: { commit: string; files: string[] }[] = []
   const issues = new Map<number, { title: string; body: string }>()
   const reviewed = new Set<string>()
@@ -201,7 +203,8 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
 
   const deps: VibeShipDeps = {
     cwd: work,
-    env: {},
+    // A home of its own: no test reads the session records of whoever runs it.
+    env: { HOME: root },
     runtimeDir: () => runtime,
     remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
     projects: () => REGISTRY,
@@ -343,6 +346,11 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       return { number: 7, url: 'https://example.test/pull/7', state: self.pull.state, head, body: self.pull.body }
     },
     reviewCovers: async (pr, _issue, head) => reviewed.has(`${pr} ${head}`),
+    // What the Developer's recording was handed; `vibe-record.test.ts` proves what it writes.
+    recordWork: async (input) => {
+      recorded.push(input)
+      return `Recorded round ${recorded.length} on Issue ${input.issue}.`
+    },
     out: () => {}
   }
   const self: World = {
@@ -363,6 +371,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     scanReads,
     sleeps,
     reviews,
+    recorded,
     checkRuns
   }
   return self
@@ -442,6 +451,26 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     // The session is marked with the review run's own work reference, `owner/repo#n`.
     expect(w.marks).toEqual([[`atta-labs/vinaya#${ISSUE}`, VIBE_WORKFLOW]])
     expect(tip).toBeDefined()
+  })
+
+  it('records the Developer’s work on the Log after publishing and before the review, with its sources', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude', sources: ['specs/planned.md'] }, w.deps)
+    expect(w.recorded).toEqual([])
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.message).toContain(`Recorded round 1 on Issue ${ISSUE}.`)
+    expect(w.recorded).toHaveLength(1)
+    const [work] = w.recorded
+    expect(work).toMatchObject({
+      issue: ISSUE,
+      repository: 'atta-labs/vinaya',
+      pullRequest: 7,
+      branch: 'feature/shine',
+      head: git(w.work, 'rev-parse', 'HEAD'),
+      sources: ['specs/planned.md']
+    })
+    expect(work?.checks?.endMs).toBeGreaterThanOrEqual(work?.checks?.startMs as number)
+    expect(work?.dispatched?.toMs).toBeGreaterThanOrEqual(work?.dispatched?.fromMs as number)
   })
 
   it('the brief preparation runs at the remote tip, detached', async () => {
