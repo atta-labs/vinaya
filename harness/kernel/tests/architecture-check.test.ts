@@ -253,12 +253,37 @@ describe('the structure check', () => {
     FIXTURE_TIMEOUT
   )
 
+  test(
+    'a test that needs more than five seconds passes',
+    () => {
+      const { root } = fixture()
+      put(
+        root,
+        TEST_PATH,
+        [
+          "import { test } from 'bun:test'",
+          "test('takes six seconds', async () => { await Bun.sleep(6_000) })",
+          ''
+        ].join('\n')
+      )
+      expect(check(root)).toEqual({ status: 0, messages: [] })
+    },
+    FIXTURE_TIMEOUT
+  )
+
   test('fails when Bun exits successfully without a test verdict', () => {
     const { root, base } = fixture()
     put(root, TEST_PATH, 'process.exit(0)\n')
     expect(bun(join(root, 'harness/kernel'), ['test', 'tests/architecture.test.ts']).status).toBe(0)
     expect(bun(root, [RATCHET_PATH, '--compare-base', base]).status).toBe(0)
-    expect(check(root)).toEqual({ status: 1, messages: [expect.stringContaining('ended without an answer')] })
+    expect(check(root)).toEqual({
+      status: 1,
+      messages: [
+        expect.stringContaining(
+          'bun test --timeout=30000 tests/architecture.test.ts from harness/kernel ended without an answer'
+        )
+      ]
+    })
   })
 
   test(
