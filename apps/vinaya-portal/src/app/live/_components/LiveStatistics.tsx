@@ -15,7 +15,7 @@ import {
 import { KeepPlace, StatePanel, StatisticsAnswerPage, StatisticsAnswerTable, StatisticsBoard } from '@vinaya/ui'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { LIVE_STATISTICS_ROUTE, type LiveFailure, STATISTICS_SINCE_TEXT } from '@/lib/live/wire'
+import { LIVE_STATISTICS_ROUTE, type LiveFailure, statisticsSinceText } from '@/lib/live/wire'
 import { useLive } from './live-picture'
 
 /* Statistics on the live Log: the shared board and answer page, fed the finished picture this site's server reads. The
@@ -145,7 +145,7 @@ export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
         <StatisticsAnswerPage
           detail={read.reply.detail}
           links={links}
-          period={STATISTICS_SINCE_TEXT}
+          period={statisticsSinceText(Date.now())}
           onRetry={onRetry}
           retrying={retrying}
         />
@@ -158,7 +158,7 @@ export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
           }
           links={links}
           processChips={false}
-          fixedPeriod={STATISTICS_SINCE_TEXT}
+          fixedPeriod={statisticsSinceText(Date.now())}
           onRetry={onRetry}
           retrying={retrying}
           onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next, shown)}`, { scroll: false })}

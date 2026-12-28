@@ -96,13 +96,17 @@ export function StatisticsBoard({
   const onPick = (picked: string) => change({ ...shown, picked })
   // nothing read: no head, tab or filter stands over figures that are not there
   if (picture.kind === 'reading') {
-    const { progress } = picture
+    const { progress, log } = picture
+    const facts = [
+      log ? `${countText(log.read)} of ${countText(log.total)} records` : null,
+      log?.since
+        ? `from ${new Date(log.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })}`
+        : null,
+      progress ? `${countText(progress.read)} of ${countText(progress.total)} runs` : null
+    ].filter(Boolean)
     return (
       <div data-slot='statistics-board' data-state={state} className='flex flex-1 flex-col'>
-        <ReadingLog
-          label='Reading the Log'
-          detail={progress ? `${countText(progress.read)} of ${countText(progress.total)} runs` : undefined}
-        />
+        <ReadingLog label='Reading the Log' detail={facts.length > 0 ? facts.join(' · ') : undefined} />
       </div>
     )
   }

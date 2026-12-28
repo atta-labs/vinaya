@@ -13,10 +13,9 @@ import {
   createLiveStatistics,
   type LiveStatisticsQuery,
   STATISTICS_FRESH_MS,
-  STATISTICS_OLD_MS,
-  STATISTICS_SINCE_MS
+  STATISTICS_OLD_MS
 } from './statistics-reading'
-import { STATISTICS_SINCE_TEXT } from './wire'
+import { STATISTICS_DAYS, STATISTICS_SINCE_MS, statisticsSinceMs, statisticsSinceText } from './wire'
 
 /* The live page's Statistics, over a records route that answers from records the Log SDK's own writer wrote. */
 
@@ -94,9 +93,14 @@ const stateOf = (picture: StatisticsPicture) =>
   )?.[1]
 
 describe('the live Statistics', () => {
-  it('names on the page the moment its figures start from', () => {
+  it('names on the page the period its figures cover: from the release, then the last days alone', () => {
     const day = new Date(STATISTICS_SINCE_MS).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'UTC' })
-    expect(STATISTICS_SINCE_TEXT).toEndWith(day)
+    const days = STATISTICS_DAYS * 24 * 60 * 60 * 1000
+    const early = STATISTICS_SINCE_MS + days
+    expect(statisticsSinceMs(early)).toBe(STATISTICS_SINCE_MS)
+    expect(statisticsSinceText(early)).toEndWith(day)
+    expect(statisticsSinceMs(early + 1)).toBe(STATISTICS_SINCE_MS + 1)
+    expect(statisticsSinceText(early + 1)).toBe('Last 30 days')
   })
 
   it('answers from the runs of the one repository, asked for with the read token and no redirect', async () => {

@@ -70,7 +70,7 @@ function route(records: { run: string; line: string }[]) {
       }
     })
   }
-  const open = (remember?: Remember, sinceMs?: number) =>
+  const open = (remember?: Remember, sinceMs?: LogRunsOptions['sinceMs']) =>
     createLogRuns({
       recordsUrl: RECORDS,
       headers: HEADERS,
@@ -163,6 +163,20 @@ describe('every run of a Log server, in memory', () => {
     expect(ids(runs)).toEqual(['newer'])
     expect(runs.progress()).toEqual({ read: 1, total: 1 })
     expect(state.asked.some((url) => url.includes('run=older'))).toBe(false)
+  })
+
+  test('does not read the Log from before the period', async () => {
+    const older = await runOf('long-ago')
+    const stretch = [...older, ...Array(RUNS_STRETCH - older.length).fill(filler)]
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const newer = await runOf('newer')
+    // Two full stretches of old records, then the new run; the period starts two days from the old ones.
+    const { state, open } = route([...stretch, ...stretch.map(() => older[0] as (typeof older)[number]), ...newer])
+    const day = 24 * 60 * 60 * 1000
+    const runs = open(undefined, () => Date.now() + 2 * day)
+    await runs.refresh()
+    expect(state.asked.some((url) => url.includes('after=0&limit=1000'))).toBe(false)
+    expect(ids(runs)).toEqual([])
   })
 
   test('is kept for a later reading once its stretch of the Log is full, and never before', async () => {

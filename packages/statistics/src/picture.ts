@@ -145,6 +145,8 @@ export type StatisticsPicture =
       readonly filters: StatisticsFilters
       /** Runs read so far and in all, when the reader knows them. */
       readonly progress: { readonly read: number; readonly total: number } | null
+      /** How much of the Log is read so far, and the day it is read from (`null` for all of it). */
+      readonly log?: { readonly read: number; readonly total: number; readonly since: string | null }
     }
   | {
       readonly kind: 'empty'
