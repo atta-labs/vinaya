@@ -42,7 +42,7 @@ export function Listening({ title, text }: { title?: string; text?: string }) {
       className='flex flex-1 flex-col items-center justify-center gap-5 px-6 py-12 text-center'
     >
       <span className='block size-24 text-foreground'>
-        <MissionControlIcon size='fill' />
+        <MissionControlIcon size='fill' still={still} />
       </span>
       {title ? (
         <span className='flex max-w-xl flex-col items-center gap-1'>

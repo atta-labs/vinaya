@@ -55,10 +55,11 @@ const stored = await finishedRun()
 function harness(options: { records?: string[]; env?: Record<string, string | undefined>; waitMs?: number } = {}) {
   const records = options.records ?? stored
   const asked: { url: string; headers: Record<string, string>; redirect: string }[] = []
-  const state = { now: Date.now(), status: 200, hold: null as Promise<void> | null }
+  // `free` requests are answered before `hold` keeps the rest waiting
+  const state = { now: Date.now(), status: 200, hold: null as Promise<void> | null, free: 0 }
   const fetchImpl: RunsFetch = async (url, init) => {
     asked.push({ url, ...init })
-    if (state.hold) await state.hold
+    if (state.hold && asked.length > state.free) await state.hold
     const query = new URL(url).searchParams
     const after = Number(query.get('after'))
     const page = records.slice(after, after + Number(query.get('limit')))
@@ -160,6 +161,28 @@ describe('the live Statistics', () => {
     await statistics.settled()
     expect((await picture()).kind).toBe('answers')
   })
+
+  it('answers soon while the first read runs, saying how far into the Log it is', async () => {
+    const { statistics, state } = harness()
+    let release = () => {}
+    state.free = 1
+    state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    // the usual wait is far longer: before any figure a request gives up early
+    const late = new Promise<string>((resolve) => setTimeout(resolve, 8_000, 'still waiting'))
+    expect(await Promise.race([statistics.read(BOARD), late])).toMatchObject({
+      settled: false,
+      reply: {
+        picture: {
+          kind: 'reading',
+          log: { read: 0, total: stored.length, since: new Date(statisticsSinceMs(state.now)).toISOString() }
+        }
+      }
+    })
+    release()
+    await statistics.settled()
+  }, 12_000)
 
   it('tells a missing token, an unreachable Log and a Log with no runs apart', async () => {
     const closed = harness({ env: {} })
