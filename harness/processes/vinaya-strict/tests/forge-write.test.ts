@@ -80,6 +80,8 @@ it('gives the reason gh printed when it refuses an Issue write', () => {
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('expected a refused write')
     expect(result.errors.map((error) => error.message)).toEqual([`The forge write failed: ${reason}`])
+    expect(result.cause).toEqual(new Error(`The forge write failed: ${reason}`))
+    expect(String(result.cause)).not.toContain(args[1] as string)
     expect(() => runGhWrite(['issue', 'edit', '42'], args, null, false)).toThrow(`The forge write failed: ${reason}`)
   } finally {
     if (path === undefined) delete process.env.PATH

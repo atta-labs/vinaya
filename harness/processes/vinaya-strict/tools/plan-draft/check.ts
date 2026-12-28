@@ -107,10 +107,28 @@ export type DraftCheckDeps = {
 
 const blocks = (e: CheckError): boolean => e.severity !== 'warning'
 
-function readRepositoryLabel(name: string): boolean {
-  return labelExists('{owner}/{repo}', name, (args) =>
-    execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  )
+/** Resolve the repository in the publishing checkout. The staged clone only carries origin. */
+function repositoryLabelReader(cwd: string): (name: string) => boolean {
+  const gh = (args: string[]) => execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  let target: { repo: string; host: string } | undefined
+  let canListLabels = false
+  return (name) => {
+    if (target === undefined) {
+      const repo = JSON.parse(gh(['repo', 'view', '--json', 'nameWithOwner,url'])) as {
+        nameWithOwner: string
+        url: string
+      }
+      target = { repo: repo.nameWithOwner, host: new URL(repo.url).hostname }
+    }
+    const { repo, host } = target
+    const exists = labelExists(repo, name, (args) => gh([...args, '--hostname', host]))
+    if (!exists && !canListLabels) {
+      // A 404 can conceal the repository or insufficient access to its labels.
+      gh(['api', `repos/${repo}/labels?per_page=1`, '--hostname', host])
+      canListLabels = true
+    }
+    return exists
+  }
 }
 
 /** Cache label reads for one check, including reads of suggested names. */
@@ -604,12 +622,13 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
   const milestoneSource: MilestoneSource | undefined =
     deps.milestoneSource === undefined ? { kind: 'create', ghArgs: [] } : (deps.milestoneSource ?? undefined)
 
+  const cwd = deps.cwd ?? process.cwd()
+  const exists = labelReader(deps.readLabel ?? repositoryLabelReader(cwd))
   const staged = await inStagedRevision(
     draft.revision,
     async () => {
       const tasks: TaskFindings[] = []
       const proposals: CheckError[] = []
-      const exists = labelReader(deps.readLabel ?? readRepositoryLabel)
       const own = draft.singleIssue === true ? null : trancheLabel(draft.tranche)
       for (const task of ordered) {
         const labels = labelFindings(task, own, exists)
@@ -647,7 +666,7 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
       ]
       return { tasks, cross }
     },
-    deps.cwd
+    cwd
   )
 
   if (!staged.ok) {

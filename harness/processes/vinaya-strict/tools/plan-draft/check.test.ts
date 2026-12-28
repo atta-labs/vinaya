@@ -40,6 +40,39 @@ function servePrincipalsConfig(): () => void {
   }
 }
 
+function serveRepositoryLabels(checkout: string, canList: boolean): () => void {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-check-labels-'))
+  const path = process.env.PATH
+  writeFileSync(
+    join(dir, 'gh'),
+    `#!${process.execPath}
+const args = process.argv.slice(2)
+if (args[0] === 'repo' && args[1] === 'view') {
+  const owner = process.cwd() === ${JSON.stringify(checkout)} ? 'upstream' : 'fork'
+  console.log(JSON.stringify({ nameWithOwner: owner + '/sample', url: 'https://github.example/' + owner + '/sample' }))
+} else if (args[0] === 'api' && args[1]?.startsWith('repos/upstream/sample/labels') && args[3] === 'github.example') {
+  if (args[1].endsWith('/vinaya%2Ftier%3A1') || (${canList} && args[1].endsWith('?per_page=1'))) {
+    console.log('{}')
+  } else {
+    console.error('gh: Not Found (HTTP 404)')
+    process.exit(1)
+  }
+} else {
+  const run = Bun.spawnSync(['gh', ...args], { env: { ...process.env, PATH: ${JSON.stringify(path)} } })
+  process.stdout.write(run.stdout)
+  process.stderr.write(run.stderr)
+  process.exit(run.exitCode)
+}
+`,
+    { mode: 0o755 }
+  )
+  process.env.PATH = `${dir}:${path ?? ''}`
+  return () => {
+    process.env.PATH = path
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 const PINNED = ['src/a.ts', 'src/b.ts', 'src/c.ts']
 
 function taskBody(
@@ -186,6 +219,28 @@ describe('the draft check', () => {
     await expect(checkDraft(draft, deps)).rejects.toThrow('forge read timed out')
     expect((await checkDraft(draft, OFFLINE)).blocking).toBe(false)
   })
+
+  for (const canList of [true, false]) {
+    it(`checks labels against the publishing repository when label access is ${canList ? 'available' : 'hidden'}`, async () => {
+      const cwd = process.cwd()
+      const restoreLabels = serveRepositoryLabels(cwd, canList)
+      try {
+        const draft = draftOf(revision, [{}])
+        draft.tasks = draft.tasks.map((task) => ({ ...task, labels: ['tier:1'] }))
+        const { readLabel: _injected, ...deps } = OFFLINE
+        const checked = checkDraft(draft, { ...deps, cwd })
+        if (canList) {
+          expect((await checked).tasks[0]?.findings).toContainEqual(
+            expect.objectContaining({ check: 'plan-draft-label', message: expect.stringContaining('`vinaya/tier:1`') })
+          )
+        } else {
+          await expect(checked).rejects.toThrow('gh: Not Found (HTTP 404)')
+        }
+      } finally {
+        restoreLabels()
+      }
+    })
+  }
 
   beforeEach(() => {
     const tmp = mkdtempSync(join(tmpdir(), 'vinaya-check-fixture-'))

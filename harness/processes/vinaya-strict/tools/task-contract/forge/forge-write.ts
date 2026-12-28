@@ -2358,16 +2358,11 @@ export function runGhWriteOutcome(
       failure?.code ||
       failure?.signal ||
       (failure?.status != null ? `exit status ${failure.status}` : 'no error detail was returned')
+    const message = `The forge write failed: ${reason}`
     return {
       ok: false,
-      cause,
-      errors: [
-        makeCheckError(
-          'forge-write',
-          `The forge write failed: ${reason}`,
-          'Address the reason the forge gave, then re-run the command.'
-        )
-      ]
+      cause: new Error(message),
+      errors: [makeCheckError('forge-write', message, 'Address the reason the forge gave, then re-run the command.')]
     }
   } finally {
     cleanup()
@@ -2382,7 +2377,7 @@ export function runGhWrite(
   quiet = false
 ): void {
   const r = runGhWriteOutcome(ghCmd, ghArgs, bodyResult)
-  if (!r.ok) throw new Error(r.errors.map((error) => error.message).join('\n'))
+  if (!r.ok) throw r.cause
   if (quiet) return
   const url = r.url
   if (json) printJson({ validated: true, written: true, url })

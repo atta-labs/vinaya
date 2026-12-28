@@ -1333,6 +1333,31 @@ describe('build corrects its own plan', () => {
     expect(w.writes).toEqual([])
   })
 
+  for (const protection of ['Principal approval', 'forge-only Issue', 'unreadable Issue list']) {
+    it(`never rebinds a stored draft with ${protection}`, async () => {
+      const w = turnedOn()
+      await refusedPublication(w)
+      const original = { ...(w.plan.draft as PlanDraft), reviewQuestionVersion: 'earlier-version' }
+      w.plan.draft = original
+      if (protection === 'Principal approval') {
+        const seat = w.deps.planner(work, 'codex')
+        await seat.call('plan_approve', { tranche: TRANCHE })
+        seat.close()
+      } else {
+        w.deps.trancheHasIssues = () => {
+          if (protection === 'unreadable Issue list') throw new Error('Issue lookup timed out')
+          return true
+        }
+      }
+      const result = await first(w)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain(protection === 'unreadable Issue list' ? 'Issue lookup timed out' : missingLabel)
+      expect(w.plan.draft).toBe(original)
+      expect(revisions(w)).toBe(0)
+      expect(w.writes).toEqual([])
+    })
+  }
+
   it('never revises a plan after a check that could not run', async () => {
     const w = turnedOn()
     await refusedPublication(w)
@@ -1366,6 +1391,28 @@ describe('build corrects its own plan', () => {
     expect(recordOf().checkCorrections).toBe(1)
     expect(w.writes).toEqual([1, 2])
   })
+
+  for (const changed of [false, true]) {
+    it(`continues a clean plan after an interrupted correction ${changed ? 'changed the draft' : 'left the draft intact'}`, async () => {
+      const w = turnedOn()
+      revising(w, () => {
+        if (changed) {
+          const draft = w.plan.draft as PlanDraft
+          w.plan.draft = { ...draft, tasks: draft.tasks.map((task) => ({ ...task, labels: ['vinaya/tier:1'] })) }
+        }
+        return 'interrupted'
+      })
+      await refusedPublication(w)
+      expect((await first(w)).message).toContain('The Planner dispatch on codex failed')
+      w.answers.checkFindings = []
+      const result = await first(w)
+      expect(result.kind, result.message).toBe('started')
+      expect(revisions(w)).toBe(1)
+      expect(rounds(w)).toBe(changed ? 2 : 1)
+      expect(recordOf().revising).toBeUndefined()
+      expect(w.writes).toEqual([1, 2])
+    })
+  }
 })
 
 describe('a document with a long file name', () => {

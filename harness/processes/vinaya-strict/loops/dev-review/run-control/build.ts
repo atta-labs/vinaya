@@ -142,6 +142,7 @@ type Revision = {
   /** The review rounds spent when the correction began: a round spent since makes the findings out of date. */
   round: number
   findings: string[]
+  source?: 'check'
 }
 
 /**
@@ -433,7 +434,7 @@ async function planDocument(deps: BuildDeps, doc: Document, tranche: string, age
  * own draft, or one a person revised without it. The review then reads the document itself, never the Planner's
  * account of it, and the fingerprint covers it.
  */
-async function bindDocument(seat: PlannerSeatClient, record: BuildRecord, text: string) {
+async function bindDocument(deps: BuildDeps, seat: PlannerSeatClient, record: BuildRecord, text: string) {
   const { tranche } = record
   const stored = await readDraft(seat, tranche)
   if (stored === null)
@@ -449,6 +450,12 @@ async function bindDocument(seat: PlannerSeatClient, record: BuildRecord, text: 
     )
   }
   if (draft.scopeDocument === text && draft.reviewQuestionVersion === PLAN_REVIEW_QUESTION_VERSION) return draft
+  const status = await readReviewStatus(seat, tranche)
+  if (status.principalApproved || hasPublishedIssues(deps, draft)) {
+    const stopped = `The plan \`${tranche}\` is already approved by the Principal or has published Issues, so its stored document and review version cannot be updated by build`
+    const checked = await checkWholePlan(seat, tranche)
+    return refuse(checked.ok ? `${stopped}.` : refusalText(stopped, checked))
+  }
   const bound = { ...draft, scopeDocument: text, reviewQuestionVersion: PLAN_REVIEW_QUESTION_VERSION }
   await callPlanner(seat, 'plan_draft_submit', bound, `Storing the plan \`${tranche}\` with its document was refused`)
   return bound
@@ -520,7 +527,7 @@ async function revisePlan(
     record.planning = null
     writeRecord(deps, record)
   }
-  const revised = await bindDocument(seat, record, text)
+  const revised = await bindDocument(deps, seat, record, text)
   delete record.revising
   writeRecord(deps, record)
   if (draftFingerprint(revised) === revision.from) {
@@ -570,6 +577,16 @@ type Reviewed = {
   automaticHold?: BuildResult
 }
 
+async function readReviewStatus(seat: PlannerSeatClient, tranche: string): Promise<ReviewStatus> {
+  const reading = await callPlanner(
+    seat,
+    'plan_review_status',
+    { tranche },
+    `The review of \`${tranche}\` could not be read`
+  )
+  return reading.status as ReviewStatus
+}
+
 async function checkWholePlan(seat: PlannerSeatClient, tranche: string) {
   const answer = await seat.call('plan_draft_check', { tranche })
   if (!answer.ok && (answer.findings ?? []).length === 0) {
@@ -603,7 +620,7 @@ async function checkAndReview(
   const { tranche } = record
   const again = `run \`${againCommand(record)}\` again; no second Planner starts.`
   const revise = `Revise the stored plan with the Planner's tools, then ${again}`
-  let draft = await bindDocument(seat, record, text)
+  let draft = await bindDocument(deps, seat, record, text)
   const blocked = (findings: readonly StoredFinding[]) =>
     `The plan review of \`${tranche}\` has blocking findings, so nothing waits for approval:\n${findings.map(findingLine).join('\n')}\n${revise}`
   /** A plan is revisable only while it has neither the Principal's approval nor an Issue. */
@@ -619,14 +636,7 @@ async function checkAndReview(
 
   let fingerprint = ''
   while (true) {
-    const reading = await callPlanner(
-      seat,
-      'plan_review_status',
-      { tranche },
-      `The review of \`${tranche}\` could not be read`
-    )
-    const status = reading.status as ReviewStatus
-    const forceReview = record.reviewAfterCorrection === status.roundsSpent
+    const status = await readReviewStatus(seat, tranche)
     let check: ReturnType<typeof checkWholePlan> | undefined
     const readCheck = () => (check ??= checkWholePlan(seat, tranche))
     const interrupted = record.revising
@@ -639,10 +649,18 @@ async function checkAndReview(
         delete record.revising
         writeRecord(deps, record)
       } else if (stopUnlessAllowed(deps, '') === null) {
-        // An interrupted correction may resume only while the check and the Issue read still answer.
-        await readCheck()
-        if (!hasPublishedIssues(deps, draft)) {
-          draft = await revisePlan(deps, seat, record, draft, text, interrupted)
+        const current = await readCheck()
+        const checkDriven = interrupted.source === 'check' || record.reviewAfterCorrection === interrupted.round
+        if (checkDriven && current.ok) {
+          delete record.revising
+          if (draftFingerprint(draft) === interrupted.from) delete record.reviewAfterCorrection
+          writeRecord(deps, record)
+        } else if (!hasPublishedIssues(deps, draft)) {
+          const revision =
+            checkDriven && !current.ok
+              ? { ...interrupted, findings: (current.findings ?? []).map((finding) => `- ${finding}`) }
+              : interrupted
+          draft = await revisePlan(deps, seat, record, draft, text, revision)
           continue
         }
       }
@@ -679,12 +697,13 @@ async function checkAndReview(
       draft = await revisePlan(deps, seat, record, draft, text, {
         from: draftFingerprint(draft),
         round: status.roundsSpent,
-        findings: findings.map((f) => `- ${f}`)
+        findings: findings.map((f) => `- ${f}`),
+        source: 'check'
       })
       continue
     }
     fingerprint = checked === null ? status.fingerprint : String(checked.result.fingerprint)
-    if (status.approved && !forceReview) break
+    if (status.approved && record.reviewAfterCorrection !== status.roundsSpent) break
     const judged = status.roundsSpent > 0 && !status.stale && !status.approved
     const granted = status.decisions.some(
       (d) =>
