@@ -9,7 +9,7 @@ import {
   DevProcessIcon,
   CliIcon
 } from './harness'
-import { LogIcon, NarrationIcon, TelemetryIcon, StudioIcon, SelfImprovementIcon, ConfigurationIcon } from './features'
+import { LogIcon, NarrationIcon, TelemetryIcon, RunBrainIcon, SelfImprovementIcon, ConfigurationIcon } from './features'
 import {
   IntegrationIcon,
   ThinkingIcon,
@@ -70,7 +70,7 @@ export const ELEMENT_ICONS = {
   'archivist-and-improver': ArchivistAndImproverIcon,
   log: LogIcon,
   telemetry: TelemetryIcon,
-  studio: StudioIcon,
+  'run-brain': RunBrainIcon,
   'self-improvement': SelfImprovementIcon,
   findings: FindingsIcon,
   proposals: ProposalsIcon,
@@ -128,7 +128,7 @@ const DOCS_PAGE: Record<string, Element> = {
   '/docs/features': 'features',
   '/docs/features/log': 'log',
   '/docs/features/telemetry': 'telemetry',
-  '/docs/features/brain/run': 'studio',
+  '/docs/features/brain/run': 'run-brain',
   '/docs/features/proposals': 'self-improvement',
   '/docs/features/configuration': 'configuration',
   '/docs/features/configuration/the-file-and-its-keys': 'configuration',

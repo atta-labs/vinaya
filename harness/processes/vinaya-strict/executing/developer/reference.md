@@ -242,7 +242,7 @@ The short version's **You never** list holds; these are the ones that need a rea
 - **Write status.** Status is derived from the forge. You never edit a status field or the tranche file — opening the branch/PR and merging are the transitions.
 - **Skip permission prompts** (e.g. a "dangerously skip permissions" flag) unless the brief authorizes it.
 - **Modify another Developer's in-progress worktree.** Each task has its own worktree; cross-worktree changes create conflicts that are hard to untangle.
-- **Commit a new file whose sole purpose is a report, finding, or audit summary.** A one-off deliverable — a coverage report, an audit result, a findings writeup — goes in the PR body or an Issue/PR comment, not a new repo file. This has already broken Vinaya Studio once (a committed audit deliverable was silently parsed as a broken tranche by the Studio loader).
+- **Commit a new file whose sole purpose is a report, finding, or audit summary.** A one-off deliverable — a coverage report, an audit result, a findings writeup — goes in the PR body or an Issue/PR comment, not a new repo file. This has already broken Vinaya Brain once (a committed audit deliverable was silently parsed as a broken tranche by the Brain loader).
 
 ---
 

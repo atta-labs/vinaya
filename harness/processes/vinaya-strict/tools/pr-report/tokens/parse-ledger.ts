@@ -14,7 +14,7 @@ import type { LedgerRow } from '../../task-contract/types'
  * Pure: no I/O. The caller reads the file contents and hands them in.
  *
  * Tolerant by design: a malformed row is skipped rather than throwing, so a
- * typo does not crash Studio's display of a tranche's other rows.
+ * typo does not crash the Brain's display of a tranche's other rows.
  */
 export function parseLedger(md: string): LedgerRow[] {
   const rows = readMarkdownTable(md, /^#{1,6}\s+Token\s+ledger\b/i)

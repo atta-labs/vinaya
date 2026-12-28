@@ -19,7 +19,7 @@ Vinaya is **agent-agnostic and tool-agnostic.** The roles below describe *what a
 ## 1. Vinaya is two things sharing one name (don't confuse them)
 
 - **Vinaya the model** — this operating model: the governance/flow constitution. It lives at the process folder `harness/processes/vinaya-strict/` (the model exists once, there only) and governs the whole repo. *This skill is the model.*
-- **Vinaya the product** — a deployed UI (**Studio**) that *visualizes* a repo's Vinaya execution, plus the CLI that lays the Vinaya structure into any repo. That product is **Vinaya**. The CLI and Studio are maintained as separate source trees, in separate repositories — an adopter installing Vinaya gets the CLI; Studio, where it runs, is a hosted or self-run separate deployment, not something this project's own repo layout says anything about.
+- **Vinaya the product** — a deployed UI (**Brain**) that *visualizes* a repo's Vinaya execution, plus the CLI that lays the Vinaya structure into any repo. That product is **Vinaya**. The CLI and the Brain are maintained as separate source trees, in separate repositories — an adopter installing Vinaya gets the CLI; the Brain, where it runs, is a hosted or self-run separate deployment, not something this project's own repo layout says anything about.
 
 When someone says "Vinaya," default to the model unless the context is clearly the product (the UI, the website, the scaffolder).
 

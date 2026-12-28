@@ -21,7 +21,7 @@ import {
 import { withoutHomeName, withoutHomeNames } from './home-name'
 
 /* The live page's one way to the Log. It holds a single Mission Control picture of a single repository per server
-   instance, read with Studio's own reading, and brings it up to date when a request finds it old. It keeps no timer, so
+   instance, read with the Brain's own reading, and brings it up to date when a request finds it old. It keeps no timer, so
    it runs in a function that sleeps between requests. The repository and the records route are fixed in this file. */
 
 /** The environment variable that holds the Log's read token, as the repository's own configuration names it. */

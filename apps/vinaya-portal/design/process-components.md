@@ -15,7 +15,7 @@ One hue per stage family, each a theme variable. There are no tone variables and
 | `exec` | `chart-4` | loop, gates, merge |
 | `retro` | `chart-2` | archive, Improver |
 | `hot` | `destructive` | vibe issue |
-| `log` | `primary` | the Log, Studio |
+| `log` | `primary` | the Log, the Brain |
 | `neutral` | `muted-foreground` | cards that belong to no stage |
 
 ## 2. The data
@@ -37,7 +37,7 @@ One hue per stage family, each a theme variable. There are no tone variables and
 ## 3. The diagram (`diagram/`)
 
 - **FlowOnlyDiagram** `{ flow, scale? }` and **WholeProcessDiagram** (`ProcessFlows.tsx`) are what a page renders: still pictures, nothing in them is picked or played.
-- **ProcessDiagram** `{ drawn, scale? }` stacks the stage components of `stages.tsx`, with the Log and Studio side by side under them. `drawn` is one flow, or `all`. Arrows are `react-archer` relations (`links.tsx`). Nodes and arrows are data in `nodes.ts`; each declares `flows`, the flows that pass through it, and only those of the drawn flow are drawn.
+- **ProcessDiagram** `{ drawn, scale? }` stacks the stage components of `stages.tsx`, with the Log and the Brain side by side under them. `drawn` is one flow, or `all`. Arrows are `react-archer` relations (`links.tsx`). Nodes and arrows are data in `nodes.ts`; each declares `flows`, the flows that pass through it, and only those of the drawn flow are drawn.
 - **DiagramCard** `{ node }` is one card. The small drawings inside a card come from `mocks.tsx`, picked by the node's `mock`.
 - The frames light as the reader scrolls to them, and stay lit.
 - A change to a layer in `stages.tsx` reaches every diagram that draws it.

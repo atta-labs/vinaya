@@ -9,7 +9,7 @@
  *
  * Returns `null` when none of the above yields a token — `fetchForgeFacts`
  * then short-circuits to the graceful no-token snapshot. We never throw here;
- * the brief's degradation trap is explicit: Studio must render before GitHub
+ * the brief's degradation trap is explicit: The Brain must render before GitHub
  * is reachable.
  *
  * SERVER-ONLY. This module imports `node:child_process` to invoke the local

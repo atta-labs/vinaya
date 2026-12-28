@@ -150,7 +150,7 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
       'apps/cli/',
       'apps/log-server/package.json',
       'apps/vinaya-portal/package.json',
-      'apps/vinaya-studio/package.json'
+      'apps/vinaya-brain/package.json'
     ],
     trigger: 'content'
   },

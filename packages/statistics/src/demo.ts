@@ -5,9 +5,9 @@ import type { StatisticsAnswerDetail, StatisticsAnswerId, StatisticsPicture } fr
 /**
  * The demo's Statistics: the real answers to a made-up Log. The Log holds the runs the Mission Control mock plays
  * (`MOCK_RUNS` in `@vinaya/mission-control`) and the weeks of finished runs before them; it was written with the Log
- * SDK, read by the harness's collector and answered by Studio's own translation, so nothing here is a figure anyone
+ * SDK, read by the harness's collector and answered by the Brain's own translation, so nothing here is a figure anyone
  * typed. A landing page shows it beside the Mission Control mock, and the two agree. `demo-answers.json` is generated
- * by Studio's `scripts/demo-statistics.ts`: run that again when the mock's runs change.
+ * by the Brain's `scripts/demo-statistics.ts`: run that again when the mock's runs change.
  */
 
 type Shown = Omit<Extract<StatisticsPicture, { kind: 'answers' }>, 'filters'>

@@ -2,7 +2,7 @@
  * The closed lists of evidence the Log records name: pause causes, ruling kinds, review finding
  * categories and each refusing check's refusal reasons. Every list ends in `other` (evidence, no
  * category yet) and `unknown` (no evidence). Plain constants and types only: the harness, the Log
- * server and Studio follow this file through the contract entry, so it imports nothing.
+ * server and the Brain follow this file through the contract entry, so it imports nothing.
  */
 
 /** Why a run paused, as the Engine's own pause sites and error classes name it. */

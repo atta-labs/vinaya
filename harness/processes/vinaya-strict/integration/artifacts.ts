@@ -2651,7 +2651,7 @@ export function buildInitOps(ctx: InitContext): Op[] {
  * `commands/init.ts`), never modeled as an `Op` here, and deliberately not
  * recorded in the ownership manifest: the registry is adopter-declared data,
  * not vinaya-owned scaffolding, so `eject` does not reverse it. Vinaya
- * Studio's tranche board reads it.
+ * the Brain's tranche board reads it.
  *
  * Existing repos keep whatever `project:*` labels they already have; nothing
  * deletes a forge label that may be in use elsewhere.

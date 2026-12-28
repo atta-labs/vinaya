@@ -72,7 +72,7 @@ function useActiveFrames(box: React.RefObject<HTMLDivElement | null>) {
 
 /**
  * One flow's part of the process, or all of it, as a still picture at its natural size: the stage components stacked in
- * order, then the Log and Studio side by side under them. Arrows are react-archer relations (`links.tsx`); the ones
+ * order, then the Log and the Brain side by side under them. Arrows are react-archer relations (`links.tsx`); the ones
  * into observability end at the flow's right edge.
  */
 export function ProcessDiagram({

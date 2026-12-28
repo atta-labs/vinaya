@@ -61,7 +61,7 @@ export function DiagramFrame({
 }
 
 /** An arrow's colour, the same as the frames it joins: the ring at 70% for every stage arrow (no stage hue), muted for
- * the arrows into the Log and Studio. */
+ * the arrows into the Log and the Brain. */
 const toneColor = (t: DiagramTone) =>
   t === 'neutral' ? 'var(--muted-foreground)' : 'color-mix(in oklab, var(--ring) 70%, transparent)'
 

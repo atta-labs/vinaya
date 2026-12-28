@@ -17,7 +17,7 @@ export interface VinayaFooterProps {
   logoMarkup?: string | null
   /**
    * The site the footer's pages live on: empty for the Vinaya site itself, which links them by path, or the site's
-   * address for an app served elsewhere, such as Studio on the user's own machine.
+   * address for an app served elsewhere, such as the Brain on the user's own machine.
    */
   siteUrl?: string
   /** Where "Vinaya Brain" leads: the site's Brain page, or the running Brain itself. */

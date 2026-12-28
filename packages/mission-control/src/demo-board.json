@@ -10010,11 +10010,11 @@
           "title": "Terminal keeps its place while you read",
           "trackerUrl": "https://github.com/atta-labs/vinaya/issues/2604",
           "tracker": "github",
-          "group": "studio-canvas-v1",
+          "group": "brain-canvas-v1",
           "milestone": "Mission Control",
           "sources": [
-            "apps/vinaya-studio/specs/mission-control.md",
-            "apps/vinaya-studio/specs/studio.md",
+            "apps/vinaya-brain/specs/mission-control.md",
+            "apps/vinaya-brain/specs/brain.md",
             "docs/design/terminal.md"
           ],
           "startedAt": 0,
@@ -10858,7 +10858,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/vinaya-studio/specs/mission-control.md",
+        "Reading apps/vinaya-brain/specs/mission-control.md",
         null
       ],
       [
@@ -10868,7 +10868,7 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/vinaya-studio/specs/mission-control.md in 1.7s",
+        "Finished reading apps/vinaya-brain/specs/mission-control.md in 1.7s",
         null
       ],
       [
@@ -14014,7 +14014,7 @@
           "tracker": "github",
           "group": "statistics-otel-v1",
           "milestone": "Statistics",
-          "sources": ["apps/vinaya-studio/specs/statistics.md", "docs/specs/run-summaries.md"],
+          "sources": ["apps/vinaya-brain/specs/statistics.md", "docs/specs/run-summaries.md"],
           "startedAt": 0,
           "roundLimit": 3,
           "ran": { "release": "0.50.0", "engine": "vinaya 0.1.0", "loop": "vinaya-strict", "rules": "0.50.0" },
@@ -15211,7 +15211,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/vinaya-studio/specs/statistics.md",
+        "Reading apps/vinaya-brain/specs/statistics.md",
         null
       ],
       [
@@ -15221,7 +15221,7 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/vinaya-studio/specs/statistics.md in 1.2s",
+        "Finished reading apps/vinaya-brain/specs/statistics.md in 1.2s",
         null
       ],
       [
@@ -15231,7 +15231,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/studio/src/statistics/summary.ts",
+        "Reading apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15241,7 +15241,7 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/studio/src/statistics/summary.ts in 1.6s",
+        "Finished reading apps/brain/src/statistics/summary.ts in 1.6s",
         null
       ],
       [24, 23171, "vinaya.step.started", "working", "Developer", 1, "Searching summary", null],
@@ -15253,7 +15253,7 @@
         "working",
         "Developer",
         1,
-        "Editing apps/studio/src/statistics/summary.ts",
+        "Editing apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15263,19 +15263,10 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/statistics/summary.ts in 3.3s",
+        "Finished editing apps/brain/src/statistics/summary.ts in 3.3s",
         null
       ],
-      [
-        42,
-        41343,
-        "vinaya.step.started",
-        "working",
-        "Developer",
-        1,
-        "Reading apps/studio/src/statistics/store.ts",
-        null
-      ],
+      [42, 41343, "vinaya.step.started", "working", "Developer", 1, "Reading apps/brain/src/statistics/store.ts", null],
       [
         44,
         43360,
@@ -15283,19 +15274,10 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/studio/src/statistics/store.ts in 2.0s",
+        "Finished reading apps/brain/src/statistics/store.ts in 2.0s",
         null
       ],
-      [
-        51,
-        50428,
-        "vinaya.step.started",
-        "working",
-        "Developer",
-        1,
-        "Editing apps/studio/src/statistics/store.ts",
-        null
-      ],
+      [51, 50428, "vinaya.step.started", "working", "Developer", 1, "Editing apps/brain/src/statistics/store.ts", null],
       [
         56,
         55691,
@@ -15303,7 +15285,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/statistics/store.ts in 5.3s",
+        "Finished editing apps/brain/src/statistics/store.ts in 5.3s",
         null
       ],
       [
@@ -15313,7 +15295,7 @@
         "working",
         "Developer",
         1,
-        "Editing apps/studio/src/statistics/summary.test.ts",
+        "Editing apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15323,7 +15305,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/statistics/summary.test.ts in 4.1s",
+        "Finished editing apps/brain/src/statistics/summary.test.ts in 4.1s",
         null
       ],
       [69, 68600, "vinaya.step.started", "working", "Developer", 1, "Type-checking bun run typecheck", null],
@@ -15344,7 +15326,7 @@
         "working",
         "Developer",
         1,
-        "Running tests bun test apps/studio/src/statistics/summary.test.ts",
+        "Running tests bun test apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15354,7 +15336,7 @@
         "done",
         "Developer",
         1,
-        "Finished running tests bun test apps/studio/src/statistics/summary.test.ts in 7.7s",
+        "Finished running tests bun test apps/brain/src/statistics/summary.test.ts in 7.7s",
         null
       ],
       [97, 96857, "vinaya.agent.confidence_stated", "working", "Loop", 1, "Round 1: confidence stated as 70.", null],
@@ -15406,7 +15388,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/statistics/summary.ts",
+        "Reading apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15416,7 +15398,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/statistics/summary.ts in 1.6s",
+        "Finished reading apps/brain/src/statistics/summary.ts in 1.6s",
         null
       ],
       [
@@ -15426,7 +15408,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/statistics/summary.ts",
+        "Reading apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15436,7 +15418,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/statistics/summary.ts in 1.3s",
+        "Finished reading apps/brain/src/statistics/summary.ts in 1.3s",
         null
       ],
       [
@@ -15446,7 +15428,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/statistics/store.ts",
+        "Reading apps/brain/src/statistics/store.ts",
         null
       ],
       [
@@ -15456,7 +15438,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/statistics/store.ts in 1.6s",
+        "Finished reading apps/brain/src/statistics/store.ts in 1.6s",
         null
       ],
       [
@@ -15466,7 +15448,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/statistics/store.ts",
+        "Reading apps/brain/src/statistics/store.ts",
         null
       ],
       [
@@ -15476,7 +15458,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/statistics/store.ts in 1.5s",
+        "Finished reading apps/brain/src/statistics/store.ts in 1.5s",
         null
       ],
       [
@@ -15506,7 +15488,7 @@
         "working",
         "Code review",
         1,
-        "Running tests bun test apps/studio/src/statistics/summary.test.ts",
+        "Running tests bun test apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15516,7 +15498,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/statistics/summary.test.ts",
+        "Reading apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15526,7 +15508,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/statistics/summary.test.ts in 2.0s",
+        "Finished reading apps/brain/src/statistics/summary.test.ts in 2.0s",
         null
       ],
       [
@@ -15536,7 +15518,7 @@
         "done",
         "Code review",
         1,
-        "Finished running tests bun test apps/studio/src/statistics/summary.test.ts in 8.0s",
+        "Finished running tests bun test apps/brain/src/statistics/summary.test.ts in 8.0s",
         null
       ],
       [
@@ -15546,7 +15528,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/statistics/summary.test.ts",
+        "Reading apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15556,7 +15538,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/statistics/summary.test.ts in 1.3s",
+        "Finished reading apps/brain/src/statistics/summary.test.ts in 1.3s",
         null
       ],
       [164, 163275, "invoke_agent security", "done", "Loop", 1, "The security reviewer finished its turn.", null],
@@ -15603,7 +15585,7 @@
         "working",
         "Developer",
         2,
-        "Reading apps/studio/src/statistics/summary.ts",
+        "Reading apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15613,7 +15595,7 @@
         "done",
         "Developer",
         2,
-        "Finished reading apps/studio/src/statistics/summary.ts in 1.3s",
+        "Finished reading apps/brain/src/statistics/summary.ts in 1.3s",
         null
       ],
       [206, 205134, "vinaya.step.started", "working", "Developer", 2, "Searching summary", null],
@@ -15625,7 +15607,7 @@
         "working",
         "Developer",
         2,
-        "Editing apps/studio/src/statistics/summary.ts",
+        "Editing apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15635,7 +15617,7 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/statistics/summary.ts in 4.7s",
+        "Finished editing apps/brain/src/statistics/summary.ts in 4.7s",
         null
       ],
       [
@@ -15645,7 +15627,7 @@
         "working",
         "Developer",
         2,
-        "Reading apps/studio/src/statistics/collect.ts",
+        "Reading apps/brain/src/statistics/collect.ts",
         null
       ],
       [
@@ -15655,7 +15637,7 @@
         "done",
         "Developer",
         2,
-        "Finished reading apps/studio/src/statistics/collect.ts in 1.3s",
+        "Finished reading apps/brain/src/statistics/collect.ts in 1.3s",
         null
       ],
       [
@@ -15665,7 +15647,7 @@
         "working",
         "Developer",
         2,
-        "Editing apps/studio/src/statistics/collect.ts",
+        "Editing apps/brain/src/statistics/collect.ts",
         null
       ],
       [
@@ -15675,7 +15657,7 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/statistics/collect.ts in 4.0s",
+        "Finished editing apps/brain/src/statistics/collect.ts in 4.0s",
         null
       ],
       [
@@ -15685,7 +15667,7 @@
         "working",
         "Developer",
         2,
-        "Editing apps/studio/src/statistics/summary.test.ts",
+        "Editing apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15695,7 +15677,7 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/statistics/summary.test.ts in 4.0s",
+        "Finished editing apps/brain/src/statistics/summary.test.ts in 4.0s",
         null
       ],
       [247, 246461, "vinaya.step.started", "working", "Developer", 2, "Type-checking bun run typecheck", null],
@@ -15716,7 +15698,7 @@
         "working",
         "Developer",
         2,
-        "Running tests bun test apps/studio/src/statistics/summary.test.ts",
+        "Running tests bun test apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15726,7 +15708,7 @@
         "done",
         "Developer",
         2,
-        "Finished running tests bun test apps/studio/src/statistics/summary.test.ts in 7.0s",
+        "Finished running tests bun test apps/brain/src/statistics/summary.test.ts in 7.0s",
         null
       ],
       [262, 261752, "vinaya.checks local", "failed", "Loop", 2, "The local checks failed.", null],
@@ -15739,7 +15721,7 @@
         "working",
         "Developer",
         2,
-        "Editing apps/studio/src/statistics/summary.ts",
+        "Editing apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15749,7 +15731,7 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/statistics/summary.ts in 4.8s",
+        "Finished editing apps/brain/src/statistics/summary.ts in 4.8s",
         null
       ],
       [
@@ -15759,7 +15741,7 @@
         "working",
         "Developer",
         2,
-        "Running tests bun test apps/studio/src/statistics/summary.test.ts",
+        "Running tests bun test apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15769,7 +15751,7 @@
         "done",
         "Developer",
         2,
-        "Finished running tests bun test apps/studio/src/statistics/summary.test.ts in 7.0s",
+        "Finished running tests bun test apps/brain/src/statistics/summary.test.ts in 7.0s",
         null
       ],
       [289, 288788, "vinaya.agent.confidence_stated", "working", "Loop", 2, "Round 2: confidence stated as 74.", null],
@@ -15820,7 +15802,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/statistics/summary.ts",
+        "Reading apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15830,7 +15812,7 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/statistics/summary.ts in 1.6s",
+        "Finished reading apps/brain/src/statistics/summary.ts in 1.6s",
         null
       ],
       [
@@ -15840,7 +15822,7 @@
         "working",
         "Code review",
         2,
-        "Reading apps/studio/src/statistics/summary.ts",
+        "Reading apps/brain/src/statistics/summary.ts",
         null
       ],
       [
@@ -15850,7 +15832,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/statistics/summary.ts in 1.3s",
+        "Finished reading apps/brain/src/statistics/summary.ts in 1.3s",
         null
       ],
       [
@@ -15860,7 +15842,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/statistics/collect.ts",
+        "Reading apps/brain/src/statistics/collect.ts",
         null
       ],
       [
@@ -15870,7 +15852,7 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/statistics/collect.ts in 1.6s",
+        "Finished reading apps/brain/src/statistics/collect.ts in 1.6s",
         null
       ],
       [
@@ -15890,7 +15872,7 @@
         "working",
         "Code review",
         2,
-        "Reading apps/studio/src/statistics/collect.ts",
+        "Reading apps/brain/src/statistics/collect.ts",
         null
       ],
       [
@@ -15910,7 +15892,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/statistics/collect.ts in 1.5s",
+        "Finished reading apps/brain/src/statistics/collect.ts in 1.5s",
         null
       ],
       [
@@ -15920,7 +15902,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/statistics/summary.test.ts",
+        "Reading apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15930,7 +15912,7 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/statistics/summary.test.ts in 2.0s",
+        "Finished reading apps/brain/src/statistics/summary.test.ts in 2.0s",
         null
       ],
       [
@@ -15940,7 +15922,7 @@
         "working",
         "Code review",
         2,
-        "Running tests bun test apps/studio/src/statistics/summary.test.ts",
+        "Running tests bun test apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15950,7 +15932,7 @@
         "done",
         "Code review",
         2,
-        "Finished running tests bun test apps/studio/src/statistics/summary.test.ts in 9.4s",
+        "Finished running tests bun test apps/brain/src/statistics/summary.test.ts in 9.4s",
         null
       ],
       [
@@ -15960,7 +15942,7 @@
         "working",
         "Code review",
         2,
-        "Reading apps/studio/src/statistics/summary.test.ts",
+        "Reading apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -15970,7 +15952,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/statistics/summary.test.ts in 1.3s",
+        "Finished reading apps/brain/src/statistics/summary.test.ts in 1.3s",
         null
       ],
       [349, 348913, "invoke_agent security", "done", "Loop", 2, "The security reviewer finished its turn.", null],
@@ -16027,7 +16009,7 @@
         "working",
         "Developer",
         3,
-        "Reading apps/studio/src/statistics/collect.ts",
+        "Reading apps/brain/src/statistics/collect.ts",
         null
       ],
       [
@@ -16037,7 +16019,7 @@
         "done",
         "Developer",
         3,
-        "Finished reading apps/studio/src/statistics/collect.ts in 2.1s",
+        "Finished reading apps/brain/src/statistics/collect.ts in 2.1s",
         null
       ],
       [407, 406954, "vinaya.step.started", "working", "Developer", 3, "Searching collect", null],
@@ -16049,7 +16031,7 @@
         "working",
         "Developer",
         3,
-        "Editing apps/studio/src/statistics/collect.ts",
+        "Editing apps/brain/src/statistics/collect.ts",
         null
       ],
       [
@@ -16059,7 +16041,7 @@
         "done",
         "Developer",
         3,
-        "Finished editing apps/studio/src/statistics/collect.ts in 4.1s",
+        "Finished editing apps/brain/src/statistics/collect.ts in 4.1s",
         null
       ],
       [
@@ -16069,7 +16051,7 @@
         "working",
         "Developer",
         3,
-        "Reading apps/studio/src/statistics/store.ts",
+        "Reading apps/brain/src/statistics/store.ts",
         null
       ],
       [
@@ -16079,7 +16061,7 @@
         "done",
         "Developer",
         3,
-        "Finished reading apps/studio/src/statistics/store.ts in 1.5s",
+        "Finished reading apps/brain/src/statistics/store.ts in 1.5s",
         null
       ],
       [
@@ -16089,7 +16071,7 @@
         "working",
         "Developer",
         3,
-        "Editing apps/studio/src/statistics/store.ts",
+        "Editing apps/brain/src/statistics/store.ts",
         null
       ],
       [
@@ -16099,7 +16081,7 @@
         "done",
         "Developer",
         3,
-        "Finished editing apps/studio/src/statistics/store.ts in 4.0s",
+        "Finished editing apps/brain/src/statistics/store.ts in 4.0s",
         null
       ],
       [
@@ -16109,7 +16091,7 @@
         "working",
         "Developer",
         3,
-        "Editing apps/studio/src/statistics/summary.test.ts",
+        "Editing apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -16119,7 +16101,7 @@
         "done",
         "Developer",
         3,
-        "Finished editing apps/studio/src/statistics/summary.test.ts in 4.4s",
+        "Finished editing apps/brain/src/statistics/summary.test.ts in 4.4s",
         null
       ],
       [447, 446599, "vinaya.step.started", "working", "Developer", 3, "Type-checking bun run typecheck", null],
@@ -16140,7 +16122,7 @@
         "working",
         "Developer",
         3,
-        "Running tests bun test apps/studio/src/statistics/summary.test.ts",
+        "Running tests bun test apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -16150,7 +16132,7 @@
         "done",
         "Developer",
         3,
-        "Finished running tests bun test apps/studio/src/statistics/summary.test.ts in 6.7s",
+        "Finished running tests bun test apps/brain/src/statistics/summary.test.ts in 6.7s",
         null
       ],
       [472, 471386, "vinaya.agent.confidence_stated", "working", "Loop", 3, "Round 3: confidence stated as 61.", null],
@@ -16201,7 +16183,7 @@
         "working",
         "Security review",
         3,
-        "Reading apps/studio/src/statistics/collect.ts",
+        "Reading apps/brain/src/statistics/collect.ts",
         null
       ],
       [
@@ -16211,7 +16193,7 @@
         "done",
         "Security review",
         3,
-        "Finished reading apps/studio/src/statistics/collect.ts in 1.6s",
+        "Finished reading apps/brain/src/statistics/collect.ts in 1.6s",
         null
       ],
       [
@@ -16221,7 +16203,7 @@
         "working",
         "Code review",
         3,
-        "Reading apps/studio/src/statistics/collect.ts",
+        "Reading apps/brain/src/statistics/collect.ts",
         null
       ],
       [
@@ -16231,7 +16213,7 @@
         "done",
         "Code review",
         3,
-        "Finished reading apps/studio/src/statistics/collect.ts in 1.3s",
+        "Finished reading apps/brain/src/statistics/collect.ts in 1.3s",
         null
       ],
       [
@@ -16241,7 +16223,7 @@
         "working",
         "Security review",
         3,
-        "Reading apps/studio/src/statistics/store.ts",
+        "Reading apps/brain/src/statistics/store.ts",
         null
       ],
       [
@@ -16251,7 +16233,7 @@
         "done",
         "Security review",
         3,
-        "Finished reading apps/studio/src/statistics/store.ts in 1.6s",
+        "Finished reading apps/brain/src/statistics/store.ts in 1.6s",
         null
       ],
       [
@@ -16281,7 +16263,7 @@
         "working",
         "Code review",
         3,
-        "Reading apps/studio/src/statistics/store.ts",
+        "Reading apps/brain/src/statistics/store.ts",
         null
       ],
       [
@@ -16291,7 +16273,7 @@
         "done",
         "Code review",
         3,
-        "Finished reading apps/studio/src/statistics/store.ts in 1.5s",
+        "Finished reading apps/brain/src/statistics/store.ts in 1.5s",
         null
       ],
       [
@@ -16301,7 +16283,7 @@
         "working",
         "Security review",
         3,
-        "Reading apps/studio/src/statistics/summary.test.ts",
+        "Reading apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -16311,7 +16293,7 @@
         "done",
         "Security review",
         3,
-        "Finished reading apps/studio/src/statistics/summary.test.ts in 2.0s",
+        "Finished reading apps/brain/src/statistics/summary.test.ts in 2.0s",
         null
       ],
       [
@@ -16321,7 +16303,7 @@
         "working",
         "Code review",
         3,
-        "Running tests bun test apps/studio/src/statistics/summary.test.ts",
+        "Running tests bun test apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -16331,7 +16313,7 @@
         "done",
         "Code review",
         3,
-        "Finished running tests bun test apps/studio/src/statistics/summary.test.ts in 9.2s",
+        "Finished running tests bun test apps/brain/src/statistics/summary.test.ts in 9.2s",
         null
       ],
       [
@@ -16341,7 +16323,7 @@
         "working",
         "Code review",
         3,
-        "Reading apps/studio/src/statistics/summary.test.ts",
+        "Reading apps/brain/src/statistics/summary.test.ts",
         null
       ],
       [
@@ -16351,7 +16333,7 @@
         "done",
         "Code review",
         3,
-        "Finished reading apps/studio/src/statistics/summary.test.ts in 1.3s",
+        "Finished reading apps/brain/src/statistics/summary.test.ts in 1.3s",
         null
       ],
       [534, 533662, "invoke_agent security", "done", "Loop", 3, "The security reviewer finished its turn.", null],
@@ -24181,11 +24163,11 @@
           "title": "Search tasks by branch",
           "trackerUrl": "https://github.com/atta-labs/vinaya/issues/2620",
           "tracker": "github",
-          "group": "studio-canvas-v1",
+          "group": "brain-canvas-v1",
           "milestone": "Mission Control",
           "sources": [
-            "apps/vinaya-studio/specs/mission-control.md",
-            "apps/vinaya-studio/specs/studio.md",
+            "apps/vinaya-brain/specs/mission-control.md",
+            "apps/vinaya-brain/specs/brain.md",
             "docs/design/terminal.md"
           ],
           "startedAt": 0,
@@ -24675,7 +24657,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/vinaya-studio/specs/mission-control.md",
+        "Reading apps/vinaya-brain/specs/mission-control.md",
         null
       ],
       [
@@ -24685,10 +24667,10 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/vinaya-studio/specs/mission-control.md in 1.4s",
+        "Finished reading apps/vinaya-brain/specs/mission-control.md in 1.4s",
         null
       ],
-      [13, 12681, "vinaya.step.started", "working", "Developer", 1, "Reading apps/studio/src/search/query.ts", null],
+      [13, 12681, "vinaya.step.started", "working", "Developer", 1, "Reading apps/brain/src/search/query.ts", null],
       [
         15,
         14602,
@@ -24696,12 +24678,12 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/studio/src/search/query.ts in 1.9s",
+        "Finished reading apps/brain/src/search/query.ts in 1.9s",
         null
       ],
       [21, 20361, "vinaya.step.started", "working", "Developer", 1, "Searching query", null],
       [22, 21711, "execute_tool Bash", "done", "Developer", 1, "Finished searching query in 1.4s", null],
-      [29, 28042, "vinaya.step.started", "working", "Developer", 1, "Editing apps/studio/src/search/query.ts", null],
+      [29, 28042, "vinaya.step.started", "working", "Developer", 1, "Editing apps/brain/src/search/query.ts", null],
       [
         33,
         32882,
@@ -24709,7 +24691,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/search/query.ts in 4.8s",
+        "Finished editing apps/brain/src/search/query.ts in 4.8s",
         null
       ],
       [
@@ -24719,7 +24701,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/studio/src/search/search-box.tsx",
+        "Reading apps/brain/src/search/search-box.tsx",
         null
       ],
       [
@@ -24729,7 +24711,7 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/studio/src/search/search-box.tsx in 2.0s",
+        "Finished reading apps/brain/src/search/search-box.tsx in 2.0s",
         null
       ],
       [
@@ -24739,7 +24721,7 @@
         "working",
         "Developer",
         1,
-        "Editing apps/studio/src/search/search-box.tsx",
+        "Editing apps/brain/src/search/search-box.tsx",
         null
       ],
       [
@@ -24749,7 +24731,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/search/search-box.tsx in 4.4s",
+        "Finished editing apps/brain/src/search/search-box.tsx in 4.4s",
         null
       ],
       [
@@ -24759,7 +24741,7 @@
         "working",
         "Developer",
         1,
-        "Editing apps/studio/src/search/query.test.ts",
+        "Editing apps/brain/src/search/query.test.ts",
         null
       ],
       [
@@ -24769,7 +24751,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/search/query.test.ts in 5.2s",
+        "Finished editing apps/brain/src/search/query.test.ts in 5.2s",
         null
       ],
       [59, 58764, "vinaya.step.started", "working", "Developer", 1, "Type-checking bun run typecheck", null],
@@ -24790,7 +24772,7 @@
         "working",
         "Developer",
         1,
-        "Running tests bun test apps/studio/src/search/query.test.ts",
+        "Running tests bun test apps/brain/src/search/query.test.ts",
         null
       ],
       [
@@ -24800,7 +24782,7 @@
         "done",
         "Developer",
         1,
-        "Finished running tests bun test apps/studio/src/search/query.test.ts in 6.5s",
+        "Finished running tests bun test apps/brain/src/search/query.test.ts in 6.5s",
         null
       ],
       [83, 82806, "vinaya.agent.confidence_stated", "working", "Loop", 1, "Round 1: confidence stated as 85.", null],
@@ -24843,19 +24825,10 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/search/query.ts",
+        "Reading apps/brain/src/search/query.ts",
         null
       ],
-      [
-        107,
-        106090,
-        "vinaya.step.started",
-        "working",
-        "Code review",
-        1,
-        "Reading apps/studio/src/search/query.ts",
-        null
-      ],
+      [107, 106090, "vinaya.step.started", "working", "Code review", 1, "Reading apps/brain/src/search/query.ts", null],
       [
         108,
         107693,
@@ -24863,7 +24836,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/search/query.ts in 1.9s",
+        "Finished reading apps/brain/src/search/query.ts in 1.9s",
         null
       ],
       [
@@ -24873,7 +24846,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/search/query.ts in 1.8s",
+        "Finished reading apps/brain/src/search/query.ts in 1.8s",
         null
       ],
       [
@@ -24883,7 +24856,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/search/search-box.tsx",
+        "Reading apps/brain/src/search/search-box.tsx",
         null
       ],
       [
@@ -24893,7 +24866,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/search/search-box.tsx",
+        "Reading apps/brain/src/search/search-box.tsx",
         null
       ],
       [
@@ -24903,7 +24876,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/search/search-box.tsx in 1.6s",
+        "Finished reading apps/brain/src/search/search-box.tsx in 1.6s",
         null
       ],
       [
@@ -24913,7 +24886,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/search/search-box.tsx in 2.0s",
+        "Finished reading apps/brain/src/search/search-box.tsx in 2.0s",
         null
       ],
       [
@@ -24923,7 +24896,7 @@
         "working",
         "Code review",
         1,
-        "Running tests bun test apps/studio/src/search/query.test.ts",
+        "Running tests bun test apps/brain/src/search/query.test.ts",
         null
       ],
       [
@@ -24953,7 +24926,7 @@
         "done",
         "Code review",
         1,
-        "Finished running tests bun test apps/studio/src/search/query.test.ts in 7.4s",
+        "Finished running tests bun test apps/brain/src/search/query.test.ts in 7.4s",
         null
       ],
       [
@@ -24963,7 +24936,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/search/query.test.ts",
+        "Reading apps/brain/src/search/query.test.ts",
         null
       ],
       [
@@ -24973,7 +24946,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/search/query.test.ts in 1.7s",
+        "Finished reading apps/brain/src/search/query.test.ts in 1.7s",
         null
       ],
       [
@@ -24983,7 +24956,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/search/query.test.ts",
+        "Reading apps/brain/src/search/query.test.ts",
         null
       ],
       [
@@ -24993,7 +24966,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/search/query.test.ts in 2.0s",
+        "Finished reading apps/brain/src/search/query.test.ts in 2.0s",
         null
       ],
       [154, 153643, "invoke_agent security", "done", "Loop", 1, "The security reviewer finished its turn.", null],
@@ -25036,7 +25009,7 @@
           "tracker": "github",
           "group": "statistics-otel-v1",
           "milestone": "Statistics",
-          "sources": ["apps/vinaya-studio/specs/statistics.md", "docs/specs/run-summaries.md"],
+          "sources": ["apps/vinaya-brain/specs/statistics.md", "docs/specs/run-summaries.md"],
           "startedAt": 0,
           "roundLimit": 6,
           "ran": { "release": "0.50.0", "engine": "vinaya 0.1.0", "loop": "vinaya-strict", "rules": "0.50.0" },
@@ -25892,7 +25865,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/vinaya-studio/specs/statistics.md",
+        "Reading apps/vinaya-brain/specs/statistics.md",
         null
       ],
       [
@@ -25902,10 +25875,10 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/vinaya-studio/specs/statistics.md in 1.3s",
+        "Finished reading apps/vinaya-brain/specs/statistics.md in 1.3s",
         null
       ],
-      [14, 13487, "vinaya.step.started", "working", "Developer", 1, "Reading apps/studio/src/export/csv.ts", null],
+      [14, 13487, "vinaya.step.started", "working", "Developer", 1, "Reading apps/brain/src/export/csv.ts", null],
       [
         15,
         14703,
@@ -25913,12 +25886,12 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/studio/src/export/csv.ts in 1.2s",
+        "Finished reading apps/brain/src/export/csv.ts in 1.2s",
         null
       ],
       [22, 21973, "vinaya.step.started", "working", "Developer", 1, "Searching csv", null],
       [23, 22977, "execute_tool Bash", "done", "Developer", 1, "Finished searching csv in 1.0s", null],
-      [31, 30460, "vinaya.step.started", "working", "Developer", 1, "Editing apps/studio/src/export/csv.ts", null],
+      [31, 30460, "vinaya.step.started", "working", "Developer", 1, "Editing apps/brain/src/export/csv.ts", null],
       [
         35,
         34429,
@@ -25926,7 +25899,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/export/csv.ts in 4.0s",
+        "Finished editing apps/brain/src/export/csv.ts in 4.0s",
         null
       ],
       [
@@ -25936,7 +25909,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/studio/src/export/export-button.tsx",
+        "Reading apps/brain/src/export/export-button.tsx",
         null
       ],
       [
@@ -25946,7 +25919,7 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/studio/src/export/export-button.tsx in 2.0s",
+        "Finished reading apps/brain/src/export/export-button.tsx in 2.0s",
         null
       ],
       [
@@ -25956,7 +25929,7 @@
         "working",
         "Developer",
         1,
-        "Editing apps/studio/src/export/export-button.tsx",
+        "Editing apps/brain/src/export/export-button.tsx",
         null
       ],
       [
@@ -25966,10 +25939,10 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/export/export-button.tsx in 3.9s",
+        "Finished editing apps/brain/src/export/export-button.tsx in 3.9s",
         null
       ],
-      [56, 55920, "vinaya.step.started", "working", "Developer", 1, "Editing apps/studio/src/export/csv.test.ts", null],
+      [56, 55920, "vinaya.step.started", "working", "Developer", 1, "Editing apps/brain/src/export/csv.test.ts", null],
       [
         60,
         59233,
@@ -25977,7 +25950,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/export/csv.test.ts in 3.3s",
+        "Finished editing apps/brain/src/export/csv.test.ts in 3.3s",
         null
       ],
       [65, 64406, "vinaya.step.started", "working", "Developer", 1, "Type-checking bun run typecheck", null],
@@ -25998,7 +25971,7 @@
         "working",
         "Developer",
         1,
-        "Running tests bun test apps/studio/src/export/csv.test.ts",
+        "Running tests bun test apps/brain/src/export/csv.test.ts",
         null
       ],
       [
@@ -26008,7 +25981,7 @@
         "done",
         "Developer",
         1,
-        "Finished running tests bun test apps/studio/src/export/csv.test.ts in 7.2s",
+        "Finished running tests bun test apps/brain/src/export/csv.test.ts in 7.2s",
         null
       ],
       [91, 90866, "vinaya.agent.confidence_stated", "working", "Loop", 1, "Round 1: confidence stated as 78.", null],
@@ -26071,7 +26044,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/export/csv.ts",
+        "Reading apps/brain/src/export/csv.ts",
         null
       ],
       [
@@ -26081,10 +26054,10 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/export/csv.ts in 1.2s",
+        "Finished reading apps/brain/src/export/csv.ts in 1.2s",
         null
       ],
-      [115, 114913, "vinaya.step.started", "working", "Code review", 1, "Reading apps/studio/src/export/csv.ts", null],
+      [115, 114913, "vinaya.step.started", "working", "Code review", 1, "Reading apps/brain/src/export/csv.ts", null],
       [
         117,
         116386,
@@ -26092,7 +26065,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/export/csv.ts in 1.5s",
+        "Finished reading apps/brain/src/export/csv.ts in 1.5s",
         null
       ],
       [
@@ -26102,7 +26075,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/export/export-button.tsx",
+        "Reading apps/brain/src/export/export-button.tsx",
         null
       ],
       [
@@ -26112,7 +26085,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/export/export-button.tsx in 1.5s",
+        "Finished reading apps/brain/src/export/export-button.tsx in 1.5s",
         null
       ],
       [
@@ -26122,7 +26095,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/export/export-button.tsx",
+        "Reading apps/brain/src/export/export-button.tsx",
         null
       ],
       [
@@ -26142,7 +26115,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/export/export-button.tsx in 1.7s",
+        "Finished reading apps/brain/src/export/export-button.tsx in 1.7s",
         null
       ],
       [
@@ -26162,7 +26135,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/export/csv.test.ts",
+        "Reading apps/brain/src/export/csv.test.ts",
         null
       ],
       [
@@ -26172,7 +26145,7 @@
         "working",
         "Code review",
         1,
-        "Running tests bun test apps/studio/src/export/csv.test.ts",
+        "Running tests bun test apps/brain/src/export/csv.test.ts",
         null
       ],
       [
@@ -26182,7 +26155,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/export/csv.test.ts in 2.0s",
+        "Finished reading apps/brain/src/export/csv.test.ts in 2.0s",
         null
       ],
       [
@@ -26192,7 +26165,7 @@
         "done",
         "Code review",
         1,
-        "Finished running tests bun test apps/studio/src/export/csv.test.ts in 7.6s",
+        "Finished running tests bun test apps/brain/src/export/csv.test.ts in 7.6s",
         null
       ],
       [
@@ -26202,7 +26175,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/export/csv.test.ts",
+        "Reading apps/brain/src/export/csv.test.ts",
         null
       ],
       [
@@ -26212,7 +26185,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/export/csv.test.ts in 1.3s",
+        "Finished reading apps/brain/src/export/csv.test.ts in 1.3s",
         null
       ],
       [152, 151859, "invoke_agent security", "done", "Loop", 1, "The security reviewer finished its turn.", null],
@@ -26263,7 +26236,7 @@
         "Finished reading the findings of the last round in 2.0s",
         null
       ],
-      [378, 377916, "vinaya.step.started", "working", "Developer", 2, "Reading apps/studio/src/export/csv.ts", null],
+      [378, 377916, "vinaya.step.started", "working", "Developer", 2, "Reading apps/brain/src/export/csv.ts", null],
       [
         380,
         379390,
@@ -26271,12 +26244,12 @@
         "done",
         "Developer",
         2,
-        "Finished reading apps/studio/src/export/csv.ts in 1.5s",
+        "Finished reading apps/brain/src/export/csv.ts in 1.5s",
         null
       ],
       [387, 386501, "vinaya.step.started", "working", "Developer", 2, "Searching csv", null],
       [388, 387683, "execute_tool Bash", "done", "Developer", 2, "Finished searching csv in 1.2s", null],
-      [396, 395086, "vinaya.step.started", "working", "Developer", 2, "Editing apps/studio/src/export/csv.ts", null],
+      [396, 395086, "vinaya.step.started", "working", "Developer", 2, "Editing apps/brain/src/export/csv.ts", null],
       [
         401,
         400194,
@@ -26284,10 +26257,10 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/export/csv.ts in 5.1s",
+        "Finished editing apps/brain/src/export/csv.ts in 5.1s",
         null
       ],
-      [404, 403671, "vinaya.step.started", "working", "Developer", 2, "Reading apps/studio/src/export/escape.ts", null],
+      [404, 403671, "vinaya.step.started", "working", "Developer", 2, "Reading apps/brain/src/export/escape.ts", null],
       [
         405,
         404990,
@@ -26295,10 +26268,10 @@
         "done",
         "Developer",
         2,
-        "Finished reading apps/studio/src/export/escape.ts in 1.3s",
+        "Finished reading apps/brain/src/export/escape.ts in 1.3s",
         null
       ],
-      [413, 412256, "vinaya.step.started", "working", "Developer", 2, "Editing apps/studio/src/export/escape.ts", null],
+      [413, 412256, "vinaya.step.started", "working", "Developer", 2, "Editing apps/brain/src/export/escape.ts", null],
       [
         418,
         417080,
@@ -26306,7 +26279,7 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/export/escape.ts in 4.8s",
+        "Finished editing apps/brain/src/export/escape.ts in 4.8s",
         null
       ],
       [
@@ -26316,7 +26289,7 @@
         "working",
         "Developer",
         2,
-        "Editing apps/studio/src/export/csv.test.ts",
+        "Editing apps/brain/src/export/csv.test.ts",
         null
       ],
       [
@@ -26326,7 +26299,7 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/export/csv.test.ts in 3.1s",
+        "Finished editing apps/brain/src/export/csv.test.ts in 3.1s",
         null
       ],
       [430, 429425, "vinaya.step.started", "working", "Developer", 2, "Type-checking bun run typecheck", null],
@@ -26347,7 +26320,7 @@
         "working",
         "Developer",
         2,
-        "Running tests bun test apps/studio/src/export/csv.test.ts",
+        "Running tests bun test apps/brain/src/export/csv.test.ts",
         null
       ],
       [
@@ -26357,7 +26330,7 @@
         "done",
         "Developer",
         2,
-        "Finished running tests bun test apps/studio/src/export/csv.test.ts in 7.3s",
+        "Finished running tests bun test apps/brain/src/export/csv.test.ts in 7.3s",
         null
       ],
       [457, 456179, "vinaya.agent.confidence_stated", "working", "Loop", 2, "Round 2: confidence stated as 90.", null],
@@ -26408,7 +26381,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/export/csv.ts",
+        "Reading apps/brain/src/export/csv.ts",
         null
       ],
       [
@@ -26418,10 +26391,10 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/export/csv.ts in 1.2s",
+        "Finished reading apps/brain/src/export/csv.ts in 1.2s",
         null
       ],
-      [484, 483745, "vinaya.step.started", "working", "Code review", 2, "Reading apps/studio/src/export/csv.ts", null],
+      [484, 483745, "vinaya.step.started", "working", "Code review", 2, "Reading apps/brain/src/export/csv.ts", null],
       [
         485,
         484313,
@@ -26429,7 +26402,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/export/escape.ts",
+        "Reading apps/brain/src/export/escape.ts",
         null
       ],
       [
@@ -26439,7 +26412,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/export/csv.ts in 1.5s",
+        "Finished reading apps/brain/src/export/csv.ts in 1.5s",
         null
       ],
       [
@@ -26449,7 +26422,7 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/export/escape.ts in 1.5s",
+        "Finished reading apps/brain/src/export/escape.ts in 1.5s",
         null
       ],
       [
@@ -26479,7 +26452,7 @@
         "working",
         "Code review",
         2,
-        "Reading apps/studio/src/export/escape.ts",
+        "Reading apps/brain/src/export/escape.ts",
         null
       ],
       [
@@ -26489,7 +26462,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/export/escape.ts in 1.7s",
+        "Finished reading apps/brain/src/export/escape.ts in 1.7s",
         null
       ],
       [
@@ -26499,7 +26472,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/export/csv.test.ts",
+        "Reading apps/brain/src/export/csv.test.ts",
         null
       ],
       [
@@ -26509,7 +26482,7 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/export/csv.test.ts in 2.0s",
+        "Finished reading apps/brain/src/export/csv.test.ts in 2.0s",
         null
       ],
       [
@@ -26519,7 +26492,7 @@
         "working",
         "Code review",
         2,
-        "Running tests bun test apps/studio/src/export/csv.test.ts",
+        "Running tests bun test apps/brain/src/export/csv.test.ts",
         null
       ],
       [515, 514789, "invoke_agent security", "done", "Loop", 2, "The security reviewer finished its turn.", null],
@@ -26530,7 +26503,7 @@
         "done",
         "Code review",
         2,
-        "Finished running tests bun test apps/studio/src/export/csv.test.ts in 11.2s",
+        "Finished running tests bun test apps/brain/src/export/csv.test.ts in 11.2s",
         null
       ],
       [
@@ -26540,7 +26513,7 @@
         "working",
         "Code review",
         2,
-        "Reading apps/studio/src/export/csv.test.ts",
+        "Reading apps/brain/src/export/csv.test.ts",
         null
       ],
       [
@@ -26550,7 +26523,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/export/csv.test.ts in 1.3s",
+        "Finished reading apps/brain/src/export/csv.test.ts in 1.3s",
         null
       ],
       [551, 550597, "invoke_agent code-reviewer", "done", "Loop", 2, "The code reviewer finished its turn.", null],
@@ -29855,11 +29828,11 @@
           "title": "Keyboard shortcuts on the board",
           "trackerUrl": "https://github.com/atta-labs/vinaya/issues/2633",
           "tracker": "github",
-          "group": "studio-canvas-v1",
+          "group": "brain-canvas-v1",
           "milestone": "Mission Control",
           "sources": [
-            "apps/vinaya-studio/specs/mission-control.md",
-            "apps/vinaya-studio/specs/studio.md",
+            "apps/vinaya-brain/specs/mission-control.md",
+            "apps/vinaya-brain/specs/brain.md",
             "docs/design/terminal.md"
           ],
           "startedAt": 0,
@@ -30692,7 +30665,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/vinaya-studio/specs/mission-control.md",
+        "Reading apps/vinaya-brain/specs/mission-control.md",
         null
       ],
       [
@@ -30702,10 +30675,10 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/vinaya-studio/specs/mission-control.md in 1.6s",
+        "Finished reading apps/vinaya-brain/specs/mission-control.md in 1.6s",
         null
       ],
-      [12, 11867, "vinaya.step.started", "working", "Developer", 1, "Reading apps/studio/src/keys/shortcuts.ts", null],
+      [12, 11867, "vinaya.step.started", "working", "Developer", 1, "Reading apps/brain/src/keys/shortcuts.ts", null],
       [
         14,
         13549,
@@ -30713,12 +30686,12 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/studio/src/keys/shortcuts.ts in 1.7s",
+        "Finished reading apps/brain/src/keys/shortcuts.ts in 1.7s",
         null
       ],
       [19, 18735, "vinaya.step.started", "working", "Developer", 1, "Searching shortcuts", null],
       [20, 19628, "execute_tool Bash", "done", "Developer", 1, "Finished searching shortcuts in 893ms", null],
-      [26, 25602, "vinaya.step.started", "working", "Developer", 1, "Editing apps/studio/src/keys/shortcuts.ts", null],
+      [26, 25602, "vinaya.step.started", "working", "Developer", 1, "Editing apps/brain/src/keys/shortcuts.ts", null],
       [
         30,
         29924,
@@ -30726,7 +30699,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/keys/shortcuts.ts in 4.3s",
+        "Finished editing apps/brain/src/keys/shortcuts.ts in 4.3s",
         null
       ],
       [
@@ -30736,7 +30709,7 @@
         "working",
         "Developer",
         1,
-        "Reading apps/studio/src/keys/help-dialog.tsx",
+        "Reading apps/brain/src/keys/help-dialog.tsx",
         null
       ],
       [
@@ -30746,7 +30719,7 @@
         "done",
         "Developer",
         1,
-        "Finished reading apps/studio/src/keys/help-dialog.tsx in 1.7s",
+        "Finished reading apps/brain/src/keys/help-dialog.tsx in 1.7s",
         null
       ],
       [
@@ -30756,7 +30729,7 @@
         "working",
         "Developer",
         1,
-        "Editing apps/studio/src/keys/help-dialog.tsx",
+        "Editing apps/brain/src/keys/help-dialog.tsx",
         null
       ],
       [
@@ -30766,7 +30739,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/keys/help-dialog.tsx in 3.5s",
+        "Finished editing apps/brain/src/keys/help-dialog.tsx in 3.5s",
         null
       ],
       [
@@ -30776,7 +30749,7 @@
         "working",
         "Developer",
         1,
-        "Editing apps/studio/src/keys/shortcuts.test.tsx",
+        "Editing apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [
@@ -30786,7 +30759,7 @@
         "done",
         "Developer",
         1,
-        "Finished editing apps/studio/src/keys/shortcuts.test.tsx in 4.6s",
+        "Finished editing apps/brain/src/keys/shortcuts.test.tsx in 4.6s",
         null
       ],
       [54, 53072, "vinaya.step.started", "working", "Developer", 1, "Type-checking bun run typecheck", null],
@@ -30807,7 +30780,7 @@
         "working",
         "Developer",
         1,
-        "Running tests bun test apps/studio/src/keys/shortcuts.test.tsx",
+        "Running tests bun test apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [
@@ -30817,7 +30790,7 @@
         "done",
         "Developer",
         1,
-        "Finished running tests bun test apps/studio/src/keys/shortcuts.test.tsx in 5.8s",
+        "Finished running tests bun test apps/brain/src/keys/shortcuts.test.tsx in 5.8s",
         null
       ],
       [75, 74675, "vinaya.agent.confidence_stated", "working", "Loop", 1, "Round 1: confidence stated as 79.", null],
@@ -30860,7 +30833,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/keys/shortcuts.ts",
+        "Reading apps/brain/src/keys/shortcuts.ts",
         null
       ],
       [
@@ -30870,7 +30843,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/keys/shortcuts.ts in 1.7s",
+        "Finished reading apps/brain/src/keys/shortcuts.ts in 1.7s",
         null
       ],
       [
@@ -30880,7 +30853,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/keys/shortcuts.ts",
+        "Reading apps/brain/src/keys/shortcuts.ts",
         null
       ],
       [
@@ -30890,7 +30863,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/keys/shortcuts.ts in 1.4s",
+        "Finished reading apps/brain/src/keys/shortcuts.ts in 1.4s",
         null
       ],
       [
@@ -30900,7 +30873,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/keys/help-dialog.tsx",
+        "Reading apps/brain/src/keys/help-dialog.tsx",
         null
       ],
       [
@@ -30910,7 +30883,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/keys/help-dialog.tsx in 1.3s",
+        "Finished reading apps/brain/src/keys/help-dialog.tsx in 1.3s",
         null
       ],
       [
@@ -30930,7 +30903,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/keys/help-dialog.tsx",
+        "Reading apps/brain/src/keys/help-dialog.tsx",
         null
       ],
       [
@@ -30950,7 +30923,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/keys/help-dialog.tsx in 1.8s",
+        "Finished reading apps/brain/src/keys/help-dialog.tsx in 1.8s",
         null
       ],
       [
@@ -30960,7 +30933,7 @@
         "working",
         "Security review",
         1,
-        "Reading apps/studio/src/keys/shortcuts.test.tsx",
+        "Reading apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [
@@ -30970,7 +30943,7 @@
         "done",
         "Security review",
         1,
-        "Finished reading apps/studio/src/keys/shortcuts.test.tsx in 1.7s",
+        "Finished reading apps/brain/src/keys/shortcuts.test.tsx in 1.7s",
         null
       ],
       [
@@ -30980,7 +30953,7 @@
         "working",
         "Code review",
         1,
-        "Running tests bun test apps/studio/src/keys/shortcuts.test.tsx",
+        "Running tests bun test apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [
@@ -30990,7 +30963,7 @@
         "done",
         "Code review",
         1,
-        "Finished running tests bun test apps/studio/src/keys/shortcuts.test.tsx in 9.2s",
+        "Finished running tests bun test apps/brain/src/keys/shortcuts.test.tsx in 9.2s",
         null
       ],
       [
@@ -31000,7 +30973,7 @@
         "working",
         "Code review",
         1,
-        "Reading apps/studio/src/keys/shortcuts.test.tsx",
+        "Reading apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [133, 132636, "invoke_agent security", "done", "Loop", 1, "The security reviewer finished its turn.", null],
@@ -31011,7 +30984,7 @@
         "done",
         "Code review",
         1,
-        "Finished reading apps/studio/src/keys/shortcuts.test.tsx in 1.9s",
+        "Finished reading apps/brain/src/keys/shortcuts.test.tsx in 1.9s",
         null
       ],
       [166, 165307, "invoke_agent code-reviewer", "done", "Loop", 1, "The code reviewer finished its turn.", null],
@@ -31050,16 +31023,7 @@
         "Finished reading the findings of the last round in 1.9s",
         null
       ],
-      [
-        183,
-        182183,
-        "vinaya.step.started",
-        "working",
-        "Developer",
-        2,
-        "Reading apps/studio/src/keys/shortcuts.ts",
-        null
-      ],
+      [183, 182183, "vinaya.step.started", "working", "Developer", 2, "Reading apps/brain/src/keys/shortcuts.ts", null],
       [
         184,
         183610,
@@ -31067,21 +31031,12 @@
         "done",
         "Developer",
         2,
-        "Finished reading apps/studio/src/keys/shortcuts.ts in 1.4s",
+        "Finished reading apps/brain/src/keys/shortcuts.ts in 1.4s",
         null
       ],
       [190, 189058, "vinaya.step.started", "working", "Developer", 2, "Searching shortcuts", null],
       [191, 190301, "execute_tool Bash", "done", "Developer", 2, "Finished searching shortcuts in 1.2s", null],
-      [
-        196,
-        195934,
-        "vinaya.step.started",
-        "working",
-        "Developer",
-        2,
-        "Editing apps/studio/src/keys/shortcuts.ts",
-        null
-      ],
+      [196, 195934, "vinaya.step.started", "working", "Developer", 2, "Editing apps/brain/src/keys/shortcuts.ts", null],
       [
         201,
         200288,
@@ -31089,10 +31044,10 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/keys/shortcuts.ts in 4.4s",
+        "Finished editing apps/brain/src/keys/shortcuts.ts in 4.4s",
         null
       ],
-      [203, 202809, "vinaya.step.started", "working", "Developer", 2, "Reading apps/studio/src/keys/focus.ts", null],
+      [203, 202809, "vinaya.step.started", "working", "Developer", 2, "Reading apps/brain/src/keys/focus.ts", null],
       [
         205,
         204735,
@@ -31100,10 +31055,10 @@
         "done",
         "Developer",
         2,
-        "Finished reading apps/studio/src/keys/focus.ts in 1.9s",
+        "Finished reading apps/brain/src/keys/focus.ts in 1.9s",
         null
       ],
-      [210, 209685, "vinaya.step.started", "working", "Developer", 2, "Editing apps/studio/src/keys/focus.ts", null],
+      [210, 209685, "vinaya.step.started", "working", "Developer", 2, "Editing apps/brain/src/keys/focus.ts", null],
       [
         214,
         213153,
@@ -31111,7 +31066,7 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/keys/focus.ts in 3.5s",
+        "Finished editing apps/brain/src/keys/focus.ts in 3.5s",
         null
       ],
       [
@@ -31121,7 +31076,7 @@
         "working",
         "Developer",
         2,
-        "Editing apps/studio/src/keys/shortcuts.test.tsx",
+        "Editing apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [
@@ -31131,7 +31086,7 @@
         "done",
         "Developer",
         2,
-        "Finished editing apps/studio/src/keys/shortcuts.test.tsx in 3.5s",
+        "Finished editing apps/brain/src/keys/shortcuts.test.tsx in 3.5s",
         null
       ],
       [224, 223435, "vinaya.step.started", "working", "Developer", 2, "Type-checking bun run typecheck", null],
@@ -31152,7 +31107,7 @@
         "working",
         "Developer",
         2,
-        "Running tests bun test apps/studio/src/keys/shortcuts.test.tsx",
+        "Running tests bun test apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [
@@ -31162,7 +31117,7 @@
         "done",
         "Developer",
         2,
-        "Finished running tests bun test apps/studio/src/keys/shortcuts.test.tsx in 5.8s",
+        "Finished running tests bun test apps/brain/src/keys/shortcuts.test.tsx in 5.8s",
         null
       ],
       [246, 245062, "vinaya.agent.confidence_stated", "working", "Loop", 2, "Round 2: confidence stated as 95.", null],
@@ -31213,7 +31168,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/keys/shortcuts.ts",
+        "Reading apps/brain/src/keys/shortcuts.ts",
         null
       ],
       [
@@ -31223,7 +31178,7 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/keys/shortcuts.ts in 1.7s",
+        "Finished reading apps/brain/src/keys/shortcuts.ts in 1.7s",
         null
       ],
       [
@@ -31233,7 +31188,7 @@
         "working",
         "Code review",
         2,
-        "Reading apps/studio/src/keys/shortcuts.ts",
+        "Reading apps/brain/src/keys/shortcuts.ts",
         null
       ],
       [
@@ -31243,7 +31198,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/keys/shortcuts.ts in 1.4s",
+        "Finished reading apps/brain/src/keys/shortcuts.ts in 1.4s",
         null
       ],
       [
@@ -31253,7 +31208,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/keys/focus.ts",
+        "Reading apps/brain/src/keys/focus.ts",
         null
       ],
       [
@@ -31263,7 +31218,7 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/keys/focus.ts in 1.3s",
+        "Finished reading apps/brain/src/keys/focus.ts in 1.3s",
         null
       ],
       [
@@ -31286,7 +31241,7 @@
         "Finished searching callers that skip the permission check in 1.1s",
         null
       ],
-      [285, 284868, "vinaya.step.started", "working", "Code review", 2, "Reading apps/studio/src/keys/focus.ts", null],
+      [285, 284868, "vinaya.step.started", "working", "Code review", 2, "Reading apps/brain/src/keys/focus.ts", null],
       [
         287,
         286675,
@@ -31294,7 +31249,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/keys/focus.ts in 1.8s",
+        "Finished reading apps/brain/src/keys/focus.ts in 1.8s",
         null
       ],
       [
@@ -31304,7 +31259,7 @@
         "working",
         "Security review",
         2,
-        "Reading apps/studio/src/keys/shortcuts.test.tsx",
+        "Reading apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [
@@ -31314,7 +31269,7 @@
         "done",
         "Security review",
         2,
-        "Finished reading apps/studio/src/keys/shortcuts.test.tsx in 1.7s",
+        "Finished reading apps/brain/src/keys/shortcuts.test.tsx in 1.7s",
         null
       ],
       [
@@ -31324,7 +31279,7 @@
         "working",
         "Code review",
         2,
-        "Running tests bun test apps/studio/src/keys/shortcuts.test.tsx",
+        "Running tests bun test apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [307, 306093, "invoke_agent security", "done", "Loop", 2, "The security reviewer finished its turn.", null],
@@ -31335,7 +31290,7 @@
         "done",
         "Code review",
         2,
-        "Finished running tests bun test apps/studio/src/keys/shortcuts.test.tsx in 10.8s",
+        "Finished running tests bun test apps/brain/src/keys/shortcuts.test.tsx in 10.8s",
         null
       ],
       [
@@ -31345,7 +31300,7 @@
         "working",
         "Code review",
         2,
-        "Reading apps/studio/src/keys/shortcuts.test.tsx",
+        "Reading apps/brain/src/keys/shortcuts.test.tsx",
         null
       ],
       [
@@ -31355,7 +31310,7 @@
         "done",
         "Code review",
         2,
-        "Finished reading apps/studio/src/keys/shortcuts.test.tsx in 1.9s",
+        "Finished reading apps/brain/src/keys/shortcuts.test.tsx in 1.9s",
         null
       ],
       [337, 336776, "invoke_agent code-reviewer", "done", "Loop", 2, "The code reviewer finished its turn.", null],

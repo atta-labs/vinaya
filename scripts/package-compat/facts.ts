@@ -56,12 +56,12 @@ export const WRITE_COMMAND = 'bun scripts/package-compat/facts.ts --write'
 
 /**
  * Tarball paths the snapshot does not record, each with why. The command-line
- * package's Studio is a prebuilt web build its `prepack` downloads from a
+ * package's Brain is a prebuilt web build its `prepack` downloads from a
  * release; it is not built from this tree, so it is left out of the pack.
  */
 export const UNRECORDED_PREFIXES: Readonly<Record<string, Record<string, string>>> = {
   '@attalabs/vinaya': {
-    'studio-standalone/': 'a prebuilt web build the pack lifecycle downloads from a release, not built from this tree'
+    'brain-standalone/': 'a prebuilt web build the pack lifecycle downloads from a release, not built from this tree'
   }
 }
 
@@ -218,7 +218,7 @@ function mkdtempIn(parent: string, prefix: string): string {
 
 /**
  * Build the CLI and copy its doctrine into the staging package. npm applies
- * the real manifest's allowlist there. The fixture omits the Studio download.
+ * the real manifest's allowlist there. The fixture omits the Brain download.
  */
 export function packCommandLine(root: string, dir: string, stage: string, dest: string): string {
   const cli = join(root, dir)

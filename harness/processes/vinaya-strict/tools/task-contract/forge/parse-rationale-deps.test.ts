@@ -125,7 +125,7 @@ describe('parseRationaleDeps', () => {
 
   it('does NOT duplicate an id repeated inside one labeled span (Issue #569 regression)', () => {
     // Regression for Issue #569 ([vinaya-pages-v1] 9): a duplicated id
-    // propagated to a React key collision in Vinaya Studio's task table
+    // propagated to a React key collision in Vinaya Brain's task table
     // (DepList, page.tsx). #569's own body duplicated via a bare prose span,
     // which #347 stopped reading at all; the within-span repeat below is the
     // remaining way to reach `pushUnique`.

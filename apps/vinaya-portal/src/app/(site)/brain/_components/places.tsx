@@ -137,7 +137,7 @@ const StillStatistics = memo(function StillStatistics() {
 })
 
 /** The Brain's own header over the screen, the open screen lit. */
-function StudioBar({ on }: { on: 'Mission Control' | 'Statistics' }) {
+function BrainBar({ on }: { on: 'Mission Control' | 'Statistics' }) {
   return (
     <BrainHeader
       homeHref='/brain/mission-control'
@@ -239,7 +239,7 @@ function Board({ still, off, opens = 'mission' }: { still: boolean; off: boolean
         <MotionProvider>
           {/* the app, drawn at twice the size and scaled to half, so a full screen of it fits */}
           <div className='absolute top-0 left-0 flex h-[200%] w-[200%] origin-top-left scale-50 flex-col'>
-            <StudioBar on={onStats ? 'Statistics' : 'Mission Control'} />
+            <BrainBar on={onStats ? 'Statistics' : 'Mission Control'} />
             <div className='relative min-h-0 flex-1'>
               <div className={cn('absolute inset-0 overflow-hidden p-4', onStats && 'invisible')}>
                 {whole && <StillBoard seconds={seconds} />}

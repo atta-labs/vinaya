@@ -1387,7 +1387,7 @@ describe('a resumed event carries the ruling kind', () => {
 })
 
 describe('loop_started names the task title', () => {
-  const title = '[studio-v1] 3 — A loop records its task title'
+  const title = '[brain-v1] 3 — A loop records its task title'
   const gate: Observations = { kind: 'gate', round: 1, green: true, stats: stats(1) }
   const loopStarted = (events: readonly unknown[]) =>
     events.find((event) => (event as { event?: unknown }).event === 'loop_started') as
@@ -1454,8 +1454,8 @@ describe('loop_started names the task title', () => {
     const taskStart = {
       tracker: 'github',
       url: 'https://github.com/acme/repo/issues/1570',
-      group: 'studio-v1',
-      milestone: 'Studio',
+      group: 'brain-v1',
+      milestone: 'Brain',
       sources: ['docs/a.md', 'docs/b.md']
     }
     const recorded = (state: LoopState) => ({

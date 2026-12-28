@@ -81,7 +81,7 @@ import { runsUnderAll } from '@harness/kernel/gates/checks/registry'
 // write.
 import { LOCAL_CONFIG_FILENAME, VinayaConfigSchema } from '@harness/workflow/integration/config/compose.js'
 import { resolveHookDir } from '@harness/kernel/connectors/git/detect.js'
-import { proveInstalledStudio } from './verify-studio-install'
+import { proveInstalledBrain } from './verify-brain-install'
 
 // `..` from `apps/cli/scripts/` is the package root — the same derivation
 // `--local-pack` already uses to find the tree it packs, so both modes read
@@ -1000,10 +1000,10 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
     }
   },
 
-  studio: async ({ bin, fixtureDir, homeDir }) => {
-    // The shipped Studio, started from the packed tarball: the one installed-server proof `verify-studio-install.ts`
+  brain: async ({ bin, fixtureDir, homeDir }) => {
+    // The shipped Brain, started from the packed tarball: the one installed-server proof `verify-brain-install.ts`
     // runs on its own — a page, an application WebSocket handshake, the browser opener's address, and a bounded stop.
-    const proof = await proveInstalledStudio({
+    const proof = await proveInstalledBrain({
       bin,
       cwd: fixtureDir,
       env: isolatedEnv(homeDir),
@@ -1285,7 +1285,7 @@ export const RUN_ORDER = [
   'vinaya-pr edit',
   'vinaya-pr-report',
   'vinaya-task-tools-serve',
-  'studio',
+  'brain',
   'vinaya-log-emit',
   'vinaya-sync',
   'doctor',

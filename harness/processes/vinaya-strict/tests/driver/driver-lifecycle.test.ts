@@ -776,15 +776,15 @@ describe('the run start names its task as it was when the run started', () => {
     const started = await runSpan({
       tracker: 'github',
       url: 'https://github.com/acme/repo/issues/7',
-      group: 'studio-v1',
-      milestone: 'Studio',
+      group: 'brain-v1',
+      milestone: 'Brain',
       sources: ['docs/a.md', 'docs/b.md'],
       projects: ['log-sdk', 'vinaya']
     })
     expect(attributeOf(started, 'vinaya.work.tracker')).toBe('github')
     expect(attributeOf(started, 'vinaya.work.url')).toBe('https://github.com/acme/repo/issues/7')
-    expect(attributeOf(started, 'vinaya.work.group')).toBe('studio-v1')
-    expect(attributeOf(started, 'vinaya.work.milestone')).toBe('Studio')
+    expect(attributeOf(started, 'vinaya.work.group')).toBe('brain-v1')
+    expect(attributeOf(started, 'vinaya.work.milestone')).toBe('Brain')
     const sources = (
       started as { attributes?: { key: string; value: { arrayValue?: { values: { stringValue: string }[] } } }[] }
     ).attributes?.find((a) => a.key === 'vinaya.work.sources')
@@ -806,16 +806,16 @@ describe('the run start names its task as it was when the run started', () => {
     const full = issueStartOrNone(7, () => ({
       title: 'A task',
       url: 'https://github.com/acme/repo/issues/7',
-      labels: [{ name: 'bug' }, { name: 'vinaya/tranche:studio-v1' }],
-      milestone: { title: 'Studio' },
+      labels: [{ name: 'bug' }, { name: 'vinaya/tranche:brain-v1' }],
+      milestone: { title: 'Brain' },
       body: '**Project:** log-sdk, vinaya\n\n## Documentation\n\n- `docs/a.md#top` — governs: x\n- `docs/b.md` — governs: y\n'
     }))
     expect(full).toEqual({
       title: 'A task',
       tracker: 'github',
       url: 'https://github.com/acme/repo/issues/7',
-      group: 'studio-v1',
-      milestone: 'Studio',
+      group: 'brain-v1',
+      milestone: 'Brain',
       sources: ['docs/a.md', 'docs/b.md'],
       projects: ['log-sdk', 'vinaya']
     })

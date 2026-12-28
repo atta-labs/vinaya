@@ -8,7 +8,7 @@ export const LONG_IMPORT_EXCEPTIONS = 'harness/kernel/tests/long-import-exceptio
 export const LONG_IMPORT_BASELINE = 'harness/kernel/tests/long-import-baseline.json'
 const COMMAND = 'bun harness/kernel/tests/long-import-ratchet.ts'
 
-const STUDIO_FOLDER = 'apps/vinaya-studio/'
+const BRAIN_FOLDER = 'apps/vinaya-brain/'
 const ALIASED_FOLDERS = ['harness/kernel/', 'harness/processes/vinaya-strict/']
 
 /** One relative specifier that climbs three or more folders and stays relative, with the reason it does. */
@@ -185,7 +185,7 @@ export function checkLongImportExceptions(root: string): string[] {
   const list = readExceptions(root)
   failures.push(...compareWithList(treeOccurrences(root), list, 'the exceptions list'))
   for (const { file, specifier } of list) {
-    if (!file.startsWith(STUDIO_FOLDER) && namesAliasedFile(file, specifier)) {
+    if (!file.startsWith(BRAIN_FOLDER) && namesAliasedFile(file, specifier)) {
       failures.push(
         `${describeKey(keyOf(file, specifier))} names a kernel or workflow file and cannot be an exception. ${REPLACEMENT}`
       )

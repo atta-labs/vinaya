@@ -118,7 +118,7 @@ function describe(kind: BoardStatusKind, repos: RepositoryState[]): BoardStatus 
   const why = reasons[0] ? ` ${reasons[0]}` : ''
   switch (kind) {
     case 'connecting':
-      return { kind, label: 'Connecting', detail: 'Opening the connection to Studio.' }
+      return { kind, label: 'Connecting', detail: 'Opening the connection to the Brain.' }
     case 'catching-up':
       return { kind, label: 'Catching up', detail: 'Reading the Log; the list below is not complete yet.' }
     case 'live':
@@ -163,14 +163,14 @@ export function boardStatus(state: MissionControlState): BoardStatus {
   if (state.phase === 'disposed' || state.phase === 'reconnecting' || state.phase === 'failed') {
     const detail =
       state.phase === 'failed'
-        ? 'Studio stopped reconnecting; the picture below is the last one received.'
-        : 'Reconnecting to Studio; the picture below is the last one received.'
+        ? 'The Brain stopped reconnecting; the picture below is the last one received.'
+        : 'Reconnecting to the Brain; the picture below is the last one received.'
     return { kind: 'disconnected', label: 'Disconnected', detail }
   }
   if (state.phase === 'connecting') return describe('connecting', repos)
-  // An open socket proves the browser reached Studio, never that the Log is live.
+  // An open socket proves the browser reached the Brain, never that the Log is live.
   if (repos.length === 0)
-    return { kind: 'catching-up', label: 'Catching up', detail: 'Studio has not reported a repository yet.' }
+    return { kind: 'catching-up', label: 'Catching up', detail: 'The Brain has not reported a repository yet.' }
   const standings = repos.map(standingOf)
   const worst = PRECEDENCE.find((kind) => standings.includes(kind)) ?? 'live'
   return describe(worst, repos)

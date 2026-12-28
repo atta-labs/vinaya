@@ -859,7 +859,7 @@ export function createIssueAssignmentDeps(ops: DispatchTrackerOps): IssueAssignm
 /**
  * Assigns the task's Issue to the identity `gh` is authenticated as when a
  * task run starts and the Issue has no assignee yet — the dispatch-visibility
- * signal Studio reads. Joins `prepareTask`'s Issue writes: by the time
+ * signal the Brain reads. Joins `prepareTask`'s Issue writes: by the time
  * `runTask` calls this, preparation has already refused a non-Principal
  * identity. An Issue with any assignee is left as it is. Never throws: a
  * failed read, an unresolvable identity or a failed write prints one warning

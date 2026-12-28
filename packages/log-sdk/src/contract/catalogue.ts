@@ -1,6 +1,6 @@
 /**
  * Every span name, event name and attribute name the Log SDK writes. Plain
- * constants and types only: the harness, the Log server and Studio follow
+ * constants and types only: the harness, the Log server and the Brain follow
  * this file by relative path, so it imports nothing.
  */
 

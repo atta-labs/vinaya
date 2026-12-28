@@ -10,7 +10,7 @@ import type { MissionControlState, RepositoryState, TerminalFetch } from './stat
  * board always moves and it never starts over as a whole.
  *
  * What a task shows at each moment of its run is not written here: `demo-board.json` holds what the live board's own
- * Log reading made of the run's Log, second by second (Studio's `scripts/demo-board.ts` writes it). This only plays it.
+ * Log reading made of the run's Log, second by second (the Brain's `scripts/demo-board.ts` writes it). This only plays it.
  */
 
 /** The repository the mock tasks belong to. */

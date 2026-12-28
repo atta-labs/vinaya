@@ -13,7 +13,7 @@ import { sinceText } from './standing'
 import { LIVE_REPOSITORY_ID, type LiveFailure, statisticsSinceMs } from './wire'
 
 /* The live page's Statistics: every run of the one repository's Log in the period `statisticsSinceMs` gives, summarized once per server instance and answered
-   with Studio's own translation. The first read can take over a minute, so a request waits a bounded time and
+   with the Brain's own translation. The first read can take over a minute, so a request waits a bounded time and
    is then told how far the reading has come; it is never handed figures from half the runs. It keeps no timer and
    writes no file. The repository, its records route and the workflow are fixed on this server. */
 

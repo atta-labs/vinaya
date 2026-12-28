@@ -129,7 +129,7 @@ if (!external.includes(sdkName)) {
   process.exit(1)
 }
 if (outFlag !== -1) {
-  stagePackage(pkgRoot, outRoot, ['dist', 'vinaya-strict', 'studio-standalone'])
+  stagePackage(pkgRoot, outRoot, ['dist', 'vinaya-strict', 'brain-standalone'])
   buildPrivateSdk(join(outRoot, 'node_modules', sdkName))
   linkDependencies(
     pkgRoot,

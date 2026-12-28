@@ -2,11 +2,11 @@ import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk
 import { identityOf, type OtelRecord, type ReadGap } from '@attalabs/vinaya-log-sdk/reader'
 import { emptyPicture, type Picture, type TaskPicture } from '@harness/workflow/tools/mission-control/picture'
 import { reduceRecord, tick } from '@harness/workflow/tools/mission-control/reading'
-import type { StudioRepository } from './repository'
+import type { BrainRepository } from './repository'
 import type { CoverageLimit, RecordBatch, RecordFeed, SourceFactory } from './server-feed'
 
 /**
- * The repository-picture service: one per Studio launch, one shared task picture per selected repository. It combines a
+ * The repository-picture service: one per Brain launch, one shared task picture per selected repository. It combines a
  * repository's one source of OpenTelemetry records, read through the Log SDK's reader, and the pure Mission Control
  * record reading, and nothing else — no HTTP listener, no React, no browser transport — so another launcher can reuse
  * it. Every effect (clock, timers, sources) is a constructor argument; production callers pass nothing
@@ -51,7 +51,7 @@ export type Timers = {
 
 export type PictureServiceOptions = {
   /** The repositories the launcher selected, each with its resolved source. */
-  repositories: readonly StudioRepository[]
+  repositories: readonly BrainRepository[]
   clock?: () => number
   timers?: Timers
   /** Opens one repository's source of records. */
@@ -145,7 +145,7 @@ const UNREADABLE: ReadonlySet<ReadGap['kind']> = new Set(['unreadable_line', 'un
 type Phase = 'opening' | 'following'
 
 type RepoState = {
-  repository: StudioRepository
+  repository: BrainRepository
   kind: 'folder' | 'server' | null
   feed: RecordFeed | null
   opened: boolean
@@ -275,7 +275,7 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
 
   function receivedAtFor(repo: RepoState, record: OtelRecord, phase: Phase): number {
     const recorded = nanosToMs(record.time)
-    // Every record takes the time it was recorded, never later than Studio's own clock (two machines' clocks differ).
+    // Every record takes the time it was recorded, never later than the Brain's own clock (two machines' clocks differ).
     if (recorded !== null) return Math.min(recorded, clock())
     // No readable time: opening has none; following takes the receipt time, except after a failed read (never a sign of life).
     if (phase === 'opening' || repo.recovering) return 0

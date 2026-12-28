@@ -516,7 +516,7 @@ describe('the Guidance page', () => {
           return /^(node_modules|\.next|\.turbo|dist)$/.test(entry.name) ? [] : agentFilesIn(path)
         return entry.name === 'AGENTS.md' ? [path] : []
       })
-    const homes = ['apps/vinaya-portal', 'apps/vinaya-studio', 'packages/ui', 'packages/cms']
+    const homes = ['apps/vinaya-portal', 'apps/vinaya-brain', 'packages/ui', 'packages/cms']
     const agentFiles = homes.flatMap(agentFilesIn)
     const uiFiles = (folder: string) =>
       readdirSync(join(root, folder))

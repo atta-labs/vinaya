@@ -51,7 +51,7 @@ export type TaskPageViewProps = {
   taskNumber: number
   task: TaskView | undefined
   now: number
-  /** Where the terminal reads the task's lines: Studio's endpoint, or the mock's own lines on a landing page. Without it the page has
+  /** Where the terminal reads the task's lines: The Brain's endpoint, or the mock's own lines on a landing page. Without it the page has
    *  no terminal, and its rounds' seats press nothing. */
   read?: TerminalFetch
   /** Where the breadcrumb's "Mission Control" leads: the board the page was opened from. */
@@ -275,7 +275,7 @@ function TaskDetails({ repository, task, now }: { repository: string; task: Task
 
 /**
  * One task's page: its head, the wait it is in, its rounds, its terminal and its details, drawn from a task passed in
- * as props. Studio feeds it its live picture and its terminal endpoint; a landing page feeds it the mock engine.
+ * as props. The Brain feeds it its live picture and its terminal endpoint; a landing page feeds it the mock engine.
  */
 export function TaskPageView(props: TaskPageViewProps) {
   return (

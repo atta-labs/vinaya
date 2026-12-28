@@ -14,7 +14,7 @@ Three commands use it:
 | --- | --- |
 | `vinaya stats` | The ten answers, plus the confidence comparison |
 | `vinaya findings` | What keeps repeating. See [Findings](/docs/features/brain/findings) |
-| `vinaya studio` | The same answers on a screen. See [Statistics](/docs/features/brain/statistics) |
+| `vinaya brain` | The same answers on a screen. See [Statistics](/docs/features/brain/statistics) |
 
 ## How it works
 

@@ -508,7 +508,7 @@ export function isTaskBranch(branch: string): boolean {
  *
  * The old rule was "validate iff the branch is `task/<tranche>/<n>`", which meant a
  * standalone `fix/*` brief bypassed **every** section check. Confirmed live: a
- * fix brief on `fix/studio-tranche-href` shipped with no §7
+ * fix brief on `fix/brain-tranche-href` shipped with no §7
  * documentation-update list, and `checkDocUpdateList` — the checker that exists
  * for exactly that — never ran, because the branch wasn't a task branch. The
  * exemption still has to exist (an ordinary one-line dependency-bump PR has no
@@ -525,7 +525,7 @@ export function isTaskBranch(branch: string): boolean {
  *
  * Threshold is ≥2 of four rather than any-one so that a brief missing one
  * section is still detected as a brief — the failure mode this gate exists to
- * catch. The `fix/studio-tranche-href` body trips three with §7 absent.
+ * catch. The `fix/brain-tranche-href` body trips three with §7 absent.
  */
 export function isBriefShaped(prBody: string): boolean {
   const stripped = stripCode(prBody)
