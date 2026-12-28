@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { decideCommand, investigateCommand } from './findings-commands'
+import { decideCommand, investigateCommand } from '@vinaya/statistics'
 
 /** The arguments a real shell hands a program for the command's last word. */
 function shellArguments(command: string): string[] {

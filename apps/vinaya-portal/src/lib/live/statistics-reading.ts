@@ -4,6 +4,7 @@ import type { FindingsAnswer, StatisticsAnswerId, StatisticsFilters, StatisticsR
 import {
   createLogRuns,
   findingsOfRuns,
+  type FindingsOfRuns,
   type LogRuns,
   presentStatisticsDetail,
   presentStatisticsPicture,
@@ -78,6 +79,30 @@ export type LiveStatisticsOptions = {
   waitMs?: number
 }
 
+/**
+ * The answer a visitor gets. Stored proposals are files of the machine that investigated, which this server does not
+ * have: no finding has a status or a proposal here.
+ */
+export function publicFindings(computed: FindingsOfRuns, readAt: number, failed: boolean): FindingsAnswer {
+  return {
+    repository: LIVE_REPOSITORY_ID,
+    readAt: new Date(readAt).toISOString(),
+    ...computed,
+    findings: computed.findings.map((finding) => ({
+      ...finding,
+      status: null,
+      statusWords: statusWords(null, true),
+      proposals: []
+    })),
+    sources: [
+      failed
+        ? { source: 'log-server', state: 'not-read', reason: 'not reached' }
+        : { source: 'log-server', state: 'read' }
+    ],
+    unreadableProposals: null
+  }
+}
+
 export function createLiveStatistics({
   env,
   fetchImpl,
@@ -139,6 +164,8 @@ export function createLiveStatistics({
     }
   }
 
+  const answered = new Map<LiveFindingsPeriod, { readAt: number; failed: boolean; answer: FindingsAnswer }>()
+
   /** The runs, with a new reading started when the last one is old enough; `null` without the read credential. */
   function current(): LogRuns | null {
     const token = env[READ_TOKEN_VARIABLE]
@@ -154,23 +181,14 @@ export function createLiveStatistics({
       if (reading === null) return 'not-configured'
       if (readAt === 0 || clock() - readAt >= STATISTICS_OLD_MS) await wait(waitMs)
       if (readAt === 0) return busy === null ? 'unreachable' : 'reading'
-      const computed = findingsOfRuns(reading.summaries(), period, DEFAULT_THRESHOLDS)
-      const answer: FindingsAnswer = {
-        repository: LIVE_REPOSITORY_ID,
-        readAt: new Date(readAt).toISOString(),
-        ...computed,
-        // Stored proposals are files of the machine that investigated, which this server does not have: no status.
-        findings: computed.findings.map((finding) => ({
-          ...finding,
-          status: null,
-          statusWords: statusWords(null, true),
-          proposals: []
-        })),
-        sources: [
-          { source: 'log-server', state: failed ? 'not-read' : 'read', ...(failed ? { reason: 'not reached' } : {}) }
-        ],
-        unreadableProposals: null
+      // Anyone may ask, so one reading's figures are worked out once a period and not once a request.
+      let made = answered.get(period)
+      if (made === undefined || made.readAt !== readAt || made.failed !== failed) {
+        const answer = publicFindings(findingsOfRuns(reading.summaries(), period, DEFAULT_THRESHOLDS), readAt, failed)
+        made = { readAt, failed, answer }
+        answered.set(period, made)
       }
+      const { answer } = made
       return { answer, settled: !failed && busy === null }
     },
     async read({ project, answer }) {

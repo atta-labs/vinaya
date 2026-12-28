@@ -383,3 +383,12 @@ test('drawn without decisions, the screen shows no status, no command and no sto
   expect(document.body.textContent).not.toContain('Investigate')
   expect(document.body.textContent).not.toContain('Stored proposals')
 })
+
+test('a server still reading is shown as reading, and asked again until it answers', async () => {
+  await show(LiveFindings, '', new Response('{}', { status: 202 }), answer({ findings: [finding(1)] }))
+  expect(text()).toContain('Reading the Log')
+  expect(text()).not.toContain('finding number 1')
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 3_100)))
+  expect(asked).toHaveLength(2)
+  expect(text()).toContain('finding number 1')
+}, 10_000)
