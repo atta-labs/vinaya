@@ -1,6 +1,11 @@
 import { parseArgs } from 'node:util'
 
-const USAGE = ['Usage: vinaya pause [--reason <text>]', '   or: vinaya pause --lift'].join('\n')
+const USAGE = [
+  'Usage: vinaya pause [--reason <text>]',
+  '   or: vinaya pause --lift',
+  '',
+  'The pause and the lift are for every project on this computer, not only this one.'
+].join('\n')
 
 type PauseInput = { lift: boolean; reason?: string | undefined }
 

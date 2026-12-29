@@ -38,10 +38,14 @@ export const COMMANDS: readonly Command[] = [
     description: 'Turn a document into a checked and reviewed plan, then publish it and start its batch once approved',
     flags: [
       { flag: '--agent <claude|codex>', description: 'Vendor that plans the document and runs the batch' },
+      {
+        flag: '--model <model>',
+        description: 'Model of the Planner and the batch; the plan review takes planning.reviewModel'
+      },
       { flag: '--approve <fingerprint>', description: "The reviewed plan's fingerprint that the Principal approves" }
     ],
     details: [
-      'Run `vinaya build <document> --agent <claude|codex>` with the path of a text file: a problem, a feature idea or a spec. The checkout must be at the remote default branch’s tip, with no uncommitted change to a tracked file other than the document. The command dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner reads the code, cuts the document into the tasks of one tranche and stores the plan draft. The tranche is named after the file, with `-v1` added unless the name ends in a version. A name whose tranche label would be longer than the code host allows is cut before the version suffix and printed; when the shortened name is taken, the command refuses and names the limit before any Planner starts.',
+      'Run `vinaya build <document> --agent <claude|codex> [--model <model>]` with the path of a text file: a problem, a feature idea or a spec. The checkout must be at the remote default branch’s tip, with no uncommitted change to a tracked file other than the document. The command dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner reads the code, cuts the document into the tasks of one tranche and stores the plan draft. The tranche is named after the file, with `-v1` added unless the name ends in a version. A name whose tranche label would be longer than the code host allows is cut before the version suffix and printed; when the shortened name is taken, the command refuses and names the limit before any Planner starts.',
       'The command then writes the document into the draft as its agreed scope, runs the whole-plan check and runs one plan review round. The reviewer reads the document itself and answers whether each item of it is assigned to exactly one task or listed as left out. A blocking finding stops the command, which prints every finding and no fingerprint. Otherwise it prints the tasks in order, what the plan leaves out and the draft’s fingerprint, and stops. Nothing is published.',
       'With `planning.autoApprove` on in the default branch’s configuration, the first run does not stop after the review: it records the configuration’s approval, publishes the Issues, starts the batch and prints that the configuration approved the plan and on which round. It needs a forge login on the Principal list and refuses to go on inside an agent session Vinaya dispatched. When it does not go on by itself it stops as it does with the key off, or prints the findings, and says why. After a failed step, run the same command again: it continues from there.',
       'With the key on, a blocking finding of the whole-plan check or of the review is corrected first: a Planner without `plan_approve` and `plan_publish` revises the stored plan from the findings, keeping the document as the agreed scope, and the plan is checked and reviewed again. Each round prints how many findings it has, that the Planner revises and the result. The corrections stop at the limit of plan review rounds without progress, a correction of a whole-plan check finding counting too, and the command prints the findings that are left. It stops without revising when a finding needs a person, and without a new review when the Planner leaves the plan unchanged. A revision that was interrupted continues with the same command.',
@@ -126,12 +130,13 @@ export const COMMANDS: readonly Command[] = [
     needs: [],
     description: "Install Vinaya's git hooks, CI workflow, and starter config (diff-and-confirm, non-destructive)",
     flags: [
-      { flag: '--dry-run', description: 'Print the full diff without installing anything' },
+      { flag: '--dry-run', description: 'Print what would be written without installing anything' },
+      { flag: '--diff', description: 'Print every line of every change, not only the list of files' },
       { flag: '--yes', description: 'Skip the confirmation prompt' }
     ],
     details: [
-      'It detects your repo, prints the complete diff of every intended change, and waits for your confirmation before installing anything. `--dry-run` prints that same diff and installs nothing. Nothing ever runs automatically on package install.',
-      'It installs one CI workflow that runs `vinaya-check --all --diff-only`, alongside your existing workflows — refusing to overwrite rather than touching foreign content already at that path. Git hook stubs invoke the `vinaya` binary directly; if a hook already exists, it appends a delimited managed block, shown verbatim in the diff first, rather than overwriting it.',
+      'It detects your repo, lists the files it will write, and waits for your confirmation before installing anything; `--diff` prints every line of every change. `--dry-run` prints the same and installs nothing. When it has installed, it prints the steps you take next, in order, with a commit message its own hook accepts. Nothing ever runs automatically on package install.',
+      'It installs one CI workflow that runs `vinaya-check --all --diff-only`, alongside your existing workflows — refusing to overwrite rather than touching foreign content already at that path. Git hook stubs invoke the `vinaya` binary directly; if a hook already exists, it appends a delimited managed block, shown verbatim by `--diff`, rather than overwriting it.',
       "`vinaya.config.json` is seeded with a starter ruleset extracted from Vinaya's own battle-tested gates, not invented defaults. Issue and PR templates carrying the brief schema are added alongside your own; tier and `needs:*-input` labels are created only if they don't already exist — your existing labels are never modified.",
       'Two empty folders — `vinaya/checks/` and `vinaya/roles/` — are scaffolded alongside the config, each held open by a placeholder file (git does not track empty directories). `vinaya new noop-check` and `vinaya new role` write their real output into these folders later; both placeholders are recorded in the ownership manifest, so `eject` removes them exactly like everything else `init` created.',
       'The generated workflows reach the `vinaya` binary through `npx @attalabs/vinaya`, with no build step — unless your repo vendors the CLI itself (a workspace member declaring the name `@attalabs/vinaya`), in which case `npx` would resolve to that unbuilt local member instead of the registry. `init` detects that at generation time and writes workflows that build and run your own copy by path instead, so your CI exercises the code in the pull request. `upgrade` and `doctor` make the same determination, so regenerating is stable.',
@@ -188,13 +193,13 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'pause',
     needs: ['forge', 'operator-seat'],
-    description: 'Pause this computer: no task run starts and no pull request is merged until the pause is lifted',
+    description: 'Pause every project on this computer: no task run starts and no pull request is merged until lifted',
     flags: [
       { flag: '--reason <text>', description: 'Why this computer is paused, shown by every refusal' },
       { flag: '--lift', description: 'End the pause; a configured Principal only' }
     ],
     details: [
-      'Run `vinaya pause`, with `--reason <text>` to say why. It writes one record in the parent of the repository’s runtime folder, so the pause still holds after a restart and covers every repository whose runtime folder lies there. It needs no network. A second `vinaya pause` keeps the first record and prints it.',
+      'Run `vinaya pause`, with `--reason <text>` to say why. It writes one record in the parent of the repository’s runtime folder, so the pause still holds after a restart and covers every repository whose runtime folder lies there: by default, every project on this computer. It needs no network. A second `vinaya pause` keeps the first record and prints it.',
       'While this computer is paused no task run starts, by any way, and Vinaya merges no pull request from it. A batch waits and shows each task it would start as held. A run already going goes on. It does not stop a single role a person launches by hand, `vinaya vibe ship`, or a merge a person or another computer makes.',
       '`vinaya pause --lift` ends the pause, for a configured Principal only; the login comes from the forge credential. Neither pausing nor lifting works inside an agent session Vinaya started. A record that cannot be read counts as a pause, and a Principal can lift it.'
     ],

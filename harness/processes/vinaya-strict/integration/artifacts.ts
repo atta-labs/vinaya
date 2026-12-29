@@ -1636,6 +1636,9 @@ const HOOK_STOPS: Record<HookName, string> = {
  * and a finding both end the step with the same status, so the line is true in both cases.
  */
 function hookStopMessage(hook: HookName, step: string): string {
+  if (hook === 'commit-msg' && step === 'message format') {
+    return `vinaya ${hook}: the ${step} step stopped this ${HOOK_STOPS[hook]} — the reason is printed above; correct the message and commit again (with nothing printed above, the step did not start: make sure vinaya runs here)`
+  }
   return `vinaya ${hook}: the ${step} step stopped this ${HOOK_STOPS[hook]} — its findings are printed above; with none above it did not start, so install the dependencies and try again`
 }
 

@@ -83,8 +83,8 @@ describe('accepted options', () => {
       const source = readFileSync(join(repository, 'apps/cli/src/commands', `${module}.ts`), 'utf8')
       const parsed = [...source.matchAll(/'(--[a-z][a-z-]*)=?'/g)]
         .map((match) => match[1] as string)
-        // An option this module hands to git, not one it reads.
-        .filter((flag) => flag !== '--absolute-git-dir')
+        // Options a module hands to git, not ones it reads.
+        .filter((flag) => !['--absolute-git-dir', '--quiet', '--short', '--verify'].includes(flag))
       expect({ module, options: [...new Set(parsed)].sort() }).toEqual({ module, options: accepted(...names) })
     }
   })

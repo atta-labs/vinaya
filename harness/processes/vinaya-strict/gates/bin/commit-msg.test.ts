@@ -161,6 +161,17 @@ describe('vinaya commit-msg (Issue #63)', () => {
     })
   })
 
+  it('shows the refused message in the accepted form when only the case is wrong', () => {
+    const stderr = captureStderr(() => commitMsgCommand([messageFile('chore: install vinaya\n')]))
+    expect(process.exitCode).toBe(1)
+    expect(stderr).toContain('Yours passes as: Chore: Install vinaya')
+  })
+
+  it('offers no corrected form for a message with no known type', () => {
+    const stderr = captureStderr(() => commitMsgCommand([messageFile('install vinaya\n')]))
+    expect(stderr).not.toContain('Yours passes as')
+  })
+
   it('prints usage and exits 2 when no message file is given', () => {
     const stderr = captureStderr(() => commitMsgCommand([]))
     expect(process.exitCode).toBe(2)

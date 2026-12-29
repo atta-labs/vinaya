@@ -36,7 +36,7 @@ type OptionShape = 'flag' | 'next' | 'equals'
 /** Options of the commands that would otherwise ignore one they do not know. */
 export const OPTIONS: Record<string, Record<string, OptionShape>> = {
   version: { '--json': 'flag' },
-  init: { '--dry-run': 'flag', '--yes': 'flag', '--agents': 'equals' },
+  init: { '--dry-run': 'flag', '--yes': 'flag', '--diff': 'flag', '--agents': 'equals' },
   'init product': { '--dry-run': 'flag', '--yes': 'flag', '--path': 'next' },
   upgrade: { '--dry-run': 'flag', '--yes': 'flag', '--regenerate-managed': 'next' },
   eject: { '--dry-run': 'flag', '--yes': 'flag' },
