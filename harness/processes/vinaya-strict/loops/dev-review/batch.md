@@ -515,7 +515,7 @@ Vinaya's own source starts the `vinaya` on the PATH.
 ### A refused start
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'control', file: `start-refused-${taskId}.json` }) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (startIsHeld(task, checkoutDigest)) return [] -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!mayStart || startIsHeld(task, checkoutDigest)) return null -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:defaultBranchRef { name target { ... on Commit { oid } } } -->
 A refused start is tried again only after what refused it changes. The batch keeps
 one record per task beside its dispatch claim, at `control/start-refused-<task>.json`,
@@ -564,7 +564,7 @@ refused start and is not counted.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const commentPending = refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const url = deps.postIssueComment(task.issue, pauseMarker('escalation'), body) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:why: 'start_refused', -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind === 'paused' && disposition.startRefused) return [] -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return taken.has(id) ? [] : [startOrReadEnded(task, disposition, checkoutDigest, quiet)] -->
 A refusal that needs a change is also a pause a person sees, from the tick that
 records it. The snapshot reads the record and, while none of its inputs changed,
 gives the task a pause with the reason `escalation`, the refusal's message as one
