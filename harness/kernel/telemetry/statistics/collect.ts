@@ -14,7 +14,7 @@
  * sweep's end of it. A stored summary built with an older `SUMMARY_VERSION` is
  * read again whole from the server or from an intact local copy. A batch is not a run:
  * its events give a batch summary, kept apart and counted in no run figure.
- * The command records of a start of a task or a batch are kept apart as well,
+ * The command records of task starts, batch starts and plan builds are kept apart as well,
  * once for each record, from both places.
  */
 
@@ -152,13 +152,13 @@ const isCommandRecord = (record: OtelRecord): boolean => record.name === E.comma
 
 const onlyCommands = (records: readonly OtelRecord[]): boolean => records.length > 0 && records.every(isCommandRecord)
 
-/** The record of a start, when this command record is one. Every other command's record gives `null`. */
+/** The fact of a task start, batch start or plan build. Every other command's record gives `null`. */
 function startFactOf(record: OtelRecord): StartFact | null {
   if (!isCommandRecord(record)) return null
   const action = record.attributes[A.action]
   const target = record.attributes[A.target]
   const result = record.attributes[A.result]
-  if (action !== 'task_start' && action !== 'batch_start') return null
+  if (action !== 'task_start' && action !== 'batch_start' && action !== 'plan_build') return null
   if (typeof target !== 'string' || (result !== 'ok' && result !== 'refused')) return null
   const kind = record.attributes[A.errorType]
   return {

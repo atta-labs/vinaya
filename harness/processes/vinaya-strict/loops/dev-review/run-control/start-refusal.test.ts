@@ -12,6 +12,7 @@ import { hostPauseRefusalText } from './host-pause.js'
 import { freshStartReadinessRefusal } from './start-readiness.js'
 import {
   launchWithStartMark,
+  recordBuild,
   recordStart,
   START_MARK_ENV,
   type StartRefusalKind,
@@ -154,5 +155,25 @@ describe('the mark of a launched command', () => {
     expect(run("require(MODULE).recordStart({ issue: 1 }, 'other', () => {})")).toBe(true)
     expect(run('process.exit(0)')).toBe(false)
     expect(process.env[START_MARK_ENV]).toBeUndefined()
+  })
+})
+
+describe('the record of a build', () => {
+  test('holds the plan name, result and optional fixed kind', () => {
+    const records: CommandRecord[] = []
+    recordBuild('export-lists-v1', 'review_findings', (record) => records.push(record))
+    recordBuild('export-lists-v1', null, (record) => records.push(record))
+    expect(records).toEqual([
+      { action: 'plan_build', target: 'export-lists-v1', result: 'refused', errorType: 'review_findings' },
+      { action: 'plan_build', target: 'export-lists-v1', result: 'ok' }
+    ])
+  })
+
+  test('swallows a write failure', () => {
+    expect(() =>
+      recordBuild('export-lists-v1', 'publish_refused', () => {
+        throw new Error('the Log is not writable')
+      })
+    ).not.toThrow()
   })
 })

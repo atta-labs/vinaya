@@ -17,6 +17,7 @@ import {
   runBuild
 } from './build.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
+import type { BuildStopKind } from './start-refusal.js'
 
 const DOCUMENT = '# Export\n\n- A reader exports a list as a file.\n- The export runs at night.\n'
 const TRANCHE = 'export-lists-v1'
@@ -71,11 +72,13 @@ type World = {
   /** The vendor each Planner tool server was started for. */
   seats: string[]
   prompts: string[]
+  records: [string, BuildStopKind | null][]
   /** What the fakes answer. */
   answers: {
     checkFindings: string[]
     checkError: string | null
     reviewFindings: { task: number | null; question: number; resolution: string; needsPerson?: boolean }[]
+    reviewError: string | null
     batchError: string | null
     publishError: string | null
     writeBeforeRefusal: boolean
@@ -96,11 +99,13 @@ function world(over: Partial<BuildDeps> = {}): World {
   const calls: string[] = []
   const seats: string[] = []
   const prompts: string[] = []
+  const records: World['records'] = []
   const judged: (string | undefined)[] = []
   const answers: World['answers'] = {
     checkFindings: [],
     checkError: null,
     reviewFindings: [],
+    reviewError: null,
     batchError: null,
     publishError: null,
     writeBeforeRefusal: true,
@@ -117,6 +122,7 @@ function world(over: Partial<BuildDeps> = {}): World {
   const principal = new Set<string>()
   const openFindings = () => answers.reviewFindings.map((f, i) => ({ id: `r1-f${i + 1}`, ...f }))
   const deps: BuildDeps = {
+    recordBuild: (plan, stop) => records.push([plan, stop]),
     cwd: work,
     env: {},
     runtimeDir: () => join(root, 'runtime'),
@@ -163,6 +169,7 @@ function world(over: Partial<BuildDeps> = {}): World {
           }
           calls.push(args.by === undefined ? tool : `${tool} by=${args.by}`)
           if (tool === 'plan_review_start') {
+            if (answers.reviewError !== null) return refusal(answers.reviewError)
             judged.push(draft.scopeDocument)
             rounds++
             round = { fingerprint, approved: answers.reviewFindings.length === 0 }
@@ -253,12 +260,156 @@ function world(over: Partial<BuildDeps> = {}): World {
     out: () => {},
     ...over
   }
-  return { deps, plan, calls, seats, prompts, answers, judged, writes, handed }
+  return { deps, plan, calls, seats, prompts, answers, judged, writes, handed, records }
 }
 
 const first = (w: World, agent: 'claude' | 'codex' = 'codex') => runBuild({ document: FILE, agent }, w.deps)
 const fingerprintOf = (message: string): string => /Fingerprint: (\S+)/.exec(message)?.[1] ?? 'none printed'
 const planners = (w: World) => w.calls.filter((call) => call.startsWith('dispatch')).length
+
+describe('build records', () => {
+  const on = () => ({ planning: { autoApprove: true } }) as never
+  const finding = { task: null, question: 1, resolution: 'private finding text' }
+  const stops: [BuildStopKind, (w: World) => void][] = [
+    [
+      'check_findings',
+      (w) => {
+        w.answers.checkFindings = [finding.resolution]
+      }
+    ],
+    [
+      'review_findings',
+      (w) => {
+        w.answers.reviewFindings = [finding]
+      }
+    ],
+    [
+      'person_needed',
+      (w) => {
+        w.answers.reviewFindings = [{ ...finding, needsPerson: true }]
+      }
+    ],
+    [
+      'review_failed',
+      (w) => {
+        w.answers.reviewError = 'no valid review'
+      }
+    ],
+    [
+      'planner_failed',
+      (w) => {
+        w.answers.plannerFails = true
+      }
+    ],
+    [
+      'publish_refused',
+      (w) => {
+        w.deps.loadTrustAnchor = on
+        w.answers.publishError = 'could not publish'
+      }
+    ],
+    [
+      'checkout_not_current',
+      (w) => {
+        w.deps.remoteDefault = () => ({ branch: 'main', sha: 'a'.repeat(40) })
+      }
+    ],
+    [
+      'batch_not_started',
+      (w) => {
+        w.deps.loadTrustAnchor = on
+        w.answers.batchError = 'no process'
+      }
+    ],
+    [
+      'other',
+      (w) => {
+        w.deps.trancheHasIssues = () => {
+          throw new Error('The Planner failed to publish')
+        }
+      }
+    ]
+  ]
+  for (const [stop, arrange] of stops) {
+    it(`records how it ended with ${stop}`, async () => {
+      const w = world()
+      arrange(w)
+      expect((await first(w)).kind).toBe('refused')
+      expect(w.records).toEqual([[TRANCHE, stop]])
+    })
+  }
+
+  const holds: [string, Partial<BuildDeps>][] = [
+    ['a guard holds automatic approval', { loadTrustAnchor: on, readActor: () => 'someone' }],
+    [
+      'the configuration cannot be read',
+      {
+        loadTrustAnchor: () => {
+          throw new Error('unreadable')
+        }
+      }
+    ]
+  ]
+  for (const [name, deps] of holds) {
+    it(`records how it ended when ${name}`, async () => {
+      const w = world(deps)
+      expect((await first(w)).kind).toBe('stopped')
+      expect(w.records).toEqual([[TRANCHE, 'approval_held']])
+    })
+  }
+
+  it('records how it ended when the document run starts a batch', async () => {
+    const w = world({ loadTrustAnchor: on })
+    expect((await first(w)).kind).toBe('started')
+    expect(w.records).toEqual([[TRANCHE, null]])
+  })
+
+  it('records how it ended when the approving run starts a batch after a failed batch start', async () => {
+    const w = world()
+    const approve = fingerprintOf((await first(w)).message)
+    w.answers.batchError = 'no process'
+    expect((await runBuild({ approve }, w.deps)).kind).toBe('refused')
+    w.answers.batchError = null
+    expect((await runBuild({ approve }, w.deps)).kind).toBe('started')
+    expect(w.records).toEqual([
+      [TRANCHE, 'batch_not_started'],
+      [TRANCHE, null]
+    ])
+  })
+
+  it('records nothing when only waiting for the Principal', async () => {
+    const w = world()
+    expect((await first(w)).kind).toBe('stopped')
+    expect(w.records).toEqual([])
+  })
+
+  it('records nothing when reporting a published plan', async () => {
+    const w = world({ loadTrustAnchor: on })
+    expect((await first(w)).kind).toBe('started')
+    expect((await first(w)).kind).toBe('stopped')
+    expect(w.records).toEqual([[TRANCHE, null]])
+  })
+
+  it('records nothing when there is no plan name', async () => {
+    const w = world()
+    expect((await runBuild({ document: 'missing.md', agent: 'codex' }, w.deps)).kind).toBe('refused')
+    expect((await runBuild({ approve: 'unknown' }, w.deps)).kind).toBe('refused')
+    expect(w.records).toEqual([])
+  })
+
+  it('records how it ended without changing the return value when the recorder throws', async () => {
+    const w = world({
+      recordBuild: () => {
+        throw new Error('Log is unavailable')
+      }
+    })
+    w.answers.reviewError = 'reviewer unavailable'
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('reviewer unavailable')
+    expect(Object.keys(result).sort()).toEqual(['kind', 'message'])
+  })
+})
 
 describe('the first run on a document', () => {
   it('starts a Planner without the approval and publish tools, and stops with the plan and its fingerprint', async () => {
@@ -808,6 +959,7 @@ describe('build without a stop', () => {
       { ...w.deps, startBatch: async () => ({ pid: 4242, logFile: null, started: false }) }
     )
     expect(result.message).toContain('Its batch was already running')
+    expect(w.records).toEqual([[TRANCHE, null]])
     expect(batches(w)).toBe(1)
     expect(w.writes).toEqual([1, 2])
   })
@@ -1299,6 +1451,7 @@ describe('build corrects its own plan', () => {
       const competing = await first(w)
       expect(competing.kind).toBe('refused')
       expect(competing.message).toContain('already running')
+      expect(w.records).toEqual([])
       expect(revisions(w)).toBe(0)
     } finally {
       finish.resolve()
