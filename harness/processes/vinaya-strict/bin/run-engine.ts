@@ -2757,12 +2757,15 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       ...handoff,
       pause: (request) => {
         const result = handoff.pause(request)
-        if (!result.repeated)
+        if (!result.repeated) {
           narrateStage({
             round: stageRound(),
             stage: stageOfPause(request.reason, request.detail),
             reason: request.reason
           })
+          // Each line is prefixed, so words that look like a driver record are never read back as one.
+          for (const line of request.localWords?.split(/\r\n|\r|\n/) ?? []) narrate(`refusal words | ${line}`)
+        }
         return result
       }
     }

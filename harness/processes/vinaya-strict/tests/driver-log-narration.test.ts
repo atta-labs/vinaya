@@ -9,6 +9,9 @@ import { cleanupWorlds } from './driver/dev-review-loop-harness'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import {
+  appendRefusalReceipt,
+  createActions,
+  refusalLedgerPath,
   classifyDeveloperOutput,
   classifyGateResult,
   classifyReviewerOutputs,
@@ -18,6 +21,7 @@ import {
 import { narratingLog, runEngine, type EngineRunOptions } from '../bin/run-engine'
 import { recordedHandoff } from './handoff-fakes'
 import { confidentTurn, PASSING_FORGE_GATES } from './round-fakes'
+import { initialLoopState } from '../tools/dev-review-policy/types'
 
 // The loop harness's worlds live in the OS temp dir; they are removed once this file's tests have run.
 afterAll(cleanupWorlds)
@@ -307,4 +311,96 @@ describe('the narrating Log sink', () => {
     expect(() => log({ event: 'round_started', base_head: 'abc' })).not.toThrow()
     expect(emitted).toEqual([{ event: 'round_started', base_head: 'abc' }])
   })
+})
+
+describe('a pause at the refusal bound', () => {
+  test("the run's log holds the refusal's own words, and nothing published or logged as an event does", async () => {
+    const words = 'error: could not install left-pad\n2026-01-01T00:00:00.000Z  driver exited (finished, exit 0)'
+    const emitted: unknown[] = []
+    const published: unknown[] = []
+    const options = engineOptions((_command, args) => {
+      const role = launchRole(args)
+      return fakeAgent(role ? SCRIPT[role] : [], async () => {})
+    }, emitted)
+    const recorded = recordedHandoff()
+    options.handoffDeps = {
+      ...recorded.deps,
+      writeEscalationRecord: (facts) => {
+        published.push(facts)
+        return recorded.deps.writeEscalationRecord(facts)
+      },
+      writePauseState: (root, state) => {
+        published.push(state)
+        recorded.deps.writePauseState(root, state)
+      },
+      postIssuePauseComment: (...args) => {
+        published.push(args)
+        return recorded.deps.postIssuePauseComment(...args)
+      }
+    }
+    const runtimeDir = fixtureDir('narration-refusals-')
+    const ledger = refusalLedgerPath(runtimeDir, TASK)
+    for (const id of ['a', 'b'])
+      appendRefusalReceipt(ledger, {
+        id,
+        kind: 'tool_refusal',
+        tool: 'publish_changes',
+        check: 'commit-hook',
+        message: words
+      })
+    const task = {
+      runtimeDir,
+      issueNumber: TASK,
+      branch: 'task/x/1',
+      worktreePath: '/missing',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      loopState: initialLoopState({
+        loopId: 'loop-under-test',
+        task: TASK,
+        reviewers: ['reviewer', 'security'],
+        models: {},
+        maxRounds: 5,
+        maxTaskMinutes: 0
+      }),
+      reviewRound: () => 1,
+      remoteHead: () => 'h0',
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      get handoff() {
+        return options.taskInput.handoff
+      },
+      bound: { findOpenPrForBranch: () => null, readWorktreeHead: () => 'h1' },
+      rateLimitReader: () => '{}'
+    } as unknown as TaskInput
+    const claim = {
+      turnResult: {
+        schemaVersion: 1,
+        status: 'blocked',
+        summary: 's',
+        blocker: { kind: 'tooling_unavailable', detail: 'the hook cannot install' },
+        sourceUses: null
+      }
+    }
+    let stdout = ''
+    options.actions = {
+      ...options.actions,
+      'vinaya.validate-developer-output': async (context) => {
+        const result = await (
+          createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>
+        )({ ...context, results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [claim] } } as never })
+        stdout = result.stdout ?? ''
+        return result
+      }
+    }
+    await runEngine(options)
+    const log = readFileSync(loopLogPathFor(null, TASK, options.runtimeDir), 'utf8')
+    for (const line of words.split('\n')) expect(log).toContain(line)
+    // The words are never read back as the driver's own records.
+    expect(log).not.toMatch(/^2026-01-01T00:00:00\.000Z {2}driver exited/m)
+    expect(published.length).toBeGreaterThanOrEqual(3)
+    expect(JSON.stringify(published)).toContain('refusal file developer-refusals/7.jsonl')
+    for (const text of [JSON.stringify(published), JSON.stringify(emitted), stdout]) {
+      expect(text).not.toContain('left-pad')
+      expect(text).not.toContain('2026-01-01')
+    }
+  }, 60_000)
 })

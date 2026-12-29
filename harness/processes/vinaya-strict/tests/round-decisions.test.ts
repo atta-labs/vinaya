@@ -12,7 +12,13 @@ import type { SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { keepLogLocal, QUIET_FORGE_GATES, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
-import { clearDriverLock, pauseMarker, readPauseState, writePauseState } from '../loops/dev-review/driver/pause-resume'
+import {
+  clearDriverLock,
+  pauseMarker,
+  readPauseState,
+  sanitizePublicPauseDetail,
+  writePauseState
+} from '../loops/dev-review/driver/pause-resume'
 import { controlStoreRootFor, heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
 import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/driver/round-assess'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
@@ -1690,5 +1696,118 @@ describe('a ruling restarts the refusals in a row', () => {
       for (const read of [newestRoundRefusalWaitsForReset, newestRoundRefusalIsOutage, roundWaitsSpent])
         expect(read([...receipts, line], 1)).toBe(read(receipts, 1))
     }
+  })
+})
+
+describe('a pause at the refusal bound names the refused tool', () => {
+  const WORDS = 'error: could not install left-pad\nthe commit hook exited with code 1'
+  const failed = (id: string, extra: Partial<RefusalReceipt> = {}): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    tool: 'publish_changes',
+    check: 'commit-hook',
+    message: WORDS,
+    ...extra
+  })
+  const unsupported = (id: string): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    check: 'controller-unsupported-blocker'
+  })
+  const claim = {
+    turnResult: {
+      schemaVersion: 1,
+      status: 'blocked',
+      summary: 's',
+      blocker: { kind: 'tooling_unavailable', detail: 'the hook cannot install' },
+      sourceUses: null
+    }
+  }
+
+  /** Stores `receipts`, then judges one more unsupported report, which is the refusal that reaches the bound. */
+  async function paused(receipts: readonly RefusalReceipt[]) {
+    const runtimeDir = fixtureDir('cap-cause-')
+    const pauses: Array<{ reason: string; detail: string; localWords?: string }> = []
+    const task = {
+      runtimeDir,
+      issueNumber: 7,
+      branch: 'task/x/1',
+      worktreePath: '/missing',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      loopState: initialLoopState({
+        loopId: 'loop-1',
+        task: 7,
+        reviewers: ['reviewer', 'security'],
+        models: {},
+        maxRounds: 5,
+        maxTaskMinutes: 0
+      }),
+      reviewRound: () => 1,
+      remoteHead: () => 'h0',
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      handoff: { pause: (request: (typeof pauses)[number]) => pauses.push(request) },
+      bound: { findOpenPrForBranch: () => ({ number: 70, branch: 'task/x/1' }), readWorktreeHead: () => 'h1' },
+      rateLimitReader: () => '{}'
+    } as unknown as TaskInput
+    for (const receipt of receipts) appendRefusalReceipt(refusalLedgerPath(runtimeDir, 7), receipt)
+    const result = await (
+      createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>
+    )({
+      nodeId: 'validate-developer-output',
+      action: 'vinaya.validate-developer-output',
+      results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [claim] } } as never
+    })
+    expect(pauses).toHaveLength(1)
+    const [pause] = pauses as [(typeof pauses)[number]]
+    return { pause, stdout: result.stdout ?? '' }
+  }
+
+  test('a refused publish then two unsupported reports: one line with the tool, the check and the file', async () => {
+    const { pause, stdout } = await paused([failed('a'), unsupported('b')])
+    expect(pause.detail).toStartWith("the Developer's refusals reached the task's bound: ")
+    expect(pause.detail).toContain('publish_changes')
+    expect(pause.detail).toContain('commit-hook')
+    expect(pause.detail).toContain('refusal file developer-refusals/7.jsonl')
+    expect(pause.detail).not.toContain('\n')
+    for (const word of ['left-pad', 'exited with code']) {
+      expect(pause.detail).not.toContain(word)
+      expect(stdout).not.toContain(word)
+    }
+    expect(pause.localWords).toBe(WORDS)
+  })
+
+  test('the public text of a long evidence list keeps the tool, the check and the whole file name', async () => {
+    const long = (id: string) => failed(id, { tool: 'update_pull_request_body', check: 'pr-body-gate' })
+    const { pause } = await paused(['a', 'b', 'c', 'd', 'e'].map(long))
+    const shown = sanitizePublicPauseDetail(pause.detail)
+    expect(shown.length).toBeLessThan(pause.detail.length)
+    for (const part of [
+      "the Developer's refusals reached the task's bound: ",
+      'update_pull_request_body',
+      'pr-body-gate',
+      'developer-refusals/7.jsonl'
+    ])
+      expect(shown).toContain(part)
+  })
+
+  test('a refusal older than the last success or ruling is not named', async () => {
+    for (const reset of [
+      { id: 's', kind: 'tool_success', tool: 'run_checks' },
+      { id: 'ruling:1', kind: 'ruling' }
+    ] as RefusalReceipt[]) {
+      const { pause } = await paused([failed('old'), reset, unsupported('a'), unsupported('b')])
+      expect(pause.detail).not.toContain('refusal file')
+      expect(pause.detail).not.toContain('last refused')
+      expect(pause.localWords).toBeUndefined()
+    }
+  })
+
+  test('with no kept words the detail is as before', async () => {
+    const { pause } = await paused([failed('a', { message: undefined }), unsupported('b')])
+    expect(pause.detail).toBe(
+      "the Developer's refusals reached the task's bound: 3 consecutive refusals (limit 3). Evidence: " +
+        'tool_refusal publish_changes (commit-hook), tool_refusal (controller-unsupported-blocker), tool_refusal (controller-unsupported-blocker)'
+    )
+    expect(pause.localWords).toBeUndefined()
   })
 })
