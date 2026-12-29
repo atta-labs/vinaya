@@ -79,6 +79,8 @@ describe('checkReviewGate', () => {
     expect(result.verdict).toBe('fail')
     expect(result.reason).toContain('code-reviewer verdict is not a clean APPROVE')
     expect(result.reason).toContain('security-review verdict is not a clean PASS')
+    expect(result.reason).toContain('post the missing/clean verdict comment(s).')
+    expect(result.reason).toEndWith('A pull request made by hand gets its two reviews with `vinaya vibe ship`.')
   })
 
   it('fails when code review is REQUEST_CHANGES even though security is PASS', () => {
