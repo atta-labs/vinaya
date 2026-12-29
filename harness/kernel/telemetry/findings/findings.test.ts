@@ -8,7 +8,13 @@ import {
   type SendBackSummary,
   unknown
 } from '../statistics/summary'
-import { computeFindings, DEFAULT_THRESHOLDS, type Finding, type FindingsThresholds } from './findings'
+import {
+  computeFindings,
+  DEFAULT_THRESHOLDS,
+  type Finding,
+  type FindingsExposure,
+  type FindingsThresholds
+} from './findings'
 import type { StartFact } from '../statistics/store'
 
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
@@ -1274,9 +1280,13 @@ describe('the runs that could have shown a finding', () => {
     const failing = (id: string) =>
       run(id, { rounds: known(9), checkJudged: known({ g: judged({ notPassed: known(3) }) }) })
     const runs = [failing('a'), failing('b'), run('c', { checkJudged: known({ g: judged() }) }), run('d')]
-    const exposure = new Map<string, readonly RunSummary[]>()
+    const exposure: FindingsExposure = new Map()
     const exposed = computeFindings(runs, {}, thresholds, false, [], exposure)
     expect(exposed).toEqual(computeFindings(runs, {}, thresholds))
-    expect(exposure.get('check-not-passing:g')?.map((r) => r.traceId)).toEqual(['trace-a', 'trace-b', 'trace-c'])
+    expect(exposure.get('check-not-passing:g')?.couldShow.map((r) => r.traceId)).toEqual([
+      'trace-a',
+      'trace-b',
+      'trace-c'
+    ])
   })
 })

@@ -197,6 +197,44 @@ describe('the state of a finding', () => {
     expect(short.state).toMatchObject({ name: 'merged-too-early', laterRuns: 4 })
   })
 
+  const review = (hour: number, blocking: number) => ({
+    at: known(at(hour)),
+    allApproved: blocking === 0,
+    blocking,
+    blockingKinds: Array.from({ length: blocking }, () => 'bug')
+  })
+  const reviewed = (hour: number, blocking: number, extra: Partial<RunSummary> = {}) =>
+    run(hour, { reviews: [review(hour + 0.25, blocking)], ...extra })
+
+  test('a later run that only supplies the next review of a send-back does not show the finding', () => {
+    const task = { workRef: known('task-x') }
+    const key = 'review-send-back:blocking-remarks'
+    const sentBack = reviewed(0, 1, task)
+    const approved = reviewed(20, 0, task)
+    const result = judge([sentBack, approved, merge(41, 10)], { key, records: forKey('review-send-back', key) })
+    expect(result.finding.runIds).toContain(approved.traceId.slice('trace-'.length))
+    expect(result.state).toMatchObject({ name: 'merged-too-early', laterRuns: 1 })
+    expect(result.history.map((entry) => entry.event)).not.toContain('return')
+    // With no task, the silence is counted from the review that was sent back, so that later run counts.
+    const unlinked = judge([sentBack, approved, ...many(4, (hour) => reviewed(hour, 0), 30)], { key })
+    expect(unlinked.state).toMatchObject({ name: 'quiet', since: at(0.25), laterRuns: 5 })
+  })
+
+  test('a wait that ended after the merge is never fixed, though no later run shows it', () => {
+    const change = (hour: number, number: number, mergedHour: number) =>
+      run(hour, {
+        pullRequestNumber: known(number),
+        pullRequestState: known('merged'),
+        publishedAt: known(at(hour + 0.5)),
+        mergedAt: known(at(mergedHour))
+      })
+    const key = 'merge-wait:after-publication'
+    const runs = [change(0, 1, 12), ...many(5, (hour) => change(hour, hour, hour + 0.5), 20), merge(41, 10)]
+    const result = judge(runs, { key, records: forKey('merge-wait', key) })
+    expect(result.finding.lastSeen).toBe(at(12))
+    expect(result.state).toMatchObject({ name: 'open', words: 'open' })
+  })
+
   test('dismissed comes before every other state, and a reopen ends the links', () => {
     const runs = [...before(), merge(41, 10), ...many(5, clean, 20), hit(30)]
     const dismiss = record(31, { value: 'dismissed', reason: 'not worth it' })

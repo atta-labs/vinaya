@@ -433,8 +433,14 @@ function tasksOf(runs: readonly RunSummary[]): { tasks: string[]; without: numbe
   return { tasks: [...refs].sort(), without }
 }
 
-/** Per finding key, the kept runs that could have shown that finding, with one name for one check. */
-export type FindingsExposure = Map<string, readonly RunSummary[]>
+/**
+ * Per finding key, with one name for one check: the kept runs that could have shown that finding, and those that did
+ * show it. A lost-time finding's `runIds` can also name a run that only supplies the other end of a measured time.
+ */
+export type FindingsExposure = Map<
+  string,
+  { readonly couldShow: readonly RunSummary[]; readonly showed: readonly RunSummary[] }
+>
 
 /** What every finding of one result is judged among. */
 type Kept = { readonly runs: readonly RunSummary[]; readonly tasks: number; readonly exposure?: FindingsExposure }
@@ -462,7 +468,7 @@ function build(
 ): Finding {
   const { tasks, without } = tasksOf(runs)
   const { first, last } = seen(runs)
-  kept.exposure?.set(base.key, kept.runs.filter(couldShow))
+  kept.exposure?.set(base.key, { couldShow: kept.runs.filter(couldShow), showed: runs })
   return {
     denominator: unknown('no population is stated for this finding'),
     per: 'none',
@@ -912,6 +918,8 @@ type LossOccurrence = {
   readonly at: string | null
   readonly ms: number | null
   readonly blockingKinds?: readonly string[]
+  /** The runs that show the loss, when not every one of `runs` does. */
+  readonly shownBy?: readonly RunSummary[]
   /** The finding's line, when it is read from all its occurrences rather than the first one. */
   readonly describe?: (group: readonly LossOccurrence[]) => string
   /** The causes of the stops of one moment. */
@@ -1060,6 +1068,8 @@ function reviewLosses(runs: readonly RunSummary[], stops: readonly Stop[]): Loss
         ms,
         at,
         runs: [review.run, next.run],
+        // The next review only ends the measured time.
+        shownBy: [review.run],
         ...(sentBack ? { blockingKinds: review.blockingKinds } : {})
       }
     ]
@@ -1134,7 +1144,9 @@ function mergeLosses(runs: readonly RunSummary[]): LossOccurrence[] {
         detail: 'Approved changes waited for their merge.',
         at,
         ms,
-        runs: published === undefined ? [run] : [published.run, run]
+        runs: published === undefined ? [run] : [published.run, run],
+        // With a publication recorded, the run that records the merge only ends the wait.
+        shownBy: [published?.run ?? run]
       }
     ]
   })
@@ -1407,6 +1419,11 @@ function lossFindings(all: Kept, grouped: ReadonlyMap<string, RunSummary[]>): Fi
       all,
       COULD_SHOW_LOSS[sample.kind]
     )
+    const exposed = all.exposure?.get(sample.key)
+    if (exposed !== undefined) {
+      const showed = [...new Set(group.flatMap((occurrence) => occurrence.shownBy ?? occurrence.runs))]
+      all.exposure?.set(sample.key, { couldShow: exposed.couldShow, showed })
+    }
     out.push({
       ...finding,
       // A loss is quiet since it was last seen, not since the newest run behind it started.

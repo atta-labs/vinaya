@@ -158,12 +158,12 @@ function firstAfter(
 function stateOf(
   finding: Finding,
   couldShow: readonly RunSummary[],
+  behind: ReadonlySet<string>,
   summaries: readonly RunSummary[],
   dismissed: boolean,
   linked: readonly LinkedTask[],
   expected: number
 ): { state: FindingState; returned: { at: number; runId: string } | null } {
-  const behind = new Set(finding.runIds)
   const countable = !NEVER_COUNTED.has(finding.kind)
   const notRecorded = [...new Set(linked.filter((task) => task.mergedAt === null).map((task) => task.issue))]
   const merges = linked.flatMap((task) => timeOf(task.mergedAt) ?? [])
@@ -195,9 +195,11 @@ function stateOf(
   if (lastMerge !== null) {
     const day = new Date(lastMerge).toISOString().slice(0, 10)
     const silent = `not seen since the task was merged on ${day}`
+    // A wait, say, is dated when it ended: it can be seen after the merge with no later run showing it.
+    const lastSeen = timeOf(finding.lastSeen)
+    const seenSince = lastSeen !== null && lastSeen > lastMerge
     if (!countable) {
-      const lastSeen = timeOf(finding.lastSeen)
-      const again = (lastSeen !== null && lastSeen > lastMerge) || firstAfter(lastMerge, summaries, behind) !== null
+      const again = seenSince || firstAfter(lastMerge, summaries, behind) !== null
       if (again) return state('open', 'open')
       return state(
         'merged-too-early',
@@ -207,6 +209,7 @@ function stateOf(
     }
     if (returned !== null)
       return state('came-back', `came back: seen in a run that started after the task was merged on ${day}`, lastMerge)
+    if (seenSince) return state('open', 'open')
     const { laterRuns, enough } = silenceAfter(
       lastMerge,
       couldShow,
@@ -297,9 +300,12 @@ export function findingStates(input: FindingStatesInput): Map<string, JudgedFind
       const finding = every.get(shown.key) ?? shown
       const { valid, dismissed, links } = judgementsOf(records, finding)
       const linkedTasks = links.map((link) => ({ ...link, mergedAt: merges.get(link.issue) ?? null }))
+      const exposed = exposure.get(finding.key)
       const { state, returned } = stateOf(
         finding,
-        exposure.get(finding.key) ?? [],
+        exposed?.couldShow ?? [],
+        // A start or a build has no run; any other finding missing here is judged by the runs it names.
+        new Set(exposed?.showed.map(runIdOf) ?? finding.runIds),
         summaries,
         dismissed,
         linkedTasks,
