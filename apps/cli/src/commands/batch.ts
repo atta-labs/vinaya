@@ -97,7 +97,8 @@ export async function batchRunCommand(
       onTable: (table: string) => void
     }
   ) => Promise<{ exitCode: number }>,
-  bun: BunCheck
+  bun: BunCheck,
+  warnGate: () => Promise<void>
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(USAGE)
@@ -114,6 +115,7 @@ export async function batchRunCommand(
   }
   // The list across plans, `--dry-run`, is the one form with no agent: it starts nothing, so it needs no Bun.
   if ('agent' in input && refusedWithoutBun('batch run', bun)) return
+  if ('agent' in input) await warnGate()
   const onTable = (table: string) => console.log(table)
   // Neither of these prints a record first, so a failure is one message.
   if (!('agent' in input) || input.background) {

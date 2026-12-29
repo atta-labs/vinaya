@@ -6,7 +6,9 @@ afterEach(() => {
 })
 
 const bunThere = { find: () => '/somewhere/bun', needed: () => '', missingNotice: () => '' }
-const build = (args: string[], run: Parameters<typeof buildCommand>[1]) => buildCommand(args, run, bunThere)
+// A stand-in for the gate warning, so no run of these cases calls the code host.
+const noGateRead = async () => {}
+const build = (args: string[], run: Parameters<typeof buildCommand>[1]) => buildCommand(args, run, bunThere, noGateRead)
 
 describe('the arguments of `vinaya build`', () => {
   it('takes one document with its vendor, or a fingerprint alone', () => {
