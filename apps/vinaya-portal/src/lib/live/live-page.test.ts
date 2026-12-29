@@ -6,7 +6,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { boardState, livePulse, pulseText } from './board'
 import { liveScreens } from './screens'
-import { nextReadIn, NO_READS, sinceText, STALE_MS, standingOf } from './standing'
+import { nextReadIn, NO_READS, sinceText, STALE_MS, standingOf, UPDATE_GRACE_MS, updatingSince } from './standing'
 import { ACTIVE_MS, liveStatusOf } from './status'
 import { createTerminalReader } from './terminal-reader'
 import { LIVE_REPOSITORY_ID, type LivePicture } from './wire'
@@ -38,8 +38,31 @@ describe('standingOf', () => {
     expect(standingOf({ picture: held, failure: null, failures: 0 }, NOW)).toBe('live')
     expect(standingOf({ picture: held, failure: 'unreachable', failures: 1 }, NOW)).toBe('live')
     expect(standingOf({ picture: held, failure: 'unreachable', failures: 2 }, NOW)).toBe('offline')
-    // A route that still answers, with a picture its server could not bring up to date, is not live either.
-    expect(standingOf({ picture: held, failure: null, failures: 0 }, NOW + STALE_MS)).toBe('offline')
+    const old = { picture: held, failure: null, failures: 0 }
+    expect(standingOf(old, NOW + STALE_MS, NOW)).toBe('offline')
+  })
+
+  it('returns to live from being updated once a fresh picture arrives', () => {
+    const now = NOW + STALE_MS
+    const old = { picture: picture([]), failure: null, failures: 0 }
+    const since = updatingSince(old, now, null)
+    expect(standingOf(old, now, since)).toBe('updating')
+    const refreshed = { ...old, picture: { ...old.picture, readAt: now } }
+    expect(updatingSince(refreshed, now, since)).toBeNull()
+    expect(standingOf(refreshed, now, since)).toBe('live')
+  })
+
+  it('goes offline when the picture stays old past the time allowed for being updated', () => {
+    const first = NOW + 3 * 60 * 60_000
+    const old = { picture: picture([]), failure: null, failures: 0 }
+    const since = updatingSince(old, first, null)
+    const anotherOld = { ...old, picture: { ...old.picture, readAt: NOW + 60_000 } }
+    const later = first + UPDATE_GRACE_MS
+    expect(updatingSince(anotherOld, later, since)).toBe(first)
+    expect(standingOf(anotherOld, later - 1, since)).toBe('updating')
+    expect(standingOf(anotherOld, later, since)).toBe('offline')
+    expect(standingOf({ ...old, failure: 'unreachable', failures: 2 }, first, since)).toBe('offline')
+    expect(standingOf({ ...old, failure: 'not-configured', failures: 1 }, first, since)).toBe('unavailable')
   })
 })
 
@@ -64,6 +87,17 @@ describe('the live Brain, standing by standing', () => {
     const board = renderToStaticMarkup(createElement(LiveList, { state, now: NOW }))
     return { status: boardStatus(state).kind, pulse, title: pulseText(pulse, standing, held, NOW + 4_000), board }
   }
+
+  it('shows the age of a first old picture being updated wherever the dot is read', () => {
+    const old = { ...picture([]), readAt: NOW - 3 * 60 * 60_000 }
+    const reads = { picture: old, failure: null, failures: 0 }
+    const shown = said(old, standingOf(reads, NOW, updatingSince(reads, NOW, null)))
+    expect(shown.status).toBe('catching-up')
+    expect(shown.board).toContain('Catching up')
+    expect(shown.board).not.toMatch(/disconnected|out of date|cannot be read/i)
+    expect(shown.pulse).toEqual({ tone: 'working', text: 'being updated · 3h ago' })
+    expect(shown.title).toBe('being updated · 3h ago')
+  })
 
   it('shows no notice while the reading leaves older records out, and lights the dot all the same', () => {
     const limited = said({ ...picture([], LIMITED), finished: [{ lastSign: NOW }] as TaskView[] }, 'live')

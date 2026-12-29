@@ -5,7 +5,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useState
 import type { MissionControlLinks, MissionControlState } from '@vinaya/mission-control'
 import { boardState, livePulse } from '@/lib/live/board'
 import { TERMINAL_IS_PUBLIC } from '@/lib/live/public-terminal'
-import { type LiveReads, NO_READS, nextReadIn, type Standing, standingOf } from '@/lib/live/standing'
+import { type LiveReads, NO_READS, nextReadIn, type Standing, standingOf, updatingSince } from '@/lib/live/standing'
 import { createTerminalReader } from '@/lib/live/terminal-reader'
 import { LIVE_PICTURE_ROUTE, type LiveFailure, type LivePicture, parseLivePicture } from '@/lib/live/wire'
 
@@ -71,7 +71,11 @@ function useReads(): LiveReads {
       if (stopped) return
       const failure = typeof result === 'string' ? result : null
       failures = failure === null ? 0 : failures + 1
-      setReads((held) => ({ picture: typeof result === 'string' ? held.picture : result, failure, failures }))
+      setReads((held) => ({
+        picture: result === 'not-configured' ? null : typeof result === 'string' ? held.picture : result,
+        failure,
+        failures
+      }))
       timer = setTimeout(read, nextReadIn(failures))
     }
     const onVisibility = () => {
@@ -93,9 +97,16 @@ function useReads(): LiveReads {
 function useNow(): number {
   const [now, setNow] = useState(0)
   useEffect(() => {
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1_000)
-    return () => clearInterval(timer)
+    const tick = () => {
+      if (!document.hidden) setNow(Date.now())
+    }
+    tick()
+    const timer = setInterval(tick, 1_000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
   }, [])
   return now
 }
@@ -103,7 +114,10 @@ function useNow(): number {
 export function LiveProvider({ children }: { children: ReactNode }) {
   const reads = useReads()
   const now = useNow()
-  const standing = standingOf(reads, now)
+  const [since, setSince] = useState<number | null>(null)
+  const updating = updatingSince(reads, now, since)
+  if (updating !== since) setSince(updating)
+  const standing = standingOf(reads, now, updating)
   const shown = useMemo(() => liveOf(reads.picture, standing), [reads.picture, standing])
   const live = useMemo(() => ({ ...shown, pulse: livePulse(shown.picture, shown.standing, now), now }), [shown, now])
   return (

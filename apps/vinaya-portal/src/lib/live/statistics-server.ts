@@ -2,7 +2,7 @@ import 'server-only'
 import type { Remember } from '@vinaya/statistics-reading'
 import { unstable_cache } from 'next/cache'
 import { recordsFetch } from './log-reading'
-import { createLiveStatistics, type Keep, type KeptReply, type LiveStatistics } from './statistics-reading'
+import { createLiveStatistics, KEPT_MS, type Keep, type KeptReply, type LiveStatistics } from './statistics-reading'
 
 const KEY = Symbol.for('vinaya.portal.live-statistics')
 const store = globalThis as { [KEY]?: LiveStatistics }
@@ -13,27 +13,46 @@ const store = globalThis as { [KEY]?: LiveStatistics }
  */
 const remember: Remember = (key, make) => unstable_cache(make, ['live-statistics', key], { revalidate: false })()
 
-/* The data cache cannot be overwritten under one key without recomputing in the request, so the whole figures are
-   written once per ten minutes under that stretch's own key, and a reader looks back over the last three hours. */
-const STRETCH_MS = 10 * 60_000
+/* Each interval takes the first whole reading saved in it. Short intervals keep recent answers closer to the last
+   read. Wider intervals cover a day, including across an interval boundary, without extending the search. */
+const RECENT_MS = 60_000
+const HISTORY_MS = 2 * 60 * 60_000
 const LOOK_BACK = 18
+const HISTORY_ENTRIES = KEPT_MS / HISTORY_MS + 1
+const WINDOWS = [
+  { width: RECENT_MS, entries: LOOK_BACK - HISTORY_ENTRIES },
+  { width: HISTORY_MS, entries: HISTORY_ENTRIES }
+]
 
-const keptAt = (key: string, stretch: number, make: () => Promise<KeptReply>) =>
-  unstable_cache(make, ['live-statistics-whole', key, String(stretch)], { revalidate: false })()
+function keptAt(key: string, width: number, slot: number, value?: KeptReply): Promise<KeptReply> {
+  // Next includes the callback's source in the key. Both paths must use this same function.
+  return unstable_cache(
+    async () => {
+      if (value === undefined) throw new Error('nothing kept')
+      return value
+    },
+    ['live-statistics-whole-v2', key, String(width), String(slot)],
+    { revalidate: false }
+  )()
+}
 
-const keep: Keep = {
+export const keep: Keep = {
   async load(key, now) {
-    const stretch = Math.floor(now / STRETCH_MS)
-    // A stretch nothing was written in throws, and a throw is not cached.
     const found = await Promise.all(
-      Array.from({ length: LOOK_BACK }, (_, back) =>
-        keptAt(key, stretch - back, () => Promise.reject(new Error('nothing kept'))).catch(() => null)
+      WINDOWS.flatMap(({ width, entries }) =>
+        Array.from({ length: entries }, (_, back) =>
+          keptAt(key, width, Math.floor(now / width) - back).catch(() => null)
+        )
       )
     )
-    return found.find((kept) => kept !== null) ?? null
+    let newest: KeptReply | null = null
+    for (const entry of found) {
+      if (entry && now - entry.at <= KEPT_MS && (newest === null || entry.at > newest.at)) newest = entry
+    }
+    return newest
   },
   async save(key, now, kept) {
-    await keptAt(key, Math.floor(now / STRETCH_MS), () => Promise.resolve(kept))
+    await Promise.allSettled(WINDOWS.map(async ({ width }) => keptAt(key, width, Math.floor(now / width), kept)))
   }
 }
 

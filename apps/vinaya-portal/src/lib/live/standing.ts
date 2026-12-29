@@ -8,6 +8,8 @@ export const PICTURE_EVERY_MS = 4_000
 const AFTER_FAILURE_MS = [4_000, 8_000, 15_000, 30_000, 60_000] as const
 /** A picture read longer ago than this is no longer called live, whatever the last request said. */
 export const STALE_MS = 45_000
+/** How long an old picture can show as being updated before the page calls it offline. */
+export const UPDATE_GRACE_MS = 45_000
 
 export type LiveReads = {
   picture: LivePicture | null
@@ -24,6 +26,7 @@ export type Standing =
   | 'loading'
   /** This deployment has no read credential: there is no live view to wait for. */
   | 'unavailable'
+  | 'updating'
   /** The Log cannot be read now; a picture, if any, is the last one read. */
   | 'offline'
   | 'live'
@@ -33,11 +36,23 @@ export function nextReadIn(failures: number): number {
   return AFTER_FAILURE_MS[Math.min(failures, AFTER_FAILURE_MS.length) - 1] ?? PICTURE_EVERY_MS
 }
 
-export function standingOf({ picture, failure, failures }: LiveReads, now: number): Standing {
-  if (picture === null) return failure === null ? 'loading' : failure === 'not-configured' ? 'unavailable' : 'offline'
+/** The first time this page saw a picture age out. Further old replies do not restart the wait. */
+export function updatingSince({ picture }: LiveReads, now: number, since: number | null): number | null {
+  return picture !== null && now - picture.readAt >= STALE_MS ? (since ?? now) : null
+}
+
+export function standingOf(
+  { picture, failure, failures }: LiveReads,
+  now: number,
+  since: number | null = null
+): Standing {
+  if (failure === 'not-configured') return 'unavailable'
+  if (picture === null) return failure === null ? 'loading' : 'offline'
   // One failed read is not yet an outage: the picture on screen is a few seconds old.
   const fresh = now - picture.readAt < STALE_MS
-  return fresh && failures < 2 ? 'live' : 'offline'
+  if (failures >= 2) return 'offline'
+  if (fresh) return 'live'
+  return picture.repository.status.live && now - (since ?? now) < UPDATE_GRACE_MS ? 'updating' : 'offline'
 }
 
 /** `4s`, `12m`, `3h`, `2d`: how long ago a time was; a time ahead of this device's clock reads as now. */
