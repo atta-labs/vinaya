@@ -871,6 +871,7 @@ export function ciJobLine(job: {
 /** A state the strict CI read reached. */
 export function ciStateLine(
   state:
+    | { kind: 'draft-wait'; check: string; pr: number }
     | { kind: 'queued-without-runner'; job: string; minutes: number }
     | { kind: 'first-red'; job: string }
     | { kind: 'infrastructure-pause'; detail: string }
@@ -878,6 +879,8 @@ export function ciStateLine(
     | { kind: 'execution-ceiling'; detail: string }
 ): string {
   switch (state.kind) {
+    case 'draft-wait':
+      return `CI progress: waiting for ${plainText(state.check)} on draft pull request #${state.pr}`
     case 'queued-without-runner':
       return `CI progress: ${plainText(state.job)} queued ${state.minutes} min without a runner`
     case 'first-red':
@@ -891,9 +894,28 @@ export function ciStateLine(
   }
 }
 
-/** The CI wait's 60-second line. */
-export function ciSummaryLine(input: { done: number; total: number; failed: number; elapsedMs: number }): string {
-  return `CI progress: ${input.done}/${input.total} jobs done, ${input.failed} failing, ${formatDuration(input.elapsedMs)} elapsed`
+/** How many running jobs the CI wait's 60-second line names before it only counts them. */
+const NAMED_RUNNING_JOBS = 3
+
+/**
+ * The CI wait's 60-second line. It names up to three of the jobs still running and counts the rest; while the head has
+ * no run yet (`noRun`) it says so in place of the job counts.
+ */
+export function ciSummaryLine(input: {
+  done: number
+  total: number
+  failed: number
+  elapsedMs: number
+  running?: readonly string[]
+  noRun?: boolean
+}): string {
+  const elapsed = `${formatDuration(input.elapsedMs)} elapsed`
+  if (input.noRun) return `CI progress: no run has started, ${elapsed}`
+  const running = input.running ?? []
+  const more = running.length - NAMED_RUNNING_JOBS
+  const names = running.slice(0, NAMED_RUNNING_JOBS).map(plainText).join(', ')
+  const still = running.length === 0 ? '' : `, running: ${names}${more > 0 ? ` and ${more} more` : ''}`
+  return `CI progress: ${input.done}/${input.total} jobs done, ${input.failed} failing, ${elapsed}${still}`
 }
 
 /**

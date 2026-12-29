@@ -521,6 +521,8 @@ export function readRequiredCiLive(
  * own failures, so nothing here can change a CI decision.
  */
 export interface CiProgress {
+  /** The opening line of a wait on a draft pull request. */
+  waiting: (check: string, pr: number) => void
   observe: (view: RequiredCiView) => void
   result: (read: RequiredCiRead) => void
   /** A pause: an infrastructure failure, or a wait still pending when the poll budget ran out. */
@@ -538,6 +540,7 @@ export function createCiProgress(write: (line: string) => void, now: () => numbe
   const firstFailures = new Map<string, { file: string | null; test: string }>()
   let jobs: CiJob[] = []
   let red = false
+  let noRun = false
   const emit = (line: string) => {
     try {
       write(line)
@@ -560,7 +563,12 @@ export function createCiProgress(write: (line: string) => void, now: () => numbe
     return Number.isFinite(ms) && ms >= 0 ? ms : null
   }
   return {
+    waiting: safe((check: string, pr: number) => {
+      emit(ciStateLine({ kind: 'draft-wait', check, pr }))
+    }),
     observe: safe((view: RequiredCiView) => {
+      noRun = view.run === null
+      if (noRun) jobs = []
       if (view.run === null || view.jobs === null) return
       const run = view.run
       jobs = view.jobs.filter((job) => job.run_id === run.id && job.head_sha === run.head_sha)
@@ -604,7 +612,9 @@ export function createCiProgress(write: (line: string) => void, now: () => numbe
           done: jobs.filter((job) => job.status === 'completed').length,
           total: jobs.length,
           failed: jobs.filter(failed).length,
-          elapsedMs: Math.max(0, now() - started)
+          elapsedMs: Math.max(0, now() - started),
+          running: jobs.filter((job) => job.status === 'in_progress').map((job) => job.name),
+          noRun
         })
       )
     })

@@ -653,3 +653,148 @@ describe('a draft made ready', () => {
     expect(marked).toEqual([])
   })
 })
+
+describe('the draft wait says what it waits for', () => {
+  const at = (second: number) => new Date(Date.parse('2026-10-29T10:00:00Z') + second * 1000).toISOString()
+  const opening = 'CI progress: waiting for Vinaya CI on draft pull request #70'
+  const pending: RequiredCiRead = { state: 'pending', detail: 'run 9 is in_progress' }
+
+  /** What a read saw of the head's run: one finished build and one test job, running or failed. */
+  const view = (head: string, status = 'in_progress', tests = 'in_progress'): RequiredCiView => ({
+    run: { id: 9, head_sha: head, status, conclusion: null, run_attempt: 2 } as never,
+    jobs: [
+      {
+        id: 1,
+        run_id: 9,
+        head_sha: head,
+        name: 'build',
+        status: 'completed',
+        conclusion: 'success',
+        started_at: at(0),
+        completed_at: at(5)
+      },
+      {
+        id: 11,
+        run_id: 9,
+        head_sha: head,
+        name: 'test-cli',
+        status: tests,
+        conclusion: tests === 'completed' ? 'failure' : null
+      }
+    ] as never
+  })
+
+  type Poll = { read: (head: string) => RequiredCiRead; see: (head: string) => RequiredCiView }
+  const running: Poll = { read: () => pending, see: (head) => view(head) }
+  const passed: Poll = { read: green, see: (head) => view(head) }
+  const stillRed: Poll = { read: () => red(2), see: (head) => view(head, 'in_progress', 'completed') }
+  const endedRed: Poll = { read: () => red(2), see: (head) => view(head, 'completed', 'completed') }
+
+  /** A world whose reads go through `polls`, with the progress writer and its timer captured. */
+  function spoken(polls: Poll[], options: { throwing?: boolean; cancel?: AbortController } = {}) {
+    const lines: string[] = []
+    const timer = { ticks: [] as (() => void)[], ended: 0, every: 0 }
+    let reads = 0
+    const w = world({
+      functions: {
+        readRequiredCi: (request, observe) => {
+          const poll = polls[Math.min(reads++, polls.length - 1)] as Poll
+          observe?.(poll.see(request.head))
+          options.cancel?.abort()
+          return poll.read(request.head)
+        },
+        readCheckExcerpt: () => 'tests/lib/a.test.ts:\n(fail) a breaks [2.00ms]\n',
+        progressLine: (line: string) => {
+          if (options.throwing) throw new Error('the driver log is unwritable')
+          lines.push(line)
+        },
+        progressEvery: (fn: () => void, ms: number) => {
+          timer.ticks.push(fn)
+          timer.every = ms
+          return () => {
+            timer.ended += 1
+          }
+        }
+      }
+    })
+    return { w, lines, timer, reads: () => reads }
+  }
+
+  test('one opening line, one line for each finished job and a line on each tick of the 60-second timer', async () => {
+    const s = spoken([running, passed])
+    s.w.task().gatePoll!.sleep = async () => {
+      s.timer.ticks[0]?.()
+      s.timer.ticks[0]?.()
+    }
+    expect((await s.w.run()).outcome).toBe('passed')
+    const tick = 'CI progress: 1/2 jobs done, 0 failing, 0 ms elapsed, running: test-cli'
+    expect(s.timer.every).toBe(60_000)
+    expect(s.lines).toEqual([opening, 'CI progress: build ✓, 5.0 s', tick, tick])
+  })
+
+  const failedLine = 'CI progress: test-cli ✗, duration unknown'
+
+  test('a failed job that goes to the Developer has its line written once, with its first failing test', async () => {
+    const s = spoken([endedRed])
+    expect((await s.w.run()).outcome).toBe('failed')
+    expect(s.lines.slice(2)).toEqual([
+      'CI progress: first red job: test-cli',
+      `${failedLine} — first failing test: tests/lib/a.test.ts: a breaks`
+    ])
+  })
+
+  test('a job that fails while the run goes on is written at that poll, and never a second time', async () => {
+    const s = spoken([stillRed, endedRed])
+    let atSleep: string[] = []
+    s.w.task().gatePoll!.sleep = async () => {
+      atSleep = [...s.lines]
+    }
+    expect((await s.w.run()).outcome).toBe('failed')
+    expect(atSleep).toContain(failedLine)
+    expect(s.lines.filter((line) => line.startsWith(failedLine))).toHaveLength(1)
+    expect(s.lines.filter((line) => line.includes('first red job'))).toHaveLength(1)
+  })
+
+  test('a throwing writer changes neither the result nor the number of reads', async () => {
+    for (const polls of [
+      [running, passed],
+      [stillRed, endedRed]
+    ]) {
+      const quiet = spoken(polls)
+      const throwing = spoken(polls, { throwing: true })
+      const expected = await quiet.w.run()
+      const result = await throwing.w.run()
+      expect(result.outcome).toBe(expected.outcome)
+      expect(throwing.reads()).toBe(quiet.reads())
+    }
+  })
+
+  for (const ending of [
+    { name: 'a pass', poll: passed, outcome: 'passed' },
+    { name: 'a failure', poll: endedRed, outcome: 'failed' },
+    { name: 'a time limit', poll: running, outcome: 'timed_out' }
+  ] as const) {
+    test(`the timer is ended after ${ending.name}`, async () => {
+      const s = spoken([ending.poll])
+      expect((await s.w.run()).outcome).toBe(ending.outcome)
+      expect(s.timer.ticks).toHaveLength(1)
+      expect(s.timer.ended).toBe(1)
+      expect(s.lines[0]).toBe(opening)
+    })
+  }
+
+  test('the timer is ended after a cancelled wait', async () => {
+    const cancel = new AbortController()
+    const s = spoken([running], { cancel })
+    const run = runRoundTestsStep(s.w.task(), {
+      signal: cancel.signal,
+      results: {
+        'dispatch-reviewers': {
+          stdout: JSON.stringify({ round: 1, attempt: 1, inputs: { manifest: { headSha: s.w.head } } })
+        }
+      }
+    } as never)
+    await expect(run).rejects.toThrow('cancelled')
+    expect(s.timer.ended).toBe(1)
+  })
+})

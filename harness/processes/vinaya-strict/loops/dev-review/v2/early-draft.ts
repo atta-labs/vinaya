@@ -22,9 +22,15 @@ import {
   readFailedCheckExcerpt,
   sanitizeForgeText
 } from '../run-control/pr-facts'
-import { type ClassifiedFailure, QUEUE_BOUND_MS, type RequiredCiRead, type RequiredCiView } from './ci-recovery'
+import {
+  type CiProgress,
+  type ClassifiedFailure,
+  QUEUE_BOUND_MS,
+  type RequiredCiRead,
+  type RequiredCiView
+} from './ci-recovery'
 import { reviewOrderOf } from './review-order'
-import { MAX_OTHER_FAILURES, type StagedPullRequest, type V2Functions } from './v2-actions'
+import { MAX_OTHER_FAILURES, type StagedPullRequest, type V2Functions, withCiProgress } from './v2-actions'
 
 // The draft beside the reviewers: in the order that runs the small tests first, the driver opens the task's pull
 // request as a draft when the round's reviewers start, and the round's test step waits for the required check on the
@@ -209,7 +215,10 @@ export async function draftRoundTests(task: TaskInput, context: ActionContext, h
   } catch (error) {
     return unavailable(`the draft could not be opened: ${message(error)}`)
   }
-  return waitForDraftCheck(task, context, { ...plan.owed, head }, pr, { started, now, unavailable })
+  return withCiProgress(fns, (progress) => {
+    progress?.waiting(plan.owed.check, pr)
+    return waitForDraftCheck(task, context, { ...plan.owed, head }, pr, { started, now, unavailable }, progress)
+  })
 }
 
 /** Waits for the required check on exactly `owed.head`, within the queue and execution bounds and the poll budget. */
@@ -218,7 +227,9 @@ async function waitForDraftCheck(
   context: ActionContext,
   owed: OwedCheck & { head: string },
   pr: number,
-  clock: { started: number; now: () => number; unavailable: (detail: string) => Result }
+  clock: { started: number; now: () => number; unavailable: (detail: string) => Result },
+  /** The wait's progress lines, from what each read already saw: no read of their own, no say in any decision. */
+  progress: CiProgress | null
 ): Promise<Result> {
   const fns = task.v2 as V2Functions
   const poll = gatePollOf(task)
@@ -240,13 +251,17 @@ async function waitForDraftCheck(
     try {
       read = fns.readRequiredCi!({ ...owed, now: wallNow() }, (seen) => {
         view = seen
+        progress?.observe(seen)
       })
     } catch (error) {
       return clock.unavailable(`${owed.check} could not be read on the draft #${pr}: ${message(error)}`)
     }
     if (read.state === 'unreadable')
       return clock.unavailable(`${owed.check} could not be read on the draft #${pr}: ${read.detail}`)
-    if (read.state === 'stalled') return timedOut(read.detail)
+    if (read.state === 'stalled') {
+      progress?.result(read)
+      return timedOut(read.detail)
+    }
     if (
       read.state === 'green' &&
       read.identity.head === owed.head &&
@@ -269,8 +284,10 @@ async function waitForDraftCheck(
         last = `${owed.check} was skipped on the draft`
       } else if (view?.run && view.run.status !== 'completed') {
         // Every job ends first, so one repair carries all of them and the rerun is accepted.
+        progress?.result(read)
         last = `run ${read.runId} has a failed job and is still running`
       } else {
+        progress?.result(read)
         const { runId } = read
         const attemptRead = read.runAttempt ?? 1
         // A request recorded and never taken, with no later attempt to show for it, is asked again.
@@ -292,16 +309,22 @@ async function waitForDraftCheck(
             // A rerun the code host keeps refusing does not hide the failure from the Developer.
             refused = read.failures
             last = `the code host refused to rerun run ${runId}: ${why}`
-            if (++refusals >= RERUN_ASKS) return failedResult(task, refused, wallMs(), 'refused')
+            if (++refusals >= RERUN_ASKS) return failedResult(task, refused, wallMs(), progress, 'refused')
           }
-        } else return failedResult(task, read.failures, wallMs())
+        } else return failedResult(task, read.failures, wallMs(), progress)
       }
     }
     if (notStarted && wallNow() - began >= QUEUE_BOUND_MS)
       return timedOut(`${owed.check} did not start on ${owed.head} within ${QUEUE_BOUND_MS / 60000} minutes: ${last}`)
-    if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
+    if (attempt < poll.gatePollMaxAttempts) {
+      // A failed job's line is written with the poll that saw it. After the last poll it is held for the excerpt the
+      // failure's record may still read.
+      progress?.flush()
+      await poll.sleep(poll.gatePollIntervalMs)
+    }
   }
-  if (refused !== null) return failedResult(task, refused, wallMs(), 'refused')
+  if (refused !== null) return failedResult(task, refused, wallMs(), progress, 'refused')
+  progress?.paused(last, 'poll-budget')
   return timedOut(`${owed.check} did not finish on ${owed.head} within the poll budget (${last})`)
 }
 
@@ -339,6 +362,7 @@ function failedResult(
   task: TaskInput,
   failures: readonly ClassifiedFailure[],
   wallMs: number,
+  progress: CiProgress | null,
   rerun: 'ran' | 'refused' = 'ran'
 ): Result {
   const fns = task.v2 as V2Functions
@@ -360,6 +384,7 @@ function failedResult(
         lines = null
       }
       remaining -= lines?.length ?? 0
+      progress?.excerpt(failure.job, lines)
     }
     const absent = room ? 'Its log could not be read.' : 'Its lines are past the excerpt limit.'
     return {
