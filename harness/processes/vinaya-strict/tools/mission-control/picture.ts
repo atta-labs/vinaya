@@ -2,8 +2,8 @@
  * Mission Control's picture: the shape the reading (`./reading.ts`) works the
  * Log's events into. Plain data only — no class, no function, no `Date` — so
  * a picture is copied, compared and sent over a stream as it is. Every time
- * is milliseconds since the epoch, as the caller handed it in; nothing here
- * reads a clock.
+ * shown on the board is milliseconds since the epoch, as the caller handed it
+ * in; nothing here reads a clock.
  *
  * The eight states and the rules that pick one are in `./README.md`.
  */
@@ -249,6 +249,8 @@ export type TaskSignals = {
    * recorded before it never clears a signal. Absent while no end signal has a readable time.
    */
   endedAt?: number
+  /** The loop's latest resume, with the original log time and writer order for delayed stop and pause records. */
+  resumedAt?: Pick<OtelRecord, 'time' | 'writerId' | 'seq'> & { receivedAt: number }
   /**
    * The wait a person is in, opened by the event that moved the task out of running: when that event was received
    * (`since` is `null` when its time was unknown). Every later event keeps it while the wait lasts, so a heartbeat or
