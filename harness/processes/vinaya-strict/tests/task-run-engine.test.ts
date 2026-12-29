@@ -22,6 +22,7 @@ import {
   findBunOnPath,
   runTaskEngine
 } from '../loops/dev-review/run-control/task-run-engine.js'
+import { TESTED_BUN_VERSION } from '../loops/dev-review/run-control/bun-needed.js'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 
 /** A Bun the stand-in lookup finds, so no test depends on a real Bun on the PATH. */
@@ -366,7 +367,7 @@ describe('whether the Engine runner can start', () => {
     )
     const bunMissing = engineStartRefusal('/runner.ts', present, noBun)
     expect(bunMissing).toBe(
-      'the Engine runner cannot start: Bun is not on the PATH, and the Engine runs on Bun. Nothing was started; install Bun (https://bun.sh) and put it on the PATH.'
+      `the Engine runner cannot start: \`vinaya task run\` needs Bun, and Bun is not on the PATH, so nothing was started: install Bun (Vinaya is tested with version ${TESTED_BUN_VERSION}) from https://bun.sh and put it on the PATH.`
     )
     for (const text of [noFile, bunMissing]) {
       expect(text).not.toMatch(/fall(s|ing)? back/)
@@ -391,6 +392,22 @@ describe('whether the Engine runner can start', () => {
       expect(findBunOnPath([empty, notExecutable, withBun].join(delimiter))).toBe(join(withBun, 'bun'))
       expect(findBunOnPath('')).toBeNull()
     } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('looks for bun.exe on Windows, where Bun is installed under that name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bun-lookup-windows-'))
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor
+    try {
+      writeFileSync(join(dir, 'bun.exe'), '')
+      chmodSync(join(dir, 'bun.exe'), 0o755)
+      Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+      expect(findBunOnPath(dir)).toBe(join(dir, 'bun.exe'))
+      Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+      expect(findBunOnPath(dir)).toBeNull()
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
       rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -458,7 +475,9 @@ describe('whether the Engine runner can start', () => {
           { cwd: root, env: { ...stripVinayaEnv(), HOME: root, PATH: root } }
         )
         expect(result.status).toBe(3)
-        expect(result.stderr).toContain('the Engine runner cannot start: Bun is not on the PATH')
+        expect(result.stderr).toContain(
+          'the Engine runner cannot start: `vinaya task run` needs Bun, and Bun is not on the PATH'
+        )
         expect(result.stderr).toContain('install Bun')
         expect(result.stderr).not.toContain('--runner standalone')
       }
