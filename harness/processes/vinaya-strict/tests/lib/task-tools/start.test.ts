@@ -4,7 +4,9 @@ import { spawnSync } from 'node:child_process'
 import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { runPath } from '@harness/kernel/run-paths.js'
+import { readCapturedStderr } from '@harness/workflow/loops/dev-review/run-control/detached-launch.js'
 import { buildForNode, nodePath } from '@harness/workflow/tests/built-copy'
 import { isDriverPidAlive, readDriverLock } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import {
@@ -2182,5 +2184,53 @@ describe('task_start: a launched command that ended before recording', () => {
       else process.env[TASK_RUN_COMMAND_ENV] = previous
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('task_start of a slow start: the beginning of its own error text', () => {
+  async function slowStart(earlier: string) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'start-late-')))
+    const script = join(root, 'launcher.sh')
+    writeFileSync(script, '#!/bin/sh\nsleep 1\necho "this refusal" >&2\nexit 1\n', { mode: 0o755 })
+    const previous = process.env[TASK_RUN_COMMAND_ENV]
+    process.env[TASK_RUN_COMMAND_ENV] = script
+    try {
+      const { handler } = harness({
+        launch: (target, meta) => {
+          const output = runPath(root, target.issue, {
+            area: 'output',
+            file: `task-start-${meta.requestId}.stderr.log`
+          })
+          mkdirSync(dirname(output), { recursive: true })
+          if (earlier) writeFileSync(output, earlier)
+          return defaultLaunch(target, meta, root, 100)
+        }
+      })
+      const answer = await handler({ issue: ISSUE }, CALLER)
+      const launched = answer.launched
+      if (!launched) throw new Error('the slow start named no launch')
+      while (isDriverPidAlive(launched.pid)) await new Promise((resolve) => setTimeout(resolve, 50))
+      return { answer, launched, said: readCapturedStderr(launched.errorPath, launched.errorFrom) }
+    } finally {
+      if (previous === undefined) delete process.env[TASK_RUN_COMMAND_ENV]
+      else process.env[TASK_RUN_COMMAND_ENV] = previous
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  it('names the process of the launch, beside the tool result', async () => {
+    const { answer, launched, said } = await slowStart('')
+    expect(answer).toMatchObject({ ok: true, result: { started: true } })
+    expect(answer.ok && 'launched' in answer.result).toBe(false)
+    expect(launched.pid).toBeGreaterThan(0)
+    expect(launched.errorFrom).toBe(0)
+    expect(said).toContain('this refusal')
+  })
+
+  it('reads only the new part of a file that holds an earlier start', async () => {
+    const { launched, said } = await slowStart('an earlier refusal\n')
+    expect(launched.errorFrom).toBe('an earlier refusal\n'.length)
+    expect(said).toContain('this refusal')
+    expect(said).not.toContain('earlier')
   })
 })

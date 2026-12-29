@@ -531,7 +531,20 @@ changes. A task held for a change reads paused instead and starts nothing; the
 batch's summary changes once, when it first reads paused, and the wait grows
 from then on as it does for any unchanged read. A start
 that succeeds removes the record, and so does a task that is merged, cancelled,
-running, published or paused by a loop.
+published, paused by a loop or running with a run. A task that reads running
+only by a launched process or a start claim keeps it.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:async function readEndedLaunch( -->
+In short, a start that ends after it was answered as started is a refused start too.
+A start still preparing after the confirm wait is answered as started. The batch
+keeps, beside its own dispatch claim of the task, the process that start launched
+and where its part of the error file begins. Before it starts the task again, and
+once that process is gone, the batch reads that part. A text there, with no run of
+the task, is a refused start: the same record, sorting, comment, question and wait
+as a returned refusal. No text is handled as if nothing was kept, and so is a run
+that began and then stopped. Such a start removes no record and answers no
+question; both wait until the task has a run. A later end with the same output
+keeps the comment and the question already made.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const MAX_CONTINUATIONS = 3 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'control', file: `continuations-${taskId}.json` }) -->
@@ -580,7 +593,7 @@ creation time once from the code host's REST API and keeps it in the record. The
 Issue counts as changed only when its update time is later than both the one read
 at the refusal and that creation time; until the creation time is read, the
 Issue's update time counts for nothing, while the default branch and the checkout
-still do. When a later start of the task succeeds, the batch records the
+still do. When a later start of the task leads to a run, the batch records the
 question's answer `started` and the task no longer reads paused. The same holds
 for a batch on Claude Code and one on Codex.
 
