@@ -1769,6 +1769,24 @@ describe('the record reading — one Issue across separate vibe review and sessi
     expect(task.loopIds).toHaveLength(2)
   })
 
+  it('keeps what ran a loop task and its round limit when a vibe review of it starts later', async () => {
+    runCounter += 1
+    const loopId = `loop-then-review-${runCounter}`
+    const loop = openLog(loopId, 40)
+    loop.run.started({ process: 'vinaya-strict', roundLimit: 3 })
+    await loop.shutdown()
+    const t = await vibeTask()
+    await t.session.shutdown()
+    await t.review.shutdown()
+    const built = reduceAllRecords(emptyPicture(), await recordsOf(loopId))
+    const ran = only(built).ran
+    const reviewed = only(reduceAllRecords(built, tagged(await recordsOf(t.reviewId, T0 + 60_000), 10_000)))
+    expect(reviewed.loopIds).toHaveLength(2)
+    expect(reviewed.ran).toEqual(ran)
+    expect(reviewed.ran?.loop).not.toBe('vibe')
+    expect(reviewed.roundLimit).toBe(3)
+  })
+
   it('keeps one merged row for an hour whatever arrives after the merge, then none', async () => {
     const t = await vibeTask()
     const mergedAt = T0 + 5 * MIN

@@ -30,11 +30,12 @@ export function seatMark(seat: string): ActivityGlyphMark {
 const VIBE_FLOW = 'vibe'
 
 /**
- * Whether the task's newest run is a vibe one, which records no round limit, stated confidence, engine or loop rules.
- * A run whose start was not read says no flow, so it is not taken for one.
+ * Whether the task is a vibe one, which records no round limit, stated confidence, engine or loop rules. A run whose
+ * start was not read says no flow, so it is not taken for one; nor is a task with a recorded confidence, which only a
+ * loop states, though the one start that was read is a vibe run's.
  */
 export function isVibeTask(task: TaskView): boolean {
-  return task.ran?.loop === VIBE_FLOW
+  return task.ran?.loop === VIBE_FLOW && task.rounds.every((round) => round.confidence == null)
 }
 
 /**

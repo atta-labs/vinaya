@@ -376,6 +376,12 @@ test('a vibe task shows none of the values it never records, and a loop task sho
     expect(vibe.whole).not.toMatch(words)
 })
 
+test('keeps the confidence recorded on a task whose newest run is a vibe one', async () => {
+  const root = await render({ ...waitingTask, ran: { release: null, engine: null, loop: 'vibe', rules: null } })
+  expect(root.querySelector('[aria-label="Rounds"]')?.textContent).toContain('confidence 91%')
+  expect((await openDetails(root)).textContent).toContain('Stated confidenceRound 1not asked in round oneRound 291%')
+})
+
 test('counts the time of a turn still at work up to now', async () => {
   const working = { seat: 'developer', state: 'working' as const, startedAt: NOW - 3 * MIN, endedAt: null }
   const coming = { seat: 'code-reviewer', state: 'not_started' as const }
