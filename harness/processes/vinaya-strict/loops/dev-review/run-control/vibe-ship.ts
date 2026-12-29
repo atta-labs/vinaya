@@ -1234,13 +1234,25 @@ function writeRecord(path: string, record: ShipRecord): void {
   writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`)
 }
 
-/** The selected registry and the Issue gate must see the same default commit. */
-function requireSameDefault(deps: VibeShipDeps, fit: Fit): void {
+/**
+ * The default branch's tip now, where the Issue and its brief are checked. A commit that reached it mid-run stops the
+ * ship only when it changes which projects own the changed paths.
+ */
+function currentDefault(deps: VibeShipDeps, fit: Fit): string {
   const tip = deps.remoteDefault(deps.cwd)
   if (!tip) throw new Error('The remote default branch could not be verified. Run the same ship command again.')
-  if (tip.sha !== fit.remoteSha || tip.branch !== fit.defaultBranch) {
-    refuse('The default branch changed while selecting projects. Run the same ship command again.')
+  const changedDefault = 'The default branch changed while selecting projects. Run the same ship command again.'
+  if (tip.branch !== fit.defaultBranch) refuse(changedDefault)
+  if (tip.sha === fit.remoteSha) return tip.sha
+  if (tryGit(deps.cwd, ['cat-file', '-e', `${tip.sha}^{commit}`]) === null) {
+    git(deps.cwd, ['fetch', '--no-tags', 'origin', fit.defaultBranch])
+    // A registry read at an absent commit would answer as a registry that is not there.
+    git(deps.cwd, ['cat-file', '-e', `${tip.sha}^{commit}`])
   }
+  const changed = changedBy(deps.cwd, fit.remoteSha, fit.head)
+  const selected = (remoteSha: string) => projectLine(shipProjects(deps, { ...fit, remoteSha }, changed), changed)
+  if (selected(tip.sha) !== selected(fit.remoteSha)) refuse(changedDefault)
+  return tip.sha
 }
 
 async function freezeFirstShipBrief(
@@ -1248,9 +1260,8 @@ async function freezeFirstShipBrief(
   input: { n: number; fit: Fit; projectBody: string | null; after: (step: string) => string }
 ): Promise<string> {
   const { n, fit, projectBody, after } = input
-  const checkout = addShipWorktree(deps.cwd, ['--detach', fit.remoteSha])
+  const checkout = addShipWorktree(deps.cwd, ['--detach', currentDefault(deps, fit)])
   try {
-    requireSameDefault(deps, fit)
     if (projectBody !== null) {
       // The first brief must validate the corrected Issue. Edit only the Project line, which the plan review record
       // does not hash as a judged part. Use the normal Issue write gate in the same checkout as the brief.
@@ -1312,7 +1323,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       if (projectFieldFromBody(task.body).names.join(', ') !== project) {
         refuse('The projects for the changed paths have changed since the Issue was drafted: draft it again.')
       }
-      requireSameDefault(deps, fit)
+      currentDefault(deps, shipFit)
       const published = await approveAndPublish(seat, draft, fingerprint, 'the Issue', {
         out: deps.out,
         again: `vinaya vibe ship --approve ${fingerprint}`
@@ -1684,7 +1695,7 @@ function openPullRequest(
       const install = deps.install(checkout)
       if (install.status !== 0)
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
-      requireSameDefault(deps, fit)
+      currentDefault(deps, fit)
       // The ship marker asks the hook to leave the selected tests to required CI for this one push; it goes when
       // the push ends, however it ends. Whether the hook deferred is read from the record it left, never assumed.
       const runId = shipRunId(n)
@@ -1881,13 +1892,13 @@ function issueUpdateOutcome(stdout: string): IssueUpdateOutcome | null {
 
 /**
  * Brings the published Issue level with `body` through the Issue update program, run from a throwaway detached
- * checkout at the default commit used to select projects, and returns the lines that say what it changed.
+ * checkout at the remote default branch's tip, and returns the lines that say what it changed.
  */
 function updateIssue(deps: VibeShipDeps, input: { n: number; body: string; fit: Fit; reason?: string }): string[] {
   const { n, body, fit } = input
-  requireSameDefault(deps, fit)
+  const tip = currentDefault(deps, fit)
   const reason = input.reason ?? `The branch moved to ${fit.head}, shipped again with vinaya vibe ship.`
-  const ran = withWorktree(deps.cwd, ['--detach', fit.remoteSha], (checkout) => {
+  const ran = withWorktree(deps.cwd, ['--detach', tip], (checkout) => {
     const bodyFile = join(dirname(checkout), 'issue-body.md')
     writeFileSync(bodyFile, body)
     return deps.runProgram(
@@ -2047,7 +2058,7 @@ async function updateShippedBranch(
       if (install.status !== 0) {
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
       }
-      requireSameDefault(deps, fit)
+      currentDefault(deps, fit)
       const runId = shipRunId(n)
       if (pushNeeded) {
         beginShipDeferral(checkout, deps.processIdentity(), { branch: taskBranch, head: fit.head, runId })

@@ -2905,6 +2905,49 @@ describe('vibe ship names only projects both registries hold', () => {
     expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
   })
 
+  it('keeps going when an unrelated commit reaches the default branch mid-run', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    const upstream = join(dirname(w.remote), 'upstream')
+    let merges = 0
+    const mergeUnrelated = () => {
+      commitOnBranch({ ...w, work: upstream }, `unrelated-${++merges}.md`, 'unrelated\n')
+      git(upstream, 'push', 'origin', 'main')
+    }
+    const { readActor, install, vibeCheck, runProgram } = w.deps
+    const briefHeads: string[] = []
+    w.deps.runProgram = (name, args, cwd) => {
+      if (name === 'task-brief') briefHeads.push(git(cwd, 'rev-parse', 'HEAD'))
+      return runProgram(name, args, cwd)
+    }
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    // Before the Issue is published and its brief frozen, then again before the push.
+    w.deps.readActor = () => {
+      mergeUnrelated()
+      return readActor()
+    }
+    w.deps.install = (checkout) => {
+      mergeUnrelated()
+      return install(checkout)
+    }
+    const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(opened.kind, opened.message).toBe('opened')
+    expect(briefHeads).toEqual([git(upstream, 'rev-parse', 'HEAD~1')])
+
+    // Before the Issue update, then again before the push.
+    const head = commitOnBranch(w, 'apps/cli/update.ts', 'export const update = true\n')
+    w.deps.readActor = readActor
+    w.deps.vibeCheck = (cwd) => {
+      mergeUnrelated()
+      return vibeCheck(cwd)
+    }
+    const updated = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(updated.kind, updated.message).toBe('updated')
+    expect(briefHeads.at(-1)).toBe(git(upstream, 'rev-parse', 'HEAD~1'))
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(head)
+    expect(merges).toBeGreaterThanOrEqual(4)
+  })
+
   for (const [change, defaultRows] of [
     ['drops the project', [ROOT_PROJECT]],
     ['moves the project under the same name', [ROOT_PROJECT, TOOL_PROJECT.replace('| tool |', '| cli |')]]
