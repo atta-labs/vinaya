@@ -34,7 +34,7 @@ export const REMOVED_COMMANDS: Record<string, string> = {
 type OptionShape = 'flag' | 'next' | 'equals'
 
 /** Options of the commands that would otherwise ignore one they do not know. */
-const OPTIONS: Record<string, Record<string, OptionShape>> = {
+export const OPTIONS: Record<string, Record<string, OptionShape>> = {
   version: { '--json': 'flag' },
   init: { '--dry-run': 'flag', '--yes': 'flag', '--agents': 'equals' },
   'init product': { '--dry-run': 'flag', '--yes': 'flag', '--path': 'next' },

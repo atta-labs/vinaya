@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { preflight } from '../src/lib/command-args.js'
+import { COMMANDS } from '@harness/workflow/integration/commands.js'
+import { Glob } from 'bun'
+import { OPTIONS, preflight } from '../src/lib/command-args.js'
 
 describe('preflight', () => {
   it('answers --help on a command that had none, without running it', () => {
@@ -60,5 +62,64 @@ describe('preflight', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+// The accepted options are a second list beside what the commands parse and the documents name; these keep them one.
+describe('accepted options', () => {
+  const repository = join(import.meta.dir, '..', '..', '..')
+  const accepted = (...names: string[]) =>
+    [...new Set(names.flatMap((name) => Object.keys(OPTIONS[name] ?? {})))].sort()
+
+  it('are exactly the ones each command module parses', () => {
+    const modules: Record<string, string[]> = {
+      init: ['init', 'init product'],
+      upgrade: ['upgrade'],
+      eject: ['eject'],
+      doctor: ['doctor'],
+      doctrine: ['doctrine']
+    }
+    for (const [module, names] of Object.entries(modules)) {
+      const source = readFileSync(join(repository, 'apps/cli/src/commands', `${module}.ts`), 'utf8')
+      const parsed = [...source.matchAll(/'(--[a-z][a-z-]*)=?'/g)]
+        .map((match) => match[1] as string)
+        // An option this module hands to git, not one it reads.
+        .filter((flag) => flag !== '--absolute-git-dir')
+      expect({ module, options: [...new Set(parsed)].sort() }).toEqual({ module, options: accepted(...names) })
+    }
+  })
+
+  it('include every option the command catalog declares', () => {
+    for (const command of COMMANDS) {
+      if (!(command.name in OPTIONS)) continue
+      for (const { flag } of command.flags ?? []) {
+        expect(accepted(command.name)).toContain(flag.split(/[ =]/)[0] as string)
+      }
+    }
+  })
+
+  it('include every option the documents give these commands', () => {
+    const documents = [
+      'README.md',
+      'apps/cli/README.md',
+      'apps/cli/specs/*.md',
+      'apps/vinaya-portal/src/content/**/*.md',
+      'harness/**/*.md'
+    ]
+    const named =
+      /vinaya (init product|init|upgrade|eject|doctor|doctrine|version)((?: +(?:<[^>\n]*>|\[?--[a-z][\w=<>.,/-]*\]?|[a-z][\w.-]*))*)/g
+    const unknown: string[] = []
+    for (const pattern of documents) {
+      for (const file of new Glob(pattern).scanSync({ cwd: repository })) {
+        if (file.includes('node_modules')) continue
+        for (const match of readFileSync(join(repository, file), 'utf8').matchAll(named)) {
+          const name = match[1] as string
+          for (const [flag] of (match[2] ?? '').matchAll(/--[a-z][a-z-]*/g)) {
+            if (flag !== '--help' && !accepted(name).includes(flag)) unknown.push(`${file}: vinaya ${name} ${flag}`)
+          }
+        }
+      }
+    }
+    expect(unknown).toEqual([])
   })
 })
