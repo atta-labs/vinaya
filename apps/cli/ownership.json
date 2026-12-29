@@ -71,6 +71,7 @@
       "src/lib/output.ts",
       "src/lib/package-root.ts",
       "src/lib/brain-bundle.ts",
+      "src/lib/require-bun.ts",
       "scripts/build.ts",
       "scripts/bundle-doctrine.ts",
       "scripts/bundle-brain.ts",

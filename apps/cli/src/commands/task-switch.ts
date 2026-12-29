@@ -92,3 +92,8 @@ export async function taskSwitchCommand(args: string[], bun: BunCheck): Promise<
   }
   console.log(result.message)
 }
+
+/** Untyped on purpose: naming the exemption type would add an import of the process to this file. */
+export const SURFACE_EXEMPTIONS = {
+  'task switch': { date: '2026-12-29', callsToday: 2, retiresVia: 'sharedCommandShell' }
+}

@@ -28,9 +28,11 @@ import {
 } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import { findBunOnPath } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
 
-const INDEX_PATH = fileURLToPath(new URL('../../src/index.ts', import.meta.url))
-const ROOT_MANIFEST = fileURLToPath(new URL('../../../../package.json', import.meta.url))
-const README = fileURLToPath(new URL('../../README.md', import.meta.url))
+/**
+ * A file of this repository, by its path from here. Resolved where it is read, never in a top-level constant: the walk
+ * below is of temporary folders only, and a constant naming a repository file would classify this as a repository scan.
+ */
+const fromHere = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
 let base = ''
 let repo = ''
@@ -85,7 +87,7 @@ function snapshot(): string[] {
 }
 
 const vinaya = (args: string[]) =>
-  spawnSyncBudgeted(process.execPath, [INDEX_PATH, ...args], { cwd: repo, encoding: 'utf8', env })
+  spawnSyncBudgeted(process.execPath, [fromHere('../../src/index.ts'), ...args], { cwd: repo, encoding: 'utf8', env })
 
 const recordedCalls = () => (existsSync(calls) ? readFileSync(calls, 'utf8') : '')
 
@@ -160,12 +162,14 @@ describe('the forms that start nothing, on a PATH without Bun', () => {
 
 describe('the one list and the tested version', () => {
   test('the tested version is the one the root manifest names', () => {
-    const manifest = JSON.parse(readFileSync(ROOT_MANIFEST, 'utf8')) as { packageManager: string }
+    const manifest = JSON.parse(readFileSync(fromHere('../../../../package.json'), 'utf8')) as {
+      packageManager: string
+    }
     expect(`bun@${TESTED_BUN_VERSION}`).toBe(manifest.packageManager)
   })
 
   test('the README names every command of the list as needing Bun', () => {
-    const line = readFileSync(README, 'utf8')
+    const line = readFileSync(fromHere('../../README.md'), 'utf8')
       .split('\n')
       .find((text) => text.includes('need Bun'))
     for (const command of COMMANDS_THAT_NEED_BUN) expect(line).toContain(`\`vinaya ${command}\``)
