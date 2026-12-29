@@ -6,7 +6,7 @@
 // into an embedded `!{...}` shell directive before it executes, and the CLI
 // itself shell-escapes that substitution automatically — no equivalent
 // hardening is needed here to what the Claude Code sibling emitter
-// (`.claude/commands/vinaya.md`, task 3) requires for `$ARGUMENTS`.
+// (`.claude/commands/vinaya.md`, task 3) requires for `$role`.
 //
 // Role-argument validation (an unknown role name refuses cleanly, listing
 // the valid ones) lives once, in `vinaya doctrine --role` itself
