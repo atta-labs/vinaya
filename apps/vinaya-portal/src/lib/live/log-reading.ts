@@ -155,8 +155,8 @@ export function createLiveReading({
 
   function keepWhole(reading: Reading): void {
     if (!keep || keeping || clock() - savedAt < KEEP_EVERY_MS) return
-    // A follow can stop at its page limit with more records still ahead.
-    if (reading.position === null || reading.position < reading.head) return
+    // The cursor can reach the head while the SDK is still holding records behind a missing writer sequence.
+    if (reading.position === null || reading.position < reading.head || heldBack(reading) > 0) return
     const picture = pictureOf(reading)
     if (typeof picture === 'string') return
     keeping = keep
@@ -209,7 +209,7 @@ export function createLiveReading({
     // An opening that failed is not kept: the next request opens again.
     if (live) {
       current ??= reading
-      keepWhole(reading)
+      if (current === reading) keepWhole(reading)
     }
     if (!current || !isOutgrown(current) || reopening) return
     // The outgrown reading keeps answering while its successor opens.
@@ -239,17 +239,26 @@ export function createLiveReading({
     }
   }
 
+  async function waitForRefresh(kept?: Promise<string | null>): Promise<string | null> {
+    const refresh = busy
+    if (!refresh && !kept) return null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), waitMs)
+    })
+    const read = refresh ? refresh.then(() => null) : deadline
+    const freshPicture = read.then(() => (current === null && kept ? kept : null))
+    try {
+      return await Promise.race([freshPicture, deadline, kept?.then((picture) => picture ?? read) ?? read])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function fresh(): Promise<Reading | LiveFailure> {
     if (!env[READ_TOKEN_VARIABLE]) return 'not-configured'
     startRefresh()
-    if (busy !== null) {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const patience = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, waitMs)
-      })
-      await Promise.race([busy, patience])
-      clearTimeout(timer)
-    }
+    await waitForRefresh()
     return current ?? 'unreachable'
   }
 
@@ -258,22 +267,25 @@ export function createLiveReading({
     return typeof reading === 'string' ? reading : pictureOf(reading)
   }
 
+  async function loadKept(): Promise<string | null> {
+    const kept = await keep?.load().catch(() => null)
+    if (typeof kept !== 'string') return null
+    const parsed = parseLivePicture(kept)
+    return parsed?.repository.status.live && Number.isFinite(parsed.readAt) && clock() - parsed.readAt <= KEPT_MS
+      ? kept
+      : null
+  }
+
   return {
     picture,
     async missionControl() {
       if (!env[READ_TOKEN_VARIABLE]) return 'not-configured'
-      if (keep && current === null) {
-        startRefresh()
-        const kept = await keep.load().catch(() => null)
-        if (!env[READ_TOKEN_VARIABLE]) return 'not-configured'
-        if (current === null && typeof kept === 'string') {
-          const parsed = parseLivePicture(kept)
-          if (parsed?.repository.status.live && Number.isFinite(parsed.readAt) && clock() - parsed.readAt <= KEPT_MS) {
-            return { kept }
-          }
-        }
-      }
-      return picture()
+      if (!keep || current !== null) return picture()
+      startRefresh()
+      const kept = await waitForRefresh(loadKept())
+      if (!env[READ_TOKEN_VARIABLE]) return 'not-configured'
+      if (current !== null) return pictureOf(current)
+      return kept === null ? 'unreachable' : { kept }
     },
     async settled() {
       await busy

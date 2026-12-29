@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
-import * as nextServer from 'next/server'
+import { readOtlpDocument } from '@attalabs/vinaya-log-sdk/reader'
 import {
   createLiveReading,
   FRESH_MS,
@@ -27,7 +27,7 @@ const DAY = 24 * HOUR
 
 const scratch = mkdtempSync(join(tmpdir(), 'portal-live-'))
 const terminalSwitch = { ...publicTerminal }
-const nextServerExports = { ...nextServer }
+const nextServerExports = { ...(await import('next/server')) }
 afterAll(() => {
   rmSync(scratch, { recursive: true, force: true })
   mock.module('@/lib/live/public-terminal', () => terminalSwitch)
@@ -74,14 +74,14 @@ function harness(
   keep?: LiveReadingOptions['keep']
 ) {
   const asked: Asked[] = []
-  const state = { now: Date.now(), status: 200, hold: Promise.resolve(), head: records.length }
+  const state = { now: Date.now(), status: 200, hold: Promise.resolve(), head: records.length, records }
   const fetchImpl: FetchLike = async (url, init) => {
     asked.push({ url, headers: init.headers })
     await state.hold
     if (state.status === 0) throw new Error(`connect refused at ${url}`)
     const query = new URL(url).searchParams
     const after = Number(query.get('after'))
-    const page = records.slice(after, after + Number(query.get('limit')))
+    const page = state.records.slice(after, after + Number(query.get('limit')))
     return new Response(page.map((record) => `{"record":${record}}\n`).join(''), {
       status: state.status,
       headers: { 'vinaya-log-next-after': String(after + page.length), 'vinaya-log-last-seq': String(state.head) }
@@ -242,16 +242,47 @@ describe('kept pictures', () => {
     }
   })
 
-  it('prefers the completed Log read when a kept picture arrives late from the cache', async () => {
+  it('returns the completed Log read while the kept picture lookup is still pending', async () => {
     const now = Date.now()
     const kept = await savedPicture(now - HOUR)
     const cache = Promise.withResolvers<string>()
     const { reading, state } = harness(undefined, { load: () => cache.promise, save: async () => {} })
     state.now = now
+    try {
+      expect(await reading.missionControl()).toHaveProperty('readAt', now)
+    } finally {
+      cache.resolve(kept)
+    }
+  })
+
+  it('bounds the wait while both the kept picture lookup and the Log read are pending', async () => {
+    const cache = Promise.withResolvers<null>()
+    const log = Promise.withResolvers<Response>()
+    const reading = createLiveReading({
+      env: { [READ_TOKEN_VARIABLE]: TOKEN },
+      fetchImpl: () => log.promise,
+      waitMs: 5,
+      keep: { load: () => cache.promise, save: async () => {} }
+    })
+    try {
+      expect(await reading.missionControl()).toBe('unreachable')
+    } finally {
+      cache.reject(new Error('late cache failure'))
+      log.resolve(new Response('', { status: 503 }))
+      await reading.settled()
+    }
+  })
+
+  it('serves a kept picture when the Log fails while the cache lookup is pending', async () => {
+    const now = Date.now()
+    const kept = await savedPicture(now - HOUR)
+    const cache = Promise.withResolvers<string>()
+    const { reading, state } = harness(undefined, { load: () => cache.promise, save: async () => {} })
+    state.status = 503
     const reply = reading.missionControl()
     await reading.settled()
     cache.resolve(kept)
-    expect(await reply).toHaveProperty('readAt', now)
+    expect(await reply).toEqual({ kept })
   })
 
   it('does not look for a kept picture without the read credential', async () => {
@@ -304,6 +335,39 @@ describe('kept pictures', () => {
     await reading.picture()
     await reading.settled()
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it('waits to save a kept picture until a warm read applies records behind a missing writer sequence', async () => {
+    const writer = records
+      .map((line) => ({ line, record: readOtlpDocument(JSON.parse(line), 'test Log')?.[0] }))
+      .filter(({ record }) => record?.writerId)
+    const first = writer[0]
+    const [start, missing, later] = writer
+      .filter(({ record }) => record?.writerId === first?.record?.writerId)
+      .sort((a, b) => (a.record?.seq ?? 0) - (b.record?.seq ?? 0))
+    if (!start || !missing || !later) throw new Error('expected three records from one writer')
+
+    const save = mock(async (_picture: string) => {})
+    const { reading, state } = harness(undefined, { load: async () => null, save })
+    state.records = [start.line]
+    state.head = state.records.length
+    await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(1)
+
+    state.now += 5 * 60_000
+    state.records.push(later.line)
+    state.head = state.records.length
+    expect(await reading.picture()).toMatchObject({ repositories: [{ status: { live: true } }] })
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(1)
+
+    state.now += FRESH_MS
+    state.records.push(missing.line)
+    state.head = state.records.length
+    await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -365,15 +429,24 @@ describe('the routes', () => {
     const entries = new Map<string, { value: unknown; at: number }>()
     let written = Promise.resolve()
     const writing = Promise.withResolvers<void>()
+    let writes = 0
+    let rejectRead = false
+    let rejectReadAfterWrite = false
+    let rejectWrite = false
+    let competingValue: unknown
     class Store {
       async get(key: string) {
+        if (rejectRead) throw new Error('cache read failed')
         const entry = entries.get(key)
         return entry ? { value: entry.value, lastModified: now() - (tick - entry.at) } : null
       }
       async set(key: string, value: unknown) {
         if (entries.has(key)) writing.resolve()
         await written
-        entries.set(key, { value, at: tick })
+        writes += 1
+        if (rejectWrite) throw new Error('cache write failed')
+        entries.set(key, { value: competingValue ?? value, at: tick })
+        rejectRead = rejectReadAfterWrite
       }
       async revalidateTag() {}
       resetRequestCache() {}
@@ -401,6 +474,11 @@ describe('the routes', () => {
     const key = Symbol.for('vinaya.portal.live-reading')
     Date.now = () => tick
     try {
+      const readAndSettle = () =>
+        request(async () => {
+          expect(await (await route.picture.GET()).json()).toHaveProperty('readAt', tick)
+          await route.background.mock.lastCall?.[0]()
+        })
       await request(async () => {
         expect(await (await route.picture.GET()).json()).toHaveProperty('readAt', first)
         await route.background.mock.calls[0]?.[0]()
@@ -409,6 +487,7 @@ describe('the routes', () => {
       tick += HOUR
       received = log.promise
       written = write.promise
+      rejectReadAfterWrite = true
 
       await request(async () => {
         const response = await route.picture.GET()
@@ -437,16 +516,38 @@ describe('the routes', () => {
         expect(ended).toHaveBeenCalledTimes(1)
       })
 
+      tick += FRESH_MS
+      await readAndSettle()
+      expect(writes).toBe(2)
+      rejectRead = false
+      rejectReadAfterWrite = false
       delete liveStore[key]
       const restart = Promise.withResolvers<void>()
       received = restart.promise
       await request(async () => {
         const restarted = await route.picture.GET()
         expect(restarted.headers.get('cache-control')).toBe('no-store')
-        expect(await restarted.json()).toHaveProperty('readAt', tick)
+        expect(await restarted.json()).toHaveProperty('readAt', tick - FRESH_MS)
         restart.resolve()
         await route.background.mock.lastCall?.[0]()
       })
+      // The restarted instance has its own interval. A handler rejection must leave it free to retry.
+      tick += 5 * 60_000
+      const beforeFailure = writes
+      rejectWrite = true
+      await readAndSettle()
+      expect(writes).toBe(beforeFailure + 1)
+
+      tick += FRESH_MS
+      rejectWrite = false
+      competingValue = entries.values().next().value?.value
+      expect(competingValue).toBeDefined()
+      await readAndSettle()
+      expect(writes).toBe(beforeFailure + 2)
+
+      tick += FRESH_MS
+      await readAndSettle()
+      expect(writes).toBe(beforeFailure + 2)
     } finally {
       log.resolve()
       write.resolve()

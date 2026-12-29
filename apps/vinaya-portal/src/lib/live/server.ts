@@ -30,6 +30,30 @@ function keptPicture(base: string, revalidate: 1 | false, picture?: string): Pro
   )()
 }
 
+async function saveKeptPicture(base: string, picture: string): Promise<void> {
+  const request = workAsyncStorage.getStore()
+  const cache = request?.incrementalCache
+  const handler = cache?.cacheHandler
+  if (!request || !cache || !handler) throw new Error('Mission Control data cache is unavailable')
+
+  let written = false
+  const observedHandler = {
+    get: handler.get.bind(handler),
+    async set(...args: Parameters<typeof handler.set>) {
+      await handler.set(...args)
+      written = true
+    }
+  }
+  // Next may absorb a handler error or skip a write. Observe the write in its own cache context so a separate
+  // request can replace the shared entry without affecting this server's acknowledgement.
+  const incrementalCache: typeof cache = Object.create(cache, { cacheHandler: { value: observedHandler } })
+  const writeContext = { ...request, incrementalCache, pendingRevalidates: {} }
+  await workAsyncStorage.run(writeContext, () =>
+    withExecuteRevalidates(writeContext, () => keptPicture(base, 1, picture))
+  )
+  if (!written) throw new Error('Mission Control picture was not kept')
+}
+
 function newLiveReading(): LiveReading {
   const base = recordsBase(process.env[LOG_SERVER_VARIABLE])
   return createLiveReading({
@@ -37,11 +61,7 @@ function newLiveReading(): LiveReading {
     fetchImpl: recordsFetch,
     keep: {
       load: () => keptPicture(base, false),
-      async save(picture) {
-        // Next can return before the deferred write. Wait for it, then confirm the cache kept the new value.
-        await withExecuteRevalidates(workAsyncStorage.getStore(), () => keptPicture(base, 1, picture))
-        if ((await keptPicture(base, false)) !== picture) throw new Error('Mission Control picture was not kept')
-      }
+      save: (picture) => saveKeptPicture(base, picture)
     }
   })
 }
