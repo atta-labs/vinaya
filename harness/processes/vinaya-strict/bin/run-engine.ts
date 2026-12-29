@@ -36,7 +36,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { promisify } from 'node:util'
+import { promisify, stripVTControlCharacters } from 'node:util'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
   type ControlStoreDeps,
@@ -317,7 +317,8 @@ import {
   type PauseState
 } from '../loops/dev-review/driver/pause-resume'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
-import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
+import { formatStageLine, REFUSAL_WORDS_PREFIX, type Stage, type StageChange } from '../tools/follow-view'
+import { plainText } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import {
   defaultTaskSweepAsyncDeps,
   removeFinishedTaskWorktree,
@@ -2757,12 +2758,17 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       ...handoff,
       pause: (request) => {
         const result = handoff.pause(request)
-        if (!result.repeated)
+        if (!result.repeated) {
           narrateStage({
             round: stageRound(),
             stage: stageOfPause(request.reason, request.detail),
             reason: request.reason
           })
+          // Each line is prefixed, so words that look like a driver record are never read back as one, and carries no
+          // terminal sequence or control character, so a hook's output cannot drive the terminal that shows the log.
+          for (const line of request.localWords?.split(/\r\n|[\r\n\u2028\u2029]/) ?? [])
+            narrate(`${REFUSAL_WORDS_PREFIX}${plainText(stripVTControlCharacters(line))}`)
+        }
         return result
       }
     }
