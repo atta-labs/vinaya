@@ -43,6 +43,7 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 | `stops-at-once` | `stops-at-once:infrastructure` | moments in which infrastructure stops began in different tasks on one host | none |
 | `slow-publication` | `slow-publication:approval-to-publication` | approved changes whose publication took more than thirty minutes | none |
 | `refused-start` | `refused-start:<kind>` | starts refused with that kind before a run existed | none |
+| `stopped-build` | `stopped-build:<kind>` | builds stopped with that kind before their batch started | none |
 
 ## How time is measured
 
@@ -66,9 +67,11 @@ A stood-still finding says that runs stood still, a stops-at-once finding that s
 
 - **Refused start.** Read from the kept records of a start ([statistics.md](statistics.md)), not from run summaries. One finding covers one kind of refusal. Time runs from a task's first refusal of that kind to the next record that its start went on; more refusals in between add nothing to the time, though each is counted. Records are one task when they share the Issue, or the tranche and number. A task that has not started yet is a missing time, never zero, and so is a refused batch, which names no task and is named in the detail. `loss.missingTimes` counts each refusal still waiting for its start, so it is never more than the finding's count.
 
-<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function refusedStartFindings( -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function startAndBuildFindings( -->
 
 One refusal is enough to list a refused start, and it always carries `loss`, so it is on the short list. A record of a start names no project, process version, model, host or tranche of a run, so a filter that sets one of those leaves these findings out. In the default window only the window's start applies to a refusal, so one newer than the last run still shows; `--since` and `--until` bound refusals on both sides. The start that ends a wait is read whatever the window. Its runs are zero and it has no run ids.
+
+- **Stopped build.** One finding per stop kind lists the affected plan names and counts their stop records. For each plan and kind, the wait runs from the first stop in the window to the next record that its build started the batch, even when that success is outside the window. Repeated stops during that wait count toward the finding and share the measured time. Each stop still waiting adds one missing time. A batch start or refusal with the same name has its own records and cannot close a build's wait. The window, run filters and short-list eligibility follow the refused-start rules above. The JSON finding carries plan names in `tasks` and has no run ids.
 
 A loss with ten or more measured minutes is listed. A group with missing times is also listed since its total is unknown. The JSON document keeps the exact measured subtotal and the number of missing occurrences in `loss`, and `cost.minutes` is unknown when that count is positive. A gap that might overlap a pause with incomplete endpoints is unknown. A pause the summary counts but holds no entry for is a stop with cause `unrecorded` and unknown time. A summary stored before reviews were listed gives one review for each round with two verdicts, with its time unknown, and one stored before the approval time was kept counts as approved when its run ended on the `approved` stop rule. The other findings have no measured loss. Minutes from different findings are never added together, since, for example, the same stop can lie within a merge wait.
 

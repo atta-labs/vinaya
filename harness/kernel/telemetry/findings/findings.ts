@@ -41,6 +41,7 @@ export type FindingKind =
   | 'stops-at-once'
   | 'slow-publication'
   | 'refused-start'
+  | 'stopped-build'
 
 /** The runs the findings are computed over. A field left out keeps every run. A set filter drops a run whose figure is unknown. */
 export type FindingsFilter = {
@@ -1425,6 +1426,7 @@ const KIND_ORDER: readonly FindingKind[] = [
   'stops-at-once',
   'slow-publication',
   'refused-start',
+  'stopped-build',
   'check-refusal',
   'pause',
   'ruling',
@@ -1434,18 +1436,21 @@ const KIND_ORDER: readonly FindingKind[] = [
   'task-over-threshold'
 ]
 
-/** One refused start and the minutes until its task did start; `null` while it has not, and for a batch. */
+/** One wait and its length, or `null` when no completion is known. */
 type StartWait = { readonly kind: string; readonly ms: number | null; readonly refusals: number }
 
-/** The records of one start subject that name each other: a tranche and number, an Issue, or both. */
+/** The records of one subject: a plan, a batch or a task with one or two addresses. */
 function startSubjects(starts: readonly StartFact[]): { label: string; facts: StartFact[] }[] {
   const parent = new Map<string, string>()
   const rootOf = (key: string): string => {
     const up = parent.get(key)
     return up === undefined || up === key ? key : rootOf(up)
   }
-  const keysOf = (fact: StartFact): string[] =>
-    fact.action === 'batch_start' ? [`batch:${fact.target}`] : fact.target.split(' ').filter((key) => key !== '')
+  const keysOf = (fact: StartFact): string[] => {
+    if (fact.action === 'plan_build') return [`plan:${fact.target}`]
+    if (fact.action === 'batch_start') return [`batch:${fact.target}`]
+    return fact.target.split(' ').filter((key) => key !== '')
+  }
   for (const fact of starts) {
     const [first, ...rest] = keysOf(fact)
     if (first === undefined) continue
@@ -1465,7 +1470,7 @@ function startSubjects(starts: readonly StartFact[]): { label: string; facts: St
   return [...groups.values()].map(({ keys, facts }) => {
     const sorted = [...keys].sort()
     const issue = sorted.find((key) => key.startsWith('issue:'))
-    const label = issue?.slice('issue:'.length) ?? (sorted[0] as string).replace(/^(task|batch):/, '')
+    const label = issue?.slice('issue:'.length) ?? (sorted[0] as string).replace(/^(task|batch|plan):/, '')
     return { label, facts }
   })
 }
@@ -1474,19 +1479,42 @@ const refusalKindOf = (fact: StartFact): string =>
   fact.kind !== null && /^[a-z_]+$/.test(fact.kind) ? fact.kind : 'other'
 
 /**
- * One finding for each kind of refused start. A task's wait runs from its first refusal of a kind to its next start;
- * more refusals between add nothing. A start names no project, version, model, host or tranche of a run, so a filter
- * on one of those leaves the findings out. In the default period only its start applies: a refusal newer than the
- * last run still shows.
+ * Refused starts and stopped builds use separate subject populations and the same wait rules.
  */
-function refusedStartFindings(
+function startAndBuildFindings(
   all: Kept,
   starts: readonly StartFact[],
   filter: FindingsFilter,
   period: FindingsPeriod
 ): Finding[] {
+  return [
+    ...commandWaitFindings(
+      all,
+      starts.filter((fact) => fact.action !== 'plan_build'),
+      filter,
+      period,
+      'refused-start'
+    ),
+    ...commandWaitFindings(
+      all,
+      starts.filter((fact) => fact.action === 'plan_build'),
+      filter,
+      period,
+      'stopped-build'
+    )
+  ]
+}
+
+function commandWaitFindings(
+  all: Kept,
+  starts: readonly StartFact[],
+  filter: FindingsFilter,
+  period: FindingsPeriod,
+  findingKind: 'refused-start' | 'stopped-build'
+): Finding[] {
   const runFilters = [filter.project, filter.processVersion, filter.model, filter.host, filter.tranche]
   if (runFilters.some((value) => value !== undefined)) return []
+  const build = findingKind === 'stopped-build'
   const from = timestamp(period.from) ?? Number.NEGATIVE_INFINITY
   const to = period.mode === 'explicit' ? (timestamp(period.to) ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY
   const inside = (fact: StartFact): boolean => {
@@ -1525,20 +1553,20 @@ function refusedStartFindings(
     }
     for (const [kind, { refusals }] of waiting) groupOf(kind).waits.push({ kind, ms: null, refusals })
   }
-  const keptRefs = tasksOf(all.runs).tasks
+  const keptRefs = build ? [] : tasksOf(all.runs).tasks
   const refused = [...byKind.values()].flatMap((group) => [...group.tasks])
   const keptTasks = new Set([...keptRefs, ...refused]).size
   return [...byKind].map(([kind, group]): Finding => {
     const tasks = [...group.tasks].sort()
     const times = [...group.times].sort()
     const knownMinutes = sum(group.waits.map(({ ms }) => ms ?? 0)) / MINUTE
-    // In refusals, as `count` is: every refusal still waiting for its start lacks a time.
+    // Each refusal still waiting for completion lacks a time.
     const missingTimes = sum(group.waits.map(({ ms, refusals }) => (ms === null ? refusals : 0)))
     const named = [...tasks, ...[...group.batches].sort().map((batch) => `batch ${batch}`)]
     const last = times.at(-1) ?? null
     return {
-      kind: 'refused-start',
-      key: `refused-start:${kind}`,
+      kind: findingKind,
+      key: `${findingKind}:${kind}`,
       count: times.length,
       denominator: unknown('no population is stated for this finding'),
       per: 'none',
@@ -1549,16 +1577,21 @@ function refusedStartFindings(
       keptTasks,
       runsWithoutTask: 0,
       cost: {
-        rounds: unknown('a refused start has no rounds'),
-        stops: unknown('a refused start has no run to stop'),
-        minutes: missingTimes === 0 ? known(knownMinutes) : unknown('one or more refused starts have no start yet')
+        rounds: unknown(build ? 'a stopped build has no run rounds' : 'a refused start has no rounds'),
+        stops: unknown(build ? 'a stopped build has no run to stop' : 'a refused start has no run to stop'),
+        minutes:
+          missingTimes === 0
+            ? known(knownMinutes)
+            : unknown(
+                build ? 'one or more builds have not gone on yet' : 'one or more refused starts have no start yet'
+              )
       },
       loss: { knownMinutes, missingTimes },
       firstSeen: times[0] ?? null,
       lastSeen: last,
       quiet: quietOf(last, all.runs, () => true),
-      threshold: { name: 'refused starts', value: 1 },
-      detail: `Starts refused (${kind}) for ${named.join(', ')}.`,
+      threshold: { name: build ? 'stopped builds' : 'refused starts', value: 1 },
+      detail: `${build ? 'Builds stopped' : 'Starts refused'} (${kind}) for ${named.join(', ')}.`,
       runIds: []
     }
   })
@@ -1623,7 +1656,7 @@ export function computeFindings(
   const losses = [
     ...severeRuns(all, grouped),
     ...lossFindings(all, grouped),
-    ...refusedStartFindings(all, starts, filter, period)
+    ...startAndBuildFindings(all, starts, filter, period)
   ]
   if (kept.length < thresholds.minRuns && losses.length === 0) {
     return {

@@ -39,13 +39,13 @@ export type StoredPosition = {
   readonly unavailable?: { readonly version: number; readonly runs: readonly string[] }
 }
 
-/** One record of a start of a task or of a batch, as collecting keeps it. */
+/** One record of a task start, batch start or plan build, as collecting keeps it. */
 export type StartFact = {
   readonly eventId: string
   /** ISO time of the record. */
   readonly at: string
-  readonly action: 'task_start' | 'batch_start'
-  /** The task (`task:<tranche>/<n>`, `issue:<n>`, or both) or the batch's name. */
+  readonly action: 'task_start' | 'batch_start' | 'plan_build'
+  /** The task (`task:<tranche>/<n>`, `issue:<n>`, or both), the batch's name or the plan's name. */
   readonly target: string
   readonly result: 'ok' | 'refused'
   /** The kind of a refusal; `null` when the start went on or no kind was recorded. */
@@ -112,7 +112,7 @@ const isStartFact = (value: unknown): value is StartFact => {
   return (
     typeof fact.eventId === 'string' &&
     typeof fact.at === 'string' &&
-    (fact.action === 'task_start' || fact.action === 'batch_start') &&
+    (fact.action === 'task_start' || fact.action === 'batch_start' || fact.action === 'plan_build') &&
     typeof fact.target === 'string' &&
     (fact.result === 'ok' || fact.result === 'refused') &&
     (fact.kind === null || typeof fact.kind === 'string')

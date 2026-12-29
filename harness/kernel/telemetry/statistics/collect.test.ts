@@ -927,18 +927,35 @@ describe('batches', () => {
 })
 
 describe('refused starts are collected', () => {
-  function startDocument(runId: string, writer: string) {
+  function startDocument(runId: string, writer: string, build = false) {
     const document = commandDocument(runId, writer)
     const record = document.resourceLogs[0]!.scopeLogs[0]!.logRecords[0]!
     record.attributes = [
-      str(A.action, 'task_start'),
-      str(A.target, 'issue:41'),
+      str(A.action, build ? 'plan_build' : 'task_start'),
+      str(A.target, build ? 'export-lists-v1' : 'issue:41'),
       str(A.result, 'refused'),
-      str(A.errorType, 'task_held'),
+      str(A.errorType, build ? 'approval_held' : 'task_held'),
       ...stamp(writer)
     ]
     return document
   }
+  test('a record of a build survives collection from both sources and reopening the store', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    const document = startDocument('build-a', 'ba', true)
+    writeFolderFile(folder, 'build-a', 'logs', document)
+    route.add('started', 'build-a', document)
+    const collect = () => collectSummaries({ folder, storeDir, server: route.server() })
+    const stored = () => createStatisticsStore(storeDir).starts()
+    const report = await collect()
+    expect([report.runsRead, report.summariesAdded, report.noRunStart]).toEqual([0, 0, 0])
+    const kept = await stored()
+    expect(kept).toMatchObject([
+      { action: 'plan_build', target: 'export-lists-v1', result: 'refused', kind: 'approval_held' }
+    ])
+    await collect()
+    expect(await stored()).toEqual(kept)
+  })
   test('a record found in the folder and on the server is kept once, and a second collect adds nothing', async () => {
     const { folder, storeDir } = dirs()
     const route = fakeRoute()

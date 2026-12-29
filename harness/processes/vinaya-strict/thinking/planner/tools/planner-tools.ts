@@ -91,7 +91,7 @@ export type PlannerToolName = (typeof PLANNER_TOOL_NAMES)[number]
 // --- findings and the typed refusal -----------------------------------------
 
 /** One finding as a refusal's detail carries it. */
-export type PlannerFinding = { check: string; message: string; recovery: string }
+export type PlannerFinding = { check: string; message: string; recovery: string; busy?: true }
 
 const finding = (check: string, message: string, recovery: string): PlannerFinding => ({ check, message, recovery })
 
@@ -1133,7 +1133,10 @@ export function plannerToolHandlers(
       const outcome = ops.submitPlanDraft(draft, correction?.fingerprint ?? expectedFingerprint)
       if (!outcome.ok) {
         return refused(
-          outcome.errors.map((e) => finding('plan-draft', e, 'Correct the draft, then submit the whole draft again.'))
+          outcome.errors.map((e) => ({
+            ...finding('plan-draft', e, 'Correct the draft, then submit the whole draft again.'),
+            ...(outcome.busy ? { busy: outcome.busy } : {})
+          }))
         )
       }
       if (correction) correction.fingerprint = outcome.fingerprint
@@ -1246,7 +1249,12 @@ export function plannerToolHandlers(
                   'Look at how each changed related task bears on the renewed one; a later call does not name it again.'
                 )
               ]
-        return refused([...outcome.findings.map(fromCheckError), ...kept, ...renewed])
+        const found = outcome.findings.map(fromCheckError)
+        return refused([
+          ...(outcome.busy ? found.map((f) => ({ ...f, busy: outcome.busy })) : found),
+          ...kept,
+          ...renewed
+        ])
       }
       return succeeded({
         tasks: outcome.tasks,
