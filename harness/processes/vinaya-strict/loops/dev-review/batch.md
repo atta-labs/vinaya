@@ -774,10 +774,11 @@ state of unknown is read again on the next tick and never taken as clean, and
 any other state waits. The checks are judged by whether the code host requires
 each for this pull request, read in one paginated query of the pull request's
 checks and commit statuses. Every required check and commit status has
-completed passing on the head. A check that is not required may be not passing
+completed passing on the head. Where at least one check or commit status on the
+head is required, a check that is not required may be not passing
 only while it is queued or in progress, or when it was cancelled before any of
 its steps ran; one that failed, timed out, needed an action or was cancelled
-after a step ran blocks. A commit status that is not required never blocks;
+after a step ran blocks. There a commit status that is not required never blocks;
 one that is failing or in error lets the merge go ahead and is named as a
 warning in the line written for that merge step, whether the step merged, was
 ready to merge or waited for another reason. A required commit status that is
@@ -805,6 +806,26 @@ gate's own binding: its judged head is the head, or the judged head and the head
 carry the same own patch against the pull request's base branch, as when the head
 only merges the default branch into the task. A verdict on any other head counts
 for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling was posted after the newest approval, except a ruling of kind `rerun`, `continue` or `answer`, which only resumes or answers the run and never holds a merge; every other kind, and an untyped or malformed ruling marker, does.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return ![...runs, ...untold, ...statuses].some((item) => item.required) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const LATE_CHECK_WAIT_MS = 2 * 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:held.config?.prePush?.advisoryWorkflows -->
+In a repository without a branch rule no check is required, and the step judges
+everything reported on the head. This holds when the code host marks no check
+run and no commit status of the head as required. The step then merges only
+once the newest check run of every name, every commit status and the newest run
+of every workflow on the head have finished and passed; a skipped or neutral
+result counts as passed. The newest workflow runs are judged because a job that
+waits for another job has no check run yet. Vinaya's own review and body-check
+workflows are judged by their checks. Each one that has not passed holds the
+merge and is named, and a failing commit status is then no warning. The step
+also waits until two minutes have passed since the newest workflow run on the
+head was created, so that a check that reports late is seen; a creation time
+that cannot be read is a wait. After that it waits for nothing that was never
+reported. What is unfinished in a workflow that the default branch's
+configuration lists in `prePush.advisoryWorkflows` is not waited for. None of
+these reasons is work left for the task's run. As soon as one check or status
+on the head is required, none of this applies.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function blockedReasons( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reasons.length === 0 && blockers.length === 1) -->
@@ -898,7 +919,9 @@ posted redacted, each as one line that reads as no control marker, verdict or
 mention, and each call to the code host for the comment has a time bound. A
 reading that is not settled, such as an unknown mergeability, neither answers the
 question nor starts the time again, unless such readings last five minutes. While a check or a
-workflow run on the head has not finished, or a required check has not reported,
+workflow run on the head has not finished (or, where no check is required, a
+commit status is pending, with an advisory workflow's unfinished work left
+out), or a required check has not reported,
 the time is sixty minutes. The time is counted over the readings: a gap of up to
 six minutes between two counts in full, since a quiet batch waits up to five
 minutes between its readings, and a longer one, as after a computer slept, counts
@@ -1178,7 +1201,8 @@ reads ready to merge.
 
 For a task with a local published round and an open pull request, status reads
 the checks and merge conditions. The checks must refer to the current published
-head. A task whose only non-passing checks are tolerated ones counts as having
+head. Where a check or status is required, a task whose only non-passing checks
+are tolerated ones counts as having
 green checks, so it can still be waiting to merge if another merge condition
 holds it back. Status never starts or merges a task.
 
