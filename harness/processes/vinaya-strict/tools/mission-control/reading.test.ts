@@ -338,23 +338,39 @@ describe('the record reading — O2, eight states', () => {
     expect(task.signals.stop).toBeNull()
   })
 
-  it('a stop answered by a person is ignored when delivered after the resume', async () => {
-    const { runId, log } = startRun(41)
-    log.round.started({ number: 1 })
-    log.run.stopRuleMet({ rule: 'person_stop' })
-    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
-    log.run.resumed({ by: 'person' })
-    const events = await recordsOf(runId)
-    const stop = events.find((e) => e.record.name === E.stopRuleMet)!
-    const resumed = reduceAllRecords(
-      emptyPicture(),
-      events.filter((e) => e !== stop)
-    )
-    expect(only(resumed).state).toBe('running')
-    const late = reduceRecord(resumed, { ...stop, position: events.length + 1 })
-    expect(only(late).state).toBe('running')
-    expect(only(late).signals.stop).toBeNull()
-  })
+  for (const timing of ['distinct milliseconds', 'same millisecond', 'same recorded time']) {
+    it(`a stop answered by a person is ignored after the resume with ${timing}`, async () => {
+      const { runId, log } = startRun(41)
+      log.round.started({ number: 1 })
+      log.run.stopRuleMet({ rule: 'person_stop' })
+      log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+      log.run.resumed({ by: 'person' })
+      log.run.stopRuleMet({ rule: 'round_limit' })
+      const events = (await recordsOf(runId)).map((event, index) => ({
+        ...event,
+        receivedAt: timing === 'distinct milliseconds' ? event.receivedAt : T0,
+        record: {
+          ...event.record,
+          time: String(BigInt(T0) * 1_000_000n + (timing === 'same recorded time' ? 0n : BigInt(index)))
+        }
+      }))
+      const [stop, nextStop] = events.filter((e) => e.record.name === E.stopRuleMet)
+      const pause = events.find((e) => e.record.name === E.pauseStarted)!
+      // The pause start has not arrived, so only the person's resume can make this stop late.
+      const resumed = reduceAllRecords(
+        emptyPicture(),
+        events.filter((e) => e !== stop && e !== pause && e !== nextStop)
+      )
+      expect(only(resumed).state).toBe('running')
+      const afterStop = reduceRecord(resumed, { ...stop!, position: events.length + 1 })
+      expect(only(afterStop).signals.stop).toBeNull()
+      const late = reduceRecord(afterStop, { ...pause, position: events.length + 2 })
+      expect(only(late).state).toBe('running')
+      expect(only(late).signals.pause).toBeNull()
+      const newer = reduceRecord(late, { ...nextStop!, position: events.length + 3 })
+      expect(only(newer)).toMatchObject({ state: 'stopped_itself', reason: 'stopped: round limit' })
+    })
+  }
 
   it('a stop answered by a person leaves an open question in charge', async () => {
     const { runId, log } = startRun(42)
@@ -367,6 +383,14 @@ describe('the record reading — O2, eight states', () => {
       state: 'needs_you',
       reason: 'a person was asked for a strategy decision'
     })
+    const events = await recordsOf(runId)
+    const ask = events.find((e) => e.record.name === E.personAsked)!
+    const resumed = reduceAllRecords(
+      emptyPicture(),
+      events.filter((e) => e !== ask)
+    )
+    const deliveredLate = reduceRecord(resumed, { ...ask, position: events.length + 1 })
+    expect(only(deliveredLate).state).toBe('needs_you')
     log.person.answered({ kind: 'strategy', spanId: 'unused', by: 'principal', startTime: T0 })
     expect(only(await readRun(runId)).state).toBe('running')
   })
@@ -382,6 +406,25 @@ describe('the record reading — O2, eight states', () => {
     expect(only(await readRun(runId)).state).toBe('running')
   })
 
+  it('a stop before a carried-on run is ignored when develop arrives first', async () => {
+    const { runId, log } = startRun(46)
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'person_stop' })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.run.resumed({ by: 'run' })
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    const events = await recordsOf(runId)
+    const develop = events.find((e) => e.record.name === E.stageChanged)!
+    const delivered = [...events.slice(0, 2), develop, ...events.slice(2, -1)].map((event, index) => ({
+      ...event,
+      position: index + 1
+    }))
+    const task = only(reduceAllRecords(emptyPicture(), delivered))
+    expect(task.state).toBe('running')
+    expect(task.signals.stop).toBeNull()
+    expect(task.signals.pause).toBeNull()
+  })
+
   it('a stop that stands after cancellation survives a resume and a return to develop', async () => {
     const { runId, log } = startRun(44)
     log.round.started({ number: 1 })
@@ -392,6 +435,14 @@ describe('the record reading — O2, eight states', () => {
     expect(only(await readRun(runId))).toMatchObject(cancelled)
     log.run.stageChanged({ to: 'develop', round: 1 })
     expect(only(await readRun(runId))).toMatchObject(cancelled)
+    const events = await recordsOf(runId)
+    const cancel = events.find((e) => e.record.name === E.cancelled)!
+    const beforeCancel = reduceAllRecords(
+      emptyPicture(),
+      events.filter((e) => e !== cancel)
+    )
+    const deliveredLate = reduceRecord(beforeCancel, { ...cancel, position: events.length + 1 })
+    expect(only(deliveredLate)).toMatchObject(cancelled)
   })
 
   it('a stop that stands when the run ends keeps its stop rule reason', async () => {
