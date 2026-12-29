@@ -226,7 +226,7 @@ Two limits to know:
 
 | | |
 |---|---|
-| **Shipped in 0.51.0** | Install, upgrade and removal<br>Plan review, the build and review loop, and moving a task between Claude Code and Codex<br>`vinaya build`, batches over one plan or every plan, pause and continue<br>The switches for plan approval and merge<br>Vibe work with `vinaya vibe ship`<br>The Log, its SDK, and recording of Claude Code and Codex sessions<br>Vinaya Brain with four screens, on your machine or a team's server<br>Investigations and proposals, by command or automatic |
+| **Shipped** | Install, upgrade and removal<br>Plan review, the build and review loop, and moving a task between Claude Code and Codex<br>`vinaya build`, batches over one plan or every plan, pause and continue<br>The switches for plan approval and merge<br>Vibe work with `vinaya vibe ship`<br>The Log, its SDK, and recording of Claude Code and Codex sessions<br>Vinaya Brain with four screens, on your machine or a team's server<br>Investigations and proposals, by command or automatic |
 | **Partial** | `vinaya build` runs one task at a time<br>A batch runs on one computer, and cannot be cancelled as a whole<br>Proposals stay on the machine that made them, and nothing checks yet whether an accepted change helped<br>Planning inside a Codex session needs [its tool servers added by hand](apps/cli/specs/self-hosting.md) |
 | **Planned, not built** | A switch for accepting proposals, and one setting for every switch<br>GitLab, Linear and Jira |
 
