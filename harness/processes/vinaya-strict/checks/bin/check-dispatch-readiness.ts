@@ -621,7 +621,7 @@ async function main(): Promise<void> {
       schema: CHECK_SCHEMA_VERSION,
       check: CHECK_NAME,
       severity: 'warning',
-      message: `dispatch-readiness: off a task branch ('${branch}') with no tranche/task given by argument — nothing evaluated.`,
+      message: `dispatch-readiness: off a task branch ('${branch}'), so there is nothing to check here.`,
       agent_recovery_prompt:
         'Run this check from a task/<tranche>/<n> or task/issue-<n> branch, or name the task directly: check-dispatch-readiness <tranche> <n>.'
     })

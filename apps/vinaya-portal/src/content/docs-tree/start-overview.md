@@ -10,7 +10,7 @@ See [Software factory](/docs/start/factory) for each stage, the stations where t
 
 ## Vinaya Harness
 
-Vinaya Harness covers Define, Build and Merge. It runs your coding agents through the workflow. Start with [Harness setup](/docs/start/get-started). The [Harness workflow](/docs/process) covers Ways of work, Thinking, Executing, Retrospecting, the agents, and the gates.
+Vinaya Harness covers Define, Build and Merge. It runs your coding agents through the workflow. Start with [Harness setup](/docs/start/get-started), or [add it to a project you already have](/docs/start/existing-project). The [Harness workflow](/docs/process) covers Ways of work, Thinking, Executing, Retrospecting, the agents, and the gates.
 
 ## Vinaya Brain
 
