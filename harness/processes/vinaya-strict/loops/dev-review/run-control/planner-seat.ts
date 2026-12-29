@@ -22,7 +22,7 @@ export const WITHHELD_PLANNER_TOOLS = ['plan_approve', 'plan_publish'] as const
 /** One answer of the Planner's tool server: the tool's result, or the refusal's message and every finding it carries. */
 export type PlannerCall =
   | { ok: true; result: Record<string, unknown> }
-  | { ok: false; message: string; findings?: readonly string[] }
+  | { ok: false; message: string; findings?: readonly string[]; busy?: true }
 
 /** A connection to the Planner's tool server, over which the command calls the real planner operations. */
 export type PlannerSeatClient = {
@@ -68,13 +68,18 @@ export function plannerSeatServer(): { command: string; args: string[] } {
   return { command: 'bun', args: [programFile('task-tools-serve'), '--seat', 'planner'] }
 }
 
-/** The messages of the findings a refusal's `detail` lists as JSON, or none when it lists none. */
-function refusalFindings(detail: unknown): string[] {
+/**
+ * What a refusal's `detail` lists as JSON: the messages of its findings, or none when it lists none, and whether one
+ * says another operation holds the plan.
+ */
+export function refusalFindings(detail: unknown): { findings: string[]; busy?: true } {
   try {
-    const listed = JSON.parse(String(detail)) as { message?: unknown }[]
-    return Array.isArray(listed) ? listed.map((f) => String(f?.message ?? '')).filter((m) => m !== '') : []
+    const listed = JSON.parse(String(detail)) as { message?: unknown; busy?: unknown }[]
+    if (!Array.isArray(listed)) return { findings: [] }
+    const findings = listed.map((f) => String(f?.message ?? '')).filter((m) => m !== '')
+    return listed.some((f) => f?.busy === true) ? { findings, busy: true } : { findings }
   } catch {
-    return []
+    return { findings: [] }
   }
 }
 
@@ -138,7 +143,7 @@ export function startPlannerSeat(cwd: string, client: string, env: NodeJS.Proces
         return {
           ok: false,
           message: refusal?.message ?? JSON.stringify(content),
-          findings: refusalFindings(refusal?.detail)
+          ...refusalFindings(refusal?.detail)
         }
       }
       return { ok: true, result: content }
@@ -166,7 +171,7 @@ export async function callPlanner(
     return refuse(error instanceof Error ? error.message : String(error), stop)
   }
   if (answer.ok) return answer.result
-  return refuse(refusalText(what, answer), stop)
+  return refuse(refusalText(what, answer), answer.busy ? 'unrecorded' : stop)
 }
 
 /** `what` and the tool's own refusal, every finding of it. */

@@ -16,6 +16,8 @@ import {
   plannerVendorEnv,
   runBuild
 } from './build.js'
+import { BatchHeldDifferentlyError } from './batch-record.js'
+import { takePlanLock } from '@harness/workflow/tools/plan-draft/store.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 import type { BuildStopKind } from './start-refusal.js'
 
@@ -375,6 +377,70 @@ describe('build records', () => {
       [TRANCHE, 'batch_not_started'],
       [TRANCHE, null]
     ])
+  })
+
+  it('records how it ended when the automatic approval call throws', async () => {
+    const w = world({ loadTrustAnchor: on })
+    const planner = w.deps.planner
+    w.deps.planner = (cwd, agent) => {
+      const seat = planner(cwd, agent)
+      return {
+        ...seat,
+        call: async (tool, args) => {
+          if (tool === 'plan_approve') throw new Error('the tool server is gone')
+          return seat.call(tool, args)
+        }
+      }
+    }
+    expect((await first(w)).kind).toBe('refused')
+    expect(w.records).toEqual([[TRANCHE, 'approval_held']])
+  })
+
+  for (const busy of ['plan_review_start', 'plan_approve', 'plan_publish']) {
+    it(`records nothing when another operation holds the plan at ${busy}`, async () => {
+      const w = world({ loadTrustAnchor: on })
+      const planner = w.deps.planner
+      w.deps.planner = (cwd, agent) => {
+        const seat = planner(cwd, agent)
+        return {
+          ...seat,
+          call: async (tool, args) =>
+            tool === busy
+              ? { ok: false, message: 'the plan is held', findings: ['the plan is held'], busy: true }
+              : seat.call(tool, args)
+        }
+      }
+      expect((await first(w)).message).toContain('the plan is held')
+      expect(w.records).toEqual([])
+    })
+  }
+
+  it('records nothing when its batch is already running with other options', async () => {
+    const w = world({
+      loadTrustAnchor: on,
+      startBatch: async () => {
+        throw new BatchHeldDifferentlyError('already has live batch with different start options')
+      }
+    })
+    expect((await first(w)).kind).toBe('refused')
+    expect(w.records).toEqual([])
+  })
+
+  it('records how it ended before another build of the plan can start', async () => {
+    const free: boolean[] = []
+    const w = world({
+      recordBuild: () => {
+        const release = takePlanLock(join(root, 'runtime'), TRANCHE, 'build')
+        free.push(release !== null)
+        release?.()
+      }
+    })
+    w.answers.plannerFails = true
+    await first(w)
+    w.answers.plannerFails = false
+    w.answers.batchError = 'no process'
+    await runBuild({ approve: fingerprintOf((await first(w)).message) }, w.deps)
+    expect(free).toEqual([false, false])
   })
 
   it('records nothing when only waiting for the Principal', async () => {

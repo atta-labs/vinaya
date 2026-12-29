@@ -1696,7 +1696,7 @@ async function updateVibeIssueOrRefuse(
 /** What storing a draft returns: the one fingerprint covering all of it, or why it was refused. */
 export type DraftSubmitOutcome =
   | { ok: true; tranche: string; fingerprint: string; tasks: number }
-  | { ok: false; errors: string[] }
+  | { ok: false; errors: string[]; busy?: true }
 
 /** What reading a draft back returns. */
 export type DraftReadOutcome = { ok: true; draft: PlanDraft; fingerprint: string } | { ok: false; message: string }
@@ -1713,7 +1713,7 @@ export function submitPlanDraft(
   const { draft } = parsed
   const { tranche } = draft
   const release = takePlanLock(runtimeDir, tranche, 'write')
-  if (!release) return { ok: false, errors: [planWriteBusy(tranche)] }
+  if (!release) return { ok: false, errors: [planWriteBusy(tranche)], busy: true }
   try {
     if (expectedFingerprint !== undefined) {
       const current = readPlanDraft(runtimeDir, tranche)
@@ -1900,6 +1900,8 @@ export type PublishOutcome =
       published: PublishedTask[]
       /** The records renewed before the refusal; present only when there is one. */
       renewedRecords?: RenewedRecord[]
+      /** Another operation holds the plan, so nothing was tried. */
+      busy?: true
     }
 
 /** The number the forge gave a written Issue, read from the link it returned; `null` when the link carries none. */
@@ -2236,7 +2238,8 @@ export async function publishApprovedTasks(
       makeCheckError(CHECK_PUBLISH, planWriteBusy(input.tranche), 'Retry publication once the active operation ends.')
     ],
     warnings: [],
-    published: []
+    published: [],
+    busy: true
   }
 }
 

@@ -58,6 +58,7 @@ import {
 } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 import type { BatchHandle } from './batch-background.js'
+import { BatchHeldDifferentlyError } from './batch-record.js'
 import {
   approveAndPublish,
   callPlanner,
@@ -84,7 +85,7 @@ export type BuildInput = { document: string; agent: Agent } | { approve: string 
 /** `stopped`: the plan waits or its standing was printed; `started`: the plan is published and its batch started. */
 export type BuildResult = { kind: 'stopped' | 'started' | 'refused'; message: string }
 
-type BuildEnding = BuildResult & { stop?: BuildStopKind }
+type BuildEnding = BuildResult & { stop?: Refusal['stop'] }
 type BuildAttempt = { plan?: string; batchStarted?: boolean }
 
 export type BuildDeps = {
@@ -830,14 +831,20 @@ async function buildDocument(deps: BuildDeps, attempt: BuildAttempt, path: strin
   const doc = readDocument(deps, path)
   const { name: tranche, full } = trancheNameOf(doc.id)
   attempt.plan = tranche
-  return withBuildLock(deps, tranche, () => buildTranche(deps, attempt, doc, agent, tranche, full))
+  return withBuildLock(deps, attempt, tranche, () => buildTranche(deps, attempt, doc, agent, tranche, full))
 }
 
-async function withBuildLock<T>(deps: BuildDeps, tranche: string, run: () => Promise<T>): Promise<T> {
+/** Runs `run` as the plan's only build: its ending is recorded before the next build of the plan can start. */
+async function withBuildLock(
+  deps: BuildDeps,
+  attempt: BuildAttempt,
+  tranche: string,
+  run: () => Promise<BuildEnding>
+): Promise<BuildResult> {
   const release = takePlanLock(deps.runtimeDir(), tranche, 'build')
   if (!release) return refuse(`A build of \`${tranche}\` is already running. Retry when it finishes.`, 'unrecorded')
   try {
-    return await run()
+    return await settle(deps, attempt, run)
   } finally {
     release()
   }
@@ -950,14 +957,20 @@ async function goOn(
   const { fingerprint } = reviewed
   let { principal, configurationRound: round } = reviewed
   if (!principal && round === null) {
-    const answer = await withSeat(deps, record.agent, (seat) =>
-      seat.call('plan_approve', { tranche, fingerprint, by: 'configuration' })
-    )
+    let answer: Awaited<ReturnType<PlannerSeatClient['call']>>
+    try {
+      answer = await withSeat(deps, record.agent, (seat) =>
+        seat.call('plan_approve', { tranche, fingerprint, by: 'configuration' })
+      )
+    } catch (error) {
+      return refuse(error instanceof Error ? error.message : String(error), 'approval_held')
+    }
     if (!answer.ok) {
       // A tool that ran and refused lists its finding; anything else is a failed step.
       if ((answer.findings ?? []).length === 0)
         return refuse(`The approval was refused: ${answer.message}`, 'approval_held')
-      return heldBack(reviewed.waiting, answer.message)
+      const held = heldBack(reviewed.waiting, answer.message)
+      return answer.busy ? { ...held, stop: 'unrecorded' } : held
     }
     // An earlier approval of the Principal's applies again after a new round: the tool returns that one.
     const given = answer.result.approval as { by?: string; round?: number }
@@ -1045,7 +1058,7 @@ async function approveBuild(deps: BuildDeps, attempt: BuildAttempt, fingerprint:
   }
   attempt.plan = record.tranche
   refuseUnlessPrincipal(deps, 'a plan')
-  return withBuildLock(deps, record.tranche, async () => {
+  return withBuildLock(deps, attempt, record.tranche, async () => {
     const current = readRecord(recordPath(deps, record.tranche))
     if (current?.fingerprint !== fingerprint)
       return refuse('The plan changed before approval. Run build again to check it.')
@@ -1073,7 +1086,8 @@ async function startPublished(
   } catch (error) {
     return refuse(
       `${published} Its batch did not start: ${error instanceof Error ? error.message : String(error)}\nWhen that is fixed, run \`${again}\` again: nothing is published twice.`,
-      'batch_not_started'
+      // A batch already held under other options is work in progress, not a stopped build.
+      error instanceof BatchHeldDifferentlyError ? 'unrecorded' : 'batch_not_started'
     )
   }
   const { everyPlan } = handle
@@ -1096,13 +1110,22 @@ async function startPublished(
 /** Runs one invocation of `vinaya build`: `document` plans it or says where its plan stands, `approve` publishes the plan and starts its batch. */
 export async function runBuild(input: BuildInput, deps: BuildDeps = LIVE): Promise<BuildResult> {
   const attempt: BuildAttempt = {}
+  return settle(deps, attempt, () =>
+    'approve' in input
+      ? approveBuild(deps, attempt, input.approve)
+      : buildDocument(deps, attempt, input.document, input.agent)
+  )
+}
+
+/**
+ * Turns every ending of `run` into its result and writes the one record of it. An attempt is recorded once: the call
+ * that holds the plan's build lock does it, and the call around it then finds no plan left to record.
+ */
+async function settle(deps: BuildDeps, attempt: BuildAttempt, run: () => Promise<BuildEnding>): Promise<BuildResult> {
   let result: BuildEnding
   let stop: Refusal['stop']
   try {
-    result =
-      'approve' in input
-        ? await approveBuild(deps, attempt, input.approve)
-        : await buildDocument(deps, attempt, input.document, input.agent)
+    result = await run()
     stop = result.stop
   } catch (error) {
     result = { kind: 'refused', message: error instanceof Error ? error.message : String(error) }
@@ -1116,5 +1139,6 @@ export async function runBuild(input: BuildInput, deps: BuildDeps = LIVE): Promi
       // The command's result is already settled, even when the recorder is unavailable.
     }
   }
+  attempt.plan = undefined
   return { kind: result.kind, message: result.message }
 }

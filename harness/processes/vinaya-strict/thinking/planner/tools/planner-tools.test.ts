@@ -132,6 +132,20 @@ const refusalFindings = (r: Awaited<ReturnType<typeof call>>) => {
   return JSON.parse(r.error.detail as string) as { check: string; message: string; recovery: string }[]
 }
 
+it('says in a refusal that another operation holds the plan', async () => {
+  const ops = stubOps({
+    publishPlan: async () => ({
+      ok: false,
+      findings: [makeCheckError('plan-publish', 'the plan is being written', 'Retry.')],
+      warnings: [],
+      published: [],
+      busy: true
+    })
+  })
+  const r = await call(ops, 'plan_publish', { tranche: 'sample-plan' })
+  expect(refusalFindings(r)).toMatchObject([{ message: 'the plan is being written', busy: true }])
+})
+
 const DRAFT = {
   schemaVersion: 1,
   tranche: 'sample-plan',
