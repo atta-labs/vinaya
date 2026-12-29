@@ -2,7 +2,7 @@ import { followPullRequest } from '@attalabs/vinaya-log-sdk/forge'
 import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ghApiGet, ghApiPost } from '@harness/kernel/adapters/code-host/github/gh.js'
@@ -26,6 +26,9 @@ import {
 } from '@harness/workflow/executing/review-input.js'
 import { resolveRoleDoctrineText } from '@harness/workflow/integration/roles/plan.js'
 import { loadTrustAnchorConfig } from '@harness/workflow/integration/config/compose.js'
+import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
+import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { REGION_PREFIXES } from '@harness/workflow/tools/legacy-markers.js'
 import {
   checkReviewGate,
@@ -102,6 +105,65 @@ type PullRequest = {
 
 type ScanResult = SecretScanResult
 
+/** The code host's answer on whether a pull request merges: the commit it is about, its base and the default branch. */
+export type MergeReading = { mergeable: string; head: string; base: string; defaultBranch: string | null }
+
+/**
+ * The default branch's name when the code host reports that the pull request conflicts with it at `head`, else `null`:
+ * an answer that is not settled, is about another commit or cannot be read states no conflict.
+ */
+export function conflictedBranch(read: () => MergeReading, head: string): string | null {
+  try {
+    const { mergeable, head: answered, base, defaultBranch } = read()
+    return mergeable === 'CONFLICTING' && answered === head && base === defaultBranch ? defaultBranch : null
+  } catch {
+    return null
+  }
+}
+
+/** What a conflicting pull request is, as both vibe commands say it. */
+export function conflictStatement(pr: number, defaultBranch: string): string {
+  return `Pull request #${pr} conflicts with the default branch \`${defaultBranch}\`, and the code host starts no pull request checks while it does.`
+}
+
+/** The answer where no scan can start: the conflict, then the next step. `ship` is `null` where no ship applies. */
+export function conflictAnswer(
+  pr: number,
+  defaultBranch: string,
+  ship: { command: string; agent: 'claude' | 'codex' } | null
+): string {
+  const next =
+    ship === null
+      ? `Bring \`${defaultBranch}\` into the pull request's branch, resolve the conflict, commit, push the merge and run the review again.`
+      : `Bring \`${defaultBranch}\` into your branch, resolve the conflict, commit and run \`${ship.command} vibe ship --agent ${ship.agent}\`.`
+  return `${conflictStatement(pr, defaultBranch)} ${next}`
+}
+
+/** How this repository runs the CLI: from its own source where it carries it, else the installed `vinaya`. */
+export function vinayaCommand(cwd: string): string {
+  let top: string
+  try {
+    top = shell('git', ['rev-parse', '--show-toplevel'], cwd).trim()
+  } catch {
+    return 'vinaya'
+  }
+  const vendored = detectVendoredVinaya(top)
+  const source = vendored && join(vendored.dir, 'src', 'index.ts')
+  return source && existsSync(join(top, source)) ? `bun ${source}` : 'vinaya'
+}
+
+/** One read of the pull request's mergeability; the default branch is read only for a reported conflict. */
+export function readMergeReading(pr: number): MergeReading {
+  const read = JSON.parse(shell('gh', ['pr', 'view', String(pr), '--json', 'mergeable,headRefOid,baseRefName'])) as {
+    mergeable: string
+    headRefOid: string
+    baseRefName: string
+  }
+  const defaultBranch =
+    read.mergeable === 'CONFLICTING' ? (resolveRemoteDefaultBranch(process.cwd())?.branch ?? null) : null
+  return { mergeable: read.mergeable, head: read.headRefOid, base: read.baseRefName, defaultBranch }
+}
+
 function scanProblem(scan: { status: 'absent' | 'pending' | 'fail' | 'unregistered' }, head: string): string {
   return `${SECRET_SCAN_CHECK} is ${scan.status === 'fail' ? 'failing' : scan.status} on ${head}.`
 }
@@ -177,6 +239,12 @@ type VibeReviewDeps = {
   sleep?: (ms: number) => void
   /** Bound, in milliseconds, on waiting for a pending scan; the shared default when absent. */
   scanWaitBoundMs?: number
+  /** Read only when the scan is absent, to say whether a conflict is why. */
+  readMerge: (pr: number) => MergeReading
+  /** Whether the task Issue is a vibe Issue, which `vibe ship` may rewrite; false when it cannot be read. */
+  isVibeIssue: (task: number) => boolean
+  /** How this repository runs the CLI. */
+  cliCommand: () => string
   readCi: typeof fetchCiConclusion
   scanConfig: (candidate: string, changedPaths: () => string[]) => SecurityScanOutcome
   prepareSources: typeof prepareSources
@@ -450,6 +518,16 @@ const LIVE: VibeReviewDeps = {
   readObjectives: resolveIssueObjectives,
   readRulings: (task, pr) => reviewerRulings({ task, prNumber: pr, fetchIssueRulingsAfterBrief, fetchRulings }),
   readScan: readSecretScan,
+  readMerge: readMergeReading,
+  isVibeIssue: (task) => {
+    try {
+      const issue = ghApiGet<{ labels?: { name?: string }[] }>(`${REPO_API}/issues/${task}`)
+      return issue.labels?.some((item) => item.name === label('vibe')) === true
+    } catch {
+      return false
+    }
+  },
+  cliCommand: () => vinayaCommand(process.cwd()),
   readCi: fetchCiConclusion,
   scanConfig: (candidate, changedPaths) => {
     try {
@@ -734,7 +812,8 @@ function reviewProblems(results: Awaited<ReturnType<typeof runReviewers>>): stri
   return problems.length === 0 ? [] : [...problems, ...findings]
 }
 
-export type VibeReviewResult = { kind: 'posted' | 'refused'; message: string }
+/** `conflict` marks a refusal that already says what to do about a conflicting pull request. */
+export type VibeReviewResult = { kind: 'posted' | 'refused'; message: string; conflict?: true }
 
 /**
  * The review's scope, decided by `decideVibeReviewScope` over the posted approvals, the Issue's frozen briefs and git
@@ -798,6 +877,7 @@ export async function runVibeReview(
 ): Promise<VibeReviewResult> {
   let posts = 0
   let said: string | undefined
+  let conflict = false
   const runId = randomUUID()
   let recording: ReturnType<typeof reviewRun> | undefined
   // Each reviewer dispatch's Log sink reads the run, work reference and flow from the parent environment. They stay
@@ -868,6 +948,14 @@ export async function runVibeReview(
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...(deps.scanWaitBoundMs === undefined ? {} : { boundMs: deps.scanWaitBoundMs })
     })
+    if (scan.status === 'absent') {
+      const defaultBranch = conflictedBranch(() => deps.readMerge(pr), manifest.headSha)
+      if (defaultBranch !== null) {
+        conflict = true
+        const ship = deps.isVibeIssue(task) ? { command: deps.cliCommand(), agent } : null
+        throw new ReviewStop('secret_scan_not_passed', conflictAnswer(pr, defaultBranch, ship))
+      }
+    }
     if (scan.status !== 'pass' && scan.status !== 'unregistered')
       throw new ReviewStop('secret_scan_not_passed', scanProblem(scan, manifest.headSha))
     const facts: ReviewerPromptFacts = {
@@ -1068,7 +1156,11 @@ export async function runVibeReview(
     )
     const refusal =
       posts === 0 ? reason : `${reason}\nPosted ${posts} verdict comment(s) before publication verification failed.`
-    return { kind: 'refused', message: said === undefined ? refusal : `${said}\n${refusal}` }
+    return {
+      kind: 'refused',
+      message: said === undefined ? refusal : `${said}\n${refusal}`,
+      ...(conflict ? { conflict: true as const } : {})
+    }
   } finally {
     for (const [key, value] of previous) {
       if (value === undefined) delete process.env[key]

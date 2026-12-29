@@ -66,7 +66,6 @@ import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { projectFieldFromBody, unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
-import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import { BACKTICKED_SPAN_RE, filePathOf } from '@harness/workflow/tools/task-contract/prose-facts.js'
 import {
@@ -122,6 +121,15 @@ import {
   startPlannerSeat,
   tryGit
 } from './planner-seat.js'
+import {
+  conflictAnswer,
+  conflictedBranch,
+  conflictStatement,
+  type MergeReading,
+  readMergeReading,
+  type VibeReviewResult,
+  vinayaCommand
+} from './vibe-review.js'
 import { branchSinceMs, recordVibeWork, repositoryFolders } from './vibe-record.js'
 import { type DispatchSpan, readSessionWork } from './vibe-session.js'
 
@@ -214,10 +222,12 @@ export type VibeShipDeps = {
   markSession: (workRef: string, workflow: string, cwd: string) => ProgramRun
   /** Whether the secret scan has a workflow run for the pull request's head yet (`absent` until CI starts one). */
   scanState: (pr: number, branch: string, head: string) => Promise<'absent' | 'present'>
+  /** One read of whether pull request `pr` merges with its base, as the code host answers it. */
+  mergeReading: (pr: number) => MergeReading
   /** Waits `ms` milliseconds. */
   sleep: (ms: number) => Promise<void>
   /** Runs the code and security review `vinaya vibe review <pr> --agent <agent>` runs. */
-  review: (pr: number, agent: 'claude' | 'codex') => Promise<{ kind: 'posted' | 'refused'; message: string }>
+  review: (pr: number, agent: 'claude' | 'codex') => Promise<VibeReviewResult>
   /** Runs the lint, the registered checks and the type check `vinaya vibe check --committed` runs, on the last commit at `cwd`. */
   vibeCheck: (cwd: string) => Promise<VibeCheckReport>
   /** How the code host's required checks of pull request `pr` stand on the pushed commit `head`, read once. */
@@ -511,6 +521,7 @@ const LIVE: VibeShipDeps = {
     return run(mark.command, mark.args, cwd)
   },
   scanState: async (pr, branch, head) => (readSecretScan(pr, branch, head).status === 'absent' ? 'absent' : 'present'),
+  mergeReading: readMergeReading,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   review: async (pr, agent) => (await import('./vibe-review.js')).runVibeReview({ pr, agent }),
   vibeCheck: (cwd) => runVibeCheck({ cwd, committed: true }),
@@ -760,11 +771,7 @@ function repositoryProjectName(repository: string | undefined): string | null {
 
 /** The command that registers a project: run from the CLI's source where the repository carries it. */
 function registerCommand(cwd: string): string {
-  const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
-  const vendored = top === null ? null : detectVendoredVinaya(top)
-  const source = vendored && join(vendored.dir, 'src', 'index.ts')
-  const cli = top !== null && source && existsSync(join(top, source)) ? `bun ${source}` : 'vinaya'
-  return `${cli} init product <name> --path <folder>`
+  return `${vinayaCommand(cwd)} init product <name> --path <folder>`
 }
 
 /**
@@ -1452,7 +1459,8 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       marking,
       recorded,
       reviewing,
-      requiredChecksMessage(shippedHead, checks)
+      requiredChecksMessage(shippedHead, checks),
+      ...conflictLines(deps, pr, shippedHead)
     ].join('\n')
   }
 }
@@ -1639,6 +1647,12 @@ async function scanThenReview(
       }
     }
     if (state !== 'absent') break
+    // No scan can start while the pull request conflicts, so there is nothing to wait for.
+    const defaultBranch = conflictedBranch(() => deps.mergeReading(pr), head)
+    if (defaultBranch !== null) {
+      const answer = conflictAnswer(pr, defaultBranch, { command: vinayaCommand(deps.cwd), agent })
+      return { posted: false, text: `No review ran for ${head}. ${answer}` }
+    }
     if (waited >= SECRET_SCAN_WAIT_BOUND_MS) {
       return {
         posted: false,
@@ -1650,7 +1664,15 @@ async function scanThenReview(
   }
   const review = await deps.review(pr, agent)
   if (review.kind === 'posted') return { posted: true, text: `Review: ${review.message}` }
-  return { posted: false, text: `The review was refused: ${review.message}\n${resume}` }
+  const refused = `The review was refused: ${review.message}`
+  return { posted: false, text: review.conflict ? refused : `${refused}\n${resume}` }
+}
+
+/** The closing line of a ship whose pull request conflicts at `head`; none where no conflict can be stated. */
+function conflictLines(deps: VibeShipDeps, pr: number, head: string): string[] {
+  if (!(Number.isInteger(pr) && pr > 0)) return []
+  const defaultBranch = conflictedBranch(() => deps.mergeReading(pr), head)
+  return defaultBranch === null ? [] : [conflictStatement(pr, defaultBranch)]
 }
 
 /**
@@ -2119,7 +2141,10 @@ async function updateShippedBranch(
       resume: `To resume the review, run \`${command}\` again.`
     })
     lines.push(reviewed.text)
-    if (!reviewed.posted) return { kind: 'updated', message: [`Updating ${pull.url}:`, ...lines].join('\n') }
+    if (!reviewed.posted) {
+      const message = [`Updating ${pull.url}:`, ...lines, ...conflictLines(deps, pull.number, fit.head)].join('\n')
+      return { kind: 'updated', message }
+    }
   }
   rmSync(updatePath, { force: true })
   rmSync(shipPath, { force: true })
@@ -2131,7 +2156,12 @@ async function updateShippedBranch(
   }
   return {
     kind: 'updated',
-    message: [`Updated ${pull.url} to ${fit.head}:`, ...lines, requiredChecksMessage(fit.head, checks)].join('\n')
+    message: [
+      `Updated ${pull.url} to ${fit.head}:`,
+      ...lines,
+      requiredChecksMessage(fit.head, checks),
+      ...conflictLines(deps, pull.number, fit.head)
+    ].join('\n')
   }
 }
 

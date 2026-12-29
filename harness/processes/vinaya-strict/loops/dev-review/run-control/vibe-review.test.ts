@@ -67,6 +67,10 @@ function world(
     /** How the security summary words its clean claim; the default cites the scan by name. */
     claim?: 'uncited' | 'labelled' | 'labelled-uncited'
     foreignScan?: boolean
+    /** The code host's answer on the pull request; it merges when absent. `throws` is a read that fails. */
+    merge?: { mergeable?: string; head?: string } | 'throws'
+    /** The task Issue lacks the vibe label. */
+    plannedIssue?: boolean
     finding?: 'code-reviewer' | 'security'
     failed?: boolean
     unfinished?: boolean
@@ -231,6 +235,13 @@ function world(
     },
     readChange: options.change ?? (() => ({ isAncestor: () => null, patchIdOf: () => null, interdiff: () => null })),
     readRulings: () => ['A Principal ruling.'],
+    readMerge: () => {
+      if (options.merge === 'throws') throw new Error('forge unreachable')
+      const trunk = { base: 'trunk', defaultBranch: 'trunk' }
+      return { mergeable: 'MERGEABLE', head, ...trunk, ...options.merge }
+    },
+    isVibeIssue: () => !options.plannedIssue,
+    cliCommand: () => 'bun apps/cli/src/index.ts',
     readCi: () => options.ci ?? 'red',
     scanConfig: () => ({ kind: 'ran', output: 'Configuration scanner output' }),
     prepareSources: async ({ base, round }) => ({
@@ -991,4 +1002,43 @@ describe('a vibe review where no secret scan is registered', () => {
       expect(fixture.posts).toEqual([])
     }
   )
+})
+
+describe('a vibe review with an absent scan on a conflicting pull request', () => {
+  const conflicting = { scan: 'absent', merge: { mergeable: 'CONFLICTING' } } as const
+
+  it('names the default branch, that no checks start, and the ship command alone', async () => {
+    const fixture = world(conflicting)
+    const result = await fixture.run()
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('conflicts with the default branch `trunk`')
+    expect(result.message).toContain('starts no pull request checks')
+    expect(result.message).toContain('bun apps/cli/src/index.ts vibe ship --agent')
+    expect(result.message).not.toContain('bun apps/cli/src/index.ts vibe review')
+    expect(result.message).not.toContain('has not started')
+    expect(fixture.dispatches).toEqual([])
+    expect(fixture.runLog.ended).toEqual({ outcome: 'stopped', errorType: 'secret_scan_not_passed' })
+  })
+
+  it('names no ship command for an Issue that is not a vibe Issue', async () => {
+    const result = await world({ ...conflicting, plannedIssue: true }).run()
+    expect(result.message).toContain('conflicts with the default branch `trunk`')
+    expect(result.message).toContain('push the merge and run the review again')
+    expect(result.message).not.toContain('vibe ship')
+  })
+
+  it.each([
+    ['an unsettled answer', { mergeable: 'UNKNOWN' }],
+    ['a conflict reported for another commit', { mergeable: 'CONFLICTING', head: BASE }],
+    ['a read that throws', 'throws']
+  ] as const)('%s refuses as before', async (_name, merge) => {
+    const result = await world({ scan: 'absent', merge }).run()
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('is absent')
+    expect(result.message).not.toContain('conflicts with')
+  })
+
+  it('still reviews a conflicting pull request whose scan passed', async () => {
+    expect((await world({ merge: { mergeable: 'CONFLICTING' } }).run()).kind).toBe('posted')
+  })
 })
