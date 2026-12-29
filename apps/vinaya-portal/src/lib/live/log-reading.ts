@@ -81,9 +81,11 @@ type Reading = {
   service: PictureService
   hasBufferedRecords(): boolean
   lostBufferedRecords(): boolean
+  /** The next answer from the Log fixes where the read that asks for it ends. */
+  beginRead(): void
   /** When the Log was last read to its newest record; 0 before the first time. */
   readAt: number
-  /** The Log's newest position, as its server last stated it. */
+  /** Where the latest read ends: the Log's newest position as its first answer stated it. */
   head: number
   /** The position the records route read through on its last page. */
   position: number | null
@@ -110,6 +112,7 @@ export function createLiveReading({
     let probe = true
     let buffered = 0
     let lostBuffered = false
+    let end: number | null = null
 
     // The shared feed consumes the page and drops the duplicate count. Use the SDK's ordering on the same input
     // to account for its buffer without changing the feed or the picture shown by its consumers.
@@ -145,8 +148,14 @@ export function createLiveReading({
       const isProbe = probe
       probe = false
       try {
-        const response = await fetchImpl(url, init)
-        reading.head = Math.max(reading.head, Number(response.headers.get('vinaya-log-last-seq')) || 0)
+        const after = Number(new URL(url).searchParams.get('after'))
+        // A growing Log always has another page: past this read's end, the answer is an empty page made here.
+        const response =
+          !isProbe && end !== null && after >= end
+            ? new Response('', { headers: { 'vinaya-log-next-after': String(after) } })
+            : await fetchImpl(url, init)
+        const stated = response.headers.get('vinaya-log-last-seq')
+        if (end === null && stated !== null && /^\d+$/.test(stated)) reading.head = end = Number(stated)
         if (isProbe) return response
         if (!response.ok) {
           accountForFailure()
@@ -190,6 +199,9 @@ export function createLiveReading({
       service,
       hasBufferedRecords: () => buffered > 0,
       lostBufferedRecords: () => lostBuffered,
+      beginRead: () => {
+        end = null
+      },
       readAt: 0,
       head: 0,
       position: null
@@ -246,12 +258,18 @@ export function createLiveReading({
 
   /** Reads what is new, lets the clock pass, and notes whether the Log was read to its end. */
   async function follow(reading: Reading): Promise<boolean> {
+    const poll = () => {
+      reading.beginRead()
+      return reading.service.poll()
+    }
+    // Starting is one read, the opening and the follow the service runs straight after it: both end where the probe said.
+    reading.beginRead()
     await reading.service.start()
-    if (reading.readAt > 0) await reading.service.poll()
+    if (reading.readAt > 0) await poll()
     else {
       // The reader gives a missing record a few reads to arrive before it hands on what follows it. A first picture
       // waits for those, or it would show a task as it stood before them.
-      for (let read = 0; read < SETTLING_READS && openingNeedsPoll(reading); read += 1) await reading.service.poll()
+      for (let read = 0; read < SETTLING_READS && openingNeedsPoll(reading); read += 1) await poll()
     }
     const live = snapshotOf(reading)?.status.live === true
     // Silence is only judged on a Log that was read: unread, a working task must not turn quiet or dead.

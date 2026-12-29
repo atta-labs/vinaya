@@ -363,13 +363,60 @@ describe('kept pictures', () => {
     const first = await reading.picture()
     await reading.settled()
     expect(save).toHaveBeenCalledWith(JSON.stringify(first))
-    expect(asked).toHaveLength(3)
+    expect(asked).toHaveLength(2)
 
     state.now += 5 * 60_000
     const second = await reading.picture()
     await reading.settled()
     expect(save).toHaveBeenCalledTimes(2)
     expect(save).toHaveBeenLastCalledWith(JSON.stringify(second))
+  })
+
+  it('saves a kept picture of a growing Log at the end it had, and reads what arrived after it next', async () => {
+    const page = 1_000
+    const fill = (lines: string[]) => [
+      ...lines,
+      ...Array.from({ length: page - lines.length }, () => lines[0] as string)
+    ]
+    const before = fill(records.filter((line) => line.includes('run-41')))
+    const after = fill(records.filter((line) => line.includes('run-42')))
+    const log = [...before]
+    let growth = 4
+    const asked: string[] = []
+    let now = Date.now()
+    const save = mock(async (_picture: string) => {})
+    const reading = createLiveReading({
+      env: { [LOG_SERVER_VARIABLE]: 'https://log.example', [READ_TOKEN_VARIABLE]: TOKEN },
+      clock: () => now,
+      keep: { load: async () => null, save },
+      // The Log gains a full page before every request after the probe, a limited number of times.
+      fetchImpl: async (url) => {
+        if (asked.push(url) > 1 && growth > 0) {
+          growth -= 1
+          log.push(...after)
+        }
+        const query = new URL(url).searchParams
+        const from = Number(query.get('after'))
+        const lines = log.slice(from, from + Number(query.get('limit')))
+        return new Response(lines.map((record) => `{"record":${record}}\n`).join(''), {
+          headers: { 'vinaya-log-next-after': String(from + lines.length), 'vinaya-log-last-seq': String(log.length) }
+        })
+      }
+    })
+    const tasksOf = (text: string) => parseLivePicture(text)?.repository.tasks.map((task) => task.task)
+
+    await reading.picture()
+    await reading.settled()
+    expect(asked).toHaveLength(1 + before.length / page)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(tasksOf(save.mock.calls[0]?.[0] ?? '')).toEqual([41])
+
+    now += 5 * 60_000
+    const next = JSON.stringify(await reading.picture())
+    await reading.settled()
+    expect(tasksOf(next)?.sort()).toEqual([41, 42])
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(save).toHaveBeenLastCalledWith(next)
   })
 
   it('waits to save a kept picture until a warm read applies records behind a missing writer sequence', async () => {
