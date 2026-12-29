@@ -1371,7 +1371,14 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       markEnd()
     }
   } else if (isSpanOf(record, S.pause)) {
-    if (!late) signals.pause = null
+    if (!late) {
+      signals.pause = null
+      if (!vibe && a[A.pauseBy] === 'person') {
+        if (signals.stop?.condition !== 'cancelled') signals.stop = null
+        // A stop recorded before the person's resume may still arrive after it.
+        markEnd()
+      }
+    }
   } else if (record.name === E.personAsked) {
     if (!late) signals.handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff' }
   } else if (isSpanOf(record, S.person)) {
@@ -1440,6 +1447,8 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (record.name === E.stageChanged) {
     // An approved run sent back to its developer, such as by a failed required check, is at work again and not ready.
     if (!late && a[A.stageTo] === 'develop') {
+      // The run is carrying on. A pause ended by the run alone could also mean it ended.
+      if (!vibe && signals.stop?.condition !== 'cancelled') signals.stop = null
       signals.endedReady = false
       signals.over = false
       delete signals.checks

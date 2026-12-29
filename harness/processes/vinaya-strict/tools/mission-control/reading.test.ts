@@ -325,13 +325,83 @@ describe('the record reading — O2, eight states', () => {
     asked.log.person.answered({ kind: 'strategy', spanId: 'unused', by: 'principal', startTime: T0 })
   })
 
-  it('a resumed pause and an answered question return the task to running', async () => {
+  it('a stop answered by a person clears when the pause ends in the same round', async () => {
     const { runId, log } = startRun(4)
     log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'person_stop' })
     log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    expect(only(await readRun(runId)).state).toBe('needs_you')
     log.run.resumed({ by: 'person' })
     const task = only(await readRun(runId))
     expect(task).toMatchObject({ state: 'running', attentionSince: null })
+    expect(task.signals.pause).toBeNull()
+    expect(task.signals.stop).toBeNull()
+  })
+
+  it('a stop answered by a person is ignored when delivered after the resume', async () => {
+    const { runId, log } = startRun(41)
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'person_stop' })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.run.resumed({ by: 'person' })
+    const events = await recordsOf(runId)
+    const stop = events.find((e) => e.record.name === E.stopRuleMet)!
+    const resumed = reduceAllRecords(
+      emptyPicture(),
+      events.filter((e) => e !== stop)
+    )
+    expect(only(resumed).state).toBe('running')
+    const late = reduceRecord(resumed, { ...stop, position: events.length + 1 })
+    expect(only(late).state).toBe('running')
+    expect(only(late).signals.stop).toBeNull()
+  })
+
+  it('a stop answered by a person leaves an open question in charge', async () => {
+    const { runId, log } = startRun(42)
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'person_stop' })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.person.asked({ kind: 'strategy', key: 'q', why: 'escalation', startTime: T0 })
+    log.run.resumed({ by: 'person' })
+    expect(only(await readRun(runId))).toMatchObject({
+      state: 'needs_you',
+      reason: 'a person was asked for a strategy decision'
+    })
+    log.person.answered({ kind: 'strategy', spanId: 'unused', by: 'principal', startTime: T0 })
+    expect(only(await readRun(runId)).state).toBe('running')
+  })
+
+  it('a stop before a carried-on run clears when the run returns to develop', async () => {
+    const { runId, log } = startRun(43)
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'person_stop' })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.run.resumed({ by: 'run' })
+    expect(only(await readRun(runId)).state).toBe('stopped_itself')
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    expect(only(await readRun(runId)).state).toBe('running')
+  })
+
+  it('a stop that stands after cancellation survives a resume and a return to develop', async () => {
+    const { runId, log } = startRun(44)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.run.cancelled()
+    log.run.resumed({ by: 'person' })
+    const cancelled = { state: 'stopped_itself', reason: 'stopped: cancelled' }
+    expect(only(await readRun(runId))).toMatchObject(cancelled)
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    expect(only(await readRun(runId))).toMatchObject(cancelled)
+  })
+
+  it('a stop that stands when the run ends keeps its stop rule reason', async () => {
+    const { runId, log } = startRun(45)
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'round_limit' })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.run.ended({ outcome: 'stopped' })
+    const task = only(await readRun(runId))
+    expect(task).toMatchObject({ state: 'stopped_itself', reason: 'stopped: round limit' })
     expect(task.signals.pause).toBeNull()
   })
 
