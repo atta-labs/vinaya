@@ -905,6 +905,18 @@ describe('vibe update with a stubbed forge', () => {
     expect(posted[0]?.body).toContain('Project: **Project:** cli → **Project:** cli, vinaya')
   })
 
+  it('vibe update: records the changed declaration after a fenced Project example', async () => {
+    const example = '~~~markdown\n**Project:** example\n~~~\n\n'
+    const original = example + published.replace('**Project:** cli', 'Project:\ncli')
+    const corrected = example + vibeBody({ project: 'vinaya' })
+    const { deps, bodies, supersedes, posted } = vibeDeps({ body: original })
+    const out = await updateVibeIssue(input(corrected), {}, deps)
+    expect(out.ok && out.written).toBe(true)
+    expect(bodies).toEqual([corrected])
+    expect(supersedes).toHaveLength(1)
+    expect(posted[0]?.body).toContain('Project: **Project:** cli → **Project:** vinaya')
+  })
+
   it('vibe update: a removed folder and file are allowed and recorded', async () => {
     const two = vibeBody({ in: 'apps/cli/src/lib, apps/cli/src/commands', files: [A, B] })
     const { deps, posted } = vibeDeps({ body: two })

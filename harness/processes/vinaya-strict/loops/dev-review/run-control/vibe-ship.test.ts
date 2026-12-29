@@ -7,16 +7,19 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
+import { issueJudgedPartsHash } from '@harness/workflow/tools/plan-review/record.js'
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
-import { boundaryAccount } from '@harness/workflow/tools/task-contract/issue-validation.js'
+import { boundaryAccount, checkProjectsRegistered } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
-import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import { readProjectPaths, validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { projectFieldFromBody } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { buildInitOps } from '@harness/workflow/integration/artifacts.js'
 import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
@@ -223,7 +226,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     runtimeDir: () => runtime,
     remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
     projects: () => REGISTRY,
-    planner: () => ({
+    planner: (cwd) => ({
       call: async (tool, args) => {
         const name = String(args.tranche)
         const stored = drafts.get(name)
@@ -256,6 +259,17 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
             ok: true,
             result: { tasks: [{ task: 1, issue: ISSUE, url: null, alreadyPublished: false }], warnings: [] }
           }
+        }
+        if (tool === 'task_issue_edit') {
+          const issue = Number(args.issue)
+          const previous = issues.get(issue)
+          if (!previous) return { ok: false, message: 'no Issue' }
+          const body = String(args.body)
+          const names = readProjectPaths(cwd).map((row) => row.name)
+          const checked = checkProjectsRegistered(body, [], names)
+          if (checked.status !== 'pass') return { ok: false, message: checked.errors.join('\n') }
+          issues.set(issue, { ...previous, body })
+          return { ok: true, result: {} }
         }
         return { ok: false, message: `unknown tool ${tool}` }
       },
@@ -845,7 +859,7 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(checkBareDigits(body).violations).toEqual([])
     expect(body).toContain(`Closes #${ISSUE}`)
     expect(body).toContain('Test Plan: unit-tests-only')
-    expect(body).toContain('**Project:** vinaya')
+    expect(projectFieldFromBody(body).names).toEqual(['cli', 'vinaya'])
     expect(body).toContain('**Tier:** 1')
   })
 
@@ -1188,6 +1202,9 @@ describe('vibe ship --approve on a branch that moved forward', () => {
     expect(result.kind, result.message).toBe('opened')
     expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(moved)
     expect(w.calls.filter((c) => c === `publish ${vibeDraftName('feature/shine')}`)).toHaveLength(1)
+    expect(w.pull?.body).toContain(
+      'The Issue was drafted from the original finished diff, checked as a whole and approved. This pull request includes later commits, and the Issue was brought up to date before it opened.'
+    )
   })
 
   it('a second resume after a failed later step ships the recorded head, not a newer one', async () => {
@@ -2549,10 +2566,10 @@ function unregistered(repository: string | undefined = 'acme/My.App_2'): World {
   return w
 }
 
-function writeRegistry(w: World, rows: readonly string[]): void {
-  mkdirSync(join(w.work, '.vinaya'), { recursive: true })
+function writeRegistry(cwd: string, rows: readonly string[]): void {
+  mkdirSync(join(cwd, '.vinaya'), { recursive: true })
   writeFileSync(
-    join(w.work, '.vinaya', 'projects.md'),
+    join(cwd, '.vinaya', 'projects.md'),
     ['## Registry', '', '| Project | Path | Specs | State |', '| --- | --- | --- | --- |', ...rows, ''].join('\n')
   )
 }
@@ -2579,7 +2596,7 @@ describe('vibe ship in a repository without a registered project', () => {
 
   it('takes the repository name when the registry file holds no project row', async () => {
     const w = unregistered()
-    writeRegistry(w, [])
+    writeRegistry(w.work, [])
     const result = await runVibeShip({ agent: 'claude' }, w.deps)
     expect(result.kind, result.message).toBe('stopped')
     expect(storedBody(w)).toContain('**Project:** my-app-2\n')
@@ -2606,7 +2623,7 @@ describe('vibe ship in a repository without a registered project', () => {
   ] as const) {
     it(`in ${name}, refuses paths no registered project owns before any Planner, naming them and the command`, async () => {
       const w = unregistered()
-      writeRegistry(w, ['| other | `tools` | `specs` | none |'])
+      commitRegistry(w.work, ['| other | `tools` | `specs` | none |'])
       if (carriesSource) {
         writeFileSync(join(w.work, 'package.json'), JSON.stringify({ workspaces: ['apps/cli'] }))
         writeFileSync(join(w.work, 'apps', 'cli', 'package.json'), JSON.stringify({ name: '@attalabs/vinaya' }))
@@ -2645,4 +2662,371 @@ describe('vibe ship in a repository without a registered project', () => {
     }
     expect(w.issues.get(ISSUE)?.body).toContain('**Project:** my-app-2\n')
   })
+})
+
+const ROOT_PROJECT = '| repository | `.` | `specs` | none |'
+const APPS_PROJECT = '| apps | `apps` | `specs` | none |'
+const CLI_PROJECT = '| cli | `apps/cli` | `specs` | none |'
+const TOOL_PROJECT = '| tool | `apps/tool` | `specs` | none |'
+
+function commitRegistry(cwd: string, rows: readonly string[]): void {
+  writeRegistry(cwd, rows)
+  git(cwd, 'add', '.vinaya/projects.md')
+  git(cwd, 'commit', '-m', 'register projects')
+}
+
+function registryWorld(branchRows: readonly string[], defaultRows: readonly string[]): World {
+  const w = unregistered('acme/repository')
+  const upstream = join(dirname(w.remote), 'upstream')
+  if (branchRows.length) commitRegistry(w.work, branchRows)
+  if (defaultRows.length) {
+    commitRegistry(upstream, defaultRows)
+    git(upstream, 'push', 'origin', 'main')
+  }
+  const runProgram = w.deps.runProgram
+  w.deps.runProgram = (name, args, cwd) => {
+    if (name === 'task-brief') {
+      const body = args.includes('--body-file')
+        ? readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
+        : (w.issues.get(ISSUE)?.body ?? '')
+      const names = readProjectPaths(cwd).map((row) => row.name)
+      const checked = checkProjectsRegistered(body, [], names)
+      if (checked.status !== 'pass') return { status: 1, stdout: '', stderr: checked.errors.join('\n') }
+    }
+    const result = runProgram(name, args, cwd)
+    if (name !== 'task-brief' || args.includes('--body-file')) return result
+    const projects = projectFieldFromBody(w.issues.get(ISSUE)?.body ?? '').names.join(', ')
+    return { ...result, stdout: result.stdout.replace(/^\*\*Project:\*\* .*$/m, `**Project:** ${projects}`) }
+  }
+  return w
+}
+
+function expectProjectsInBoth(w: World, body: string, expected: string[]): void {
+  expect(projectFieldFromBody(body).names).toEqual(expected)
+  for (const cwd of [w.work, join(dirname(w.remote), 'upstream')]) {
+    const names = readProjectPaths(cwd).map((row) => row.name)
+    expect(checkProjectsRegistered(body, [], names).status).toBe('pass')
+    if (names.length) expect(checkProjectsRegistered('**Project:** unknown', [], names).status).toBe('fail')
+  }
+}
+
+describe('vibe ship names only projects both registries hold', () => {
+  it('reads linked registries from both selected commits', async () => {
+    const w = registryWorld([CLI_PROJECT], [CLI_PROJECT])
+    const upstream = join(dirname(w.remote), 'upstream')
+    for (const cwd of [w.work, upstream]) {
+      renameSync(join(cwd, '.vinaya/projects.md'), join(cwd, 'project-registry.md'))
+      symlinkSync('../project-registry.md', join(cwd, '.vinaya/projects.md'))
+      git(cwd, 'add', '.vinaya/projects.md', 'project-registry.md')
+      git(cwd, 'commit', '-m', 'link the project registry')
+    }
+    git(upstream, 'push', 'origin', 'main')
+    await shipFirst(w, 'claude')
+    expectProjectsInBoth(w, storedBody(w), ['cli'])
+    expectProjectsInBoth(w, w.issues.get(ISSUE)?.body ?? '', ['cli'])
+    expectProjectsInBoth(w, w.pull?.body ?? '', ['cli'])
+  })
+
+  for (const [change, branchRows, defaultRows, expected] of [
+    ['renaming a project and its folder', [TOOL_PROJECT], [CLI_PROJECT], ['apps', 'repository']],
+    ['adding a project for a new folder', [CLI_PROJECT, TOOL_PROJECT], [CLI_PROJECT], ['apps', 'cli', 'repository']],
+    [
+      'moving a project without renaming it',
+      [TOOL_PROJECT.replace('| tool |', '| cli |')],
+      [CLI_PROJECT],
+      ['apps', 'repository']
+    ]
+  ] as const) {
+    it(`uses shared ownership when ${change}`, async () => {
+      const w = registryWorld([ROOT_PROJECT, APPS_PROJECT, ...branchRows], [ROOT_PROJECT, APPS_PROJECT, ...defaultRows])
+      if (change === 'adding a project for a new folder') {
+        commitOnBranch(w, 'apps/tool/glow.ts', 'export const glow = true\n')
+      } else {
+        git(w.work, 'mv', 'apps/cli', 'apps/tool')
+        git(w.work, 'commit', '-m', 'move project folder')
+      }
+      const projects = [...expected]
+      await shipFirst(w, 'claude')
+      expectProjectsInBoth(w, storedBody(w), projects)
+      expectProjectsInBoth(w, w.issues.get(ISSUE)?.body ?? '', projects)
+      expectProjectsInBoth(w, w.pull?.body ?? '', projects)
+      commitOnBranch(w, 'apps/tool/update.ts', 'export const update = true\n')
+      const updated = await runVibeShip({ agent: 'claude' }, w.deps)
+      expect(updated.kind, updated.message).toBe('updated')
+      expectProjectsInBoth(w, w.issues.get(ISSUE)?.body ?? '', projects)
+      expectProjectsInBoth(w, w.pull?.body ?? '', projects)
+    })
+  }
+
+  for (const [side, branchRows, defaultRows, expected] of [
+    ['only on the branch', [CLI_PROJECT], [], 'cli'],
+    ['only on the default branch', [], [CLI_PROJECT], 'cli'],
+    ['on neither side', [], [], 'repository']
+  ] as const) {
+    it(`uses the project rows ${side} when available`, async () => {
+      const w = registryWorld(branchRows, defaultRows)
+      await shipFirst(w, 'claude')
+      expectProjectsInBoth(w, storedBody(w), [expected])
+      expectProjectsInBoth(w, w.pull?.body ?? '', [expected])
+    })
+  }
+
+  it('refuses paths owned only by a new branch registration before planning or publishing', async () => {
+    const other = '| other | `elsewhere` | `specs` | none |'
+    const w = registryWorld([other, CLI_PROJECT], [other])
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('`.vinaya/projects.md`, `NOTES.md`, `apps/cli/glow.ts`, `src/feature.ts`')
+    expect(result.message).toContain('`cli`')
+    expect(result.message).toContain('default branch first')
+    expect(result.message).toContain('vinaya init product <name> --path <folder>')
+    expect(w.calls).toEqual([])
+    expect(w.toolsCalled).toEqual([])
+    expect(w.issues.size).toBe(0)
+    expect(w.pull).toBeNull()
+  })
+
+  it('refuses disjoint nonempty registries without falling back to the repository name', async () => {
+    const w = registryWorld([CLI_PROJECT], [TOOL_PROJECT])
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(w.calls).toEqual([])
+    expect(w.toolsCalled).toEqual([])
+  })
+
+  it('requires a fresh draft if the default branch changes project ownership before approval', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    const upstream = join(dirname(w.remote), 'upstream')
+    commitRegistry(upstream, [ROOT_PROJECT])
+    git(upstream, 'push', 'origin', 'main')
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('draft it again')
+    expect(w.issues.size).toBe(0)
+    expect(w.pull).toBeNull()
+  })
+
+  it('refreshes project ownership before retrying a failed first freeze', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    const runProgram = w.deps.runProgram
+    let stopFreeze = true
+    w.deps.runProgram = (name, args, cwd) =>
+      name === 'task-brief' && stopFreeze
+        ? { status: 1, stdout: '', stderr: 'first freeze unavailable' }
+        : runProgram(name, args, cwd)
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('first freeze unavailable')
+    const original = w.issues.get(ISSUE)?.body ?? ''
+    const upstream = join(dirname(w.remote), 'upstream')
+    commitRegistry(upstream, [ROOT_PROJECT])
+    git(upstream, 'push', 'origin', 'main')
+
+    // The correction itself can survive a second failure of the brief program.
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('first freeze unavailable')
+    const corrected = w.issues.get(ISSUE)?.body ?? ''
+    expect(corrected).toBe(original.replace('**Project:** cli, repository', '**Project:** repository'))
+    const issueText = { title: w.issues.get(ISSUE)?.title ?? '', labels: ['vinaya/vibe'] }
+    expect(issueJudgedPartsHash({ ...issueText, body: corrected })).toBe(
+      issueJudgedPartsHash({ ...issueText, body: original })
+    )
+    stopFreeze = false
+    const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(opened.kind, opened.message).toBe('opened')
+    expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
+    expect(w.toolsCalled.filter((tool) => tool === 'task_issue_edit')).toHaveLength(1)
+    expect(w.calls.filter((c) => c.startsWith('publish '))).toHaveLength(1)
+  })
+
+  it('refreshes the live Project declaration and preserves a fenced example on retry', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    const install = w.deps.install
+    w.deps.install = () => ({ status: 1, stdout: '', stderr: 'install refused' })
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('install refused')
+    const issue = w.issues.get(ISSUE)!
+    const example = '~~~markdown\r\n**Project:** example\r\n~~~\r\n\r\n'
+    const original = issue.body
+      .replace('**Project:** cli, repository', 'Project:\ncli, repository')
+      .replace(/\n/g, '\r\n')
+    issue.body = example + original
+    const upstream = join(dirname(w.remote), 'upstream')
+    commitRegistry(upstream, [ROOT_PROJECT, TOOL_PROJECT.replace('| tool |', '| cli |')])
+    git(upstream, 'push', 'origin', 'main')
+
+    w.deps.install = install
+    const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(opened.kind, opened.message).toBe('opened')
+    const current = w.issues.get(ISSUE)?.body ?? ''
+    expect(current).toBe(example + original.replace('Project:\r\ncli, repository', '**Project:** repository'))
+    expectProjectsInBoth(w, current, ['repository'])
+    expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
+  })
+
+  it('retries an Issue update when the default registry moves during selection', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    await shipFirst(w, 'claude')
+    const original = w.issues.get(ISSUE)?.body
+    const pushed = git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)
+    const head = commitOnBranch(w, 'apps/cli/update.ts', 'export const update = true\n')
+    const upstream = join(dirname(w.remote), 'upstream')
+    w.deps.projects = (cwd, commit) => {
+      const projects = readRegisteredProjects(cwd, commit)
+      if (commit !== head) {
+        w.deps.projects = readRegisteredProjects
+        commitRegistry(upstream, [ROOT_PROJECT, TOOL_PROJECT.replace('| tool |', '| cli |')])
+        git(upstream, 'push', 'origin', 'main')
+      }
+      return projects
+    }
+    const refused = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(refused.kind, refused.message).toBe('refused')
+    expect(refused.message).toContain('default branch changed')
+    expect(w.issues.get(ISSUE)?.body).toBe(original)
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(pushed)
+
+    const remoteDefault = w.deps.remoteDefault
+    let reads = 0
+    w.deps.remoteDefault = (cwd) => (++reads === 2 ? null : remoteDefault(cwd))
+    const unreadable = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(unreadable.kind).toBe('refused')
+    expect(unreadable.message).toContain('default branch could not be verified')
+    expect(w.issues.get(ISSUE)?.body).toBe(original)
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(pushed)
+    w.deps.remoteDefault = remoteDefault
+
+    const updated = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(updated.kind, updated.message).toBe('updated')
+    expectProjectsInBoth(w, w.issues.get(ISSUE)?.body ?? '', ['repository'])
+    expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
+  })
+
+  it('keeps going when an unrelated commit reaches the default branch mid-run', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    const upstream = join(dirname(w.remote), 'upstream')
+    let merges = 0
+    const mergeUnrelated = () => {
+      commitOnBranch({ ...w, work: upstream }, `unrelated-${++merges}.md`, 'unrelated\n')
+      git(upstream, 'push', 'origin', 'main')
+    }
+    const { readActor, install, vibeCheck, runProgram } = w.deps
+    const briefHeads: string[] = []
+    w.deps.runProgram = (name, args, cwd) => {
+      if (name === 'task-brief') briefHeads.push(git(cwd, 'rev-parse', 'HEAD'))
+      return runProgram(name, args, cwd)
+    }
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    // Before the Issue is published and its brief frozen, then again before the push.
+    w.deps.readActor = () => {
+      mergeUnrelated()
+      return readActor()
+    }
+    w.deps.install = (checkout) => {
+      mergeUnrelated()
+      return install(checkout)
+    }
+    const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(opened.kind, opened.message).toBe('opened')
+    expect(briefHeads).toEqual([git(upstream, 'rev-parse', 'HEAD~1')])
+
+    // Before the Issue update, then again before the push.
+    const head = commitOnBranch(w, 'apps/cli/update.ts', 'export const update = true\n')
+    w.deps.readActor = readActor
+    w.deps.vibeCheck = (cwd) => {
+      mergeUnrelated()
+      return vibeCheck(cwd)
+    }
+    const updated = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(updated.kind, updated.message).toBe('updated')
+    expect(briefHeads.at(-1)).toBe(git(upstream, 'rev-parse', 'HEAD~1'))
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(head)
+    expect(merges).toBeGreaterThanOrEqual(4)
+  })
+
+  for (const [change, defaultRows] of [
+    ['drops the project', [ROOT_PROJECT]],
+    ['moves the project under the same name', [ROOT_PROJECT, TOOL_PROJECT.replace('| tool |', '| cli |')]]
+  ] as const) {
+    it(`refreshes a same-head retry when the default branch ${change}`, async () => {
+      const rows = [ROOT_PROJECT, CLI_PROJECT]
+      const w = registryWorld(rows, rows)
+      const install = w.deps.install
+      w.deps.install = () => ({ status: 1, stdout: '', stderr: 'install refused' })
+      expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+      expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('install refused')
+      const original = w.issues.get(ISSUE)?.body ?? ''
+      expectProjectsInBoth(w, original, ['cli', 'repository'])
+      const upstream = join(dirname(w.remote), 'upstream')
+      commitRegistry(upstream, defaultRows)
+      git(upstream, 'push', 'origin', 'main')
+
+      const readIssue = w.deps.readIssue
+      w.deps.readIssue = async () => null
+      const unreadable = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(unreadable.kind).toBe('refused')
+      expect(unreadable.message).toContain('the published Issue could not be read')
+      w.deps.readIssue = readIssue
+      const retry = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(retry.message).toContain('install refused')
+      w.deps.install = install
+      const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(opened.kind, opened.message).toBe('opened')
+      const current = w.issues.get(ISSUE)?.body ?? ''
+      expect(current).toBe(original.replace('**Project:** cli, repository', '**Project:** repository'))
+      expectProjectsInBoth(w, current, ['repository'])
+      expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
+      expect(w.calls.filter((c) => c === `publish ${vibeDraftName('feature/shine')}`)).toHaveLength(1)
+      expect(w.calls.filter((c) => c === 'program task-brief --issue --body-file')).toHaveLength(1)
+    })
+  }
+
+  it('refuses a same-head retry that has lost every shared owner before attempting a push', async () => {
+    const w = registryWorld([CLI_PROJECT], [CLI_PROJECT])
+    const install = w.deps.install
+    w.deps.install = () => ({ status: 1, stdout: '', stderr: 'install refused' })
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('install refused')
+    const upstream = join(dirname(w.remote), 'upstream')
+    commitRegistry(upstream, [TOOL_PROJECT])
+    git(upstream, 'push', 'origin', 'main')
+    w.deps.install = install
+    const before = w.calls.length
+    const retry = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(retry.kind).toBe('refused')
+    expect(retry.message).toContain('default branch first')
+    expect(w.calls).toHaveLength(before)
+    expect(w.pull).toBeNull()
+  })
+
+  it('keeps the shipped registry when an update has a dirty registry beside it', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    await shipFirst(w, 'claude')
+    commitOnBranch(w, 'apps/cli/update.ts', 'export const update = true\n')
+    writeRegistry(w.work, [ROOT_PROJECT])
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    expect(projectFieldFromBody(w.issues.get(ISSUE)?.body ?? '').names).toEqual(['cli', 'repository'])
+    expect(projectFieldFromBody(w.pull?.body ?? '').names).toEqual(['cli', 'repository'])
+  })
+
+  it('reads the root registry from a checkout subdirectory', () => {
+    const w = registryWorld([ROOT_PROJECT, CLI_PROJECT], [])
+    const head = git(w.work, 'rev-parse', 'HEAD')
+    expect(readRegisteredProjects(join(w.work, 'apps/cli'), head).map((row) => row.name)).toEqual(['repository', 'cli'])
+  })
+})
+
+it('describes the finished diff, draft check and approval in the pull request Decisions', async () => {
+  const w = world()
+  await shipFirst(w, 'claude')
+  const decisions = /^## Decisions\n\n([\s\S]*?)\n\n## Test plan/m.exec(w.pull?.body ?? '')?.[1]
+  expect(decisions).toBe(
+    'The branch was finished before the Issue was written. The Issue was drafted from the finished diff, checked as a whole and approved before this pull request opened.'
+  )
 })
