@@ -42,6 +42,20 @@ export function registerOperationRecord(argv: readonly string[]): void {
     }
   })
 }
+/** The reading of the review gate's trigger, and what marks a process the batch started itself. */
+export async function loadGateTrigger() {
+  const policy = await import('./gate-trigger-policy.js')
+  const { BATCH_LOG_FILE_ENV } = await import('../loops/dev-review/run-control/batch-background.js')
+  const { BATCH_SUPERVISOR_ENV } = await import('../loops/dev-review/run-control/batch-source-copies.js')
+  return {
+    event: policy.GATE_TRIGGER_EVENT,
+    files: policy.GATE_TRIGGER_WORKFLOW_PATHS,
+    heading: policy.GATE_TRIGGER_HEADING,
+    isPublic: policy.readRepositoryIsPublic,
+    policy: policy.readGateTriggerPolicy,
+    batchProcessKeys: [BATCH_LOG_FILE_ENV, BATCH_SUPERVISOR_ENV]
+  }
+}
 /**
  * What the program's entry hands each command that needs Bun: the PATH lookup the Engine uses, and the wording. The
  * modules load here, when such a command runs.

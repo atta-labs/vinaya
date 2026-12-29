@@ -10,6 +10,7 @@ import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-pat
 import {
   installServices,
   loadBunCheck,
+  loadGateTrigger,
   newestProposals,
   readBatchStatus,
   registerOperationRecord,
@@ -224,7 +225,8 @@ try {
       break
     }
     case 'build': {
-      await (await import('./commands/build.js')).buildCommand(args, runBuild, await loadBunCheck())
+      const { buildCommand, warnWhenGateCannotStart } = await import('./commands/build.js')
+      await buildCommand(args, runBuild, await loadBunCheck(), () => warnWhenGateCannotStart(loadGateTrigger))
       break
     }
     case 'pause': {
@@ -234,7 +236,9 @@ try {
     case 'batch': {
       const [subcommand, ...rest] = args
       if (subcommand === 'run') {
-        await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch, await loadBunCheck())
+        const { batchRunCommand } = await import('./commands/batch.js')
+        const { warnWhenGateCannotStart } = await import('./commands/build.js')
+        await batchRunCommand(rest, runBatch, await loadBunCheck(), () => warnWhenGateCannotStart(loadGateTrigger))
       } else if (subcommand === 'status') {
         await (await import('./commands/batch.js')).batchStatusCommand(rest, readBatchStatus)
       } else if (subcommand === '--help' || subcommand === '-h') {

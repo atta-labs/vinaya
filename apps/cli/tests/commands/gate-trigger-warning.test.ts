@@ -3,10 +3,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { REVIEW_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
+import { loadGateTrigger } from '@harness/workflow/integration/cli-services.js'
 import { BATCH_LOG_FILE_ENV } from '@harness/workflow/loops/dev-review/run-control/batch-background.js'
 import { BATCH_SUPERVISOR_ENV } from '@harness/workflow/loops/dev-review/run-control/batch-source-copies.js'
 import { batchRunCommand } from '../../src/commands/batch.js'
-import { buildCommand, GATE_READ_LIMIT_MS, type GateReadDeps } from '../../src/commands/build.js'
+import {
+  buildCommand,
+  GATE_READ_LIMIT_MS,
+  type GateReadDeps,
+  warnWhenGateCannotStart
+} from '../../src/commands/build.js'
 
 const bunThere = { find: () => '/somewhere/bun', needed: () => '', missingNotice: () => '' }
 
@@ -53,7 +59,7 @@ const build = (args: string[], gate: GateReadDeps) =>
       return { kind: 'started', message: 'started' }
     },
     bunThere,
-    gate
+    () => warnWhenGateCannotStart(loadGateTrigger, gate)
   )
 
 const batch = (args: string[], gate: GateReadDeps) =>
@@ -64,7 +70,7 @@ const batch = (args: string[], gate: GateReadDeps) =>
       return { exitCode: 0 }
     },
     bunThere,
-    gate
+    () => warnWhenGateCannotStart(loadGateTrigger, gate)
   )
 
 const forms = {

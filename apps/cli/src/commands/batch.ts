@@ -1,10 +1,7 @@
 import { parseArgs } from 'node:util'
 import { isSafeRepoSegment } from '@harness/kernel/run-paths'
-import { BATCH_LOG_FILE_ENV } from '@harness/workflow/loops/dev-review/run-control/batch-background.js'
-import { BATCH_SUPERVISOR_ENV } from '@harness/workflow/loops/dev-review/run-control/batch-source-copies.js'
 import { type BatchStatusReader, printBatchStatus } from '../lib/batch-status.js'
 import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
-import { type GateReadDeps, LIVE_GATE_READ, warnWhenGateCannotStart } from './build.js'
 
 type BatchRunInput = {
   tranche: string
@@ -101,7 +98,7 @@ export async function batchRunCommand(
     }
   ) => Promise<{ exitCode: number }>,
   bun: BunCheck,
-  gate: GateReadDeps = LIVE_GATE_READ
+  warnGate: () => Promise<void>
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(USAGE)
@@ -118,11 +115,7 @@ export async function batchRunCommand(
   }
   // The list across plans, `--dry-run`, is the one form with no agent: it starts nothing, so it needs no Bun.
   if ('agent' in input && refusedWithoutBun('batch run', bun)) return
-  // The batch's own processes, the background one and the one on new source, run this command again: the person
-  // was told by the command that started the batch.
-  const startedByBatch =
-    process.env[BATCH_LOG_FILE_ENV] !== undefined || process.env[BATCH_SUPERVISOR_ENV] !== undefined
-  if ('agent' in input && !startedByBatch) await warnWhenGateCannotStart(gate)
+  if ('agent' in input) await warnGate()
   const onTable = (table: string) => console.log(table)
   // Neither of these prints a record first, so a failure is one message.
   if (!('agent' in input) || input.background) {

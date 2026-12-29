@@ -4,17 +4,25 @@ import { join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { detectGitRepo, type RepoInfo } from '@harness/kernel/connectors/git/detect.js'
 import { REVIEW_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
-import {
-  GATE_TRIGGER_EVENT,
-  GATE_TRIGGER_HEADING,
-  GATE_TRIGGER_WORKFLOW_PATHS,
-  readGateTriggerPolicy,
-  readRepositoryIsPublic
-} from '@harness/workflow/integration/gate-trigger-policy.js'
 import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
 
 /** The longest the reading of the review gate's trigger may delay a start. */
 export const GATE_READ_LIMIT_MS = 10_000
+
+/** What the command line's entry hands the warning: the reading of the Actions policies and its wording. */
+export type GateTrigger = {
+  event: string
+  files: readonly string[]
+  heading: string
+  isPublic: (read: (path: string) => Promise<unknown>, owner: string, repo: string) => Promise<boolean | 'unknown'>
+  policy: (
+    read: (path: string) => Promise<unknown>,
+    owner: string,
+    repo: string
+  ) => Promise<'allowed' | 'blocked' | 'unknown'>
+  /** The environment keys a batch sets on the processes it starts itself. */
+  batchProcessKeys: readonly string[]
+}
 
 /** What the reading needs: the checkout's repository and one GitHub REST read, which `signal` cuts off. */
 export type GateReadDeps = {
@@ -31,36 +39,45 @@ export const LIVE_GATE_READ: GateReadDeps = {
   }
 }
 
-/** True only when the repository has the review gate, is public, and its policies were read and block the gate. */
-async function gateCannotStart(deps: GateReadDeps, signal: AbortSignal): Promise<boolean> {
+/** The warning, only when the repository has the review gate, is public, and its policies were read and block it. */
+async function gateWarning(trigger: GateTrigger, deps: GateReadDeps, signal: AbortSignal): Promise<string | null> {
   const repo = await deps.detectRepo()
-  if (!repo?.owner || !existsSync(join(repo.repoRoot, REVIEW_WORKFLOW_PATH))) return false
+  if (!repo?.owner || !existsSync(join(repo.repoRoot, REVIEW_WORKFLOW_PATH))) return null
   const read = (path: string) => deps.readGitHub(path, signal)
-  if ((await readRepositoryIsPublic(read, repo.owner, repo.repo)) !== true) return false
-  return (await readGateTriggerPolicy(read, repo.owner, repo.repo)) === 'blocked'
+  if ((await trigger.isPublic(read, repo.owner, repo.repo)) !== true) return null
+  if ((await trigger.policy(read, repo.owner, repo.repo)) !== 'blocked') return null
+  return (
+    'Warning: the review gate cannot start: this repository is public and no active Actions policy allows ' +
+    `${trigger.event} for ${trigger.files.join(' and ')}, so its pull requests will not merge. ` +
+    `\`vinaya init --dry-run --diff\` prints the repair under "${trigger.heading}".`
+  )
 }
 
 /**
  * Warns on standard error, before paid work, that the review gate cannot start. It never refuses: a reading that
- * fails or does not answer within the limit says nothing.
+ * fails or does not answer within the limit says nothing. A process the batch started itself says nothing either:
+ * the command that started the batch already told the person.
  */
-export async function warnWhenGateCannotStart(deps: GateReadDeps): Promise<void> {
-  const controller = new AbortController()
+export async function warnWhenGateCannotStart(
+  loadTrigger: () => Promise<GateTrigger>,
+  deps: GateReadDeps = LIVE_GATE_READ
+): Promise<void> {
+  const cutOff = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
-  const overdue = new Promise<false>((resolve) => {
+  const overdue = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
-      controller.abort()
-      resolve(false)
+      cutOff.abort()
+      resolve(null)
     }, deps.limitMs ?? GATE_READ_LIMIT_MS)
   })
-  const blocked = await Promise.race([gateCannotStart(deps, controller.signal).catch(() => false), overdue])
+  const reading = async () => {
+    const trigger = await loadTrigger()
+    if (trigger.batchProcessKeys.some((key) => process.env[key] !== undefined)) return null
+    return gateWarning(trigger, deps, cutOff.signal)
+  }
+  const warning = await Promise.race([reading().catch(() => null), overdue])
   clearTimeout(timer)
-  if (!blocked) return
-  console.error(
-    'Warning: the review gate cannot start: this repository is public and no active Actions policy allows ' +
-      `${GATE_TRIGGER_EVENT} for ${GATE_TRIGGER_WORKFLOW_PATHS.join(' and ')}, so its pull requests will not merge. ` +
-      `\`vinaya init --dry-run --diff\` prints the repair under "${GATE_TRIGGER_HEADING}".`
-  )
+  if (warning !== null) console.error(warning)
 }
 
 const USAGE = [
@@ -105,7 +122,7 @@ export async function buildCommand(
   args: string[],
   runBuild: (input: BuildInput) => Promise<{ kind: 'stopped' | 'started' | 'refused'; message: string }>,
   bun: BunCheck,
-  gate: GateReadDeps = LIVE_GATE_READ
+  warnGate: () => Promise<void>
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     process.stdout.write(`${USAGE}\n`)
@@ -118,7 +135,7 @@ export async function buildCommand(
     return
   }
   if (refusedWithoutBun('build', bun)) return
-  await warnWhenGateCannotStart(gate)
+  await warnGate()
   const result = await runBuild(input)
   if (result.kind === 'refused') {
     console.error(result.message)
