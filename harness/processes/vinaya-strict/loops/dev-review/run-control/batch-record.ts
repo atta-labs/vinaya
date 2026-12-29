@@ -290,7 +290,20 @@ const dispatchClaimSchema = z.object({
    * The mark that the batch over every plan started this task's run itself. It decides who merges: that batch only
    * with it, the run only without it. A claim alone proves nothing, being written before the start is asked for.
    */
-  startedAt: z.string().datetime().optional()
+  startedAt: z.string().datetime().optional(),
+  /**
+   * The last start of this batch that was answered as started while its process was still coming up, until the task
+   * has a run or that process ended: the process, and where its own part of the error file begins.
+   */
+  launch: z
+    .object({
+      pid: z.number().int().positive(),
+      childStartedAt: z.string().nullable(),
+      childCommand: z.string().nullable(),
+      errorPath: z.string(),
+      errorFrom: z.number().int().nonnegative()
+    })
+    .optional()
 })
 
 /** The durable note that a batch is about to launch a task, written before the launch. */
@@ -375,6 +388,20 @@ export function markDispatchStarted(
   const marked = dispatchClaimSchema.parse({ ...claim, startedAt: at.toISOString() })
   replaceBatchFile(runtimeDir, dispatchClaimPath(runtimeDir, scope, taskId), `${JSON.stringify(marked, null, 2)}\n`)
   return marked
+}
+
+/** Keep a launch beside a task's claim, or drop the one kept when `launch` is null. A task with no claim is left as it is. */
+export function recordDispatchLaunch(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  launch: NonNullable<DispatchClaim['launch']> | null
+): void {
+  const claim = readDispatchClaim(runtimeDir, scope, taskId)
+  if (!claim || (launch === null && claim.launch === undefined)) return
+  const { launch: _previous, ...rest } = claim
+  const next = dispatchClaimSchema.parse(launch === null ? rest : { ...rest, launch })
+  replaceBatchFile(runtimeDir, dispatchClaimPath(runtimeDir, scope, taskId), `${JSON.stringify(next, null, 2)}\n`)
 }
 
 /** Replace the tasks of a batch record that changes while its batch runs. The batch's identity stays as recorded. */

@@ -45,6 +45,8 @@ export type BatchRunReading = {
   driverStartedAt?: string | undefined
   /** The run's Engine checkpoint is unfinished and no process of it is alive: a run to continue, not a live one. */
   stopped?: true
+  /** A start is coming up and no driver has shown: the task reads running, and has no run yet. */
+  comingUp?: true
   /**
    * The task's pull request is open, its Engine run on this host was not cancelled, and no process of it is alive: the
    * merge step judges the pull request, as it does a published task's, and says whether the run has work left on it.
