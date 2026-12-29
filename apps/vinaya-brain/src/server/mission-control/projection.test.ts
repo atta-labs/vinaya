@@ -496,6 +496,23 @@ describe('projection', () => {
     expect(parseServerMessage(frame)).not.toBeNull()
   })
 
+  test('the status sent to the page keeps that the Log holds no task yet, and a frame without it is accepted', () => {
+    const frameOf = (view: ReturnType<typeof repositoryView>) =>
+      parseServerMessage(JSON.stringify({ v: 1, type: 'snapshot', generation: 1, repositories: [view] }))
+    const marked = repositoryView(
+      'acme/widgets',
+      snapshotOf([], { status: { live: true, connection: 'live', reason: null, holdsNoTask: true } })
+    )
+    expect(marked.status.holdsNoTask).toBe(true)
+    const read = frameOf(marked)
+    expect(read?.type === 'snapshot' && read.repositories[0]?.status.holdsNoTask).toBe(true)
+
+    const unmarked = repositoryView('acme/widgets', snapshotOf([]))
+    expect('holdsNoTask' in unmarked.status).toBe(false)
+    expect(frameOf(unmarked)).not.toBeNull()
+    expect(frameOf({ ...marked, status: { ...marked.status, holdsNoTask: 'yes' as never } })).toBeNull()
+  })
+
   test('coverage limits and connection state are carried so a partial picture is never read as live', () => {
     const view = repositoryView(
       'acme/widgets',

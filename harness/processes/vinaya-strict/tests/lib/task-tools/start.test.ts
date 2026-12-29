@@ -1593,7 +1593,8 @@ exit 1
         expect(readTaskIssueFacts(99999)).toEqual({ kind: 'not_found' })
       })
       withGh(`echo 'error connecting to api.github.com' >&2\nexit 1`, () => {
-        const facts = readTaskIssueFacts(729)
+        // No real waits: a dropped connection is read again before it is unreadable.
+        const facts = readTaskIssueFacts(729, undefined, () => {})
         expect(facts.kind).toBe('unreadable')
         if (facts.kind === 'unreadable') expect(facts.detail).toContain('api.github.com')
       })

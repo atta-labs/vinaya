@@ -59,24 +59,29 @@ function mergeRuns(batches: OtelRecord[][]): OtelRecord[] {
 /**
  * Follows every run in a repository's Log folder: each run is read by the Log SDK's folder source and its own reader,
  * from its start, and the runs are interleaved by recorded time. Opening reads the most recently written runs; every
- * later listing adds the runs that started since. A folder that cannot be listed is a failure naming why; its path is
- * never part of the message.
+ * later listing adds the runs that started since. A folder that does not exist yet reads as one with no run; a folder
+ * that cannot be listed, or is gone after it was, is a failure naming why; its path is never part of the message.
  */
 export function createFolderFeed(options: FolderFeedOptions): RecordFeed {
   const recentRuns = Math.max(1, options.recentRuns ?? DEFAULT_RECENT_RUNS)
   const readers = new Map<string, Reader>()
   /** Runs left out at opening: never read, so a later listing does not add them as new. */
   const skipped = new Set<string>()
+  /** The folder has been listed once: from then on its absence is a failure, not a Log with no run yet. */
+  let listed = false
 
   async function listRuns(): Promise<Map<string, string[]>> {
     let names: string[]
     try {
       names = await readdir(options.repoDir)
+      listed = true
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
+      // The first run makes the folder: until it has been there, its absence is a Log with nothing in it.
+      if (code === 'ENOENT' && !listed) return new Map()
       throw new Error(
         code === 'ENOENT'
-          ? "the repository's Log folder does not exist: no run has been recorded on this machine yet."
+          ? "the repository's Log folder no longer exists, though it was read before."
           : `the repository's Log folder cannot be read (${code ?? causeOf(err)}).`
       )
     }

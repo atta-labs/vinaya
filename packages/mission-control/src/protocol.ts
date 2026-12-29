@@ -212,7 +212,13 @@ export type TaskView = {
 
 export type ConnectionName = 'opening' | 'catching-up' | 'live' | 'reconnecting' | 'stopped' | 'unavailable'
 
-export type StatusView = { live: boolean; connection: ConnectionName; reason: string | null }
+export type StatusView = {
+  live: boolean
+  connection: ConnectionName
+  reason: string | null
+  /** The whole Log was read and no record names a task; absent otherwise, and on earlier version-one frames. */
+  holdsNoTask?: boolean
+}
 export type CoverageView = { complete: boolean; limits: { kind: string; detail: string }[] }
 
 /**
@@ -366,7 +372,8 @@ function isStatus(v: unknown): v is StatusView {
     typeof v.live === 'boolean' &&
     typeof v.connection === 'string' &&
     CONNECTIONS.includes(v.connection) &&
-    isNullableText(v.reason)
+    isNullableText(v.reason) &&
+    (v.holdsNoTask === undefined || typeof v.holdsNoTask === 'boolean')
   )
 }
 

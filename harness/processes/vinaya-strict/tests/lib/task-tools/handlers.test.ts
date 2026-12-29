@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_RETURNED_TEXT_CHARS, type TaskPrCheck } from '@harness/kernel/tools/catalog/task-tools'
 import {
+  readTaskIssueFacts,
+  resolveOpenTaskIssueForRef,
   taskEscalationReadHandler,
   taskStatusHandler
 } from '@harness/workflow/loops/dev-review/run-control/handlers.js'
@@ -1159,5 +1161,49 @@ describe('pr-facts.ts stays a leaf', () => {
     expect(imported).not.toContain('./pr-read.js')
     expect(imported).not.toContain('../task-status.js')
     expect(imported.filter((path) => /handlers|task-status|pr-read/.test(path))).toEqual([])
+  })
+})
+
+describe("the start's reads of a task's Issue over a dropped connection", () => {
+  function gh(failures: number, reply: string, stderr = 'error connecting to api.github.com\n') {
+    let calls = 0
+    const waits: number[] = []
+    const run = (): string => {
+      calls += 1
+      if (calls <= failures) throw Object.assign(new Error('Command failed: gh'), { stderr })
+      return reply
+    }
+    return { run, waits, wait: (ms: number) => void waits.push(ms), calls: () => calls }
+  }
+  const LIST = JSON.stringify([{ number: 741, title: '[demo] 1 — a task', labels: [{ name: 'vinaya/tranche:demo' }] }])
+  const VIEW = JSON.stringify({ state: 'OPEN', labels: [] })
+  const REF = { tranche: 'demo', id: '1' }
+
+  it("the lookup of a planned task's Issue answers after a dropped connection; a fourth throws", () => {
+    const answered = gh(1, LIST)
+    expect(resolveOpenTaskIssueForRef(REF, answered.run, answered.wait)).toBe(741)
+    expect(answered.waits).toEqual([2000])
+    const lost = gh(4, LIST)
+    expect(() => resolveOpenTaskIssueForRef(REF, lost.run, lost.wait)).toThrow('Command failed: gh')
+    expect(lost.calls()).toBe(4)
+  })
+
+  it('the read of an Issue named by its number answers after a dropped connection; a fourth is unreadable', () => {
+    const answered = gh(3, VIEW)
+    expect(readTaskIssueFacts(741, answered.run, answered.wait)).toEqual({ kind: 'issue', open: true, tranche: null })
+    expect(answered.waits).toEqual([2000, 5000, 15000])
+    const lost = gh(4, VIEW)
+    expect(readTaskIssueFacts(741, lost.run, lost.wait).kind).toBe('unreadable')
+    expect(lost.calls()).toBe(4)
+  })
+
+  it('a refusal and a missing Issue, unlike a dropped connection, are asked once', () => {
+    const refused = gh(9, LIST, 'gh: Forbidden (HTTP 403)')
+    expect(() => resolveOpenTaskIssueForRef(REF, refused.run, refused.wait)).toThrow()
+    expect(refused.calls()).toBe(1)
+    const missing = gh(9, VIEW, 'gh: Could not resolve to an Issue with the number 741.')
+    expect(readTaskIssueFacts(741, missing.run, missing.wait)).toEqual({ kind: 'not_found' })
+    expect(missing.calls()).toBe(1)
+    expect([...refused.waits, ...missing.waits]).toEqual([])
   })
 })

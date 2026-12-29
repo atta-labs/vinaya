@@ -37,7 +37,10 @@ import {
   upsertDeferredFindingsIssue,
   validateForgeWrite,
   validateIssueContent,
-  validateRenderedBriefForIssue
+  validateRenderedBriefForIssue,
+  fetchForgeTitleBestEffort,
+  readIssueMilestoneFromForge,
+  readLiveIssueBody
 } from '../../tools/task-contract/forge/forge-write'
 import { readFileSync } from 'node:fs'
 import { resolveMilestoneAttachTarget } from '../../tools/task-contract/forge/fetch-milestone'
@@ -2826,5 +2829,48 @@ describe('a task list that cannot be read, at the check before a change of a pub
     expect(renderSkipped).toContain('could not be read')
     expect(renderSkipped).toContain(REASON)
     expect(renderSkipped).not.toContain('is not yet in tranche')
+  })
+})
+
+describe("the write gate's reads of its own Issue over a dropped connection", () => {
+  function gh(failures: number, reply: string, stderr = 'error connecting to api.github.com\n') {
+    let calls = 0
+    const waits: number[] = []
+    const runner = (): string => {
+      calls += 1
+      if (calls <= failures) throw Object.assign(new Error('Command failed: gh'), { stderr })
+      return reply
+    }
+    return { runner, waits, wait: (ms: number) => void waits.push(ms), calls: () => calls }
+  }
+  const READS = [
+    { read: fetchForgeTitleBestEffort, reply: 'a title\n', answer: 'a title', lost: '' },
+    { read: readLiveIssueBody, reply: JSON.stringify({ body: 'b' }), answer: 'b', lost: null },
+    {
+      read: readIssueMilestoneFromForge,
+      reply: JSON.stringify({ milestone: { title: 'm' } }),
+      answer: { ok: true, title: 'm' },
+      lost: { ok: false }
+    }
+  ]
+
+  it("the title, the body and the milestone are each read again; after the fourth the outcome is today's", () => {
+    for (const { read, reply, answer, lost } of READS) {
+      const answered = gh(3, reply)
+      expect(read('7', answered.runner, answered.wait)).toEqual(answer as never)
+      expect(answered.waits).toEqual([2000, 5000, 15000])
+      const gone = gh(4, reply)
+      expect(read('7', gone.runner, gone.wait)).toEqual(lost as never)
+      expect(gone.calls()).toBe(4)
+    }
+  })
+
+  it('a refusal, unlike a dropped connection, is asked once', () => {
+    for (const { read, reply, lost } of READS) {
+      const refused = gh(9, reply, 'gh: Forbidden (HTTP 403)')
+      expect(read('7', refused.runner, refused.wait)).toEqual(lost as never)
+      expect(refused.calls()).toBe(1)
+      expect(refused.waits).toEqual([])
+    }
   })
 })
