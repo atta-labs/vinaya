@@ -6,7 +6,9 @@ afterEach(() => {
 })
 
 const bunThere = { find: () => '/somewhere/bun', needed: () => '', missingNotice: () => '' }
-const build = (args: string[], run: Parameters<typeof buildCommand>[1]) => buildCommand(args, run, bunThere)
+// No repository to ask about, so no run of these cases calls the code host.
+const noGateRead = { detectRepo: async () => null, readGitHub: async () => undefined }
+const build = (args: string[], run: Parameters<typeof buildCommand>[1]) => buildCommand(args, run, bunThere, noGateRead)
 
 describe('the arguments of `vinaya build`', () => {
   it('takes one document with its vendor, or a fingerprint alone', () => {

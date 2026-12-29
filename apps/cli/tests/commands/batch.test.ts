@@ -4,7 +4,9 @@ import { batchRunCommand, batchStatusCommand } from '../../src/commands/batch.js
 type Run = Parameters<typeof batchRunCommand>[1]
 
 const bunThere = { find: () => '/somewhere/bun', needed: () => '', missingNotice: () => '' }
-const batchRun = (args: string[], run: Run) => batchRunCommand(args, run, bunThere)
+// No repository to ask about, so no run of these cases calls the code host.
+const noGateRead = { detectRepo: async () => null, readGitHub: async () => undefined }
+const batchRun = (args: string[], run: Run) => batchRunCommand(args, run, bunThere, noGateRead)
 
 let out: string[]
 let err: string[]
