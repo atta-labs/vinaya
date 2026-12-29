@@ -6,6 +6,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -24,11 +25,13 @@ import {
   probeLogDestinationServer,
   readLocalFindings,
   readLogServerDigestReal,
+  realDeps,
   runDoctor,
   urlForDisplay,
   withoutCredentialValues
 } from '../src/commands/doctor.js'
 import type { VinayaConfig } from '@harness/workflow/integration/config/compose.js'
+import { bunMissingNotice, COMMANDS_THAT_NEED_BUN } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { runInit } from '../src/commands/init.js'
 import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
@@ -172,6 +175,39 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true })
+})
+
+describe('vinaya doctor — the Bun on the PATH', () => {
+  const bunLine = (findings: Finding[]) =>
+    findings.filter((f) => f.check === 'environment' && /^bun:|^Bun is not/.test(f.message))
+
+  it('names the version of the Bun it finds, and without one names the commands that need it at the same health', async () => {
+    const found = await runDoctorJson({ bunVersion: () => '9.9.9' })
+    expect(bunLine(found.findings)).toEqual([{ check: 'environment', severity: 'info', message: 'bun: 9.9.9' }])
+
+    const missing = await runDoctorJson({ bunVersion: () => null })
+    expect(bunLine(missing.findings)).toEqual([{ check: 'environment', severity: 'info', message: bunMissingNotice() }])
+    expect(missing.healthy).toBe(found.healthy)
+    for (const command of COMMANDS_THAT_NEED_BUN) expect(bunMissingNotice()).toContain(`\`vinaya ${command}\``)
+  })
+
+  it('reads the version from the program on the PATH, not from the runtime it runs on', () => {
+    const tools = mkdtempSync(join(tmpdir(), 'vinaya-doctor-bun-'))
+    const before = process.env.PATH
+    try {
+      writeFileSync(join(tools, 'bun'), '#!/bin/sh\necho 7.7.7-stand-in\n')
+      chmodSync(join(tools, 'bun'), 0o755)
+      process.env.PATH = tools
+      expect(realDeps().bunVersion()).toBe('7.7.7-stand-in')
+      writeFileSync(join(tools, 'bun'), '#!/bin/sh\nexit 1\n')
+      expect(realDeps().bunVersion()).toBe(`found at ${join(tools, 'bun')}, but it did not report a version`)
+      rmSync(join(tools, 'bun'))
+      expect(realDeps().bunVersion()).toBeNull()
+    } finally {
+      process.env.PATH = before
+      rmSync(tools, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('vinaya doctor — never mutates', () => {

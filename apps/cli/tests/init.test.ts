@@ -55,6 +55,7 @@ import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-do
 import type { VendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import type { InitDeps } from '../src/commands/init.js'
+import { bunMissingNotice } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import { parseAgentsFlag, runInit, runInitProduct } from '../src/commands/init.js'
 import { runEject } from '../src/commands/eject.js'
 import type { EjectDeps } from '../src/commands/eject.js'
@@ -491,6 +492,25 @@ describe('vinaya init', () => {
     const rc = await runInit(['--yes'], makeDeps({ customHooksPath: async () => '.config/hooks' }))
     expect(rc).toBe(1)
     expect(existsSync(join(root, CONFIG_PATH))).toBe(false)
+  })
+})
+
+describe('a missing Bun after an install', () => {
+  it('prints the sentence only when Bun is missing, and installs and returns 0 either way', async () => {
+    let code = -1
+    const missing = await captureStdout(async () => {
+      code = await runInit(['--yes'], makeDeps({ findBun: () => null }))
+    })
+    expect(code).toBe(0)
+    expect(missing).toContain('Vinaya installed')
+    expect(missing).toContain(`${bunMissingNotice()}\n`)
+    const present = await captureStdout(async () => {
+      code = await runInit(['--yes'], makeDeps({ findBun: () => '/somewhere/bun' }))
+    })
+    expect(code).toBe(0)
+    expect(present).not.toContain('Bun is not on the PATH')
+    const dry = await captureStdout(() => runInit(['--dry-run'], makeDeps({ findBun: () => null })))
+    expect(dry).not.toContain('Bun is not on the PATH')
   })
 })
 

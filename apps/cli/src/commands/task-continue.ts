@@ -4,12 +4,14 @@
  */
 
 import { parseArgs } from 'node:util'
+import { type FindBun, refusedWithoutBun } from '../lib/require-bun.js'
 
 const USAGE = 'Usage: vinaya task continue [--list]'
 
 export async function taskContinueCommand(
   args: string[],
-  run: (input: { list: boolean }) => Promise<{ exitCode: number }>
+  run: (input: { list: boolean }) => Promise<{ exitCode: number }>,
+  findBun?: FindBun
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     process.stdout.write(`${USAGE}\n`)
@@ -23,6 +25,8 @@ export async function taskContinueCommand(
     process.exitCode = 2
     return
   }
+  // `--list` starts nothing again, so it needs no Bun.
+  if (!list && refusedWithoutBun('task continue', findBun)) return
   try {
     process.exitCode = (await run({ list })).exitCode
   } catch (error) {

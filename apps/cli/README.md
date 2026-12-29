@@ -4,7 +4,7 @@ The `vinaya` bin — Vinaya's npm-distributed CLI, published to the public npm r
 
 ## Install
 
-The published artifact is a Node-executable bundle — plain Node ≥ 22.13 is enough, through any package manager. Running a task (`vinaya task run`) also needs Bun on the PATH: tasks run on the Engine, which runs on Bun, and a run that cannot start it is refused with a message naming the cause and what to install. The standalone runner was removed: `--runner standalone` and `"runner": "standalone"` in `vinaya.config.json` are refused; delete the flag or the setting and the task runs on the Engine.
+The published artifact is a Node-executable bundle — plain Node ≥ 22.13 is enough, through any package manager. These commands also need Bun on the PATH: `vinaya build`, `vinaya batch run`, `vinaya task run`, `vinaya task continue`, `vinaya task switch`, `vinaya vibe ship` and `vinaya vibe check`; install the version Vinaya is tested with, 1.4.4, from https://bun.sh. Without it, each refuses with exit code 3 and one sentence that says so, before it starts an agent, changes a file or calls GitHub (`task run` still records the refused start). `--help`, a usage error, `batch run --all --dry-run` and `task continue --list` work without Bun. `vinaya doctor` names the Bun it finds, or says that it is missing. The standalone runner was removed: `--runner standalone` and `"runner": "standalone"` in `vinaya.config.json` are refused; delete the flag or the setting and the task runs on the Engine.
 
 ```bash
 npx @attalabs/vinaya init        # or: pnpm dlx / yarn dlx / bunx
