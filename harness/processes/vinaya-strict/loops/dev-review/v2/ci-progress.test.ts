@@ -226,6 +226,22 @@ describe('the CI wait’s lines', () => {
     expect(reads.calls).toEqual(before)
   })
 
+  test('the 60-second line names the running jobs of the newest read, or says that no run has started', () => {
+    const { lines, progress } = capture()
+    const running = (count: number) =>
+      Array.from({ length: count }, (_, i) => job(20 + i, `Test (cli ${i + 1})`, { status: 'in_progress' }))
+    const summary = (view: RequiredCiView) => {
+      progress.observe(view)
+      progress.summary()
+      return lines.at(-1)
+    }
+    const start = (total: number) => `CI progress: 0/${total} jobs done, 0 failing, 0 ms elapsed, running: `
+    expect(summary({ run: null, jobs: null })).toBe('CI progress: no run has started, 0 ms elapsed')
+    expect(summary({ run, jobs: running(1) })).toBe(`${start(1)}Test (cli 1)`)
+    expect(summary({ run, jobs: running(3) })).toBe(`${start(3)}Test (cli 1), Test (cli 2), Test (cli 3)`)
+    expect(summary({ run, jobs: running(5) })).toBe(`${start(5)}Test (cli 1), Test (cli 2), Test (cli 3) and 2 more`)
+  })
+
   test('a throwing line writer leaves every method harmless', () => {
     const progress = createCiProgress(
       () => {
@@ -352,7 +368,7 @@ describe('the required-CI wait with progress on', () => {
     // The 60-second line is on a timer the wait stops on its way out; firing it reads nothing.
     expect(run.ticks).toHaveLength(1)
     run.ticks[0]?.()
-    expect(run.lines.at(-1)).toBe('CI progress: 1/3 jobs done, 0 failing, 0 ms elapsed')
+    expect(run.lines.at(-1)).toBe('CI progress: 1/3 jobs done, 0 failing, 0 ms elapsed, running: Test (cli 2)')
     expect(run.cancelled).toBe(1)
   })
 

@@ -253,6 +253,31 @@ describe('the wording', () => {
   })
 })
 
+describe('the CI 60-second line', () => {
+  const counts = { done: 1, total: 6, failed: 0, elapsedMs: 60_000 }
+  const start = 'CI progress: 1/6 jobs done, 0 failing, 1 min 00 s elapsed'
+
+  it('names up to three running jobs and says how many more there are', () => {
+    expect(ciSummaryLine({ ...counts, running: [] })).toBe(start)
+    expect(ciSummaryLine({ ...counts, running: ['a'] })).toBe(`${start}, running: a`)
+    expect(ciSummaryLine({ ...counts, running: ['a', 'b', 'c'] })).toBe(`${start}, running: a, b, c`)
+    expect(ciSummaryLine({ ...counts, running: ['a', 'b', 'c', 'd', 'e'] })).toBe(
+      `${start}, running: a, b, c and 2 more`
+    )
+  })
+
+  it('says that no run has started while the head has none', () => {
+    expect(ciSummaryLine({ ...counts, total: 0, noRun: true })).toBe(
+      'CI progress: no run has started, 1 min 00 s elapsed'
+    )
+  })
+
+  it('cleans a job name of control characters', () => {
+    const name = `a${String.fromCharCode(10)}b${String.fromCharCode(27)}c`
+    expect(ciSummaryLine({ ...counts, running: [name] })).toBe(`${start}, running: a b c`)
+  })
+})
+
 describe('the CI job line', () => {
   it('names a skipped or neutral job by its conclusion, with no mark and no duration', () => {
     expect(ciJobLine({ name: 'Record', ok: true, ms: 0, conclusion: 'skipped' })).toBe('CI progress: Record skipped')

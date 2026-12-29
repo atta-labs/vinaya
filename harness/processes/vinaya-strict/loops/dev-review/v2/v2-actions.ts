@@ -2707,11 +2707,14 @@ function skippedForDraftOnly(
 }
 
 /**
- * Runs the required-CI wait with its progress, when the driver log takes progress lines: the tracker the wait feeds
+ * Runs a required-CI wait (the draft's, or the one after approval) with its progress, when the driver log takes progress lines: the tracker the wait feeds
  * its reads to, its 60-second line on a timer, and on the way out the held failed-job lines and the timer's end. None
  * of it can throw into the wait or change what it returns.
  */
-async function withCiProgress<T>(fns: V2Functions, wait: (progress: CiProgress | null) => Promise<T>): Promise<T> {
+export async function withCiProgress<T>(
+  fns: V2Functions,
+  wait: (progress: CiProgress | null) => Promise<T>
+): Promise<T> {
   if (!fns.progressLine) return wait(null)
   const progress = createCiProgress(fns.progressLine, fns.wallNow ?? (() => Date.now()))
   let stopSummary: () => void = () => {}
