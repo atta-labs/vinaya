@@ -4,7 +4,7 @@ const USAGE = [
   'Usage: vinaya build <document> --agent <claude|codex> [--model <model>]',
   '   or: vinaya build --approve <fingerprint>',
   '',
-  '--model names the model the Planner and the batch run on; --approve keeps it. The plan review takes',
+  '--model names the model that plans the document and runs the batch; --approve keeps it. The plan review takes',
   '`planning.reviewModel` from vinaya.config.json.'
 ].join('\n')
 

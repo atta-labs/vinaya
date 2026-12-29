@@ -42,7 +42,6 @@ import {
   type InstallPlan
 } from '@harness/kernel/gates/ops.js'
 import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
-import { CLAUDE_POINTER_PATH, DOCTRINE_POINTER_PATH } from '@harness/workflow/integration/artifacts.js'
 import {
   applyConfigProjectEntry,
   applyRegistryRow,
@@ -169,9 +168,8 @@ export function renderInstallSummary(plan: InstallPlan): string {
 
 /** What a person adds by hand to a file of their own that `init` would not change, so their agent finds Vinaya. */
 const POINTER_LINES: Record<string, string> = {
-  [DOCTRINE_POINTER_PATH]:
-    'This repository is governed by Vinaya. Run `vinaya doctrine` and read the file it prints first.',
-  [CLAUDE_POINTER_PATH]: '@AGENTS.md'
+  'AGENTS.md': 'This repository is governed by Vinaya. Run `vinaya doctrine` and read the file it prints first.',
+  'CLAUDE.md': '@AGENTS.md'
 }
 
 /** What the person does after the install, in order, with the commit message the commit-msg hook accepts. */
