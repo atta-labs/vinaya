@@ -95,7 +95,12 @@ import {
 } from '@harness/workflow/tools/task-contract/brief-validation'
 import { prepareTaskOrIssue } from '@harness/workflow/tools/task-contract/dispatch-task.js'
 import { findTrancheSlug, trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels'
-import { resolveTaskIssueRef, TITLE_PATTERN } from '@harness/workflow/tools/task-contract/forge/list-tasks'
+import {
+  projectFieldFromBody,
+  resolveTaskIssueRef,
+  TITLE_PATTERN
+} from '@harness/workflow/tools/task-contract/forge/list-tasks'
+import { replaceVibeIssueProject } from './vibe-issue-project.js'
 import {
   type BodyResult,
   type DraftRenderContext,
@@ -1461,18 +1466,14 @@ function refuseVibeUpdate(check: string, message: string, recovery: string): nev
   refuse([makeCheckError(check, message, recovery)])
 }
 
-const PROJECT_LINE_RE = /^\*\*Project(?:\(s\))?:?\*\*/i
-
 /** One outcome sentence as it is compared: each run of whitespace folded to one space. */
 const normalizedText = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 /** The body's `**Project:**` line, folded, or the empty string when it has none. */
 function projectLineOf(body: string): string {
-  const line = body
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .find((l) => PROJECT_LINE_RE.test(l.trim()))
-  return line === undefined ? '' : normalizedText(line)
+  const { names, unparsed } = projectFieldFromBody(body)
+  const value = [...names, ...unparsed].join(', ')
+  return value === '' ? '' : `**Project:** ${value}`
 }
 
 /**
@@ -1485,13 +1486,14 @@ function vibeResidual(body: string): string[] {
   const out: string[] = []
   let section = ''
   let inBoundary = false
-  for (const raw of body.replace(/\r\n/g, '\n').split('\n')) {
+  const rest = replaceVibeIssueProject(body, null) ?? body
+  for (const raw of rest.replace(/\r\n/g, '\n').split('\n')) {
     const line = raw.trim()
     const heading = /^##[ \t]+(.+?)[ \t]*$/.exec(line)
     if (inBoundary && (line === '' || heading !== null || /^\*\*[A-Z]/.test(line))) inBoundary = false
     if (heading !== null) section = (heading[1] as string).toLowerCase()
     if (/^\*\*Boundary\*\*/i.test(line)) inBoundary = true
-    if (inBoundary || line === '' || PROJECT_LINE_RE.test(line)) continue
+    if (inBoundary || line === '') continue
     if (section === 'objectives' && /^O\d+\./.test(line)) continue
     if (section === 'surface' && /^in\s*:/i.test(line)) continue
     out.push(normalizedText(line))

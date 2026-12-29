@@ -7,7 +7,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,7 +19,7 @@ import { issueJudgedPartsHash } from '@harness/workflow/tools/plan-review/record
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
 import { boundaryAccount, checkProjectsRegistered } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
-import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import { readProjectPaths, validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { projectFieldFromBody } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { buildInitOps } from '@harness/workflow/integration/artifacts.js'
 import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
@@ -263,7 +265,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
           const previous = issues.get(issue)
           if (!previous) return { ok: false, message: 'no Issue' }
           const body = String(args.body)
-          const names = readRegisteredProjects(cwd, git(cwd, 'rev-parse', 'HEAD')).map((row) => row.name)
+          const names = readProjectPaths(cwd).map((row) => row.name)
           const checked = checkProjectsRegistered(body, [], names)
           if (checked.status !== 'pass') return { ok: false, message: checked.errors.join('\n') }
           issues.set(issue, { ...previous, body })
@@ -2687,7 +2689,7 @@ function registryWorld(branchRows: readonly string[], defaultRows: readonly stri
       const body = args.includes('--body-file')
         ? readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
         : (w.issues.get(ISSUE)?.body ?? '')
-      const names = readRegisteredProjects(cwd, git(cwd, 'rev-parse', 'HEAD')).map((row) => row.name)
+      const names = readProjectPaths(cwd).map((row) => row.name)
       const checked = checkProjectsRegistered(body, [], names)
       if (checked.status !== 'pass') return { status: 1, stdout: '', stderr: checked.errors.join('\n') }
     }
@@ -2702,13 +2704,29 @@ function registryWorld(branchRows: readonly string[], defaultRows: readonly stri
 function expectProjectsInBoth(w: World, body: string, expected: string[]): void {
   expect(projectFieldFromBody(body).names).toEqual(expected)
   for (const cwd of [w.work, join(dirname(w.remote), 'upstream')]) {
-    const names = readRegisteredProjects(cwd, git(cwd, 'rev-parse', 'HEAD')).map((row) => row.name)
+    const names = readProjectPaths(cwd).map((row) => row.name)
     expect(checkProjectsRegistered(body, [], names).status).toBe('pass')
     if (names.length) expect(checkProjectsRegistered('**Project:** unknown', [], names).status).toBe('fail')
   }
 }
 
 describe('vibe ship names only projects both registries hold', () => {
+  it('reads linked registries from both selected commits', async () => {
+    const w = registryWorld([CLI_PROJECT], [CLI_PROJECT])
+    const upstream = join(dirname(w.remote), 'upstream')
+    for (const cwd of [w.work, upstream]) {
+      renameSync(join(cwd, '.vinaya/projects.md'), join(cwd, 'project-registry.md'))
+      symlinkSync('../project-registry.md', join(cwd, '.vinaya/projects.md'))
+      git(cwd, 'add', '.vinaya/projects.md', 'project-registry.md')
+      git(cwd, 'commit', '-m', 'link the project registry')
+    }
+    git(upstream, 'push', 'origin', 'main')
+    await shipFirst(w, 'claude')
+    expectProjectsInBoth(w, storedBody(w), ['cli'])
+    expectProjectsInBoth(w, w.issues.get(ISSUE)?.body ?? '', ['cli'])
+    expectProjectsInBoth(w, w.pull?.body ?? '', ['cli'])
+  })
+
   for (const [change, branchRows, defaultRows, expected] of [
     ['renaming a project and its folder', [TOOL_PROJECT], [CLI_PROJECT], ['apps', 'repository']],
     ['adding a project for a new folder', [CLI_PROJECT, TOOL_PROJECT], [CLI_PROJECT], ['apps', 'cli', 'repository']],
@@ -2820,6 +2838,32 @@ describe('vibe ship names only projects both registries hold', () => {
     expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
     expect(w.toolsCalled.filter((tool) => tool === 'task_issue_edit')).toHaveLength(1)
     expect(w.calls.filter((c) => c.startsWith('publish '))).toHaveLength(1)
+  })
+
+  it('refreshes the live Project declaration and preserves a fenced example on retry', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    const install = w.deps.install
+    w.deps.install = () => ({ status: 1, stdout: '', stderr: 'install refused' })
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('install refused')
+    const issue = w.issues.get(ISSUE)!
+    const example = '~~~markdown\r\n**Project:** example\r\n~~~\r\n\r\n'
+    const original = issue.body
+      .replace('**Project:** cli, repository', 'Project:\ncli, repository')
+      .replace(/\n/g, '\r\n')
+    issue.body = example + original
+    const upstream = join(dirname(w.remote), 'upstream')
+    commitRegistry(upstream, [ROOT_PROJECT, TOOL_PROJECT.replace('| tool |', '| cli |')])
+    git(upstream, 'push', 'origin', 'main')
+
+    w.deps.install = install
+    const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(opened.kind, opened.message).toBe('opened')
+    const current = w.issues.get(ISSUE)?.body ?? ''
+    expect(current).toBe(example + original.replace('Project:\r\ncli, repository', '**Project:** repository'))
+    expectProjectsInBoth(w, current, ['repository'])
+    expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
   })
 
   it('retries an Issue update when the default registry moves during selection', async () => {

@@ -16,6 +16,9 @@ npx @attalabs/vinaya init        # or: pnpm dlx / yarn dlx / bunx
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/bin/review-post.ts contains:export function renderEscalationComment(input: EscalationInput): string { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/bin/review-post.ts contains:export function checkRenderedComment(body: string, expectation: RenderExpectation): RenderCheckResult { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-render.ts contains:export function renderBrief(facts: BriefFacts, template: string): RenderResult { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/bin/review-post.ts contains:export function secretScanRegistered( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.ts contains:const scan = settleSecretScan({ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.ts contains:async function scanThenReview( -->
 
 | Command | Description |
 |---------|-------------|

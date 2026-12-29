@@ -81,6 +81,7 @@ import { isProtectedAdminPath } from '@harness/workflow/tools/task-contract/prot
 import { newestVerdictBodies } from '@harness/workflow/tools/review-gate.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
+import { replaceVibeIssueProject } from '@harness/workflow/thinking/planner/tools/vibe-issue-project.js'
 import { formatVibeCheck, runVibeCheck, type VibeCheckReport } from '@harness/workflow/integration/vibe-check.js'
 import { gitPath } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
 import { identityOf, type ProcessIdentity } from '@harness/kernel/conformance/unit/process-registry.js'
@@ -449,11 +450,22 @@ export function installShipDependencies(checkout: string, runInstall: typeof run
   return runInstall('bun', ['install', '--frozen-lockfile'], checkout)
 }
 
-/** The registry rows at `commit`, or none when that tree has no registry. */
+/** Reads the registry in `commit`, following tracked links within that tree. */
 export function readRegisteredProjects(cwd: string, commit: string): Registry {
-  const path = '.vinaya/projects.md'
-  if (!git(cwd, ['ls-tree', '--full-tree', commit, '--', path])) return []
-  return parseRegistry(git(cwd, ['show', `${commit}:${path}`]))
+  const registry = `${commit}:.vinaya/projects.md`
+  const read = spawnSync('git', ['cat-file', '--batch', '--follow-symlinks'], {
+    cwd,
+    input: `${registry}\n`,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024
+  })
+  if (read.status === 0) {
+    const end = read.stdout.indexOf('\n')
+    const header = read.stdout.slice(0, end)
+    if (header === `${registry} missing`) return []
+    if (/^[a-f0-9]+ blob \d+$/.test(header)) return parseRegistry(read.stdout.slice(end + 1, -1))
+  }
+  return refuse(`The registry \`.vinaya/projects.md\` at ${commit} could not be read as a file in that commit.`)
 }
 
 /**
@@ -1326,10 +1338,11 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   if (project !== undefined && (record.brief === undefined || later === null)) {
     const current = await deps.readIssue(n)
     if (current === null) return refuse(after('the published Issue could not be read.'))
-    if (projectFieldFromBody(current.body).names.join(', ') !== project) {
+    const field = projectFieldFromBody(current.body)
+    if (!field.declared || field.unreadable || field.unparsed.length > 0 || field.names.join(', ') !== project) {
       // Preserve the approved Issue while refreshing the line the registries determine.
-      projectBody = current.body.replace(/^\*\*Project:\*\*[^\r\n]*/, () => `**Project:** ${project}`)
-      if (projectBody === current.body) return refuse(after('the published Issue has no Project line to update.'))
+      projectBody = replaceVibeIssueProject(current.body, project)
+      if (projectBody === null) return refuse(after('the published Issue Project declaration could not be updated.'))
     }
   }
   if (record.brief === undefined) {
