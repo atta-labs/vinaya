@@ -582,6 +582,114 @@ describe('createTaskWorktree (O1)', () => {
     const headAfterSecond = execFileSync('git', ['-C', worktreeDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
     expect(headAfterSecond).toBe(headAfterFirst)
   })
+
+  describe('git ignores the worktrees folder', () => {
+    const git = (cwd: string, ...args: string[]): string =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+    function repo(): string {
+      const { repoDir, originDir } = initRepoWithOrigin()
+      cleanupDirs.push(repoDir, originDir)
+      return repoDir
+    }
+
+    const excludePath = (repoDir: string): string => join(repoDir, '.git', 'info', 'exclude')
+    const ruleLines = (repoDir: string): number =>
+      readFileSync(excludePath(repoDir), 'utf8')
+        .split('\n')
+        .filter((line) => line === '/.worktrees/').length
+    const create = (dir: string, branch: string): void => withCwd(dir, () => createTaskWorktree(branch))
+
+    it('keeps the worktree out of `git add -A` and the main folder status', () => {
+      const repoDir = repo()
+      create(repoDir, 'task/x/1')
+
+      git(repoDir, 'add', '-A')
+      expect(git(repoDir, 'diff', '--cached', '--name-only')).toBe('')
+      const worktreeDir = join(repoDir, '.worktrees', 'task/x/1')
+      writeFileSync(join(worktreeDir, 'work.txt'), 'work\n')
+      git(worktreeDir, 'add', 'work.txt')
+      git(worktreeDir, 'commit', '-m', 'work')
+      expect(git(repoDir, 'status', '--porcelain')).toBe('')
+    })
+
+    it('writes the rule once however many worktrees are made', () => {
+      const repoDir = repo()
+      create(repoDir, 'task/x/1')
+      create(repoDir, 'task/x/2')
+      create(repoDir, 'task/x/1')
+
+      expect(ruleLines(repoDir)).toBe(1)
+    })
+
+    it('keeps a last line that has no line end whole', () => {
+      const repoDir = repo()
+      writeFileSync(excludePath(repoDir), '# mine\nnotes.txt')
+      create(repoDir, 'task/x/1')
+
+      expect(readFileSync(excludePath(repoDir), 'utf8')).toBe('# mine\nnotes.txt\n/.worktrees/\n')
+    })
+
+    it('makes the missing info folder', () => {
+      const repoDir = repo()
+      rmSync(join(repoDir, '.git', 'info'), { recursive: true, force: true })
+      create(repoDir, 'task/x/1')
+
+      expect(ruleLines(repoDir)).toBe(1)
+    })
+
+    it('adds no line when the repository already ignores the folder', () => {
+      const repoDir = repo()
+      writeFileSync(join(repoDir, '.gitignore'), '.worktrees/\n')
+      create(repoDir, 'task/x/1')
+
+      expect(ruleLines(repoDir)).toBe(0)
+    })
+
+    it('writes the shared file when called from a linked worktree', () => {
+      const repoDir = repo()
+      const linked = `${repoDir}-linked`
+      cleanupDirs.push(linked)
+      git(repoDir, 'worktree', 'add', '-b', 'side', linked)
+      create(linked, 'task/x/1')
+
+      expect(ruleLines(repoDir)).toBe(1)
+      expect(git(linked, 'status', '--porcelain')).toBe('')
+    })
+
+    it('leaves a folder of the same name deeper in the project visible', () => {
+      const repoDir = repo()
+      create(repoDir, 'task/x/1')
+      mkdirSync(join(repoDir, 'docs', '.worktrees'), { recursive: true })
+      writeFileSync(join(repoDir, 'docs', '.worktrees', 'page.md'), 'page\n')
+
+      expect(git(repoDir, 'status', '--porcelain', '-uall')).toBe('?? docs/.worktrees/page.md')
+    })
+
+    it('writes the rule for an existing worktree at the next start', () => {
+      const repoDir = repo()
+      create(repoDir, 'task/x/1')
+      writeFileSync(excludePath(repoDir), '')
+      create(repoDir, 'task/x/1')
+
+      expect(ruleLines(repoDir)).toBe(1)
+    })
+
+    // Permissions, not a folder in the file's place: git itself refuses every checkout and status on a folder there.
+    it.each([
+      ['neither read nor written', 0o000],
+      ['not written', 0o444]
+    ])('still makes the worktree when info/exclude can be %s', (_case, mode) => {
+      const repoDir = repo()
+      writeFileSync(excludePath(repoDir), '# mine\n')
+      chmodSync(excludePath(repoDir), mode)
+      create(repoDir, 'task/x/1')
+      chmodSync(excludePath(repoDir), 0o644)
+
+      expect(existsSync(join(repoDir, '.worktrees', 'task/x/1', '.git'))).toBe(true)
+      expect(readFileSync(excludePath(repoDir), 'utf8')).toBe('# mine\n')
+    })
+  })
 })
 
 // The controller's own steps on a task worktree start no hook, committed or left behind untracked.
