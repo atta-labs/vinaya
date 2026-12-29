@@ -3773,7 +3773,7 @@ type VendorSpec = {
    * names no explicit model and a task's rationale resolves to a class.
    * Deliberately partial, not a model catalogue: filled only where a
    * real, non-stale mapping exists — Claude's own `--model` help text
-   * documents these three as aliases that always track its "latest" model
+   * documents such names as aliases that always track its "latest" model
    * per tier, so the mapping never goes stale as new Claude models ship.
    * Codex publishes no such alias layer (`codex --help` shows a bare
    * `--model <value>` with no enumerated or aliased values, confirmed live)
@@ -3890,8 +3890,9 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
     renderEvent: renderClaudeEvent,
     // Confirmed live (`claude --help`): these are the vendor's own aliases
     // for "the latest model at this tier" — never a version-pinned name, so
-    // this mapping does not go stale as Claude ships new models.
-    classModels: { high: 'opus', mid: 'sonnet', fast: 'haiku' }
+    // this mapping does not go stale as Claude ships new models. The classes
+    // `mid` and `fast` share one alias.
+    classModels: { high: 'opus', mid: 'sonnet', fast: 'sonnet' }
   },
   codex: {
     binary: 'codex',
