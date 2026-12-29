@@ -6,7 +6,16 @@
  * (rulings, developer stops, objectives edits), and open-PR/branch lookup.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -1072,6 +1081,35 @@ function worktreeGit(args: string[]): string {
   return sh('git', ['-c', 'core.hooksPath=/dev/null', ...args])
 }
 
+/** The line that keeps the task worktrees out of git; the leading slash leaves a deeper folder of that name visible. */
+const WORKTREES_IGNORE_RULE = '/.worktrees/'
+
+/**
+ * Makes git ignore the folder that holds the task worktrees, through the repository's own `info/exclude`, which every
+ * linked worktree shares and no commit carries. A folder git already ignores gets no line. The line is appended, never
+ * written over the file. A failure is logged and never stops the run.
+ */
+function ignoreWorktreesFolder(): void {
+  try {
+    try {
+      // A path inside the folder: a rule ending in a slash matches only a folder, which may not exist yet.
+      sh('git', ['check-ignore', '--quiet', '--no-index', '.worktrees/probe'])
+      return
+    } catch {
+      // Not ignored, or git could not say: the file itself is read below.
+    }
+    const excludePath = resolve(sh('git', ['rev-parse', '--git-path', 'info/exclude']).trim())
+    mkdirSync(dirname(excludePath), { recursive: true })
+    const current = existsSync(excludePath) ? readFileSync(excludePath, 'utf8') : ''
+    if (current.split(/\r?\n/).includes(WORKTREES_IGNORE_RULE)) return
+    const lineEnd = current === '' || current.endsWith('\n') ? '' : '\n'
+    appendFileSync(excludePath, `${lineEnd}${WORKTREES_IGNORE_RULE}\n`)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error(`vinaya dev-review-loop: git could not be told to ignore .worktrees/: ${message}`)
+  }
+}
+
 /**
  * O1: creates the task's own worktree at `.worktrees/<branch>`, on `<branch>`,
  * cut from `origin/main`'s tip — the loop's round-1 fresh-dispatch path calls
@@ -1108,6 +1146,7 @@ function worktreeGit(args: string[]): string {
 export function createTaskWorktree(branch: string, opts: { branchHasTaskCommits?: boolean } = {}): void {
   const worktreeDir = join('.worktrees', branch)
   const worktreeExisted = existsSync(worktreeDir)
+  ignoreWorktreesFolder()
   // A branch already on origin is resumed at its pushed head, never replaced; a failed
   // remote read throws here, before anything is created or pushed.
   const remoteBranchExisted = !worktreeExisted && sh('git', ['ls-remote', '--heads', 'origin', branch]).trim() !== ''
@@ -1214,6 +1253,7 @@ function removeStaleConfigLock(env: ConfigLockEnv): boolean {
  */
 export function createTaskWorktreeFromRemote(branch: string): void {
   const worktreeDir = join('.worktrees', branch)
+  ignoreWorktreesFolder()
   if (existsSync(worktreeDir)) return
   worktreeGit([
     'fetch',
