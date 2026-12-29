@@ -4,10 +4,14 @@ import { isCurrentPicture, liveAnswer, liveFailure, liveReading } from '@/lib/li
 // is fixed in the reading, and whatever a request's address carries is not read.
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+// Leave time for several sequential records pages, settling reads, and the cache write after a cold reply.
+export const maxDuration = 300
 
 export async function GET() {
-  const picture = await liveReading().picture()
+  const picture = await liveReading().missionControl()
   if (typeof picture === 'string') return liveFailure(picture)
+  if ('kept' in picture) {
+    return new Response(picture.kept, { headers: { 'cache-control': 'no-store', 'content-type': 'application/json' } })
+  }
   return liveAnswer(picture, isCurrentPicture(picture, Date.now()) ? { fresh: 2, stale: 86_400 } : undefined)
 }

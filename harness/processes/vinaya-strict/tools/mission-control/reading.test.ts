@@ -1929,6 +1929,125 @@ describe('the record reading — one Issue across separate vibe review and sessi
     return await recordsOf(runId, startAt)
   }
 
+  /** Writes a run's start and lets the same SDK operation the Log clean-up uses close it. */
+  async function sweptRun(process: string, outcome: 'ready' | 'stopped', endAt: number) {
+    const runId = `swept-${++runCounter}`
+    const options = {
+      runId,
+      repository: 'acme/widgets',
+      repoRoot,
+      runtimeDir: join(logRoot, 'runtime'),
+      destination: { folder: join(logRoot, 'logs') },
+      workRef: ISSUE_REF,
+      onError: (error: unknown) => writeErrors.push(error)
+    }
+    const original = connect({
+      ...options,
+      processName: process,
+      ...(process === 'vinaya-strict' ? {} : { workflow: 'vibe' })
+    })
+    original.run.started({ process, startTime: T0 })
+    await original.shutdown()
+    const start = await recordsOf(runId)
+    const sweep = connect({ ...options, processName: 'vinaya-sweep' })
+    const swept = sweep.swept({ records: start.map(({ record }) => record), outcome, rule: 'test', endTime: endAt })
+    await sweep.shutdown()
+    expect(swept).toBe(true)
+    const end = (await recordsOf(runId)).find(({ record }) => record.resource[A.serviceName] === 'vinaya-sweep')
+    if (end === undefined) throw new Error('the clean-up wrote no end')
+    return { start, end: { ...end, receivedAt: endAt } }
+  }
+
+  const sessionHosts = ['claude-code', 'codex'] as const
+
+  it.each(
+    sessionHosts.flatMap((host) =>
+      (['known', 'new'] as const).flatMap(
+        (trace) =>
+          [
+            [host, trace, 'merged', 'ready'],
+            [host, trace, 'closed', 'stopped']
+          ] as const
+      )
+    )
+  )(
+    'an end the clean-up writes for %s on a %s trace leaves a %s task off the board (%s)',
+    async (host, trace, state, outcome) => {
+      const changeAt = T0 + MIN
+      const leavesAt = changeAt + CHANGE_LEAVES_AFTER_MS
+      const { start, end } = await sweptRun(host, outcome, leavesAt + MIN)
+      const changeId = `finished-${++runCounter}`
+      const change = vibeHandle(changeId, ISSUE_REF)
+      change.change.opened({ change: '9' })
+      if (state === 'merged') change.change.merged({ when: changeAt })
+      else change.change.closed({ when: changeAt })
+      await change.shutdown()
+
+      let picture = tick(emptyPicture(), T0).picture
+      if (trace === 'known') picture = reduceAllRecords(picture, start)
+      picture = reduceAllRecords(picture, tagged(await recordsOf(changeId, changeAt - 1000), 10_000))
+      expect(only(picture).state).toBe(state)
+      const left = tick(picture, leavesAt)
+      expect(left.removed).toEqual([40])
+      expect(left.picture.loops[end.record.traceId]).toBe(trace === 'known' ? 40 : undefined)
+
+      const after = reduceRecord(left.picture, { ...end, position: 20_000 })
+      expect(after.tasks).toEqual([])
+      expect(after.held?.['40']?.signals.endedReady).toBe(trace === 'new' ? false : undefined)
+      expect(tick(after, end.receivedAt + MIN).changed).toEqual([])
+    }
+  )
+
+  it.each(
+    sessionHosts.flatMap(
+      (host) =>
+        [
+          [host, 'ready'],
+          [host, 'stopped']
+        ] as const
+    )
+  )('an end the clean-up writes for %s leaves a running task as it was (%s)', async (host, outcome) => {
+    const { end } = await sweptRun(host, outcome, T0 + 2 * MIN)
+    const reviewId = `running-review-${++runCounter}`
+    const review = vibeHandle(reviewId, ISSUE_REF)
+    review.run.started({ process: 'vibe', seats: [{ seat: 'code-reviewer' }] })
+    turn(review, 'code-reviewer', 1)
+    review.change.opened({ change: '9' })
+    await review.shutdown()
+    const picture = reduceAllRecords(tick(emptyPicture(), T0).picture, await recordsOf(reviewId))
+    const before = only(picture)
+    expect(before).toMatchObject({ state: 'running', prState: 'in_review' })
+
+    const after = only(reduceRecord(picture, { ...end, position: 10_000 }))
+    expect(after).toMatchObject({
+      state: before.state,
+      reason: before.reason,
+      prState: before.prState,
+      nowLine: before.nowLine
+    })
+    expect(after.signals).toEqual(before.signals)
+    expect(after.rounds).toEqual(before.rounds)
+    expect(after.feed).toEqual(before.feed)
+    expect(after.terminal).toEqual(before.terminal)
+  })
+
+  it.each([
+    ['vibe', 'ready', 'needs_a_look'],
+    ['vibe', 'stopped', 'stopped_itself'],
+    ['vinaya-strict', 'ready', 'needs_a_look'],
+    ['vinaya-strict', 'stopped', 'stopped_itself']
+  ] as const)(
+    'an end the clean-up writes for a %s run still sets its outcome (%s)',
+    async (process, outcome, state) => {
+      const { end } = await sweptRun(process, outcome, T0 + MIN)
+      const task = only(reduceRecord(emptyPicture(), end))
+      expect(task.state).toBe(state)
+      expect(task.signals.endedReady).toBe(outcome === 'ready')
+      expect(task.signals.over ?? false).toBe(outcome === 'ready')
+      if (process === 'vibe') expect(task.signals.reviewEnd?.run).toBe(end.record.traceId)
+    }
+  )
+
   it('adds no row for a task known only from a session’s own records, however long it goes on or falls silent', async () => {
     for (const host of ['claude-code', 'codex']) {
       const events = await sessionRecords('acme/widgets#47', host, T0, (log) => {
