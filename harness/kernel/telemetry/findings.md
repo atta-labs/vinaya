@@ -188,6 +188,28 @@ A decision does not change the line. `vinaya findings` prints it under each find
 <!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:newestProposal -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export function computeFindings( -->
 
+## A person's judgements
+
+Four subcommands record what a person says about one finding (`harness/processes/vinaya-strict/integration/findings-judge-command.ts`):
+
+| Command | Judges | Value |
+| --- | --- | --- |
+| `vinaya findings judge <key> --real\|--noise --reason <text>` | `valid` | `real` or `noise` |
+| `vinaya findings plan <key> --task <issue number> [--proposal <id>]` | `state` | `planned`, with the Issue number |
+| `vinaya findings dismiss <key> --reason <text>` | `state` | `dismissed` |
+| `vinaya findings reopen <key> --reason <text>` | `state` | `reopened` |
+
+Each writes one `vinaya.finding.judged` record to the Log and keeps it in the statistics store at once, under the same event id, so it is read back with recording off or no Log server and collecting adds it once. When the Log takes no record the command makes the id itself, marks the kept record as not written to the Log and says that the judgement is on this machine only. When the store cannot be written it says so and exits 1. `plan` takes no reason, so its record's reason is `task #<n> linked`.
+
+The key has to name a finding over all recorded runs, with no filter and no seven-day window; the configured thresholds apply. A proposal id has to name a stored proposal of that finding. The name stored is the Git user name, and without one the command is refused. The commands read and write no Issue, change no code and start no run.
+
+`judgementsOf(records, finding)` in `harness/kernel/telemetry/findings/judgements.ts` reads the records of one finding. The newest record counts by time, then event id, separately for `valid` and for `state`, and the finding is dismissed when its newest `state` record is `dismissed`. Every task planned since the last reopen is linked, each pair of Issue number and proposal once; only the Issue number is stored, never a pull request. A reopen ends the links made before it and leaves the `valid` mark. Neither the list of `vinaya findings` nor the status of a finding reads these records.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/judgements.ts contains:export function judgementsOf( -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/judgements.ts contains:if (record.value === 'reopened') links.clear() -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/findings-judge-command.ts contains:export async function runFindingsJudge( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/findings-judge-command.ts contains:reason: `task #${issue} linked` -->
+
 ## The development set
 
 A development set says whether a change makes findings notice more. It is real run records and an answer key of known problems, frozen once, then scored again after each change. `harness/kernel/telemetry/findings/exam-run.ts` reads and writes the files, over the pure functions of `harness/kernel/telemetry/findings/exam.ts`. It calls no model, no server and no code host, and it is not a `vinaya` command.

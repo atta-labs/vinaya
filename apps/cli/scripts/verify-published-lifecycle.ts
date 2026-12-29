@@ -461,6 +461,14 @@ exercise — never actually opened as a PR (--validate-only, no network write).
 `
 
 export const EXEMPTIONS: Record<string, string> = {
+  'findings judge':
+    'Records a judgement of an observed finding under a Git user name, and a clean machine holds no finding. Its behaviour is exercised with stored run summaries and an injected Git user in apps/cli/tests/findings-command.test.ts.',
+  'findings plan':
+    'Links a task to an observed finding, and a clean machine holds none. Its behaviour is exercised with stored run summaries and proposals in apps/cli/tests/findings-command.test.ts.',
+  'findings dismiss':
+    'Dismisses an observed finding, and a clean machine holds none. Its behaviour is exercised with stored run summaries in apps/cli/tests/findings-command.test.ts.',
+  'findings reopen':
+    'Reopens an observed finding, and a clean machine holds none. Its behaviour is exercised with stored run summaries in apps/cli/tests/findings-command.test.ts.',
   'council investigate':
     'Starts a real agent session on a finding, which needs an installed agent, its credentials and observed runs. Every behaviour is exercised with a fake session, clock and folders in apps/cli/tests/council-command.test.ts.',
   'council next':

@@ -106,6 +106,10 @@ export async function runCouncil(subcommand: string, args: string[]) {
   const { runCouncilLive } = await import('./council-command.js')
   return runCouncilLive(subcommand, args)
 }
+export async function runFindingsJudge(subcommand: 'judge' | 'plan' | 'dismiss' | 'reopen', args: string[]) {
+  const { runFindingsJudgeLive } = await import('./findings-judge-command.js')
+  return runFindingsJudgeLive(subcommand, args)
+}
 export async function newestProposals(runtimeDir: string, storeDir: string) {
   const { newestProposals: read } = await import('./council-command.js')
   return read(runtimeDir, storeDir)
