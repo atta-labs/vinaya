@@ -1,20 +1,24 @@
 // Emitter for .claude/commands/vinaya.md
 //
-// Generates ONE parameterized Claude Code slash command, `/vinaya <role>`,
-// using Claude Code's `$ARGUMENTS` substitution (code.claude.com/docs/en/skills
-// — "Available string substitutions") to shell out to `vinaya doctrine --role`
-// at read time. Unlike `.agents/skills/`'s emitter, this is a single static
-// file, not one per role: the role is supplied at invocation via `$ARGUMENTS`,
-// so there is nothing to discover from the role doctrine here.
+// Generates ONE parameterized Claude Code slash command,
+// `/vinaya <role> [request]`, using Claude Code's string substitutions
+// (code.claude.com/docs/en/skills — "Available string substitutions") to shell
+// out to `vinaya doctrine --role` at read time. The frontmatter's
+// `arguments: [role]` names the first typed word, so `$role` is that word, or
+// nothing when none is typed. `$ARGUMENTS` is everything typed, and stands
+// only in a plain line below the shell line. Unlike `.agents/skills/`'s
+// emitter, this is a single static file, not one per role: the role is
+// supplied at invocation, so there is nothing to discover from the role
+// doctrine here.
 //
-// Security note: `$ARGUMENTS` substitutes into the shell command as a raw,
+// Security note: `$role` substitutes into the shell command as a raw,
 // PRE-SHELL text splice (a documented Claude Code issue) —
-// the substitution happens before bash ever parses the line, so the role
-// token can contain live shell syntax, not just an inert string.
+// the substitution happens before bash ever parses the line, so the first
+// word can contain live shell syntax, not just an inert string.
 //
-// `"$ARGUMENTS"` (double-quoted) is deliberate, not decorative: it defeats
+// `"$role"` (double-quoted) is deliberate, not decorative: it defeats
 // the `;`/`|`/`&&`/`||` class of injection that the cited issue's own
-// apostrophe repro demonstrates (a bare, unquoted `$ARGUMENTS` splits into a
+// apostrophe repro demonstrates (a bare, unquoted substitution splits into a
 // second shell command on any of those). It does NOT defeat every class —
 // verified empirically, not assumed:
 //   - `$(...)`/backtick command substitution still executes even inside
@@ -70,21 +74,25 @@ function doctrineInvocation(selfHost: VendoredVinaya | null): string {
 }
 
 /**
- * Render the `/vinaya <role>` command file content. `allowed-tools` scopes
- * the command to its own doctrine invocation only, so it runs without a
- * permission prompt. Bare `$ARGUMENTS` (not `$ARGUMENTS[0]`/`$1`) is used
- * deliberately for maximum Claude Code version compatibility, since only one
- * value — the role — is ever needed. Double-quoted (`"$ARGUMENTS"`), not
- * bare — see the module doc above for exactly what that does and does not
- * close.
+ * Render the `/vinaya <role> [request]` command file content. `allowed-tools`
+ * scopes the command to its own doctrine invocation only, so it runs without a
+ * permission prompt. The shell line takes the named `$role` (not
+ * `$ARGUMENTS[0]`, which stays as written when nothing is typed, and Claude
+ * Code then refuses to run the line). Double-quoted (`"$role"`), not bare —
+ * see the module doc above for exactly what that does and does not close. The
+ * line below carries `$ARGUMENTS`, the role's name included, as text for the
+ * agent; no shell reads it.
  */
 export function renderClaudeCommand(selfHost: VendoredVinaya | null = null): string {
   const invocation = doctrineInvocation(selfHost)
   return `---
 description: Act as a Vinaya role for this repo.
+arguments: [role]
 allowed-tools: Bash(${invocation} *)
 ---
-!\`${invocation} --role "$ARGUMENTS" --print\`
+!\`${invocation} --role "$role" --print\`
+
+Request, as typed after the command. Its first word is the role's name; act on whatever follows that word: $ARGUMENTS
 `
 }
 

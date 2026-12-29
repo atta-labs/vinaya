@@ -13,12 +13,15 @@ const CLI_ENTRY = join(import.meta.dir, '..', '..', '..', '..', 'apps', 'cli', '
 
 describe('claude-command-emitter', () => {
   describe('renderClaudeCommand', () => {
-    it('matches the exact frontmatter + double-quoted $ARGUMENTS body specification', () => {
+    it('matches the exact text: a named role argument in the shell line, the whole request below it', () => {
       const expected = `---
 description: Act as a Vinaya role for this repo.
+arguments: [role]
 allowed-tools: Bash(vinaya doctrine *)
 ---
-!\`vinaya doctrine --role "$ARGUMENTS" --print\`
+!\`vinaya doctrine --role "$role" --print\`
+
+Request, as typed after the command. Its first word is the role's name; act on whatever follows that word: $ARGUMENTS
 `
       expect(renderClaudeCommand()).toBe(expected)
     })
@@ -28,9 +31,12 @@ allowed-tools: Bash(vinaya doctrine *)
       expect(content).toContain('allowed-tools: Bash(vinaya doctrine *)')
     })
 
-    it('uses bare $ARGUMENTS (not an indexed/named form), double-quoted', () => {
+    it('keeps $ARGUMENTS out of the shell line, which takes the named role argument, double-quoted', () => {
       const content = renderClaudeCommand()
-      expect(content).toContain('"$ARGUMENTS"')
+      const shellLines = content.split('\n').filter((line) => line.startsWith('!`'))
+      expect(shellLines).toHaveLength(1)
+      expect(shellLines[0]).toContain('--role "$role"')
+      expect(shellLines[0]).not.toContain('$ARGUMENTS')
       expect(content).not.toMatch(/\$ARGUMENTS\[/)
       expect(content).not.toMatch(/\$1\b/)
     })
@@ -61,9 +67,12 @@ allowed-tools: Bash(vinaya doctrine *)
     it('invokes the source CLI and matches allowed-tools to the same prefix, when selfHost is set', () => {
       const expected = `---
 description: Act as a Vinaya role for this repo.
+arguments: [role]
 allowed-tools: Bash(bun apps/cli/src/index.ts doctrine *)
 ---
-!\`bun apps/cli/src/index.ts doctrine --role "$ARGUMENTS" --print\`
+!\`bun apps/cli/src/index.ts doctrine --role "$role" --print\`
+
+Request, as typed after the command. Its first word is the role's name; act on whatever follows that word: $ARGUMENTS
 `
       expect(renderClaudeCommand({ dir: 'apps/cli', bin: 'apps/cli/dist/index.js' })).toBe(expected)
     })
@@ -79,9 +88,9 @@ allowed-tools: Bash(bun apps/cli/src/index.ts doctrine *)
     })
   })
 
-  // These tests exercise the ACTUAL shell splice a Claude Code `$ARGUMENTS`
-  // substitution performs: raw text replacement into the rendered command
-  // BEFORE a shell parses it, then that resulting line is handed to a real
+  // These tests exercise the ACTUAL shell splice a Claude Code `$role`
+  // substitution performs: raw text replacement of the first typed word into the
+  // command line BEFORE a shell parses it, then that resulting line is handed to a real
   // shell — never `Bun.spawn`'s array form, which sidesteps the shell
   // entirely and proves nothing about this threat model. `vinaya doctrine`
   // is invoked via the real CLI entry (`bun <CLI_ENTRY> doctrine`) rather
@@ -94,22 +103,70 @@ allowed-tools: Bash(bun apps/cli/src/index.ts doctrine *)
       return m[1] as string
     }
 
-    /** Mirrors Claude Code's own raw pre-shell text splice: replace, don't shell-escape. */
-    function spliceArguments(payload: string): string {
-      return `bun ${CLI_ENTRY} doctrine --role ${shellArgSegment().replaceAll('$ARGUMENTS', payload)}`
+    /**
+     * Stands in for Claude Code: `$role` is the first typed word and
+     * `$ARGUMENTS` the whole text, each a raw splice with no shell escaping.
+     * The replacer functions keep `$` in the typed text literal.
+     */
+    function spliceTyped(typed: string): string {
+      const firstWord = typed.trim().split(/\s+/)[0] ?? ''
+      const segment = shellArgSegment()
+        .replaceAll('$role', () => firstWord)
+        .replaceAll('$ARGUMENTS', () => typed)
+      return `bun ${CLI_ENTRY} doctrine --role ${segment}`
     }
 
-    async function runInRealShell(shellCmd: string): Promise<{ exitCode: number; stderr: string }> {
+    async function runInRealShell(shellCmd: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
       const proc = Bun.spawn(['bash', '-c', shellCmd], { stdout: 'pipe', stderr: 'pipe' })
-      const exitCode = await proc.exited
-      const stderr = await new Response(proc.stderr).text()
-      return { exitCode, stderr }
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited
+      ])
+      return { exitCode, stdout, stderr }
     }
+
+    it('a known role typed alone prints its doctrine', async () => {
+      const { exitCode, stdout } = await runInRealShell(spliceTyped('developer'))
+
+      expect(exitCode).toBe(0)
+      expect(stdout).toContain('# Developer')
+    })
+
+    it('a known role taken from a longer request prints the same doctrine', async () => {
+      const alone = await runInRealShell(spliceTyped('planner'))
+      const withRequest = await runInRealShell(spliceTyped("planner Correct the stored plan, it isn't right"))
+
+      expect(withRequest.exitCode).toBe(0)
+      expect(withRequest.stdout).toContain('# Role: Planner')
+      expect(withRequest.stdout).toBe(alone.stdout)
+    })
+
+    it('an empty role is refused with the list of role names', async () => {
+      const { exitCode, stderr } = await runInRealShell(spliceTyped(''))
+
+      expect(exitCode).toBe(1)
+      expect(stderr).toContain("'' is not a known role")
+      expect(stderr).toContain('Valid role names:')
+      expect(stderr).toContain('developer')
+    })
+
+    it('$ARGUMENTS does not stand in the shell line, so the request never reaches the shell', async () => {
+      const marker = join(tmpdir(), `vinaya-emitter-request-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+      rmSync(marker, { force: true })
+      expect(shellArgSegment()).not.toContain('$ARGUMENTS')
+
+      const { exitCode } = await runInRealShell(spliceTyped(`developer $(touch ${marker}) "; touch ${marker}`))
+
+      expect(exitCode).toBe(0)
+      expect(existsSync(marker)).toBe(false)
+    })
 
     it("double-quoting neutralizes the cited semicolon/apostrophe class (Issue #16163's own repro shape)", async () => {
       const marker = join(tmpdir(), `vinaya-emitter-marker-${Date.now()}-${Math.random().toString(36).slice(2)}`)
       rmSync(marker, { force: true })
-      const shellCmd = spliceArguments(`developer; touch ${marker}`)
+      // `${IFS}` keeps the payload one word, so all of it is the first word.
+      const shellCmd = spliceTyped(`developer;touch\${IFS}${marker}`)
 
       const { exitCode, stderr } = await runInRealShell(shellCmd)
 
@@ -124,7 +181,7 @@ allowed-tools: Bash(bun apps/cli/src/index.ts doctrine *)
     it('command substitution is NOT closed by quoting — documented residual gap, not silently assumed safe', async () => {
       const marker = join(tmpdir(), `vinaya-emitter-subst-${Date.now()}-${Math.random().toString(36).slice(2)}`)
       rmSync(marker, { force: true })
-      const shellCmd = spliceArguments(`developer$(touch ${marker})`)
+      const shellCmd = spliceTyped(`developer$(touch\${IFS}${marker})`)
 
       await runInRealShell(shellCmd)
 
@@ -144,7 +201,7 @@ allowed-tools: Bash(bun apps/cli/src/index.ts doctrine *)
       // command, then reopens a matching double quote so the rest of the
       // line still parses — the same class Issue #150 cites, just aimed at
       // whichever quote character the template happens to use.
-      const shellCmd = spliceArguments(`developer"; touch ${marker}; ROLE="safe`)
+      const shellCmd = spliceTyped(`developer";touch\${IFS}${marker};ROLE="safe`)
 
       await runInRealShell(shellCmd)
 
