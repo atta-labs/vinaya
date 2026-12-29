@@ -35,6 +35,7 @@ import {
   type TaskToolError,
   type TaskToolRef
 } from '@harness/kernel/tools/catalog/task-tools'
+import { repeatUnansweredSync } from '@harness/workflow/tools/task-contract/brief-assembly'
 import { findTrancheSlug } from '@harness/workflow/tools/task-contract/forge/labels'
 import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
@@ -201,6 +202,11 @@ const OPEN_ISSUE_LIST_LIMIT = 200
 
 type RawTaskIssue = { number: number; title: string; labels: Array<{ name: string }> }
 
+/** Runs one `gh` read and returns its stdout; a failure carries `gh`'s stderr. */
+export type GhRead = (args: string[]) => string
+
+const runGh: GhRead = (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+
 /**
  * `{ tranche, id }` → Issue over EVERY open tranche-labeled Issue, whether or
  * not its brief has been frozen yet — the SAME resolution `vinaya task run
@@ -225,13 +231,14 @@ type RawTaskIssue = { number: number; title: string; labels: Array<{ name: strin
  * `null` when no open tranche-labeled Issue resolves to this `{ tranche, id }`.
  * A raw `{ issue }` ref needs no forge read at all — it names its own Issue.
  */
-export function resolveOpenTaskIssueForRef(ref: TaskToolRef): number | null {
+export function resolveOpenTaskIssueForRef(
+  ref: TaskToolRef,
+  run: GhRead = runGh,
+  wait?: (ms: number) => void
+): number | null {
   if ('issue' in ref) return ref.issue
-  const raw = execFileSync(
-    'gh',
-    ['issue', 'list', '--state', 'open', '--json', 'number,title,labels', '--limit', String(OPEN_ISSUE_LIST_LIMIT)],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-  ).trim()
+  const args = ['issue', 'list', '--state', 'open', '--json', 'number,title,labels']
+  const raw = repeatUnansweredSync(() => run([...args, '--limit', String(OPEN_ISSUE_LIST_LIMIT)]), wait).trim()
   const issues = JSON.parse(raw) as RawTaskIssue[]
   for (const issue of issues) {
     const resolved = resolveTaskIssueRef(
@@ -269,13 +276,10 @@ const ISSUE_NOT_FOUND_PATTERNS = ['could not resolve to an issue', 'not found', 
  * title that happens to look like `[slug] 3` on an unlabeled Issue must not
  * turn it into a tranche task.
  */
-export function readTaskIssueFacts(issue: number): TaskIssueFacts {
+export function readTaskIssueFacts(issue: number, run: GhRead = runGh, wait?: (ms: number) => void): TaskIssueFacts {
   let raw: string
   try {
-    raw = execFileSync('gh', ['issue', 'view', String(issue), '--json', 'state,labels'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    raw = repeatUnansweredSync(() => run(['issue', 'view', String(issue), '--json', 'state,labels']), wait)
   } catch (err) {
     const detail = errorOutputOf(err)
     const haystack = detail.toLowerCase()

@@ -65,3 +65,41 @@ describe('hold label', () => {
     expect(text).not.toContain(TASK_HELD_PHRASE)
   })
 })
+
+describe('the hold label read over a dropped connection', () => {
+  function labelRead(failures: number, error: Error) {
+    let calls = 0
+    const waits: number[] = []
+    const hold = readTaskHold(
+      5,
+      readers({
+        labels: () => {
+          calls += 1
+          if (calls <= failures) throw error
+          return ['bug']
+        }
+      }),
+      (ms) => void waits.push(ms)
+    )
+    return { hold, calls, waits }
+  }
+  const dropped = Object.assign(new Error('Command failed: gh'), { stderr: 'error connecting to api.github.com\n' })
+
+  it('answers after a dropped connection, and after a fourth reads unreadable', () => {
+    expect(labelRead(1, dropped)).toEqual({ hold: null, calls: 2, waits: [2000] })
+    const lost = labelRead(4, dropped)
+    expect(lost.hold?.kind).toBe('unreadable')
+    expect(lost.calls).toBe(4)
+    expect(lost.waits).toEqual([2000, 5000, 15000])
+  })
+
+  it('a refusal and a read stopped by its own time limit are no dropped connection: asked once', () => {
+    const refusal = Object.assign(new Error('Command failed: gh'), { stderr: 'gh: Forbidden (HTTP 403)' })
+    const timedOut = Object.assign(new Error('spawnSync gh ETIMEDOUT'), { code: 'ETIMEDOUT', path: 'gh' })
+    for (const error of [refusal, timedOut]) {
+      const read = labelRead(9, error)
+      expect(read.hold?.kind).toBe('unreadable')
+      expect(read.calls).toBe(1)
+    }
+  })
+})
