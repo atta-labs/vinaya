@@ -1179,6 +1179,20 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   return { ...next, rounds }
 }
 
+function beforeLoopResume(
+  { record, receivedAt }: RecordEvent,
+  resume: NonNullable<TaskPicture['signals']['resumedAt']>
+): boolean {
+  // The board's clock can round or clamp distinct log times to the same millisecond.
+  if (record.time !== '0' && resume.time !== '0' && record.time !== resume.time) {
+    return BigInt(record.time) < BigInt(resume.time)
+  }
+  if (record.writerId !== null && record.writerId === resume.writerId && record.seq !== null && resume.seq !== null) {
+    return record.seq < resume.seq
+  }
+  return receivedAt < resume.receivedAt
+}
+
 function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEvent): TaskPicture {
   const a = record.attributes
   let next: TaskPicture = { ...task, signals: { ...task.signals } }
@@ -1197,7 +1211,19 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   const pair = reviewEnds && signals.reviewEnd?.run === record.traceId ? signals.reviewEnd : undefined
   // A record recorded before the newest end signal never clears one: it was delivered late.
   const late = (pair?.before ?? signals.endedAt ?? 0) > event.receivedAt
-  const markEnd = (): void => {
+  const resumed = signals.resumedAt
+  const beforeResume = !vibe && resumed !== undefined && beforeLoopResume(event, resumed)
+  const markEnd = (scope: 'all' | 'resume' = 'all'): void => {
+    if (scope === 'resume') {
+      // A resume supersedes the stop and pause, while cancellation and an unanswered question can still arrive.
+      signals.resumedAt = {
+        time: record.time,
+        writerId: record.writerId,
+        seq: record.seq,
+        receivedAt: event.receivedAt
+      }
+      return
+    }
     if (event.receivedAt <= (signals.endedAt ?? 0)) return
     signals.endedAt = event.receivedAt
     if (!reviewEnds) delete signals.reviewEnd
@@ -1364,14 +1390,20 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     const recorded = text(a[A.pauseWhy])
     const why = recorded !== null && knownCode(recorded) !== null ? recorded : 'paused'
     const cause = knownCause(a[A.pauseCause])
-    if (!late) {
+    if (!late && !beforeResume) {
       signals.pause = { code: why, reason: why, ...(cause === undefined ? {} : { cause }) }
       // A decided pause records a stop for a person just before it, and the run goes on by itself.
       if (retriesByItself(why, cause) && signals.stop?.condition === 'principal_stop') signals.stop = null
       markEnd()
     }
   } else if (isSpanOf(record, S.pause)) {
-    if (!late) signals.pause = null
+    if (!late) {
+      signals.pause = null
+      if (!vibe && !beforeResume && a[A.pauseBy] === 'person') {
+        if (signals.stop?.condition !== 'cancelled') signals.stop = null
+        markEnd('resume')
+      }
+    }
   } else if (record.name === E.personAsked) {
     if (!late) signals.handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff' }
   } else if (isSpanOf(record, S.person)) {
@@ -1379,7 +1411,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (record.name === E.stopRuleMet) {
     const rule = text(a[A.rule])
     const condition = rule === null ? null : (CONDITION_OF_RULE[rule] ?? rule)
-    if (condition && !late) {
+    if (condition && !late && !beforeResume) {
       if (condition === 'green') signals.endedReady = true
       else signals.stop = { condition }
       markEnd()
@@ -1440,6 +1472,11 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (record.name === E.stageChanged) {
     // An approved run sent back to its developer, such as by a failed required check, is at work again and not ready.
     if (!late && a[A.stageTo] === 'develop') {
+      // The run is carrying on. A pause ended by the run alone could also mean it ended.
+      if (!vibe && !beforeResume) {
+        if (signals.stop?.condition !== 'cancelled') signals.stop = null
+        markEnd('resume')
+      }
       signals.endedReady = false
       signals.over = false
       delete signals.checks
