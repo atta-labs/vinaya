@@ -20,6 +20,7 @@ import { validateIssueContent } from '@harness/workflow/tools/task-contract/forg
 import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
 import {
   composeVibeBody,
+  installShipDependencies,
   liveMarkCommand,
   readShortRecord,
   readRequiredChecks,
@@ -1458,6 +1459,56 @@ async function shipFirst(w: World, agent: 'claude' | 'codex'): Promise<number> {
 const TASK_BRANCH = `task/issue-${ISSUE}`
 const isUpdateStep = (call: string) =>
   call === 'program task-brief --issue --body-file' || call === 'program pr-report --push --body-file'
+
+describe('vibe ship with its real install step, where there is or is no package.json', () => {
+  /** The real install step, whose program start is recorded in place of being run. */
+  function realInstall(w: World, status = 0): { command: string; args: readonly string[]; cwd: string }[] {
+    const started: { command: string; args: readonly string[]; cwd: string }[] = []
+    w.deps.install = (checkout) =>
+      installShipDependencies(checkout, (command, args, cwd) => {
+        started.push({ command, args, cwd })
+        return { status, stdout: '', stderr: status === 0 ? '' : 'lockfile is frozen' }
+      })
+    return started
+  }
+
+  it('opens and updates a pull request for a worktree with only Cargo.toml and no package.json', async () => {
+    const w = world()
+    const started = realInstall(w)
+    commitOnBranch(w, 'Cargo.toml', '[package]\n')
+    await shipFirst(w, 'claude')
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(git(w.work, 'rev-parse', 'HEAD'))
+    const head = commitOnBranch(w, 'docs/guide.md', 'the guide\n')
+    // An uncommitted package.json where the person stands: only the worktree that would be installed counts.
+    writeFileSync(join(w.work, 'package.json'), '{}\n')
+    const result = await runVibeShip({ agent: 'claude', adds: ['The guide explains the glow.'] }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(head)
+    expect(started).toEqual([])
+  })
+
+  it('runs the Bun install in its own worktree when the commit has a package.json', async () => {
+    const w = world()
+    const started = realInstall(w)
+    commitOnBranch(w, 'package.json', '{}\n')
+    await shipFirst(w, 'claude')
+    expect(started.map(({ command, args }) => [command, ...args])).toEqual([['bun', 'install', '--frozen-lockfile']])
+    expect(started[0]?.cwd).not.toBe(w.work)
+    expect(started[0]?.cwd).not.toBe(w.main)
+  })
+
+  it('refuses before the push when the install fails in a worktree with a package.json, unlike no package.json', async () => {
+    const w = world()
+    const started = realInstall(w, 1)
+    commitOnBranch(w, 'package.json', '{}\n')
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('installing its dependencies failed')
+    expect(started).toHaveLength(1)
+    expect(() => git(w.remote, 'rev-parse', '--verify', `refs/heads/task/issue-${ISSUE}`)).toThrow()
+  })
+})
 
 describe('vibe ship again on a branch whose pull request is open', () => {
   for (const agent of ['claude', 'codex'] as const) {

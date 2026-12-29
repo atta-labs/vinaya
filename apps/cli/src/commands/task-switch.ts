@@ -8,6 +8,7 @@
 
 import { DISPATCH_AGENTS, type DispatchAgent } from '@harness/workflow/tools/task-contract/dispatch-task.js'
 import { runTaskSwitch } from '@harness/workflow/loops/dev-review/run-control/task-switch.js'
+import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
 
 const AGENTS = DISPATCH_AGENTS.join(' | ')
 
@@ -41,7 +42,7 @@ function fail(message: string): never {
   process.exit(2)
 }
 
-export async function taskSwitchCommand(args: string[]): Promise<void> {
+export async function taskSwitchCommand(args: string[], bun: BunCheck): Promise<void> {
   const usesIssueFlag = args.includes('--issue')
   const firstLooksPositional = args[0] !== undefined && !args[0].startsWith('--')
   if (usesIssueFlag && firstLooksPositional) fail('pass either <tranche> <n> or --issue <n>, never both.')
@@ -76,6 +77,8 @@ export async function taskSwitchCommand(args: string[]): Promise<void> {
     address = { issue }
   } else address = positional
 
+  if (refusedWithoutBun('task switch', bun)) return
+
   let result: Awaited<ReturnType<typeof runTaskSwitch>>
   try {
     result = await runTaskSwitch({ ...address, agent: flags.agent as DispatchAgent, model: flags.model })
@@ -88,4 +91,9 @@ export async function taskSwitchCommand(args: string[]): Promise<void> {
     process.exit(3)
   }
   console.log(result.message)
+}
+
+/** Untyped on purpose: naming the exemption type would add an import of the process to this file. */
+export const SURFACE_EXEMPTIONS = {
+  'task switch': { date: '2026-12-29', callsToday: 2, retiresVia: 'sharedCommandShell' }
 }

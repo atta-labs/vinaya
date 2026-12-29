@@ -43,6 +43,7 @@ import {
   renderConfigProjectEntryDiffLine,
   renderRegistryRowDiffLine
 } from '@harness/workflow/artifacts/registry-write.js'
+import type { BunCheck } from '../lib/require-bun.js'
 
 export type InitDeps = {
   detectRepo: () => Promise<RepoInfo | null>
@@ -52,10 +53,13 @@ export type InitDeps = {
   customHooksPath: (repoRoot: string) => Promise<string | null>
   setHooksPath: (repoRoot: string, dir: string) => Promise<void>
   confirm: (question: string) => Promise<boolean>
+  /** Whether there is a Bun, and what to say without one. Omitted, nothing is said. */
+  bun?: BunCheck | undefined
 }
 
-function realDeps(): InitDeps {
+function realDeps(bun?: BunCheck): InitDeps {
   return {
+    bun,
     detectRepo: detectGitRepo,
     checkGhAuth,
     labelGateway: ghLabelGateway,
@@ -240,6 +244,7 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
       '  git switch -c chore/install-vinaya\n' +
       'Merge that branch before you turn branch protection on.\n'
   )
+  if (deps.bun && deps.bun.find() === null) process.stdout.write(`${deps.bun.missingNotice()}\n`)
   return 0
 }
 
@@ -362,8 +367,8 @@ export async function runInitProduct(args: string[], deps: InitDeps): Promise<nu
   return 0
 }
 
-export async function initCommand(args: string[]): Promise<void> {
-  process.exit(await runInit(args, realDeps()))
+export async function initCommand(args: string[], bun: BunCheck): Promise<void> {
+  process.exit(await runInit(args, realDeps(bun)))
 }
 
 export async function initProductCommand(args: string[]): Promise<void> {
@@ -373,6 +378,6 @@ export async function initProductCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  init: { date: '2026-09-05', callsToday: 10, retiresVia: 'sharedCommandShell' },
+  init: { date: '2026-09-05', callsToday: 12, retiresVia: 'sharedCommandShell' },
   'init product': { date: '2026-09-05', callsToday: 8, retiresVia: 'sharedCommandShell' }
 }

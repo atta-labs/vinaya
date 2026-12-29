@@ -356,6 +356,15 @@ function run(command: string, args: readonly string[], cwd: string): ProgramRun 
   }
 }
 
+/**
+ * The ship's install in `checkout`, the throwaway worktree it pushes from. A worktree with no `package.json` at its
+ * root has nothing to install, so no program is started there.
+ */
+export function installShipDependencies(checkout: string, runInstall: typeof run = run): ProgramRun {
+  if (!existsSync(join(checkout, 'package.json'))) return { status: 0, stdout: '', stderr: '' }
+  return runInstall('bun', ['install', '--frozen-lockfile'], checkout)
+}
+
 /** The registry rows of `.vinaya/projects.md` at the repository's top level, or none when it has no registry. */
 function readRegisteredProjects(cwd: string): { name: string; path: string }[] {
   const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
@@ -391,7 +400,7 @@ const LIVE: VibeShipDeps = {
   readActor: readForgeLogin,
   principals: () => resolveTrustedPrincipals(),
   // With `bun`, like the tool server: the brief preparation reaches the same SQLite-backed modules.
-  install: (checkout) => run('bun', ['install', '--frozen-lockfile'], checkout),
+  install: (checkout) => installShipDependencies(checkout),
   runProgram: (name, args, cwd) => run('bun', [programFile(name), ...args], cwd),
   readRepository: () => {
     try {

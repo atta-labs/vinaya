@@ -154,10 +154,12 @@ export function repoBriefCommandFacts(repoRoot: string): {
  * Step 0's dependency install for the repository at `repoRoot`, read from the
  * lockfile it commits: Bun's for a `bun.lock` or `bun.lockb`, then npm's,
  * pnpm's and Yarn's for theirs. A repository with no lockfile gets the Bun
- * install, as before.
+ * install, as before. A repository with no `package.json` at its root has
+ * nothing to install, which is `null`.
  */
-export function step0InstallCommand(repoRoot: string): string {
+export function step0InstallCommand(repoRoot: string): string | null {
   const has = (file: string): boolean => existsSync(join(repoRoot, file))
+  if (!has('package.json')) return null
   if (has('bun.lock') || has('bun.lockb')) return DEFAULT_STEP0_INSTALL
   if (has('package-lock.json')) return 'npm ci'
   if (has('pnpm-lock.yaml')) return 'pnpm install --frozen-lockfile'
