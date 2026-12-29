@@ -972,8 +972,8 @@ An action's start and its finish are paired by its call identifier, never by its
 In the driver-log fallback, an unrecognised loop or runner line is printed with its time and the loop's grey, its words as written.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/follow-view.ts contains:return [loopLine(line.at, line.text)] -->
 
-The view follows the driver log for a push until it discovers that push's test records. When they arrive, it shows the recorded start, milestones, outcome, and any recorded failing file the driver fallback has yet to show. The driver log supplies the other progress lines in time order with the narrated records, including test progress for pushes with no records. The prefix list beside the formatters selects the driver-log lines that are progress. `--quiet` shows progress along with the rest of the narration.
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/follow-records.ts contains:if (line.kind !== 'runner' || !isProgressLine(line.text)) continue -->
+The view follows the driver log for a push until it discovers that push's test records. When they arrive, it shows the recorded start, milestones, outcome, and any recorded failing file the driver fallback has yet to show. The driver log supplies the other progress lines in time order with the narrated records, including test progress for pushes with no records. The prefix list beside the formatters selects the driver-log lines that are progress. `--quiet` shows progress along with the rest of the narration. The lines of a refusal's own words are taken from the driver log the same way, since no record carries them.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/follow-records.ts contains:if (!isProgressLine(line.text) && !line.text.startsWith(REFUSAL_WORDS_PREFIX)) continue -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/follow-records.ts contains:else if (!recordedPushes.has(line.pushId)) waitingProgress.push(line) -->
 <!-- VINAYA:CLAIM: harness/kernel/gates/ring0-hooks/pre-push/push-progress.ts contains:export const PROGRESS_LINE_PREFIXES: readonly string[] = [ -->
 
