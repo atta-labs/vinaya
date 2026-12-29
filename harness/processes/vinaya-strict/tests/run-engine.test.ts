@@ -7273,3 +7273,58 @@ describe("the run's Log id names kept words", () => {
     expect(new Set(kept.map((words) => words.runId))).toEqual(new Set([options.sink.runId]))
   })
 })
+
+describe("the engine's security verdict and the registered secret scan", () => {
+  const head = 'a'.repeat(40)
+  const inputs = {
+    manifest: {
+      headSha: head,
+      baseSha: 'e'.repeat(40),
+      briefHash: 'b'.repeat(64),
+      objectivesVersion: 'c'.repeat(64),
+      rulingOrdinal: 0,
+      policyDigest: 'd'.repeat(64)
+    },
+    objectives: []
+  } as never
+  const review = {
+    schemaVersion: 1,
+    status: 'completed',
+    role: 'security-reviewer',
+    headSha: head,
+    manifestDigest: 'f'.repeat(64),
+    summary: 'none found',
+    findings: [],
+    objectiveResults: []
+  } as never
+  const inputFor = (registered: boolean, open: boolean, asked: string[]) => {
+    const runtimeDir = fixtureDir('engine-scan-registration-')
+    return liveTaskInput({ task: 7, agent: 'claude', dryRun: false, flow: 'v2' }, runtimeDir, runtimeDir, 'loop-1', {
+      fetchTitle: () => 'A task',
+      fetchLabels: () => [],
+      policy: () => DEFAULT_REVIEW_POLICY,
+      forge: testForge({ findOpenPrForBranch: () => (open ? ({ number: 12 } as never) : null) }),
+      secretScanRegistered: () => registered,
+      readSecretScan: () => {
+        asked.push('scan')
+        return { status: 'absent' }
+      }
+    })
+  }
+
+  for (const open of [true, false])
+    test(`accepts a clean claim where the check is not registered, ${open ? 'with' : 'without'} an open pull request`, async () => {
+      const asked: string[] = []
+      const { rendered } = (await inputFor(false, open, asked)).buildVerdict('security', review, inputs)
+      expect(rendered).toContain('SECRETS: none found — no secret scan is registered in this repository')
+      expect(rendered).not.toContain('has not run yet')
+      expect(asked).toEqual([])
+    })
+
+  test('refuses it where the check is registered and the open pull request has no scan', async () => {
+    const asked: string[] = []
+    const input = await inputFor(true, true, asked)
+    expect(() => input.buildVerdict('security', review, inputs)).toThrow(/atta-labs\/secret-scan is absent/)
+    expect(asked).toEqual(['scan'])
+  })
+})

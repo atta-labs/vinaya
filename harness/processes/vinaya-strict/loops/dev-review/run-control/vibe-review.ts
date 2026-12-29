@@ -57,6 +57,7 @@ import {
   SECRET_SCAN_CHECK,
   type SecretScanResult,
   secretScanStatusFromJobLog,
+  secretScanRegistration,
   settleSecretScan,
   stripSecretsLabel,
   verifyPostedCodeReview,
@@ -101,7 +102,7 @@ type PullRequest = {
 
 type ScanResult = SecretScanResult
 
-function scanProblem(scan: Exclude<ScanResult, { status: 'pass' }>, head: string): string {
+function scanProblem(scan: { status: 'absent' | 'pending' | 'fail' | 'unregistered' }, head: string): string {
   return `${SECRET_SCAN_CHECK} is ${scan.status === 'fail' ? 'failing' : scan.status} on ${head}.`
 }
 
@@ -170,7 +171,8 @@ type VibeReviewDeps = {
   readGate: typeof assembleReviewGateInput
   readObjectives: typeof resolveIssueObjectives
   readRulings: (task: number, pr: number) => string[]
-  readScan: (pr: number, branch: string, head: string) => ScanResult
+  /** `registered` is one reading of whether the repository registers the scan, shared by the polls that pass it. */
+  readScan: (pr: number, branch: string, head: string, registered?: () => boolean) => ScanResult
   /** Blocking sleep between reads of a pending scan; the live one really waits. */
   sleep?: (ms: number) => void
   /** Bound, in milliseconds, on waiting for a pending scan; the shared default when absent. */
@@ -549,7 +551,7 @@ async function runReviewers(
           ...(scan.status === 'pass' ? { securityScanEvidence: scan.evidence } : {}),
           securityScanFact: scan.status,
           // The scan settled before any reviewer started; the verdict reads that result.
-          securityScan: { read: () => scan },
+          securityScan: { read: () => scan, registered: () => scan.status !== 'unregistered' },
           resolveDoctrine: deps.resolveDoctrine,
           beforeAttempt: async (dispatchRoleName) => {
             const sources = facts.requiredSources
@@ -859,12 +861,15 @@ export async function runVibeReview(
     if (objectives && objectives.version !== manifest.objectivesVersion)
       throw new ReviewStop('input_changed', 'The objectives do not match the merge gate input.')
     // No reviewer starts while the scan is pending: wait for it to settle, and refuse on a failed or absent one.
+    // A repository that registers no scan has none to wait for.
+    const registration = secretScanRegistration()
     const scan = settleSecretScan({
-      read: () => deps.readScan(pr, candidate.headRefName, manifest.headSha),
+      read: () => deps.readScan(pr, candidate.headRefName, manifest.headSha, registration),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...(deps.scanWaitBoundMs === undefined ? {} : { boundMs: deps.scanWaitBoundMs })
     })
-    if (scan.status !== 'pass') throw new ReviewStop('secret_scan_not_passed', scanProblem(scan, manifest.headSha))
+    if (scan.status !== 'pass' && scan.status !== 'unregistered')
+      throw new ReviewStop('secret_scan_not_passed', scanProblem(scan, manifest.headSha))
     const facts: ReviewerPromptFacts = {
       objectives: objectives?.text ?? '',
       resolvedObjectives: objectives?.objectives ?? [],
@@ -948,20 +953,32 @@ export async function runVibeReview(
 
     const claim = security.value.review.summary.replace(/\s+/g, ' ').trim()
     const currentScan = deps.readScan(pr, candidate.headRefName, manifest.headSha)
-    if (currentScan.status !== 'pass')
-      throw new ReviewStop('secret_scan_not_passed', scanProblem(currentScan, manifest.headSha))
-    // The summary claims none found, labelled or not; the scan read above is the backing, cited or not.
-    if (
-      !opensNoneFoundClaim(stripSecretsLabel(claim)) ||
-      !noneFoundClaimCitesScanCheck('none found', currentScan.evidence, manifest.headSha)
-    ) {
-      throw new Error(
-        `The security review did not cite a clean ${SECRET_SCAN_CHECK} result on the judged head. ` +
-          `The scan's result was ${currentScan.status}. The security summary opens: "${claim.slice(0, 200)}"`
-      )
+    if ((currentScan.status === 'unregistered') !== (scan.status === 'unregistered')) {
+      throw new ReviewStop('input_changed', 'Whether the repository registers a secret scan changed during review.')
     }
-    if (currentScan.evidence !== scan.evidence)
-      throw new ReviewStop('input_changed', 'The secret-scan result changed during review.')
+    if (currentScan.status === 'unregistered') {
+      // No result backs the claim; the summary still has to open with it.
+      if (!opensNoneFoundClaim(stripSecretsLabel(claim))) {
+        throw new Error(
+          `The security review did not open with a clean secrets claim. The security summary opens: "${claim.slice(0, 200)}"`
+        )
+      }
+    } else {
+      if (currentScan.status !== 'pass')
+        throw new ReviewStop('secret_scan_not_passed', scanProblem(currentScan, manifest.headSha))
+      // The summary claims none found, labelled or not; the scan read above is the backing, cited or not.
+      if (
+        !opensNoneFoundClaim(stripSecretsLabel(claim)) ||
+        !noneFoundClaimCitesScanCheck('none found', currentScan.evidence, manifest.headSha)
+      ) {
+        throw new Error(
+          `The security review did not cite a clean ${SECRET_SCAN_CHECK} result on the judged head. ` +
+            `The scan's result was ${currentScan.status}. The security summary opens: "${claim.slice(0, 200)}"`
+        )
+      }
+      if (scan.status !== 'pass' || currentScan.evidence !== scan.evidence)
+        throw new ReviewStop('input_changed', 'The secret-scan result changed during review.')
+    }
 
     const ensureCurrent = (): ReviewGateInput => {
       requireSamePr(deps.readPr(pr), candidate)

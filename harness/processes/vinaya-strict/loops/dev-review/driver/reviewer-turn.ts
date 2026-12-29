@@ -37,7 +37,7 @@ type ReviewerRoleInput = {
   dispatch: typeof dispatchRole
   dispatchOptions: Pick<DispatchOpts, 'effort' | 'roleLogPath' | 'pr'>
   securityScanEvidence?: string
-  securityScanFact?: 'pass' | 'fail' | 'absent' | 'pending'
+  securityScanFact?: ReviewerPromptFacts['secretScanResult']
   /** How a clean secrets claim that cites no scan result is decided; see `decideCleanSecretsClaim`. */
   securityScan?: SecretScanContext
   onRejectedReview?: (review: ReviewResult) => void

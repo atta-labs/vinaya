@@ -60,6 +60,8 @@ function world(
     summary?: string
     scan?: 'absent' | 'pending' | 'fail'
     scanAfter?: 'pending' | 'fail'
+    /** The repository registers no secret scan: at every read, or only at the reads before or after the first. */
+    unregistered?: 'always' | 'first' | 'later'
     /** The scan reads pending this many times, then passes. */
     pendingReads?: number
     /** How the security summary words its clean claim; the default cites the scan by name. */
@@ -275,7 +277,10 @@ function world(
     readScan: (pr, branch, scanned) => {
       expect([pr, branch, scanned]).toEqual([PR, `task/issue-${ISSUE}`, head])
       if (options.pendingReads !== undefined && sleeps < options.pendingReads) return { status: 'pending' }
-      const status = scanReads++ > 0 ? (options.scanAfter ?? options.scan) : options.scan
+      const later = scanReads++ > 0
+      if (options.unregistered === 'always' || options.unregistered === (later ? 'later' : 'first'))
+        return { status: 'unregistered' }
+      const status = later ? (options.scanAfter ?? options.scan) : options.scan
       if (status) return { status }
       return {
         status: 'pass',
@@ -928,4 +933,62 @@ describe('vibe review of the change since an approval', () => {
     expect((await fixture.run()).kind).toBe('posted')
     expect(fixture.followed).toEqual([])
   })
+})
+
+describe('a vibe review where the scan is registered', () => {
+  it.each(['absent', 'pending', 'fail'] as const)(
+    'refuses a clean claim that cites no result while the scan is %s',
+    async (scan) => {
+      const fixture = world({ scan, claim: 'uncited' })
+      expect((await fixture.run()).kind).toBe('refused')
+      expect(fixture.posts).toEqual([])
+    }
+  )
+})
+
+describe('a vibe review where no secret scan is registered', () => {
+  const LINE = 'no secret scan is registered in this repository'
+
+  it.each(['uncited', 'labelled', 'labelled-uncited'] as const)(
+    'runs both reviewers without a wait and posts the pair (%s)',
+    async (claim) => {
+      const fixture = world({ unregistered: 'always', claim })
+      expect((await fixture.run()).kind).toBe('posted')
+      expect(fixture.dispatches).toHaveLength(2)
+      expect(fixture.prompts.security).toContain(secretsRule('unregistered'))
+      const security = fixture.posts[1]?.body ?? ''
+      const line = security.split('\n').find((entry) => entry.startsWith('SECRETS:')) ?? ''
+      expect(line).toContain(LINE)
+      expect(line).not.toContain('passed')
+      expect(line).not.toContain('has not run yet')
+    }
+  )
+
+  it('still blocks on a security finding', async () => {
+    const fixture = world({ unregistered: 'always', finding: 'security' })
+    const result = await fixture.run()
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('HIGH src/example.ts:12')
+    expect(fixture.posts).toEqual([])
+  })
+
+  it('posts nothing for a summary that does not open with the clean claim', async () => {
+    const fixture = world({ unregistered: 'always', summary: 'I did not look.' })
+    const result = await fixture.run()
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('The security summary opens: "I did not look."')
+    expect(fixture.posts).toEqual([])
+  })
+
+  it.each(['first', 'later'] as const)(
+    'refuses a registration that changes during the review (unregistered at the %s read)',
+    async (unregistered) => {
+      const fixture = world({ unregistered })
+      const result = await fixture.run()
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain('changed during review')
+      expect(fixture.runLog.ended).toEqual({ outcome: 'stopped', errorType: 'input_changed' })
+      expect(fixture.posts).toEqual([])
+    }
+  )
 })

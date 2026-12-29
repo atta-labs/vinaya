@@ -26,6 +26,12 @@ import {
   missingPriorIds,
   noneFoundClaimCitesScanCheck,
   opensNoneFoundClaim,
+  decideCleanSecretsClaim,
+  readSecretScan,
+  SECRET_SCAN_CHECK,
+  secretScanRegistered,
+  namesSecretScan,
+  unregisteredSecretsLine,
   type ObjectiveResult,
   ObjectivesParseError,
   parseFindingsFile,
@@ -153,7 +159,9 @@ function brokenGhPath(): { dir: string; env: Record<string, string> } {
 function workingGhPath(
   stateDir: string,
   headSha: string,
-  author: string
+  author: string,
+  /** The default branch's configuration the stub serves; the Principal list alone registers no check. */
+  defaultBranchConfig: string = PRINCIPALS_CONFIG_B64
 ): { dir: string; env: Record<string, string> } {
   // Seed empty only if the caller hasn't already seeded fixture comments —
   // `seedComments` may run before or after this, and must never be clobbered.
@@ -170,7 +178,7 @@ function workingGhPath(
 import { readFileSync, writeFileSync } from 'node:fs'
 const args = process.argv.slice(2)
 if (args[0] === 'api' && String(args[1]).endsWith('/contents/vinaya.config.json')) {
-  process.stdout.write('${PRINCIPALS_CONFIG_B64}')
+  process.stdout.write('${defaultBranchConfig}')
   process.exit(0)
 }
 const commentsPath = ${JSON.stringify(join(stateDir, 'comments.json'))}
@@ -2734,5 +2742,225 @@ describe('noneFoundClaimCitesScanCheck — the evidence must tie to the judged h
   it('skips the head check entirely when no judged head is supplied (the dispatched-loop path)', () => {
     expect(noneFoundClaimCitesScanCheck('none found — atta-labs/secret-scan passed', null)).toBe(true)
     expect(noneFoundClaimCitesScanCheck('none found', 'atta-labs/secret-scan\tpass\t5s')).toBe(true)
+  })
+})
+
+// ---- a repository with and without a registered secret scan ------------------
+
+const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64')
+const REGISTERING_CONFIG = {
+  principals: ['daniboomerang'],
+  checks: { [SECRET_SCAN_CHECK]: { run: './checks/secret-scan.ts', scope: 'full' } }
+}
+const OTHER_CHECK_CONFIG = {
+  principals: ['daniboomerang'],
+  checks: { 'acme/other': { run: './checks/other.ts', scope: 'full' } }
+}
+const NOT_REGISTERED_LINE = 'no secret scan is registered in this repository'
+
+describe('secretScanRegistered — the default branch configuration decides', () => {
+  const serves = (content: string) => () => content
+  const fails = (message: string) => () => {
+    throw new Error(message)
+  }
+
+  it('demands the scan where the default branch registers the check', () => {
+    expect(secretScanRegistered(serves(b64(REGISTERING_CONFIG)))).toBe(true)
+  })
+
+  it('drops the demand only where a readable configuration does not register it', () => {
+    expect(secretScanRegistered(serves(b64(OTHER_CHECK_CONFIG)))).toBe(false)
+    expect(secretScanRegistered(serves(b64({ principals: ['daniboomerang'] })))).toBe(false)
+  })
+
+  it('keeps the demand with no configuration file, an unreadable one and an invalid one', () => {
+    expect(secretScanRegistered(fails('HTTP 404: Not Found'))).toBe(true)
+    expect(secretScanRegistered(fails('HTTP 502: Bad Gateway'))).toBe(true)
+    expect(secretScanRegistered(serves(Buffer.from('{ not json').toString('base64')))).toBe(true)
+    expect(secretScanRegistered(serves(b64({ checks: 'none' })))).toBe(true)
+  })
+
+  it('never takes the working copy over the default branch', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-scan-working-copy-'))
+    const before = process.cwd()
+    try {
+      process.chdir(dir)
+      writeFileSync(join(dir, 'vinaya.config.json'), JSON.stringify(REGISTERING_CONFIG))
+      expect(secretScanRegistered(serves(b64(OTHER_CHECK_CONFIG)))).toBe(false)
+      writeFileSync(join(dir, 'vinaya.config.json'), JSON.stringify(OTHER_CHECK_CONFIG))
+      expect(secretScanRegistered(serves(b64(REGISTERING_CONFIG)))).toBe(true)
+    } finally {
+      process.chdir(before)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('unregisteredSecretsLine — which words name a scan', () => {
+  it.each([
+    'none found — no secrets checked in',
+    'none found — I scanned every changed line by hand',
+    'none found — I read the diff and its scanner fixtures',
+    'none found — the agent-config scan was not applicable',
+    'not reported clean — a token sits in a scanner fixture',
+    'none found — I did a secrets check of every line by hand',
+    'none found — the scanner module adds no key',
+    'none found — the secret-scan test fixtures are fake'
+  ])('keeps the reviewer words of %j', (summary) => {
+    expect(namesSecretScan(summary)).toBe(false)
+    expect(unregisteredSecretsLine(summary)).toBe(`${summary} — ${NOT_REGISTERED_LINE}`)
+  })
+
+  it.each([
+    `none found — ${SECRET_SCAN_CHECK} passed`,
+    'none found — the secret scan passed',
+    'none found — secrets check green',
+    'none found — the scan has not run yet',
+    'none found — CI scan is clean',
+    'none found — scanning passed',
+    'none found — gitleaks reports nothing',
+    'none found — the leak detection job passed',
+    'none found — clean scan on this head',
+    'none found — passed every scan',
+    'none found — no findings from the automated scanner',
+    'none found — secret detection passed'
+  ])('replaces %j', (summary) => {
+    expect(unregisteredSecretsLine(summary)).toBe(`none found — ${NOT_REGISTERED_LINE}; the reviewer read the change`)
+  })
+})
+
+describe('a clean claim where the check is registered', () => {
+  for (const status of ['absent', 'pending', 'fail'] as const) {
+    it(`is refused while the scan is ${status} and the claim cites no result`, () => {
+      const decision = decideCleanSecretsClaim('none found', {
+        registered: () => true,
+        read: () => ({ status }),
+        boundMs: 0
+      })
+      expect(decision.ok).toBe(false)
+    })
+  }
+})
+
+describe('readSecretScan where the repository registers no check', () => {
+  it('answers without asking for any workflow run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-scan-unregistered-'))
+    try {
+      const log = join(dir, 'gh.log')
+      const gh = join(dir, 'gh')
+      writeFileSync(gh, `#!/bin/sh\necho "$*" >> '${log}'\nprintf '%s' '${b64(OTHER_CHECK_CONFIG)}'\n`)
+      chmodSync(gh, 0o755)
+      const script = join(dir, 'read.ts')
+      const module = fileURLToPath(new URL('./review-post.ts', import.meta.url))
+      writeFileSync(
+        script,
+        `import { readSecretScan } from ${JSON.stringify(module)}\nprocess.stdout.write(JSON.stringify(readSecretScan(1, 'task/issue-1', '${HEAD}')))\n`
+      )
+      const { VINAYA_CI_CONFIG_PROBE_REF: _probe, ...env } = process.env
+      const run = spawnSync('bun', [script], {
+        cwd: CLI_ROOT,
+        encoding: 'utf8',
+        env: { ...env, PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' }
+      })
+      expect(run.stdout).toContain('{"status":"unregistered"}')
+      const calls = readFileSync(log, 'utf8')
+      expect(calls).toContain('contents/vinaya.config.json')
+      expect(calls).not.toContain('actions/')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('review post — the SECRETS line with and without a registered scan', () => {
+  let cwd: string
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'vinaya-review-post-registration-'))
+    writeGateCutoversConfig(cwd)
+  })
+  afterEach(() => {
+    rmSync(cwd, { recursive: true, force: true })
+  })
+
+  function post(defaultBranch: unknown, secrets: string, evidence: string | null): CliResult {
+    const stateDir = mkdtempSync(join(tmpdir(), 'gh-state-registration-'))
+    const { dir, env } = workingGhPath(stateDir, HEAD, 'daniboomerang', b64(defaultBranch))
+    const extra: string[] = []
+    if (evidence !== null) {
+      writeFileSync(join(cwd, 'secrets-evidence.txt'), evidence)
+      extra.push('--secrets-evidence-file', join(cwd, 'secrets-evidence.txt'))
+    }
+    try {
+      return runCli(
+        [
+          'review',
+          'post',
+          '--print-only',
+          '--role',
+          'security',
+          '--pr',
+          '1',
+          '--config-scan',
+          'not applicable',
+          '--secrets',
+          secrets,
+          ...extra,
+          '--task-id',
+          't',
+          '--model',
+          'm',
+          '--tokens-in',
+          '-',
+          '--tokens-out',
+          '-',
+          '--cost',
+          '-'
+        ],
+        { cwd, env: { ...process.env, ...env } }
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  }
+
+  const secretsLine = (r: CliResult): string => r.stdout.split('\n').find((line) => line.startsWith('SECRETS:')) ?? ''
+
+  for (const state of ['absent', 'pending', 'fail']) {
+    it(`registered: refuses a clean claim whose evidence shows the scan ${state}`, () => {
+      const r = post(REGISTERING_CONFIG, 'none found', `${HEAD} ${SECRET_SCAN_CHECK}: ${state}`)
+      expect(r.status).not.toBe(0)
+      expect(r.stderr).toContain('does not show a passing')
+    })
+  }
+
+  it('registered: refuses a clean claim with no evidence file', () => {
+    const r = post(REGISTERING_CONFIG, 'none found', null)
+    expect(r.status).not.toBe(0)
+    expect(r.stderr).toContain('no `--secrets-evidence-file` was given')
+  })
+
+  it.each([
+    ['none found', `SECRETS: none found — ${NOT_REGISTERED_LINE}`],
+    [
+      'none found — I read every changed line',
+      `SECRETS: none found — I read every changed line — ${NOT_REGISTERED_LINE}`
+    ],
+    [
+      `none found — ${SECRET_SCAN_CHECK} passed`,
+      `SECRETS: none found — ${NOT_REGISTERED_LINE}; the reviewer read the change`
+    ]
+  ])('not registered: accepts %j without an evidence file', (secrets, line) => {
+    const r = post(OTHER_CHECK_CONFIG, secrets, null)
+    expect(r.status).toBe(0)
+    expect(secretsLine(r)).toBe(line)
+    expect(secretsLine(r)).not.toContain('passed')
+    expect(secretsLine(r)).not.toContain('has not run yet')
+  })
+
+  it('not registered: refuses an evidence file that names the scan', () => {
+    const r = post(OTHER_CHECK_CONFIG, 'none found', `${HEAD} ${SECRET_SCAN_CHECK}: pass`)
+    expect(r.status).not.toBe(0)
+    expect(r.stderr).toContain('names a secret scan')
   })
 })
