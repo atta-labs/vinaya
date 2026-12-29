@@ -65,7 +65,7 @@ import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
-import { unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
+import { projectFieldFromBody, unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import { BACKTICKED_SPAN_RE, filePathOf } from '@harness/workflow/tools/task-contract/prose-facts.js'
@@ -191,8 +191,8 @@ export type VibeShipDeps = {
   /** The runtime folder the draft name's ship record is kept in. */
   runtimeDir: () => string
   remoteDefault: (cwd: string) => { branch: string; sha: string } | null
-  /** The registered projects (name and path) of the repository at `cwd`. */
-  projects: (cwd: string) => { name: string; path: string }[]
+  /** The registered projects (name and path) at a commit of the repository at `cwd`. */
+  projects: (cwd: string, commit: string) => Registry
   /** Starts the Planner's tool server, whose seat calls the real planner operations. */
   planner: (cwd: string) => PlannerSeatClient
   dispatch: typeof dispatchRole
@@ -449,15 +449,11 @@ export function installShipDependencies(checkout: string, runInstall: typeof run
   return runInstall('bun', ['install', '--frozen-lockfile'], checkout)
 }
 
-/** The registry rows of `.vinaya/projects.md` at the repository's top level, or none when it has no registry. */
-export function readRegisteredProjects(cwd: string): { name: string; path: string }[] {
-  const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
-  if (top === null) return []
-  try {
-    return parseRegistry(readFileSync(join(top, '.vinaya/projects.md'), 'utf8'))
-  } catch {
-    return []
-  }
+/** The registry rows at `commit`, or none when that tree has no registry. */
+export function readRegisteredProjects(cwd: string, commit: string): Registry {
+  const path = '.vinaya/projects.md'
+  if (!git(cwd, ['ls-tree', '--full-tree', commit, '--', path])) return []
+  return parseRegistry(git(cwd, ['show', `${commit}:${path}`]))
 }
 
 /**
@@ -760,13 +756,13 @@ function registerCommand(cwd: string): string {
 }
 
 /**
- * The projects the changed paths can belong to, for the draft, the approval and a later ship alike: the registry's,
- * or, when it holds none, the repository itself. Refused when no changed path belongs to a registered project, and
- * when there is none and the repository's name cannot be read.
+ * The draft and the frozen brief check project names against different trees. Use rows shared by both registries,
+ * or the rows of the only populated registry. The repository name stands in only when both registries are empty.
  */
-function shipProjects(deps: VibeShipDeps, changed: readonly string[]): Registry {
-  const registry = deps.projects(deps.cwd)
-  if (registry.length === 0) {
+function shipProjects(deps: VibeShipDeps, fit: Fit, changed: readonly string[]): Registry {
+  const branch = deps.projects(deps.cwd, fit.head)
+  const defaults = deps.projects(deps.cwd, fit.remoteSha)
+  if (branch.length === 0 && defaults.length === 0) {
     // Read only here: it costs a call to the code host.
     const name = repositoryProjectName(deps.readRepository())
     if (name === null) {
@@ -776,9 +772,17 @@ function shipProjects(deps: VibeShipDeps, changed: readonly string[]): Registry 
     }
     return [{ name, path: '.' }]
   }
+  const shared = branch.filter((row) => defaults.some((other) => row.name === other.name && row.path === other.path))
+  const registry = branch.length === 0 ? defaults : defaults.length === 0 ? branch : shared
   if (ownedProjects(registry, changed).length === 0) {
+    const branchOnly = defaults.length > 0 ? ownedProjects(branch, changed) : []
+    const registration =
+      branchOnly.length > 0
+        ? ` The branch registers ${branchOnly.map((name) => `\`${name}\``).join(', ')} for these paths without a matching registration on the default branch.`
+        : ''
+    const destination = defaults.length > 0 ? ' on the default branch first' : ''
     return refuse(
-      `No registered project owns a changed path (${changed.map((path) => `\`${path}\``).join(', ')}). Register the folder with \`${registerCommand(deps.cwd)}\` and commit it, then run the command again.`
+      `No registered project owns a changed path (${changed.map((path) => `\`${path}\``).join(', ')}).${registration} Register the folder with \`${registerCommand(deps.cwd)}\` and commit it${destination}, then run the command again.`
     )
   }
   return registry
@@ -1001,7 +1005,7 @@ async function draftAndReview(
     .split('\0')
     .filter(Boolean)
   // Settled before the Planner starts, so a ship with no project for its paths costs no Planner.
-  const registry = shipProjects(deps, changed)
+  const registry = shipProjects(deps, fit, changed)
   // An earlier ship record goes before the Planner starts: while it runs, no
   // record exists that an approving run could act on.
   rmSync(recordPath(deps, draft), { force: true })
@@ -1167,7 +1171,7 @@ export function vibePullRequestBody(input: {
     '',
     '## Decisions',
     '',
-    '- Written after the work: the branch was finished in a pair-programming session the Principal watched, and its Issue was drafted from the finished diff, checked as a whole and approved by the Principal before this pull request opened.',
+    'The branch was finished before the Issue was written. The Issue was drafted from the finished diff, checked as a whole and approved before this pull request opened.',
     '',
     '## Test plan',
     '',
@@ -1235,6 +1239,10 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       refuse(`The fingerprint ${fingerprint} is not the stored draft's (${checked.fingerprint}).`)
     }
     if (record.issue === undefined) {
+      const project = projectLine(shipProjects(deps, shipFit, changed), changed)
+      if (projectFieldFromBody(task.body).names.join(', ') !== project) {
+        refuse('The projects for the changed paths have changed since the Issue was drafted: draft it again.')
+      }
       const published = await approveAndPublish(seat, draft, fingerprint, 'the Issue', {
         out: deps.out,
         again: `vinaya vibe ship --approve ${fingerprint}`
@@ -1289,7 +1297,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     let project: string | undefined
     if (record.levelHead === shippedHead && shippedHead !== record.head) {
       const paths = changedBy(deps.cwd, fit.remoteSha, shippedHead)
-      project = projectLine(shipProjects(deps, paths), paths)
+      project = projectLine(shipProjects(deps, shipFit, paths), paths)
     }
     const pushed = () => {
       record.pushed = true
@@ -1408,7 +1416,7 @@ async function prepareLaterCommit(
 ): Promise<{ kind: 'stopped'; message: string } | { kind: 'ready'; body: string | null }> {
   const { record, path, n, fit, changed, fingerprint } = input
   record.checks = await requireFastChecks(deps, fit.head)
-  const { published, body, newlyProtected } = await levelledIssue(deps, { n, changed, adds: [] })
+  const { published, body, newlyProtected } = await levelledIssue(deps, { n, fit, changed, adds: [] })
   const printed = updateFingerprint(body, fit.head)
   if (newlyProtected.length > 0 && fingerprint !== printed) {
     record.stopFingerprints = [...new Set([...(record.stopFingerprints ?? []), printed])]
@@ -1458,7 +1466,7 @@ function listedFiles(body: string): string[] {
  */
 async function levelledIssue(
   deps: VibeShipDeps,
-  input: { n: number; changed: readonly string[]; adds: readonly string[] }
+  input: { n: number; fit: Fit; changed: readonly string[]; adds: readonly string[] }
 ): Promise<{ published: { title: string; body: string }; body: string; newlyProtected: string[] }> {
   const { n, changed, adds } = input
   const issue = await deps.readIssue(n)
@@ -1469,7 +1477,7 @@ async function levelledIssue(
   const outcomes = updatedOutcomes(objectives.ok ? objectives.objectives.map((o) => o.text) : [], adds)
   const body = composeVibeBody({
     record: { title: published.title, summary: boundaryAccount(published.body), objectives: outcomes },
-    registry: shipProjects(deps, changed),
+    registry: shipProjects(deps, input.fit, changed),
     changed,
     accountApproved: true
   })
@@ -1889,7 +1897,7 @@ async function updateShippedBranch(
   const changed = git(deps.cwd, ['diff', '--name-only', '--no-renames', '-z', fit.base, fit.head, '--'])
     .split('\0')
     .filter(Boolean)
-  const { published, body, newlyProtected } = await levelledIssue(deps, { n, changed, adds: input.adds })
+  const { published, body, newlyProtected } = await levelledIssue(deps, { n, fit, changed, adds: input.adds })
 
   const command = [
     `vinaya vibe ship --agent ${input.agent}`,
