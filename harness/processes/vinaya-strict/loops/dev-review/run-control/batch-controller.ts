@@ -441,8 +441,11 @@ const CAPTURED_OUTPUT = 'captured stderr:'
  */
 function refusalSaid(message: string): string {
   const at = message.indexOf(CAPTURED_OUTPUT)
-  return (at < 0 ? message : message.slice(at)).replace(/^\[[\d:.TZ-]+\] */gm, '')
+  return (at < 0 ? message : message.slice(at)).replace(LINE_CLOCK, '')
 }
+
+/** A clock that begins a line: a driver line's time of day, a runner line's ISO time, either one also in brackets. */
+const LINE_CLOCK = /^\[?(?:\d{4}-\d{2}-\d{2}T)?\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\]? +/gm
 
 /** The prefix of the line the Engine runner writes when it stops a start itself. */
 const RUNNER_STOP_PREFIX = 'run-engine: '

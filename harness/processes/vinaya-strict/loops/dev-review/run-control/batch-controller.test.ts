@@ -36,6 +36,7 @@ import {
   runBatchProcess
 } from './batch-controller'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { runPath } from '@harness/kernel/run-paths'
 import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
 import { decideBatch, NO_RUN } from './batch-eligibility'
@@ -2085,10 +2086,14 @@ describe('a refused batch start', () => {
 
     test('the same output returned at once and then late, with other line clocks, adds no second comment', async () => {
       const { told, extra } = telling()
-      let answer: () => Start = () => exited('[10:00:01] write gate refused')
+      // The line forms a task run writes to its error output: a driver line and a runner line.
+      const output = (at: string) =>
+        `${formatAgentLine('dev-review-loop', 'preparing', { now: new Date(at), unicode: false })}\n` +
+        `${new Date(at).toISOString()}  write gate refused`
+      let answer: () => Start = () => exited(output('2026-12-20T10:00:01.000Z'))
       const { state, controller } = heldBatch('claude', () => answer(), extra)
       await controller.tick()
-      answer = () => slow('[10:09:59] write gate refused\n')
+      answer = () => slow(`${output('2026-12-20T10:09:59.000Z')}\n`)
       state.digest = 'digest-2'
       expect(await outcomes(controller)).toEqual(['started'])
       expect(await outcomes(controller)).toEqual(['refused'])
