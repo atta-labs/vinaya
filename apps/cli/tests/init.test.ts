@@ -518,6 +518,64 @@ describe('vinaya init', () => {
   })
 })
 
+describe('planning.autoApprove at install', () => {
+  const readConfig = () => JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
+  const NOTE_PARTS = [
+    'turns `planning.autoApprove` on',
+    'corrects, approves, publishes and starts a reviewed plan without asking',
+    'GitHub login on the `principals` list',
+    'Set the key to `false` to turn it off.'
+  ]
+
+  it('writes it as true into the configuration of a project without one', async () => {
+    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    expect(readConfig().planning).toEqual({ autoApprove: true })
+  })
+
+  it('says so in the closing notes of the run that creates the file, and in its preview', async () => {
+    for (const args of [['--dry-run'], ['--yes']]) {
+      const out = await captureStdout(() => runInit(args, makeDeps()))
+      for (const part of NOTE_PARTS) expect(out).toContain(part)
+    }
+  })
+
+  it('says nothing of it when the configuration it made is already there', async () => {
+    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
+    expect(out).not.toContain('planning.autoApprove')
+  })
+
+  it('still says so when the code host refuses every label, since the next run will not', async () => {
+    const labels: LabelGateway = {
+      async exists() {
+        return false
+      },
+      async create() {
+        throw new Error('label refused')
+      }
+    }
+    const out = await captureStdout(async () => {
+      expect(await runInit(['--yes'], makeDeps({ labelGateway: () => labels }))).toBe(0)
+    })
+    for (const part of NOTE_PARTS) expect(out).toContain(part)
+  })
+
+  for (const [name, existing] of [
+    ['without the key', { checks: {} }],
+    ['with false', { planning: { autoApprove: false } }]
+  ] as const) {
+    it(`leaves an existing configuration ${name} as it was, and says nothing of it`, async () => {
+      writeFileSync(join(root, CONFIG_PATH), JSON.stringify(existing))
+      for (const args of [['--dry-run'], ['--yes']]) {
+        const out = await captureStdout(() => runInit(args, makeDeps()))
+        expect(out).not.toContain('planning.autoApprove')
+      }
+      const { managed: _managed, ...rest } = readConfig()
+      expect(rest).toEqual(existing)
+    })
+  }
+})
+
 describe('a missing Bun after an install', () => {
   it('prints the sentence only when Bun is missing, and installs and returns 0 either way', async () => {
     let code = -1

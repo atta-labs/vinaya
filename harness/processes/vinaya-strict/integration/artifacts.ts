@@ -169,6 +169,12 @@ function scaffoldFolderPlaceholder(folder: string, command: string): string {
 `
 }
 
+/** What `init` says when it creates the configuration, so nobody finds out from a build that did not ask. */
+export const AUTO_APPROVE_NOTE =
+  `${CONFIG_PATH} turns \`planning.autoApprove\` on: \`vinaya build <document>\` then corrects, approves, ` +
+  'publishes and starts a reviewed plan without asking.\n' +
+  'That needs your GitHub login on the `principals` list. Set the key to `false` to turn it off.'
+
 // ---------------------------------------------------------------------------
 // Starter ruleset — the seed for vinaya.config.json (no `managed`; the
 // installer injects the ownership manifest after applying every op).
@@ -180,6 +186,10 @@ export function starterConfig(): VinayaConfig {
     // hooks) and the CI guarantee are non-negotiable and deliberately
     // absent from the schema.
     rings: { ring1_forgeWriteInterception: true, ring2_asyncAudits: true },
+    // A new project starts with a reviewed plan approved by the configuration.
+    // It is written here, where the owner reads and commits it: an absent key
+    // still resolves to off, so an existing project changes nothing.
+    planning: { autoApprove: true },
     // `checks` starts EMPTY (2026-07-23 minimal-manifest re-ruling). init
     // ships no example checks and no example scripts: a starter config that
     // registered example `checks` was the only thing those scripts backed, and
