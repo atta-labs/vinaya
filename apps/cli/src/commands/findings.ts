@@ -2,7 +2,10 @@
  * `vinaya findings` — prints the findings observed in this repository's run summaries, each with the population its
  * count is judged against, then what was read to find them (`harness/kernel/telemetry/findings.md`).
  *
- * Read only. The summaries are collected, and the findings computed, by `readFindings` in
+ * Its four subcommands (`judge`, `plan`, `dismiss`, `reopen`) record a person's judgement of one finding. The program's
+ * entry hands in the function that runs one, so this file reaches no Log writer itself.
+ *
+ * The listing is read only. The summaries are collected, and the findings computed, by `readFindings` in
  * `harness/kernel/telemetry/findings-live.ts`: from the Log's local copy and, when the configuration names a Log
  * server, from that server. This command keeps the flags and the printing. It never runs the forge facts sync and
  * never writes an Issue, a comment, a Log event or a repository file; collecting writes the statistics layer's own
@@ -316,6 +319,14 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   deps.stdout(`${parts.join('\n\n')}\n`)
   return 0
 }
+
+/** Runs one judgement subcommand against this repository and sets the exit code. */
+export type JudgeRunner = (subcommand: 'judge' | 'plan' | 'dismiss' | 'reopen', args: string[]) => Promise<void>
+
+export const findingsJudgeCommand = (args: string[], run: JudgeRunner): Promise<void> => run('judge', args)
+export const findingsPlanCommand = (args: string[], run: JudgeRunner): Promise<void> => run('plan', args)
+export const findingsDismissCommand = (args: string[], run: JudgeRunner): Promise<void> => run('dismiss', args)
+export const findingsReopenCommand = (args: string[], run: JudgeRunner): Promise<void> => run('reopen', args)
 
 export async function findingsCommand(args: string[], newestProposals?: NewestProposalsReader): Promise<void> {
   process.exitCode = await runFindings(args, {

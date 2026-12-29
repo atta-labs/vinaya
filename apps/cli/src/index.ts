@@ -17,6 +17,7 @@ import {
   runBatch,
   runBuild,
   runCouncil,
+  runFindingsJudge,
   runPause,
   runTaskContinue,
   runVibeCheck,
@@ -167,7 +168,18 @@ try {
       break
     }
     case 'findings': {
-      await (await import('./commands/findings.js')).findingsCommand(args, newestProposals)
+      const [subcommand, ...rest] = args
+      if (subcommand === 'judge') {
+        await (await import('./commands/findings.js')).findingsJudgeCommand(rest, runFindingsJudge)
+      } else if (subcommand === 'plan') {
+        await (await import('./commands/findings.js')).findingsPlanCommand(rest, runFindingsJudge)
+      } else if (subcommand === 'dismiss') {
+        await (await import('./commands/findings.js')).findingsDismissCommand(rest, runFindingsJudge)
+      } else if (subcommand === 'reopen') {
+        await (await import('./commands/findings.js')).findingsReopenCommand(rest, runFindingsJudge)
+      } else {
+        await (await import('./commands/findings.js')).findingsCommand(args, newestProposals)
+      }
       break
     }
     case 'council': {

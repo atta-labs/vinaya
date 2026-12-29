@@ -10,6 +10,11 @@ import { DEFAULT_THRESHOLDS, type Finding, type FindingsCoverage } from '@harnes
 import { newestProposals } from '@harness/workflow/integration/council-command'
 import { decideProposal, storeProposal } from '@harness/workflow/tools/council/store'
 import type { StatsPlace } from '@harness/kernel/telemetry/statistics-live'
+import { type JudgeDeps, runFindingsJudge } from '@harness/workflow/integration/findings-judge-command'
+import { judgementsOf } from '@harness/kernel/telemetry/findings/judgements'
+import { collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
+import { createRunRecorder } from '@harness/kernel/log/run-recorder'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 const root = mkdtempSync(join(tmpdir(), 'findings-command-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -636,6 +641,214 @@ describe('short list', () => {
     expect(result.findings.map(({ key }) => key)).not.toContain('stop-time:behind')
     expect(result.findings.filter(({ kind }) => kind === 'stop-time')).toHaveLength(7)
     expect(result.findings.find(({ key }) => key === 'stop-time:loss-0')?.cost.minutes).toEqual(known(10.25))
+  })
+})
+
+describe('a person judges, plans, dismisses and reopens a finding', () => {
+  const KEY = 'check-refusal:no-push:branch protected'
+  const FINDING = { kind: 'check-refusal', key: KEY }
+  const OBSERVED = () => [refused('a'), refused('b'), run('c')]
+
+  async function judging(summaries: RunSummary[] = OBSERVED()) {
+    const h = await harness(summaries, { server: false })
+    const runtimeDir = join(h.base, 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    const logged: Parameters<JudgeDeps['log']>[0][] = []
+    let tick = 0
+    const deps: JudgeDeps = {
+      place: h.deps.place,
+      config: h.deps.config,
+      env: h.deps.env,
+      fetch: h.deps.fetch,
+      runtimeDir: async () => runtimeDir,
+      // Recording off: the Log gives no event id.
+      log: (record) => {
+        logged.push(record)
+        return undefined
+      },
+      gitUserName: () => 'Ada',
+      now: () => new Date(Date.UTC(2026, 11, 10, 0, 0, tick++)),
+      stdout: h.deps.stdout,
+      stderr: h.deps.stderr
+    }
+    const read = async () => judgementsOf(await createStatisticsStore(h.place.storeDir).findingRecords(), FINDING)
+    return { ...h, judge: deps, runtimeDir, logged, read }
+  }
+
+  const proposalFor = (runtimeDir: string, finding: { kind: string; key: string }) =>
+    storeProposal(
+      runtimeDir,
+      {
+        finding: finding as Finding,
+        coverage: {} as FindingsCoverage,
+        runs: { behind: 1, read: [], unreadable: [] },
+        established: false,
+        cause: null,
+        kind: null,
+        change: null,
+        expectedEffect: null,
+        missingEvidence: 'more',
+        against: [],
+        citations: [],
+        agent: 'codex',
+        model: null,
+        commit: 'c',
+        date: '2026-12-02T00:00:00.000Z'
+      },
+      new Date('2026-12-02T00:00:00.000Z')
+    )
+
+  test('with recording off a judgement is read back at once from the local store', async () => {
+    const h = await judging()
+    expect(await runFindingsJudge('judge', [KEY, '--noise', '--reason', 'flaky'], h.judge)).toBe(0)
+    expect((await h.read()).valid).toMatchObject({ value: 'noise', name: 'Ada', reason: 'flaky', unlogged: true })
+    expect(await runFindingsJudge('judge', [KEY, '--real', '--reason', 'seen again'], h.judge)).toBe(0)
+    expect((await h.read()).valid?.value).toBe('real')
+    expect(h.logged[0]).toEqual({ ...FINDING, judged: 'valid', value: 'noise', name: 'Ada', reason: 'flaky' })
+    expect(h.out.join('')).toContain('kept on this machine only')
+    expect(h.out.join('')).toContain(`Finding ${KEY}: real by Ada.`)
+  })
+
+  test('plan links several tasks, dismiss dismisses and reopen ends the earlier links', async () => {
+    const h = await judging()
+    const proposal = proposalFor(h.runtimeDir, FINDING)
+    expect(await runFindingsJudge('plan', [KEY, '--task', '41'], h.judge)).toBe(0)
+    expect(await runFindingsJudge('plan', [KEY, '--task', '42', '--proposal', proposal.id], h.judge)).toBe(0)
+    expect((await h.read()).links).toEqual([
+      { issue: 41, proposalId: null },
+      { issue: 42, proposalId: proposal.id }
+    ])
+    expect(h.logged[1]).toMatchObject({ judged: 'state', value: 'planned', issue: 42, proposalId: proposal.id })
+
+    expect(await runFindingsJudge('dismiss', [KEY, '--reason', 'not worth it'], h.judge)).toBe(0)
+    expect((await h.read()).dismissed).toBe(true)
+    expect(await runFindingsJudge('reopen', [KEY, '--reason', 'it grew'], h.judge)).toBe(0)
+    expect(await h.read()).toMatchObject({ dismissed: false, links: [] })
+    expect(h.logged).toHaveLength(4)
+    // Nothing but the store and the proposal folder: no Issue, run or repository file is written.
+    expect(readdirSync(h.base).sort()).toEqual(['logs', 'runtime', 'statistics'])
+    expect(readdirSync(h.place.folder)).toEqual([])
+    expect(h.requests).toEqual([])
+  })
+
+  test('without a Git user name the command is refused and nothing is recorded', async () => {
+    for (const name of [undefined, '  ']) {
+      const h = await judging()
+      h.judge.gitUserName = () => name
+      expect(await runFindingsJudge('dismiss', [KEY, '--reason', 'r'], h.judge)).toBe(1)
+      expect(h.err.join('')).toContain('no Git user name is set')
+      expect([h.logged, await createStatisticsStore(h.place.storeDir).findingRecords()]).toEqual([[], []])
+    }
+  })
+
+  test('an unknown key, an unknown proposal and the proposal of another finding are refused', async () => {
+    const h = await judging()
+    const other = proposalFor(h.runtimeDir, { kind: 'check-refusal', key: 'check-refusal:other:reason' })
+    for (const [args, message] of [
+      [['check-refusal:nope', '--task', '1'], 'no finding is observed under the key'],
+      [[KEY, '--task', '1', '--proposal', 'missing'], 'no proposal "missing" is stored'],
+      [[KEY, '--task', '1', '--proposal', other.id], 'belongs to another finding']
+    ] as const) {
+      h.err.length = 0
+      expect(await runFindingsJudge('plan', args, h.judge)).toBe(1)
+      expect(h.err.join('')).toContain(message)
+    }
+    expect(h.logged).toEqual([])
+  })
+
+  test('a wrong command line is refused with its usage', async () => {
+    const h = await judging()
+    for (const [subcommand, args] of [
+      ['judge', [KEY, '--reason', 'r']],
+      ['judge', [KEY, '--real', '--noise', '--reason', 'r']],
+      ['judge', [KEY, '--real']],
+      ['plan', [KEY]],
+      ['plan', [KEY, '--task', 'x']],
+      ['plan', [KEY, '--task', '0']],
+      ['dismiss', [KEY, '--reason', ' ']],
+      ['reopen', ['--reason', 'r']],
+      ['reopen', [KEY, '--reason', 'r', '--task', '1']]
+    ] as const) {
+      h.err.length = 0
+      expect(await runFindingsJudge(subcommand, args, h.judge)).toBe(1)
+      expect(h.err.join('')).toContain(`usage: vinaya findings ${subcommand}`)
+    }
+    expect(h.logged).toEqual([])
+  })
+
+  test('a finding last seen before the default seven days is accepted by its key', async () => {
+    const old = (id: string) => ({ ...refused(id), startedAt: known('2026-11-01T00:00:00.000Z') })
+    const h = await judging([old('a'), old('b'), run('c')])
+    expect(await runFindings(['--json'], h.deps)).toBe(0)
+    expect(h.out.join('')).not.toContain(KEY)
+    expect(await runFindingsJudge('judge', [KEY, '--real', '--reason', 'r'], h.judge)).toBe(0)
+    expect((await h.read()).valid?.value).toBe('real')
+  })
+
+  test('an unwritable store is reported and the command ends with an error', async () => {
+    const h = await judging()
+    writeFileSync(join(h.place.storeDir, 'finding-records'), 'a file')
+    expect(await runFindingsJudge('judge', [KEY, '--real', '--reason', 'r'], h.judge)).toBe(1)
+    expect(h.err.join('')).toContain('the statistics store could not be written')
+    expect(h.out.join('')).not.toContain('by Ada')
+  })
+
+  test('with recording on, collecting the local copy finds one record under the event id of the written one', async () => {
+    const h = await judging()
+    const logs = join(h.base, 'recorded')
+    mkdirSync(logs)
+    const recorder = createRunRecorder({
+      runId: () => 'findings-judge',
+      workRef: () => undefined,
+      repository: () => 'o/r',
+      place: (repository) => ({ folder: logs, repository }),
+      processIdentity: () => undefined,
+      sender: () => ({ request: () => {}, remember: () => {}, drain: async () => {} }),
+      environment: () => ({}),
+      home: () => root,
+      // Outside the log folder: a log folder inside the working repository is refused.
+      cwd: () => mkdtempSync(join(root, 'recorder-cwd-')),
+      onError: (error) => {
+        throw error
+      }
+    })
+    let written: string | undefined
+    h.judge.log = (record) => {
+      written = recorder.handle()?.finding.judged(record)
+      return written
+    }
+    expect(await runFindingsJudge('judge', [KEY, '--real', '--reason', 'r'], h.judge)).toBe(0)
+    await recorder.drain()
+    const folder = join(logs, 'o-r')
+    await collectSummaries({ folder, storeDir: h.place.storeDir })
+    const eventIds = async (storeDir: string) =>
+      (await createStatisticsStore(storeDir).findingRecords()).map((r) => r.eventId)
+    expect(written).toBeDefined()
+    expect(await eventIds(h.place.storeDir)).toEqual([written as string])
+    // The local copy holds that record, so it was the collect that did not add it again.
+    const fresh = join(h.base, 'fresh')
+    await collectSummaries({ folder, storeDir: fresh })
+    expect(await eventIds(fresh)).toEqual([written as string])
+  })
+
+  test('the typed subcommands reach their own parser', () => {
+    const home = mkdtempSync(join(root, 'typed-'))
+    for (const subcommand of ['judge', 'plan', 'dismiss', 'reopen']) {
+      const result = spawnSyncBudgeted(
+        'bun',
+        [join(import.meta.dir, '..', 'src', 'index.ts'), 'findings', subcommand],
+        { cwd: home, encoding: 'utf8', env: { ...stripVinayaEnv(), HOME: home } }
+      )
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(`usage: vinaya findings ${subcommand}`)
+    }
+  })
+
+  test('the command source reaches neither an Issue nor a run', async () => {
+    const source = await Bun.file(
+      join(import.meta.dir, '../../../harness/processes/vinaya-strict/integration/findings-judge-command.ts')
+    ).text()
+    expect(source).not.toMatch(/code-host\/github\/(?!resolve-repo)|syncForge|liveSweep|dispatch|loops\/|asyncGh/)
   })
 })
 

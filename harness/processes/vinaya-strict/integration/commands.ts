@@ -451,6 +451,63 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'findings judge',
+    needs: [],
+    description: 'Record under your Git user name whether a finding is real or noise',
+    flags: [
+      { flag: '<key>', description: 'The key `vinaya findings` shows for the finding' },
+      { flag: '--real', description: 'The finding is a real problem' },
+      { flag: '--noise', description: 'The finding is noise; give exactly one of `--real` and `--noise`' },
+      { flag: '--reason <text>', description: 'Why; required' }
+    ],
+    details: [
+      'The key has to name a finding over all recorded runs. The judgement is written to the Log and kept in the statistics store at once, also with recording off. It is refused without a Git user name, and ends with an error when the store cannot be written.',
+      'It reads and writes no Issue, changes no code and starts no run.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'findings plan',
+    needs: [],
+    description: 'Link a task to a finding by its Issue number',
+    flags: [
+      { flag: '<key>', description: 'The key `vinaya findings` shows for the finding' },
+      { flag: '--task <issue number>', description: "The task's Issue number; the Issue is not read" },
+      { flag: '--proposal <id>', description: 'A council proposal of this finding, whose cause the task repairs' }
+    ],
+    details: [
+      'More than one task can be linked. The key has to name a finding over all recorded runs, and a proposal of another finding is refused. The link is stored under your Git user name, written to the Log and kept in the statistics store.',
+      'It reads and writes no Issue, changes no code and starts no run.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'findings dismiss',
+    needs: [],
+    description: 'Dismiss a finding, with a reason, under your Git user name',
+    flags: [
+      { flag: '<key>', description: 'The key `vinaya findings` shows for the finding' },
+      { flag: '--reason <text>', description: 'Why; required' }
+    ],
+    details: [
+      'Writes one record to the Log and keeps it in the statistics store. `vinaya findings reopen` opens the finding again.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'findings reopen',
+    needs: [],
+    description: 'Open a finding again; the task links made before no longer count',
+    flags: [
+      { flag: '<key>', description: 'The key `vinaya findings` shows for the finding' },
+      { flag: '--reason <text>', description: 'Why; required' }
+    ],
+    details: [
+      'Writes one record under your Git user name to the Log and keeps it in the statistics store. Whether the finding was judged real or noise stays as it was.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'council investigate',
     needs: [],
     description:
