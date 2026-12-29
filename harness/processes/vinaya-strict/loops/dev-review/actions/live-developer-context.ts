@@ -1,6 +1,15 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { taskControlDir } from '@harness/kernel/isolation/worker-boundary.js'
 import {
@@ -1153,7 +1162,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       ) {
         const proof = pushTraceProof(publicationTracePath(root, task, engine, pending, branch, headBefore), pending)
         // A known refusal, or a push that never started sending, permits a Developer to commit the fix as a new intent.
-        if (provesNothingSent(proof)) pending = null
+        // A stopped lease push does not: its head is a rebased one, which goes back before the next turn instead.
+        const stoppedLeasePush = pending === 'branch-lease-push' && proof === 'interrupted'
+        if (provesNothingSent(proof) && !stoppedLeasePush) pending = null
       }
       if (params.reconcileOnly && (pending === null || headBefore !== remoteHeadBefore))
         return {
@@ -1396,6 +1407,14 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             sha: rebased.head,
             touchedPaths: rebasedPaths.filter((path) => !generated.has(path))
           }
+          // Written down before the push: a push stopped with the computer leaves only this to go back to.
+          if (engine && remoteHeadBefore !== null)
+            writeLeaseRebase(root, task, {
+              before: localHead,
+              rebased: rebased.head,
+              trace: publicationTracePath(root, task, engine, 'branch-lease-push', branch, rebased.head),
+              remoteUrl: engine.remoteUrl
+            })
           const push = engine
             ? governedPush(
                 rebasedInput,
@@ -1418,6 +1437,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             // Developer published from, so the recorded head and base
             // still describe it and the next publication starts over.
             const restored = d.restoreWorktreeHead(worktree, localHead)
+            if (restored) removeLeaseRebase(root, task)
             const restoreNote = restored
               ? ''
               : `; the worktree could not be moved back from the rebased ${rebased.head} to ${localHead}, so run \`git reset --keep ${localHead}\` before publishing again`
@@ -1435,6 +1455,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           // The rebased head landed on the tip: re-record the head and the
           // base there, as the fast-forward rule does, so the next
           // publication check compares against them.
+          removeLeaseRebase(root, task)
           state.turnPreHead = rebased.head
           intendedHead = rebased.head
           state.publicationExpectedBase = tip
@@ -1850,7 +1871,8 @@ export async function resolvePublicationBase(
  * merge is logged with the old and new head; a conflict is aborted by the merge
  * step, leaving the branch as it was, and its files come back for the turn's
  * prompt. A conflict the Developer's sandbox cannot start is left open by the
- * merge step instead. Never throws, rebases, resets or pushes.
+ * merge step instead. Never rebases or pushes. Its one reset, and its one throw, come before the merge: a branch
+ * left rebased by a stopped lease push goes back first.
  */
 export function mergeMovedDefaultBranch(scope: LivePublicationScope): { conflictFiles: string[] | null } {
   return { conflictFiles: mergeMovedDefaultBranchReport(scope).conflictFiles }
@@ -1890,12 +1912,87 @@ export type DefaultBranchMergeReport = {
   unwritableFiles: string[] | null
 }
 
+/** What is written down before a rebased branch is pushed with a lease, in the task's control files. */
+type LeaseRebase = {
+  /** The branch's own commit before the rebase. */
+  before: string
+  /** The rebased commit the push names. */
+  rebased: string
+  /** The push's trace file. */
+  trace: string
+  remoteUrl: string | null
+}
+
+const leaseRebasePath = (runtimeRoot: string, task: number): string =>
+  join(taskControlDir(runtimeRoot, task), 'lease-push-before-rebase.json')
+
+function writeLeaseRebase(runtimeRoot: string, task: number, record: LeaseRebase): void {
+  const path = leaseRebasePath(runtimeRoot, task)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(`${path}.tmp`, JSON.stringify(record))
+  renameSync(`${path}.tmp`, path)
+}
+
+function readLeaseRebase(runtimeRoot: string, task: number): LeaseRebase | null {
+  try {
+    const record = JSON.parse(readFileSync(leaseRebasePath(runtimeRoot, task), 'utf8')) as Partial<LeaseRebase>
+    return typeof record.before === 'string' && typeof record.rebased === 'string' && typeof record.trace === 'string'
+      ? { before: record.before, rebased: record.rebased, trace: record.trace, remoteUrl: record.remoteUrl ?? null }
+      : null
+  } catch {
+    return null
+  }
+}
+
+function removeLeaseRebase(runtimeRoot: string, task: number): void {
+  rmSync(leaseRebasePath(runtimeRoot, task), { force: true })
+}
+
+/**
+ * A lease push stopped during its pre-push hook sent nothing, so the worktree goes back to the commit it had before
+ * the rebase, as after a refused one. Only while the worktree is at the very commit that push named and the remote
+ * does not hold it. Throws when the remote cannot be read or changed files stand in the way, so the run stops.
+ */
+function goBackAfterStoppedLeasePush(scope: LivePublicationScope): void {
+  const { d, task, branch, repo, worktree, runtimeRoot, loopLogPath } = scope
+  const record = readLeaseRebase(runtimeRoot, task)
+  if (record === null || !existsSync(worktree)) return
+  const head = d.readWorktreeHead(worktree)
+  // Already back, and stopped before the record was removed.
+  if (head === record.before) {
+    removeLeaseRebase(runtimeRoot, task)
+    return
+  }
+  if (head !== record.rebased || pushTraceProof(record.trace, 'branch-lease-push') !== 'interrupted') return
+  const remoteUrl = record.remoteUrl ?? (repo ? `https://github.com/${repo.owner}/${repo.repo}.git` : null)
+  if (remoteUrl === null) throw new Error(`no address of the remote is known to read ${branch} from`)
+  const remote = execFileSync('git', ['ls-remote', remoteUrl, `refs/heads/${branch}`], {
+    // A folder no Developer can put a repository in, whose settings git would obey.
+    cwd: '/',
+    encoding: 'utf8',
+    timeout: 30_000,
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).split(/\s+/)[0]
+  if (remote === record.rebased) return
+  if (!d.restoreWorktreeHead(worktree, record.before))
+    throw new Error(
+      `interrupted publication of ${record.rebased}: the branch could not go back to ${record.before} without losing changed files`
+    )
+  removeLeaseRebase(runtimeRoot, task)
+  appendDriverLine(
+    loopLogPath,
+    `A push with a lease was stopped before it sent anything; ${branch} went back to its commit before the rebase (${record.rebased} → ${record.before})`,
+    'done'
+  )
+}
+
 /**
  * `mergeMovedDefaultBranch` with what the Engine runner also needs: whether the merge it made or started changed a
- * dependency input of the worktree, a merge left open, and the conflicting files the Developer may not write. Never
- * throws.
+ * dependency input of the worktree, a merge left open, and the conflicting files the Developer may not write. Throws
+ * only where a stopped lease push cannot be settled.
  */
 export function mergeMovedDefaultBranchReport(scope: LivePublicationScope): DefaultBranchMergeReport {
+  goBackAfterStoppedLeasePush(scope)
   const { d, repo, worktree, branch, loopLogPath, agent } = scope
   const none: DefaultBranchMergeReport = {
     conflictFiles: null,
@@ -2087,7 +2184,16 @@ export function publicationNeedsSettlement(
   const operation = pendingPushOperation(root, task, branch, sha)
   if (!operation) return false
   const proof = pushTraceProof(publicationTracePath(root, task, engine, operation, branch, sha), operation)
-  return !provesNothingSent(proof)
+  if (!provesNothingSent(proof)) return true
+  if (operation !== 'branch-lease-push' || proof !== 'interrupted') return false
+  // A stopped lease push leaves a rebased head: without the commit written down before it, or with the remote already
+  // holding that head or unread, it is still to be settled.
+  if (readLeaseRebase(root, task)?.rebased !== sha) return true
+  try {
+    return engine.readHead() === sha
+  } catch {
+    return true
+  }
 }
 
 /** Whether the trace proves that the push changed nothing on the remote branch. */
@@ -2116,15 +2222,14 @@ function publicationTracePath(
  * - `unstarted`: the root push session exited non-zero before its pre-push hook ever started. Git runs
  *   that hook before it sends any object or ref update, so this proves no remote write happened —
  *   a push that failed to authenticate or connect, for example;
- * - `interrupted`: a plain push whose git process is gone, stopped while its pre-push hook ran: neither the
- *   hook nor git has an exit in the trace. Git records the hook's exit before it sends anything, so nothing was
- *   sent. A lease push is never judged so;
- * - `null`: nothing provable (a hook with no exit while git may still run or for a lease push, a missing or
- *   partial trace).
+ * - `interrupted`: a push, plain or with a lease, whose git process is gone, stopped while its pre-push hook ran:
+ *   neither the hook nor git has an exit in the trace. Git records the hook's exit before it sends anything, so
+ *   nothing was sent;
+ * - `null`: nothing provable (a hook with no exit while git may still run, a missing or partial trace).
  */
 export function pushTraceProof(
   path: string,
-  /** The push the trace is of; only a plain push can be proven `interrupted`. */
+  /** The push the trace is of; only a named one can be proven `interrupted`. */
   operation?: PushOperation,
   isPidAlive: (pid: number) => boolean = defaultIsPidAlive
 ): PushProof {
@@ -2165,7 +2270,7 @@ export function pushTraceProof(
     }
   }
   if (proof === null && hook === undefined && rootExit !== undefined && rootExit !== 0) return 'unstarted'
-  if (operation === 'branch-push' && hook !== undefined && !hookEnded && rootExit === undefined) {
+  if (operation !== undefined && hook !== undefined && !hookEnded && rootExit === undefined) {
     // A git session identifier ends with `-P` and the process number in hexadecimal.
     const pid = session?.match(/-P([0-9a-f]+)$/i)?.[1]
     if (pid !== undefined && !isPidAlive(Number.parseInt(pid, 16))) return 'interrupted'
@@ -2276,8 +2381,9 @@ function pushTaskBranchThroughBroker(
     // can retry it, and only while the remote does not already hold the intended SHA.
     if (recovering && operation === 'branch-push' && !engine.recoveryOnly && proof === 'refused' && head !== input.sha)
       return { outcome: 'absent' }
-    // A push that exited before its pre-push hook started sent nothing, whatever the operation, and so did a
-    // plain push stopped during that hook: retry it while the remote does not already hold the intended SHA.
+    // A push that exited before its pre-push hook started sent nothing, whatever the operation, and so did one
+    // stopped during that hook: retry it while the remote does not already hold the intended SHA. A lease push is
+    // retried only by a call that names its lease again.
     if (recovering && !engine.recoveryOnly && (proof === 'unstarted' || proof === 'interrupted') && head !== input.sha)
       return { outcome: 'absent' }
     return {
