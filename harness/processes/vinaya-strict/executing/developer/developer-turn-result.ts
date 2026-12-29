@@ -450,6 +450,22 @@ export type RefusalReceipt = {
   message?: string
 }
 
+/**
+ * The reason of the one publication refusal that names paths outside the Surface, which the ruling that continued the
+ * run does not widen: only a `widen-surface` ruling lets those paths publish.
+ */
+export const OUTSIDE_SURFACE_UNRULED_REASON = 'outside-surface-unruled'
+
+/**
+ * Whether the newest publication or ruling line of the ledger is a publication refused for such paths, so that a
+ * request to widen the Surface is one the Principal must answer. Lines of other tools and of refused questions decide
+ * nothing.
+ */
+export function publicationAwaitsWidenRuling(receipts: readonly RefusalReceipt[]): boolean {
+  const newest = [...receipts].reverse().find((r) => r.kind === 'ruling' || r.tool === 'publish_changes')
+  return newest?.kind === 'tool_refusal' && newest.reason === OUTSIDE_SURFACE_UNRULED_REASON
+}
+
 /** The most characters of a refusal's message the ledger keeps. */
 export const KEPT_REFUSAL_MESSAGE_LIMIT = 2000
 

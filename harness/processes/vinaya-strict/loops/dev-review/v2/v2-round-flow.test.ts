@@ -11,7 +11,11 @@ import {
   refusalLedgerPath,
   type TaskInput
 } from '@harness/workflow/executing/actions'
-import { tallyRefusals, type RefusalReceipt } from '@harness/workflow/executing/developer/developer-turn-result'
+import {
+  OUTSIDE_SURFACE_UNRULED_REASON,
+  tallyRefusals,
+  type RefusalReceipt
+} from '@harness/workflow/executing/developer/developer-turn-result'
 import { BESIDE_NOTE_V2 } from '@harness/workflow/executing/developer-prompt'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { writeRunLifecycleEvent } from '../driver/driver-lifecycle'
@@ -510,6 +514,35 @@ for (const agent of AGENTS) {
         (record) => record.sendBack?.kind === 'correction'
       )
       expect(correction?.sendBack.failures.join(' ')).toContain('Edit and publish it')
+    })
+
+    test('asked again after the publication was refused for that path pauses with the question', async () => {
+      const question = 'May I edit `packages/log/src/a.ts`?'
+      const observed = await runV2(agent, {
+        developer: (attempt, world) => {
+          const turn = reporting(
+            () => widening(question),
+            (n) => n === 1
+          )(attempt, world)
+          if (attempt === 1) return turn
+          // The correction turn publishes as it was told, and the publication is refused.
+          return {
+            ...turn,
+            act: () =>
+              appendRefusalReceipt(refusalLedgerPath(world.runtimeDir, TASK), {
+                id: 'refused-publication',
+                kind: 'tool_refusal',
+                tool: 'publish_changes',
+                check: 'scope-boundary',
+                reason: OUTSIDE_SURFACE_UNRULED_REASON
+              })
+          }
+        }
+      })
+      expect(observed.outcome).toBe('pause:escalation')
+      expect(observed.spawns.developer).toBe(2)
+      const ledger = readRefusalReceipts(refusalLedgerPath(observed.world.runtimeDir, TASK))
+      expect(ledger.map((receipt) => receipt.check)).toEqual(['widen-not-needed', 'scope-boundary'])
     })
 
     test('that also offers amend_brief and stop_task for ordinary paths is corrected, never paused', async () => {
