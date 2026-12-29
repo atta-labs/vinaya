@@ -325,7 +325,9 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
               valid: own === undefined ? 'unknown' : own.valid,
               state: own?.state ?? { name: 'unknown', words: UNREAD_STATE },
               linkedTasks: own?.linkedTasks ?? null,
-              history: own?.history ?? null
+              history: own?.history ?? null,
+              // A history without every stored proposal may lack an investigation, and says so.
+              investigationsRead: proposals?.unreadable === 0
             }
             const newest = proposalOf(finding)
             if (newest === undefined) return shown

@@ -833,6 +833,14 @@ describe('a person judges, plans, dismisses and reopens a finding', () => {
     expect(await runFindings(['--json'], h.deps)).toBe(0)
     const found = (JSON.parse(h.out.join('')) as { findings: Judged[] }).findings[0]
     expect(found?.history.flatMap((entry) => entry.proposalId ?? []).sort()).toEqual([older.id, newer.id].sort())
+    expect(found).toMatchObject({ investigationsRead: true })
+
+    writeFileSync(join(h.runtimeDir, 'council', `${newer.id}.json`), 'not json')
+    h.out.length = 0
+    expect(await runFindings(['--json'], h.deps)).toBe(0)
+    expect((JSON.parse(h.out.join('')) as { findings: Judged[] }).findings[0]).toMatchObject({
+      investigationsRead: false
+    })
   })
 
   test('the default seven days show a state that only older runs and an older merge can give', async () => {

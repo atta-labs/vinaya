@@ -234,7 +234,7 @@ A merged state's words say `not seen since the task was merged`, with the date a
 
 **History**, oldest first: when the finding was first seen, each stored investigation of it, each judgement with its name and reason, the recorded merge of each task ever linked to it and, when a later run showed it after the last merge of a counted finding, that return.
 
-`vinaya findings` prints `valid` (`real`, `noise` or `not judged`) and the state of every finding it lists, in the short list and with `--all`. Each finding of `--json` carries `valid` (`null` when not judged), `state`, `linkedTasks` and `history`. When the stored judgements cannot be read, `valid` and `state` read `unknown`.
+`vinaya findings` prints `valid` (`real`, `noise` or `not judged`) and the state of every finding it lists, in the short list and with `--all`. Each finding of `--json` carries `valid` (`null` when not judged), `state`, `linkedTasks`, `history` and `investigationsRead`, which is `false` when a stored proposal could not be read, so the history may lack an investigation. When the stored judgements cannot be read, `valid` and `state` read `unknown`.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/state.ts contains:export function findingStates( -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/state.ts contains:affected * later >= expected * old -->
