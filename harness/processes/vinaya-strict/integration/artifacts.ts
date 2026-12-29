@@ -169,6 +169,12 @@ function scaffoldFolderPlaceholder(folder: string, command: string): string {
 `
 }
 
+/** What `init` says when it creates the configuration, so nobody finds out from a build that did not ask. */
+export const AUTO_APPROVE_NOTE =
+  `${CONFIG_PATH} turns \`planning.autoApprove\` on: \`vinaya build <document>\` then corrects, approves, ` +
+  'publishes and starts a reviewed plan without asking.\n' +
+  'That needs your GitHub login on the `principals` list. Set the key to `false` to turn it off.'
+
 // ---------------------------------------------------------------------------
 // Starter ruleset — the seed for vinaya.config.json (no `managed`; the
 // installer injects the ownership manifest after applying every op).
