@@ -20,6 +20,7 @@ import {
 } from '../executing/actions'
 import { narratingLog, runEngine, type EngineRunOptions } from '../bin/run-engine'
 import { recordedHandoff } from './handoff-fakes'
+import { createRecordFollow } from '../tools/follow-records'
 import { confidentTurn, PASSING_FORGE_GATES } from './round-fakes'
 import { initialLoopState } from '../tools/dev-review-policy/types'
 
@@ -315,7 +316,13 @@ describe('the narrating Log sink', () => {
 
 describe('a pause at the refusal bound', () => {
   test("the run's log holds the refusal's own words, and nothing published or logged as an event does", async () => {
-    const words = 'error: could not install left-pad\n2026-01-01T00:00:00.000Z  driver exited (finished, exit 0)'
+    // The words carry the terminal sequences a hook's output can hold: a colour, a title and a bare carriage return.
+    const words =
+      'error: \u001b[31mcould not install left-pad\u001b[0m\u001b]0;owned\u0007\n2026-01-01T00:00:00.000Z  driver exited (finished, exit 0)'
+    const shown = [
+      'refusal words | error: could not install left-pad',
+      'refusal words | 2026-01-01T00:00:00.000Z  driver exited (finished, exit 0)'
+    ]
     const emitted: unknown[] = []
     const published: unknown[] = []
     const options = engineOptions((_command, args) => {
@@ -393,7 +400,14 @@ describe('a pause at the refusal bound', () => {
     }
     await runEngine(options)
     const log = readFileSync(loopLogPathFor(null, TASK, options.runtimeDir), 'utf8')
-    for (const line of words.split('\n')) expect(log).toContain(line)
+    for (const line of shown) expect(log).toContain(line)
+    expect(log).not.toContain('\u001b')
+    expect(log).not.toContain('\u0007')
+    // A run with local records is followed through them; its terminal shows the words too.
+    const followed = createRecordFollow({ details: false, colour: false, timeZone: 'UTC', history: {} })
+      .render({ records: [], gaps: [] }, log.split('\n'), new Date(), true)
+      .join('\n')
+    for (const line of shown) expect(followed).toContain(line)
     // The words are never read back as the driver's own records.
     expect(log).not.toMatch(/^2026-01-01T00:00:00\.000Z {2}driver exited/m)
     expect(published.length).toBeGreaterThanOrEqual(3)
