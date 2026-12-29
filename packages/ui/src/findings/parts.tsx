@@ -275,6 +275,15 @@ export function StatusBadge({ finding }: { finding: Pick<FindingAnswer, 'status'
   )
 }
 
+/** A finding's cause, drawn under its title; nothing when the answer carries none. */
+export function CauseLine({ finding }: { finding: Pick<FindingAnswer, 'cause'> }) {
+  return finding.cause ? (
+    <Text as='p' size='md' tone='muted' className='m-0 wrap-anywhere' data-slot='finding-cause'>
+      {finding.cause.line}
+    </Text>
+  ) : null
+}
+
 /** The time a finding lost: never a zero where some or all of it was not recorded. */
 export function lostText({ loss, count }: Pick<FindingAnswer, 'loss' | 'count'>): string {
   if (loss === undefined) return 'not measured'
