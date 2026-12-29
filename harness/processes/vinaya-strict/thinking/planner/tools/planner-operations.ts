@@ -73,7 +73,8 @@ import {
   planTrancheHasIssues,
   readForgeLogin,
   refuseDispatchedSession,
-  refuseUnlessPrincipal as refuseUnlessPrincipalLogin
+  refuseUnlessPrincipal as refuseUnlessPrincipalLogin,
+  replaceVibeIssueProject
 } from '@harness/workflow/loops/dev-review/run-control/planner-seat'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -100,7 +101,6 @@ import {
   resolveTaskIssueRef,
   TITLE_PATTERN
 } from '@harness/workflow/tools/task-contract/forge/list-tasks'
-import { replaceVibeIssueProject } from './vibe-issue-project.js'
 import {
   type BodyResult,
   type DraftRenderContext,

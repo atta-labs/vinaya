@@ -81,7 +81,6 @@ import { isProtectedAdminPath } from '@harness/workflow/tools/task-contract/prot
 import { newestVerdictBodies } from '@harness/workflow/tools/review-gate.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
-import { replaceVibeIssueProject } from '@harness/workflow/thinking/planner/tools/vibe-issue-project.js'
 import { formatVibeCheck, runVibeCheck, type VibeCheckReport } from '@harness/workflow/integration/vibe-check.js'
 import { gitPath } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
 import { identityOf, type ProcessIdentity } from '@harness/kernel/conformance/unit/process-registry.js'
@@ -119,6 +118,7 @@ import {
   refuse,
   refuseDispatchedSession,
   refuseUnlessPrincipal,
+  replaceVibeIssueProject,
   startPlannerSeat,
   tryGit
 } from './planner-seat.js'
