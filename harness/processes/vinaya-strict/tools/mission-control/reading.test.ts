@@ -24,6 +24,7 @@ import {
 } from './picture'
 import { createRecordFollow } from '../follow-records'
 import type { TerminalLine } from '../record-lines'
+import { rulingCommand } from '../task-contract/ruling-ordinal'
 import * as reading from './reading'
 import { reduceAllRecords, reduceRecord, tick } from './reading'
 
@@ -2697,7 +2698,7 @@ describe('the record reading — a round closed with changes and carried on', ()
 
 describe('the record reading — the end of a vibe review', () => {
   const SESSION = 'the session that made the change'
-  const RULE = 'vinaya pr rule 9 --file <ruling.md>'
+  const RULE = rulingCommand('pr', 9)
   type Word = 'approve' | 'changes_requested'
   type Verdicts = { words: [Word, Word]; blocking: number }
   const ONE_CHANGE: Verdicts = { words: ['changes_requested', 'approve'], blocking: 1 }

@@ -125,7 +125,7 @@ import {
   readLoopState,
   readResolution
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { principalRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import { principalRulingMarker, rulingCommand } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import {
   TaskStartInputSchema,
   type TaskResumeResult,
@@ -1102,8 +1102,8 @@ export function startRefusalForState(
       const marker = principalRulingMarker(placement.pr ?? placement.issue, placement.nextOrdinal)
       whereAndHow =
         placement.pr !== null
-          ? `against a Principal ruling posted on PR #${placement.pr}. Post it with \`vinaya pr rule ${placement.pr} --file <ruling.md>\`, which stamps the next marker \`${marker}\` itself. \`task_start\` never resumes past a pause that is still asking for one.`
-          : `against a Principal ruling posted on Issue #${placement.issue} (this pause predates any pull request). Post it as a principal comment on Issue #${placement.issue} whose first line is the marker \`${marker}\`. \`task_start\` never resumes past a pause that is still asking for one.`
+          ? `against a Principal ruling posted on PR #${placement.pr}. Post it with \`${rulingCommand('pr', placement.pr)}\`, which stamps the next marker itself (\`${marker}\`, with the kind added). \`task_start\` never resumes past a pause that is still asking for one.`
+          : `against a Principal ruling posted on Issue #${placement.issue} (this pause predates any pull request). Post it with \`${rulingCommand('issue', placement.issue)}\`, or instead by hand as a principal comment on Issue #${placement.issue} whose first line is the marker \`${marker}\`. \`task_start\` never resumes past a pause that is still asking for one.`
     }
     return taskToolError(
       'precondition',

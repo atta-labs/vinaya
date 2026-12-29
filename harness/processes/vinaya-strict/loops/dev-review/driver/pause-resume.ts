@@ -29,7 +29,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { parseTaskBranchIdentity } from '@harness/workflow/tools/task-contract/task-branch-identity'
 
-import { principalRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import { principalRulingMarker, rulingCommand } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import type { RequestedAuthority } from '@harness/kernel/tools/catalog/task-tools'
 import {
   controlStoreRoot,
@@ -200,6 +200,10 @@ const SANDBOX_REFUSED_COMMENT_REMEDY =
 const INFRASTRUCTURE_RETRIES_SENTENCE =
   'The run tries again by itself, up to five times, and a Principal ruling is needed only once these tries are used up.'
 
+/** What a pause comment says of a moved review input the run continues by itself; true at every pause of a series. */
+const INPUT_RECOVERY_SENTENCE =
+  'The run goes on by itself on the inputs as they read now, up to five times, and a Principal ruling is needed only once these tries are used up, or when its process has stopped.'
+
 /** Exactly `<!-- vinaya:loop:paused:<reason> -->` — carries no verdict grammar (Traps to avoid). */
 export function pauseMarker(reason: PauseReason): string {
   return `<!-- ${COMMENT_MARKER_PREFIX_CURRENT}:loop:paused:${reason} -->`
@@ -235,6 +239,8 @@ export type PauseInvocation = {
   resumeCommand?: string
   /** True when nothing will retry this pause, so its comment promises no retry. */
   notRetried?: boolean
+  /** True when a moved review input raised this pause and the run continues it by itself. */
+  inputRecovery?: boolean
 }
 
 /**
@@ -255,9 +261,28 @@ export function pauseContinueCommand(invocation: PauseInvocation | undefined, ta
   )
 }
 
+/** What the two usual ruling kinds do, one line each, printed under the command that posts a ruling. */
+const USUAL_RULING_KINDS = [
+  'The two usual values of `<kind>`:',
+  '',
+  '- `continue`: the run goes on; the ruling authorizes no edit outside the task’s Surface, and such an edit is refused or recorded as the repository’s `scopeBoundary` says.',
+  '- `widen-surface`: the run goes on and may make edits outside the task’s Surface; an approval given before the ruling no longer counts.'
+]
+
+/**
+ * What a comment says of a pause the run goes on from by itself, or `null` for one that waits for a ruling now. A
+ * stopped run is continued with no ruling only after an automatic-recovery pause, so the sentence for a moved review
+ * input says a ruling is needed for that too.
+ */
+function selfResumingSentence(reason: PauseReason, invocation: PauseInvocation | undefined): string | null {
+  if (invocation?.notRetried) return null
+  if (isAutomaticRecoveryPause(reason)) return INFRASTRUCTURE_RETRIES_SENTENCE
+  return invocation?.inputRecovery ? INPUT_RECOVERY_SENTENCE : null
+}
+
 /** A pull request's pause comment; `task` names the task the default continue command runs when `invocation` does not. */
 export function renderPauseComment(
-  _prNumber: number,
+  prNumber: number,
   reason: PauseReason,
   detail?: string,
   invocation?: PauseInvocation,
@@ -265,20 +290,32 @@ export function renderPauseComment(
 ): string {
   const resume = pauseContinueCommand(invocation, task)
   const signedOut = signInAgentFromDetail(detail)
+  const headline = `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`
+  const noRuling = isHostRepairPause(reason)
+    ? `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, start the task again, or resume with:`
+    : isForgeOutagePauseDetail(detail)
+      ? 'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; resume with this command only when that process has stopped:'
+      : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
+        ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
+        : signedOut !== null
+          ? `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; resume with this command only when that process has stopped:`
+          : null
+  if (noRuling !== null) return [headline, '', noRuling, '', '```', resume, '```'].join('\n')
+  const bySelf = selfResumingSentence(reason, invocation)
   return [
-    `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
+    headline,
     '',
-    isHostRepairPause(reason)
-      ? `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, start the task again, or resume with:`
-      : isForgeOutagePauseDetail(detail)
-        ? 'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; resume with this command only when that process has stopped:'
-        : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
-          ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
-          : signedOut !== null
-            ? `No Principal ruling is needed. Sign in with \`${SIGN_IN_COMMANDS[signedOut]}\` and the run goes on by itself; resume with this command only when that process has stopped:`
-            : reason === 'infrastructure' && !invocation?.notRetried
-              ? `${INFRASTRUCTURE_RETRIES_SENTENCE} A loop process still running then picks up a posted ruling by itself; use this command only when that process has stopped:`
-              : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
+    bySelf !== null
+      ? `${bySelf} Post that ruling with:`
+      : 'A Principal ruling is needed before this can continue. Post it with:',
+    '',
+    '```',
+    rulingCommand('pr', prNumber),
+    '```',
+    '',
+    ...USUAL_RULING_KINDS,
+    '',
+    `A loop process still running ${bySelf !== null ? 'then ' : ''}picks up a posted ruling by itself; use this command only when that process has stopped:`,
     '',
     '```',
     resume,
@@ -384,16 +421,12 @@ export function noPushResumeCommandFor(
  * resume path named is `vinaya task run`, in whichever of its two address
  * forms this task's own branch says it takes (`noPushResumeArgv`, above).
  *
- * Both halves of what the reader needs are named, because neither is
- * guessable: the command, filled in — it used to print `vinaya task run
- * <tranche> <n>` with the ISSUE number in the ordinal's position and
- * `<tranche>` left as a literal placeholder — and the marker line a Principal
- * ruling must carry on its own first line for any of this to read it. No
- * shipped command posts a ruling on an Issue (`vinaya pr rule` counts and
- * posts through `gh pr`), so a Principal writes that comment by hand, and the
- * readers here (`filterPrincipalRulings`) recognise nothing without that exact
- * first line and a strictly-newer ordinal than the one this escalation
- * recorded.
+ * Every command is filled in: the resume command, and `vinaya task rule` with
+ * this Issue's number, the way to answer. A ruling written by hand is the
+ * second way, so the marker line it must carry on its own first line is named
+ * too: the readers here (`filterPrincipalRulings`) recognise nothing without
+ * that exact first line and a strictly-newer ordinal than the one this
+ * escalation recorded.
  */
 export function renderNoPushStopComment(
   task: number,
@@ -461,15 +494,22 @@ export function renderNoPushStopComment(
       '```'
     ].join('\n')
   }
+  const bySelf = selfResumingSentence(reason, invocation)
   return [
     `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
     '',
     'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
     `${
-      reason === 'infrastructure' && !invocation?.notRetried
-        ? `${INFRASTRUCTURE_RETRIES_SENTENCE} Post that ruling`
-        : 'A Principal ruling is needed before this can continue. Post it'
-    } as a comment on this Issue whose FIRST line is exactly this marker — the second number is the ordinal, and it must exceed the one this pause recorded:`,
+      bySelf !== null ? `${bySelf} Post that ruling` : 'A Principal ruling is needed before this can continue. Post it'
+    } with:`,
+    '',
+    '```',
+    rulingCommand('issue', task),
+    '```',
+    '',
+    ...USUAL_RULING_KINDS,
+    '',
+    'Or, instead of the command, write a comment on this Issue by hand whose FIRST line is exactly this marker — the second number is the ordinal, and it must exceed the one this pause recorded:',
     '',
     '```',
     principalRulingMarker(task, nextOrdinal),
@@ -1235,7 +1275,7 @@ export function personQuestionKey(escalationId: string): string {
 
 /** What a person is told to do to answer: the ruling command when the run has a pull request, else the pause reason's first next action. */
 function howToAnswerFor(reason: string, pr: number | null): string {
-  if (pr !== null) return `vinaya pr rule ${pr} --file <ruling.md>`
+  if (pr !== null) return rulingCommand('pr', pr)
   const profile = (PAUSE_REASON_PROFILE as Record<string, { nextActions: string[] }>)[reason]
   return profile?.nextActions[0] ?? 'resume or cancel'
 }

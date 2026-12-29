@@ -510,7 +510,7 @@ function beatsOf(plan: RunPlan, live = false): Beat[] {
             key: `question:round:${n}`,
             why: pause.why,
             decision: 'ruling',
-            howToAnswer: `vinaya pr rule ${plan.ref} --file ruling.md`,
+            howToAnswer: `vinaya pr rule ${plan.ref} --kind <kind> --file <ruling.md>`,
             startTime: now
           })
       })

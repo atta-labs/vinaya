@@ -23,6 +23,7 @@ import {
 } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
+import { rulingCommand } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import type { HostPause } from '@harness/workflow/loops/dev-review/run-control/host-pause.js'
 import type { TaskHold } from '@harness/workflow/loops/dev-review/run-control/task-hold.js'
 import { liveRoomWait, type RoomRunWait, runWaitPath } from '@harness/workflow/loops/dev-review/run-control/run-wait.js'
@@ -982,7 +983,7 @@ describe('task_start handler', () => {
       expect(result.ok).toBe(false)
       if (!result.ok) {
         expect(result.error.message).toContain('PR #517')
-        expect(result.error.message).toContain('vinaya pr rule 517 --file')
+        expect(result.error.message).toContain(rulingCommand('pr', 517))
         expect(result.error.message).toContain('<!-- vinaya:principal:ruling:517-4 -->')
         expect(result.error.message).toContain('task_resume')
       }
@@ -998,6 +999,7 @@ describe('task_start handler', () => {
       expect(result.ok).toBe(false)
       if (!result.ok) {
         expect(result.error.message).toContain('Issue #729')
+        expect(result.error.message).toContain(rulingCommand('issue', 729))
         expect(result.error.message).toContain('<!-- vinaya:principal:ruling:729-1 -->')
       }
     })

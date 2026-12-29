@@ -308,6 +308,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           ...(run.model ? { model: run.model } : {}),
           ...(run.effort ? { effort: run.effort } : {}),
           ...(request.notRetried ? { notRetried: true } : {}),
+          ...(run.inputRecovery === true && isInputChangePause(request.reason) ? { inputRecovery: true } : {}),
           resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, run.effort)
         }
         const commentDetail =
