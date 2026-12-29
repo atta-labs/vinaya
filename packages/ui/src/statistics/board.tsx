@@ -12,7 +12,7 @@ import {
 } from '@vinaya/statistics'
 import { type ReactNode, useState } from 'react'
 import { ReadingLog } from '../brain/reading-log'
-import { Frame, FrameSurface, Text } from '../components'
+import { Frame, FrameSurface } from '../components'
 import { countText } from '../lib/format'
 import { cn } from '../lib/utils'
 import { StatisticsAbout } from './about'
@@ -25,9 +25,6 @@ import {
   statisticsBoardState
 } from './states'
 import { StatisticsList, StatisticsNotRecorded, StatisticsOverview, StatisticsVibeOverview } from './views'
-
-/** The line under every Statistics screen: answers describe, they never claim a cause. */
-const STATISTICS_DESCRIBE_ONLY = 'Answers describe what the Log recorded; they never say one choice caused another.'
 
 /** What was read, in one line: `281 runs since 0.49.0, 12 December 2026`. */
 function summaryOf(picture: StatisticsPicture, shown: StatisticsShown, fixedPeriod?: string): string | null {
@@ -110,48 +107,42 @@ export function StatisticsBoard({
       </div>
     )
   }
-  const describeOnly = (
-    <Text size='md' tone='muted' className='m-0'>
-      {STATISTICS_DESCRIBE_ONLY}
-    </Text>
-  )
   // the list ends its own column with what the figures rest on, so the page has nothing under it to scroll to
   const inList = picture.kind === 'answers' && shown.view === 'list'
+  const summary = summaryOf(picture, shown, fixedPeriod)
   const about =
     picture.kind === 'answers' ? (
-      <>
-        <StatisticsAbout
-          coverage={picture.coverage}
-          ran={picture.ran}
-          footLine={picture.footLine}
-          picture={asPicture}
-        />
-        {inList ? <div className='px-4 pb-2'>{describeOnly}</div> : null}
-      </>
+      <StatisticsAbout
+        coverage={picture.coverage}
+        ran={picture.ran}
+        line={summary}
+        footLine={picture.footLine}
+        picture={asPicture}
+      />
     ) : null
   return (
-    <div data-slot='statistics-board' data-state={state} className='@container flex flex-1 flex-col'>
+    <div data-slot='statistics-board' data-state={state} data-unlit='' className='@container flex flex-1 flex-col'>
+      {state === 'failed' ? null : (
+        <StatisticsHead
+          filters={picture.filters}
+          shown={shown}
+          summary={summary}
+          processRuns={processRuns}
+          projects={picture.projects}
+          processChips={processChips}
+          fixedPeriod={fixedPeriod}
+          hasVibe={vibe !== undefined}
+          onFiltersChange={(filters) => onFiltersChange?.(filters)}
+          onShownChange={change}
+          picture={asPicture}
+        />
+      )}
       <div
         className={cn(
-          'mx-auto flex w-full max-w-7xl flex-1 flex-col gap-2 p-2 @min-[701px]:gap-4 @min-[701px]:px-7 @min-[701px]:pt-5',
-          inList && '@min-[701px]:pb-5'
+          'mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-5 @min-[701px]:px-7',
+          inList ? 'gap-4' : 'gap-8'
         )}
       >
-        {state === 'failed' ? null : (
-          <StatisticsHead
-            filters={picture.filters}
-            shown={shown}
-            summary={summaryOf(picture, shown, fixedPeriod)}
-            processRuns={processRuns}
-            projects={picture.projects}
-            processChips={processChips}
-            fixedPeriod={fixedPeriod}
-            hasVibe={vibe !== undefined}
-            onFiltersChange={(filters) => onFiltersChange?.(filters)}
-            onShownChange={change}
-            picture={asPicture}
-          />
-        )}
         {picture.kind === 'answers' && picture.gap ? (
           <StatisticsGapNotice gap={picture.gap} onRetry={onRetry} retrying={retrying} />
         ) : null}
@@ -205,9 +196,6 @@ export function StatisticsBoard({
         )}
         {inList ? null : about}
       </div>
-      {inList || state === 'failed' ? null : (
-        <footer className='mt-auto px-4 pt-2 pb-5 @min-[701px]:px-11'>{describeOnly}</footer>
-      )}
     </div>
   )
 }

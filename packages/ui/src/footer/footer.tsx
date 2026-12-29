@@ -1,4 +1,4 @@
-import { Text } from '../components'
+import { Text, VinayaMarkIcon } from '../components'
 import { Frame } from '../components/frame'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
@@ -9,7 +9,6 @@ import { AttalabsMark } from './marks/attalabs-mark'
 import { GithubMark } from './marks/github-mark'
 import { HeraldMark } from './marks/herald-mark'
 import { VadaMark } from './marks/vada-mark'
-import { VinayaMark } from './marks/vinaya-mark'
 
 export type ProductId = 'attalabs' | 'atta' | 'vada' | 'herald' | 'vinaya'
 
@@ -50,6 +49,15 @@ const PRODUCT_NAMES: Record<ProductId, string> = {
   vada: 'Vāda',
   herald: 'Herald',
   vinaya: 'Vinaya'
+}
+
+/** Vinaya's own mark, as large as the box its class draws. */
+function VinayaMark({ className }: { className?: string }) {
+  return (
+    <span className={cn('inline-flex', className)}>
+      <VinayaMarkIcon size='fill' weight='bold' />
+    </span>
+  )
 }
 
 type MarkComponent = React.ComponentType<{ className?: string }>

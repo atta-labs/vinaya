@@ -73,7 +73,13 @@ A status is never drawn by hand: its icon, colour and word come from `STATUS_TAB
 
 Three display components each have one job. `Alert` is a notice beside content that stands: something to know, a warning or a failure; `emphasis='strong'` is only for work that waits on a person. `Stat` is one figure and what it counts; `value={null}` draws a dash and says "not known". `DescriptionList` holds facts about one thing, each a `DescriptionItem` with its name and value; the same facts about several things are a `Table`.
 
+### Cards
+
+A card is always `Card`, never a `div` with a radius, a border and `bg-card`: `Card` brings the material a visitor picked, a hand-made box does not. Give it layout classes only. A card that opens something is `variant='link'`. On a screen read for its data (Mission Control, Statistics, Findings, Settings) the screen's outer element carries `data-unlit`: every surface inside keeps the grain and drops the light.
+
 ### Tables
+
+Every table is one of these, on every screen of `packages/ui` too. Rows of a `div` grid, or of buttons, laid out to look like a table are a hand-built table.
 
 | The table | Use |
 | --- | --- |
@@ -81,6 +87,10 @@ Three display components each have one job. `Alert` is a notice beside content t
 | Has rows with more to say than fits | `TableDisclosureRow` in a `Table`, with `useOpenRow` |
 | Compares the same things across columns | `ComparisonTable`: names stay in view and are never cut, totals share lines, marks have a legend |
 | Sorts, filters or pages | Not in the library yet. When a screen needs it, it is added on TanStack Table, as shadcn's Data Table is, under the same `Table` parts. Never hand-built, never in a page |
+
+- **A row to pick:** a `Button variant='inline'` in the first cell with `after:absolute after:inset-0`, on a `relative` row, with `aria-pressed` on the button and `data-state='selected'` on the row. `StatisticsAnswerTable` does it.
+- **On a phone** a table does not scroll sideways. Under the `@container/tbl` width where it stops fitting, hide the head and make each row a small grid, each value under its column's name, as `StatisticsAnswerTable` and the Findings list do.
+- **Its surface:** `containerClassName='bg-card'`, with no material under the figures.
 
 A score in a table is a dot and its figure: `Table` and `ComparisonTable` set `ScoreBadge`'s `plain` look themselves. What a table says is body size.
 
@@ -196,12 +206,13 @@ A composite the library lacks — a banner, a rail, a choice card — is compose
 
 ## What the check does not see
 
-`atta-labs/ui-rules` reads added lines for known patterns. It refuses palette and absolute colour classes, colour literals after a colour property, CSS variable declarations, other icon packages, raw interactive elements in app code, and arbitrary type sizes, tracking, leading, radii and spacing. **Green means none of those were found. It does not mean the page is right.**
+`atta-labs/ui-rules` reads added lines for known patterns. It refuses palette and absolute colour classes, colour literals after a colour property, CSS variable declarations, other icon packages, raw interactive elements in app code, a card or a table built by hand anywhere outside `packages/ui/src/components`, and arbitrary type sizes, tracking, leading, radii and spacing. **Green means none of those were found. It does not mean the page is right.**
 
 - **A new file is invisible until git knows it.** Run `git add -N <files>` first, then `bun scripts/vinaya-checks/ui-rules.ts`.
 - **It does not see** a missing focus line, weak contrast, a missing name, a skipped heading level, motion with no still, a small target, or a material on the wrong surface.
 - **It does not see these broken rules:** a click handler or a `role` on a `div`, `next/link` or Ariakit imported in an app, a colour in a constant or a canvas script, a named colour (`'red'`), a gradient or shadow with a literal inside, a variable the theme does not render, a font named in a class, a fixed inline style, a new CSS module, an icon drawn inline.
-- Inside `packages/ui` it allows raw elements, and an app's own `src/ui/styles` folder is skipped for colours and variables. The rules hold there all the same.
+- **It sees a hand-built card or table only on one line:** a radius, `border` and `bg-card` in one class string, a raw table tag, a table `role`, `gridTemplateColumns`. Classes split over several strings, another fill, or columns made with `grid-cols-*` pass unseen.
+- Inside `packages/ui` it allows raw interactive elements, and an app's own `src/ui/styles` folder is skipped for colours and variables. The rules hold there all the same.
 
 For these, look at the page: the list is under "Look at it rendered" in the `ui-design-page` skill (`.agents/skills/ui-design-page/SKILL.md`).
 

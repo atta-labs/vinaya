@@ -9,7 +9,7 @@ const SCREENS = [
   { label: 'Statistics', href: '#brain-bar', active: false },
   { label: 'Findings', active: false },
   { label: 'Proposals', active: false }
-]
+] as const
 
 const nothing = () => {}
 
@@ -38,7 +38,7 @@ function Specimen() {
       </Row>
       <Row name='Settings, open'>
         <FrameSurface className='w-212 max-w-full overflow-x-auto'>
-          <BrainAbout {...about} columns />
+          <BrainAbout {...about} />
         </FrameSurface>
       </Row>
     </>

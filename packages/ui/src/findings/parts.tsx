@@ -15,6 +15,7 @@ import {
   Text
 } from '../components'
 import { countText, durationText } from '../lib/format'
+import { cn } from '../lib/utils'
 import { ReadingLog } from '../brain/reading-log'
 import { UnreadMark } from '../brain/unread-mark'
 
@@ -102,14 +103,29 @@ export function NotRead({ title, message, onRetry }: { title: string; message: s
 }
 
 /** The page's column, at the same insets as the Statistics board. */
-export function Screen({ slot, state, children }: { slot: string; state: string; children: React.ReactNode }) {
+export function Screen({
+  slot,
+  state,
+  bar,
+  children
+}: {
+  slot: string
+  state: string
+  /** The screen's bar, from edge to edge over the column (`ScreenBar`). */
+  bar?: React.ReactNode
+  children: React.ReactNode
+}) {
   return (
-    <div
-      data-slot={slot}
-      data-state={state}
-      className='@container mx-auto flex w-full max-w-7xl flex-1 flex-col gap-2 p-2 sm:gap-4 sm:px-7 sm:py-5'
-    >
-      {children}
+    <div data-slot={slot} data-state={state} data-unlit='' className='flex flex-1 flex-col'>
+      {bar}
+      <div
+        className={cn(
+          '@container mx-auto flex w-full max-w-7xl flex-1 flex-col sm:gap-4 sm:px-7 sm:py-5',
+          bar ? 'gap-4 px-4 py-4' : 'gap-2 p-2'
+        )}
+      >
+        {children}
+      </div>
     </div>
   )
 }

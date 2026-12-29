@@ -4,6 +4,7 @@
 export { BrainAbout, type BrainAboutProps } from './brain-about'
 export * from './brain-header'
 export * from './brain-shell'
+export { ScreenBar } from './screen-bar'
 export * from './screen-placeholder'
 export { Listening, LISTENING_LINES } from './listening'
 export { ReadingLog } from './reading-log'

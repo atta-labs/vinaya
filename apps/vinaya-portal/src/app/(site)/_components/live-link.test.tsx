@@ -111,7 +111,7 @@ describe('the live Brain’s frame', () => {
         lastUpdate='unknown'
       />
     )
-    expect(about).toMatch(/<a[^>]*href="\/"[^>]*>(?:(?!<\/a>).)*Vinaya website/)
+    expect(about).toMatch(/<a[^>]*href="\/"[^>]*>(?:(?!<\/a>).)*Website/)
     expect(about).not.toContain('role="switch"')
   })
 })
