@@ -39,7 +39,8 @@ import {
   type FolderPrint,
   type FolderPrintEntry,
   type StartFact,
-  type StatisticsStore
+  type StatisticsStore,
+  type StoredPosition
 } from './store'
 import { type RunSummary, SUMMARY_VERSION, summarizeRun, summaryVersionOf, withSummaryVersion } from './summary'
 
@@ -410,6 +411,9 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
   let summariesAdded = 0
   let noRunStart = 0
   const batchesCollected = await store.batchesCollected()
+  const saved = await store.position()
+  // The local copy may hold only part of a pending run, even when the collect has no server.
+  const pendingLocally = new Set([...(saved?.pending ?? []), ...(saved?.pendingFromOtherRoutes ?? [])])
 
   async function keep(summary: RunSummary, stored: RunSummary | null, whole: boolean): Promise<void> {
     // Records without the run's started event are part of the run at most: what is stored stays.
@@ -463,7 +467,11 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       // A folder holding only part of a run, such as the sweep's end of it, never replaces its stored summary: the
       // server read below rebuilds the run whole when a server is given.
       const whole = holdsRunStart(records) && (!outdated || stored === null || canRebuildLocally(stored, summary))
-      await keep(summary, stored, whole)
+      if (!summary.finished && pendingLocally.has(runId)) {
+        if (whole) touched.add(summary.traceId)
+      } else {
+        await keep(summary, stored, whole)
+      }
     }
     // A run whose records hold no run start and that has no stored summary keeps its print too, so it is read
     // again only when its files change.
@@ -475,21 +483,28 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
   let server: ServerOutcome = { state: 'not-asked' }
   if (options.server !== undefined) {
     try {
-      const read = await collectFromServer(options.server, store)
+      const position = saved?.route === options.server.recordsUrl ? saved : null
+      const read = await collectFromServer(options.server, store, position)
       runsRead += read.runsRead
       noRunStart += read.noRunStart
       for (const { summary, stored, whole } of read.reads) await keep(summary, stored, whole)
       for (const { traceId, facts } of read.batches) await keepBatch(store, traceId, facts)
       await keepRecords(store, read.outside)
       // Only now, with every summary of the stretch stored, does the position move.
-      const pending: string[] = []
+      const pending = new Set(position?.pending)
       for (const { runId, summary } of read.reads) {
-        if (!summary.finished && (await store.get(summary.traceId))?.finished !== true) pending.push(runId)
+        if (!summary.finished) pending.add(runId)
+      }
+      const pendingFromOtherRoutes: string[] = []
+      for (const runId of new Set([...pending, ...pendingLocally])) {
+        if ((await store.get(traceIdFor(runId)))?.finished === true) pending.delete(runId)
+        else if (!pending.has(runId)) pendingFromOtherRoutes.push(runId)
       }
       await store.savePosition({
         route: options.server.recordsUrl,
         after: read.after,
-        pending,
+        pending: [...pending],
+        ...(pendingFromOtherRoutes.length > 0 ? { pendingFromOtherRoutes } : {}),
         ...(read.unavailable.length > 0 ? { unavailable: { version: SUMMARY_VERSION, runs: read.unavailable } } : {})
       })
       server = { state: 'read', after: read.after }
@@ -508,7 +523,7 @@ type ServerRead = {
   runsRead: number
   noRunStart: number
   after: number
-  /** Each run read, with the summary stored for it before this collect began. */
+  /** Each run read, with the summary stored after collecting the local copy. */
   reads: { runId: string; summary: RunSummary; stored: RunSummary | null; whole: boolean }[]
   /** Runs of an older summary version the server answered for without a whole replacement. */
   unavailable: string[]
@@ -519,11 +534,13 @@ type ServerRead = {
 }
 
 /** Reads the server without storing anything: a failure anywhere leaves the store and its position as they were. */
-async function collectFromServer(server: CollectServer, store: StatisticsStore): Promise<ServerRead> {
+async function collectFromServer(
+  server: CollectServer,
+  store: StatisticsStore,
+  saved: StoredPosition | null
+): Promise<ServerRead> {
   const route = createRoute(server)
-  const saved = await store.position()
-  let after = saved !== null && saved.route === server.recordsUrl ? saved.after : 0
-  const pending = saved !== null && saved.route === server.recordsUrl ? saved.pending : []
+  let after = saved?.after ?? 0
 
   const started = new Set<string>()
   const seenTraces = new Set<string>()
@@ -581,22 +598,27 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
   // read that fails leaves it as stored, still older, so a later collect reads it again.
   // A run the server answered for without a whole replacement at this version is not asked for again until records of
   // it arrive on the pages or the version is raised: the server keeps every record, so asking again gains nothing.
-  const answered =
-    saved !== null && saved.route === server.recordsUrl && saved.unavailable?.version === SUMMARY_VERSION
-      ? new Set(saved.unavailable.runs)
-      : new Set<string>()
+  const answered = new Set(saved?.unavailable?.version === SUMMARY_VERSION ? saved.unavailable.runs : [])
   const outdated = new Set<string>()
   const unavailable = new Set<string>()
-  for (const traceId of await store.traceIds()) {
+  const pendingByTrace = new Map(saved?.pending.map((runId) => [traceIdFor(runId), runId]))
+  const wanted = new Set<string>([...started, ...refresh])
+  for (const traceId of new Set([...pendingByTrace.keys(), ...(await store.traceIds())])) {
     const stored = await store.get(traceId)
-    if (stored === null || summaryVersionOf(stored) >= SUMMARY_VERSION || !stored.runId.known) continue
-    const runId = stored.runId.value
-    if (traceIdFor(runId) !== traceId) continue
+    const pending = pendingByTrace.get(traceId)
+    if (pending !== undefined && (stored === null || (!stored.finished && seenTraces.has(traceId)))) {
+      wanted.add(pending)
+    }
+    if (stored === null || summaryVersionOf(stored) >= SUMMARY_VERSION) continue
+    const runId = pending ?? (stored.runId.known ? stored.runId.value : null)
+    if (runId === null || traceIdFor(runId) !== traceId) continue
     if (answered.has(runId) && !seenTraces.has(traceId)) unavailable.add(runId)
-    else outdated.add(runId)
+    else {
+      outdated.add(runId)
+      wanted.add(runId)
+    }
   }
 
-  const wanted = new Set<string>([...pending, ...started, ...refresh, ...outdated])
   const known = new Set<string>()
   for (const runId of wanted) known.add(traceIdFor(runId))
   for (const runId of batchRuns) known.add(traceIdFor(runId))

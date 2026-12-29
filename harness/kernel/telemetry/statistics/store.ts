@@ -25,14 +25,16 @@ export function statisticsStoreDir(runtimeDir: string): string {
   return join(runtimeDir, STATISTICS_DIRNAME)
 }
 
-/** Where collecting from one Log server last stopped, and the runs it must read again. */
+/** The last Log server position and the unfinished summaries protected from local replacement. */
 export type StoredPosition = {
-  /** The records route the position belongs to: a position of another route is not used. */
+  /** The records route that owns the cursor, pending reads and unavailable runs. */
   readonly route: string
   /** The sequence number to read after. */
   readonly after: number
   /** Run ids whose run span had not arrived when last read. */
   readonly pending: readonly string[]
+  /** Unfinished run ids carried from earlier routes for local summary protection. */
+  readonly pendingFromOtherRoutes?: readonly string[]
   /**
    * Run ids whose stored summary is of an older version and which the route answered for, at `version`, without a
    * whole run: not asked for again until their records arrive on the pages or the summary version is raised.
@@ -376,10 +378,14 @@ export function createStatisticsStore(dir: string): StatisticsStore {
           return null
         }
         const unavailable = parsed.unavailable as { version?: unknown; runs?: unknown } | undefined
+        const pendingFromOtherRoutes = parsed.pendingFromOtherRoutes
         return {
           route: parsed.route,
           after: parsed.after,
           pending: parsed.pending.filter((id): id is string => typeof id === 'string'),
+          ...(Array.isArray(pendingFromOtherRoutes)
+            ? { pendingFromOtherRoutes: pendingFromOtherRoutes.filter((id): id is string => typeof id === 'string') }
+            : {}),
           ...(typeof unavailable === 'object' &&
           unavailable !== null &&
           typeof unavailable.version === 'number' &&
