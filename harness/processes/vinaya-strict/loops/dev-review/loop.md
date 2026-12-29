@@ -2056,6 +2056,8 @@ Both phrases reach an Operator unchanged through `task_status`: the catalog's st
 
 `task_status` and `vinaya task status` answer more than "is it running": each row carries WHERE the run is, and every field is read from a record that either exists or explicitly does not — an absent fact reads `null` (a dash, in the table), never an estimate.
 
+For what each row reads off the forge, a listing asks the code host once for the comments and pull requests of all its tasks: one GraphQL request for every 50 of them. An Issue holding more comments than the request returned, or a pull request list that may be cut short, is read by itself; a failed request leaves every task to its own two reads. A read of one named task asks only for that task.
+
 - **Round and phase** come from the loop's own `loop_state` record — the same record this file's "The loop's own recovery record" section describes, whose `phase` string mirrors `Decision['type']`. The shown phase maps one-to-one from the recorded one (`TASK_PHASE_LABELS`, `harness/processes/vinaya-strict/tools/task-phase-history.ts`):
 
   | recorded phase | shown as |
