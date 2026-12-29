@@ -99,6 +99,14 @@ gh pr merge --squash
 Every commit message is `Type: Description`, such as `Fix: Keep the total`. Merge this pull request before you add the branch rule.
 ````
 
+## Public repositories: allow the review check
+
+```callout-note
+GitHub restricts the `pull_request_target` event on public repositories by default. Vinaya's `vinaya review gate` and body checks run on that event. Where it is blocked, their runs end with `Startup failure`, the review gate never reports and, with the branch rule on, nothing can merge.
+```
+
+The owner allows the event under the repository's **Settings**, **Actions**, **Policies**. Read [GitHub's guidance on this event](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) first: it is a security setting, so a person decides it. Private repositories are not affected.
+
 ## Add the branch rule
 
 The rule makes GitHub refuse a merge until the checks and the review have passed. This command is for a repository where one account opens and merges the pull requests:
@@ -116,13 +124,22 @@ JSON
 
 It replaces any protection your default branch already has, so add your own required checks to `contexts` first. If your default branch is not `main`, change the name in the address.
 
-From now on a pull request that Vinaya did not review cannot pass the `vinaya review gate` check. For a change you make by hand, finish it with a [Vibe issue](/docs/process/guides/vibe-issue), or have a person add the `vinaya/waiver:review` label.
 
 ### A private repository on GitHub Free
 
 GitHub offers protected branches for private repositories on its [paid plans](https://docs.github.com/en/get-started/learning-about-github/githubs-plans), not on Free. Public repositories have them on Free.
 
 Without the rule, the hooks still check each commit and push, the checks and reviews still run on each pull request, and Vinaya still merges its own tasks only when they are approved and green. What you lose is the lock: GitHub lets anyone with write access merge a red pull request or push to the default branch. CI also uses your included GitHub Actions usage.
+
+## Bring in your own changes
+
+Once the branch rule is on, a pull request that Vinaya did not review cannot pass `vinaya review gate`. So do not open one by hand for your own change. Commit it on a branch, then run:
+
+```bash
+vinaya vibe ship --agent claude
+```
+
+It drafts a short Issue for your change, prints a fingerprint and waits for your approval. Run the approve command it printed: it opens the pull request and runs both reviewers. See [Vibe issue](/docs/process/guides/vibe-issue). The other way is for a person to add the `vinaya/waiver:review` label, which merges without a review.
 
 ## Check the install
 
