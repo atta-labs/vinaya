@@ -641,25 +641,35 @@ export const NO_SECRET_SCAN = 'no secret scan is registered in this repository'
 
 const NO_SECRET_SCAN_SENTENCE = new RegExp(NO_SECRET_SCAN, 'gi')
 
-/** The agent-configuration scan is another scan; the security summary states its judgement of it too. */
-const AGENT_CONFIG_SCAN = /\b(?:agent[\s-]*)?config(?:uration)?[\s-]*(?:security[\s-]*)?scan(?:ner)?\b/gi
-
-const NAMES_SECRET_SCAN = [
-  // The check's name, a secret scan, scanner or check, and the scanning tool.
-  /\bsecrets?[\s_-]*(?:scan(?:s|ner|ners|ning)?|checks?(?![\s-]+in))\b|\bgitleaks\b/i,
-  // A scan or scanner spoken of as the repository's own, or a leak detector.
-  /\b(?:the|ci|security)[\s-]+scan(?:ner|ning)?\b(?![\s-]+fixtures?\b)|\bleak[\s-]*(?:detection|scan(?:ner|ning)?)\b/i,
-  // A scan given an outcome.
-  /\bscan(?:s|ner|ners|ning)?[\s:=–—-]+(?:(?:has|have|is|was|did)[\s]+)?(?:not\b|pass(?:es|ed|ing)?\b|succeeded\b|green\b|clean\b|fail(?:s|ed|ing)?\b|ran\b|found\b|reported\b|pending\b|skipped\b)/i
+/**
+ * The only mentions of a scan or a secret check that name no secret scan. Each is taken out of the words before
+ * they are searched.
+ */
+const NOT_THE_SECRET_SCAN = [
+  // The agent-configuration scan, which the security summary judges too.
+  /\b(?:agent[\s-]*)?config(?:uration)?[\s-]*(?:security[\s-]*)?scan(?:ner)?\b/gi,
+  // Code in the change that is about scanning.
+  /\b(?:secrets?[\s_-]*)?scan(?:ner)?(?:'s)?[\s-]+(?:test[\s-]+)?(?:fixtures?|modules?|code|tests?|rules?|scripts?|files?|functions?|class(?:es)?)\b/gi,
+  // The reviewer's own reading, told as a check made by hand.
+  /\b(?:I|we)\s+(?:did|made|performed)\s+an?\s+(?:secrets?[\s-]+)?(?:check|scan)\b(?=[^.;]*\bby[\s-]hand\b)|\bmanual\s+(?:secrets?[\s-]+)?(?:check|scan)\b/gi,
+  // "I scanned every changed line".
+  /\b(?:I|we)\s+(?:(?:have|had|also|then|manually)\s+)?scanned\b/gi
 ]
 
+/** A scan or scanner however worded, a secret check or detection, a leak detector, or the scanning tool. */
+const NAMES_SECRET_SCAN =
+  /\bscan(?:s|ned|ner|ners|ning)?\b|\bsecrets?[\s_-]*(?:checks?(?![\s-]+in\b)|detect(?:ion|or))\b|\bleak[\s-]*detect(?:ion|or)\b|\bgitleaks\b/i
+
 /**
- * Whether `text` names a secret scan. Words about the reviewer's own reading ("I scanned every changed line",
- * "no secrets checked in") name none, and neither does the agent-configuration scan.
+ * Whether `text` names a secret scan. Any mention counts, wherever its outcome stands, except those listed in
+ * `NOT_THE_SECRET_SCAN`: an unlisted wording is replaced rather than recorded beside a repository with no scan.
  */
 export function namesSecretScan(text: string): boolean {
-  const rest = text.replace(NO_SECRET_SCAN_SENTENCE, ' ').replace(AGENT_CONFIG_SCAN, ' ')
-  return NAMES_SECRET_SCAN.some((pattern) => pattern.test(rest))
+  const rest = NOT_THE_SECRET_SCAN.reduce(
+    (words, pattern) => words.replace(pattern, ' '),
+    text.replace(NO_SECRET_SCAN_SENTENCE, ' ')
+  )
+  return NAMES_SECRET_SCAN.test(rest)
 }
 
 /**

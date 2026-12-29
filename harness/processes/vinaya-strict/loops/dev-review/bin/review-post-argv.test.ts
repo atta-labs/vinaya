@@ -2802,7 +2802,10 @@ describe('unregisteredSecretsLine — which words name a scan', () => {
     'none found — I scanned every changed line by hand',
     'none found — I read the diff and its scanner fixtures',
     'none found — the agent-config scan was not applicable',
-    'not reported clean — a token sits in a scanner fixture'
+    'not reported clean — a token sits in a scanner fixture',
+    'none found — I did a secrets check of every line by hand',
+    'none found — the scanner module adds no key',
+    'none found — the secret-scan test fixtures are fake'
   ])('keeps the reviewer words of %j', (summary) => {
     expect(namesSecretScan(summary)).toBe(false)
     expect(unregisteredSecretsLine(summary)).toBe(`${summary} — ${NOT_REGISTERED_LINE}`)
@@ -2816,7 +2819,11 @@ describe('unregisteredSecretsLine — which words name a scan', () => {
     'none found — CI scan is clean',
     'none found — scanning passed',
     'none found — gitleaks reports nothing',
-    'none found — the leak detection job passed'
+    'none found — the leak detection job passed',
+    'none found — clean scan on this head',
+    'none found — passed every scan',
+    'none found — no findings from the automated scanner',
+    'none found — secret detection passed'
   ])('replaces %j', (summary) => {
     expect(unregisteredSecretsLine(summary)).toBe(`none found — ${NOT_REGISTERED_LINE}; the reviewer read the change`)
   })
