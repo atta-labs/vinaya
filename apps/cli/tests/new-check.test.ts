@@ -1,7 +1,7 @@
 import { installVinayaCheckRegistry } from '@harness/workflow/checks/registry'
 installVinayaCheckRegistry()
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CheckSpec } from '@harness/kernel/gates/checks/contract'
@@ -34,6 +34,8 @@ afterEach(() => {
 describe('vinaya new check (scaffold round-trip)', () => {
   it('generates a check that runs through runChecks unmodified and emits a valid CheckError', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'check', 'myteam/demo-check'], {
       cwd: tmpDir,
@@ -68,6 +70,8 @@ describe('vinaya new check (scaffold round-trip)', () => {
   // nothing runs — these two cases are that gap, closed.
   it('refuses a bare, un-namespaced name — the shape the flip made fatal', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'check', 'demo-check'], {
       cwd: tmpDir,
@@ -84,6 +88,8 @@ describe('vinaya new check (scaffold round-trip)', () => {
 
   it('refuses a core check id rather than scaffolding a stub over a core gate', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
     const coreName = coreCheckRegistry()[0]?.name as string
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'check', coreName], {

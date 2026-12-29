@@ -43,7 +43,7 @@ import type { LabelGateway } from '@harness/kernel/gates/ops.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 
 // The real CLI source, invoked directly by `bun` instead of the hook's real
-// `npx --yes @attalabs/vinaya` body — same technique quickstart.test.ts uses,
+// `npx --yes @attalabs/vinaya` body, which
 // keeps this network-free.
 const INDEX_TS = fileURLToPath(new URL('../src/index.ts', import.meta.url))
 
@@ -350,7 +350,7 @@ describe('commit-msg hook fires on a real commit (issue-989)', () => {
     // wrong reason (that npx failure, not the commit-msg refusal) and the
     // good-header commit failed the same way. A no-op is enough here — this
     // test doesn't exercise pre-commit's own behavior, so it isn't swapped
-    // for a real invocation the way quickstart.test.ts's pre-commit stub is.
+    // for a real invocation.
     writeFileSync(join(root, TRACKED_HOOK_DIR, 'pre-commit'), '#!/usr/bin/env sh\nexit 0\n', { mode: 0o755 })
     writeFileSync(
       join(root, TRACKED_HOOK_DIR, 'commit-msg'),

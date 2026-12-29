@@ -406,7 +406,6 @@ const MOVED_TEST_FILES = [
   'harness/processes/vinaya-strict/checks/surface-scope.test.ts',
   'harness/processes/vinaya-strict/checks/token-collection-pointer-hardening.test.ts',
   'harness/processes/vinaya-strict/checks/token-collection-wiring-logic.test.ts',
-  'harness/processes/vinaya-strict/tools/doc-owners-write.test.ts',
   'harness/processes/vinaya-strict/tools/edge-parity.test.ts',
   'harness/processes/vinaya-strict/tools/premise-reassert-logic.test.ts'
 ]

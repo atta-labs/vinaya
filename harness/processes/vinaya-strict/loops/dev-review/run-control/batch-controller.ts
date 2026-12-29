@@ -364,6 +364,11 @@ export type StartRefusalSource = 'chooser' | 'returned' | 'thrown'
 /** What a refused start waits for: the code host's rate limit reset, a doubling backoff, or a change of what refused it. */
 export type StartRefusalWait = 'rate_limit' | 'backoff' | 'needs_change'
 
+/** Whether a failed code host read is the GitHub CLI saying nobody is signed in, or the credential is rejected. */
+export function isGitHubSignInError(message: string): boolean {
+  return /gh auth login|Bad credentials|HTTP 401/.test(message)
+}
+
 /**
  * Sorts one refused start from where it came from and that one attempt's own kind and message, never from the
  * agent. A thrown handler error waits a backoff; the chooser's refusal needs a change. A returned refusal is
@@ -2290,6 +2295,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
           )
           await pause(waitMs)
           continue
+        }
+        // A batch that has never read the code host and is not signed in to it cannot start: waiting would never end.
+        // Once it has read successfully it keeps waiting, so a sign-in that lapses mid-run resumes by itself.
+        if (!restarted && isGitHubSignInError(readFailed)) {
+          throw new Error(
+            `The GitHub CLI is not signed in, so the batch cannot start. Run \`gh auth login\`, then run this command again.\n${readFailed}`
+          )
         }
         log(`code host read failed: ${readFailed}`)
         await pause()

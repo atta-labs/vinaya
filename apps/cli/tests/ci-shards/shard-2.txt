@@ -1,4 +1,3 @@
-src/commands/quickstart-metering-io.test.ts
 tests/commands/batch.test.ts
 tests/commands/pr-rule.test.ts
 tests/commands/task-continue.test.ts

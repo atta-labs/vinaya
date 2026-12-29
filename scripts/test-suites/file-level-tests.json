@@ -7,10 +7,8 @@
     "packages/test-selection/tests/consumer.test.ts": "runs the installed read recorder for real, which traces each test with the host's strace and refuses on any host but Linux, so its recording case is per platform"
   },
   "outside-call": {
-    "apps/cli/tests/demo.test.ts": "runs gh pr list against the real GitHub CLI",
     "apps/cli/tests/new-check.test.ts": "runs gh issue list against the real GitHub CLI",
     "apps/cli/tests/new-noop-check.test.ts": "runs gh issue list against the real GitHub CLI",
-    "apps/cli/tests/quickstart.test.ts": "runs gh pr list against the real GitHub CLI",
     "harness/processes/vinaya-strict/checks/bin-permissions.test.ts": "runs gh api, gh auth status, gh issue list, gh pr list against the real GitHub CLI",
     "harness/processes/vinaya-strict/checks/check-dispatch-readiness-premise.test.ts": "runs gh api against the real GitHub CLI",
     "harness/processes/vinaya-strict/checks/check-flip.test.ts": "runs gh pr list against the real GitHub CLI",

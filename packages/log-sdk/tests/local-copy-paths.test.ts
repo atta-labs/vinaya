@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '../src/index.js'
-import { createFileExporters } from '../src/local-copy/file-exporters.js'
+import { copyFolder, createFileExporters } from '../src/local-copy/file-exporters.js'
 
 test('an oversized repository component falls back in both default directories', () => {
   const root = mkdtempSync(join(tmpdir(), 'log-sdk-long-repo-'))
@@ -116,5 +116,21 @@ test('unsafe segments use unresolved or report the unsafe writer', () => {
     expect(existsSync(join(runtimeDir, 'logs', 'unsafe-writer'))).toBe(false)
   } finally {
     rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('a root outside any checkout may hold the runtime folder; a checkout may not', () => {
+  const root = mkdtempSync(join(tmpdir(), 'log-sdk-home-'))
+  try {
+    const options = {
+      repository: 'acme/widgets',
+      repoRoot: root,
+      settings: { logs: false as const, runtimeDir: join(root, 'runtime') }
+    }
+    expect(copyFolder(options)).toEndWith(join('runtime', 'logs', 'acme-widgets'))
+    mkdirSync(join(root, '.git'))
+    expect(() => copyFolder(options)).toThrow('inside the repository')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

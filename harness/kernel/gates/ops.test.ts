@@ -132,6 +132,7 @@ describe('eject round-trip', () => {
     const { removedLabelsToReport } = applyEject(ejectPlan, root)
 
     expect(existsSync(join(root, '.github/workflows/vinaya-checks.yml'))).toBe(false)
+    expect(existsSync(join(root, '.github'))).toBe(false)
     expect(removedLabelsToReport).toEqual(['vinaya/tier:0'])
     rmSync(root, { recursive: true, force: true })
   })

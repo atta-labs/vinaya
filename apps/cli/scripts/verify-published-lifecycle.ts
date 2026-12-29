@@ -17,7 +17,7 @@
  * Deriving it means the script always targets the version `main` currently
  * claims to be. A red row after a version bump means the published artifact
  * genuinely diverges from what current source promises (the 0.1.0-era run of
- * this script caught exactly that four ways at once: `demo break`/`waiver`
+ * this script caught exactly that four ways at once: two commands
  * missing, a stale check count, and a missing `.vinaya/doc-owners` — all one
  * root cause, source ahead of publish).
  *
@@ -32,31 +32,15 @@
  * the bundle and copies the doctrine, so it is the exact artifact a publish
  * would ship). This is the pre-publish leg: source that is ahead of the
  * registry is *supposed* to print red rows in the default mode, and this
- * flag is how to prove those rows go green before any version is published —
- * with ONE row excepted, and the exception is the pre-publish case itself.
+ * flag is how to prove those rows go green before any version is published.
  *
- * `demo break` cannot pass against a version the registry does not have. The
- * generated git hooks pin `npx --yes @attalabs/vinaya@<version>` (see
- * `artifacts.ts`'s hook block: the pin is an npx cache-key fix, and is itself
- * behavior under test, not something this script rewires). If that version is
- * unpublished, npx returns `ETARGET`, the hook refuses BOTH the broken and the
- * fixed commit, and `demo.ts`'s requirement that the fixed commit succeed makes
- * the row red and the run exit 1.
+ * One limit holds in this mode: the generated git hooks pin
+ * `npx --yes @attalabs/vinaya@<version>` (see `artifacts.ts`'s hook block), so
+ * a row that runs an installed hook exercises the registry copy, not the
+ * tarball, and fails while that version is unpublished.
  *
- * So: every row but `demo break` is provable before a publish, and `demo break`
- * is provable only once that exact version exists on the registry.
- *
- * Stated as a rule rather than a count on purpose. This sentence carried a
- * hand-maintained integer pair and went stale TWICE — the registry grew, the
- * number did not, and a later edit incremented the stale value instead of
- * re-deriving it. Everything else measured here (the version under test, the
- * check-name set, the coverage set) is derived from the registry precisely so
- * it cannot drift; a prose count is the one place that rule was not applied.
- * `formatRunReport`'s own footer counts the rows at runtime, from `COMMANDS` and
- * the program table, and that is the number to trust. The failure direction is
- * safe — a loud red, never a false green — but do not read a green `demo break`
- * in this mode as evidence about the tarball. It means the registry already has
- * that version, and the hook exercised the registry copy.
+ * Counts are never written here by hand: `formatRunReport`'s own footer counts
+ * the rows at runtime, from `COMMANDS` and the program table.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -513,16 +497,6 @@ export const EXEMPTIONS: Record<string, string> = {
     'the forge. Exercising it genuinely would require a real repo with real merged task PRs and real `gh` ' +
     "credentials reaching the network beyond the npm install, which this script's boundary forbids (same " +
     'forge-credential boundary).',
-  quickstart:
-    '`quickstart` is a pure orchestrator over `init`/`init product`/`demo break`/`doctor` — it calls their ' +
-    'existing, unmodified entry points in sequence with Y/n prompts between steps, never reimplements their ' +
-    'internals (vinaya-architecture skill). Every one of those four commands is already exercised for real ' +
-    'against the published artifact elsewhere in this script (`init` inline, `init product`, `demo break`, ' +
-    "`doctor` in EXERCISES). Scripting quickstart's own interactive prompt sequence here would also disturb " +
-    "this script's carefully ordered shared fixtureDir state (re-running init/demo-break mid-sequence risks " +
-    'breaking the Part 4 eject byte-identity diff). The orchestration logic itself — prompt ordering, ' +
-    'closeStdin-once discipline, partial-decline paths — is proven by tests/quickstart.test.ts against this ' +
-    "workspace's own source, with real (non-mocked) git/hook behavior.",
   'vinaya-review-post':
     "`review post` resolves the target PR's real head via `gh pr view <n> --json headRefOid` UNCONDITIONALLY, " +
     'before it renders anything — the whole point of the command is that the sha is forge-resolved and never ' +
@@ -813,7 +787,7 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
     // escaping into the run loop would abort the whole sweep over one row's
     // setup step, and a row that cannot establish its own precondition should
     // redden itself, not take the other rows with it. Not yet a file-wide
-    // property — `demo break` still makes unguarded `git()` calls from inside
+    // property — other rows still make unguarded `git()` calls from inside
     // the same loop — so this is the shape to copy, not one to assume.
     let head = ''
     try {
