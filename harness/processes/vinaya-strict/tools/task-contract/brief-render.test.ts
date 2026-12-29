@@ -1260,6 +1260,19 @@ describe('renderBrief — end-to-end from a real Issue body (#426 fixture)', () 
     expect(errors).toEqual([])
   })
 
+  it('refuses a task whose Part lines are all malformed, with the line form and an example the reader accepts', () => {
+    const malformed = ISSUE_426_BODY.replace(/## Parts[\s\S]*?(?=\n## Test plan)/, '## Parts\n\n1. do the thing\n')
+    expect(parseIssueParts(malformed).ok).toBe(false)
+    const result = renderBrief({ ...factsFromIssue426(), parts: [] }, TEMPLATE)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const missing = result.missing.find((m) => m.startsWith('Parts')) ?? ''
+    expect(missing).toContain('`Part <n> (O<k>) — <outcome>`')
+    const example = /for example `([^`]+)`/.exec(missing)?.[1] ?? 'no example'
+    const parsed = parseIssueParts(`## Parts\n\n${example}\n`)
+    expect(parsed.ok && parsed.value).toHaveLength(1)
+  })
+
   it('removing `## Parts` from the fixture makes renderBrief refuse, naming Parts', () => {
     const withoutParts = ISSUE_426_BODY.replace(/## Parts[\s\S]*?(?=\n## Test plan)/, '')
     const parts = parseIssueParts(withoutParts)

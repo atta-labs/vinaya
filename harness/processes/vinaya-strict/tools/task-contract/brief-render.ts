@@ -1087,7 +1087,9 @@ function renderFacts(facts: BriefFacts, template: string): RenderResult {
     )
   }
   if (facts.parts.length === 0) {
-    missing.push(`Parts (Issue has no \`## Parts\` section with well-formed Part lines — ${cutoverNote})`)
+    missing.push(
+      `Parts (Issue has no \`## Parts\` section with well-formed Part lines — ${cutoverNote}; a Part line reads \`Part <n> (O<k>) — <outcome>\`, for example \`Part 1 (O1) — The export writes every row of the list.\`)`
+    )
   }
   if (
     facts.testPlan.kind === 'commands' &&

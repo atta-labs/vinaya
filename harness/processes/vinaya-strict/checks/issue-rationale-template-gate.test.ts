@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boundaryPinnedFiles, DEFAULT_COLLISION_THRESHOLD } from '../tools/task-contract/issue-validation'
 import { NO_GATE_CUTOVERS } from '../tools/task-contract/gate-cutovers'
@@ -79,7 +81,9 @@ function copiedBlock(text: string): string {
 
 const block = copiedBlock(template)
 const placeholderKeys = [...block.matchAll(PLACEHOLDER_RE)].map((m) => m[1] as string)
-const filled = block.replace(PLACEHOLDER_RE, (_whole, key: string) => FILL[key] ?? `[UNFILLED ${key}]`)
+const fillWith = (values: Record<string, string>): string =>
+  block.replace(PLACEHOLDER_RE, (_whole, key: string) => values[key] ?? `[UNFILLED ${key}]`)
+const filled = fillWith(FILL)
 
 /** The repository's own Issue section list — the set `vinaya issue create` validates against. */
 function issueSections(): BriefSection[] {
@@ -95,7 +99,15 @@ const CHECKOUT: Record<string, string> = {
 }
 
 /** `singleFix` grades the body as a single-fix Issue: no tranche label, a plain title, the single-fix rationale form. */
-function gate(body: string, singleFix = false): CheckError[] {
+function gate(
+  body: string,
+  singleFix = false,
+  tree: { files: Record<string, string>; resolves: (glob: string) => boolean; pinned: string[] } = {
+    files: CHECKOUT,
+    resolves: () => true,
+    pinned: [PINNED_FILE]
+  }
+): CheckError[] {
   const retryCommand = 'vinaya issue create --validate-only …'
   return [
     ...validateForgeWrite({
@@ -116,18 +128,18 @@ function gate(body: string, singleFix = false): CheckError[] {
       retryCommand,
       issueNumber: null,
       briefSectionsSinceIssue: null,
-      resolvesToFile: () => true,
-      readFile: (path) => CHECKOUT[path] ?? null,
+      resolvesToFile: tree.resolves,
+      readFile: (path) => tree.files[path] ?? null,
       docOwnersContent: null,
       subjectRef: '',
       collisionPeers: null,
-      subjectFiles: [PINNED_FILE],
+      subjectFiles: tree.pinned,
       collisionThreshold: DEFAULT_COLLISION_THRESHOLD,
       commandReference: { file: null, binary: 'vinaya', commands: [], text: '' },
       configReference: { files: [], keys: [], text: '' },
       pinnedFileImporters: [],
       existsInTree: () => false,
-      trackedFiles: Object.keys(CHECKOUT)
+      trackedFiles: Object.keys(tree.files)
     })
   ]
 }
@@ -195,5 +207,56 @@ describe('the Issue-rationale template, filled as written, passes the Issue gate
   it('the gate refuses the same body with its Documentation section removed, so the pass above is not vacuous', () => {
     const withoutDocumentation = filled.replace(/## Documentation\n[\s\S]*?(?=\n## )/, '')
     expect(gate(withoutDocumentation).some((e) => e.message.includes('Documentation'))).toBe(true)
+  })
+})
+
+describe('a task whose files are all new, in a repository that holds only documents', () => {
+  const NEW_FILES = ['package.json', 'greet.ts', 'tests/greet.test.ts']
+  const pinned = NEW_FILES.map((file) => `\`${file}\``).join(', ')
+  const dataSources = 'O1: reads `greet.ts`; writes `greet.ts`. O2: reads `greet.ts`; writes `greet.ts`.'
+  const bodyWith = (surfaceIn: string): string =>
+    fillWith({
+      ...FILL,
+      SOURCE: 'PLAN.md',
+      'PINNED FILES': pinned,
+      'DATA SOURCES': dataSources,
+      'SURFACE IN': surfaceIn,
+      'SURFACE OUT': 'vendor',
+      COMMAND: 'bun test tests/greet.test.ts'
+    })
+
+  /** Runs `use` on the gate over a real git tree that holds one document, every glob resolved by git. */
+  function onDocumentTree<T>(use: (errors: (body: string) => string[]) => T): T {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-template-tree-'))
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
+      git('init', '--quiet')
+      writeFileSync(join(dir, 'PLAN.md'), '# Plan\n')
+      git('add', 'PLAN.md')
+      const tree = {
+        files: { 'PLAN.md': '# Plan\n' },
+        resolves: (glob: string) => git('ls-files', '--', glob).trim() !== '',
+        pinned: NEW_FILES
+      }
+      return use((body) => gate(body, false, tree).map((e) => e.message))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('passes with the star for the top-level files and the new folder named', () => {
+    onDocumentTree((errors) => expect(errors(bodyWith('*, tests'))).toEqual([]))
+  })
+
+  it('is refused without the star', () => {
+    onDocumentTree((errors) =>
+      expect(errors(bodyWith('tests')).join('\n')).toContain('`greet.ts`, which no `## Surface`')
+    )
+  })
+
+  it('has the template say both on the Surface line itself', () => {
+    const line = block.split('\n').find((l) => l.startsWith('in: [SURFACE IN')) ?? ''
+    expect(line).toContain('single entry `*`')
+    expect(line).toContain('A folder that does not exist yet')
   })
 })

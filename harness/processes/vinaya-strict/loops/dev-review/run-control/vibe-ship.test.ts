@@ -574,6 +574,19 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(prompts[0]).toContain(`head \`${git(w.work, 'rev-parse', 'HEAD')}\``)
   })
 
+  it("the Planner's prompt names the doctrine command and no section of it", async () => {
+    const w = world()
+    const prompts: string[] = []
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = (role, agent, prompt, opts) => {
+      prompts.push(prompt)
+      return dispatch(role, agent, prompt, opts)
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(prompts[0]).toContain('Run `vinaya doctrine --role planner --print` and read its output first.')
+    expect(prompts[0]).not.toContain('section on')
+  })
+
   it('a draft whose head is not the ship record head publishes nothing', async () => {
     const w = world()
     await runVibeShip({ agent: 'claude' }, w.deps)

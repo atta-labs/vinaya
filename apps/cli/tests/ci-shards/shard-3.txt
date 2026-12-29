@@ -4,3 +4,4 @@ tests/doctor.test.ts
 tests/init.test.ts
 tests/commands/build.test.ts
 tests/command-args.test.ts
+tests/conformance/packed-build-first-plan.test.ts
