@@ -1,7 +1,7 @@
 import { installVinayaCheckRegistry } from '@harness/workflow/checks/registry'
 installVinayaCheckRegistry()
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CheckSpec } from '@harness/kernel/gates/checks/contract'
@@ -22,6 +22,8 @@ afterEach(() => {
 describe('vinaya new noop-check (scaffold round-trip)', () => {
   it('generates a no-op that runs through runChecks unmodified and always passes', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-noop-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
     const core = coreCheckRegistry()[0] as CheckSpec
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'noop-check', core.name], {
@@ -53,6 +55,8 @@ describe('vinaya new noop-check (scaffold round-trip)', () => {
 
   it('prints an empty reason and says it must be written before the check run accepts the entry', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-noop-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
     const core = coreCheckRegistry()[0] as CheckSpec
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'noop-check', core.name], {
@@ -75,6 +79,8 @@ describe('vinaya new noop-check (scaffold round-trip)', () => {
   // second, stale conclusion — see `runsUnderAll` in `checks/registry.ts`).
   it('carries ownWorkflow through to the printed registration for a check that has it', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-noop-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
     const core = coreCheckRegistry().find((spec) => spec.ownWorkflow) as CheckSpec
     expect(core).toBeTruthy()
 
@@ -93,6 +99,8 @@ describe('vinaya new noop-check (scaffold round-trip)', () => {
 
   it('omits requiresOpenPr/ownWorkflow from the printed registration for a check that has neither', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-noop-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
     const core = coreCheckRegistry().find((spec) => !spec.ownWorkflow && !spec.requiresOpenPr) as CheckSpec
     expect(core).toBeTruthy()
 
@@ -114,6 +122,8 @@ describe('vinaya new noop-check (scaffold round-trip)', () => {
   // has nothing to silence — `new check` is the scaffolder for that shape.
   it('refuses a name that is not a core check id', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-noop-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'noop-check', 'myteam/demo-check'], {
       cwd: tmpDir,
@@ -130,6 +140,8 @@ describe('vinaya new noop-check (scaffold round-trip)', () => {
 
   it('refuses a missing argument with usage', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-noop-check-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'noop-check'], {
       cwd: tmpDir,

@@ -88,7 +88,6 @@ describe('router -> COMMANDS coverage', () => {
         'vibe check',
         'vibe review',
         'vibe ship',
-        'quickstart',
         'brain'
       ])
     )

@@ -29,7 +29,7 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { type CommandHook, mergeCommandHooks } from '@attalabs/vinaya-log-sdk/hooks'
 import type { ManagedBlockRecord, ManagedManifest } from '../config/schema/config-schema'
 import { MANAGED_MANIFEST_VERSION } from '../config/schema/config-schema'
@@ -876,6 +876,21 @@ export function renderEjectDiff(plan: EjectPlan): string {
   return lines.join('\n')
 }
 
+/** Removes `dir` and its parents inside the repository while they are empty; never the root or anything in `.git`. */
+function removeEmptyParents(dir: string, repoRoot: string): void {
+  let current = dir
+  while (true) {
+    const rel = relative(repoRoot, current)
+    if (rel === '' || rel.startsWith('..') || isAbsolute(rel) || rel.split(sep)[0] === '.git') return
+    try {
+      rmdirSync(current)
+    } catch {
+      return
+    }
+    current = dirname(current)
+  }
+}
+
 /**
  * Apply the inverse plan. Labels are only reported (returned), never deleted.
  * Callers MUST refuse when `plan.escapes` is non-empty before calling this; as
@@ -905,6 +920,7 @@ export function applyEject(plan: EjectPlan, repoRoot: string): { removedLabelsTo
       if (a.deletesFolder) emptiedFolders.push(dirname(target))
     }
   }
+  const emptiedParents = new Set<string>()
   for (const a of plan.actions) {
     if (a.kind === 'strip-block') {
       if (!a.present) continue
@@ -913,11 +929,16 @@ export function applyEject(plan: EjectPlan, repoRoot: string): { removedLabelsTo
       const content = readFileSync(p, 'utf-8')
       const stripped = stripBlockFromContent(content, a.marker, a.comment)
       if (stripped === null) continue
-      if (blockStripLeavesEmpty(stripped)) rmSync(p, { force: true })
-      else writeFileSync(p, stripped.endsWith('\n') ? stripped : `${stripped}\n`, 'utf-8')
+      if (blockStripLeavesEmpty(stripped)) {
+        rmSync(p, { force: true })
+        emptiedParents.add(dirname(p))
+      } else writeFileSync(p, stripped.endsWith('\n') ? stripped : `${stripped}\n`, 'utf-8')
     } else if (a.kind === 'delete-file') {
       const p = containedAbs(repoRoot, a.path)
-      if (a.present && p !== null) rmSync(p, { force: true })
+      if (a.present && p !== null) {
+        rmSync(p, { force: true })
+        emptiedParents.add(dirname(p))
+      }
     }
   }
   // Last, once the transcript script and the role skills are gone: a folder goes only when no file or link is left.
@@ -925,10 +946,12 @@ export function applyEject(plan: EjectPlan, repoRoot: string): { removedLabelsTo
     if (!existsSync(dir) || !holdsNoFile(dir, new Set())) continue
     try {
       removeEmptyFolders(dir)
+      emptiedParents.add(dirname(dir))
     } catch {
       // a folder that is not empty is refused, and stays
     }
   }
+  for (const dir of emptiedParents) removeEmptyParents(dir, repoRoot)
   return {
     removedLabelsToReport: plan.actions
       .filter((a) => a.kind === 'report-label')

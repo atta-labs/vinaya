@@ -1,6 +1,7 @@
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -45,6 +46,14 @@ function physicalPath(path: string): string {
   }
 }
 
+/** Whether `path` or a folder above it holds a `.git` entry. */
+function inCheckout(path: string): boolean {
+  for (let dir = path; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) return true
+    if (dirname(dir) === dir) return false
+  }
+}
+
 type FileCopyOptions = {
   runId: string
   writerId: string
@@ -73,7 +82,10 @@ export function copyFolder(options: Pick<FileCopyOptions, 'repository' | 'repoRo
       ? configured
       : join(options.settings.runtimeDir, 'logs')
   const target = join(physicalPath(resolve(folder)), repoSegment(options.repository))
-  if (inside(target, physicalRoot)) throw new Error(`Log directory is inside the repository: ${target}`)
+  // A process started outside any checkout names its own folder as the root; from the home folder that root holds the
+  // runtime folder, and there is no repository to keep the records out of.
+  if (inside(target, physicalRoot) && inCheckout(physicalRoot))
+    throw new Error(`Log directory is inside the repository: ${target}`)
   return target
 }
 

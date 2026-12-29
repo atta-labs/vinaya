@@ -432,7 +432,7 @@ describe('Part 4 — never-miss: optimized selection is a superset of the indepe
     // Every one of these is imported by its consumers through a `.js`
     // specifier — the exact class of edge that was missing outright.
     const sample = [
-      'apps/cli/src/commands/demo.ts',
+      'apps/cli/src/lib/command-args.ts',
       'harness/processes/vinaya-strict/integration/config/compose.ts',
       'harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts',
       'harness/processes/vinaya-strict/integration/repository-verification.ts',
