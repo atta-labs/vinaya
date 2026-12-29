@@ -19,6 +19,8 @@ You need all of these. Run each command and check that it answers.
 
 This page is for a project that has a `package.json`. An npm lockfile is fine, and TypeScript is not needed. It does not cover projects in other languages.
 
+Today the coding agent can download packages only from the npm registry. It cannot download new packages for other languages, such as Rust, Python or Go.
+
 The project needs a repository on GitHub, and you need to be able to change its settings.
 
 ```callout-note
