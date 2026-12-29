@@ -6,7 +6,7 @@ Statistics is the Brain screen that says what the Log adds up to. It answers ten
 
 ## What it never shows
 
-- A figure the Log does not hold. An answer the records cannot give reads "Not known", with the reason.
+- A figure the Log does not hold. An answer the records cannot give reads "Not known", with the reason, and the foot of the board counts the reasons not known.
 - A cause. Answers describe what the Log recorded; they never say one choice caused another.
 - A half-counted figure. While runs are still being read, no figure shows.
 - A run that has not ended, or one that names no task, plan task or phase. Both are counted as left out, never used.
@@ -23,7 +23,7 @@ At `/statistics`. From the top:
 - **Overview.** A panel per topic with its question, and a card per answer, three to a row when the board is over 1100px wide, two from 700px, one below; the widths are the board's own, not the screen's.
 - **List.** Every question with its figure on one side, under its topic; the picked one in full beside it: the figure, its coverage and note, every bar, every reason something is not known, its table when it says more than the bars, and **Open answer**. In a window from 1024px wide each side scrolls on its own and the page stays still; what the figures rest on follows the answer in its column.
 - **A card.** The question, the figure and what it counts ("Not known" when the Log cannot give it), one bar in parts, and one line built from the answer's own data. The whole card opens the answer, its question being the link, with a chevron beside it. A card with no figure draws the bar as a dashed outline.
-- **About these numbers.** What was read: runs read and used, and how many were left out and why. What ran: the Vinaya releases, engines, loops and loop rules of the runs used, every version when there are three or fewer, else the first, the last and how many, with the number of runs that recorded none.
+- **About these numbers.** What was read: runs read and used, and how many were left out and why. What ran: the Vinaya releases, engines, loops and loop rules of the runs used, every version when there are three or fewer, else the first, the last and how many, with the number of runs that recorded none. Under both, how many answers from how many processes, the reasons not known (each counted once, however many runs it touches), and whether escapes (reverts and incidents) are recorded.
 
 A run counts under a process only when its records name that workflow: a Vinaya run by its process name `vinaya`, or, in a summary kept before the name was summarized, by its process version. A Superpowers run records the process name `superpowers` and a GSD run `gsd`, so those two filters find their runs; a run with any other name, or with neither a name nor a version, counts under no process.
 

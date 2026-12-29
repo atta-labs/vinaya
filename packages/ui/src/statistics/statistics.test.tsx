@@ -54,6 +54,20 @@ describe('the board', () => {
     expect(markup).toContain('>not recorded<')
   })
 
+  test('says a count over a thousand whole in its bar, and how old a kept reading is at its foot', () => {
+    const demo = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+    if (demo.kind !== 'answers') throw new Error('the demo has answers')
+    const picture = {
+      ...demo,
+      coverage: { ...demo.coverage, used: 1204 },
+      footLine: 'Read 5m ago; newer runs are being read.'
+    }
+    const html = renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} />)
+    const bar = html.slice(html.indexOf('data-slot="statistics-head"'), html.indexOf('</section>'))
+    expect(bar).toContain('1,204 runs')
+    expect(html).toContain('Read 5m ago; newer runs are being read.')
+  })
+
   test('says a fixed period in words and offers no choice of one', () => {
     const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
     const markup = renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} fixedPeriod='Since May' />)

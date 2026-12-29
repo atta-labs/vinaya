@@ -57,12 +57,15 @@ export function StatisticsAbout({
   coverage,
   ran,
   line,
+  footLine,
   picture = false
 }: {
   coverage: StatisticsCoverage
   ran?: readonly StatisticsRan[]
   /** What was read, in full. */
   line?: string | null
+  /** What is not known, and how old the figures are when they are a kept reading. */
+  footLine?: string
   picture?: boolean
 }) {
   return (
@@ -112,6 +115,11 @@ export function StatisticsAbout({
             </Card>
           ) : null}
         </div>
+        {footLine ? (
+          <Text size='sm' tone='muted' className='m-0'>
+            {footLine}
+          </Text>
+        ) : null}
       </div>
     </section>
   )

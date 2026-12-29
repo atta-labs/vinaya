@@ -162,14 +162,14 @@ export function StatisticsHead({
   const vibe = shown.kind === 'vibe'
   const topics = !vibe && !picture
   // `365 runs since 0.49.0`: a narrower window has room for the count alone
-  const said = (summary ?? fixedPeriod)?.split(',')[0] ?? ''
+  const said = (summary ?? fixedPeriod)?.split(', ')[0] ?? ''
   const [, count = said, when = ''] = summary ? (/^([\d,]+ \w+) (.*)$/.exec(said) ?? []) : []
   return (
     <ScreenBar
       title='Statistics'
       summary={
         summary || fixedPeriod ? (
-          // the bar says it up to the first comma; the foot of the board says all of it
+          // the bar says it up to its date; the foot of the board says all of it
           <span data-statistics-period={fixedPeriod ? 'fixed' : undefined}>
             {count}
             {when ? <span className='@max-[1201px]:hidden'> {when}</span> : null}

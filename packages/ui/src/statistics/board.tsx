@@ -112,7 +112,13 @@ export function StatisticsBoard({
   const summary = summaryOf(picture, shown, fixedPeriod)
   const about =
     picture.kind === 'answers' ? (
-      <StatisticsAbout coverage={picture.coverage} ran={picture.ran} line={summary} picture={asPicture} />
+      <StatisticsAbout
+        coverage={picture.coverage}
+        ran={picture.ran}
+        line={summary}
+        footLine={picture.footLine}
+        picture={asPicture}
+      />
     ) : null
   return (
     <div data-slot='statistics-board' data-state={state} data-unlit='' className='@container flex flex-1 flex-col'>
