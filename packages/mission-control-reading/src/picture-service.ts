@@ -70,6 +70,8 @@ export type RepositoryStatus = {
   live: boolean
   connection: Connection
   reason: string | null
+  /** Set only while the source is live, was read whole, and no record read names a task. */
+  holdsNoTask?: true
 }
 
 export type RepositoryCoverage = {
@@ -160,6 +162,8 @@ type RepoState = {
   gapCount: number
   startPosition: string | null
   startSeen: Set<number>
+  /** A record has named a task, on the board or off it. Never unset: what was read stays read. */
+  namedTask: boolean
   exhausted: string | null
   /** A read failed since the source was last caught up: records are not taken as newer than their recorded time. */
   recovering: boolean
@@ -195,6 +199,7 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
       gapCount: 0,
       startPosition: null,
       startSeen: new Set(),
+      namedTask: false,
       exhausted: null,
       recovering: false,
       applied: 0,
@@ -219,7 +224,12 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
       repository: repo.repository.root,
       remote: repo.repository.remote ? `${repo.repository.remote.owner}/${repo.repository.remote.repo}` : null,
       sourceKind: repo.kind,
-      status: { live, connection: repo.connection, reason: repo.reason },
+      status: {
+        live,
+        connection: repo.connection,
+        reason: repo.reason,
+        ...(live && limits.length === 0 && !repo.namedTask ? { holdsNoTask: true as const } : {})
+      },
       coverage: { startPosition: repo.startPosition, complete: limits.length === 0, limits },
       picture: repo.picture,
       ...(keepLeft > 0 ? { left: repo.left } : {}),
@@ -314,6 +324,8 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
       return null
     }
     repo.picture = after
+    // A task is on the board, held off it, or left it with its runs remembered.
+    repo.namedTask ||= after.tasks.length > 0 || after.held !== undefined || Object.keys(after.loops).length > 0
     repo.sequence = sequence
     repo.seen.add(key)
     repo.applied += 1
@@ -411,11 +423,12 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     }
     if (closed) return
     const gapped = noteGaps(repo, batch.gaps)
+    const named = repo.namedTask
     const changed = applyBatch(repo, batch.records, 'following')
     if (batch.records.length === 0 && batch.failure === undefined) repo.recovering = false
     if (changed.length > 0) {
       emit({ type: 'changed', repository: repo.repository.root, tasks: changed, snapshot: snapshotOf(repo) })
-    } else if (gapped) emitStatus(repo)
+    } else if (gapped || named !== repo.namedTask) emitStatus(repo)
     if (repo.exhausted !== null) return
     if (batch.failure !== undefined) {
       repo.recovering = true

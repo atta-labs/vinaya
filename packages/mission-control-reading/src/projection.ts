@@ -245,8 +245,8 @@ export function terminalPage(task: TaskPicture, after: number, root: string): Te
 }
 
 export function statusView(snapshot: RepositorySnapshot): StatusView {
-  const { live, connection, reason } = snapshot.status
-  return { live, connection, reason: nullableText(reason) }
+  const { live, connection, reason, holdsNoTask } = snapshot.status
+  return { live, connection, reason: nullableText(reason), ...(holdsNoTask ? { holdsNoTask } : {}) }
 }
 
 export function coverageView(snapshot: RepositorySnapshot): CoverageView {
