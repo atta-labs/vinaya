@@ -45,6 +45,7 @@ export {
 export { iconMotion, type IconProps, SIGNATURE, swapMotion, useIconStill } from './icon-motion'
 export { BULB, BULB_BOX, FindingsIcon, ProposalsIcon, TelemetryIcon } from './brain-step-icons'
 export { MissionControlIcon } from './mission-control-icon'
+export { VinayaMarkIcon } from './vinaya-mark-icon'
 export { BrainMark, CENTRED, hexPath, VinayaBrainIcon } from './vinaya-brain-icon'
 export {
   Alert,

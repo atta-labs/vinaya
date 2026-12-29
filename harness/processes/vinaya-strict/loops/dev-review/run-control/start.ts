@@ -224,6 +224,21 @@ export type RequestStore = {
 export type { LaunchResult }
 
 /**
+ * The process a start launched and left still coming up, and where its own part of the error file begins: what a
+ * caller needs to read that launch after it ended. It travels beside the tool's result, never inside it.
+ */
+export type StartedLaunch = {
+  pid: number
+  childStartedAt: string | null
+  childCommand: string | null
+  errorPath: string
+  errorFrom: number
+}
+
+/** The start handler's answer: the tool's own, with the launch still coming up beside it when this call made one. */
+export type TaskStartAnswer = TaskToolCallResult<TaskStartResult> & { launched?: StartedLaunch }
+
+/**
  * What a fresh start is judged on before any claim is written: the facts that make a start a continuation instead
  * (an open pull request on the task's branch, a held pause) and the task's dispatch-readiness check. A task the
  * check reads not ready is refused, except one whose only finding is an unmerged dependency or whose forge read did
@@ -1220,7 +1235,7 @@ export function claimIsPastReporting(record: StartRecord, now: () => string): bo
  * launch is gone.
  */
 export function claimLaunchIsAlive(
-  record: StartRecord,
+  record: Pick<StartRecord, 'pid' | 'childStartedAt' | 'childCommand'>,
   isPidAlive: (pid: number) => boolean,
   snapshotOf: (pid: number) => ProcessSnapshot | null
 ): boolean {
@@ -1416,7 +1431,7 @@ function freshStartRefusal(
  */
 export function createTaskStartHandler(
   deps: TaskStartDeps = defaultTaskStartDeps
-): (input: unknown, ctx: CallerContext) => Promise<TaskToolCallResult<TaskStartResult>> {
+): (input: unknown, ctx: CallerContext) => Promise<TaskStartAnswer> {
   return async (input, ctx) => {
     const parsed = TaskStartInputSchema.safeParse(input)
     if (!parsed.success) {
@@ -1512,6 +1527,7 @@ export function createTaskStartHandler(
       }
 
       let claim = deps.store.claim(buildRecord())
+      let launched: StartedLaunch | undefined
 
       // O3: a claim old enough that its own launch must already have concluded
       // one way or the other, naming a task with no live driver AND no live
@@ -1702,6 +1718,15 @@ export function createTaskStartHandler(
             }
           }
           deps.store.update(claim.record)
+          if (outcome.status === 'starting' && outcome.errorText) {
+            launched = {
+              pid: outcome.pid,
+              childStartedAt: snapshot?.startedAt ?? null,
+              childCommand: snapshot?.command ?? null,
+              errorPath: outcome.errorText.path,
+              errorFrom: outcome.errorText.from
+            }
+          }
         } else if (outcome.status === 'confirmed') {
           claim = { claimed: true, record: { ...claim.record, ...confirmedAt } }
           deps.store.update(claim.record)
@@ -1716,7 +1741,8 @@ export function createTaskStartHandler(
           started: claim.claimed,
           startedAt: claim.record.startedAt,
           mode: 'attended'
-        }
+        },
+        ...(launched ? { launched } : {})
       }
     } catch (error) {
       // A refusal the tool throws never reaches its own answer: it is recorded here, and marked so no caller does it again.

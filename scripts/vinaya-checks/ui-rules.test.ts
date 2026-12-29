@@ -119,6 +119,41 @@ describe('allowed', () => {
   })
 })
 
+describe('a card or a table built by hand', () => {
+  const SCREEN = 'packages/ui/src/statistics/answer-page.tsx'
+  const CARD = 'card built by hand'
+  const TABLE = 'table built by hand'
+
+  test.each([
+    ["<div className='rounded-xl border border-border bg-card text-card-foreground'>", CARD],
+    ["  'relative grid min-w-0 bg-card px-5 border rounded-lg',", CARD],
+    ['<table>', TABLE],
+    ['<td className="p-2">', TABLE],
+    ["<div role='row'>", TABLE],
+    ['<div style={{ gridTemplateColumns: template }}>', TABLE]
+  ])('%s is refused in an app and in a screen of the library', (text, rule) => {
+    expect(rules(text)).toContain(rule)
+    expect(rules(text, SCREEN)).toContain(rule)
+    expect(rules(text, 'packages/ui/src/components/card.tsx')).toEqual([])
+    expect(rules(text, 'packages/ui/src/statistics/statistics.test.tsx')).toEqual([])
+  })
+
+  test.each([
+    "<Card className='flex flex-col gap-3 px-5 py-4'>",
+    "<Table aria-label='Runs' containerClassName='bg-card'>",
+    "<TableRow className='grid grid-cols-2'>",
+    "<div className='rounded-xl border border-border'>",
+    "<div className='rounded-xl border-t bg-card'>",
+    "<div className='grid grid-cols-2 border-b border-border'>"
+  ])('%s is allowed', (text) => {
+    expect(rules(text)).toEqual([])
+  })
+
+  test('its finding names the component to use', () => {
+    expect(scanLine(PAGE, 1, '<table>')[0]?.recovery).toContain('`Table`')
+  })
+})
+
 describe('the shared packages', () => {
   const UI_PACKAGE_FILE = 'packages/ui/src/components/card.tsx'
   const CMS_PACKAGE_FILE = 'packages/cms/src/utils/theme.ts'

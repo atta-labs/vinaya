@@ -26,7 +26,9 @@ import {
   resolveRemoteDefaultBranch,
   resolveTrancheTaskId,
   taskIssueReadRefusal,
-  taskNotFoundMessage
+  taskNotFoundMessage,
+  fetchIssueForBrief,
+  reviewRecordReadersOf
 } from '../../tools/task-contract/brief-assembly.js'
 import { tasksFromIssues } from '../../tools/task-contract/forge/list-tasks.js'
 
@@ -1285,16 +1287,24 @@ describe('step0InstallCommand', () => {
   }
 
   it('names the package manager whose lockfile the repository commits', () => {
-    withFiles(['bun.lock'], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
-    withFiles(['bun.lockb'], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
-    withFiles(['package-lock.json'], (d) => expect(step0InstallCommand(d)).toBe('npm ci'))
-    withFiles(['pnpm-lock.yaml'], (d) => expect(step0InstallCommand(d)).toBe('pnpm install --frozen-lockfile'))
-    withFiles(['yarn.lock'], (d) => expect(step0InstallCommand(d)).toBe('yarn install --frozen-lockfile'))
+    const withLock = (lock: string, expected: string): void =>
+      withFiles(['package.json', lock], (d) => expect(step0InstallCommand(d)).toBe(expected))
+    withLock('bun.lock', 'bun install --frozen-lockfile --silent')
+    withLock('bun.lockb', 'bun install --frozen-lockfile --silent')
+    withLock('package-lock.json', 'npm ci')
+    withLock('pnpm-lock.yaml', 'pnpm install --frozen-lockfile')
+    withLock('yarn.lock', 'yarn install --frozen-lockfile')
   })
 
-  it('keeps the Bun install for a repository with no lockfile, and prefers Bun when both are committed', () => {
-    withFiles([], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
-    withFiles(['bun.lock', 'package-lock.json'], (d) =>
+  it('says nothing to install for a folder with no package.json, whatever else it holds', () => {
+    withFiles([], (d) => expect(step0InstallCommand(d)).toBeNull())
+    withFiles(['Cargo.toml', 'Cargo.lock'], (d) => expect(step0InstallCommand(d)).toBeNull())
+    withFiles(['bun.lock'], (d) => expect(step0InstallCommand(d)).toBeNull())
+  })
+
+  it('keeps the Bun install for no lockfile, unlike no package.json, and prefers Bun when both are committed', () => {
+    withFiles(['package.json'], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
+    withFiles(['package.json', 'bun.lock', 'package-lock.json'], (d) =>
       expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent')
     )
   })
@@ -1733,5 +1743,58 @@ console.log(JSON.stringify({ answer, waits, requests }, (_, v) => (v instanceof 
     expect(out.answer.map(([id]: [string]) => id)).toEqual(['1'])
     expect(out.waits).toEqual([2000])
     expect(out.requests).toBe(2)
+  })
+})
+
+describe("the brief's and the review record's reads over a dropped connection", () => {
+  function gh(failures: number, reply: string, stderr = 'error connecting to api.github.com\n') {
+    const calls: string[][] = []
+    const waits: number[] = []
+    const runner = (args: string[]): string => {
+      calls.push(args)
+      if (calls.length <= failures) throw Object.assign(new Error('Command failed: gh'), { stderr })
+      return reply
+    }
+    return { runner, calls, waits, wait: (ms: number) => void waits.push(ms) }
+  }
+  const ISSUE = JSON.stringify({ title: 't', body: 'b', labels: [{ name: 'bug' }], state: 'OPEN' })
+
+  it("a backlog task's Issue is read again after a dropped connection; after the fourth it is not read", () => {
+    const answered = gh(3, ISSUE)
+    expect(fetchIssueForBrief(7, answered.runner, answered.wait)?.title).toBe('t')
+    expect(answered.waits).toEqual([2000, 5000, 15000])
+    const lost = gh(4, ISSUE)
+    expect(fetchIssueForBrief(7, lost.runner, lost.wait)).toBeNull()
+    expect(lost.calls).toHaveLength(4)
+  })
+
+  it('the comments of a review record are read again after a dropped connection; after the fourth it throws', () => {
+    const rows = JSON.stringify([{ body: 'c', user: { login: 'ada' } }])
+    const answered = gh(1, rows)
+    expect(reviewRecordReadersOf(answered.runner, answered.wait).readComments(7)).toEqual([
+      { body: 'c', author: 'ada' }
+    ])
+    expect(answered.waits).toEqual([2000])
+    const lost = gh(4, rows)
+    expect(() => reviewRecordReadersOf(lost.runner, lost.wait).readComments(7)).toThrow('Command failed: gh')
+    expect(lost.calls).toHaveLength(4)
+  })
+
+  it('the Issue a review record judges is read again after a dropped connection; after the fourth it throws', () => {
+    const answered = gh(1, ISSUE)
+    expect(reviewRecordReadersOf(answered.runner, answered.wait).readIssue(7).labels).toEqual(['bug'])
+    expect(answered.waits).toEqual([2000])
+    const lost = gh(4, ISSUE)
+    expect(() => reviewRecordReadersOf(lost.runner, lost.wait).readIssue(7)).toThrow('Command failed: gh')
+    expect(lost.calls).toHaveLength(4)
+  })
+
+  it('a refusal, unlike a dropped connection, is asked once', () => {
+    const refused = gh(9, ISSUE, 'gh: Resource not accessible (HTTP 403)')
+    expect(fetchIssueForBrief(7, refused.runner, refused.wait)).toBeNull()
+    expect(() => reviewRecordReadersOf(refused.runner, refused.wait).readIssue(7)).toThrow()
+    expect(() => reviewRecordReadersOf(refused.runner, refused.wait).readComments(7)).toThrow()
+    expect(refused.calls).toHaveLength(3)
+    expect(refused.waits).toEqual([])
   })
 })

@@ -2,8 +2,8 @@
  * `vinaya task continue`: every batch and every single run of this repository on this computer whose process was cut
  * off, by a restart or by a kill, is found, shown and started again, one after the other, through the starts that exist.
  *
- * What was cut off is what still has its record with no live process: a batch removes its process record, and a run its
- * driver lock, when they end in order. A process id another program holds now counts as gone, by the same identity
+ * What was cut off is what still has its record with no live process (`cut-off-work.ts`). A process id another program
+ * holds now counts as gone, by the same identity
  * checks the batch and the run already use. A checkpoint alone says nothing: finished tasks have those too.
  *
  * It answers no pause, removes no hold and merges nothing. A batch is started with the background start of `batch run`;
@@ -11,37 +11,22 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
-import { hostname as osHostname } from 'node:os'
+import { readFileSync, renameSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { exclusiveCreateFile } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import {
-  type BatchScope,
-  DRIVER_LOCK_FILENAME,
-  ensureRunDir,
-  isSafeRepoSegment,
-  runPath,
-  runtimeDirForRepoAsync,
-  tasksExecutionRoot
-} from '@harness/kernel/run-paths'
+import { type BatchScope, ensureRunDir, runPath, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import type { TaskStartResult, TaskToolRef } from '@harness/kernel/tools/catalog/task-tools'
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
-import { liveStartTime, type StartTimeOf } from '@harness/workflow/bin/run-lifecycle.js'
+import { liveStartTime } from '@harness/workflow/bin/run-lifecycle.js'
 import { programFile } from '@harness/workflow/tools/programs'
 import { type AgentVendor, getProcessSnapshot, isAgentVendor, type ProcessSnapshot } from '../dispatch/dispatch'
 import { developerBranchFor } from '../driver/developer-dispatch'
-import { isDriverPidAlive, readDriverLock, readPauseState } from '../driver/pause-resume'
-import { type BatchHandle, batchProcessRecordPath, identityIsLive, readLiveBatchProcess } from './batch-background'
-import {
-  type BatchRecord,
-  EVERY_PLAN_BATCH,
-  readBatchCompletion,
-  readBatchRecord,
-  readDispatchClaim,
-  readUnfinishedBatch
-} from './batch-record'
+import { isDriverPidAlive, readPauseState } from '../driver/pause-resume'
+import { type BatchHandle, identityIsLive } from './batch-background'
+import type { BatchRecord } from './batch-record'
 import { foregroundArgv, resolveBatchRepo } from './batch-run'
+import { type CutOffDeps, driverIsLive, findCutOffBatches, lockedRuns, readLock, stillRunning } from './cut-off-work'
 import {
   createRoomReaders,
   describeShortages,
@@ -70,7 +55,6 @@ import {
   type TaskStartDeps
 } from './start'
 import { readTaskHold, type TaskHold, taskHoldRefusalText } from './task-hold'
-import { findRecordedControllerRun } from './task-run-background'
 import { findBunOnPath } from './task-run-engine'
 
 /** The caller every start this command makes is claimed under. */
@@ -86,19 +70,11 @@ export type RecordedRun = { agent?: string | undefined; model?: string | undefin
 /** A task's address, and whether its Issue is still open. */
 export type ContinuedTask = { ref: TaskToolRef; open: boolean }
 
-export type TaskContinueDeps = {
-  runtimeDir: string
-  repo: BatchScope['repo']
+export type TaskContinueDeps = CutOffDeps & {
   say: (line: string) => void
   now: () => number
   sleep: (ms: number) => Promise<void>
   pid: number
-  snapshot: (pid: number) => ProcessSnapshot | null
-  /** A process's start time as the runner records it beside its Engine child. */
-  startTime: StartTimeOf
-  isPidAlive: (pid: number) => boolean
-  /** Whether the process holding the pid started well after the record was written: another program's. */
-  startedAfterRecord: (pid: number, recordedAt: string) => boolean
   room: () => RoomReaders
   hostPause: () => HostPause | null
   taskHold: (issue: number) => TaskHold | null
@@ -126,8 +102,6 @@ type Plan = { line: string } & (
   | { kind: 'leave'; failed?: boolean }
 )
 
-type Lock = { pid: number; startedAt: string; token?: string; childPid?: number; childStart?: string | null }
-
 const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').trim()
 const errorText = (error: unknown): string => oneLine(error instanceof Error ? error.message : String(error))
 
@@ -145,74 +119,30 @@ const describeOptions = (values: Record<string, string | number | undefined>): s
     .map(([key, value]) => `${key} ${value}`)
     .join(', ')
 
-function folderNames(path: string): string[] {
-  try {
-    return readdirSync(path, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw error
-  }
-}
-
-/**
- * The Issues the dispatch claims of a batch's folder name. The batch over every plan owns only what it marked as
- * started, and nothing of a plan with an unfinished batch of its own.
- */
-function claimedIssues(deps: TaskContinueDeps, scope: BatchScope, record: BatchRecord | null): number[] {
-  const control = dirname(batchProcessRecordPath(deps.runtimeDir, scope))
-  return readdirSync(control).flatMap((file) => {
-    const id = /^dispatch-(.+)\.json$/.exec(file)?.[1]
-    if (id === undefined || !isSafeRepoSegment(id)) return []
-    let issue: number | undefined
-    try {
-      const claim = readDispatchClaim(deps.runtimeDir, scope, id, true)
-      if (scope.batch === EVERY_PLAN_BATCH) {
-        if (claim?.startedAt === undefined) return []
-        const plan = record?.tasks.find((task) => task.id === id)?.plan?.tranche
-        if (plan && readUnfinishedBatch(deps.runtimeDir, { batch: plan, repo: scope.repo }) !== null) return []
-      }
-      issue = claim?.issue
-    } catch {
-      // A claim that cannot be read still stands for a dispatch: the batch's record says of which Issue.
-      issue = record?.tasks.find((task) => task.id === id)?.issue
-    }
-    return issue === undefined ? [] : [issue]
-  })
-}
-
 /**
  * The batches cut off, and the Issues their dispatch claims name: those runs belong to their batch, also when the
  * batch is not started.
  */
 function findBatches(deps: TaskContinueDeps): { plans: Plan[]; claimed: Map<number, string> } {
-  const { runtimeDir, repo } = deps
-  const folder = dirname(dirname(dirname(batchProcessRecordPath(runtimeDir, { batch: 'any', repo }))))
   const plans: Plan[] = []
   const claimed = new Map<number, string>()
-  for (const tranche of folderNames(folder).sort()) {
-    // A completed batch's folder is set aside under `<tranche>.completed-<id>`.
-    if (!isSafeRepoSegment(tranche) || tranche.includes('.completed-')) continue
-    const scope = { batch: tranche, repo }
-    const name = `batch ${tranche}`
+  for (const found of findCutOffBatches(deps)) {
+    const name = `batch ${found.tranche}`
+    if (found.kind === 'unreadable') {
+      plans.push(leave(name, errorText(found.error), true))
+      continue
+    }
+    for (const issue of found.claimed) claimed.set(issue, found.tranche)
+    const { record, scope } = found
+    if (record === null) {
+      const unreadable =
+        found.recordError === undefined
+          ? 'its batch record is missing, so its options are unknown'
+          : errorText(found.recordError)
+      plans.push(leave(name, unreadable, true))
+      continue
+    }
     try {
-      if (!existsSync(batchProcessRecordPath(runtimeDir, scope))) continue
-      if (readLiveBatchProcess(runtimeDir, scope, deps) !== null) continue
-      let record: BatchRecord | null = null
-      let unreadable = 'its batch record is missing, so its options are unknown'
-      try {
-        record = readBatchRecord(runtimeDir, scope, true)
-      } catch (error) {
-        unreadable = errorText(error)
-      }
-      if (record !== null && readBatchCompletion(runtimeDir, scope, true)?.batchId === record.id) continue
-      // Read also for a batch that cannot be started: its runs are still its own.
-      for (const issue of claimedIssues(deps, scope, record)) claimed.set(issue, tranche)
-      if (record === null) {
-        plans.push(leave(name, unreadable, true))
-        continue
-      }
       const pause = deps.hostPause()
       if (pause !== null) {
         plans.push(leave(name, describeHostPause(pause)))
@@ -234,43 +164,7 @@ function findBatches(deps: TaskContinueDeps): { plans: Plan[]; claimed: Map<numb
 
 /** The runs whose driver lock is still there with no live driver process. */
 function findRuns(deps: TaskContinueDeps): number[] {
-  const root = tasksExecutionRoot(deps.runtimeDir)
-  return folderNames(root)
-    .filter((name) => /^[1-9][0-9]*$/.test(name))
-    .map(Number)
-    .filter((issue) => existsSync(runPath(deps.runtimeDir, issue, { area: 'task', file: DRIVER_LOCK_FILENAME })))
-    .filter((issue) => !driverIsLive(issue, deps))
-    .sort((a, b) => a - b)
-}
-
-const readLock = (issue: number, deps: TaskContinueDeps): Lock | null => readDriverLock(deps.runtimeDir, issue)
-
-/** Whether the process the task's lock names is alive and is the one that wrote it. */
-function driverIsLive(issue: number, deps: TaskContinueDeps): boolean {
-  const lock = readLock(issue, deps)
-  return lock !== null && deps.isPidAlive(lock.pid) && !deps.startedAfterRecord(lock.pid, lock.startedAt)
-}
-
-/** Why a run with a cut off lock is still going, or `null`. */
-function stillRunning(issue: number, lock: Lock, deps: TaskContinueDeps): string | null {
-  if (driverIsLive(issue, deps)) return `it is still running (process ${lock.pid})`
-  const child = lock.childPid
-  if (child !== undefined && deps.isPidAlive(child)) {
-    const started = deps.startTime(child)
-    // The same reading the runner's own lock makes: only a start time that differs says the pid is another program's.
-    if (!lock.childStart || !started || lock.childStart === started) {
-      return `it is still running (its Engine process ${child} is alive)`
-    }
-  }
-  const controller = findRecordedControllerRun(issue, {
-    root: () => tasksExecutionRoot(deps.runtimeDir),
-    hostname: () => osHostname(),
-    isPidAlive: deps.isPidAlive,
-    startedAfterRecord: deps.startedAfterRecord
-  })
-  if (controller !== null) return `it is still running (process ${controller.pid})`
-  const waiting = liveRoomWait(deps.runtimeDir, issue)
-  return waiting === null ? null : `a start of it is running and waits for room (process ${waiting.pid})`
+  return lockedRuns(deps.runtimeDir).filter((issue) => !driverIsLive(issue, deps))
 }
 
 /** What to do with one cut off run. Every reading is made here, so a start reads them again right before it. */

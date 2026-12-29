@@ -131,6 +131,10 @@ export type MergeInput = {
   requiredCheck: RequiredCheckReading
   /** Whether this is the changesets release pull request. */
   isReleasePr: boolean
+  /** The present time, in milliseconds. */
+  now: number
+  /** The workflow files the default branch's configuration lists as advisory. */
+  advisoryWorkflows?: readonly string[]
 }
 
 /**
@@ -331,6 +335,80 @@ function requiredCheckBlockers({ reading, publishedHead, requiredCheck }: MergeI
   return [`the required check ${requiredCheck.check} of ${requiredCheck.workflow} is ${state}`]
 }
 
+/** How long after the newest workflow run was created a check may still be about to report. */
+const LATE_CHECK_WAIT_MS = 2 * 60_000
+
+const PASSING_RUN_CONCLUSIONS = new Set(['success', 'neutral', 'skipped'])
+
+/**
+ * Whether the code host requires no check and no commit status on the head, as in a repository without a branch rule.
+ * A run set aside still says what the code host requires.
+ */
+export function noCheckRequired({ runs, statuses, untold = [] }: MergeChecks): boolean {
+  return ![...runs, ...untold, ...statuses].some((item) => item.required)
+}
+
+/**
+ * The newest check run of each name and the newest run of each workflow, less what is unfinished in an advisory
+ * workflow. A check belongs to a workflow by its check suite.
+ */
+export function waitedFor({
+  reading,
+  advisoryWorkflows = []
+}: {
+  reading: { checks: MergeChecks; workflowRuns: readonly RestWorkflowRun[] | null }
+  advisoryWorkflows?: readonly string[]
+}): {
+  checks: MergeCheckRun[]
+  workflowRuns: RestWorkflowRun[]
+} {
+  const all = reading.workflowRuns ?? []
+  const isAdvisory = (run: RestWorkflowRun): boolean => Boolean(run.path) && advisoryWorkflows.includes(run.path ?? '')
+  const advisorySuites = new Set(all.filter(isAdvisory).map((run) => run.check_suite_id))
+  return {
+    checks: newestRunPerName(reading.checks.runs).filter(
+      (check) => check.status === 'COMPLETED' || check.checkSuiteId === null || !advisorySuites.has(check.checkSuiteId)
+    ),
+    workflowRuns: latestMechanicalWorkflowRuns(all).filter((run) => run.status === 'completed' || !isAdvisory(run))
+  }
+}
+
+/**
+ * Why a head with no required check does not allow a merge: everything reported must have finished and passed, and
+ * the newest workflow run must be old enough for a late check to have reported. Empty as soon as one check or status
+ * is required. Like the named check's reasons it stays out of `mergeChecksBlockers`, so it is never work for the run.
+ */
+function noCheckRequiredBlockers(input: MergeInput): string[] {
+  const { reading, now } = input
+  if (!noCheckRequired(reading.checks)) return []
+  const counted = waitedFor(input)
+  const blockers: string[] = []
+  for (const run of counted.checks) {
+    if (passed(run)) continue
+    const state = run.status === 'COMPLETED' ? `completed ${run.conclusion ?? 'without a conclusion'}` : run.status
+    blockers.push(`check ${run.name} is ${state.toLowerCase()}`)
+  }
+  for (const status of reading.checks.statuses) {
+    if (status.state !== 'SUCCESS') blockers.push(`commit status ${status.context} is ${status.state.toLowerCase()}`)
+  }
+  for (const run of counted.workflowRuns) {
+    const name = run.name ?? run.id
+    if (run.status !== 'completed') blockers.push(`workflow run ${name} is ${run.status}`)
+    else if (run.conclusion === null || !PASSING_RUN_CONCLUSIONS.has(run.conclusion))
+      blockers.push(`workflow run ${name} ended ${run.conclusion ?? 'without a conclusion'}`)
+  }
+  // Every run counts here, Vinaya's own included: any of them shows that the head's workflows have only just started.
+  const created = (reading.workflowRuns ?? []).map((run) => Date.parse(run.created_at ?? ''))
+  if (created.some((at) => !Number.isFinite(at))) {
+    blockers.push('the creation time of a workflow run on the head could not be read; read again next tick')
+  } else if (created.some((at) => now - at < LATE_CHECK_WAIT_MS)) {
+    blockers.push(
+      'the newest workflow run on the head was created less than two minutes ago; waiting for checks that report late'
+    )
+  }
+  return blockers
+}
+
 /** The commit statuses the code host does not require that are failing or in error, each named as a warning. */
 export function mergeCommitStatusWarnings(checks: MergeChecks): string[] {
   return checks.statuses
@@ -512,6 +590,7 @@ function mergeConditions(input: MergeInput, ambiguousChecks?: ReadonlySet<string
   if (required === null || 'unreadable' in required || !ambiguousChecks?.has(required.check)) {
     blockers.push(...requiredCheckBlockers(input))
   }
+  blockers.push(...noCheckRequiredBlockers(input).filter((reason) => !blockers.includes(reason)))
   if (reading.facts.gate !== 'green' && !ambiguousChecks?.has(REVIEW_GATE_CHECK_RUN_NAME)) {
     blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
   }
@@ -744,14 +823,25 @@ export function runWorkOf({ reading, publishedHead, expectedBranch }: MergeInput
 }
 
 /** Whether something on the head is still to finish or to report. */
-function headUnfinished({ reading, publishedHead, requiredCheck }: MergeInput): boolean {
+function headUnfinished(input: MergeInput): boolean {
+  const { reading, publishedHead, requiredCheck } = input
   const { checks } = reading
   const workflowRuns = reading.workflowRuns ?? []
+  // With no check required, every pending status counts, and an advisory workflow's unfinished work does not.
+  const nothingRequired = noCheckRequired(checks)
+  const counted = nothingRequired
+    ? waitedFor(input)
+    : { checks: checks.runs, workflowRuns: latestMechanicalWorkflowRuns(workflowRuns) }
   if (checks.runs.length === 0) return true
-  if (checks.runs.some((run) => run.status !== 'COMPLETED')) return true
+  if (counted.checks.some((run) => run.status !== 'COMPLETED')) return true
   if (newestRunPerName(checks.runs).some((run) => awaitsNewRun(checks, run))) return true
-  if (checks.statuses.some((status) => status.required && ['PENDING', 'EXPECTED'].includes(status.state))) return true
-  if (latestMechanicalWorkflowRuns(workflowRuns).some((run) => run.status !== 'completed')) return true
+  if (
+    checks.statuses.some(
+      (status) => (nothingRequired || status.required) && ['PENDING', 'EXPECTED'].includes(status.state)
+    )
+  )
+    return true
+  if (counted.workflowRuns.some((run) => run.status !== 'completed')) return true
   if (requiredCheck === null || 'unreadable' in requiredCheck) return false
   return ['missing', 'queued', 'running'].includes(namedCheckState(checks, workflowRuns, publishedHead, requiredCheck))
 }
@@ -777,7 +867,8 @@ export function decideMerge(read: MergeInput): MergeDecision {
   if (input.isReleasePr)
     return { kind: 'never', reason: 'the changesets release pull request is never merged by a batch' }
   const blockers = mergeBlockers(input)
-  const warnings = mergeCommitStatusWarnings(input.reading.checks)
+  // With no check required a failing status holds the merge, so none is named as let through.
+  const warnings = noCheckRequired(input.reading.checks) ? [] : mergeCommitStatusWarnings(input.reading.checks)
   const carried = warnings.length > 0 ? { warnings } : {}
   if (blockers.length > 0) {
     const work = runWorkOf(input)
@@ -1177,6 +1268,10 @@ export type MergeStepDeps = {
   readFactoryMode: () => boolean
   /** The required check the default branch's configuration names, or `null`. Throws when it cannot be read. */
   readRequiredCheck: () => RequiredCiPolicy | null
+  /** The advisory workflow files of the default branch's configuration; none when absent or when the read fails. */
+  readAdvisoryWorkflows?: () => readonly string[]
+  /** The present time, in milliseconds. */
+  now?: () => number
   readPrincipals: () => readonly string[]
   readReading: (pr: number, principals: readonly string[]) => MergeReading | null
   readPublishedHead: (branch: string) => string | null
@@ -1201,7 +1296,7 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
       return { error }
     }
   }
-  // A step asks for factory mode and then for the named check: the second takes the first's read, once.
+  // A step asks for factory mode, the advisory list and then the named check: one read serves all three.
   let held: ConfigRead | null = null
   return {
     repo,
@@ -1216,6 +1311,10 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
         if ('error' in read) throw read.error
         return read.config
       })
+    },
+    readAdvisoryWorkflows: () => {
+      held ??= readConfig()
+      return 'config' in held ? (held.config?.prePush?.advisoryWorkflows ?? []) : []
     },
     readPrincipals: () => resolveTrustedPrincipals(),
     readReading: (pr, principals) => readMergeReading(repo, pr, principals),
@@ -1262,6 +1361,8 @@ export function inspectMerge(
     }
   }
   const factoryEnabled = typeof factoryMode === 'function' ? factoryMode() : factoryMode
+  // Before the named check, which lets go of the configuration read.
+  const advisoryWorkflows = deps.readAdvisoryWorkflows?.() ?? []
   let requiredCheck: RequiredCheckReading
   try {
     requiredCheck = deps.readRequiredCheck()
@@ -1277,14 +1378,17 @@ export function inspectMerge(
     expectedBranch,
     factoryMode: factoryEnabled,
     requiredCheck,
-    isReleasePr
+    isReleasePr,
+    now: (deps.now ?? Date.now)(),
+    advisoryWorkflows
   }
   const decision = decideMerge(input)
   return decision.kind === 'waiting' &&
     reading.head === publishedHead &&
     reading.facts.head === publishedHead &&
     mergeChecksBlockers(withoutUntold(reading).checks, reading.workflowRuns, publishedHead ?? '').length === 0 &&
-    requiredCheckBlockers(input).length === 0
+    requiredCheckBlockers(input).length === 0 &&
+    noCheckRequiredBlockers({ ...input, reading: withoutUntold(reading) }).length === 0
     ? { ...decision, checksGreen: true }
     : decision
 }

@@ -30,7 +30,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/live-check.ts",
-        "sha256": "982059496e1c125dfb10b30b6ec9566db80bf8ca2723d01185c67838cb9a0512"
+        "sha256": "c2ce5aeb60536f01ae996b84041e77a69f2185208d06feefd152896942547b7d"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/own-history.ts",

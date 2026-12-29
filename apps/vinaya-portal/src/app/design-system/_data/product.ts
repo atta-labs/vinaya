@@ -135,6 +135,12 @@ export const PRODUCT_GROUPS = [
         line: 'Screens, live hexagon and Settings, open and closed',
         wide: true
       },
+      {
+        id: 'screen-bar',
+        name: 'Screen bar',
+        line: 'Over Statistics and Findings: name, what was read, filters and views',
+        wide: true
+      },
       { id: 'task-row', name: 'Task row', line: 'One task on the board’s Line view, in each state', wide: true },
       { id: 'board', name: 'Board', line: 'Mission Control. Press a count to filter, a task to open it', wide: true },
       { id: 'live-feed', name: 'Live feed', line: 'Every task’s lines in one stream, beside the board', wide: true },
@@ -153,6 +159,12 @@ export const PRODUCT_GROUPS = [
         id: 'answer-card',
         name: 'Answer card',
         line: 'One question in Statistics, with a figure or without',
+        wide: true
+      },
+      {
+        id: 'answer-table',
+        name: 'Answer table',
+        line: 'The shared table with rows to pick; on a phone each row is a block',
         wide: true
       },
       { id: 'question-list', name: 'Question list', line: 'Every question at once, on the Statistics page' },

@@ -57,7 +57,7 @@ const SCREENS = [
   { label: 'Statistics', href: '/brain/statistics' },
   { label: 'Findings', href: '/brain/findings' },
   { label: 'Proposals' }
-]
+] as const
 const nothing = () => {}
 
 /* the show, in beats of BEAT ms: the board; the pointer opens a task, whose terminal comes up beside the board and

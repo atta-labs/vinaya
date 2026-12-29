@@ -7,6 +7,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { repeatUnansweredSync } from '@harness/workflow/tools/task-contract/brief-assembly'
 import { hasLabel, label, matchesLabel } from '@harness/workflow/tools/task-contract/forge/labels'
 
 /** The words every refusal and every held task carries. */
@@ -80,11 +81,15 @@ export function taskHoldFromLabels(
   }
 }
 
-/** The hold of one Issue, read from the code host, or `null` without the label. */
-export function readTaskHold(issue: number, readers: TaskHoldReaders = liveTaskHoldReaders): TaskHold | null {
+/** The hold of one Issue, read from the code host, or `null` without the label. A label read that gets no answer is repeated first. */
+export function readTaskHold(
+  issue: number,
+  readers: TaskHoldReaders = liveTaskHoldReaders,
+  wait?: (ms: number) => void
+): TaskHold | null {
   let labels: string[]
   try {
-    labels = readers.labels(issue)
+    labels = repeatUnansweredSync(() => readers.labels(issue), wait)
   } catch (error) {
     return { kind: 'unreadable', detail: errorText(error) }
   }

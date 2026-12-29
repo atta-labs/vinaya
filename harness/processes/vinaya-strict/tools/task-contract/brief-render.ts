@@ -20,7 +20,7 @@
  */
 
 import type { IssueDocumentation } from '@attalabs/harness/issue-documentation'
-import { packagesNamedIn } from './brief-validation'
+import { NOTHING_TO_INSTALL_STEP0, packagesNamedIn } from './brief-validation'
 import { carriedSectionHeading, rationaleFieldPattern } from './issue-sections'
 import { deriveSection7 } from './derive-section7'
 import { NEW_FILES_ONLY_PREMISE } from './premise-check'
@@ -408,9 +408,10 @@ export type LocalGateCommands = {
   /**
    * Step 0's dependency install, chosen from the repository's lockfile
    * (`step0InstallCommand`, `brief-assembly.ts`). Absent renders
-   * `DEFAULT_STEP0_INSTALL`.
+   * `DEFAULT_STEP0_INSTALL`; `null` means there is nothing to install and
+   * renders `NOTHING_TO_INSTALL_STEP0`.
    */
-  install?: string
+  install?: string | null
   /** e.g. `bun <the existing-work verification program>`, or `null`. */
   dispatchReadiness: string | null
   /**
@@ -718,8 +719,9 @@ function renderSection4(facts: BriefFacts): string {
  * session's `cwd` IS that worktree, so Step 0 no longer starts with `cd
  * .worktrees/<branch> &&` — a leading `cd` would read as entering a
  * `.worktrees/` path that does not exist relative to a cwd already inside it.
- * `bun install` stays in Step 0: a fresh worktree still needs its own
- * `node_modules` before the dispatched session can run its own toolchain.
+ * The install stays in Step 0: a fresh worktree still needs its own
+ * `node_modules` before the dispatched session can run its own toolchain. A
+ * repository with no `package.json` has nothing to install, and Step 0 says so.
  */
 function renderSection5(facts: BriefFacts): string {
   // Never names the shipped check's or the authoring repository's own
@@ -741,9 +743,9 @@ function renderSection5(facts: BriefFacts): string {
     '',
     '**Step 0 (mandatory, verbatim):**',
     '',
-    '```',
-    facts.localGateCommands.install ?? DEFAULT_STEP0_INSTALL,
-    '```',
+    ...(facts.localGateCommands.install === null
+      ? [NOTHING_TO_INSTALL_STEP0]
+      : ['```', facts.localGateCommands.install ?? DEFAULT_STEP0_INSTALL, '```']),
     '',
     '1. Clean status; parent `origin/main`; branch suffix literal-matches the task id.',
     verifyLine,

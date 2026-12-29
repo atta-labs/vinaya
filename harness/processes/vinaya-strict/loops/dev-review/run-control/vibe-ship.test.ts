@@ -20,6 +20,7 @@ import { validateIssueContent } from '@harness/workflow/tools/task-contract/forg
 import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
 import {
   composeVibeBody,
+  installShipDependencies,
   liveMarkCommand,
   readShortRecord,
   readRequiredChecks,
@@ -32,6 +33,8 @@ import {
   vibeDraftName
 } from './vibe-ship.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
+import type { MergeCheckRun, MergeCommitStatus } from './batch-merge.js'
+import type { RestWorkflowRun } from '../driver/gate-reading.js'
 import {
   parseDeferralMarker,
   READY_TESTS_CHECK,
@@ -1095,7 +1098,7 @@ describe('vibe ship --approve ends saying how the required checks stand', () => 
     })
     expect(of([run('Vinaya CI', 'COMPLETED', 'FAILURE')])).toEqual({ state: 'red', failed: ['Vinaya CI'] })
     expect(of([run('Vinaya CI', 'IN_PROGRESS', null)])).toEqual({ state: 'running' })
-    expect(of([])).toEqual({ state: 'running' })
+    expect(of([])).toEqual({ state: 'unreported', noneRequired: true })
     expect(of([], [{ context: 'ci', required: true, state: 'PENDING' }])).toEqual({ state: 'running' })
     expect(of([], [{ context: 'ci', required: true, state: 'ERROR' }])).toEqual({ state: 'red', failed: ['ci'] })
     // A rerun decides over the run it replaced.
@@ -1458,6 +1461,56 @@ async function shipFirst(w: World, agent: 'claude' | 'codex'): Promise<number> {
 const TASK_BRANCH = `task/issue-${ISSUE}`
 const isUpdateStep = (call: string) =>
   call === 'program task-brief --issue --body-file' || call === 'program pr-report --push --body-file'
+
+describe('vibe ship with its real install step, where there is or is no package.json', () => {
+  /** The real install step, whose program start is recorded in place of being run. */
+  function realInstall(w: World, status = 0): { command: string; args: readonly string[]; cwd: string }[] {
+    const started: { command: string; args: readonly string[]; cwd: string }[] = []
+    w.deps.install = (checkout) =>
+      installShipDependencies(checkout, (command, args, cwd) => {
+        started.push({ command, args, cwd })
+        return { status, stdout: '', stderr: status === 0 ? '' : 'lockfile is frozen' }
+      })
+    return started
+  }
+
+  it('opens and updates a pull request for a worktree with only Cargo.toml and no package.json', async () => {
+    const w = world()
+    const started = realInstall(w)
+    commitOnBranch(w, 'Cargo.toml', '[package]\n')
+    await shipFirst(w, 'claude')
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(git(w.work, 'rev-parse', 'HEAD'))
+    const head = commitOnBranch(w, 'docs/guide.md', 'the guide\n')
+    // An uncommitted package.json where the person stands: only the worktree that would be installed counts.
+    writeFileSync(join(w.work, 'package.json'), '{}\n')
+    const result = await runVibeShip({ agent: 'claude', adds: ['The guide explains the glow.'] }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(head)
+    expect(started).toEqual([])
+  })
+
+  it('runs the Bun install in its own worktree when the commit has a package.json', async () => {
+    const w = world()
+    const started = realInstall(w)
+    commitOnBranch(w, 'package.json', '{}\n')
+    await shipFirst(w, 'claude')
+    expect(started.map(({ command, args }) => [command, ...args])).toEqual([['bun', 'install', '--frozen-lockfile']])
+    expect(started[0]?.cwd).not.toBe(w.work)
+    expect(started[0]?.cwd).not.toBe(w.main)
+  })
+
+  it('refuses before the push when the install fails in a worktree with a package.json, unlike no package.json', async () => {
+    const w = world()
+    const started = realInstall(w, 1)
+    commitOnBranch(w, 'package.json', '{}\n')
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('installing its dependencies failed')
+    expect(started).toHaveLength(1)
+    expect(() => git(w.remote, 'rev-parse', '--verify', `refs/heads/task/issue-${ISSUE}`)).toThrow()
+  })
+})
 
 describe('vibe ship again on a branch whose pull request is open', () => {
   for (const agent of ['claude', 'codex'] as const) {
@@ -2100,6 +2153,150 @@ describe('closing lines name the declared check', () => {
 
   it('says green once it succeeded', async () => {
     expect(await lines({ status: 'COMPLETED', conclusion: 'SUCCESS' })).toContain(': green')
+  })
+})
+
+describe('closing lines with nothing required by the code host', () => {
+  const head = 'c'.repeat(40)
+  const policy = { workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK }
+  const ADVISORY = '.github/workflows/extra.yml'
+  type Run = MergeCheckRun
+  type Status = MergeCommitStatus
+  const check = (name: string, conclusion: string | null = 'SUCCESS', extra: Partial<Run> = {}): Run => ({
+    name,
+    required: false,
+    status: conclusion === null ? 'IN_PROGRESS' : 'COMPLETED',
+    conclusion,
+    stepCount: 1,
+    checkSuiteId: 1,
+    startedAt: '2026-01-01T00:00:00Z',
+    ...extra
+  })
+  const status = (context: string, state: string): Status => ({ context, required: false, state })
+  const workflow = (id: number, name: string, conclusion: string | null, extra: Partial<RestWorkflowRun> = {}) =>
+    ({
+      id,
+      name,
+      path: `.github/workflows/${name}.yml`,
+      workflow_id: id,
+      check_suite_id: id,
+      status: conclusion === null ? 'in_progress' : 'completed',
+      conclusion,
+      created_at: '2026-01-01T00:00:00Z',
+      run_started_at: '2026-01-01T00:00:00Z',
+      ...extra
+    }) as RestWorkflowRun
+
+  async function read(input: {
+    runs?: Run[]
+    statuses?: Status[]
+    workflowRuns?: RestWorkflowRun[] | null
+    configured?: boolean
+    advisory?: string[]
+  }): Promise<{ state: Awaited<ReturnType<typeof readRequiredChecks>>; message: string }> {
+    const state = await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
+      requiredCheck: () => (input.configured ? policy : null),
+      checks: () => ({ head, runs: input.runs ?? [], statuses: input.statuses ?? [] }),
+      workflowRuns: () => (input.workflowRuns === undefined ? [] : input.workflowRuns),
+      advisoryWorkflows: () => input.advisory ?? []
+    })
+    return { state, message: requiredChecksMessage(head, state) }
+  }
+
+  const configuredRun = workflow(500, 'ready', 'success', { path: policy.workflow })
+  const configuredCheck = check(policy.check, 'SUCCESS', { checkSuiteId: 500 })
+
+  it('is green once every reported check and status passed', async () => {
+    const { message } = await read({
+      runs: [check('lint'), check('docs', 'SKIPPED')],
+      statuses: [status('ci/external', 'SUCCESS')],
+      workflowRuns: [workflow(1, 'ci', 'success')]
+    })
+    expect(message).toBe(`Checks on ${head}: green. Every reported check passed.`)
+  })
+
+  it('is red with the name of a failed check while another still runs', async () => {
+    const { message } = await read({ runs: [check('lint', 'FAILURE'), check('tests', null)] })
+    expect(message).toStartWith(`Checks on ${head}: red (lint failed).`)
+    expect(message).not.toContain('required')
+  })
+
+  it('is red with the name of a failed status while another still runs', async () => {
+    const { state } = await read({ statuses: [status('ci/external', 'FAILURE'), status('ci/slow', 'PENDING')] })
+    expect(state).toMatchObject({ state: 'red', failed: ['ci/external'] })
+  })
+
+  it('runs while a check has not finished, also a queued rerun with no start time', async () => {
+    expect((await read({ runs: [check('lint'), check('tests', null)] })).state.state).toBe('running')
+    const rerun = check('lint', null, { status: 'QUEUED', checkSuiteId: 2, startedAt: null })
+    expect((await read({ runs: [check('lint'), rerun] })).state.state).toBe('running')
+  })
+
+  it('runs while a status is pending', async () => {
+    const { state } = await read({ runs: [check('lint')], statuses: [status('ci/external', 'PENDING')] })
+    expect(state.state).toBe('running')
+  })
+
+  it('runs while a workflow run with no check run yet is in progress', async () => {
+    const { state } = await read({ runs: [check('lint')], workflowRuns: [workflow(2, 'late', null)] })
+    expect(state.state).toBe('running')
+  })
+
+  it('is red naming a workflow run that failed at startup with no check run', async () => {
+    const { state } = await read({
+      runs: [check('lint')],
+      workflowRuns: [workflow(1, 'ci', 'success'), workflow(2, 'broken', 'startup_failure')]
+    })
+    expect(state).toMatchObject({ state: 'red', failed: ['broken'] })
+  })
+
+  it('names a failed workflow run by its failed check alone', async () => {
+    const { state } = await read({ runs: [check('lint', 'FAILURE')], workflowRuns: [workflow(1, 'ci', 'failure')] })
+    expect(state).toMatchObject({ state: 'red', failed: ['lint'] })
+  })
+
+  it('judges the other checks beside a configured check that succeeded', async () => {
+    const workflowRuns = [configuredRun]
+    const passed = await read({ configured: true, runs: [configuredCheck, check('lint')], workflowRuns })
+    expect(passed.message).toBe(`Required checks on ${head}: green. Every required check passed.`)
+    const failed = await read({ configured: true, runs: [configuredCheck, check('lint', 'FAILURE')], workflowRuns })
+    expect(failed.state).toEqual({ state: 'red', failed: ['lint'] })
+  })
+
+  it('keeps the not-passed judgement of a configured check that is missing', async () => {
+    const { message } = await read({ configured: true, runs: [check('lint')] })
+    expect(message).toStartWith(`Required checks on ${head}: not passed (${policy.check} is missing).`)
+  })
+
+  it('says that no check has reported yet when nothing is reported', async () => {
+    const { message } = await read({})
+    expect(message).toStartWith(`Checks on ${head}: no check has reported yet.`)
+    expect(message).not.toContain('running')
+  })
+
+  it('stays green beside an unfinished advisory workflow, and red once it failed', async () => {
+    const advisory = workflow(9, 'extra', null, { path: ADVISORY })
+    const base = { advisory: [ADVISORY], runs: [check('lint'), check('mac', null, { checkSuiteId: 9 })] }
+    expect((await read({ ...base, workflowRuns: [advisory] })).state.state).toBe('green')
+    const ended = await read({
+      advisory: [ADVISORY],
+      runs: [check('lint')],
+      workflowRuns: [workflow(9, 'extra', 'failure', { path: ADVISORY })]
+    })
+    expect(ended.state).toMatchObject({ state: 'red', failed: ['extra'] })
+  })
+
+  it('says the workflow runs could not be read', async () => {
+    const { message } = await read({ runs: [check('lint')], workflowRuns: null })
+    expect(message).toStartWith(`Checks on ${head}: could not be read (the workflow runs`)
+  })
+
+  it('with one check required, so not nothing required, ignores a failed optional one', async () => {
+    const { message } = await read({
+      runs: [check('lint', 'SUCCESS', { required: true }), check('extra', 'FAILURE')],
+      workflowRuns: [workflow(2, 'late', null)]
+    })
+    expect(message).toBe(`Required checks on ${head}: green. Every required check passed.`)
   })
 })
 

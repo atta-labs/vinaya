@@ -715,6 +715,58 @@ describe('the header', () => {
   })
 })
 
+describe('a Log that holds no task yet', () => {
+  const UNSTARTED: StatusView = { ...LIVE, holdsNoTask: true }
+  const drawn = (repositories: RepositoryState[]) =>
+    renderToStaticMarkup(
+      createElement(LiveList, { state: stateOf(repositories), now: NOW, quietScreen: true, keepView: true })
+    )
+
+  it('shows one screen when the Log holds no task yet: how to start the first one, with either agent', () => {
+    const out = drawn([repo('widgets', [], { status: UNSTARTED })])
+    expect(out).toContain('data-board-empty="no-task-yet"')
+    expect(out).toContain('The Log holds no task yet')
+    expect(out).toContain('write what you want in a document')
+    expect(out).toContain('vinaya build &lt;document&gt; --agent claude')
+    expect(out).toContain('vinaya build &lt;document&gt; --agent codex')
+    expect(out).not.toContain('data-count=')
+    expect(out).not.toContain('running: not known')
+    expect(out).not.toContain('data-slot="quiet-board"')
+    expect(out).not.toContain('No task is on the board')
+    expect(out).not.toContain('Reconnect')
+    expect(out).not.toContain('cannot be read')
+  })
+
+  it('takes the place of the empty board too, where the Log holds no task yet and no quiet screen is asked', () => {
+    const out = html(stateOf([repo('widgets', [], { status: UNSTARTED })]))
+    expect(out).toContain('data-board-empty="no-task-yet"')
+    expect(out).not.toContain('No task is on the board')
+    expect(out).not.toContain('data-count=')
+  })
+
+  it('shows it for several repositories only when every one of them holds no task yet', () => {
+    const none = repo('widgets', [], { status: UNSTARTED })
+    expect(drawn([none, repo('gadgets', [], { status: UNSTARTED })])).toContain('no-task-yet')
+    expect(drawn([none, repo('gadgets', [task(8)])])).not.toContain('no-task-yet')
+    // read, with its tasks long gone from the board
+    expect(drawn([none, repo('gadgets', [])])).not.toContain('no-task-yet')
+  })
+
+  it('does not say the Log holds no task yet while it cannot be reached: it cannot be read, as before', () => {
+    const lost = { live: false, connection: 'unavailable' as const, reason: 'the server cannot be reached' }
+    const out = drawn([repo('widgets', [], { status: lost })])
+    expect(out).toContain('The Log cannot be read')
+    expect(out).not.toContain('no-task-yet')
+    const dropped = renderToStaticMarkup(
+      createElement(LiveList, {
+        state: stateOf([repo('widgets', [], { status: UNSTARTED })], { phase: 'reconnecting' }),
+        now: NOW
+      })
+    )
+    expect(dropped).not.toContain('no-task-yet')
+  })
+})
+
 describe('what the page says about its connection', () => {
   const kind = (state: MissionControlState) => boardStatus(state).kind
 
@@ -996,7 +1048,8 @@ describe('the connected list', () => {
     const root = createRoot(container)
     // jsdom lays nothing out: a strip 200 wide holding 600 of rounds
     const proto = window.HTMLElement.prototype
-    Object.defineProperty(proto, 'clientWidth', { configurable: true, get: () => 200 })
+    let width = 200
+    Object.defineProperty(proto, 'clientWidth', { configurable: true, get: () => width })
     Object.defineProperty(proto, 'scrollWidth', { configurable: true, get: () => 600 })
     try {
       const rounds = [1, 2, 3].map((n) => round(n, [{ seat: 'developer', state: 'done' }]))
@@ -1008,6 +1061,12 @@ describe('the connected list', () => {
           for (const run of resizes) run()
         })
       // at the newest: a resize keeps it in view
+      strip.scrollLeft = 400
+      await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
+      await resize()
+      expect(strip.scrollLeft).toBe(600)
+      // its arrows appear and narrow it: the scroll that comes before the resize is not the reader's
+      width = 150
       strip.scrollLeft = 400
       await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
       await resize()

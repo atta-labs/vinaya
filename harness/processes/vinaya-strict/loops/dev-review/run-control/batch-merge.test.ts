@@ -106,6 +106,7 @@ function input(overrides: Partial<MergeInput> = {}, readingOverrides: Partial<Me
     factoryMode: true,
     requiredCheck: null,
     isReleasePr: false,
+    now: Date.parse('2026-06-01T00:00:00Z'),
     ...overrides
   }
 }
@@ -801,7 +802,8 @@ describe('readMergeReading binds verdicts by own patch', () => {
         expectedBranch: BRANCH,
         factoryMode: true,
         requiredCheck: null,
-        isReleasePr: false
+        isReleasePr: false,
+        now: Date.now()
       }
       expect(mergeBlockers(input).filter((reason) => /code review|security review/.test(reason))).toEqual([])
     } finally {
@@ -820,7 +822,8 @@ describe('readMergeReading binds verdicts by own patch', () => {
         expectedBranch: BRANCH,
         factoryMode: true,
         requiredCheck: null,
-        isReleasePr: false
+        isReleasePr: false,
+        now: Date.now()
       })
       expect(reasons).toContain('no code review approval on the head (none)')
       expect(reasons).toContain('no security review pass on the head (none)')
@@ -2302,6 +2305,180 @@ describe('the default merge step gives the notice', () => {
     const { deps, seen } = step()
     inspectMerge(deps, 'plan', { id: '5' }, 77, true)
     expect(seen).toEqual([])
+  })
+})
+
+describe('no required check', () => {
+  const CREATED = '2026-01-01T00:00:00Z'
+  const optional = (name: string, over: Partial<MergeCheckRun> = {}) => checkRun(name, { required: false, ...over })
+  const green = optional('unit')
+  const ciRun = workflowRun({ name: 'CI', conclusion: 'success' })
+  const head = (
+    runs: MergeCheckRun[] = [green],
+    statuses: MergeCommitStatus[] = [],
+    workflowRuns: RestWorkflowRun[] = [ciRun]
+  ) => reading(withChecks(runs, statuses, { workflowRuns }))
+  const decide = (of: MergeReading, over: Partial<MergeInput> = {}) => decideMerge(input(over, of))
+
+  const holding: [string, MergeReading, string][] = [
+    [
+      'a queued check',
+      head([green, optional('slow', { status: 'QUEUED', conclusion: null, stepCount: 0 })]),
+      'check slow is queued'
+    ],
+    [
+      'a running check',
+      head([green, optional('slow', { status: 'IN_PROGRESS', conclusion: null })]),
+      'check slow is in_progress'
+    ],
+    [
+      'a check cancelled before any step',
+      head([green, optional('slow', { conclusion: 'CANCELLED', stepCount: 0 })]),
+      'check slow is completed cancelled'
+    ],
+    [
+      'a pending status',
+      head([green], [{ context: 'ext', required: false, state: 'PENDING' }]),
+      'commit status ext is pending'
+    ],
+    [
+      'a failing status',
+      head([green], [{ context: 'ext', required: false, state: 'FAILURE' }]),
+      'commit status ext is failure'
+    ],
+    [
+      'a workflow run in progress with no check run',
+      head([green], [], [ciRun, workflowRun({ id: 2, workflow_id: 2, status: 'in_progress', conclusion: null })]),
+      'workflow run sandbox is in_progress'
+    ],
+    [
+      'a cancelled workflow run whose checks passed',
+      head([optional('unit', { checkSuiteId: 200 })], [], [workflowRun({ conclusion: 'cancelled' })]),
+      'workflow run sandbox ended cancelled'
+    ]
+  ]
+  for (const [name, of, reason] of holding) {
+    test(`${name} holds the merge and is named`, () => {
+      const decision = decide(of)
+      expect(waitingReasons(decision)).toEqual([reason])
+      expect(decision).toMatchObject({ work: { kind: 'none' } })
+      // A status that holds the merge is not also named as let through.
+      expect(decision).not.toHaveProperty('warnings')
+    })
+  }
+
+  test('everything passed merges', () => {
+    const passedStatus = { context: 'ext', required: false, state: 'SUCCESS' }
+    const skipped = optional('docs', { conclusion: 'SKIPPED', stepCount: 0 })
+    expect(decide(head([green, skipped], [passedStatus]))).toEqual({ kind: 'merge', head: HEAD })
+  })
+
+  test('the newest run of a check name is judged, never a replaced one', () => {
+    const replaced = optional('unit', { conclusion: 'CANCELLED', stepCount: 0 })
+    const newer = optional('unit', { startedAt: '2026-01-01T00:01:00Z' })
+    expect(decide(head([replaced, newer])).kind).toBe('merge')
+  })
+
+  test('waits until two minutes have passed since the newest workflow run was created', () => {
+    const own = [
+      workflowRun({ path: REVIEW_WORKFLOW_PATH, conclusion: 'success' }),
+      workflowRun({
+        id: 2,
+        workflow_id: 2,
+        path: BODY_CHECKS_WORKFLOW_PATH,
+        conclusion: 'success',
+        created_at: '2026-01-01T00:05:00Z'
+      })
+    ]
+    for (const [runs, created] of [
+      [[ciRun], CREATED],
+      [own, '2026-01-01T00:05:00Z']
+    ] as const) {
+      const at = (minutes: number) =>
+        decide(head([green], [], [...runs]), { now: Date.parse(created) + minutes * MINUTE })
+      expect(waitingReasons(at(1)).join(' ')).toContain('less than two minutes ago')
+      expect(at(1)).toMatchObject({ work: { kind: 'none' } })
+      expect(at(2)).toEqual({ kind: 'merge', head: HEAD })
+    }
+  })
+
+  test('a creation time that cannot be read is a wait', () => {
+    for (const created_at of [null, 'not a time']) {
+      const reasons = waitingReasons(decide(head([green], [], [{ ...ciRun, created_at }])))
+      expect(reasons.join(' ')).toContain('creation time')
+    }
+  })
+
+  const facts = (of: MergeReading) => {
+    const decision = decide(of)
+    return decision.kind === 'waiting' ? decision.notice : undefined
+  }
+
+  test('the notice reads a pending status as unfinished and a cancelled check as finished', () => {
+    expect(facts(head([green], [{ context: 'ext', required: false, state: 'PENDING' }]))).toMatchObject({
+      unfinished: true
+    })
+    expect(facts(head([optional('slow', { conclusion: 'CANCELLED', stepCount: 0 })]))).toMatchObject({
+      unfinished: false
+    })
+  })
+
+  const deps = (of: MergeReading, config: Record<string, unknown> = {}): MergeStepDeps => ({
+    ...defaultMergeStepDeps(repo, () =>
+      Buffer.from(JSON.stringify({ factoryMode: true, ...config }), 'utf-8').toString('base64')
+    ),
+    hostPause: () => null,
+    readPrincipals: () => PRINCIPALS,
+    readReading: () => of,
+    readPublishedHead: () => HEAD,
+    isReleasePr: () => false,
+    merge: async () => {},
+    recordWrite: () => {},
+    notice: () => {}
+  })
+
+  test('the wait does not read as green checks, also when it is only the two minutes', () => {
+    const queued = head([green, optional('slow', { status: 'QUEUED', conclusion: null, stepCount: 0 })])
+    const recent = head([green], [], [{ ...ciRun, created_at: '2026-01-01T00:00:00Z' }])
+    expect(inspectMerge(deps(queued), 'plan', { id: '5' }, 77, false)).not.toHaveProperty('checksGreen')
+    const at = { ...deps(recent), now: () => Date.parse(CREATED) + MINUTE }
+    expect(inspectMerge(at, 'plan', { id: '5' }, 77, false)).not.toHaveProperty('checksGreen')
+    expect(inspectMerge(deps(recent), 'plan', { id: '5' }, 77, false).kind).toBe('ready_to_merge')
+  })
+
+  const ADVISORY = '.github/workflows/sandbox.yml'
+  const listed = { prePush: { advisoryWorkflows: [ADVISORY] } }
+  const advisoryRunning = head(
+    [green, optional('macos', { status: 'IN_PROGRESS', conclusion: null, checkSuiteId: 200 })],
+    [],
+    [workflowRun({ status: 'in_progress', conclusion: null })]
+  )
+
+  test('an unfinished run of an advisory workflow does not hold the merge', async () => {
+    expect(await stepMerge(deps(advisoryRunning, listed), 'plan', { id: '5' }, 77)).toEqual({
+      kind: 'merged',
+      head: HEAD
+    })
+    expect((await stepMerge(deps(advisoryRunning), 'plan', { id: '5' }, 77)).kind).toBe('waiting')
+  })
+
+  test('an unfinished advisory run does not make the notice wait as for unfinished work', async () => {
+    const cancelled = optional('slow', { conclusion: 'CANCELLED', stepCount: 0 })
+    const of = { ...advisoryRunning, checks: { ...advisoryRunning.checks } }
+    of.checks.runs = [...of.checks.runs, cancelled]
+    expect(await stepMerge(deps(of, listed), 'plan', { id: '5' }, 77)).toMatchObject({
+      kind: 'waiting',
+      reasons: ['check slow is completed cancelled'],
+      notice: { unfinished: false }
+    })
+  })
+
+  test('the same heads with one required passing check still merge at once', () => {
+    const passing = checkRun('required', { checkSuiteId: 900 })
+    for (const [, of] of holding) {
+      const with_ = { ...of, checks: { ...of.checks, runs: [...of.checks.runs, passing] } }
+      expect(decide(with_, { now: Date.parse(CREATED) }).kind).toBe('merge')
+    }
   })
 })
 

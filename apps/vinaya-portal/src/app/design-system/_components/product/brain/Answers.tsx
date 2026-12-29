@@ -1,7 +1,8 @@
 'use client'
 
 import type { StatisticsAnswerId } from '@vinaya/statistics'
-import { ChromeFrame, StatisticsAnswerCard, StatisticsQuestionList } from '@vinaya/ui'
+import { demoStatisticsDetail } from '@vinaya/statistics/demo'
+import { ChromeFrame, StatisticsAnswerCard, StatisticsAnswerTable, StatisticsQuestionList } from '@vinaya/ui'
 import { useState } from 'react'
 import { ANSWERS } from './demo'
 
@@ -18,6 +19,12 @@ export function AnswerCards() {
       ))}
     </div>
   )
+}
+
+const DETAIL = demoStatisticsDetail('q1')
+
+export function AnswerTable() {
+  return DETAIL ? <StatisticsAnswerTable detail={DETAIL} /> : null
 }
 
 export function Questions() {
