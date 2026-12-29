@@ -107,7 +107,7 @@ The kinds are `team-tuning` and `vinaya-defect`. The changes are `instructions`,
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/answer.ts contains:export const CAUSE_KINDS = ['team-tuning', 'vinaya-defect'] as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/answer.ts contains:export const CHANGE_TYPES = ['instructions', 'check', 'setting', 'role', 'workflow', 'report-to-vinaya'] as const -->
 
-An answer is kept only when each citation exists. A record citation names a run and a record that were handed to the session. A code citation names a line range inside a file of the commit, and never a handed file. An answer with any other citation is refused (`unverified`) and nothing is stored.
+An answer is kept only when each citation exists. A record citation names a run and a record that were handed to the session. A code citation names a line range inside a file of the commit, and never a handed file. An empty file of the commit is cited as line 1 to 1; any other range past the end of a file is refused. An answer with any other citation is refused (`unverified`) and nothing is stored.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/answer.ts contains:export function citationErrors(citation: Citation, binding: InvestigationBinding): string[] { -->
 

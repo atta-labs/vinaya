@@ -11,7 +11,7 @@ import {
 const binding: InvestigationBinding = {
   handed: new Map([['run-1', new Set(['evt-1', 'span-2'])]]),
   handedFolders: ['log-records'],
-  lineCount: (path) => (path === 'src/a.ts' ? 10 : null)
+  lineCount: (path) => (path === 'src/a.ts' ? 10 : path === 'src/empty.ts' ? 0 : null)
 }
 
 const record = (over: object = {}) => ({
@@ -130,6 +130,12 @@ describe('citations', () => {
   })
   test('a range past the end of the file', () => {
     expect(refused([code({ lineEnd: 11 })])[0]).toContain('past the file')
+  })
+  test('an empty file is cited as line 1 to 1 only', () => {
+    const empty = (lineStart: number, lineEnd: number) => code({ path: 'src/empty.ts', lineStart, lineEnd })
+    expect(check(established({ citations: [empty(1, 1)] as never })).ok).toBe(true)
+    expect(refused([empty(1, 2)])[0]).toContain('past the file')
+    expect(refused([empty(2, 2)])[0]).toContain('past the file')
   })
   test('a reversed range', () => {
     expect(refused([code({ lineStart: 5, lineEnd: 3 })])[0]).toContain('not a line range')

@@ -33,7 +33,7 @@ const draft: PlanDraft = {
   ]
 }
 
-const FILES: Record<string, number> = { 'src/a.ts': 40 }
+const FILES: Record<string, number> = { 'src/a.ts': 40, 'src/ten.ts': 10, 'src/empty.ts': 0 }
 const binding: PlanReviewBinding = { draft, lineCount: (path) => FILES[path] ?? null }
 
 const code = (path = 'src/a.ts', lineStart = 3, lineEnd = lineStart, revision = REVISION): PlanReviewEvidence => ({
@@ -132,6 +132,20 @@ describe('an answer that is not a review', () => {
   test('a line past the end of the file is unverified', () => {
     const past = answers().map((a, i) => (i === 0 ? { ...a, evidence: [code('src/a.ts', 38, 41)] } : a))
     expect(refusal(wrap(review({ answers: past }))).reason).toBe('unverified')
+  })
+
+  test('an empty file is cited as line 1 to 1, and no other range past a file’s end passes', () => {
+    const citing = (evidence: PlanReviewEvidence) =>
+      wrap(review({ answers: answers().map((a, i) => (i === 0 ? { ...a, evidence: [evidence] } : a)) }))
+    expect(validatePlanReview(citing(code('src/empty.ts', 1, 1)), binding).ok).toBe(true)
+    for (const evidence of [
+      code('src/empty.ts', 1, 2),
+      code('src/empty.ts', 2, 2),
+      code('src/ten.ts', 11, 11),
+      code('src/none.ts', 1, 1)
+    ]) {
+      expect(refusal(citing(evidence)).reason).toBe('unverified')
+    }
   })
 
   test('a code location read at another revision, or with an inverted range, is unverified', () => {
