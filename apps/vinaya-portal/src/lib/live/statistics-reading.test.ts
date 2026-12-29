@@ -1,3 +1,5 @@
+// First: Next's storage takes `AsyncLocalStorage` once, when the first import that needs it loads.
+import 'next/dist/server/node-environment-baseline'
 import { afterAll, describe, expect, it, mock } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -278,6 +280,19 @@ describe('the last whole figures', () => {
     const read = await later.statistics.read(BOARD)
     expect(read).toMatchObject({ settled: false, reply: { picture: { kind: 'answers' } } })
     expect(JSON.stringify(read)).toContain('newer runs are being read')
+    const opened = await later.statistics.read({ ...BOARD, answer: 'q1' })
+    if (typeof opened === 'string' || opened.reply.kind !== 'detail') throw new Error('no opened answer')
+    expect(opened.reply.detail?.footnote).toContain('Read 2m ago; newer runs are being read.')
+  })
+
+  it('are not served as an empty board, which could not say how old it is', async () => {
+    const { keep } = shelf()
+    const first = harness({ keep, records: [] })
+    await first.statistics.read(BOARD)
+    await first.statistics.settled()
+    const later = harness({ keep, waitMs: 1 })
+    later.state.hold = new Promise<void>(() => {})
+    expect(await later.statistics.read(BOARD)).toMatchObject({ reply: { picture: { kind: 'reading' } } })
   })
 
   it('are never loaded or saved under a visitor-supplied project', async () => {
@@ -418,29 +433,77 @@ describe('the last whole figures', () => {
   })
 })
 
-describe('the shared data cache after a day without visits', () => {
-  const entries = new Map<string, { body: string; at: number }>()
-  const asked: string[] = []
+/*
+ * Next's own `unstable_cache` and `IncrementalCache`, over a store in memory in place of the host's. `cacheClock` is the
+ * time entries are written at, so their age is the one Next works out.
+ */
+async function dataCache() {
+  const next = 'next/dist/server'
+  const { unstable_cache } = await import(`${next}/web/spec-extension/unstable-cache`)
+  const { IncrementalCache } = await import(`${next}/lib/incremental-cache`)
+  const { workAsyncStorage } = await import(`${next}/app-render/work-async-storage.external`)
   const cacheClock = { now: 0 }
+  const asked: string[] = []
+  const entries = new Map<string, { value: unknown; at: number }>()
+  class Store {
+    async get(key: string) {
+      asked.push(key)
+      const entry = entries.get(key)
+      return entry ? { value: entry.value, lastModified: Date.now() - (cacheClock.now - entry.at) } : null
+    }
+    async set(key: string, value: unknown) {
+      entries.set(key, { value, at: cacheClock.now })
+    }
+    async revalidateTag() {}
+    resetRequestCache() {}
+  }
+  const incrementalCache = new IncrementalCache({
+    dev: false,
+    requestHeaders: {},
+    previewProps: { previewModeId: 'preview' },
+    prerenderManifest: { routes: {}, dynamicRoutes: {}, preview: {}, notFoundRoutes: [] },
+    CurCacheHandler: Store
+  })
+  Object.assign(globalThis, { __incrementalCache: incrementalCache })
+  /** Runs `work` as one request of a route does, then waits for what the cache left to finish behind it. */
+  async function request<T>(work: () => Promise<T>): Promise<T> {
+    const workStore: { pendingRevalidates?: Record<string, Promise<unknown>> } & Record<string, unknown> = {
+      route: '/api/live/findings',
+      incrementalCache
+    }
+    const result = await workAsyncStorage.run(workStore, work)
+    await Promise.all(Object.values(workStore.pendingRevalidates ?? {}))
+    return result
+  }
+  return { unstable_cache, cacheClock, asked, request }
+}
+
+describe('the shared data cache after a day without visits', async () => {
+  const { unstable_cache, cacheClock, asked, request } = await dataCache()
   mock.module('server-only', () => ({}))
-  mock.module('next/cache', () => ({
-    // As the data cache does: an entry older than the caller's `revalidate` is handed back, then replaced.
-    unstable_cache:
-      (make: () => Promise<unknown>, parts: string[], { revalidate }: { revalidate: number | false }) =>
-      async () => {
-        const key = `${make.toString()} ${JSON.stringify(parts)}`
-        asked.push(key)
-        const write = async () => {
-          const value = await make()
-          entries.set(key, { body: JSON.stringify(value), at: cacheClock.now })
-          return value
-        }
-        const entry = entries.get(key)
-        if (entry === undefined) return write()
-        if (revalidate !== false && cacheClock.now - entry.at > revalidate * 1000) await write()
-        return JSON.parse(entry.body) as unknown
-      }
-  }))
+  mock.module('next/cache', () => ({ unstable_cache }))
+
+  it('replaces a kept answer the same request served, on an instance that had read nothing', async () => {
+    const { keep } = await import('./statistics-server')
+    const first = harness({ keep })
+    first.state.now = cacheClock.now = Date.UTC(2026, 11, 20, 8)
+    await request(async () => {
+      await first.statistics.findings('7d')
+      await first.statistics.settled()
+    })
+    const later = harness({ keep })
+    later.state.now = cacheClock.now = first.state.now + 20 * 60 * 60_000
+    let release = () => {}
+    later.state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    await request(async () => {
+      expect(await later.statistics.findings('7d')).toMatchObject({ settled: false })
+      release()
+      await later.statistics.settled()
+    })
+    expect((await request(() => keep.load('findings:7d', later.state.now)))?.at).toBe(later.state.now)
+  })
 
   it('keeps the later of two whole readings, however close, and finds it a day after a visit-free morning', async () => {
     const { keep } = await import('./statistics-server')

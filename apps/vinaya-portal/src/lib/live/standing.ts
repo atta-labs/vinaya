@@ -44,6 +44,18 @@ export function nextReadIn(failures: number): number {
   return AFTER_FAILURE_MS[Math.min(failures, AFTER_FAILURE_MS.length) - 1] ?? PICTURE_EVERY_MS
 }
 
+/** A clock answer slower than this says too little about when the server read its clock. */
+const CLOCK_ANSWER_MS = 10_000
+
+/**
+ * What to add to this device's clock to get the server's, from the server's time in an answer asked for at `sentAt`
+ * and received at `receivedAt`: a picture's age is counted against the clock that dated it. 0 when it cannot be told.
+ */
+export function clockOffset(serverNow: unknown, sentAt: number, receivedAt: number): number {
+  if (typeof serverNow !== 'number' || !Number.isFinite(serverNow) || receivedAt - sentAt > CLOCK_ANSWER_MS) return 0
+  return Math.round(serverNow - (sentAt + receivedAt) / 2)
+}
+
 /** The first time this page saw a picture age out. Further old replies do not restart the wait. */
 export function updatingSince({ picture }: LiveReads, now: number, since: number | null): number | null {
   return picture !== null && now - picture.readAt >= UPDATING_AFTER_MS ? (since ?? now) : null

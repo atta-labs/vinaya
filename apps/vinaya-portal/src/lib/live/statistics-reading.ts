@@ -84,10 +84,19 @@ export type Keep = {
 
 /** The kept reply with its age said on the picture, so old figures are never read as new. */
 function aged(reply: StatisticsReply, at: number, now: number): StatisticsReply {
-  if (reply.kind !== 'picture' || reply.picture.kind !== 'answers') return reply
-  const { footLine } = reply.picture
   const age = `Read ${sinceText(now, at)} ago; newer runs are being read.`
-  return { kind: 'picture', picture: { ...reply.picture, footLine: footLine ? `${footLine} ${age}` : age } }
+  const after = (words: string | undefined) => (words ? `${words} ${age}` : age)
+  if (reply.kind === 'detail') {
+    const { detail } = reply
+    return detail === null ? reply : { kind: 'detail', detail: { ...detail, footnote: after(detail.footnote) } }
+  }
+  if (reply.picture.kind !== 'answers') return reply
+  return { kind: 'picture', picture: { ...reply.picture, footLine: after(reply.picture.footLine) } }
+}
+
+/** A kept empty board has no words for its age, so it is not served: the visitor is told the Log is being read. */
+function canSayAge(reply: StatisticsReply): boolean {
+  return reply.kind !== 'picture' || reply.picture.kind === 'answers'
 }
 
 export type LiveStatisticsOptions = {
@@ -251,7 +260,8 @@ export function createLiveStatistics({
       if (reading === null) return 'not-configured'
       // A project is any name a visitor writes. The cache holds the all-projects board and its known answers.
       const kept = project === null ? await load(answer ?? '') : null
-      if (kept && 'reply' in kept) return { reply: aged(kept.reply, kept.at, clock()), settled: false }
+      if (kept && 'reply' in kept && canSayAge(kept.reply))
+        return { reply: aged(kept.reply, kept.at, clock()), settled: false }
       if (whole === null) await wait(Math.min(waitMs, FIRST_WAIT_MS))
       else if (clock() - whole.at >= STATISTICS_OLD_MS) await wait(waitMs)
       if (whole === null) {

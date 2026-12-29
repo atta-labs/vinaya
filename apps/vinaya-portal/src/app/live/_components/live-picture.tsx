@@ -5,9 +5,23 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useState
 import type { MissionControlLinks, MissionControlState } from '@vinaya/mission-control'
 import { boardState, livePulse } from '@/lib/live/board'
 import { TERMINAL_IS_PUBLIC } from '@/lib/live/public-terminal'
-import { type LiveReads, NO_READS, nextReadIn, type Standing, standingOf, updatingSince } from '@/lib/live/standing'
+import {
+  clockOffset,
+  type LiveReads,
+  NO_READS,
+  nextReadIn,
+  type Standing,
+  standingOf,
+  updatingSince
+} from '@/lib/live/standing'
 import { createTerminalReader } from '@/lib/live/terminal-reader'
-import { LIVE_PICTURE_ROUTE, type LiveFailure, type LivePicture, parseLivePicture } from '@/lib/live/wire'
+import {
+  LIVE_CLOCK_ROUTE,
+  LIVE_PICTURE_ROUTE,
+  type LiveFailure,
+  type LivePicture,
+  parseLivePicture
+} from '@/lib/live/wire'
 
 type Live = {
   picture: LivePicture | null
@@ -93,8 +107,34 @@ function useReads(): LiveReads {
   return reads
 }
 
-/** The page's clock, for ages: it starts in the browser and moves each second. */
+/** How far the server's clock is from this device's; 0 until the server answers, and when it does not. */
+function useClockOffset(): number {
+  const [offset, setOffset] = useState(0)
+  useEffect(() => {
+    let stopped = false
+    const read = async () => {
+      try {
+        const sentAt = Date.now()
+        const response = await fetch(LIVE_CLOCK_ROUTE, { cache: 'no-store' })
+        const { now } = (await response.json()) as { now?: unknown }
+        if (!stopped) setOffset(clockOffset(now, sentAt, Date.now()))
+      } catch {
+        // This device's own clock is used.
+      }
+    }
+    void read()
+    document.addEventListener('visibilitychange', read)
+    return () => {
+      stopped = true
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [])
+  return offset
+}
+
+/** The page's clock, for ages: it starts in the browser, moves each second and keeps the server's time. */
 function useNow(): number {
+  const offset = useClockOffset()
   const [now, setNow] = useState(0)
   useEffect(() => {
     const tick = () => {
@@ -108,7 +148,7 @@ function useNow(): number {
       document.removeEventListener('visibilitychange', tick)
     }
   }, [])
-  return now
+  return now === 0 ? 0 : now + offset
 }
 
 export function LiveProvider({ children }: { children: ReactNode }) {

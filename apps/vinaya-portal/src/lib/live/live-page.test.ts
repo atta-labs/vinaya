@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { boardState, livePulse, pulseText } from './board'
 import { liveScreens } from './screens'
 import {
+  clockOffset,
   nextReadIn,
   NO_READS,
   sinceText,
@@ -58,6 +59,20 @@ describe('standingOf', () => {
       const since = updatingSince(reads, NOW + age, null)
       expect(standingOf(reads, NOW + age, since)).toBe('updating')
     }
+  })
+
+  it('counts a picture’s age on the server’s clock, so a visitor’s fast clock never reads it as being updated', async () => {
+    const skew = 60_000
+    const route = await import('@/app/api/live/clock/route')
+    const answer = route.GET()
+    expect(answer.headers.get('cache-control')).toBe('no-store')
+    const { now: serverNow } = (await answer.json()) as { now: number }
+    const offset = clockOffset(serverNow, serverNow + skew - 100, serverNow + skew + 100)
+    expect(offset).toBe(-skew)
+    const reads = { picture: picture([]), failure: null, failures: 0 }
+    expect(standingOf(reads, NOW + skew + 4_000 + offset)).toBe('live')
+    expect(clockOffset('soon', 0, 1)).toBe(0)
+    expect(clockOffset(serverNow, serverNow, serverNow + 10_001)).toBe(0)
   })
 
   it('returns to live from being updated once a fresh picture arrives', () => {
