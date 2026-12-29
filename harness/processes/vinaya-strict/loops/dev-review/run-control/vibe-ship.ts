@@ -1055,18 +1055,32 @@ async function draftAndReview(
   }
 }
 
-/** Adds a throwaway worktree with git hooks off, runs `work` in it, and removes it afterwards. */
-function withWorktree<T>(cwd: string, addArgs: readonly string[], work: (path: string) => T): T {
+/** Adds a throwaway worktree with git hooks off and hands its cleanup to the caller. */
+function addShipWorktree(cwd: string, addArgs: readonly string[]): { path: string; remove: () => void } {
   const root = mkdtempSync(join(tmpdir(), 'vinaya-vibe-ship-'))
   const path = join(root, 'checkout')
-  let added = false
   try {
     git(cwd, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', ...addArgs.slice(0, -1), path, ...addArgs.slice(-1)])
-    added = true
-    return work(path)
-  } finally {
-    if (added) tryGit(cwd, ['worktree', 'remove', '--force', path])
+  } catch (error) {
     rmSync(root, { recursive: true, force: true })
+    throw error
+  }
+  return {
+    path,
+    remove: () => {
+      tryGit(cwd, ['worktree', 'remove', '--force', path])
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+}
+
+/** Runs synchronous work in a throwaway worktree and removes it afterwards. */
+function withWorktree<T>(cwd: string, addArgs: readonly string[], work: (path: string) => T): T {
+  const checkout = addShipWorktree(cwd, addArgs)
+  try {
+    return work(checkout.path)
+  } finally {
+    checkout.remove()
   }
 }
 
@@ -1208,6 +1222,46 @@ function writeRecord(path: string, record: ShipRecord): void {
   writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`)
 }
 
+/** The selected registry and the Issue gate must see the same default commit. */
+function requireSameDefault(deps: VibeShipDeps, fit: Fit): void {
+  const tip = deps.remoteDefault(deps.cwd)
+  if (!tip) throw new Error('The remote default branch could not be verified. Run the same ship command again.')
+  if (tip.sha !== fit.remoteSha || tip.branch !== fit.defaultBranch) {
+    refuse('The default branch changed while selecting projects. Run the same ship command again.')
+  }
+}
+
+async function freezeFirstShipBrief(
+  deps: VibeShipDeps,
+  input: { n: number; fit: Fit; projectBody: string | null; after: (step: string) => string }
+): Promise<string> {
+  const { n, fit, projectBody, after } = input
+  const checkout = addShipWorktree(deps.cwd, ['--detach', fit.remoteSha])
+  try {
+    requireSameDefault(deps, fit)
+    if (projectBody !== null) {
+      // The first brief must validate the corrected Issue. Edit only the Project line, which the plan review record
+      // does not hash as a judged part. Use the normal Issue write gate in the same checkout as the brief.
+      const seat = deps.planner(checkout.path)
+      try {
+        await callPlanner(
+          seat,
+          'task_issue_edit',
+          { issue: n, body: projectBody },
+          after('updating its Project line failed.')
+        )
+      } finally {
+        seat.close()
+      }
+    }
+    const frozen = deps.runProgram('task-brief', ['--issue', String(n)], checkout.path)
+    if (frozen.status !== 0) refuse(after(`freezing its brief failed: ${programFailure('task-brief', frozen)}.`))
+    return frozen.stdout
+  } finally {
+    checkout.remove()
+  }
+}
+
 async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<VibeShipResult> {
   refuseDispatchedSession(deps.env)
   const fit = fitBranch(deps, false)
@@ -1246,6 +1300,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       if (projectFieldFromBody(task.body).names.join(', ') !== project) {
         refuse('The projects for the changed paths have changed since the Issue was drafted: draft it again.')
       }
+      requireSameDefault(deps, fit)
       const published = await approveAndPublish(seat, draft, fingerprint, 'the Issue', {
         out: deps.out,
         again: `vinaya vibe ship --approve ${fingerprint}`
@@ -1267,18 +1322,22 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       : null
   if (later?.kind === 'stopped') return later
 
-  // The brief is frozen from a detached checkout at the remote default
-  // branch's tip, which the freshness step accepts unchanged.
+  let projectBody: string | null = null
+  if (project !== undefined && (record.brief === undefined || later === null)) {
+    const current = await deps.readIssue(n)
+    if (current === null) return refuse(after('the published Issue could not be read.'))
+    if (projectFieldFromBody(current.body).names.join(', ') !== project) {
+      // Preserve the approved Issue while refreshing the line the registries determine.
+      projectBody = current.body.replace(/^\*\*Project:\*\*[^\r\n]*/, () => `**Project:** ${project}`)
+      if (projectBody === current.body) return refuse(after('the published Issue has no Project line to update.'))
+    }
+  }
   if (record.brief === undefined) {
-    git(deps.cwd, ['fetch', '--no-tags', 'origin', fit.defaultBranch])
-    const tip = deps.remoteDefault(deps.cwd)
-    if (!tip) refuse(after('the remote default branch could not be resolved to freeze its brief.'))
-    const frozen = withWorktree(deps.cwd, ['--detach', (tip as { sha: string }).sha], (checkout) =>
-      deps.runProgram('task-brief', ['--issue', String(n)], checkout)
-    )
-    if (frozen.status !== 0) refuse(after(`freezing its brief failed: ${programFailure('task-brief', frozen)}.`))
-    record.brief = frozen.stdout
+    record.brief = await freezeFirstShipBrief(deps, { n, fit: shipFit, projectBody, after })
     writeRecord(path, record)
+  } else if (projectBody !== null) {
+    const reason = 'Refresh project ownership from both registries before opening the pull request.'
+    for (const line of updateIssue(deps, { n, body: projectBody, fit: shipFit, reason })) deps.out(line)
   }
 
   if (later !== null) {
@@ -1292,17 +1351,6 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   }
 
   if (project !== undefined) {
-    if (later === null) {
-      const current = await deps.readIssue(n)
-      if (current === null) return refuse(after('the published Issue could not be read.'))
-      if (projectFieldFromBody(current.body).names.join(', ') !== project) {
-        // A retry can change project ownership without changing the shipped commit. Retain the approved Issue text.
-        const body = current.body.replace(/^\*\*Project:\*\*[^\r\n]*/, () => `**Project:** ${project}`)
-        if (body === current.body) return refuse(after('the published Issue has no Project line to update.'))
-        const reason = 'Refresh project ownership from both registries before opening the pull request.'
-        for (const line of updateIssue(deps, { n, body, fit: shipFit, reason })) deps.out(line)
-      }
-    }
     if (record.shippedHead !== shippedHead) {
       record.shippedHead = shippedHead
       writeRecord(path, record)
@@ -1623,6 +1671,7 @@ function openPullRequest(
       const install = deps.install(checkout)
       if (install.status !== 0)
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
+      requireSameDefault(deps, fit)
       // The ship marker asks the hook to leave the selected tests to required CI for this one push; it goes when
       // the push ends, however it ends. Whether the hook deferred is read from the record it left, never assumed.
       const runId = shipRunId(n)
@@ -1819,15 +1868,13 @@ function issueUpdateOutcome(stdout: string): IssueUpdateOutcome | null {
 
 /**
  * Brings the published Issue level with `body` through the Issue update program, run from a throwaway detached
- * checkout at the remote default branch's tip like the first brief, and returns the lines that say what it changed.
+ * checkout at the default commit used to select projects, and returns the lines that say what it changed.
  */
 function updateIssue(deps: VibeShipDeps, input: { n: number; body: string; fit: Fit; reason?: string }): string[] {
   const { n, body, fit } = input
-  tryGit(deps.cwd, ['fetch', '--no-tags', 'origin', fit.defaultBranch])
-  const tip = deps.remoteDefault(deps.cwd)
-  if (!tip) refuse(`The remote default branch could not be resolved to update Issue #${n}; nothing was written.`)
+  requireSameDefault(deps, fit)
   const reason = input.reason ?? `The branch moved to ${fit.head}, shipped again with vinaya vibe ship.`
-  const ran = withWorktree(deps.cwd, ['--detach', (tip as { sha: string }).sha], (checkout) => {
+  const ran = withWorktree(deps.cwd, ['--detach', fit.remoteSha], (checkout) => {
     const bodyFile = join(dirname(checkout), 'issue-body.md')
     writeFileSync(bodyFile, body)
     return deps.runProgram(
@@ -1987,6 +2034,7 @@ async function updateShippedBranch(
       if (install.status !== 0) {
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
       }
+      requireSameDefault(deps, fit)
       const runId = shipRunId(n)
       if (pushNeeded) {
         beginShipDeferral(checkout, deps.processIdentity(), { branch: taskBranch, head: fit.head, runId })

@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
+import { issueJudgedPartsHash } from '@harness/workflow/tools/plan-review/record.js'
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
 import { boundaryAccount, checkProjectsRegistered } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
@@ -223,7 +224,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     runtimeDir: () => runtime,
     remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
     projects: () => REGISTRY,
-    planner: () => ({
+    planner: (cwd) => ({
       call: async (tool, args) => {
         const name = String(args.tranche)
         const stored = drafts.get(name)
@@ -256,6 +257,17 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
             ok: true,
             result: { tasks: [{ task: 1, issue: ISSUE, url: null, alreadyPublished: false }], warnings: [] }
           }
+        }
+        if (tool === 'task_issue_edit') {
+          const issue = Number(args.issue)
+          const previous = issues.get(issue)
+          if (!previous) return { ok: false, message: 'no Issue' }
+          const body = String(args.body)
+          const names = readRegisteredProjects(cwd, git(cwd, 'rev-parse', 'HEAD')).map((row) => row.name)
+          const checked = checkProjectsRegistered(body, [], names)
+          if (checked.status !== 'pass') return { ok: false, message: checked.errors.join('\n') }
+          issues.set(issue, { ...previous, body })
+          return { ok: true, result: {} }
         }
         return { ok: false, message: `unknown tool ${tool}` }
       },
@@ -2671,6 +2683,14 @@ function registryWorld(branchRows: readonly string[], defaultRows: readonly stri
   }
   const runProgram = w.deps.runProgram
   w.deps.runProgram = (name, args, cwd) => {
+    if (name === 'task-brief') {
+      const body = args.includes('--body-file')
+        ? readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
+        : (w.issues.get(ISSUE)?.body ?? '')
+      const names = readRegisteredProjects(cwd, git(cwd, 'rev-parse', 'HEAD')).map((row) => row.name)
+      const checked = checkProjectsRegistered(body, [], names)
+      if (checked.status !== 'pass') return { status: 1, stdout: '', stderr: checked.errors.join('\n') }
+    }
     const result = runProgram(name, args, cwd)
     if (name !== 'task-brief' || args.includes('--body-file')) return result
     const projects = projectFieldFromBody(w.issues.get(ISSUE)?.body ?? '').names.join(', ')
@@ -2768,6 +2788,77 @@ describe('vibe ship names only projects both registries hold', () => {
     expect(result.message).toContain('draft it again')
     expect(w.issues.size).toBe(0)
     expect(w.pull).toBeNull()
+  })
+
+  it('refreshes project ownership before retrying a failed first freeze', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    const runProgram = w.deps.runProgram
+    let stopFreeze = true
+    w.deps.runProgram = (name, args, cwd) =>
+      name === 'task-brief' && stopFreeze
+        ? { status: 1, stdout: '', stderr: 'first freeze unavailable' }
+        : runProgram(name, args, cwd)
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('first freeze unavailable')
+    const original = w.issues.get(ISSUE)?.body ?? ''
+    const upstream = join(dirname(w.remote), 'upstream')
+    commitRegistry(upstream, [ROOT_PROJECT])
+    git(upstream, 'push', 'origin', 'main')
+
+    // The correction itself can survive a second failure of the brief program.
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('first freeze unavailable')
+    const corrected = w.issues.get(ISSUE)?.body ?? ''
+    expect(corrected).toBe(original.replace('**Project:** cli, repository', '**Project:** repository'))
+    const issueText = { title: w.issues.get(ISSUE)?.title ?? '', labels: ['vinaya/vibe'] }
+    expect(issueJudgedPartsHash({ ...issueText, body: corrected })).toBe(
+      issueJudgedPartsHash({ ...issueText, body: original })
+    )
+    stopFreeze = false
+    const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(opened.kind, opened.message).toBe('opened')
+    expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
+    expect(w.toolsCalled.filter((tool) => tool === 'task_issue_edit')).toHaveLength(1)
+    expect(w.calls.filter((c) => c.startsWith('publish '))).toHaveLength(1)
+  })
+
+  it('retries an Issue update when the default registry moves during selection', async () => {
+    const rows = [ROOT_PROJECT, CLI_PROJECT]
+    const w = registryWorld(rows, rows)
+    await shipFirst(w, 'claude')
+    const original = w.issues.get(ISSUE)?.body
+    const pushed = git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)
+    const head = commitOnBranch(w, 'apps/cli/update.ts', 'export const update = true\n')
+    const upstream = join(dirname(w.remote), 'upstream')
+    w.deps.projects = (cwd, commit) => {
+      const projects = readRegisteredProjects(cwd, commit)
+      if (commit !== head) {
+        w.deps.projects = readRegisteredProjects
+        commitRegistry(upstream, [ROOT_PROJECT, TOOL_PROJECT.replace('| tool |', '| cli |')])
+        git(upstream, 'push', 'origin', 'main')
+      }
+      return projects
+    }
+    const refused = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(refused.kind, refused.message).toBe('refused')
+    expect(refused.message).toContain('default branch changed')
+    expect(w.issues.get(ISSUE)?.body).toBe(original)
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(pushed)
+
+    const remoteDefault = w.deps.remoteDefault
+    let reads = 0
+    w.deps.remoteDefault = (cwd) => (++reads === 2 ? null : remoteDefault(cwd))
+    const unreadable = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(unreadable.kind).toBe('refused')
+    expect(unreadable.message).toContain('default branch could not be verified')
+    expect(w.issues.get(ISSUE)?.body).toBe(original)
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(pushed)
+    w.deps.remoteDefault = remoteDefault
+
+    const updated = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(updated.kind, updated.message).toBe('updated')
+    expectProjectsInBoth(w, w.issues.get(ISSUE)?.body ?? '', ['repository'])
+    expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
   })
 
   for (const [change, defaultRows] of [
