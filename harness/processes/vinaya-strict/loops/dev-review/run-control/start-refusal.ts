@@ -42,6 +42,7 @@ export const BUILD_STOP_KINDS = [
   'person_needed',
   'review_failed',
   'planner_failed',
+  'usage_limit',
   'publish_refused',
   'checkout_not_current',
   'approval_held',

@@ -24,6 +24,7 @@ import { taskToolError, type TaskToolError } from '@harness/kernel/tools/catalog
 import type { SeatCallResult, SeatHandler } from '@harness/kernel/tools/host/seat-host.js'
 import type { McpToolListEntry } from '@harness/kernel/tools/mcp-protocol.js'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
+import type { CoordinatorFinding } from '../../../tools/plan-review/coordinator'
 import {
   checkStoredPlanDraft,
   createIssue,
@@ -90,8 +91,8 @@ export type PlannerToolName = (typeof PLANNER_TOOL_NAMES)[number]
 
 // --- findings and the typed refusal -----------------------------------------
 
-/** One finding as a refusal's detail carries it. */
-export type PlannerFinding = { check: string; message: string; recovery: string; busy?: true }
+/** One finding as a refusal's detail carries it; `busy` and `usageLimit` are the coordinator's. */
+export type PlannerFinding = Pick<CoordinatorFinding, 'check' | 'message' | 'recovery' | 'busy' | 'usageLimit'>
 
 const finding = (check: string, message: string, recovery: string): PlannerFinding => ({ check, message, recovery })
 

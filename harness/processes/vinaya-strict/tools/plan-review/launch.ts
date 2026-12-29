@@ -122,8 +122,12 @@ export type PlanNoReviewReason =
   | 'timed_out'
   | 'context_exhausted'
   | 'provider_error'
+  | 'usage_limit'
   | 'resumed'
   | 'unstaged'
+
+/** The usage limit a round met: whose it is, and when it resets, `null` when the vendor named no time. */
+export type PlanUsageLimit = { agent: 'claude' | 'codex'; resetAtMs: number | null }
 
 export type PlanRoundOutcome =
   | { kind: 'review'; review: PlanReview; agent: PlanReviewAgent; sessionId: string | null }
@@ -133,6 +137,8 @@ export type PlanRoundOutcome =
       detail: string
       agent: PlanReviewAgent
       sessionId: string | null
+      /** Set exactly when `reason` is `usage_limit`. */
+      usageLimit?: PlanUsageLimit
     }
 
 const CONTEXT_EXHAUSTED = /context (window|length)|prompt is too long|too many tokens|maximum context|token limit/i
@@ -148,11 +154,19 @@ const OTHER_ROLE_ROOT_KEY = 'reviewResult'
 export function classifyPlanRound(
   facts: RoundFacts,
   binding: PlanReviewBinding
-): Pick<Extract<PlanRoundOutcome, { kind: 'no_review' }>, 'reason' | 'detail'> | { review: PlanReview } {
+): Pick<Extract<PlanRoundOutcome, { kind: 'no_review' }>, 'reason' | 'detail' | 'usageLimit'> | { review: PlanReview } {
   const errorText = facts.errors.join(' | ')
   if (facts.resumed === true) return { reason: 'resumed', detail: 'a review runs only on a fresh session' }
   if (facts.timedOut === true)
     return { reason: 'timed_out', detail: 'the session reached its time limit and was stopped' }
+  if (facts.usageLimit !== undefined) {
+    const { agent, message, resetAtMs } = facts.usageLimit
+    return {
+      reason: 'usage_limit',
+      detail: `${agent}'s usage limit was reached: ${message}`,
+      usageLimit: { agent: agent === 'codex' ? 'codex' : 'claude', resetAtMs }
+    }
+  }
   if (facts.cancelled) return { reason: 'cancelled', detail: 'the session was cancelled before it finished' }
   if (CONTEXT_EXHAUSTED.test(errorText)) return { reason: 'context_exhausted', detail: errorText }
   if (!facts.hasResult) {
@@ -294,12 +308,18 @@ export async function runPlanReviewRound(
   request: PlanReviewRoundRequest,
   launch: RoundLauncher = engineRoundLauncher
 ): Promise<PlanRoundOutcome> {
-  const none = (reason: PlanNoReviewReason, detail: string, sessionId: string | null = null): PlanRoundOutcome => ({
+  const none = (
+    reason: PlanNoReviewReason,
+    detail: string,
+    sessionId: string | null = null,
+    usageLimit?: PlanUsageLimit
+  ): PlanRoundOutcome => ({
     kind: 'no_review',
     reason,
     detail,
     agent: request.agent,
-    sessionId
+    sessionId,
+    ...(usageLimit === undefined ? {} : { usageLimit })
   })
   if (request.resume !== undefined) {
     return none('resumed', 'a reviewer session is never resumed: every round is a fresh session')
@@ -363,7 +383,7 @@ export async function runPlanReviewRound(
     if ('review' in classified) {
       return { kind: 'review', review: classified.review, agent: request.agent, sessionId: facts.sessionId }
     }
-    return none(classified.reason, classified.detail, facts.sessionId)
+    return none(classified.reason, classified.detail, facts.sessionId, classified.usageLimit)
   } finally {
     staged.remove()
   }

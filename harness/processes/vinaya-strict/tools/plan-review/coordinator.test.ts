@@ -271,6 +271,27 @@ describe('starting a round', () => {
     expect(statusOf(h).roundsSpent).toBe(0)
   })
 
+  test('a round at a usage limit is refused with the agent and the reset, and stores no round', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness({
+      launch: async () => ({
+        cancelled: false,
+        terminal: 'turn.failed',
+        errors: [],
+        hasResult: false,
+        raw: null,
+        sessionId: null,
+        usageLimit: { agent: 'codex', message: 'You hit your usage limit.', resetAtMs: 1_900_000_000_000 }
+      })
+    })
+    const outcome = await h.start()
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.reason).toBe('no_review')
+    expect(outcome.findings[0]?.usageLimit).toEqual({ agent: 'codex', resetAtMs: 1_900_000_000_000 })
+    expect(statusOf(h).roundsSpent).toBe(0)
+  })
+
   test('a draft that changed while the round ran gets no stored result', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()

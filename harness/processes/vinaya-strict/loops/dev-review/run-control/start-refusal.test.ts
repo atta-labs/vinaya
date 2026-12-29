@@ -169,6 +169,12 @@ describe('the record of a build', () => {
     ])
   })
 
+  test('records a usage limit as its own kind', () => {
+    const records: CommandRecord[] = []
+    recordBuild('export-lists-v1', 'usage_limit', (record) => records.push(record))
+    expect(records[0]).toMatchObject({ result: 'refused', errorType: 'usage_limit' })
+  })
+
   test('swallows a write failure', () => {
     expect(() =>
       recordBuild('export-lists-v1', 'publish_refused', () => {

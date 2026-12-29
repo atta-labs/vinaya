@@ -524,3 +524,20 @@ describe('the reported-bug review fixtures', () => {
     })
   }
 })
+
+describe('a round at a usage limit', () => {
+  test('a usage limit is its own reason for no review, with the agent and the reset', async () => {
+    const { launch } = fixtureLauncher(() => ({
+      cancelled: true,
+      hasResult: false,
+      errors: ['exited with 1'],
+      usageLimit: { agent: 'codex', message: 'You hit your usage limit.', resetAtMs: 1_900_000_000_000 }
+    }))
+    const outcome = await runPlanReviewRound(request('codex'), launch)
+    expect(outcome).toMatchObject({
+      kind: 'no_review',
+      reason: 'usage_limit',
+      usageLimit: { agent: 'codex', resetAtMs: 1_900_000_000_000 }
+    })
+  })
+})

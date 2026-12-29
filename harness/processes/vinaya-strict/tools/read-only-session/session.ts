@@ -31,6 +31,7 @@ import {
   startProcessRun
 } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
+import { detectUsageLimit, type UsageLimit } from '../../loops/dev-review/dispatch/dispatch'
 import { readClaudeTurnOutput, readCodexTurnOutput } from '../../loops/dev-review/driver/turn-result'
 
 export const READ_ONLY_SESSION_AGENTS = ['claude-code', 'codex'] as const
@@ -86,6 +87,8 @@ export interface ReadOnlySessionFacts {
   /** The structured value read from the stream, before any validation. */
   raw: unknown
   sessionId: string | null
+  /** Set when the session ended without an answer because its agent's usage limit was reached. */
+  usageLimit?: UsageLimit
 }
 
 /** The one-step flow: the agent step alone, no step before or after it, and no `resume`. */
@@ -143,8 +146,8 @@ function sessionProcess(request: ReadOnlySessionRequest): LoadedProcess {
   }
 }
 
-/** A spawn that hands every complete stdout line to `line` as well as to the executor. */
-function teeStdout(spawnFn: SpawnFn, line: (text: string) => void): SpawnFn {
+/** A spawn that hands every complete stdout line to `line` as well as to the executor, and its exit code to `exited`. */
+function teeStdout(spawnFn: SpawnFn, line: (text: string) => void, exited: (code: number | null) => void): SpawnFn {
   return (command, args, options) => {
     const child = spawnFn(command, args, options)
     let pending = ''
@@ -154,9 +157,10 @@ function teeStdout(spawnFn: SpawnFn, line: (text: string) => void): SpawnFn {
       pending = lines.pop() ?? ''
       for (const text of lines) if (text.trim() !== '') line(text)
     })
-    child.on('close', () => {
+    child.on('close', (code) => {
       if (pending.trim() !== '') line(pending)
       pending = ''
+      exited(code)
     })
     return child
   }
@@ -194,7 +198,14 @@ export async function startReadOnlySession(
     request.agent === 'claude-code' && token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}
   const roles = { [request.role]: { ...launcher, env: { ...launcher.env, ...login } } }
   const transcript: string[] = []
-  const tee = teeStdout(spawnFn, (line) => transcript.push(line))
+  let exitCode: number | null = null
+  const tee = teeStdout(
+    spawnFn,
+    (line) => transcript.push(line),
+    (code) => {
+      exitCode = code
+    }
+  )
   const checkpointer = new SqliteCheckpointer({
     path: join(request.scratch, 'checkpoints.sqlite'),
     revision: request.flowId,
@@ -223,13 +234,20 @@ export async function startReadOnlySession(
   const completed = outcome.reason === 'completed'
   // The executor stops the agent at the launcher's time limit; a step that ends there unfinished was cut off.
   const timedOut = !completed && Date.now() - started >= request.timeoutMs
+  const hasResult = completed && read.terminalResults > 0
+  // The vendor's own output says why a session gave no answer; an answered one met no limit.
+  const usageLimit =
+    hasResult && read.raw !== null && read.raw !== undefined
+      ? null
+      : detectUsageLimit(request.agent === 'claude-code' ? 'claude' : 'codex', stdout, exitCode, Date.now())
   return {
+    ...(usageLimit === null ? {} : { usageLimit }),
     cancelled: outcome.reason === 'paused' && !timedOut,
     timedOut,
     resumed: false,
     terminal: read.terminal,
     errors: [...read.errors, ...(outcome.reason === 'failed' ? [outcome.error] : [])],
-    hasResult: completed && read.terminalResults > 0,
+    hasResult,
     raw: read.raw,
     sessionId: read.sessionId
   }

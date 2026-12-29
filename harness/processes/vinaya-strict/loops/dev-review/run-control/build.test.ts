@@ -87,6 +87,8 @@ type World = {
     plannerFails: boolean
     approveRefusal: string | null
     roundsAllowed: number
+    /** The usage limits the next review rounds meet, one each. */
+    reviewLimits: { agent: 'claude' | 'codex'; resetAtMs: number | null }[]
   }
   /** The number of each task whose Issue was written, one entry per write. */
   writes: number[]
@@ -113,7 +115,8 @@ function world(over: Partial<BuildDeps> = {}): World {
     writeBeforeRefusal: true,
     plannerFails: false,
     approveRefusal: null,
-    roundsAllowed: 3
+    roundsAllowed: 3,
+    reviewLimits: []
   }
   const writes: number[] = []
   const handed: World['handed'] = []
@@ -172,6 +175,8 @@ function world(over: Partial<BuildDeps> = {}): World {
           calls.push(args.by === undefined ? tool : `${tool} by=${args.by}`)
           if (tool === 'plan_review_start') {
             if (answers.reviewError !== null) return refusal(answers.reviewError)
+            const usageLimit = answers.reviewLimits.shift()
+            if (usageLimit) return { ...refusal('the round produced no review (usage_limit)'), usageLimit }
             judged.push(draft.scopeDocument)
             rounds++
             round = { fingerprint, approved: answers.reviewFindings.length === 0 }
@@ -259,6 +264,10 @@ function world(over: Partial<BuildDeps> = {}): World {
     loadBatch: async () => {},
     processIdentity: () => ({ pid: 1, startTime: 'now' }),
     isAlive: () => false,
+    now: () => Date.now(),
+    sleep: async () => {
+      throw new Error('this world has no clock to wait on')
+    },
     out: () => {},
     ...over
   }
@@ -1790,5 +1799,186 @@ describe('a plan published while the batch over every plan runs', () => {
       expect(message).toContain(`vinaya batch status ${TRANCHE}`)
       expect(message).not.toContain('every plan')
     }
+  })
+})
+
+describe('a build and an agent\u2019s usage limit', () => {
+  const on = () => ({ planning: { autoApprove: true } }) as never
+  const HOUR = 3_600_000
+  const START = Date.parse('2026-05-04T10:00:00Z')
+
+  /** A world on an injected clock: a pause moves the clock, and `during` runs inside each one. */
+  function clocked(over: Partial<BuildDeps> = {}) {
+    const clock = { now: START, pauses: [] as number[], during: () => {} }
+    const printed: string[] = []
+    const w = world({
+      now: () => clock.now,
+      sleep: async (ms) => {
+        clock.pauses.push(ms)
+        clock.during()
+        clock.now += ms
+      },
+      out: (line) => printed.push(line),
+      ...over
+    })
+    return { w, clock, printed, waits: () => printed.filter((line) => line.startsWith('The build waits')) }
+  }
+
+  /** The Planner dispatches named by `limits` end at a usage limit, after `stored` had its effect. */
+  function limited(w: World, limits: (number | null | undefined)[], stored: () => void = () => {}) {
+    const dispatch = w.deps.dispatch
+    const seats: (readonly string[])[] = []
+    let n = 0
+    w.deps.dispatch = async (...args) => {
+      seats.push(args[3].plannerSeat?.args ?? [])
+      const resetAtMs = limits[n++]
+      if (resetAtMs === undefined) return dispatch(...args)
+      w.calls.push('dispatch limited')
+      stored()
+      return { failureReason: 'usage-limit', usageLimit: { agent: 'codex', message: 'limit', resetAtMs } } as never
+    }
+    return seats
+  }
+
+  const stopRecord = () => JSON.parse(readFileSync(join(root, 'runtime', 'build', `${TRANCHE}.json`), 'utf8'))
+
+  it('waits for the usage limit of the first Planner, names the agent and the time, and goes on', async () => {
+    const { w, clock, waits } = clocked()
+    limited(w, [START + HOUR])
+    let held: unknown = null
+    clock.during = () => {
+      held = stopRecord().planning
+    }
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(result.message).toContain('Fingerprint:')
+    expect(planners(w)).toBe(2)
+    expect(clock.now).toBeGreaterThanOrEqual(START + HOUR)
+    expect(Math.max(...clock.pauses)).toBeLessThanOrEqual(60_000)
+    expect(held).toEqual({ pid: 1, startTime: 'now' })
+    expect(waits()).toHaveLength(1)
+    expect(waits()[0]).toContain('usage limit (codex), resets 2026-05-')
+    expect(w.records).toEqual([])
+  })
+
+  it('waits for the usage limit of a correction and corrects the plan stored by then', async () => {
+    const { w, waits } = clocked({ loadTrustAnchor: on })
+    w.answers.reviewFindings = [{ task: 1, question: 2, resolution: 'name a check' }]
+    const change = (note: string) => {
+      const { scopeDocument: _dropped, ...draft } = w.plan.draft as PlanDraft
+      w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\n${note}` })) }
+    }
+    const planner = w.deps.dispatch
+    let n = 0
+    w.deps.dispatch = async (...args) => {
+      if (n++ === 0) return planner(...args)
+      w.prompts.push(args[2])
+      const expected = args[3].plannerSeat?.args.at(-1)
+      // The correction's own guard: the fingerprint it is started with is the stored one.
+      expect(expected).toBe(`--plan-correction=${TRANCHE}:${draftFingerprint(w.plan.draft as PlanDraft)}`)
+      if (n === 2) {
+        change('half of the correction')
+        return {
+          failureReason: 'usage-limit',
+          usageLimit: { agent: 'codex', message: 'limit', resetAtMs: START + HOUR }
+        } as never
+      }
+      change('the rest of it')
+      w.answers.reviewFindings = []
+      return { failureReason: undefined } as never
+    }
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('started')
+    expect(n).toBe(3)
+    expect(w.prompts.at(-1)).toContain('half of the correction')
+    expect(waits()).toHaveLength(1)
+    expect(w.calls.filter((call) => call === 'plan_review_start')).toHaveLength(2)
+  })
+
+  it('waits for the usage limit of the reviewer and has the plan reviewed, counting no lost round', async () => {
+    const printed: string[] = []
+    const { w, clock } = clocked({ out: (line) => printed.push(line) })
+    w.answers.reviewLimits = [{ agent: 'claude', resetAtMs: START + HOUR }]
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(clock.now).toBeGreaterThanOrEqual(START + HOUR)
+    expect(printed.filter((line) => line.includes('usage limit (claude), resets'))).toHaveLength(1)
+    expect(printed).toContain(`Plan review round 1 of \`${TRANCHE}\`: 0 findings, approved.`)
+    expect(planners(w)).toBe(1)
+    expect(w.records).toEqual([])
+  })
+
+  it('waits for the usage limit again after each new one', async () => {
+    const { w, clock, waits } = clocked()
+    limited(w, [START + HOUR, START + 3 * HOUR])
+    w.answers.reviewLimits = [
+      { agent: 'claude', resetAtMs: START + 4 * HOUR },
+      { agent: 'claude', resetAtMs: START + 5 * HOUR }
+    ]
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(result.message).toContain('Fingerprint:')
+    expect(waits()).toHaveLength(4)
+    expect(clock.now).toBeGreaterThanOrEqual(START + 5 * HOUR)
+  })
+
+  it('waits for the usage limit however far away the reset is', async () => {
+    const { w, clock } = clocked()
+    limited(w, [START + 30 * HOUR])
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(result.message).toContain('Fingerprint:')
+    expect(clock.now).toBeGreaterThanOrEqual(START + 30 * HOUR)
+  })
+
+  it('stops at a usage limit with no reset while planning, names the command and records it', async () => {
+    const { w, clock } = clocked()
+    limited(w, [null])
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain("codex's usage limit")
+    expect(result.message).toContain(`vinaya build ${FILE} --agent codex`)
+    expect(clock.pauses).toEqual([])
+    expect(w.records).toEqual([[TRANCHE, 'usage_limit']])
+    expect(stopRecord().planning).toBeNull()
+  })
+
+  it('stops at a usage limit with no reset while reviewing, names the command and records it', async () => {
+    const { w, clock } = clocked()
+    w.answers.reviewLimits = [{ agent: 'claude', resetAtMs: null }]
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain("claude's usage limit")
+    expect(result.message).toContain(`vinaya build ${FILE} --agent codex`)
+    expect(clock.pauses).toEqual([])
+    expect(w.records).toEqual([[TRANCHE, 'usage_limit']])
+    expect((await first(w)).message).toContain('Fingerprint:')
+    expect(planners(w)).toBe(1)
+  })
+
+  it('starts no Planner from a checkout that moved during the wait, and says why', async () => {
+    const { w, clock } = clocked()
+    limited(w, [START + HOUR])
+    const before = git(work, 'rev-parse', 'HEAD')
+    clock.during = () => {
+      clock.during = () => {}
+      writeFileSync(join(work, 'code.ts'), 'export const one = 2\n')
+      git(work, 'commit', '-am', 'moved')
+    }
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`This checkout moved from ${before}`)
+    expect(planners(w)).toBe(1)
+    expect(w.records).toEqual([[TRANCHE, 'checkout_not_current']])
+  })
+
+  it('asks for no round from a checkout changed during the wait', async () => {
+    const { w, clock } = clocked()
+    w.answers.reviewLimits = [{ agent: 'claude', resetAtMs: START + HOUR }]
+    clock.during = () => writeFileSync(join(work, 'code.ts'), 'export const one = 2\n')
+    const result = await first(w)
+    expect(result.message).toContain('uncommitted changes to tracked files differ')
+    expect(w.calls.filter((call) => call === 'plan_review_start')).toHaveLength(1)
+    expect(w.records).toEqual([[TRANCHE, 'checkout_not_current']])
   })
 })

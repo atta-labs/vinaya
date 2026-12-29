@@ -19,10 +19,13 @@ import type { BuildStopKind } from './start-refusal.js'
 /** The planner tools the dispatched Planner never holds: only the command's second invocation approves and publishes. */
 export const WITHHELD_PLANNER_TOOLS = ['plan_approve', 'plan_publish'] as const
 
+/** An agent's usage limit a step met: whose it is, and when it resets, `null` when no time was given. */
+export type LimitMet = { agent: 'claude' | 'codex'; resetAtMs: number | null }
+
 /** One answer of the Planner's tool server: the tool's result, or the refusal's message and every finding it carries. */
 export type PlannerCall =
   | { ok: true; result: Record<string, unknown> }
-  | { ok: false; message: string; findings?: readonly string[]; busy?: true }
+  | { ok: false; message: string; findings?: readonly string[]; busy?: true; usageLimit?: LimitMet }
 
 /** A connection to the Planner's tool server, over which the command calls the real planner operations. */
 export type PlannerSeatClient = {
@@ -36,6 +39,15 @@ export class Refusal extends Error {
     readonly stop?: BuildStopKind | 'unrecorded'
   ) {
     super(message)
+  }
+}
+/** A step an agent's usage limit ended: a caller may wait for the reset; any other stops as on every refusal. */
+export class UsageLimitRefusal extends Refusal {
+  constructor(
+    message: string,
+    readonly limit: LimitMet
+  ) {
+    super(message, 'usage_limit')
   }
 }
 export const refuse = (message: string, stop?: Refusal['stop']): never => {
@@ -68,16 +80,28 @@ export function plannerSeatServer(): { command: string; args: string[] } {
   return { command: 'bun', args: [programFile('task-tools-serve'), '--seat', 'planner'] }
 }
 
+/** The usage limit a finding carries as fields, or `null`. */
+function limitOf(value: unknown): LimitMet | null {
+  const { agent, resetAtMs } = (value ?? {}) as { agent?: unknown; resetAtMs?: unknown }
+  if (agent !== 'claude' && agent !== 'codex') return null
+  return { agent, resetAtMs: typeof resetAtMs === 'number' ? resetAtMs : null }
+}
+
 /**
- * What a refusal's `detail` lists as JSON: the messages of its findings, or none when it lists none, and whether one
- * says another operation holds the plan.
+ * What a refusal's `detail` lists as JSON: the messages of its findings, or none when it lists none, whether one says
+ * another operation holds the plan, and the usage limit one of them names.
  */
-export function refusalFindings(detail: unknown): { findings: string[]; busy?: true } {
+export function refusalFindings(detail: unknown): { findings: string[]; busy?: true; usageLimit?: LimitMet } {
   try {
-    const listed = JSON.parse(String(detail)) as { message?: unknown; busy?: unknown }[]
+    const listed = JSON.parse(String(detail)) as { message?: unknown; busy?: unknown; usageLimit?: unknown }[]
     if (!Array.isArray(listed)) return { findings: [] }
     const findings = listed.map((f) => String(f?.message ?? '')).filter((m) => m !== '')
-    return listed.some((f) => f?.busy === true) ? { findings, busy: true } : { findings }
+    const usageLimit = listed.map((f) => limitOf(f?.usageLimit)).find((limit) => limit !== null)
+    return {
+      findings,
+      ...(listed.some((f) => f?.busy === true) ? { busy: true as const } : {}),
+      ...(usageLimit ? { usageLimit } : {})
+    }
   } catch {
     return { findings: [] }
   }
@@ -171,6 +195,7 @@ export async function callPlanner(
     return refuse(error instanceof Error ? error.message : String(error), stop)
   }
   if (answer.ok) return answer.result
+  if (answer.usageLimit) throw new UsageLimitRefusal(refusalText(what, answer), answer.usageLimit)
   return refuse(refusalText(what, answer), answer.busy ? 'unrecorded' : stop)
 }
 
@@ -234,7 +259,12 @@ export async function dispatchPlanner(
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
-  if (handle.failureReason) refuse(`The Planner dispatch on ${agent} failed: ${handle.failureReason}.`)
+  if (!handle.failureReason) return
+  const failed = `The Planner dispatch on ${agent} failed: ${handle.failureReason}.`
+  if (handle.failureReason === 'usage-limit') {
+    throw new UsageLimitRefusal(failed, { agent, resetAtMs: handle.usageLimit?.resetAtMs ?? null })
+  }
+  refuse(failed)
 }
 
 /**
