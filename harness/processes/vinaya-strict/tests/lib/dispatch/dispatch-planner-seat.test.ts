@@ -7,7 +7,7 @@
  * was given), so nothing reaches this machine's own login or configuration.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import {
   chmodSync,
   existsSync,
@@ -26,9 +26,15 @@ import {
   claudePlannerSeatArgs,
   codexPlannerSeatMcpTable,
   codexPlannerSeatRules,
+  type PlannerSeatRegistration,
   PLANNER_SEAT_SERVER_NAME,
   plannerSeatMcpConfigFileBody
 } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
+import {
+  dispatchedPlannerSeat,
+  plannerDoctrineCommand
+} from '@harness/workflow/loops/dev-review/run-control/planner-seat.js'
+import * as programs from '@harness/workflow/tools/programs.js'
 
 const DISPATCH_MODULE = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -71,7 +77,7 @@ function hostToolsPath(): string {
 type Run = { argv: string[]; codexConfig: string | null; codexRules: string | null }
 
 /** Runs one dispatch of the Planner role on `agent` with a fake vendor, and reads what the vendor was given. */
-function dispatchWithFakeVendor(agent: 'claude' | 'codex', withSeat: boolean): Run {
+function dispatchWithFakeVendor(agent: 'claude' | 'codex', seat?: PlannerSeatRegistration): Run {
   const home = tempDir('vinaya-planner-seat-home-')
   const cwd = tempDir('vinaya-planner-seat-cwd-')
   const bin = tempDir('vinaya-planner-seat-bin-')
@@ -105,7 +111,7 @@ function dispatchWithFakeVendor(agent: 'claude' | 'codex', withSeat: boolean): R
       `await dispatchRole('planner', ${JSON.stringify(agent)}, 'draft the Issue', {`,
       `  promptFile: ${JSON.stringify(promptFile)},`,
       `  cwd: ${JSON.stringify(cwd)},`,
-      ...(withSeat ? [`  plannerSeat: ${JSON.stringify(SEAT)},`] : []),
+      ...(seat ? [`  plannerSeat: ${JSON.stringify(seat)},`] : []),
       '})',
       ''
     ].join('\n')
@@ -121,6 +127,32 @@ function dispatchWithFakeVendor(agent: 'claude' | 'codex', withSeat: boolean): R
 }
 
 describe('the Planner seat registration helpers', () => {
+  it('a started Planner registers exactly the doctrine command named in its prompt', () => {
+    expect(dispatchedPlannerSeat()).toMatchObject({ allowedShellCommands: [plannerDoctrineCommand()] })
+  })
+
+  it('Bash runs the doctrine command when both paths contain spaces and apostrophes', () => {
+    const dir = tempDir('vinaya-planner-doctrine-')
+    const executable = join(dir, "Planner's runtime")
+    const cliEntry = join(dir, "Planner's CLI", 'index.ts')
+    writeFileSync(executable, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 })
+
+    const originalExecPath = process.execPath
+    const entry = spyOn(programs, 'cliEntryFor').mockReturnValue(cliEntry)
+    let command: string
+    try {
+      process.execPath = executable
+      command = plannerDoctrineCommand()
+    } finally {
+      process.execPath = originalExecPath
+      entry.mockRestore()
+    }
+
+    const result = spawnSyncBudgeted('bash', ['-c', command], { encoding: 'utf8' }, 10_000, 'Planner doctrine command')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout.trimEnd().split('\n')).toEqual([cliEntry, 'doctrine', '--role', 'planner', '--print'])
+  })
+
   it('Claude: only the seat server loads, its tools are allowed and the withheld ones are denied by full name', () => {
     expect(claudePlannerSeatArgs('/x/seat.json', SEAT)).toEqual([
       '--strict-mcp-config',
@@ -156,21 +188,31 @@ describe('the Planner seat registration helpers', () => {
 })
 
 describe('dispatchRole with a Planner seat', () => {
-  it('a Claude dispatch registers the seat through its own --mcp-config with the approval and publish tools withheld', () => {
-    const { argv } = dispatchWithFakeVendor('claude', true)
+  it('a Claude dispatch allows the seat and the doctrine command and preserves the denials', () => {
+    const { argv } = dispatchWithFakeVendor('claude', {
+      ...SEAT,
+      allowedShellCommands: [plannerDoctrineCommand()]
+    })
     expect(argv).toContain('--strict-mcp-config')
     const configPath = argv[argv.indexOf('--mcp-config') + 1]
     expect(configPath).toBeDefined()
     expect(argv[argv.indexOf('--disallowedTools') + 1]).toBe(
       `mcp__${PLANNER_SEAT_SERVER_NAME}__plan_approve,mcp__${PLANNER_SEAT_SERVER_NAME}__plan_publish,Bash(gh:*),Bash(git push:*)`
     )
-    expect(argv[argv.indexOf('--allowedTools') + 1]).toBe(`mcp__${PLANNER_SEAT_SERVER_NAME}`)
+    expect(argv[argv.indexOf('--allowedTools') + 1]).toBe(
+      `mcp__${PLANNER_SEAT_SERVER_NAME},Bash(${plannerDoctrineCommand()}:*)`
+    )
     // The seat file lives only as long as the dispatch.
     expect(existsSync(configPath as string)).toBe(false)
   })
 
+  it('a Codex dispatch receives the same arguments, configuration and rules with the doctrine command', () => {
+    const seat = { ...SEAT, allowedShellCommands: [plannerDoctrineCommand()] }
+    expect(dispatchWithFakeVendor('codex', seat)).toEqual(dispatchWithFakeVendor('codex', SEAT))
+  })
+
   it('a Codex dispatch stages its own config.toml with the seat table and disabled_tools, not the operator file', () => {
-    const { codexConfig } = dispatchWithFakeVendor('codex', true)
+    const { codexConfig } = dispatchWithFakeVendor('codex', SEAT)
     expect(codexConfig).not.toBeNull()
     expect(codexConfig).not.toContain('operator-own')
     const parsed = Bun.TOML.parse(codexConfig as string) as {
@@ -181,18 +223,18 @@ describe('dispatchRole with a Planner seat', () => {
   })
 
   it('a Codex dispatch with the seat stages execpolicy rules forbidding the forge CLI and pushes', () => {
-    const { codexRules } = dispatchWithFakeVendor('codex', true)
+    const { codexRules } = dispatchWithFakeVendor('codex', SEAT)
     expect(codexRules).toContain(codexPlannerSeatRules())
     expect(codexRules).toContain('pattern = ["gh"], decision = "forbidden"')
     expect(codexRules).toContain('pattern = ["git","push"], decision = "forbidden"')
   })
 
   it('a dispatch without the seat changes no argument and stages no seat', () => {
-    const claude = dispatchWithFakeVendor('claude', false)
+    const claude = dispatchWithFakeVendor('claude')
     for (const flag of ['--strict-mcp-config', '--mcp-config', '--allowedTools', '--disallowedTools']) {
       expect(claude.argv).not.toContain(flag)
     }
-    const withSeat = dispatchWithFakeVendor('claude', true)
+    const withSeat = dispatchWithFakeVendor('claude', SEAT)
     const seatFlags = new Set(claudePlannerSeatArgs('', SEAT).filter((a) => a.startsWith('--')))
     const stripped: string[] = []
     for (let i = 0; i < withSeat.argv.length; i++) {
@@ -206,7 +248,7 @@ describe('dispatchRole with a Planner seat', () => {
     // The per-run settings file's path names the run, so only its place is compared.
     const runFree = (argv: string[]) => argv.map((a, i) => (argv[i - 1] === '--settings' ? '<settings>' : a))
     expect(runFree(stripped)).toEqual(runFree(claude.argv))
-    const codex = dispatchWithFakeVendor('codex', false)
+    const codex = dispatchWithFakeVendor('codex')
     expect(codex.codexConfig ?? '').not.toContain(PLANNER_SEAT_SERVER_NAME)
   })
 })
