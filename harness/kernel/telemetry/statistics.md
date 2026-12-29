@@ -153,6 +153,10 @@ The Log records a person's judgement of a finding (`vinaya.finding.judged`), a s
 
 They are part of no run. One written under a run's id is kept here and left out of everything read of that run: its summary, the counts, the reasons to read it again, and `readRunRecords`. As for starts, records the saved server position had already passed are read from the local copy only, and a run's files that collecting does not open are not looked through for them.
 
+A command that writes one of these records keeps it in the same folder at once, under the event id of the written record, so collecting never adds it twice (`writeAndKeepFindingRecord`). When the write gives no event id, as with recording off, the command makes one and the kept record is marked `unlogged`. A folder of records that exists and cannot be listed is an error; only a missing one is empty.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/store.ts contains:export async function writeAndKeepFindingRecord( -->
+
 Nothing here changes or removes a kept record; a later record stands beside the earlier ones. `findingRecords` gives them all, oldest first. `newestFindingRecord(kind, finding)` gives the one that counts: the newest of one kind (`valid`, `state`, `proposal` or `decision`) for one finding, by the record's time, then by its event id compared as text. A judgement of `valid` and one of `state` are two kinds, so neither hides the other. A decision names only its proposal, so it belongs to the finding that the kept proposal of that id names; with no such proposal kept it belongs to none.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/statistics/store.ts contains:const FINDING_RECORDS = 'finding-records' -->

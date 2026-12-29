@@ -43,15 +43,10 @@ describe('the cause of a finding', () => {
 })
 
 describe('the words shown for a status', () => {
-  test('are the status itself with no Log server read', () => {
-    for (const status of ALL) expect(statusWords(status, false)).toBe(status)
-  })
-  test('say not investigated on this machine for new when a Log server was read, and change no other', () => {
-    expect(statusWords('new', true)).toBe('not investigated on this machine')
-    for (const status of ALL.slice(1)) expect(statusWords(status, true)).toBe(status)
+  test('are the status itself, so a finding with no proposal reads new', () => {
+    for (const status of ALL) expect(statusWords(status)).toBe(status)
   })
   test('are unknown when the proposals could not be read', () => {
-    expect(statusWords(null, false)).toBe('unknown')
-    expect(statusWords(null, true)).toBe('unknown')
+    expect(statusWords(null)).toBe('unknown')
   })
 })

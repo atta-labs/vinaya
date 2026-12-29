@@ -464,7 +464,7 @@ export const COMMANDS: readonly Command[] = [
       { flag: '--model <model>', description: "The model to run; absent, the agent's own default" }
     ],
     details: [
-      "Reads the findings as `vinaya findings` does, hands the agent the Log records of the newest runs behind the finding (at most `council.maxRuns`, 20 when absent) and a read-only copy of the repository, and stores one proposal under the repository's runtime folder, outside the repository.",
+      "Reads the findings as `vinaya findings` does, hands the agent the Log records of the newest runs behind the finding (at most `council.maxRuns`, 20 when absent) and a read-only copy of the repository, and stores one proposal under the repository's runtime folder, outside the repository. It writes the proposal's Log record and keeps it in the statistics store.",
       'A key that is not observed is refused by name and starts no session. An investigation that stores no proposal prints its reason and exits 1. It writes no Issue, no comment and no code, and starts no run.'
     ],
     status: 'shipped'
@@ -484,14 +484,17 @@ export const COMMANDS: readonly Command[] = [
     name: 'council list',
     needs: [],
     description:
-      'List every stored council proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; read-only',
-    details: ["Reads the proposals under the repository's runtime folder and writes nothing."],
+      'List every council proposal of the files and the statistics store, newest first, with its id, finding key, date, whether a cause was established and its decision; read-only',
+    details: [
+      "Reads the proposal files under the repository's runtime folder and the records the statistics store holds, joined by id, and writes nothing. It collects nothing itself: `vinaya findings` brings the store up to date."
+    ],
     status: 'shipped'
   },
   {
     name: 'council show',
     needs: [],
-    description: 'Print one stored council proposal whole, with its decisions; read-only',
+    description:
+      'Print one council proposal of the files and the statistics store whole, with its decisions; read-only',
     flags: [{ flag: '<proposal>', description: 'The id `vinaya council list` shows' }],
     status: 'shipped'
   },
@@ -506,8 +509,17 @@ export const COMMANDS: readonly Command[] = [
       { flag: '--reason <text>', description: 'Why; required' }
     ],
     details: [
-      "Stores the decision, the repository's Git user name and the date on the proposal; earlier decisions are kept and the last one counts. Refused without a Git user name. It changes no code and starts no run.",
+      "Stores the decision, the repository's Git user name and the date on the proposal file, writes its Log record and keeps it in the statistics store; a proposal held only in the store gets the record and no file. Earlier decisions are kept and the last one counts. Refused without a Git user name. It changes no code and starts no run.",
       'An accepted proposal is turned into work by a person, like any other.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'council send',
+    needs: [],
+    description: 'Write the Log record of every local council proposal and decision that has none yet',
+    details: [
+      'Keeps each record it writes in the statistics store, so a second run writes nothing. With recording off it says nothing was sent and exits 1; it also exits 1 when the store cannot be read or written, or a proposal file cannot be read.'
     ],
     status: 'shipped'
   },

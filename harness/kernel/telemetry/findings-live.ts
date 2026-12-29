@@ -37,10 +37,6 @@ export type SourceReport = {
 
 const LOG_SERVER_SOURCE = 'log server '
 
-/** Whether a source of the coverage that is a Log server was read. */
-export const logServerRead = (coverage: Pick<CoverageReport, 'sources'>): boolean =>
-  coverage.sources.some((source) => source.state === 'read' && source.source.startsWith(LOG_SERVER_SOURCE))
-
 export type CoverageReport = {
   readonly sources: readonly SourceReport[]
   readonly timeRange: { readonly firstStart: string | null; readonly lastStart: string | null }

@@ -8,6 +8,7 @@ import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findin
 import type { RefusalReceipt } from '../../executing/developer/developer-turn-result'
 import type { RunWords } from '../../executing/run-words'
 import type { ReadOnlySessionFacts } from '../read-only-session/session'
+import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
 import { COMMITS_FILE, MESSAGES_FOLDER, PAST_FILE, REMARKS_FOLDER, RUNS_FILE, SINCE_FOLDER } from './handed'
 import {
   type InvestigationLauncher,
@@ -108,6 +109,7 @@ const answer = (over: object = {}) => ({
 
 function setup(launch: InvestigationLauncher, over: Partial<InvestigationRequest> = {}) {
   const runtimeDir = tmp()
+  const storeDir = tmp()
   const request: InvestigationRequest = {
     finding,
     coverage,
@@ -124,6 +126,7 @@ function setup(launch: InvestigationLauncher, over: Partial<InvestigationRequest
     repoRoot: repo,
     commit,
     runtimeDir,
+    storeDir,
     agent: 'codex',
     runLimit: 5,
     timeoutMs: 1000,
@@ -131,7 +134,7 @@ function setup(launch: InvestigationLauncher, over: Partial<InvestigationRequest
     now: () => new Date('2026-12-23T01:02:03.004Z'),
     ...over
   }
-  return { request, runtimeDir, run: () => investigateFinding(request, launch) }
+  return { request, runtimeDir, storeDir, run: () => investigateFinding(request, launch) }
 }
 
 describe('investigateFinding', () => {
@@ -592,15 +595,15 @@ function keep(runtimeDir: string, day: number, over: Partial<NewProposal> = {}) 
 }
 
 /** Runs one investigation and returns the file of earlier ones the session got, with its prompt. */
-async function handedPast(seed: (runtimeDir: string) => void = () => {}) {
+async function handedPast(seed: (runtimeDir: string, storeDir: string) => unknown = () => {}) {
   let text = ''
   let prompt = ''
-  const { run, runtimeDir } = setup(async (s) => {
+  const { run, runtimeDir, storeDir } = setup(async (s) => {
     text = readFileSync(join(s.stagedDir, PAST_FILE), 'utf8')
     prompt = s.prompt
     return facts({ raw: answer() })
   })
-  seed(runtimeDir)
+  await seed(runtimeDir, storeDir)
   const out = await run()
   expect(out.kind).toBe('proposal')
   return { text, prompt, runtimeDir }
@@ -610,6 +613,51 @@ const causes = (text: string): string[] => [...text.matchAll(/^\[\d+\] cause: (.
 
 describe('earlier investigations are handed over', () => {
   const other = { finding: pastFinding('pause:other') }
+
+  /** Keeps the record of a stored proposal and of one decision on it, as collecting would. */
+  const collected = async (storeDir: string, proposal: ReturnType<typeof keep>) => {
+    const store = createStatisticsStore(storeDir)
+    const { decisions: _decisions, ...content } = proposal
+    const at = '2026-11-20T00:00:00.000Z'
+    await store.putFindingRecord({
+      record: 'proposal',
+      eventId: 'w:1',
+      at,
+      proposalId: proposal.id,
+      finding: { kind: finding.kind, key: finding.key },
+      proposal: content
+    })
+    await store.putFindingRecord({
+      record: 'decision',
+      eventId: 'w:2',
+      at,
+      proposalId: proposal.id,
+      decision: 'accepted',
+      name: 'Grace',
+      reason: 'seen elsewhere',
+      date: at
+    })
+  }
+
+  test('one held only in the statistics store is handed over, with its decision', async () => {
+    const { text } = await handedPast(async (_dir, storeDir) => collected(storeDir, keep(tmp(), 3)))
+    expect(causes(text)).toEqual(['cause of day 3'])
+    expect(text).toContain('decision reason: seen elsewhere')
+  })
+
+  test('one in the files and in the store is handed over once', async () => {
+    const { text } = await handedPast(async (dir, storeDir) => collected(storeDir, keep(dir, 3)))
+    expect(causes(text)).toEqual(['cause of day 3'])
+  })
+
+  test('a store that cannot be listed is said, and the files are still handed over', async () => {
+    const { text } = await handedPast((dir, storeDir) => {
+      keep(dir, 3)
+      writeFileSync(join(storeDir, 'finding-records'), 'not a folder')
+    })
+    expect(causes(text)).toEqual(['cause of day 3'])
+    expect(text).toContain('The statistics store could not be read')
+  })
 
   test('those of the same kind and key stand before a newer one of another finding', async () => {
     const { text } = await handedPast((dir) => {
@@ -763,7 +811,7 @@ describe('earlier investigations never stop', () => {
       keep(dir, 3)
       writeFileSync(join(proposalsFolder(dir), `${damaged.id}.json`), '{ not json')
     })
-    expect(text).toContain('1 kept investigation file(s) could not be read')
+    expect(text).toContain('1 kept investigation(s) could not be read')
     expect(causes(text)).toEqual(['cause of day 3', 'cause of day 1'])
     expect(listProposalIds(runtimeDir)).toHaveLength(4)
   })

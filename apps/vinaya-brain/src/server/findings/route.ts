@@ -1,7 +1,8 @@
 import type { ServerResponse } from 'node:http'
 import { findingCause, findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status.ts'
 import { thresholdsOf } from '@harness/kernel/telemetry/findings-live.ts'
-import { findingId, proposalStatus, readStoredProposals } from '@harness/workflow/tools/council/store.ts'
+import { statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
+import { findingId, proposalStatus, readAllProposals } from '@harness/workflow/tools/council/store.ts'
 import { filtersFromParams } from '@vinaya/statistics'
 import { findingsOfRuns } from '@vinaya/statistics-reading'
 import {
@@ -24,8 +25,8 @@ import type { StatisticsService } from '../statistics/service.ts'
 
 /**
  * The Findings and Proposals routes. The findings are computed from the read Statistics shares, by the same function
- * and limits the `vinaya findings` command uses. The proposals are files of the repository's runtime folder on this
- * machine. A repository is chosen as Statistics chooses it. Only `GET` is answered, and no answer holds a folder, a
+ * and limits the `vinaya findings` command uses. The proposals and their ids come from the files of the repository's
+ * runtime folder and the records of its statistics store, joined by id. A repository is chosen as Statistics chooses it. Only `GET` is answered, and no answer holds a folder, a
  * server address, an error's text or a credential. The host's session, Host and Origin checks run before both.
  */
 
@@ -50,7 +51,7 @@ type Stored = {
   source: SourceState
 }
 
-function storedProposals(place: FindingsPlace | null): Stored {
+async function storedProposals(place: FindingsPlace | null): Promise<Stored> {
   const unknown = (reason: SourceState['reason']): Stored => ({
     proposals: null,
     unreadable: null,
@@ -58,7 +59,7 @@ function storedProposals(place: FindingsPlace | null): Stored {
   })
   if (place === null) return unknown('the configuration cannot be read')
   try {
-    const { proposals, unreadable } = readStoredProposals(place.runtimeDir)
+    const { proposals, unreadable } = await readAllProposals(place.runtimeDir, statisticsStoreDir(place.runtimeDir))
     return { proposals, unreadable: unreadable.length, source: { source: 'proposals', state: 'read' } }
   } catch {
     return unknown('the folder cannot be listed')
@@ -130,8 +131,7 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
     const place = deps.placeOf(request.repository)
     const name = periodName(request.query.get('period'))
     const computed = findingsOfRuns(read.summaries, name, thresholdsOf(place?.findings), read.starts)
-    const stored = storedProposals(place)
-    const logServerRead = read.states.some((s) => s.source === 'log-server' && s.state === 'read')
+    const stored = await storedProposals(place)
     const ofFinding = new Map<string, Proposal[]>()
     for (const proposal of stored.proposals ?? []) {
       const key = findingId(proposal.finding.kind, proposal.finding.key)
@@ -146,7 +146,7 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
         const proposals = held.map(rowOf)
         const status = stored.proposals === null ? null : findingStatus(proposals[0])
         const cause = findingCause(held[0], stored.unreadable === 0)
-        return { ...finding, status, statusWords: statusWords(status, logServerRead), cause, proposals }
+        return { ...finding, status, statusWords: statusWords(status), cause, proposals }
       }),
       sources: [...read.states, stored.source],
       unreadableProposals: stored.unreadable
@@ -156,10 +156,13 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
 }
 
 export function createProposalsRoute(deps: FindingsRouteDeps): RouteHandler {
-  return (req, res) => {
+  return async (req, res) => {
     const request = chosen(deps, req, res)
     if (request === null) return
-    const stored = storedProposals(deps.placeOf(request.repository))
+    // The read Statistics shares collects the records other machines wrote into the store. When it fails, what the
+    // store already holds is still answered.
+    await deps.statistics.read(request.id).catch(() => null)
+    const stored = await storedProposals(deps.placeOf(request.repository))
     const id = request.query.get('id')
     if (id === null) {
       const rows = stored.proposals?.map(listRow) ?? null

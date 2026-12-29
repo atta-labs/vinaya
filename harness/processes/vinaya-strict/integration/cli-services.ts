@@ -106,9 +106,9 @@ export async function runCouncil(subcommand: string, args: string[]) {
   const { runCouncilLive } = await import('./council-command.js')
   return runCouncilLive(subcommand, args)
 }
-export async function newestProposals(runtimeDir: string) {
+export async function newestProposals(runtimeDir: string, storeDir: string) {
   const { newestProposals: read } = await import('./council-command.js')
-  return read(runtimeDir)
+  return read(runtimeDir, storeDir)
 }
 type BatchRun = typeof import('../loops/dev-review/run-control/batch-run.js')
 

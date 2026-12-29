@@ -65,7 +65,7 @@ import {
 /**
  * Findings of one repository, computed by the server behind `endpoint`: the list, in the server's order, or the one
  * finding the page address names. The page sorts and counts nothing. The Brain draws it with `decisions`, over the stored
- * proposals of its machine; the public site has none, so it draws no status and offers no command.
+ * proposals; the public site has none, so it draws no status and offers no command.
  */
 
 /** The query parameter that names the opened finding. */
@@ -317,12 +317,10 @@ function heldBy(findings: readonly FindingAnswer[]) {
 function Standing({ findings }: { findings: readonly FindingAnswer[] }) {
   const held = heldBy(findings)
   const unseen = held.find((standing) => standing.status === 'new')?.count ?? 0
-  const onlyHere = findings.some((finding) => finding.status === 'new' && finding.statusWords !== 'new')
   const waiting = held.find((standing) => standing.status === 'proposal waiting')?.count ?? 0
   return (
     <Text as='p' size='lg' weight='semibold' tone='foreground' className='m-0'>
-      {counted(findings.length, 'finding')}.
-      {unseen ? ` Nobody has looked at ${unseen} of them${onlyHere ? ' on this machine' : ''}.` : ''}
+      {counted(findings.length, 'finding')}.{unseen ? ` Nobody has looked at ${unseen} of them.` : ''}
       {waiting ? ` ${countText(waiting)} ${waiting === 1 ? 'fix' : 'fixes'} waiting for your decision.` : ''}
     </Text>
   )

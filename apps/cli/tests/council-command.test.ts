@@ -9,6 +9,8 @@ import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
+import { collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
+import { createRunRecorder } from '@harness/kernel/log/run-recorder'
 import {
   type CheckJudged,
   known,
@@ -166,6 +168,11 @@ type Harness = {
   runtimeDir: string
   sessions: InvestigationSession[]
   key: string
+  storeDir: string
+  /** The records written to the Log, in order. */
+  written: { eventId: string; record: object }[]
+  /** `false` is recording off: a write gives no event id. */
+  recording: { on: boolean }
 }
 
 async function harness(
@@ -196,7 +203,16 @@ async function harness(
   const out: string[] = []
   const err: string[] = []
   const sessions: InvestigationSession[] = []
+  const written: Harness['written'] = []
+  const recording = { on: true }
+  const write = (record: object): string | undefined => {
+    if (!recording.on) return undefined
+    const eventId = `writer:${written.length + 1}`
+    written.push({ eventId, record })
+    return eventId
+  }
   const deps: CouncilDeps = {
+    log: { stored: write, decided: write },
     place: async () => place,
     runtimeDir: async () => runtimeDir,
     config: () => options.config ?? { findings: { minRuns: 2, count: 2 } },
@@ -230,7 +246,7 @@ async function harness(
     stderr: () => {}
   })
   const parsed = JSON.parse(probe.join('')) as { findings: { key: string }[] }
-  return { deps, out, err, runtimeDir, sessions, key: parsed.findings[0]?.key ?? 'none' }
+  return { deps, out, err, runtimeDir, sessions, storeDir, written, recording, key: parsed.findings[0]?.key ?? 'none' }
 }
 
 const everything = (h: Harness): string => [...h.out, ...h.err].join('')
@@ -559,6 +575,167 @@ describe('vinaya council list, show and decide', () => {
     const h = await harness()
     expect(await runCouncil('decide', ['20261201T000000000Z-deadbeef', '--accept', '--reason', 'x'], h.deps)).toBe(1)
     expect(h.err.join('')).toContain('20261201T000000000Z-deadbeef')
+  })
+})
+
+// ── Records, the statistics store and `send` ────────────────────────────────
+
+const storeRecords = (h: Harness) => createStatisticsStore(h.storeDir).findingRecords()
+
+/** A file where the store's folder of records belongs: it can be neither listed nor written. */
+const breakStore = (h: Harness): void => writeFileSync(join(h.storeDir, 'finding-records'), 'not a folder')
+
+/** Keeps in the store the record of a proposal that has no file here. */
+async function storeOnly(h: Harness, at: string): Promise<string> {
+  const { decisions: _decisions, ...content } = stored(join(root, `elsewhere-${counter++}`), at)
+  await createStatisticsStore(h.storeDir).putFindingRecord({
+    record: 'proposal',
+    eventId: `other:${content.id}`,
+    at,
+    proposalId: content.id,
+    finding: { kind: 'check-refusal', key: 'no-push' },
+    proposal: content
+  })
+  return content.id
+}
+
+describe('vinaya council records', () => {
+  test('an investigation and a decision keep their record under the event id of the written one', async () => {
+    const h = await harness()
+    await runCouncil('investigate', [h.key], h.deps)
+    const [id] = listProposalIds(h.runtimeDir) as [string]
+    await runCouncil('decide', [id, '--accept', '--reason', 'yes'], h.deps)
+    const records = await storeRecords(h)
+    expect(records.map((r) => [r.record, r.eventId, r.unlogged])).toEqual([
+      ['proposal', 'writer:1', undefined],
+      ['decision', 'writer:2', undefined]
+    ])
+    expect(h.written).toHaveLength(2)
+  })
+
+  test('list and show give a proposal held only in the store, and a decision on it writes no file', async () => {
+    const h = await harness()
+    const id = await storeOnly(h, '2026-12-01T00:00:00.000Z')
+    expect(await runCouncil('list', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain(`${id}  no-push`)
+    expect(await runCouncil('show', [id], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('Cause: a cause')
+    expect(await runCouncil('decide', [id, '--dismiss', '--reason', 'no'], h.deps)).toBe(0)
+    expect(listProposalIds(h.runtimeDir)).toEqual([])
+    expect((await storeRecords(h)).map((r) => r.record)).toEqual(['proposal', 'decision'])
+    h.out.length = 0
+    await runCouncil('list', [], h.deps)
+    expect(h.out.join('')).toContain('dismissed')
+  })
+
+  test('with recording off a decision is visible, marked as not written, and sent once later', async () => {
+    const h = await harness()
+    const id = await storeOnly(h, '2026-12-01T00:00:00.000Z')
+    h.recording.on = false
+    expect(await runCouncil('decide', [id, '--accept', '--reason', 'yes'], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('No record was written to the Log')
+    expect((await storeRecords(h)).at(-1)).toMatchObject({ record: 'decision', unlogged: true })
+    await runCouncil('show', [id], h.deps)
+    expect(h.out.join('')).toContain('Decision: accepted by Ada Lovelace')
+
+    expect(await runCouncil('send', [], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('nothing was sent')
+
+    h.recording.on = true
+    h.out.length = 0
+    expect(await runCouncil('send', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('Sent 1 record(s).')
+    expect(await runCouncil('send', [], h.deps)).toBe(0)
+    expect(h.written).toHaveLength(1)
+    h.out.length = 0
+    await runCouncil('show', [id], h.deps)
+    expect(h.out.join('')).not.toContain('Earlier decisions')
+  })
+
+  test('send writes every local proposal and decision that has no record, and a second run writes nothing', async () => {
+    const h = await harness()
+    const proposal = stored(h.runtimeDir, '2026-12-01T00:00:00.000Z')
+    decideProposal(h.runtimeDir, proposal.id, { decision: 'accepted', name: 'Ada', reason: 'ok', date: '2026-12-02' })
+    decideProposal(h.runtimeDir, proposal.id, { decision: 'dismissed', name: 'Ada', reason: 'no', date: '2026-12-03' })
+    expect(await runCouncil('send', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('Sent 3 record(s).')
+    expect(h.written[0]?.record).toMatchObject({ proposal: { id: proposal.id } })
+    expect(h.written[0]?.record).not.toHaveProperty('proposal.decisions')
+    expect((await storeRecords(h)).map((r) => r.eventId).sort()).toEqual(['writer:1', 'writer:2', 'writer:3'])
+    h.out.length = 0
+    expect(await runCouncil('send', [], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('Nothing to send')
+    expect(h.written).toHaveLength(3)
+  })
+
+  test('send names a proposal file it cannot read and exits 1', async () => {
+    const h = await harness()
+    const proposal = stored(h.runtimeDir, '2026-12-01T00:00:00.000Z')
+    writeFileSync(join(h.runtimeDir, 'council', `${proposal.id}.json`), 'not json')
+    expect(await runCouncil('send', [], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain(proposal.id)
+    expect(h.written).toEqual([])
+  })
+
+  test('a store that cannot be written or read is said, and ends with an error', async () => {
+    const h = await harness()
+    const proposal = stored(h.runtimeDir, '2026-12-01T00:00:00.000Z')
+    breakStore(h)
+    expect(await runCouncil('investigate', [h.key], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('but the statistics store could not be written')
+    h.err.length = 0
+    expect(await runCouncil('decide', [proposal.id, '--accept', '--reason', 'x'], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('the decision is stored in the proposal file')
+    expect(readProposal(h.runtimeDir, proposal.id).decisions).toHaveLength(1)
+    for (const [subcommand, args] of [
+      ['list', []],
+      ['show', [proposal.id]],
+      ['send', []]
+    ] as const) {
+      h.err.length = 0
+      expect(await runCouncil(subcommand, args, h.deps)).toBe(1)
+      expect(h.err.join('')).toContain('the statistics store could not be read')
+    }
+  })
+
+  test('with recording on, collecting the local copy finds one record under the event id of the written one', async () => {
+    const h = await harness()
+    const logs = join(root, `recorded-${counter++}`)
+    const recorder = createRunRecorder({
+      runId: () => 'council-decide',
+      workRef: () => undefined,
+      repository: () => 'o/r',
+      place: (repository) => ({ folder: logs, repository }),
+      processIdentity: () => undefined,
+      sender: () => ({ request: () => {}, remember: () => {}, drain: async () => {} }),
+      environment: () => ({}),
+      home: () => root,
+      // Outside the log folder: a log folder inside the working repository is refused.
+      cwd: () => mkdtempSync(join(root, 'recorder-cwd-')),
+      onError: (error) => {
+        throw error
+      }
+    })
+    const written: (string | undefined)[] = []
+    mkdirSync(logs, { recursive: true })
+    h.deps.log = {
+      stored: (record) => recorder.handle()?.proposal.stored(record),
+      decided: (record) => {
+        written.push(recorder.handle()?.proposal.decided(record))
+        return written.at(-1)
+      }
+    }
+    const id = await storeOnly(h, '2026-12-01T00:00:00.000Z')
+    expect(await runCouncil('decide', [id, '--accept', '--reason', 'yes'], h.deps)).toBe(0)
+    await recorder.drain()
+    await collectSummaries({ folder: join(logs, 'o-r'), storeDir: h.storeDir })
+    const decisions = (await storeRecords(h)).filter((r) => r.record === 'decision')
+    expect(written[0]).toBeDefined()
+    expect(decisions.map((r) => r.eventId)).toEqual([written[0] as string])
+    // The local copy holds that record, so it was the collect that did not add it again.
+    const fresh = join(root, `fresh-${counter++}`)
+    await collectSummaries({ folder: join(logs, 'o-r'), storeDir: fresh })
+    expect((await createStatisticsStore(fresh).findingRecords()).map((r) => r.eventId)).toEqual([written[0] as string])
   })
 })
 

@@ -109,8 +109,8 @@ export type LiveStatisticsOptions = {
 }
 
 /**
- * The answer a visitor gets. Stored proposals are files of the machine that investigated, which this server does not
- * have: no finding has a status or a proposal here.
+ * The answer a visitor gets. Proposals come from a repository's files and statistics store, neither of which this
+ * server reads: no finding has a status or a proposal here.
  */
 export function publicFindings(computed: FindingsOfRuns, readAt: number): FindingsAnswer {
   return {
@@ -120,7 +120,7 @@ export function publicFindings(computed: FindingsOfRuns, readAt: number): Findin
     findings: computed.findings.map((finding) => ({
       ...finding,
       status: null,
-      statusWords: statusWords(null, true),
+      statusWords: statusWords(null),
       proposals: []
     })),
     sources: [{ source: 'log-server', state: 'read' }],

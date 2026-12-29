@@ -6,6 +6,9 @@
  * its own, never the finding's. A decision is `accepted` or `dismissed`, with a name, a reason and the date;
  * earlier decisions are kept and the last one counts. A proposal with none reads as `open`.
  *
+ * The statistics store holds the records of proposals and decisions, this machine's and those collected from the Log.
+ * A reader joins the two by id (`readAllProposals`).
+ *
  * Beside the proposals' folder, and never in it, are the record of the investigations `vinaya council next` started
  * and the lock that lets only one of those commands run.
  */
@@ -15,6 +18,7 @@ import { linkSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path'
 import { ensureRunDir } from '@harness/kernel/run-paths'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
+import { createStatisticsStore, type FindingRecord } from '@harness/kernel/telemetry/statistics/store'
 import { z } from 'zod/v4'
 import { CAUSE_KINDS, CHANGE_TYPES, CITATION_KINDS } from './answer'
 
@@ -186,6 +190,69 @@ export function readStoredProposals(runtimeDir: string): { proposals: Proposal[]
   return { proposals, unreadable }
 }
 
+/** A decision as one string: two records or files that hold the same one give the same string. */
+export const decisionId = (proposalId: string, { decision, name, date }: ProposalDecision): string =>
+  JSON.stringify([proposalId, decision, name, date])
+
+/** Proposals newest first, and the ids of those that are held but cannot be read. */
+export type JoinedProposals = { proposals: Proposal[]; unreadable: string[] }
+
+const newestFirst = (a: string, b: string): number => (a < b ? 1 : a > b ? -1 : 0)
+
+/**
+ * The proposals of the files and of the store's records, joined by id: each appears once, with the decisions of both,
+ * each once. The file's text is taken when there is one, since a record's text is redacted on its way to the Log. A
+ * decision on a proposal that neither holds belongs to none.
+ */
+export function joinProposals(files: JoinedProposals, records: readonly FindingRecord[]): JoinedProposals {
+  const held = new Map(files.proposals.map((proposal) => [proposal.id, proposal]))
+  const unreadable = new Set(files.unreadable)
+  for (const record of records) {
+    if (record.record !== 'proposal' || held.has(record.proposalId)) continue
+    const parsed = ProposalSchema.safeParse({ ...record.proposal, decisions: [] })
+    if (parsed.success && parsed.data.id === record.proposalId) {
+      held.set(record.proposalId, parsed.data)
+      unreadable.delete(record.proposalId)
+    } else unreadable.add(record.proposalId)
+  }
+  const seen = new Set([...held.values()].flatMap((p) => p.decisions.map((d) => decisionId(p.id, d))))
+  const added = new Map<string, ProposalDecision[]>()
+  for (const record of records) {
+    if (record.record !== 'decision' || !held.has(record.proposalId)) continue
+    const { decision, name, reason, date } = record
+    const parsed = DecisionSchema.safeParse({ decision, name, reason, date })
+    if (!parsed.success || seen.has(decisionId(record.proposalId, parsed.data))) continue
+    seen.add(decisionId(record.proposalId, parsed.data))
+    added.set(record.proposalId, [...(added.get(record.proposalId) ?? []), parsed.data])
+  }
+  for (const [id, decisions] of added) {
+    const proposal = held.get(id) as Proposal
+    // The last decision counts, so they are put in the order they were taken.
+    const all = [...proposal.decisions, ...decisions].sort((a, b) => newestFirst(b.date, a.date))
+    held.set(id, { ...proposal, decisions: all })
+  }
+  return {
+    proposals: [...held.values()].sort((a, b) => newestFirst(a.id, b.id)),
+    unreadable: [...unreadable].sort(newestFirst)
+  }
+}
+
+/** The store's records of findings; a store that cannot be read is an error that says so, never an empty one. */
+export async function readStoreRecords(storeDir: string): Promise<FindingRecord[]> {
+  try {
+    return await createStatisticsStore(storeDir).findingRecords()
+  } catch (error) {
+    throw new Error(
+      `the statistics store could not be read — ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+}
+
+/** Every proposal of the files under `runtimeDir` and of the store in `storeDir`, joined. */
+export async function readAllProposals(runtimeDir: string, storeDir: string): Promise<JoinedProposals> {
+  return joinProposals(readStoredProposals(runtimeDir), await readStoreRecords(storeDir))
+}
+
 /** The newest stored proposal of a finding: its id, its decision and what it says of the cause. */
 export type NewestProposal = {
   id: string
@@ -195,16 +262,16 @@ export type NewestProposal = {
   missingEvidence: string | null
 }
 
-/** The newest proposal of each finding, with how many proposal files could not be read. */
+/** The newest proposal of each finding, with how many held proposals could not be read. */
 export type NewestProposals = Map<string, NewestProposal> & { readonly unreadable: number }
 
 /**
- * The newest stored proposal of each finding, by `findingId`; a proposal that cannot be read is left out and counted
- * in `unreadable`. A folder that exists and cannot be listed is an error.
+ * The newest proposal of each finding, by `findingId`, from the files and the store; one that cannot be read is left
+ * out and counted in `unreadable`. A folder or a store that exists and cannot be listed is an error.
  */
-export function newestProposals(runtimeDir: string): NewestProposals {
+export async function newestProposals(runtimeDir: string, storeDir: string): Promise<NewestProposals> {
   const newest = new Map<string, NewestProposal>()
-  const { proposals, unreadable } = readStoredProposals(runtimeDir)
+  const { proposals, unreadable } = await readAllProposals(runtimeDir, storeDir)
   for (const proposal of proposals) {
     const key = findingId(proposal.finding.kind, proposal.finding.key)
     if (newest.has(key)) continue
@@ -215,17 +282,12 @@ export function newestProposals(runtimeDir: string): NewestProposals {
 }
 
 /** When the newest proposal of each finding was stored, by `findingId`; a proposal that cannot be read is left out. */
-export function newestProposalTimes(runtimeDir: string): Map<string, number> {
+export async function newestProposalTimes(runtimeDir: string, storeDir: string): Promise<Map<string, number>> {
   const newest = new Map<string, number>()
-  for (const id of listProposalIds(runtimeDir)) {
-    try {
-      const { finding, date } = readProposal(runtimeDir, id)
-      const at = Date.parse(date)
-      const key = findingId(finding.kind, finding.key)
-      if (Number.isFinite(at) && at > (newest.get(key) ?? Number.NEGATIVE_INFINITY)) newest.set(key, at)
-    } catch {
-      // A damaged file is not a proposal of any finding.
-    }
+  for (const { finding, date } of (await readAllProposals(runtimeDir, storeDir)).proposals) {
+    const at = Date.parse(date)
+    const key = findingId(finding.kind, finding.key)
+    if (Number.isFinite(at) && at > (newest.get(key) ?? Number.NEGATIVE_INFINITY)) newest.set(key, at)
   }
   return newest
 }

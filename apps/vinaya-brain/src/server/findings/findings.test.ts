@@ -9,7 +9,7 @@ import type { FindingsAnswer } from '@vinaya/statistics'
 import { findingsPlaceOf } from '../repositories.ts'
 import { createStatisticsService } from '../statistics/service.ts'
 import { createFindingsRoute } from './route.ts'
-import { type Checkout, call, checkout, daysBefore, keep, propose, run } from './test-store.ts'
+import { type Checkout, call, checkout, collectElsewhere, daysBefore, keep, propose, run } from './test-store.ts'
 
 const LIMITS: FindingsConfig = { minRuns: 2, count: 2, rounds: 2 }
 /** Three runs inside seven days, one inside thirty, one older. */
@@ -146,6 +146,19 @@ describe('the findings route', () => {
       { source: 'local-copy', state: 'read' },
       { source: 'proposals', state: 'read' }
     ])
+  })
+
+  test('a proposal held only in the store gives its finding the status, the cause and the proposal', async () => {
+    const one = await setup()
+    const elsewhere = checkout()
+    made.push(elsewhere)
+    const [first] = (await one.answer()).findings.filter((f) => f.kind !== 'refused-start')
+    if (!first) throw new Error('a finding is needed')
+    const proposal = propose(elsewhere.runtimeDir, 1, { kind: first.kind, key: first.key })
+    await collectElsewhere(one.place.storeDir, proposal)
+    const found = (await one.answer()).findings.find((f) => f.key === first.key)
+    expect(found).toMatchObject({ status: 'proposal waiting', cause: { state: 'found', line: 'a cause' } })
+    expect(found?.proposals.map((p) => p.id)).toEqual([proposal.id])
   })
 
   test('a proposals folder that cannot be listed makes every cause unknown', async () => {
