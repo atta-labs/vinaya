@@ -48,6 +48,7 @@ import {
   writeRoundTestsSection
 } from '@harness/workflow/loops/dev-review/driver/reviewer-dispatch'
 import { renderRoundTestsSection, type RecordedRoundTests } from '@harness/workflow/executing/actions'
+import { resolveRoleDoctrineText } from '@harness/workflow/integration/roles/plan'
 import { reviewerCandidateInputPaths } from '@harness/workflow/loops/dev-review/driver/reviewer-isolation'
 import type {
   ReviewerPromptFacts,
@@ -1593,5 +1594,108 @@ describe('the security prompt secrets rule and the secret scan result', () => {
     for (const result of RESULTS) {
       expect(renderReviewerDispatchPrompt('reviewer', { ...FACTS, secretScanResult: result })).toBe(without)
     }
+  })
+})
+
+describe('where no secret scan is registered', () => {
+  const MANIFEST: ReviewInputManifest = {
+    headSha: REVIEW_HEAD,
+    baseSha: 'e'.repeat(40),
+    briefHash: 'b'.repeat(64),
+    objectivesVersion: 'c'.repeat(64),
+    rulingOrdinal: 0,
+    policyDigest: 'd'.repeat(64)
+  }
+  const HANDLE: DispatchHandle = {
+    exitCode: 0,
+    durationMs: 100,
+    usage: { input: 10, output: 5 },
+    resumeId: 'session-1',
+    timedOut: false
+  }
+  const LINE = 'no secret scan is registered in this repository'
+  const neverRead = () => {
+    throw new Error('no scan is read where none is registered')
+  }
+
+  it.each([
+    ['none found', `SECRETS: none found — ${LINE}`],
+    ['none found — I read every changed line', `SECRETS: none found — I read every changed line — ${LINE}`],
+    ['none found — atta-labs/secret-scan passed', `SECRETS: none found — ${LINE}; the reviewer read the change`],
+    ['SECRETS: none found; the secret scan passed', `SECRETS: none found — ${LINE}; the reviewer read the change`],
+    [`none found — ${LINE}`, `SECRETS: none found — ${LINE}`]
+  ])('renders %j as its own honest line, with and without a pull request', (summary, expected) => {
+    for (const notRunYet of [false, true]) {
+      const { rendered } = buildVerdictFromReview(
+        'security',
+        completedReview('security', { summary }),
+        'claude',
+        764,
+        HANDLE,
+        MANIFEST,
+        DEFAULT_REVIEW_POLICY,
+        [],
+        {},
+        { registered: () => false, read: neverRead, notRunYet }
+      )
+      const line = rendered.split('\n').find((entry) => entry.startsWith('SECRETS:'))
+      expect(line).toBe(expected)
+      expect(line).not.toContain('passed')
+      expect(line).not.toContain('has not run yet')
+    }
+  })
+
+  it.each(['absent', 'pending', 'fail'] as const)(
+    'still refuses an uncited claim where the check is registered and the scan is %s',
+    (status) => {
+      expect(() =>
+        buildVerdictFromReview(
+          'security',
+          completedReview('security', { summary: 'none found' }),
+          'claude',
+          764,
+          HANDLE,
+          MANIFEST,
+          DEFAULT_REVIEW_POLICY,
+          [],
+          {},
+          { registered: () => true, read: () => ({ status }), boundMs: 0 }
+        )
+      ).toThrow(ReviewerResultRejected)
+    }
+  )
+
+  const FACTS: ReviewerPromptFacts = {
+    objectives: 'O1. Do the thing.',
+    resolvedObjectives: [{ id: 'O1', text: 'Do the thing.' }],
+    rulings: [],
+    ciConclusion: 'green',
+    revision: 'f'.repeat(40),
+    manifest: MANIFEST,
+    policy: DEFAULT_REVIEW_POLICY
+  }
+
+  it("decides over the security role's real doctrine in the prompt, naming no check", async () => {
+    const doctrine = await resolveRoleDoctrineText('security')
+    expect(doctrine).toContain('atta-labs/secret-scan')
+    const prompt = renderReviewerDispatchPrompt('security', { ...FACTS, secretScanResult: 'unregistered' }, doctrine)
+    const rule = secretsRule('unregistered')
+    expect(prompt).toContain(rule)
+    expect(prompt.match(/opens with your secrets judgement/g)).toHaveLength(1)
+    expect(rule).toContain(LINE)
+    expect(rule).not.toContain('atta-labs')
+    expect(rule).not.toContain('vinaya-check')
+    expect(rule).toContain('Read the change yourself')
+    expect(rule).toContain('decides over the role doctrine in this prompt')
+    expect(lintReviewerPrompt(rule)).toEqual([])
+  })
+
+  it('keeps the rule of a registered check word for word beside that doctrine', async () => {
+    const doctrine = await resolveRoleDoctrineText('security')
+    const prompt = renderReviewerDispatchPrompt('security', FACTS, doctrine)
+    expect(prompt).toContain(secretsRule(undefined))
+    expect(secretsRule(undefined)).toBe(
+      "Your summary opens with your secrets judgement and is rendered as the comment's SECRETS line. The secret scan is the required `atta-labs/secret-scan` CI check, running inside the `vinaya-check --all --diff-only` CI job — you hold no GitHub credential and must never call `gh` to inspect it; judge it from the CI line above instead (`CI: green` means that job, and so this scan, passed) plus your own read of the diff. Open with `none found — atta-labs/secret-scan passed` only when CI above is green; if CI is red or pending, say so instead. Your own read of the diff for a credential the scanner's rules cannot see still applies."
+    )
   })
 })

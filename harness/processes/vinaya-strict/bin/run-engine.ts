@@ -433,7 +433,12 @@ import {
   uncaughtErrorDetail
 } from '../loops/dev-review/driver/stop-decision'
 import { fetchLoopHistory } from '../loops/dev-review/driver/journal-history'
-import { readSecretScan, type SecretScanResult } from '../loops/dev-review/bin/review-post'
+import {
+  readSecretScan,
+  type SecretScanResult,
+  secretScanRegistered,
+  secretScanRegistration
+} from '../loops/dev-review/bin/review-post'
 import {
   readPreReviewTests,
   buildVerdictFromReview,
@@ -4909,7 +4914,9 @@ export async function liveTaskInput(
     /** Replaces the functions the security scan, live check and deferred-findings Issue call, for a run that must not reach them. */
     completion?: Partial<BoundFunctions>
     /** Replaces the read of the required secret-scan check's result for a head, for a run that must not reach the forge. */
-    readSecretScan?: (pr: number, branch: string, head: string) => SecretScanResult
+    readSecretScan?: (pr: number, branch: string, head: string, registered?: () => boolean) => SecretScanResult
+    /** Replaces the read of whether the default branch's configuration registers the secret scan. */
+    secretScanRegistered?: () => boolean
     /** Replaces the wait between reads of a pending secret scan, so a test never sleeps. */
     secretScanSleep?: (ms: number) => void
     /** The repository (`owner/repo`) the round's manifest record names. */
@@ -5079,6 +5086,18 @@ export async function liveTaskInput(
       return []
     }
   }
+  // Whether the repository registers a secret scan, read once for each review of a head: its security prompt and its
+  // verdict take the same answer. A run given its own forge reads no configuration and demands the scan, unless it
+  // supplies the read.
+  const readScanRegistered =
+    lookups.secretScanRegistered ?? (lookups.forge === undefined ? () => secretScanRegistered() : () => true)
+  const scanRegistrations = new Map<string, () => boolean>()
+  const scanRegisteredAt = (head: string): (() => boolean) => {
+    const key = `${round}:${head}`
+    const known = scanRegistrations.get(key) ?? secretScanRegistration(readScanRegistered)
+    scanRegistrations.set(key, known)
+    return known
+  }
   const buildVerdict = (role: HeldVerdictRole, review: ReviewResult, inputs: ReviewRoundInputs, sessionId?: string) => {
     const regions = dismissedRegions()
     return buildVerdictFromReview(
@@ -5097,14 +5116,21 @@ export async function liveTaskInput(
       inputs.objectives,
       regions.length > 0 ? { dismissed: makeDismissedPredicate(regions) } : {},
       // A clean secrets claim that cites no scan result is decided from the scan on the judged head. Version 2 reviews
-      // before any pull request exists, where the scan has not run by design.
+      // before any pull request exists, where the scan has not run by design. A repository that registers no scan is
+      // settled first, so neither case is stated of it.
       role === 'security'
         ? {
+            registered: scanRegisteredAt(inputs.manifest.headSha),
             read: () => {
               const open = forge.findOpenPrForBranch(branch)
               return open === null
                 ? { status: 'absent' }
-                : (lookups.readSecretScan ?? readSecretScan)(open.number, branch, inputs.manifest.headSha)
+                : (lookups.readSecretScan ?? readSecretScan)(
+                    open.number,
+                    branch,
+                    inputs.manifest.headSha,
+                    scanRegisteredAt(inputs.manifest.headSha)
+                  )
             },
             notRunYet: args.flow === 'v2' && forge.findOpenPrForBranch(branch) === null,
             ...(lookups.secretScanSleep ? { sleep: lookups.secretScanSleep } : {})
@@ -5177,7 +5203,12 @@ export async function liveTaskInput(
       manifest: reviewedManifest,
       policy: policyNow(),
       // The scan outcome reaches the security prompt only.
-      ...(role === 'security' ? { configScan: recordedScanOutcome(results) } : {})
+      ...(role === 'security' ? { configScan: recordedScanOutcome(results) } : {}),
+      // The secret scan is stated to the security reviewer only where there is none; where there is one, the
+      // reviewer judges it from the CI line.
+      ...(role === 'security' && !scanRegisteredAt(reviewedManifest.headSha)()
+        ? { secretScanResult: 'unregistered' as const }
+        : {})
     }
     const judgedRepair = repair !== null && repair.head === judgedHead() ? repair : null
     // This round's own small run, when it went before the reviewers: they are told its result, for its head only.

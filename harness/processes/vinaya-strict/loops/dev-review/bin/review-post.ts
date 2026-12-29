@@ -127,6 +127,7 @@ import { REGION_PREFIXES } from '@harness/workflow/tools/legacy-markers'
 import {
   loadConfig,
   loadTrustAnchorConfig,
+  loadTrustAnchorConfigStrict,
   resolveGateCutovers,
   resolveReviewPolicy
 } from '@harness/workflow/integration/config/compose'
@@ -612,6 +613,55 @@ export function opensNoneFoundClaim(value: string): boolean {
 export const SECRET_SCAN_CHECK = 'atta-labs/secret-scan'
 
 /**
+ * Whether the repository has a secret scan, the one place that decides it: the default branch's configuration
+ * registers a check of that name. A pull request's own copy of the configuration is never read. Only a
+ * configuration that was read and does not register the check answers `false`; a missing, unreadable or invalid
+ * one keeps the scan demanded.
+ */
+export function secretScanRegistered(fetcher?: Parameters<typeof loadTrustAnchorConfigStrict>[0]): boolean {
+  try {
+    const config = loadTrustAnchorConfigStrict(fetcher)
+    return config === null || Object.hasOwn(config.checks ?? {}, SECRET_SCAN_CHECK)
+  } catch {
+    return true
+  }
+}
+
+/** `secretScanRegistered`, read at first need and kept: one reading serves every poll of one review. */
+export function secretScanRegistration(read: () => boolean = () => secretScanRegistered()): () => boolean {
+  let answer: boolean | undefined
+  return () => {
+    answer ??= read()
+    return answer
+  }
+}
+
+/** What the `SECRETS:` line says in a repository that registers no secret scan. */
+export const NO_SECRET_SCAN = 'no secret scan is registered in this repository'
+
+const NO_SECRET_SCAN_SENTENCE = new RegExp(NO_SECRET_SCAN, 'gi')
+
+/** Whether `text` speaks of a secret scan: the check's name, a scan or scanner, or the scanning tool. */
+export function namesSecretScan(text: string): boolean {
+  return /\bscan(?:s|ned|ner|ners|ning)?\b|secrets?[\s_-]*(?:scan|check)|gitleaks/i.test(
+    text.replace(NO_SECRET_SCAN_SENTENCE, ' ')
+  )
+}
+
+/**
+ * The `SECRETS:` line where no secret scan is registered, for the loop, the vibe review and `review post` alike. The
+ * reviewer's own words are kept beside the sentence; words that speak of a scan are replaced, since none ran.
+ */
+export function unregisteredSecretsLine(summary: string): string {
+  const claim = stripSecretsLabel(summary)
+  if (namesSecretScan(claim)) {
+    const opening = opensNoneFoundClaim(claim) ? 'none found' : 'not reported clean'
+    return `${opening} — ${NO_SECRET_SCAN}; the reviewer read the change`
+  }
+  return claim.search(NO_SECRET_SCAN_SENTENCE) === -1 ? `${claim} — ${NO_SECRET_SCAN}` : claim
+}
+
+/**
  * A git commit sha as it appears free in `gh pr checks`/`gh pr view` evidence:
  * 7–40 hex, word-bounded, AND carrying at least one hex LETTER (the `(?=…[a-f])`
  * lookahead), so a purely-decimal token in the same evidence — a check run id,
@@ -678,8 +728,13 @@ const SCAN_CHECKS_JOB = 'vinaya check --all --diff-only'
 const SCAN_CHECKS_STEP = 'Run checks'
 const SCAN_REPO_API = 'repos/{owner}/{repo}'
 
-/** The required secret-scan check's result on one head: passed (with the evidence), pending, failed, or not found. */
-export type SecretScanResult = { status: 'pass'; evidence: string } | { status: 'absent' | 'pending' | 'fail' }
+/**
+ * The secret-scan check's result on one head: passed (with the evidence), pending, failed, or not found — or
+ * `unregistered`, when the repository has no such check and so no result to wait for.
+ */
+export type SecretScanResult =
+  | { status: 'pass'; evidence: string }
+  | { status: 'absent' | 'pending' | 'fail' | 'unregistered' }
 
 type ScanWorkflowRun = {
   id: number
@@ -703,7 +758,14 @@ export function secretScanStatusFromJobLog(log: string): SecretScanResult['statu
 }
 
 /** Reads the secret-scan check's result for a pull request's head from its workflow run. */
-export function readSecretScan(pr: number, branch: string, head: string): SecretScanResult {
+export function readSecretScan(
+  pr: number,
+  branch: string,
+  head: string,
+  /** Whether the repository registers the check; a caller that polls passes one `secretScanRegistration`. */
+  registered: () => boolean = () => secretScanRegistered()
+): SecretScanResult {
+  if (!registered()) return { status: 'unregistered' }
   // The named check is a step-level result in the managed workflow, not a
   // check run of its own. An overall job failure can coexist with a scan pass.
   const query = new URLSearchParams({ event: 'pull_request', branch, head_sha: head })
@@ -736,6 +798,8 @@ export function readSecretScan(pr: number, branch: string, head: string): Secret
 export type SecretScanContext = {
   /** Reads the scan's result for the judged head. */
   read: () => SecretScanResult
+  /** Whether the repository registers the scan, settled before anything else; absent, the scan is demanded. */
+  registered?: () => boolean
   /** True before a pull request exists on a flow that reviews locally first: the scan has not run, by design. */
   notRunYet?: boolean
   /** Blocking sleep between reads of a pending scan; injectable so tests never wait. */
@@ -773,7 +837,8 @@ export type CleanClaimDecision = { ok: true; secrets: string } | { ok: false; re
 
 /**
  * The one decision for a security summary's secrets claim. A leading label is
- * read off once. A claim that is not clean passes through. A clean claim that
+ * read off once. Where the repository registers no scan, every claim is accepted
+ * and its line says so. Otherwise a claim that is not clean passes through. A clean claim that
  * cites the passing scan result stands as written. An uncited one is decided
  * from the scan itself: before a pull request exists it is accepted with a note
  * that the scan has not run; otherwise the settled read must pass, and its
@@ -781,11 +846,13 @@ export type CleanClaimDecision = { ok: true; secrets: string } | { ok: false; re
  */
 export function decideCleanSecretsClaim(summary: string, scan: SecretScanContext | null): CleanClaimDecision {
   const claim = stripSecretsLabel(summary)
+  if (scan?.registered?.() === false) return { ok: true, secrets: unregisteredSecretsLine(claim) }
   if (!opensNoneFoundClaim(claim) || noneFoundClaimCitesScanCheck(claim, null)) return { ok: true, secrets: claim }
   const refusal = `a clean secrets claim must cite a passing \`${SECRET_SCAN_CHECK}\` check result by name`
   if (scan === null) return { ok: false, reason: refusal }
   if (scan.notRunYet) return { ok: true, secrets: `${claim} — ${SECRET_SCAN_CHECK} has not run yet` }
   const result = settleSecretScan(scan)
+  if (result.status === 'unregistered') return { ok: true, secrets: unregisteredSecretsLine(claim) }
   if (result.status === 'pass') return { ok: true, secrets: `${claim} — ${result.evidence}` }
   const state = result.status === 'fail' ? 'failing' : result.status
   return { ok: false, reason: `${refusal}; ${SECRET_SCAN_CHECK} is ${state} on the judged head` }
@@ -2518,7 +2585,8 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
   const configScan = requireFlag(flags, '--config-scan')
   const secrets = requireFlag(flags, '--secrets')
   const secretsEvidenceFile = flags.get('--secrets-evidence-file')
-  if (opensNoneFoundClaim(secrets) && !secretsEvidenceFile) {
+  const scanRegistered = secretScanRegistered()
+  if (scanRegistered && opensNoneFoundClaim(secrets) && !secretsEvidenceFile) {
     refuseCmd(
       `\`--secrets\` normalizes to "none found" but no \`--secrets-evidence-file\` was given — security.md: "SECRETS: none found" must cite the result of the required \`${SECRET_SCAN_CHECK}\` check; without it the line is an unbacked self-attestation.`,
       `Pass \`--secrets-evidence-file <path>\` holding the \`${SECRET_SCAN_CHECK}\` check's result on the judged head ${headSha} (its name and conclusion, taken from the \`vinaya-check --all --diff-only\` CI job that runs it, beside that head's sha) — do not run a scanner or paste its output — or change \`--secrets\` to describe what was found instead.`
@@ -2532,7 +2600,17 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
       refuseCmd(`Could not read secrets evidence file at ${secretsEvidenceFile}.`, 'Check the path and re-run.')
     }
   }
-  if (opensNoneFoundClaim(secrets) && !noneFoundClaimCitesScanCheck(secrets, secretsEvidence, headSha)) {
+  if (!scanRegistered && secretsEvidence !== null && namesSecretScan(secretsEvidence)) {
+    refuseCmd(
+      `\`--secrets-evidence-file\` names a secret scan, but ${NO_SECRET_SCAN} (its default branch's \`vinaya.config.json\` registers no \`${SECRET_SCAN_CHECK}\` check) — no scan result can back the line.`,
+      'Drop `--secrets-evidence-file` and re-run; say in `--secrets` what your own read of the change found.'
+    )
+  }
+  if (
+    scanRegistered &&
+    opensNoneFoundClaim(secrets) &&
+    !noneFoundClaimCitesScanCheck(secrets, secretsEvidence, headSha)
+  ) {
     refuseCmd(
       `\`--secrets-evidence-file\` does not show a passing \`${SECRET_SCAN_CHECK}\` check tied to the judged head ${headSha} — security.md: "SECRETS: none found" is backed by that required check's passing result on the head you judged, cited by name, and never beside a different commit.`,
       `Put the \`${SECRET_SCAN_CHECK}\` check's name and its passing conclusion in the evidence file beside the judged head sha ${headSha} — and no other commit's sha — then re-run.`
@@ -2576,7 +2654,7 @@ export async function reviewPostCommand(args: string[]): Promise<void> {
     verdict,
     findings,
     configScan,
-    secrets,
+    secrets: scanRegistered ? secrets : unregisteredSecretsLine(secrets),
     secretsEvidence,
     objectivesVersion: judgedManifest.objectivesVersion,
     objectiveResults,

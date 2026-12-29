@@ -47,7 +47,7 @@ import {
   FindingsParseError,
   invalidObjectiveEvidenceReason,
   decideCleanSecretsClaim,
-  noneFoundClaimCitesScanCheck,
+  NO_SECRET_SCAN,
   type ObjectiveResult,
   renderCodeReviewComment,
   renderEscalationComment,
@@ -110,9 +110,10 @@ export type ReviewerPromptFacts = {
   /**
    * The secret scan's own result on the judged head, when the caller has read it. It decides the security
    * prompt's secrets rule (`secretsRule`); the code-reviewer's prompt never reads it. Absent, the security
-   * reviewer judges the scan from the CI line.
+   * reviewer judges the scan from the CI line. `unregistered`, given by every caller where the repository
+   * registers no scan, asks for the reviewer's own read alone.
    */
-  secretScanResult?: 'pass' | 'fail' | 'absent' | 'pending'
+  secretScanResult?: 'pass' | 'fail' | 'absent' | 'pending' | 'unregistered'
   /**
    * The round's required sources and the Developer's citations of them,
    * rendered into both reviewers' prompts (`requiredSourcePieces`).
@@ -1410,13 +1411,11 @@ export function buildVerdictFromReview(
   // schema, so never blank — under the same rule `vinaya review post`
   // applies: a clean claim, labelled or not, is backed by the required
   // secret-scan check's passing result — cited by name, or read from the scan
-  // itself when the summary cites none — never a scanner run.
-  let secrets = stripSecretsLabel(oneLine(review.summary))
-  if (!noneFoundClaimCitesScanCheck(secrets, null)) {
-    const decision = decideCleanSecretsClaim(secrets, secretScan)
-    if (!decision.ok) throw rejected('summary', decision.reason)
-    secrets = decision.secrets
-  }
+  // itself when the summary cites none — never a scanner run. Where the
+  // repository registers no scan, the line says so instead.
+  const decision = decideCleanSecretsClaim(oneLine(review.summary), secretScan)
+  if (!decision.ok) throw rejected('summary', decision.reason)
+  const secrets = decision.secrets
 
   const verdict = deriveSecurityVerdict(blockingEligibleFindings, policy)
   const rendered = renderSecurityComment({
@@ -1455,6 +1454,9 @@ export function hasObjectivesFacts(facts: ReviewerPromptFacts): boolean {
  */
 export function secretsRule(result: ReviewerPromptFacts['secretScanResult']): string {
   const opening = "Your summary opens with your secrets judgement and is rendered as the comment's SECRETS line."
+  if (result === 'unregistered') {
+    return `${opening} In this repository ${NO_SECRET_SCAN}, so no scan result exists for this change and none is awaited, whatever the CI line says. Read the change yourself for a committed credential — a key, token, password, connection string or private key, in code, fixtures, example files and comments. Open with \`none found\` when your read finds none, and say what you read; never say that a scan passed, failed or is still to run. A credential you find is a finding. This rule decides over the role doctrine in this prompt wherever that doctrine speaks of a scan.`
+  }
   const cleanClaim = `\`none found — ${SECRET_SCAN_CHECK} passed\``
   const ownRead = "Your own read of the diff for a credential the scanner's rules cannot see still applies"
   if (result === undefined) {
