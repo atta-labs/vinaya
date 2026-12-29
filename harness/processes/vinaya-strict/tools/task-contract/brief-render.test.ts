@@ -555,7 +555,7 @@ describe('renderBrief', () => {
       expect(checkWorktreeStep0(result.brief).status).toBe('pass')
     })
 
-    it('keeps the Bun line for a caller that states nothing about a package.json', () => {
+    it('keeps the Bun line for a caller that states nothing, which is not stating there is no package.json', () => {
       const result = renderBrief(
         baseFacts({ localGateCommands: { dispatchReadiness: null, docCoverage: null } }),
         TEMPLATE

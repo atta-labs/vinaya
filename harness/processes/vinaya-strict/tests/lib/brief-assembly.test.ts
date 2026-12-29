@@ -1302,7 +1302,7 @@ describe('step0InstallCommand', () => {
     withFiles(['bun.lock'], (d) => expect(step0InstallCommand(d)).toBeNull())
   })
 
-  it('keeps the Bun install for a package.json with no lockfile, and prefers Bun when both are committed', () => {
+  it('keeps the Bun install for no lockfile, unlike no package.json, and prefers Bun when both are committed', () => {
     withFiles(['package.json'], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
     withFiles(['package.json', 'bun.lock', 'package-lock.json'], (d) =>
       expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent')

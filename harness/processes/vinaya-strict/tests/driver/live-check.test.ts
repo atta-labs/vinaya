@@ -155,7 +155,7 @@ describe('the live check’s parts', () => {
 
   for (const manifest of [false, true]) {
     const title = manifest
-      ? 'installs the live checkout of a head that has a package.json'
+      ? 'installs the live checkout of a head that has a package.json, unlike one with no package.json'
       : 'starts no install for the live checkout of a head with no package.json'
     it(title, async () => {
       const root = mkdtempSync(join(tmpdir(), 'vinaya-live-manifest-'))

@@ -1460,7 +1460,7 @@ const TASK_BRANCH = `task/issue-${ISSUE}`
 const isUpdateStep = (call: string) =>
   call === 'program task-brief --issue --body-file' || call === 'program pr-report --push --body-file'
 
-describe('vibe ship and the package.json of the worktree it installs, with its real install step', () => {
+describe('vibe ship with its real install step, where there is or is no package.json', () => {
   /** The real install step, whose program start is recorded in place of being run. */
   function realInstall(w: World, status = 0): { command: string; args: readonly string[]; cwd: string }[] {
     const started: { command: string; args: readonly string[]; cwd: string }[] = []
