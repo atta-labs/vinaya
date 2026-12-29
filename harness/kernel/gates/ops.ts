@@ -876,21 +876,6 @@ export function renderEjectDiff(plan: EjectPlan): string {
   return lines.join('\n')
 }
 
-/**
- * Apply the inverse plan. Labels are only reported (returned), never deleted.
- * Callers MUST refuse when `plan.escapes` is non-empty before calling this; as
- * a second guard, every fs mutation re-checks containment and skips any path
- * its containment function rejects, regardless of what the manifest claims.
- *
- * "Contained" is per-kind, and deliberately not one rule: a whole file must
- * stay inside `repoRoot` (`containedAbs`), while a `.git/hooks/*` managed
- * block must stay inside the git common dir's `hooks/` subtree
- * (`containedManagedBlockAbs`). The second is genuinely outside `repoRoot`
- * from a linked worktree — that is the point, since hooks are shared rather
- * than per-worktree — so this is not "a delete outside `repoRoot` is
- * impossible"; it is "every delete is inside the one directory its own kind
- * is allowed to touch".
- */
 /** Removes `dir` and its parents inside the repository while they are empty; never the root or anything in `.git`. */
 function removeEmptyParents(dir: string, repoRoot: string): void {
   let current = dir
@@ -906,6 +891,21 @@ function removeEmptyParents(dir: string, repoRoot: string): void {
   }
 }
 
+/**
+ * Apply the inverse plan. Labels are only reported (returned), never deleted.
+ * Callers MUST refuse when `plan.escapes` is non-empty before calling this; as
+ * a second guard, every fs mutation re-checks containment and skips any path
+ * its containment function rejects, regardless of what the manifest claims.
+ *
+ * "Contained" is per-kind, and deliberately not one rule: a whole file must
+ * stay inside `repoRoot` (`containedAbs`), while a `.git/hooks/*` managed
+ * block must stay inside the git common dir's `hooks/` subtree
+ * (`containedManagedBlockAbs`). The second is genuinely outside `repoRoot`
+ * from a linked worktree — that is the point, since hooks are shared rather
+ * than per-worktree — so this is not "a delete outside `repoRoot` is
+ * impossible"; it is "every delete is inside the one directory its own kind
+ * is allowed to touch".
+ */
 export function applyEject(plan: EjectPlan, repoRoot: string): { removedLabelsToReport: string[] } {
   // The hook files go first, each read again as it is now, so a failed write leaves the ownership record in place.
   const emptiedFolders: string[] = []

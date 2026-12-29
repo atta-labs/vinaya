@@ -27,15 +27,21 @@ export const REMOVED_COMMANDS: Record<string, string> = {
   quickstart: 'vinaya quickstart was removed. Use `vinaya init`.'
 }
 
-/** Options of the commands that would otherwise ignore one they do not know; `true` takes a value. */
-const OPTIONS: Record<string, Record<string, boolean>> = {
-  version: { '--json': false },
-  init: { '--dry-run': false, '--yes': false, '--agents': true },
-  'init product': { '--dry-run': false, '--yes': false, '--path': true },
-  upgrade: { '--dry-run': false, '--yes': false },
-  eject: { '--dry-run': false, '--yes': false },
-  doctor: { '--json': false },
-  doctrine: { '--role': true, '--template': true, '--print': false, '--json': false }
+/**
+ * How a command's own parser reads an option: a bare word (`flag`), the word after it (`next`), or `name=value`
+ * in one word (`equals`). Only that shape passes: any other spelling would be silently ignored by the command.
+ */
+type OptionShape = 'flag' | 'next' | 'equals'
+
+/** Options of the commands that would otherwise ignore one they do not know. */
+const OPTIONS: Record<string, Record<string, OptionShape>> = {
+  version: { '--json': 'flag' },
+  init: { '--dry-run': 'flag', '--yes': 'flag', '--agents': 'equals' },
+  'init product': { '--dry-run': 'flag', '--yes': 'flag', '--path': 'next' },
+  upgrade: { '--dry-run': 'flag', '--yes': 'flag', '--regenerate-managed': 'next' },
+  eject: { '--dry-run': 'flag', '--yes': 'flag' },
+  doctor: { '--json': 'flag' },
+  doctrine: { '--role': 'next', '--template': 'next', '--print': 'flag', '--json': 'flag' }
 }
 
 export type CommandName = { name: string; rest: string[] }
@@ -68,7 +74,8 @@ export function preflight(command: string, args: readonly string[], cwd: string 
   const { name, rest } = commandName(command, args)
   const asksHelp = rest.includes('--help') || rest.includes('-h')
   if (asksHelp) {
-    if (OWN_HELP.has(name)) return { kind: 'run' }
+    // A command with its own usage prints it only when help is the one word after it; its parser refuses the rest.
+    if (OWN_HELP.has(name) && rest.length === 1) return { kind: 'run' }
     if (GROUPS.has(name)) return { kind: 'group-help', group: name }
     const text = commandHelp(name)
     return text === null ? { kind: 'run' } : { kind: 'help', text }
@@ -89,11 +96,12 @@ export function preflight(command: string, args: readonly string[], cwd: string 
     for (let i = 0; i < rest.length; i++) {
       const word = rest[i] as string
       if (!word.startsWith('-')) continue
-      const [flag] = word.split('=')
-      if (!(flag! in options)) {
+      const equals = word.indexOf('=')
+      const shape = options[equals === -1 ? word : word.slice(0, equals)]
+      if (shape === undefined || (shape === 'equals') !== (equals !== -1)) {
         return { kind: 'refuse', message: `vinaya ${name}: unknown option ${word}. See \`vinaya ${name} --help\`.` }
       }
-      if (options[flag!] && !word.includes('=')) i++
+      if (shape === 'next') i++
     }
   }
   return chdir === undefined ? { kind: 'run' } : { kind: 'run', chdir }

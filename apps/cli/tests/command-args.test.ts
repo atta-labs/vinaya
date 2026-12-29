@@ -25,6 +25,26 @@ describe('preflight', () => {
     expect(preflight('doctrine', ['--role', 'planner', '--print']).kind).toBe('run')
   })
 
+  it('keeps the driver option of upgrade and its value', () => {
+    expect(preflight('upgrade', ['--regenerate-managed', '/tmp/tree']).kind).toBe('run')
+  })
+
+  it('refuses a spelling the command would silently ignore', () => {
+    for (const [command, args] of [
+      ['eject', ['--yes', '--dry-run=true']],
+      ['upgrade', ['--dry-run=1']],
+      ['doctrine', ['--role=planner']],
+      ['init', ['--agents', 'claude']]
+    ] as const) {
+      expect(preflight(command, args).kind).toBe('refuse')
+    }
+  })
+
+  it('answers help after other words for a command with its own usage', () => {
+    expect(preflight('build', ['doc.md', '--help']).kind).toBe('help')
+    expect(preflight('pause', ['--lift', '--help']).kind).toBe('help')
+  })
+
   it('points the removed studio command at brain', () => {
     const refused = preflight('studio', [])
     expect(refused.kind === 'refuse' && refused.message).toContain('vinaya brain')
