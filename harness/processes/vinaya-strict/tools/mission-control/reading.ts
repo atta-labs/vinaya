@@ -14,7 +14,7 @@
  * own records, is held off the board (`Picture.held`).
  */
 
-import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, spanName } from '@attalabs/vinaya-log-sdk/catalogue'
 import { identityOf, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { type NarratableRecord, narrate as narrateRecord, type SeatNames } from '@attalabs/vinaya-log-sdk/narration'
 import { pauseWords, reasonWaitsOn } from '@harness/kernel/log/client/narration'
@@ -892,15 +892,23 @@ function isVibeRecord(record: OtelRecord): boolean {
 }
 
 /** The names the log SDK's session hooks write under: Claude Code's and Codex's own, one for each host. */
-const SESSION_WRITERS: ReadonlySet<unknown> = new Set(['claude-code', 'codex'])
+const SESSION_WRITERS = ['claude-code', 'codex'] as const
+
+/** The clean-up writes the end under its own service name and preserves the original run's span name. */
+function isSweptSessionEnd(record: OtelRecord): boolean {
+  return (
+    record.kind === 'span' &&
+    record.resource[A.serviceName] === 'vinaya-sweep' &&
+    SESSION_WRITERS.some((host) => record.name === spanName(S.run, host))
+  )
+}
 
 /**
- * Whether an agent session's own hooks wrote the record: its start and end, its agents' turns, their steps. A session
- * marked with a task keeps that mark after the task is merged, so such a record says a chat goes on, not that the task
- * does. A review run, a loop run and the forge sync write under other names, so their records are never one of these.
+ * Whether the record belongs to the session itself: the records its hooks write and the end written by the clean-up.
+ * A session marked with a task keeps that mark after the task is merged, so its records describe the chat's lifetime.
  */
 function isSessionRecord(record: OtelRecord): boolean {
-  return SESSION_WRITERS.has(record.resource[A.serviceName])
+  return SESSION_WRITERS.some((host) => record.resource[A.serviceName] === host) || isSweptSessionEnd(record)
 }
 
 function changeNumber(value: unknown): number | null {
@@ -1795,12 +1803,15 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   if (record.traceId !== '' && !task.loopIds.includes(record.traceId)) {
     task = { ...task, loopIds: [...task.loopIds, record.traceId] }
   }
-  const wasReady = isReady(task)
-  task = withReadyRound(readOtelRecord(task, record, event))
-  task = withReadyTime(task, wasReady, record, event)
-  task = withWait(task, event.receivedAt)
-  task = addStory(task, record, event)
-  task = addTerminal(task, event)
+  // A swept session's outcome closes the chat. It gives neither a task outcome nor a line about the task ending.
+  if (!isSweptSessionEnd(record)) {
+    const wasReady = isReady(task)
+    task = withReadyRound(readOtelRecord(task, record, event))
+    task = withReadyTime(task, wasReady, record, event)
+    task = withWait(task, event.receivedAt)
+    task = addStory(task, record, event)
+    task = addTerminal(task, event)
+  }
 
   const settled = settle(task, read.now, read.silence)
   const left = hasLeft(settled, read.now)
