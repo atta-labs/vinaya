@@ -11,6 +11,8 @@ import type {
   FindingsResult,
   FindingsThresholds
 } from '@harness/kernel/telemetry/findings/findings.ts'
+import type { ValidValue } from '@harness/kernel/telemetry/findings/judgements.ts'
+import type { FindingState, HistoryEntry, LinkedTask } from '@harness/kernel/telemetry/findings/state.ts'
 import type { FindingCause, FindingStatus } from '@harness/kernel/telemetry/findings/status.ts'
 import type { Proposal } from '@harness/workflow/tools/council/store.ts'
 
@@ -21,6 +23,7 @@ export const FINDINGS_PERIODS = ['7d', '30d', 'all'] as const
 export type FindingsPeriodName = (typeof FINDINGS_PERIODS)[number]
 
 export type { Finding, FindingCause, FindingCost, FindingStatus, FindingsThresholds, Proposal }
+export type { HistoryEntry, LinkedTask }
 
 /** Why a source was not read, in fixed words: never an error's text, a folder or an address. */
 export type NotReadReason =
@@ -57,6 +60,19 @@ export type FindingAnswer = Finding & {
   readonly cause?: FindingCause
   /** The stored proposals of this finding, newest first. */
   readonly proposals: readonly FindingProposal[]
+  /*
+   * What people judged and what later runs showed. All are absent from a server that reads no judgements. When the
+   * stored judgements cannot be read, `valid` and the state's name are `unknown` and the two lists are `null`.
+   */
+  /** The newest mark of real or noise; `null` when nobody judged it. */
+  readonly valid?: ValidValue | 'unknown' | null
+  /** Judged over every recorded run, whatever the period. */
+  readonly state?: FindingState | { readonly name: 'unknown'; readonly words: string }
+  readonly linkedTasks?: readonly LinkedTask[] | null
+  /** Oldest first. */
+  readonly history?: readonly HistoryEntry[] | null
+  /** `false` when a stored proposal could not be read, so the history may lack an investigation. */
+  readonly investigationsRead?: boolean
 }
 
 export type FindingsAnswer = {

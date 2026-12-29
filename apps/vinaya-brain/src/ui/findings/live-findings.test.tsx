@@ -426,6 +426,91 @@ test('the cause stands under the title and above the figure in list and overview
   }
 })
 
+const judgedFinding = () =>
+  finding(1, {
+    valid: 'real',
+    state: {
+      name: 'came-back',
+      words: 'came back: seen again',
+      since: '2026-12-03T00:00:00.000Z',
+      laterRuns: null,
+      mergeNotRecorded: []
+    },
+    linkedTasks: [{ issue: 7, proposalId: null, mergedAt: '2026-12-03T00:00:00.000Z' }],
+    history: [
+      { event: 'first-seen', at: '2026-12-01T00:00:00.000Z' },
+      { event: 'investigation', at: '2026-12-01T12:00:00.000Z', proposalId: PROPOSAL_ID },
+      {
+        event: 'judgement',
+        at: '2026-12-02T00:00:00.000Z',
+        judged: 'state',
+        value: 'planned',
+        name: '<i>Ada</i>',
+        reason: '<img src=x onerror=alert(1)>',
+        issue: 7,
+        proposalId: null
+      },
+      { event: 'merge', at: '2026-12-03T00:00:00.000Z', issue: 7 },
+      { event: 'return', at: '2026-12-04T00:00:00.000Z', runId: 'r9' }
+    ],
+    investigationsRead: true
+  })
+
+test('the list, the overview and the opened finding show valid, state and tasks, and the history as text', async () => {
+  const one = judgedFinding()
+  const line = 'Valid: real · State: came back: seen again · Linked tasks: #7'
+  for (const address of ['view=list', 'view=overview']) {
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await show(LiveFindings, address, answer({ findings: [one] }))
+    expect(container.querySelector('[data-slot="finding-judged"]')?.textContent).toBe(line)
+  }
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(LiveFindings, 'finding=pause%3Ared-ci%3A1', answer({ findings: [one] }))
+  expect(text()).toContain('came back: seen again')
+  expect(text()).toContain('#7 · merged 3 Dec 2026')
+  const entries = [
+    '1 Dec 2026 · First seen',
+    '1 Dec 2026 · Investigated · proposal 0123abcd',
+    '2 Dec 2026 · Planned as task #7 by <i>Ada</i>: <img src=x onerror=alert(1)>',
+    '3 Dec 2026 · Task #7 merged',
+    '4 Dec 2026 · Came back in run r9'
+  ]
+  const drawn = Array.from(container.querySelectorAll('li'), (li) => li.textContent).filter((each) =>
+    entries.includes(each ?? '')
+  )
+  expect(drawn).toEqual(entries)
+  expect(container.querySelector('img, i')).toBeNull()
+})
+
+test('drawn without decisions, no name, reason, state, task link or history is drawn', async () => {
+  const Public = () => <LiveFindings decisions={false} />
+  for (const address of ['view=list', 'view=overview', 'finding=pause%3Ared-ci%3A1']) {
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await show(Public, address, answer({ findings: [judgedFinding()] }))
+    expect(text()).toContain('finding number 1')
+    for (const words of ['Ada', 'onerror', 'came back', 'Valid', 'Linked tasks', 'History', '#7'])
+      expect(everything()).not.toContain(words)
+  }
+})
+
+test('unread judgements are said to be unknown', async () => {
+  const one = finding(1, {
+    valid: 'unknown',
+    state: { name: 'unknown', words: 'unknown: the stored judgements could not be read' },
+    linkedTasks: null,
+    history: null,
+    investigationsRead: false
+  })
+  await show(LiveFindings, 'finding=pause%3Ared-ci%3A1', answer({ findings: [one] }))
+  expect(text()).toContain('Not known: the stored judgements could not be read.')
+  expect(text()).toContain('an investigation may be missing')
+  expect(text()).not.toContain('not judged')
+})
+
 test('a title that runs into a list is cut before the list', async () => {
   const hosts = Array.from({ length: 12 }, (_, at) => `task ${at + 1} on one host`).join(', ')
   const detail = `Infrastructure stops began in different tasks on one host; ${hosts}.`
