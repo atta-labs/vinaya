@@ -10,168 +10,273 @@
 
 <div align="center">
 
-# The engineering harness for software teams
+# The software factory for engineering teams
 
-### One governed loop for your agents to plan, build, review and improve.
+**Define · Build · Merge · Learn · Propose**, then the cycle repeats.
 
-[![npm](https://img.shields.io/npm/v/@attalabs/vinaya?style=for-the-badge&label=%40attalabs%2Fvinaya&color=CB3837&logo=npm&logoColor=white)](https://www.npmjs.com/package/@attalabs/vinaya)
+[![npm](https://img.shields.io/npm/v/@attalabs/vinaya?label=%40attalabs%2Fvinaya&color=CB3837&logo=npm&logoColor=white)](https://www.npmjs.com/package/@attalabs/vinaya)
+[![License: FSL-1.1-ALv2](https://img.shields.io/badge/license-FSL--1.1--ALv2-555555)](apps/cli/LICENSE)
+![Works with Claude Code](https://img.shields.io/badge/Claude_Code-D97757)
+![Works with Codex](https://img.shields.io/badge/Codex-000000)
 
-![Claude Code](https://img.shields.io/badge/Claude_Code-D97757?style=flat-square)
-![Codex](https://img.shields.io/badge/Codex-000000?style=flat-square)
-
-**[vinaya.attalabs.dev](https://vinaya.attalabs.dev)** — docs and CLI reference
+[Website](https://vinaya.attalabs.dev) · [Docs](https://vinaya.attalabs.dev/docs/start) · [Changelog](apps/cli/CHANGELOG.md)
 
 </div>
 
----
+Vinaya runs your coding agents from a document to merged code. Claude Code or Codex builds each
+task, fresh agents review it, and your repository's checks run on every change. Every run is recorded,
+so the factory can show what keeps going wrong and propose a fix.
 
-> **An instruction is a probability. A gate is a guarantee.**
+It runs on your machine or your own server, on the agent subscription you already have. There is no
+hosted service.
 
-A team that ships with coding agents writes rules: in a prompt, a rules file, a role description.
-Rules are followed most of the time, which is what makes them dangerous.
+## How the factory works
 
-Vinaya is the part that runs when the rules file is ignored. You hand it a planned task. It runs a
-coding agent, has fresh agents review the result, and refuses — by machine, before the fact —
-every step that would break a guarantee. A person merges.
+| Stage | What happens | What you do |
+|---|---|---|
+| **1. Define** | A Planner agent reads the code and turns the work into tasks, each a GitHub Issue. An independent agent reviews the plan. | Approve the plan, or let the configuration approve it. |
+| **2. Build** | A Developer agent works in its own git worktree. A code reviewer and a security reviewer, both fresh each round, judge the commit until they approve or the run stops. | Answer when a run pauses for you. It names the reason and who must act. |
+| **3. Merge** | After both approvals the pull request is ready for you, and the required checks run in CI. | Merge it, or let Vinaya merge once every condition holds. |
+| **4. Learn** | Runs are measured, and problems that repeat become findings. | Read them. |
+| **5. Propose** | A read-only agent looks for the cause of one finding and proposes one change. | Accept or dismiss it. |
+
+An accepted proposal is new work for Define. Accepting one is always your decision.
+
+Three settings in `vinaya.config.json` let the factory go on without you:
+
+| Setting | When it is set | Default |
+|---|---|---|
+| `planning.autoApprove` | `vinaya build` approves a plan that passed its check and its review, and starts building it | Off |
+| `factoryMode` | Vinaya merges a pull request once every condition holds | Off |
+| `council.automatic` | Vinaya starts investigations of findings by itself, up to a daily limit you set | Not set |
+
+Vinaya reads them from the default branch only, so a pull request cannot turn one on for itself. None of
+them removes a check or a review. [How the factory works](https://vinaya.attalabs.dev/docs/start/factory)
+has more on each stage.
+
+### From a document to merged code
+
+`vinaya build` takes a document through the line. Give it a problem, a feature idea or a spec in a text
+file:
+
+```bash
+vinaya build spec.md --agent claude        # or codex: plan it, review the plan, stop
+vinaya build --approve <fingerprint>       # publish the tasks and start building them
+```
+
+With `planning.autoApprove` on, the first command is enough. It corrects its own plan when the check or
+the review finds a problem, moves your checkout forward if the default branch moved and that is safe, then
+publishes the tasks and starts them. With `factoryMode` on as well, the document goes to merged code
+without a planned stop. The command still stops when a finding needs a person or the plan stays blocked.
+Your GitHub login must be on the `principals` list.
+
+If the agent reaches its usage limit, the command waits for the reset and goes on by itself. When the
+reset time is not known, it stops and names the command that continues it.
+
+Its limits today: it builds one task at a time, and your checkout must start at the newest commit of the
+default branch. The command is new. So far it has taken small documents to merged code in this repository.
+[The guide](https://vinaya.attalabs.dev/docs/process/guides/from-a-document) has the steps and refusals.
 
 ## Quick start
 
+You need the tools under [Requirements](#requirements) and a GitHub repository with a clean working
+tree.
+
+**1. Install Vinaya on a new branch.** The installed hooks refuse commits on the default branch.
+
 ```bash
-npx @attalabs/vinaya quickstart   # plug in: hooks, CI workflow, starter config, a demo break, push
-vinaya eject                      # unplug: removes exactly what quickstart installed, nothing else
+git switch -c install-vinaya
+npm install -g @attalabs/vinaya
+vinaya init
 ```
 
-Prefer to go step by step? `vinaya init` prints the full diff of what it will install and waits for
-your confirmation. `vinaya --help` lists every command.
+`vinaya init` shows every file it will write and asks before writing. To only see the changes, run
+`vinaya init --dry-run`.
 
-## How it works
+**2. Name who decides.** Add your GitHub login to `vinaya.config.json`. Vinaya reads this key from the
+default branch and accepts no approval without it.
 
-1. **Install it.** One command puts the harness into your repository: git hooks, a CI workflow
-   and a starter `vinaya.config.json`.
-2. **Plan the work.** Product work becomes tasks, each with a frozen brief that says exactly what
-   to build.
-3. **Agents build and review.** A coding agent builds each task; fresh agents review it; every gate
-   runs on the exact change.
-4. **A person merges.** Nothing merges until the gates pass and a person merges it. Every governed
-   act lands in the Log.
-
-## What holds
-
-Checks run in three rings, always on.
-
-| Ring | Where | What it does |
-|------|-------|--------------|
-| **0** | Your machine | Git hooks run every check at commit and push, before anything reaches the forge. |
-| **1** | The forge | The identical checks run again on every pull request and Issue. Red blocks the merge. |
-| **2** | After merge | Scheduled audits surface drift: direct pushes to `main`, dead branches, docs that fell behind. |
-
-Inside those rings, every run holds the same guarantees, whatever process drives it:
-
-- A stated fact is recomputed, never trusted.
-- A change stays inside its declared scope.
-- A stopped run always says why, and who must act.
-- An agent can never rule, approve or merge.
-- Every governed act is kept in the Log.
-
-**The honest limit:** these are structural guarantees, not judgment guarantees. Vinaya proves a
-review happened and is current; it cannot prove anyone thought hard.
-
-## Five features, one harness
-
-| | Feature | What you get |
-|---|---------|--------------|
-| 01 | **Log** | Every check, review and decision written down as it happens, with who made it. Plug in your own log server. |
-| 02 | **Telemetry** | The same events, counted per milestone: time per task, what reviewers caught, how often the checks said no. |
-| 03 | **Brain** | A live dashboard of every task, check and review, plus the reports. |
-| 04 | **Self-improvement** | The Improver reads the reports and proposes changes to the process. A person approves. |
-| 05 | **Configuration** | One file, `vinaya.config.json`, turns the harness on: process, agents, forge, log and gates. |
-
-```jsonc
-// vinaya.config.json — your checks sit beside ours
-{
-  "checks": {
-    "acme/secret-scan": { "run": "./scripts/vinaya-checks/secret-scan.ts", "scope": "full" }
-  }
-}
+```json
+"principals": ["your-github-login"]
 ```
 
-## One harness, any process
+Then commit, push, and merge the branch:
 
-The harness is generic and never names a process. A process is a way of working: its roles, its
-unit of work, its review rules and its own checks. It plugs into the harness through one contract,
-giving the harness its roles (each with its doctrine, grants and tools), its loop, its checks, its
-policies and its section of the configuration file.
+```bash
+git add -A
+git commit -m "Chore: install Vinaya"
+git push -u origin install-vinaya
+```
 
-The harness holds the loop to one promise: a task goes in, and out comes either a pull request
-ready to merge, or a stop that says why and who must act. Everything inside the loop — rounds,
-reviewers, retries — is the process's own business. The harness loads the process, runs its loop,
-runs the gates, enforces each role's grants and keeps the Log.
+Expect the review check to be red on this one pull request. Vinaya trusts no reviewer until
+`principals` is on the default branch.
 
-The harness and the default process ship together in one package, `@attalabs/vinaya`.
+**3. Plan one small change.** On the updated default branch, open Claude Code, run `/vinaya planner` and
+describe the change. Read the plan and approve it. Vinaya creates the Issue. With Codex, write the change
+in a text file and use [`vinaya build`](#from-a-document-to-merged-code) for this step and the next.
 
-## The Vinaya process
+**4. Build it.**
 
-**The Vinaya process** is the default process, and it plugs in through the same contract anyone's
-would:
+```bash
+vinaya task run --issue <number> --agent claude    # or codex
+```
 
-1. **Thinking** — the Architect turns product work into one milestone.
-2. **Planning** — the Planner writes every task as an Issue.
-3. **Executing** — agents build and review in parallel; every gate runs.
-4. **Self-improvement** — a report shows where time went and proposes what to fix next.
+The run ends with a pull request ready to merge, or with a pause that says why.
 
-Three ways to plug in:
+**5. Watch it.** `vinaya brain` opens Mission Control in your browser.
 
-- **Adopt the default.** Use the Vinaya process end to end. Replace any check, override any role.
-- **One task at a time.** Keep your own planning. Hand in one planned task; get back a reviewed
-  change ready for a human merge, or a recorded pause that says why.
-- **Write your own process.** Declare its loop, meet the harness's process contract, and it runs on the same harness.
+To remove Vinaya, run `vinaya eject` and commit the result. It shows what it will remove, asks first,
+and lists any GitHub labels it created for you to delete by hand.
 
-## Who it's for
+Other ways to start: [a feature with product specs](https://vinaya.attalabs.dev/docs/process/guides/from-a-goal)
+or [a group of related tasks](https://vinaya.attalabs.dev/docs/process/guides/from-a-tranche).
 
-- **The engineer** — you define the milestone and ground it in tasks. Agents write and review. You control the merge.
-- **The tech lead** — your standards become checks every pull request must pass.
-- **The founder** — every feature lands through one process, so you can still answer why it shipped.
+### Run many tasks
 
-## What it runs on
+```bash
+vinaya batch run --all --dry-run           # list the open tasks and which would start now
+vinaya batch run --all --agent claude      # work through every published plan
+vinaya batch status --all                  # show where each task stands
+vinaya pause                               # start and merge nothing on this computer
+vinaya pause --lift                        # go on
+vinaya task continue                       # after a restart, continue what was cut off
+```
 
-- **A machine you choose** — laptop, workstation or server. No hosted service.
-- **A git forge** — required. GitHub first.
-- **Your agents** — Claude Code and Codex, under the subscription login already on the machine. Never an API key.
-- **Vinaya Engine** underneath — the generic workflow runtime: checkpoints, halt and resume, recovery. It holds no Vinaya policy.
+A batch starts tasks in the order their dependencies allow, one at a time unless you raise
+`batch.maxCapacity` and pass `--capacity`. No task starts while the computer is short of disk space or
+memory. A run that loses its connection goes on by itself when it is back. So does one that meets a usage
+limit with a known reset, or whose agent was signed out, once you sign in again.
+[Batches](https://vinaya.attalabs.dev/docs/process/executing/batches) has the details.
 
-## What it is not
+### Build it live with one agent
 
-Not a merge button — merging stays a person's act. Not a planner — planning belongs to the process.
-Not a workflow language — the Engine is the runtime. Not a judge of quality — it proves structure.
+For a change you want to steer yourself, work with your agent on a branch and commit. Then
+`vinaya vibe ship --agent claude` writes the Issue from the finished change. After your approval it opens
+the pull request and runs both reviewers. [The vibe guide](https://vinaya.attalabs.dev/docs/process/guides/vibe-issue)
+shows each step.
 
-## This repository
+## What you get
 
-Vinaya is built with Vinaya: every change here is an Issue run through its own loop and gates.
-The repository keeps the same split as the product: the harness on one side, the Vinaya process on
-the other, and the command line, the website and the Log server as apps.
+**[Vinaya Harness](https://vinaya.attalabs.dev/harness)** covers Define, Build and Merge. It holds the
+agent roles, the review loop and the checks. Tasks run on Vinaya Engine, which saves a checkpoint so a
+stopped run continues where it left off. You can also move a task from Claude Code to Codex, or back,
+and keep its progress.
+
+**[Vinaya Brain](https://vinaya.attalabs.dev/brain)** covers Learn and Propose. `vinaya brain` opens its
+four screens:
+
+- **Mission Control** shows every task in flight, its round, and who must act.
+- **Statistics** answers questions about cost, time, reviews and checks. It says when an answer is unknown.
+- **Findings** lists what keeps repeating and the time it lost, with the runs behind it.
+- **Proposals** shows what each investigation proposed, with the evidence for and against it.
+
+The screens only read. You act with commands: `vinaya council investigate <finding>` looks into one
+finding, `vinaya council next` takes the one that lost the most time when `council.automatic` is set, and
+`vinaya council decide <proposal>` records your answer. `vinaya findings` prints the findings in the terminal.
+
+A team can share one Brain on its own server. `vinaya brain install --host-name <name>` keeps it running
+there. It reads your Log server, and
+[your own proxy provides HTTPS and the login](https://vinaya.attalabs.dev/docs/features/brain/run).
+
+You can see [our own Brain live](https://vinaya.attalabs.dev/live), and
+[how the agents score on tests with known answers](https://vinaya.attalabs.dev/evals).
+
+**[Vinaya Log](https://vinaya.attalabs.dev/docs/features/log)** connects the two. It records each run as
+OpenTelemetry data on your machine, and sends a copy to your own address if you set one. If you already
+have a workflow, the [Log SDK](packages/log-sdk/README.md) records its runs in the same format. The SDK
+only records: it does not run your workflow or check it.
+
+Claude Code and Codex sessions are recorded with no code changes. `vinaya init` adds the hooks, and Codex
+asks you to trust them first. [Without the rest of Vinaya](https://vinaya.attalabs.dev/docs/start/log-only),
+the SDK's own command adds them.
+
+## How the work stays trustworthy
+
+Work is checked at three points, whoever wrote it:
+
+| Ring | When | What it does |
+|---|---|---|
+| **0** | Commit and push | Git hooks refuse a bad change on your machine, with the exact error. |
+| **1** | Pull request | GitHub runs the checks again in CI, plus the ones that need a pull request, such as review validity. |
+| **2** | After merge | Audits report drift, such as a push straight to `main`. |
+
+No agent may rule on a pause, waive a check or merge on its own authority. Rulings and waivers are always
+yours. With the merge switch, `factoryMode`, on, Vinaya itself merges once every condition holds. A review
+counts only for the code it judged. You can [add your own checks](https://vinaya.attalabs.dev/docs/process/gates),
+and a built-in check can only be replaced openly, in the configuration file.
+
+Two limits to know:
+
+- A red check blocks the merge button only if your branch protection requires it. `vinaya init` prints
+  a command with the recommended settings and never runs it.
+- Vinaya can prove that a review happened and is current. It cannot prove that the review was good.
+
+## Requirements
+
+| | |
+|---|---|
+| **System** | macOS or Linux. On Linux, agents need `bwrap` for their sandbox; Claude Code also needs `socat`, and Codex must be 0.162.0 or later. |
+| **Runtime** | Node.js 22.13 or later. Bun on the `PATH` to run tasks. |
+| **Agent** | Claude Code or Codex, signed in with your subscription. Vinaya does not use API keys. |
+| **Code and Issues** | GitHub, with the GitHub CLI (`gh`) signed in. |
+
+`vinaya doctor` checks the setup and changes nothing.
+
+## Status
+
+| | |
+|---|---|
+| **Shipped in 0.51.0** | Install, upgrade and removal<br>Plan review, the build and review loop, and moving a task between Claude Code and Codex<br>`vinaya build`, batches over one plan or every plan, pause and continue<br>The switches for plan approval and merge<br>Vibe work with `vinaya vibe ship`<br>The Log, its SDK, and recording of Claude Code and Codex sessions<br>Vinaya Brain with four screens, on your machine or a team's server<br>Investigations and proposals, by command or automatic |
+| **Partial** | `vinaya build` runs one task at a time<br>A batch runs on one computer, and cannot be cancelled as a whole<br>Proposals stay on the machine that made them, and nothing checks yet whether an accepted change helped<br>Planning inside a Codex session needs [its tool servers added by hand](apps/cli/specs/self-hosting.md) |
+| **Planned, not built** | A switch for accepting proposals, and one setting for every switch<br>GitLab, Linear and Jira |
+
+Vinaya is before 1.0. The [changelog](apps/cli/CHANGELOG.md) marks changes in behavior.
+
+## Repository map
+
+| Path | What it is |
+|---|---|
+| [`apps/cli`](apps/cli) | The `vinaya` command, published as `@attalabs/vinaya` |
+| [`apps/vinaya-brain`](apps/vinaya-brain) | The web app that `vinaya brain` opens |
+| [`apps/vinaya-portal`](apps/vinaya-portal) | The website and docs |
+| [`apps/log-server`](apps/log-server) | A reference Log server you can deploy to Cloudflare |
+| [`harness/kernel`](harness/kernel) | The generic machinery: agents, checks, sandbox, Log and telemetry |
+| [`harness/processes/vinaya-strict`](harness/processes/vinaya-strict) | The Vinaya process: roles, review loop, checks and doctrine |
+| [`packages/vinaya-engine`](packages/vinaya-engine) | Vinaya Engine: runs each step as an agent process, with checkpoints |
+| [`packages/log-sdk`](packages/log-sdk) | The Log SDK, published as `@attalabs/vinaya-log-sdk` |
+| [`packages/test-selection`](packages/test-selection) | Finds the tests a change needs, published as `@attalabs/test-selection` |
+| [`docs/adr`](docs/adr) | Architecture decision records |
+
+## Development
+
+Vinaya is built with Vinaya: its own hooks and CI checks run on every change here. You need Bun and
+Node.js.
 
 ```bash
 bun install
-bunx turbo typecheck build
-bunx biome check .
+git config core.hooksPath .vinaya/hooks    # turn on the git hooks in your clone
+bun run build
+bun run typecheck
+bun run format-and-lint
+bun run test
 ```
 
-Working in this repo as an agent? Start at [`AGENTS.md`](AGENTS.md).
+Work on a branch. To run the command line from source, use `bun apps/cli/src/index.ts <command>`. If
+you work here with an agent, start with [`AGENTS.md`](AGENTS.md).
 
 ## License
 
-[`@attalabs/vinaya`](apps/cli/LICENSE) is source-available under [FSL-1.1-ALv2](https://fsl.software)
-from `0.35.0`; `0.34.0` and earlier stay Apache-2.0.
+The published packages are source-available under the
+[Functional Source License](https://fsl.software) (FSL-1.1-ALv2). You can use and modify them, including
+inside your company. You cannot offer them to others as a competing commercial product or service. Each
+version becomes Apache-2.0 two years after its release.
 
-- Use and modify Vinaya freely, including inside your own company.
-- Do not offer Vinaya, or something substantially similar built from it, as a commercial product or service.
-- Each release becomes Apache-2.0 two years after it ships.
-
-The exact terms are in [LICENSE](apps/cli/LICENSE); where this summary and the license differ, the
-license wins. The [root `LICENSE`](LICENSE) lists which directories fall under which terms.
+`@attalabs/vinaya` 0.34.0 and earlier are Apache-2.0. Code outside the published packages is all rights
+reserved. The [package license](apps/cli/LICENSE) and the [repository license](LICENSE) hold the exact
+terms, and they win over this summary.
 
 <div align="center">
 
-Built by **[Dani Estevez](https://github.com/daniboomerang)** · an **[AttaLabs](https://attalabs.dev)** product
+Built by [Dani Estevez](https://github.com/daniboomerang) · an [AttaLabs](https://attalabs.dev) product
 
 </div>
