@@ -8,7 +8,7 @@
 
 import { DISPATCH_AGENTS, type DispatchAgent } from '@harness/workflow/tools/task-contract/dispatch-task.js'
 import { runTaskSwitch } from '@harness/workflow/loops/dev-review/run-control/task-switch.js'
-import { type FindBun, refusedWithoutBun } from '../lib/require-bun.js'
+import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
 
 const AGENTS = DISPATCH_AGENTS.join(' | ')
 
@@ -42,7 +42,7 @@ function fail(message: string): never {
   process.exit(2)
 }
 
-export async function taskSwitchCommand(args: string[], findBun?: FindBun): Promise<void> {
+export async function taskSwitchCommand(args: string[], bun: BunCheck): Promise<void> {
   const usesIssueFlag = args.includes('--issue')
   const firstLooksPositional = args[0] !== undefined && !args[0].startsWith('--')
   if (usesIssueFlag && firstLooksPositional) fail('pass either <tranche> <n> or --issue <n>, never both.')
@@ -77,7 +77,7 @@ export async function taskSwitchCommand(args: string[], findBun?: FindBun): Prom
     address = { issue }
   } else address = positional
 
-  if (refusedWithoutBun('task switch', findBun)) return
+  if (refusedWithoutBun('task switch', bun)) return
 
   let result: Awaited<ReturnType<typeof runTaskSwitch>>
   try {

@@ -55,6 +55,7 @@ import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-do
 import type { VendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import type { InitDeps } from '../src/commands/init.js'
+import { loadBunCheck } from '@harness/workflow/integration/cli-services.js'
 import { bunMissingNotice } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import { parseAgentsFlag, runInit, runInitProduct } from '../src/commands/init.js'
 import { runEject } from '../src/commands/eject.js'
@@ -62,6 +63,8 @@ import type { EjectDeps } from '../src/commands/eject.js'
 import { planInstall, renderInstallDiff } from '@harness/kernel/gates/ops.js'
 import type { LabelGateway } from '@harness/kernel/gates/ops.js'
 import { PROGRAMS } from '@harness/workflow/tools/programs.js'
+
+const bunCheck = await loadBunCheck()
 
 let root: string
 let createdLabels: string[]
@@ -499,17 +502,17 @@ describe('a missing Bun after an install', () => {
   it('prints the sentence only when Bun is missing, and installs and returns 0 either way', async () => {
     let code = -1
     const missing = await captureStdout(async () => {
-      code = await runInit(['--yes'], makeDeps({ findBun: () => null }))
+      code = await runInit(['--yes'], makeDeps({ bun: { ...bunCheck, find: () => null } }))
     })
     expect(code).toBe(0)
     expect(missing).toContain('Vinaya installed')
     expect(missing).toContain(`${bunMissingNotice()}\n`)
     const present = await captureStdout(async () => {
-      code = await runInit(['--yes'], makeDeps({ findBun: () => '/somewhere/bun' }))
+      code = await runInit(['--yes'], makeDeps({ bun: { ...bunCheck, find: () => '/somewhere/bun' } }))
     })
     expect(code).toBe(0)
     expect(present).not.toContain('Bun is not on the PATH')
-    const dry = await captureStdout(() => runInit(['--dry-run'], makeDeps({ findBun: () => null })))
+    const dry = await captureStdout(() => runInit(['--dry-run'], makeDeps({ bun: { ...bunCheck, find: () => null } })))
     expect(dry).not.toContain('Bun is not on the PATH')
   })
 })

@@ -1,21 +1,22 @@
 /**
- * The question a command that needs Bun asks right after its arguments are read: is there a `bun` on the PATH? Asked
- * of the PATH and never of the running runtime, because the installed command line runs on Node.
+ * The question a command that needs Bun asks right after its arguments are read: is there a `bun` on the PATH? The
+ * answer is handed in by the program's entry, as the run functions are, so no command reads it for itself and a test
+ * can replace it.
  */
 
-import {
-  bunNeededSentence,
-  type CommandThatNeedsBun
-} from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
-import { findBunOnPath } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
-
-/** The path of the `bun` on the PATH, or null. A test replaces it. */
-export type FindBun = () => string | null
+export type BunCheck = {
+  /** The path of the `bun` on the PATH, or null. */
+  find(): string | null
+  /** The one sentence a command refuses with. */
+  needed(command: string): string
+  /** What `doctor` and `init` say when there is none. */
+  missingNotice(): string
+}
 
 /** True when the command must stop here: the one sentence is printed and the exit code set to 3. */
-export function refusedWithoutBun(command: CommandThatNeedsBun, findBun: FindBun = () => findBunOnPath()): boolean {
-  if (findBun() !== null) return false
-  console.error(bunNeededSentence(command))
+export function refusedWithoutBun(command: string, bun: BunCheck): boolean {
+  if (bun.find() !== null) return false
+  console.error(bun.needed(command))
   process.exitCode = 3
   return true
 }

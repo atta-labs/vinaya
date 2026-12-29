@@ -31,6 +31,7 @@ import {
   withoutCredentialValues
 } from '../src/commands/doctor.js'
 import type { VinayaConfig } from '@harness/workflow/integration/config/compose.js'
+import { loadBunCheck } from '@harness/workflow/integration/cli-services.js'
 import { bunMissingNotice, COMMANDS_THAT_NEED_BUN } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { runInit } from '../src/commands/init.js'
@@ -62,6 +63,8 @@ import {
   LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV
 } from '@harness/kernel/isolation/confinement.js'
 import { SANDBOX_PROBE_MARKER } from '@harness/kernel/isolation/sandbox-probe.js'
+
+const bunCheck = await loadBunCheck()
 
 let root: string
 
@@ -185,7 +188,7 @@ describe('vinaya doctor — the Bun on the PATH', () => {
     const found = await runDoctorJson({ bunVersion: () => '9.9.9' })
     expect(bunLine(found.findings)).toEqual([{ check: 'environment', severity: 'info', message: 'bun: 9.9.9' }])
 
-    const missing = await runDoctorJson({ bunVersion: () => null })
+    const missing = await runDoctorJson({ bunVersion: () => null, bunMissingNotice })
     expect(bunLine(missing.findings)).toEqual([{ check: 'environment', severity: 'info', message: bunMissingNotice() }])
     expect(missing.healthy).toBe(found.healthy)
     for (const command of COMMANDS_THAT_NEED_BUN) expect(bunMissingNotice()).toContain(`\`vinaya ${command}\``)
@@ -198,11 +201,11 @@ describe('vinaya doctor — the Bun on the PATH', () => {
       writeFileSync(join(tools, 'bun'), '#!/bin/sh\necho 7.7.7-stand-in\n')
       chmodSync(join(tools, 'bun'), 0o755)
       process.env.PATH = tools
-      expect(realDeps().bunVersion()).toBe('7.7.7-stand-in')
+      expect(realDeps(bunCheck).bunVersion()).toBe('7.7.7-stand-in')
       writeFileSync(join(tools, 'bun'), '#!/bin/sh\nexit 1\n')
-      expect(realDeps().bunVersion()).toBe(`found at ${join(tools, 'bun')}, but it did not report a version`)
+      expect(realDeps(bunCheck).bunVersion()).toBe(`found at ${join(tools, 'bun')}, but it did not report a version`)
       rmSync(join(tools, 'bun'))
-      expect(realDeps().bunVersion()).toBeNull()
+      expect(realDeps(bunCheck).bunVersion()).toBeNull()
     } finally {
       process.env.PATH = before
       rmSync(tools, { recursive: true, force: true })

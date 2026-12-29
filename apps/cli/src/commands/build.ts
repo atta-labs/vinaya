@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { type FindBun, refusedWithoutBun } from '../lib/require-bun.js'
+import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
 
 const USAGE = [
   'Usage: vinaya build <document> --agent <claude|codex>',
@@ -33,7 +33,7 @@ export function parseBuildArgs(args: readonly string[]): BuildInput | null {
 export async function buildCommand(
   args: string[],
   runBuild: (input: BuildInput) => Promise<{ kind: 'stopped' | 'started' | 'refused'; message: string }>,
-  findBun?: FindBun
+  bun: BunCheck
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     process.stdout.write(`${USAGE}\n`)
@@ -45,7 +45,7 @@ export async function buildCommand(
     process.exitCode = 2
     return
   }
-  if (refusedWithoutBun('build', findBun)) return
+  if (refusedWithoutBun('build', bun)) return
   const result = await runBuild(input)
   if (result.kind === 'refused') {
     console.error(result.message)

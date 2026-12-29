@@ -42,6 +42,23 @@ export function registerOperationRecord(argv: readonly string[]): void {
     }
   })
 }
+/**
+ * What the program's entry hands each command that needs Bun: the PATH lookup the Engine uses, and the wording. The
+ * modules load here, when such a command runs.
+ */
+export async function loadBunCheck() {
+  const { findBunOnPath } = await import('../loops/dev-review/run-control/task-run-engine.js')
+  const { bunMissingNotice, bunNeededSentence } = await import('../loops/dev-review/run-control/bun-needed.js')
+  return {
+    find: (): string | null => findBunOnPath(),
+    // A method, not a property, so the command line can type it by a plain command name.
+    needed(command: Parameters<typeof bunNeededSentence>[0]): string {
+      return bunNeededSentence(command)
+    },
+    missingNotice: (): string => bunMissingNotice()
+  }
+}
+
 export async function runVibeReview(input: { pr: number; agent: 'claude' | 'codex'; full?: boolean }) {
   const { runVibeReview } = await import('../loops/dev-review/run-control/vibe-review.js')
   return runVibeReview(input)

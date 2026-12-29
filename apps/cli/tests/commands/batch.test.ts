@@ -3,6 +3,9 @@ import { batchRunCommand, batchStatusCommand } from '../../src/commands/batch.js
 
 type Run = Parameters<typeof batchRunCommand>[1]
 
+const bunThere = { find: () => '/somewhere/bun', needed: () => '', missingNotice: () => '' }
+const batchRun = (args: string[], run: Run) => batchRunCommand(args, run, bunThere)
+
 let out: string[]
 let err: string[]
 
@@ -19,13 +22,13 @@ afterEach(() => {
 
 describe('batch run command', () => {
   test('the usage text names the flag', async () => {
-    await batchRunCommand(['--help'], (async () => ({ exitCode: 0 })) as Run)
+    await batchRun(['--help'], (async () => ({ exitCode: 0 })) as Run)
     expect(out.join('\n')).toContain('[--background]')
   })
 
   test('the flag reaches the run and the handle prints its four facts', async () => {
     const inputs: unknown[] = []
-    await batchRunCommand(['plan', '--agent', 'codex', '--background'], async (input, hooks) => {
+    await batchRun(['plan', '--agent', 'codex', '--background'], async (input, hooks) => {
       inputs.push(input)
       hooks.onBackground({ pid: 4242, logFile: '/runtime/batch-process.log', started: true })
       return { exitCode: 0 }
@@ -40,7 +43,7 @@ describe('batch run command', () => {
   })
 
   test('a failed background start exits non-zero with its reason', async () => {
-    await batchRunCommand(['plan', '--agent', 'claude', '--background'], async () => {
+    await batchRun(['plan', '--agent', 'claude', '--background'], async () => {
       throw new Error('The batch ended before it was running:\nplan does not validate')
     })
     expect(err.join('\n')).toContain('plan does not validate')
@@ -49,7 +52,7 @@ describe('batch run command', () => {
 
   test('a start without the flag prints the batch record as before', async () => {
     const inputs: unknown[] = []
-    await batchRunCommand(['plan', '--agent', 'claude'], async (input, hooks) => {
+    await batchRun(['plan', '--agent', 'claude'], async (input, hooks) => {
       inputs.push(input)
       hooks.onRecord({ id: 'batch-1' })
       return { exitCode: 3 }
@@ -63,7 +66,7 @@ describe('batch run command', () => {
 describe('batch run over every plan', () => {
   test('every plan: --all --dry-run is accepted without a plan name and prints the table', async () => {
     const inputs: unknown[] = []
-    await batchRunCommand(['--all', '--dry-run', '--capacity', '2'], async (input, hooks) => {
+    await batchRun(['--all', '--dry-run', '--capacity', '2'], async (input, hooks) => {
       inputs.push(input)
       hooks.onTable('the table')
       return { exitCode: 0 }
@@ -80,7 +83,7 @@ describe('batch run over every plan', () => {
   ] as const) {
     test(`every plan: ${args.join(' ')} is refused and names what is wrong`, async () => {
       let ran = false
-      await batchRunCommand([...args], async () => {
+      await batchRun([...args], async () => {
         ran = true
         return { exitCode: 0 }
       })
@@ -94,7 +97,7 @@ describe('batch run over every plan', () => {
 describe('the batch over every plan', () => {
   test('every plan: --all --agent runs the batch with the options of a batch of one plan', async () => {
     const inputs: unknown[] = []
-    await batchRunCommand(['--all', '--agent', 'codex', '--capacity', '2', '--background'], async (input, hooks) => {
+    await batchRun(['--all', '--agent', 'codex', '--capacity', '2', '--background'], async (input, hooks) => {
       inputs.push(input)
       hooks.onBackground({ pid: 7, logFile: null, started: true })
       return { exitCode: 0 }

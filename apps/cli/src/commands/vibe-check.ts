@@ -1,4 +1,4 @@
-import { type FindBun, refusedWithoutBun } from '../lib/require-bun.js'
+import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
 
 const USAGE = 'Usage: vinaya vibe check [--committed]'
 
@@ -11,7 +11,7 @@ const USAGE = 'Usage: vinaya vibe check [--committed]'
 export async function vibeCheckCommand(
   args: string[],
   runVibeCheck: (input: { cwd: string; committed: boolean }) => Promise<{ ok: boolean; text: string }>,
-  findBun?: FindBun
+  bun: BunCheck
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     process.stdout.write(`${USAGE}\n`)
@@ -22,7 +22,7 @@ export async function vibeCheckCommand(
     process.exitCode = 2
     return
   }
-  if (refusedWithoutBun('vibe check', findBun)) return
+  if (refusedWithoutBun('vibe check', bun)) return
   let result: { ok: boolean; text: string }
   try {
     result = await runVibeCheck({ cwd: process.cwd(), committed: args[0] === '--committed' })

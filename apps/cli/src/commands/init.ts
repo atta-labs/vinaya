@@ -43,8 +43,7 @@ import {
   renderConfigProjectEntryDiffLine,
   renderRegistryRowDiffLine
 } from '@harness/workflow/artifacts/registry-write.js'
-import { bunMissingNotice } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
-import { findBunOnPath } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
+import type { BunCheck } from '../lib/require-bun.js'
 
 export type InitDeps = {
   detectRepo: () => Promise<RepoInfo | null>
@@ -54,12 +53,13 @@ export type InitDeps = {
   customHooksPath: (repoRoot: string) => Promise<string | null>
   setHooksPath: (repoRoot: string, dir: string) => Promise<void>
   confirm: (question: string) => Promise<boolean>
-  /** The `bun` on the PATH, or null. Omitted, the real PATH is read. */
-  findBun?: () => string | null
+  /** Whether there is a Bun, and what to say without one. Omitted, nothing is said. */
+  bun?: BunCheck | undefined
 }
 
-function realDeps(): InitDeps {
+function realDeps(bun?: BunCheck): InitDeps {
   return {
+    bun,
     detectRepo: detectGitRepo,
     checkGhAuth,
     labelGateway: ghLabelGateway,
@@ -244,7 +244,7 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
       '  git switch -c chore/install-vinaya\n' +
       'Merge that branch before you turn branch protection on.\n'
   )
-  if ((deps.findBun ?? findBunOnPath)() === null) process.stdout.write(`${bunMissingNotice()}\n`)
+  if (deps.bun && deps.bun.find() === null) process.stdout.write(`${deps.bun.missingNotice()}\n`)
   return 0
 }
 
@@ -367,8 +367,8 @@ export async function runInitProduct(args: string[], deps: InitDeps): Promise<nu
   return 0
 }
 
-export async function initCommand(args: string[]): Promise<void> {
-  process.exit(await runInit(args, realDeps()))
+export async function initCommand(args: string[], bun: BunCheck): Promise<void> {
+  process.exit(await runInit(args, realDeps(bun)))
 }
 
 export async function initProductCommand(args: string[]): Promise<void> {
