@@ -471,7 +471,10 @@ describe('vinaya init', () => {
   it('says with the branch rule that a private repository needs a paid plan for it', async () => {
     const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
     expect(out).toContain('A private repository needs a paid GitHub plan for this rule.')
-    expect(out).toContain('keep factoryMode off and merge yourself.')
+    const flat = out.replace(/\s+/g, ' ')
+    expect(flat).toContain('waits until everything reported on the pull request has finished and passed.')
+    expect(flat).toContain('GitHub still lets anyone with write access merge a red pull request.')
+    expect(flat).not.toContain('keep factoryMode off')
   })
 
   it('dry-run output byte-matches what install then writes (content artifacts)', async () => {

@@ -89,6 +89,8 @@ If publishing or the batch start fails, run the approve command again. No Issue 
 
 The agent of the first plan is kept. Naming the other agent later does not change it.
 
+If the document changed after it was planned, the build looks at the stored plan. When the plan does not pass its check and has no review round, approval or Issue, the same command lets the Planner correct it from the new text. In every other case the build refuses: restore the text, or save it under another file name.
+
 ## Merge
 
 How a task is merged follows the [merge switch](/docs/process/executing/batches#merge), the `factoryMode` key. With it on, the batch merges each approved, green pull request. With it off, each task ends ready to merge, and you merge it.
@@ -106,7 +108,7 @@ When the first command refuses the document or the checkout, no Planner starts.
 | First | A Planner is already working on this document |
 | First | The file name is too long and its shortened name is taken |
 | First | The tranche name is already taken by another document, a stored plan or Issues on GitHub. Give the file another name |
-| First | The document changed after it was planned. Restore the text, or save the new text under another file name |
+| First | The document changed after it was planned and the stored plan cannot be corrected from it (see [Running it again](#running-it-again)). Restore the text, or save the new text under another file name |
 | First | The Planner failed or stored no plan. Run the command again |
 | First | The plan has a blocking finding, or its review could not run |
 | Planning and publishing | The checkout is not at the newest commit of the default branch, or has uncommitted changes to tracked files other than the document |

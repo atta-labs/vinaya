@@ -123,8 +123,9 @@ GitHub offers protected branches for private repositories on its [paid plans](ht
 - The hooks still check each commit and push, and the checks and both reviews still run on each pull request.
 - While a task is built, Vinaya's loop waits for every check to finish.
 - Nothing stops a person: GitHub lets anyone with write access merge a red pull request or push to the default branch. Look at the pull request's checks before you merge.
-- Without a rule GitHub marks no check as required, and Vinaya's merge step does not wait for a check that is still running. Keep `factoryMode` off, which is the default: Vinaya then says a task is ready to merge and you merge it yourself. "Ready to merge" can be said while a check still runs.
-- At its end, `vinaya vibe ship` reports the required checks as `still running`, because without a rule GitHub marks no check as required. Read the checks on the pull request instead.
+- Without a rule GitHub marks no check as required, so Vinaya's merge step waits until everything reported on the pull request has finished and passed. It does not wait for an unfinished run of a workflow you list as advisory in `prePush.advisoryWorkflows`.
+- Automatic merging, the `factoryMode` key, is off by default: Vinaya then says a task is ready to merge and you merge it yourself.
+- At its end, `vinaya vibe ship` reports every check on the pushed commit when none is required.
 - `vinaya doctor` says that branch protection could not be checked on your plan.
 
 ### Set the rule
