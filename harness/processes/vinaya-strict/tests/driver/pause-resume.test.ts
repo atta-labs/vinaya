@@ -28,7 +28,8 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   newestPrincipalRulingOrdinal,
-  principalRulingMarker
+  principalRulingMarker,
+  rulingCommand
 } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 
 import { storedEvents, storedSpans } from '@harness/kernel/gates/checks/runner/local-copy-probe'
@@ -376,6 +377,67 @@ describe('renderNoPushStopComment (pure) — the no-PR-yet variant carries detai
       '--runner',
       'vinaya-engine'
     ])
+  })
+})
+
+describe('a pause comment names the command that posts a ruling', () => {
+  const onIssue = (reason: PauseReason, detail?: string) =>
+    renderNoPushStopComment(781, 'task/unattended-run-v1/22', reason, detail)
+  const onPr = (reason: PauseReason, detail?: string) => renderPauseComment(682, reason, detail)
+
+  it.each(['escalation', 'infrastructure'] as const)('%s on an Issue: the command, then the marker', (reason) => {
+    const body = onIssue(reason)
+    expect(body).toContain(`\n${rulingCommand('issue', 781)}\n`)
+    expect(body).toContain('vinaya task rule 781 --kind')
+    expect(body).toContain(principalRulingMarker(781, 1))
+    expect(body.indexOf('vinaya task rule')).toBeLessThan(body.indexOf(principalRulingMarker(781, 1)))
+  })
+
+  it.each(['escalation', 'infrastructure'] as const)('%s on a pull request: the command with its number', (reason) => {
+    expect(onPr(reason)).toContain(`\n${rulingCommand('pr', 682)}\n`)
+    expect(onPr(reason)).not.toContain('task rule')
+  })
+
+  it.each([
+    ['stale_driver', undefined, 'The run tries again by itself'],
+    ['objectives_changed', { agent: 'claude', inputRecovery: true }, 'on the inputs as they read now'],
+    ['ruling_posted', { agent: 'claude', inputRecovery: true }, 'on the inputs as they read now'],
+    ['brief_superseded', { agent: 'claude', inputRecovery: true }, 'on the inputs as they read now'],
+    ['policy_changed', { agent: 'claude', inputRecovery: true }, 'on the inputs as they read now']
+  ] as const)('%s goes on by itself: neither comment demands a ruling now', (reason, invocation, says) => {
+    for (const body of [
+      renderPauseComment(682, reason, undefined, invocation),
+      renderNoPushStopComment(631, 'task/issue-631', reason, undefined, invocation)
+    ]) {
+      expect(body).toContain(says)
+      expect(body).toContain('only once these tries are used up')
+      expect(body).not.toContain('A Principal ruling is needed before this can continue')
+    }
+  })
+
+  it('a moved review input the run does not continue by itself asks for a ruling now', () => {
+    expect(onPr('objectives_changed')).toContain('A Principal ruling is needed before this can continue')
+    expect(onIssue('objectives_changed')).toContain('A Principal ruling is needed before this can continue')
+  })
+
+  it('both comments say in one line each what continue and widen-surface do', () => {
+    for (const body of [onIssue('escalation'), onPr('escalation')]) {
+      expect(body.split('\n').filter((l) => l.startsWith('- `continue`:'))).toHaveLength(1)
+      expect(body.split('\n').filter((l) => l.startsWith('- `widen-surface`:'))).toHaveLength(1)
+    }
+  })
+
+  it.each([
+    ['a usage limit', 'infrastructure', "Usage limit: claude's usage limit was reached"],
+    ['a rate limit', 'infrastructure', rateLimitPauseDetail(2)],
+    ['a code host outage', 'infrastructure', FORGE_OUTAGE_PAUSE_DETAIL],
+    ['a sign-out', 'infrastructure', signInPauseDetail('claude')],
+    ['a host that needs repair', 'sandbox_refused', 'the sandbox refused a command']
+  ] as const)('%s: neither comment names a ruling command', (_name, reason, detail) => {
+    for (const body of [onIssue(reason, detail), onPr(reason, detail)]) {
+      expect(body).not.toContain(' rule ')
+      expect(body).not.toContain('widen-surface')
+    }
   })
 })
 
@@ -780,7 +842,7 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
       'vinaya.person.kind': 'authority',
       'vinaya.person.why': 'escalation',
       'vinaya.person.decision': 'ruling',
-      'vinaya.person.how_to_answer': `vinaya pr rule ${world.prNumber} --file <ruling.md>`
+      'vinaya.person.how_to_answer': rulingCommand('pr', world.prNumber)
     })
     expect(seen.earlier()).toEqual([])
   })
@@ -880,7 +942,7 @@ describe('writeEscalationRecord / resolveEscalation — the person the harness a
       'vinaya.person.decision': 'ruling',
       'vinaya.person.answer': 'resume',
       'vinaya.person.answered_by': 'daniboomerang',
-      'vinaya.person.how_to_answer': `vinaya pr rule ${world.prNumber} --file <ruling.md>`
+      'vinaya.person.how_to_answer': rulingCommand('pr', world.prNumber)
     })
     expect(seen.earlier()).toEqual([])
   })

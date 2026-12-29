@@ -47,6 +47,15 @@ export const RULING_KINDS = [
 ] as const
 export type RulingKind = (typeof RULING_KINDS)[number]
 
+/**
+ * The command that posts a ruling on a pull request or on a task Issue, as a person is told to run it. The one builder
+ * for every message that names it. The kind and the file stay placeholders: whoever rules chooses them.
+ */
+export function rulingCommand(target: 'pr' | 'issue', ref: number): string {
+  const command = target === 'pr' ? 'pr rule' : 'task rule'
+  return `vinaya ${command} ${ref} --kind <kind> --file <ruling.md>`
+}
+
 /** The kinds that move the scope an approval was judged against; every other kind is operational. */
 export const SCOPE_RULING_KINDS: readonly RulingKind[] = ['widen-surface', 'change-objectives', 'waive']
 

@@ -296,7 +296,7 @@
           "nowLine": "The loop paused for a person: a role escalated a question.",
           "lastSign": 180334,
           "whoActs": "the Principal",
-          "command": "vinaya pr rule 3000 --file <ruling.md>",
+          "command": "vinaya pr rule 3000 --kind <kind> --file <ruling.md>",
           "attentionSince": 180334
         }
       ],
@@ -724,7 +724,7 @@
           "kind": "blocked",
           "text": "The loop paused for a person: a role escalated a question.",
           "personNeeded": true,
-          "command": "vinaya pr rule 3000 --file <ruling.md>",
+          "command": "vinaya pr rule 3000 --kind <kind> --file <ruling.md>",
           "lengthMs": null
         }
       ],
@@ -12189,7 +12189,7 @@
           "nowLine": "The loop paused for a person: a role escalated a question.",
           "lastSign": 416630,
           "whoActs": "the Principal",
-          "command": "vinaya pr rule 3018 --file <ruling.md>",
+          "command": "vinaya pr rule 3018 --kind <kind> --file <ruling.md>",
           "attentionSince": 416630
         }
       ],
@@ -12728,7 +12728,7 @@
           "kind": "blocked",
           "text": "The loop paused for a person: a role escalated a question.",
           "personNeeded": true,
-          "command": "vinaya pr rule 3018 --file <ruling.md>",
+          "command": "vinaya pr rule 3018 --kind <kind> --file <ruling.md>",
           "lengthMs": null
         }
       ],
@@ -14797,7 +14797,7 @@
           "nowLine": "The driver stopped because the loop paused (exit code 0).",
           "lastSign": 567993,
           "whoActs": "the Principal",
-          "command": "vinaya pr rule 3021 --file <ruling.md>",
+          "command": "vinaya pr rule 3021 --kind <kind> --file <ruling.md>",
           "attentionSince": 567993
         }
       ]
@@ -15173,7 +15173,7 @@
           "kind": "blocked",
           "text": "The loop stopped itself: the round limit was reached. A person has to act.",
           "personNeeded": true,
-          "command": "vinaya pr rule 3021 --file <ruling.md>",
+          "command": "vinaya pr rule 3021 --kind <kind> --file <ruling.md>",
           "lengthMs": null
         }
       ],
@@ -15184,7 +15184,7 @@
           "kind": "information",
           "text": "The run ended: stopped.",
           "personNeeded": false,
-          "command": "vinaya pr rule 3021 --file <ruling.md>",
+          "command": "vinaya pr rule 3021 --kind <kind> --file <ruling.md>",
           "lengthMs": 567993
         }
       ],
@@ -15195,7 +15195,7 @@
           "kind": "paused",
           "text": "The driver stopped because the loop paused (exit code 0).",
           "personNeeded": false,
-          "command": "vinaya pr rule 3021 --file <ruling.md>",
+          "command": "vinaya pr rule 3021 --kind <kind> --file <ruling.md>",
           "lengthMs": null
         }
       ]
@@ -33224,7 +33224,7 @@
           "nowLine": "The loop paused for a person: a role escalated a question.",
           "lastSign": 214824,
           "whoActs": "the Principal",
-          "command": "vinaya pr rule 3052 --file <ruling.md>",
+          "command": "vinaya pr rule 3052 --kind <kind> --file <ruling.md>",
           "attentionSince": 214824
         }
       ],
@@ -33664,7 +33664,7 @@
           "kind": "blocked",
           "text": "The loop paused for a person: a role escalated a question.",
           "personNeeded": true,
-          "command": "vinaya pr rule 3052 --file <ruling.md>",
+          "command": "vinaya pr rule 3052 --kind <kind> --file <ruling.md>",
           "lengthMs": null
         }
       ],

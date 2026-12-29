@@ -80,7 +80,10 @@ function setup(options: {
   generation?: () => number | null
   /** How the run keeps the words of a stop, when the test keeps them. */
   keep?: Parameters<typeof keepRunWords>[2]
+  /** Whether the run continues a moved review input by itself, as version 2 does. */
+  inputRecovery?: boolean
 }) {
+  const invocations: unknown[] = []
   const runtimeDir = options.runtimeDir ?? fixtureDir('handoff-run-')
   const control = createRunControl()
   const recorded = recordedHandoff()
@@ -92,6 +95,7 @@ function setup(options: {
     ...(options.restarts === undefined ? {} : { readRestarts: () => options.restarts as number }),
     postPauseComment: (...args: Parameters<typeof inner.postPauseComment>) => {
       onDisk.push(readPauseState(runtimeDir, TASK) !== null)
+      invocations.push(args[6])
       return inner.postPauseComment(...args)
     },
     postIssuePauseComment: (...args: Parameters<typeof inner.postIssuePauseComment>) => {
@@ -114,6 +118,7 @@ function setup(options: {
       options.versions ??
       (() => ({ briefHash: 'brief', objectivesVersion: 'objectives', rulingOrdinal: 3, policyDigest: 'policy' })),
     halt: (reason) => control.halt(handoffHaltReason(reason)),
+    ...(options.inputRecovery ? { inputRecovery: true } : {}),
     ...(options.keep
       ? {
           keepWords: (words: WordsToKeep) =>
@@ -128,6 +133,7 @@ function setup(options: {
     recorded,
     runtimeDir,
     onDisk,
+    invocations,
     setPr: (n: number | null) => {
       pr = n
     }
@@ -473,6 +479,18 @@ for (const agent of ['claude', 'codex'] as const) {
         expect(bodies).toHaveLength(1)
         expect(bodies[0]).toContain(`vinaya task run --issue ${TASK} --agent ${agent} --runner vinaya-engine`)
         expect(bodies[0]).not.toContain('dev-review-loop --resume')
+      }
+    })
+
+    test('the comment is told a moved review input continues by itself only when the run does that', () => {
+      for (const [inputRecovery, reason, told] of [
+        [true, 'ruling_posted', true],
+        [false, 'ruling_posted', undefined],
+        [true, 'escalation', undefined]
+      ] as const) {
+        const { handoff, invocations } = setup({ agent, inputRecovery })
+        handoff.pause({ reason, detail: 'moved' })
+        expect((invocations[0] as { inputRecovery?: boolean }).inputRecovery).toBe(told)
       }
     })
 
