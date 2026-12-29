@@ -28,6 +28,8 @@ function git(cwd: string, args: string[]): string {
 function installRealHook(root: string): void {
   const body = `#!/usr/bin/env sh\nbun ${programFile('check')} --all --diff-only ${FIXTURE_HOOK_PARALLEL} || exit 1\n`
   writeFileSync(join(root, '.git/hooks/pre-commit'), body, { mode: 0o755 })
+  const commitMsg = `#!/usr/bin/env sh\nbun ${programFile('commit-msg')} "$1" "$2" || exit 1\n`
+  writeFileSync(join(root, '.git/hooks/commit-msg'), commitMsg, { mode: 0o755 })
 }
 
 function initFixture(): string {
@@ -101,9 +103,7 @@ describe('vinaya demo break', () => {
 
         // the real refusal came from the real check, not a scripted string
         expect(out).toContain('✗ Commit refused')
-        expect(out).toContain(
-          'brief-validation tier: no `Tier:` field found in the PR body (expected `Tier: 0|1|3` or `**Tier:** 0|1|3`).'
-        )
+        expect(out).toContain("doesn't match this repo's commit convention")
         expect(out).toContain('✓ Commit passed — the fix worked.')
         expect(out).toContain('Cleaned up')
 
@@ -154,7 +154,7 @@ describe('vinaya demo break', () => {
   })
 
   it('refuses when hooks are not installed, without creating a branch', async () => {
-    rmSync(join(root, '.git/hooks/pre-commit'), { force: true })
+    rmSync(join(root, '.git/hooks/commit-msg'), { force: true })
     const beforeBranch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])
 
     let code = -1

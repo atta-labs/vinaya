@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import './lib/quiet-sqlite-warning.js'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -20,6 +21,7 @@ import {
   runVibeReview,
   runVibeShip
 } from '@harness/workflow/integration/cli-services.js'
+import { preflight } from './lib/command-args.js'
 import { printGroupHelp, printHelp } from './lib/output.js'
 import { packageRoot } from './lib/package-root.js'
 import { resolveAuthorRepoSourceEntry } from '@harness/workflow/tools/self-host.js'
@@ -84,7 +86,12 @@ function readVersion(): string {
   return pkg.version
 }
 
-const [, , command, ...args] = process.argv
+const [, , typed, ...typedArgs] = process.argv
+
+// `--version`, `-v` and `help <command>` are the spellings people try first.
+const command =
+  typed === '--version' || typed === '-v' ? 'version' : typed === 'help' && typedArgs[0] ? typedArgs[0] : typed
+const args = typed === 'help' && typedArgs[0] ? [...typedArgs.slice(1), '--help'] : typedArgs
 
 // A taskless invocation's event lands in its own folder file, never the shared
 // `none.ndjson`, so a test run's real-runtime guard can exempt it alone. The Log client loads here, once, and only
@@ -106,6 +113,22 @@ if (Object.hasOwn(roleTools, command)) {
   console.error(`vinaya ${command} is a role tool now; use ${roleTools[command]}.`)
   process.exit(2)
 }
+
+const checked = preflight(command, args)
+if (checked.kind === 'help') {
+  process.stdout.write(checked.text)
+  process.exit(0)
+}
+if (checked.kind === 'group-help') {
+  printGroupHelp(checked.group)
+  process.exit(0)
+}
+if (checked.kind === 'refuse') {
+  console.error(checked.message)
+  process.exit(2)
+}
+
+if (checked.chdir !== undefined) process.chdir(checked.chdir)
 
 if (command !== 'version') installServices()
 

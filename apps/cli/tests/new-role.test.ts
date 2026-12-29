@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { validateRoleContract } from '@harness/kernel/config/loader/roles/contract'
@@ -19,6 +19,8 @@ afterEach(() => {
 describe('vinaya new role (scaffold round-trip)', () => {
   it('generates an additive role contract that resolves cleanly against resolveRoles', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-role-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'role', 'acme/qa-lead'], {
       cwd: tmpDir,
@@ -55,6 +57,8 @@ describe('vinaya new role (scaffold round-trip)', () => {
   // that shape is a real governance decision this command does not make.
   it('refuses a bare, un-namespaced key rather than scaffolding an override', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-role-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'role', 'developer'], {
       cwd: tmpDir,
@@ -71,6 +75,8 @@ describe('vinaya new role (scaffold round-trip)', () => {
 
   it('refuses a missing argument with usage', async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-role-'))
+    // The scaffolds refuse to write outside a repository.
+    mkdirSync(join(tmpDir, '.git'))
 
     const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'role'], {
       cwd: tmpDir,

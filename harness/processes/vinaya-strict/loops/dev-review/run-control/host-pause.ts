@@ -21,7 +21,8 @@ export const HOST_PAUSE_FILE = 'host-pause.json'
 /** The words every refusal and every held task carries. */
 export const HOST_PAUSED_PHRASE = 'this computer is paused'
 
-const LIFT_HINT = 'A configured Principal lifts it with `vinaya pause --lift`.'
+const LIFT_HINT =
+  'A configured Principal lifts it with `vinaya pause --lift`, with `gh` signed in and their login in "principals" on the default branch.'
 
 export type HostPause =
   | { kind: 'paused'; pausedBy: string; pausedAt: string; reason?: string }

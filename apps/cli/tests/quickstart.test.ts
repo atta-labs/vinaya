@@ -635,6 +635,26 @@ describe('vinaya quickstart --yes / --dry-run passthrough (Issue #53)', () => {
   })
 })
 
+describe('vinaya quickstart — default branch', () => {
+  it('stops before writing anything when the hooks would refuse the install commit', async () => {
+    const bareRoot = join(tmpdir(), `vinaya-quickstart-default-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    execFileSync('git', ['init', '-q', '--bare', bareRoot])
+    git(root, ['remote', 'add', 'origin', bareRoot])
+    git(root, ['push', '-q', 'origin', 'main'])
+    try {
+      const { deps } = makeDeps(root, [])
+      let rc = -1
+      await captureStdout(async () => {
+        rc = await runQuickstart(['--yes'], deps)
+      })
+      expect(rc).toBe(1)
+      expect(git(root, ['status', '--porcelain'])).toBe('')
+    } finally {
+      rmSync(bareRoot, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('vinaya quickstart — push status honesty (Issue #53)', () => {
   it(
     'reports "Nothing to push" — never "✓ Pushed." — on a second run with nothing new to send',

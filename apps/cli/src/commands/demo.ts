@@ -1,21 +1,15 @@
 // `vinaya demo break` — the productized belief moment.
 //
 // On an ISOLATED, DISCARDABLE branch of the CURRENT repo (never a separate
-// temp-dir sandbox — this module's Boundary corrects an earlier scratch doc on
-// exactly this point): stage a deliberately malformed brief, attempt a real
-// `git commit`, let the repo's REAL installed pre-commit hook refuse it with
-// its real output, apply the minimal fix, commit again, then clean up.
+// temp-dir sandbox): stage a small file, attempt a real `git commit` whose
+// message breaks the repository's commit convention, let the REAL installed
+// `commit-msg` hook refuse it with its real output, commit again with a
+// message in the right form, then clean up.
 //
-// Why the malformed artifact is a brief body, fed via `PR_BODY`: the
-// pre-commit hook runs `vinaya check --all --diff-only`. Four of the five
-// core checks (`coherence`, `dispatch-readiness`) bypass on any branch that
-// isn't `task/<tranche>/<n>`, and `doc-coverage` is dormant without a bound
-// `.vinaya/doc-owners` entry — none of those can fire deterministically on a
-// throwaway branch in an arbitrary repo. `brief-shape` is the one core check
-// whose input (`PR_BODY`) this command can supply directly and honestly: the
-// artifact staged for commit *is* the draft brief body, and the check that
-// refuses it is the exact same `checkBriefSections` the CI brief-shape gate
-// runs — real code, real output, not a scripted string.
+// Why the commit message: the `commit-msg` hook runs on every branch of every
+// installed repository and needs no pull request, Issue or bound document, so
+// its refusal is deterministic. A check that judges a pull request is skipped
+// at commit time and cannot show a refusal here.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -24,7 +18,9 @@ import { resolveHookDir } from '@harness/kernel/connectors/git/detect.js'
 import { resolveManagedBlockPath } from '@harness/kernel/gates/ops.js'
 
 const DEMO_BRANCH_PREFIX = 'vinaya/demo-break-'
-const FIXTURE_PATH = '.vinaya-demo-brief.md'
+const FIXTURE_PATH = '.vinaya-demo.txt'
+const BAD_MESSAGE = 'try the hooks'
+const GOOD_MESSAGE = 'Chore(demo): try the hooks'
 const STATE_FILENAME = 'vinaya-demo-state.json'
 
 type DemoState = { originalBranch: string; demoBranch: string }
@@ -139,63 +135,13 @@ function recoverFromCrash(repoRoot: string, statePath: string): void {
   rmSync(statePath, { force: true })
 }
 
-/**
- * `BRANCH` is set explicitly to the demo branch alongside `PR_BODY`. As of
- * Correction 2, `coherence`/`dispatch-readiness` no longer `chdir` — they
- * derive the branch from the caller's own inherited
- * cwd, which for this commit already correctly resolves to the demo branch
- * with no help needed. This override is now belt-and-suspenders rather than
- * load-bearing (it was the workaround for the pre-Correction-2 chdir bug,
- * which made a bare `git rev-parse` answer with whatever branch this source
- * tree's OWN dev checkout happened to be on, not the demo's): forcing it
- * explicitly still costs nothing and keeps this call site correct regardless
- * of how a future check resolves its own branch, rather than depending on
- * every check's cwd-derivation staying bug-free forever.
- */
-function attemptCommit(repoRoot: string, demoBranch: string, prBody: string, message: string): CommitResult {
+function attemptCommit(repoRoot: string, message: string): CommitResult {
   const result = spawnSync('git', ['commit', '-m', message], {
     cwd: repoRoot,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, PR_BODY: prBody, BRANCH: demoBranch }
+    stdio: ['ignore', 'pipe', 'pipe']
   })
   return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
-}
-
-/** The staged artifact — a draft brief. Missing `Tier:` is the one deliberate defect; every other required section is present so the refusal is a single, legible finding. */
-function briefFixture(opts: { includeTier: boolean }): string {
-  const tierLine = opts.includeTier ? 'Tier: 1\n' : ''
-  return `For: vinaya demo
-Project: vinaya-demo-fixture
-${tierLine}
-## Summary
-Fixture brief staged only by the refusal-then-fix proof — discarded with the demo branch.
-
-## Technical surface map
-None — fixture content only; no real files change.
-
-## Documentation-update list
-None — fixture content only.
-
-## Test Plan
-Test Plan: unit-tests-only
-
-## Token report
-
-| Phase | Role | Agent/Model | Tokens in | Tokens out | Cost | Date |
-| --- | --- | --- | --- | --- | --- | --- |
-| demo: develop | Developer | — | — | — | — | — |
-
-## Stop Conditions
-Autonomy: Do not stop to ask clarifying questions — this is a scripted demo; proceed and clean up automatically.
-
-Illustrative \`Step 0\` (never actually run by this demo):
-\`\`\`
-git worktree add .worktrees/demo-fixture -b demo/fixture origin/main
-\`\`\`
-
-Closes \`#0\` (fixture value — no real Issue; discarded with the demo branch)
-`
 }
 
 /**
@@ -224,7 +170,7 @@ export async function runDemoBreak(repoRoot: string, args: string[]): Promise<nu
   const keep = args.includes('--keep')
 
   const hookDir = resolveHookDir(repoRoot)
-  const hookPath = resolveManagedBlockPath(repoRoot, `${hookDir}/pre-commit`)
+  const hookPath = resolveManagedBlockPath(repoRoot, `${hookDir}/commit-msg`)
   if (!existsSync(hookPath)) {
     console.error('Vinaya hooks are not installed in this repo. Run `vinaya init` first.')
     return 1
@@ -270,20 +216,18 @@ export async function runDemoBreak(repoRoot: string, args: string[]): Promise<nu
   writeFileSync(statePath, JSON.stringify({ originalBranch, demoBranch } satisfies DemoState), 'utf-8')
   process.stdout.write(`\n→ Created isolated branch \`${demoBranch}\` off \`${originalBranch}\`.\n\n`)
 
-  const fixturePath = join(repoRoot, FIXTURE_PATH)
-  writeFileSync(fixturePath, briefFixture({ includeTier: false }), 'utf-8')
+  writeFileSync(
+    join(repoRoot, FIXTURE_PATH),
+    'Staged by the refusal-then-fix proof; deleted with its branch.\n',
+    'utf-8'
+  )
   gitCapture(repoRoot, ['add', FIXTURE_PATH])
 
   process.stdout.write(
-    `Staged \`${FIXTURE_PATH}\` — a brief missing its required \`Tier:\` field.\nAttempting to commit…\n\n`
+    `Staged \`${FIXTURE_PATH}\`.\nAttempting to commit with the message "${BAD_MESSAGE}", which has no type…\n\n`
   )
 
-  const badResult = attemptCommit(
-    repoRoot,
-    demoBranch,
-    briefFixture({ includeTier: false }),
-    'Chore(demo): stage a malformed brief'
-  )
+  const badResult = attemptCommit(repoRoot, BAD_MESSAGE)
   if (badResult.status === 0) {
     console.error(
       'Expected the installed hook to refuse this commit, but it passed — the demo cannot show a real refusal here.'
@@ -295,18 +239,10 @@ export async function runDemoBreak(repoRoot: string, args: string[]): Promise<nu
   process.stdout.write(badResult.stdout)
   process.stdout.write(badResult.stderr)
 
-  process.stdout.write('\n→ Fixing the brief: adding the missing `Tier:` field…\n\n')
-  writeFileSync(fixturePath, briefFixture({ includeTier: true }), 'utf-8')
-  gitCapture(repoRoot, ['add', FIXTURE_PATH])
-
-  const goodResult = attemptCommit(
-    repoRoot,
-    demoBranch,
-    briefFixture({ includeTier: true }),
-    'Chore(demo): fix the brief and commit'
-  )
+  process.stdout.write(`\n→ Fixing the message: "${GOOD_MESSAGE}"…\n\n`)
+  const goodResult = attemptCommit(repoRoot, GOOD_MESSAGE)
   if (goodResult.status !== 0) {
-    console.error('The fixed brief still failed the hook — this demo cannot proceed:\n')
+    console.error('The commit still failed with a valid message — this demo cannot proceed:\n')
     console.error(goodResult.stdout)
     console.error(goodResult.stderr)
     cleanup(repoRoot, originalBranch, demoBranch, statePath)

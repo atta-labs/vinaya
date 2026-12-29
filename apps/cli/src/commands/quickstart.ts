@@ -25,6 +25,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hardenedMeteringDeps } from '@harness/kernel/adapters/agents/claude-code/metering-io-guard'
 import { resolveMeteringCapability } from '@harness/kernel/adapters/agents/claude-code/claude-code-transcript'
+import { resolveDefaultBranch } from '@harness/kernel/gates/ring0-hooks/pre-commit/main-branch-refusal.js'
 import { runDemoBreak } from './demo.js'
 import type { DoctorDeps } from './doctor.js'
 import { probeLogDestinationServer, resolveLogDestinationForDoctor, runDoctor } from './doctor.js'
@@ -280,8 +281,33 @@ function gitStatusShort(repoRoot: string): string {
   return execGit(repoRoot, ['status', '--short'])
 }
 
+function gitOrNull(repoRoot: string, args: string[]): string | null {
+  try {
+    return execGit(repoRoot, args)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The installed hooks refuse a commit on the default branch, so quickstart stops before it writes anything rather
+ * than leaving every installed file staged behind a refused commit.
+ */
+function defaultBranchRefusal(repoRoot: string): string | null {
+  const exists = (ref: string) => gitOrNull(repoRoot, ['rev-parse', '--verify', '--quiet', ref]) !== null
+  const originHead = gitOrNull(repoRoot, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  const defaultBranch = resolveDefaultBranch({
+    originHead: originHead?.replace(/^origin\//, '') ?? null,
+    hasOriginMain: exists('refs/remotes/origin/main'),
+    hasOriginMaster: exists('refs/remotes/origin/master')
+  })
+  const current = gitOrNull(repoRoot, ['symbolic-ref', '--short', 'HEAD'])
+  if (defaultBranch === null || current !== defaultBranch) return null
+  return `vinaya quickstart: you are on the default branch \`${defaultBranch}\`, where the installed hooks refuse commits. Nothing was written. Run \`git switch -c install-vinaya\`, then run quickstart again.`
+}
+
 /** `git add -A` then commit, unless there is genuinely nothing staged — never gated by a prompt. */
-function commitInstall(repoRoot: string): { committed: boolean; message: string } {
+function commitInstall(repoRoot: string): { committed: boolean; failed?: boolean; message: string } {
   execGit(repoRoot, ['add', '-A'])
   const staged = execGit(repoRoot, ['diff', '--cached', '--stat'])
   if (!staged) return { committed: false, message: 'Nothing to commit — working tree already clean.' }
@@ -289,7 +315,7 @@ function commitInstall(repoRoot: string): { committed: boolean; message: string 
     execGit(repoRoot, ['commit', '-m', 'Chore: install Vinaya'])
     return { committed: true, message: '✓ Committed `Chore: install Vinaya`.' }
   } catch (err) {
-    return { committed: false, message: `git commit failed: ${errorDetail(err)}` }
+    return { committed: false, failed: true, message: `git commit failed: ${errorDetail(err)}` }
   }
 }
 
@@ -340,6 +366,16 @@ export async function runQuickstart(args: string[], deps: QuickstartDeps): Promi
   if (!repo) {
     console.error('Error: not a git repository. Run `vinaya quickstart` from inside your repo.')
     return 1
+  }
+
+  // An installed repository has nothing new to commit, so running again there is safe on any branch.
+  if (!dryRun && !existsSync(join(repo.repoRoot, 'vinaya.config.json'))) {
+    const refusal = defaultBranchRefusal(repo.repoRoot)
+    if (refusal) {
+      deps.closeStdin()
+      console.error(refusal)
+      return 1
+    }
   }
 
   try {
@@ -400,12 +436,16 @@ export async function runQuickstart(args: string[], deps: QuickstartDeps): Promi
     process.stdout.write(`\n${bold('→ Committing the install…')}\n`)
     const commitResult = commitInstall(repo.repoRoot)
     process.stdout.write(`${commitResult.committed ? green(commitResult.message) : commitResult.message}\n`)
+    if (commitResult.failed) {
+      console.error(red('The install is written and staged but not committed. Fix what the hook named, then commit.'))
+      return 1
+    }
 
     process.stdout.write(
       stepHeader(
         5,
         'Refusal-then-fix proof',
-        'Runs a real broken commit through the hook just installed, shows it get refused, fixes it, and cleans up — proves the install actually works. Recommended, defaults to Y.'
+        'Tries a commit with a badly formed message against the hook just installed, shows it get refused, fixes it, and cleans up — proves the install actually works. Recommended, defaults to Y.'
       )
     )
     const ranDemoBreak = await autoConfirm(

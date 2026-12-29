@@ -205,6 +205,10 @@ Each writer of a run has its own numbered segments, so two processes never write
 
 A run id that is not safe as a file-name part is written as `unresolved`.
 
+A local copy is never written inside a repository. A process started outside any checkout names its own folder as the repository root, and from the home folder that root holds the runtime folder; with no `.git` entry at or above the root there is no repository to keep the records out of, and they are written.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:if (inside(target, physicalRoot) && inCheckout(physicalRoot)) -->
+
 A writer keeps at most one open file per signal: a run that alternates spans and events appends to the same traces file and the same logs file, and a signal moves to a new file only when its file would pass 8 MiB, after a failed write, or when its file is missing. Before each append the writer checks the file at its path. When the file is missing, the record that finds it so is saved in a new file, with nothing reported, and later records of that signal follow it there; a reader reports the missing file's index and the sequence numbers that were only in it (§ 6). A link, a replaced file or a file whose size changed at that path is refused: that one record is not written, the failure goes to `onError`, the file found there is left as it is, and the signal's next record starts a new file. The other signal's file is not affected. Both signals share the writer's index counter, which advances only when a file is created, so a writer's files are numbered without a gap; record order is each record's sequence number, never file order. A copy written before this rule moved to the next index on every signal change too, and reads the same way.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:const active = new Map<Signal, Segment>() -->
