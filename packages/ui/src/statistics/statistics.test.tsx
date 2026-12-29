@@ -17,9 +17,10 @@ describe('the opened answer', () => {
   if (!detail) throw new Error('the demo has no first answer')
   const markup = renderToStaticMarkup(<StatisticsAnswerPage detail={detail} links={links} />)
 
-  test('lists its keys as buttons in a named group, one of them pressed, and never as table rows', () => {
-    expect(markup).not.toMatch(/role="(?:table|row|columnheader)"/)
-    expect(markup).toContain(`role="group" aria-label="${detail.tableLabel}"`)
+  test('lists its keys in a named table, each a button that picks its row, one of them pressed', () => {
+    const table = markup.match(/<table[^>]*>/g)?.find((tag) => tag.includes(`aria-label="${detail.tableLabel}"`))
+    expect(table).toBeDefined()
+    for (const { label } of detail.columns) expect(markup).toMatch(new RegExp(`<th[^>]*>${label}</th>`))
     expect(markup.match(/<button[^>]*aria-pressed="(?:true|false)"/g)).toHaveLength(detail.rows.length)
     expect(markup.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(1)
   })
@@ -51,6 +52,20 @@ describe('the board', () => {
     expect(markup).toContain('0.49.0, 0.50.0')
     expect(markup.replace(/<!-- -->/g, '')).toContain('not recorded in 1 run<')
     expect(markup).toContain('>not recorded<')
+  })
+
+  test('says a count over a thousand whole in its bar, and how old a kept reading is at its foot', () => {
+    const demo = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+    if (demo.kind !== 'answers') throw new Error('the demo has answers')
+    const picture = {
+      ...demo,
+      coverage: { ...demo.coverage, used: 1204 },
+      footLine: 'Read 5m ago; newer runs are being read.'
+    }
+    const html = renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} />)
+    const bar = html.slice(html.indexOf('data-slot="statistics-head"'), html.indexOf('</section>'))
+    expect(bar).toContain('1,204 runs')
+    expect(html).toContain('Read 5m ago; newer runs are being read.')
   })
 
   test('says a fixed period in words and offers no choice of one', () => {

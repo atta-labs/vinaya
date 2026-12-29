@@ -15,16 +15,13 @@ import {
   type StatisticsShown,
   type StatisticsView
 } from '@vinaya/statistics'
+import { ScreenBar } from '../brain/screen-bar'
 import {
-  Frame,
-  FrameSurface,
-  Heading,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Text,
   Toggle,
   ToggleGroup,
   ToggleGroupItem
@@ -40,12 +37,7 @@ const CHIP = 'flex-none rounded-full px-3.5 text-foreground'
 function PeriodMenu({ period, onChange }: { period: StatisticsPeriod; onChange: (period: StatisticsPeriod) => void }) {
   return (
     <Select<string> value={period} onValueChange={(value) => onChange(value as StatisticsPeriod)}>
-      <SelectTrigger
-        size='sm'
-        aria-label='Period'
-        className='w-full @min-[701px]:w-auto'
-        data-statistics-control='period'
-      >
+      <SelectTrigger size='sm' aria-label='Period' data-statistics-control='period'>
         <SelectValue>{() => STATISTICS_PERIOD_LABELS[period]}</SelectValue>
       </SelectTrigger>
       <SelectContent aria-label='Period'>
@@ -59,9 +51,27 @@ function PeriodMenu({ period, onChange }: { period: StatisticsPeriod; onChange: 
   )
 }
 
+/** The kind of work as a list, for a narrower window, where the switch would take a row of its own. */
+function KindMenu({ kind, onChange }: { kind: StatisticsKind; onChange: (kind: StatisticsKind) => void }) {
+  return (
+    <Select<string> value={kind} onValueChange={(value) => onChange(value as StatisticsKind)}>
+      <SelectTrigger size='sm' aria-label='Kind of work' className='@min-[1201px]:hidden'>
+        <SelectValue>{() => KIND_LABELS[kind]}</SelectValue>
+      </SelectTrigger>
+      <SelectContent aria-label='Kind of work'>
+        {STATISTICS_KINDS.map((value) => (
+          <SelectItem key={value} value={value}>
+            {KIND_LABELS[value]}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
 type StatisticsTopic = StatisticsShown['topic']
 
-/** The topic choice as a list, for a screen too narrow for the chips. */
+/** The topic choice as a list, for a screen too narrow for the words. */
 function TopicMenu({ topic, onChange }: { topic: StatisticsTopic; onChange: (topic: StatisticsTopic) => void }) {
   const options = [{ id: null, title: 'All' }, ...STATISTICS_TOPICS]
   const title = options.find((option) => option.id === topic)?.title ?? 'All'
@@ -70,12 +80,7 @@ function TopicMenu({ topic, onChange }: { topic: StatisticsTopic; onChange: (top
       value={title}
       onValueChange={(value) => onChange(options.find((o) => o.title === value)?.id ?? null)}
     >
-      <SelectTrigger
-        size='sm'
-        aria-label='Topic'
-        className='w-full @min-[701px]:hidden'
-        data-statistics-control='topic'
-      >
+      <SelectTrigger size='sm' aria-label='Topic' className='@min-[1201px]:hidden' data-statistics-control='topic'>
         <SelectValue>{() => (topic === null ? 'All topics' : title)}</SelectValue>
       </SelectTrigger>
       <SelectContent aria-label='Topic'>
@@ -107,12 +112,7 @@ function ProjectMenu({
       value={project ?? ALL_PROJECTS}
       onValueChange={(value) => onChange(value === ALL_PROJECTS ? null : value)}
     >
-      <SelectTrigger
-        size='sm'
-        aria-label='Project'
-        className='w-full @min-[701px]:w-auto'
-        data-statistics-control='project'
-      >
+      <SelectTrigger size='sm' aria-label='Project' data-statistics-control='project'>
         <SelectValue>{() => project ?? 'All projects'}</SelectValue>
       </SelectTrigger>
       <SelectContent aria-label='Project'>
@@ -128,8 +128,8 @@ function ProjectMenu({
 }
 
 /**
- * The head of the board: its name and what it read, the view switch, then the kind of work, the topics and the filters
- * that change what is read. Vibe issues have no line and no topics, so neither is offered there.
+ * The board's bar: its name and what it read, the kind of work, the topics, the filters that change what is read and the
+ * view switch. Vibe issues have no line and no topics, so neither is offered there.
  */
 export function StatisticsHead({
   filters,
@@ -160,125 +160,119 @@ export function StatisticsHead({
   picture?: boolean
 }) {
   const vibe = shown.kind === 'vibe'
+  const topics = !vibe && !picture
+  // `365 runs since 0.49.0`: a narrower window has room for the count alone
+  const said = (summary ?? fixedPeriod)?.split(', ')[0] ?? ''
+  const [, count = said, when = ''] = summary ? (/^([\d,]+ \w+) (.*)$/.exec(said) ?? []) : []
   return (
-    <section aria-label='Views and filters' data-slot='statistics-head'>
-      <Frame>
-        <FrameSurface className='flex flex-col gap-3.5 py-3 pr-3 pl-5'>
-          <div className='flex flex-wrap items-center gap-3'>
-            <div className='min-w-0 flex-1 basis-64'>
-              <Heading level={1} plain={picture} size='xl' weight='semibold' tone='foreground' className='m-0'>
-                Statistics
-              </Heading>
-              {summary ? (
-                <Text size='md' tone='muted' className='m-0'>
-                  {summary}
-                </Text>
-              ) : null}
-              {fixedPeriod && !summary ? (
-                <Text size='md' tone='muted' className='m-0' data-statistics-period='fixed'>
-                  {fixedPeriod}
-                </Text>
-              ) : null}
-            </div>
-            <ToggleGroup
-              type='single'
-              variant='outline'
-              size='sm'
-              // a picture shows one view and offers no other
-              className={picture ? 'hidden' : 'w-full @min-[701px]:w-auto [&>*]:flex-1'}
-              aria-label='View'
-              value={shown.view}
-              onValueChange={(view) => onShownChange({ ...shown, view: view as StatisticsView })}
+    <ScreenBar
+      title='Statistics'
+      summary={
+        summary || fixedPeriod ? (
+          // the bar says it up to its date; the foot of the board says all of it
+          <span data-statistics-period={fixedPeriod ? 'fixed' : undefined}>
+            {count}
+            {when ? <span className='@max-[1201px]:hidden'> {when}</span> : null}
+          </span>
+        ) : undefined
+      }
+      picture={picture}
+      data-slot='statistics-head'
+      filters={
+        <>
+          {hasVibe && !picture ? (
+            <KindMenu kind={shown.kind} onChange={(kind) => onShownChange({ ...shown, kind, picked: null })} />
+          ) : null}
+          {/* no room for the topics' words: one menu holds them, beside the other filters */}
+          {topics ? (
+            <TopicMenu topic={shown.topic} onChange={(topic) => onShownChange({ ...shown, topic, picked: null })} />
+          ) : null}
+          {fixedPeriod ? null : (
+            <PeriodMenu period={filters.period} onChange={(period) => onFiltersChange({ ...filters, period })} />
+          )}
+          {!vibe && projects && projects.length > 0 ? (
+            <ProjectMenu
+              project={filters.project ?? null}
+              projects={projects}
+              onChange={(project) => {
+                const { project: _dropped, ...rest } = filters
+                onFiltersChange(project === null ? rest : { ...rest, project })
+              }}
+            />
+          ) : null}
+        </>
+      }
+      // a picture shows one view and offers no other
+      view={
+        picture ? undefined : (
+          <ToggleGroup
+            type='single'
+            variant='outline'
+            size='sm'
+            aria-label='View'
+            value={shown.view}
+            onValueChange={(view) => onShownChange({ ...shown, view: view as StatisticsView })}
+          >
+            {STATISTICS_VIEWS.map((view) => (
+              <ToggleGroupItem key={view} value={view}>
+                {VIEW_LABELS[view]}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        )
+      }
+    >
+      {hasVibe && !picture ? (
+        <ToggleGroup
+          type='single'
+          variant='outline'
+          size='sm'
+          aria-label='Kind of work'
+          className='@max-[1201px]:hidden'
+          value={shown.kind}
+          onValueChange={(kind) => onShownChange({ ...shown, kind: kind as StatisticsKind, picked: null })}
+        >
+          {STATISTICS_KINDS.map((kind) => (
+            <ToggleGroupItem key={kind} value={kind}>
+              {KIND_LABELS[kind]}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      ) : null}
+      {topics ? (
+        <div role='group' aria-label='Topic' className='-mx-1.5 hidden items-center gap-2 @min-[1201px]:flex'>
+          {[{ id: null, title: 'All' }, ...STATISTICS_TOPICS].map((topic) => (
+            <Toggle
+              key={topic.title}
+              variant='text'
+              className='h-13'
+              pressed={shown.topic === topic.id}
+              onPressedChange={() => onShownChange({ ...shown, topic: topic.id, picked: null })}
             >
-              {STATISTICS_VIEWS.map((view) => (
-                <ToggleGroupItem key={view} value={view}>
-                  {VIEW_LABELS[view]}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </div>
-          {/* a picture keeps one row of filters: the process chips, and the period at its end */}
-          <div className={picture ? 'flex flex-row-reverse flex-wrap items-center justify-between gap-3' : 'contents'}>
-            <div className='flex flex-wrap items-center gap-3'>
-              {hasVibe && !picture ? (
-                <ToggleGroup
-                  type='single'
-                  variant='outline'
-                  size='sm'
-                  aria-label='Kind of work'
-                  // on a phone the two kinds share the row in halves
-                  className='w-full @min-[701px]:w-auto [&>*]:flex-1'
-                  value={shown.kind}
-                  onValueChange={(kind) => onShownChange({ ...shown, kind: kind as StatisticsKind, picked: null })}
-                >
-                  {STATISTICS_KINDS.map((kind) => (
-                    <ToggleGroupItem key={kind} value={kind}>
-                      {KIND_LABELS[kind]}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-              ) : null}
-              {vibe || picture ? null : (
-                <div role='group' aria-label='Topic' className='hidden flex-wrap gap-2 @min-[701px]:flex'>
-                  {[{ id: null, title: 'All' }, ...STATISTICS_TOPICS].map((topic) => (
-                    <Toggle
-                      key={topic.title}
-                      variant='chip'
-                      size='sm'
-                      className={CHIP}
-                      pressed={shown.topic === topic.id}
-                      onPressedChange={() => onShownChange({ ...shown, topic: topic.id, picked: null })}
-                    >
-                      {topic.title}
-                    </Toggle>
-                  ))}
-                </div>
-              )}
-              <div className='grid w-full auto-cols-fr grid-flow-col gap-2 @min-[701px]:ml-auto @min-[701px]:flex @min-[701px]:w-auto @min-[701px]:flex-wrap @min-[701px]:items-center'>
-                {/* a phone has no room for the topic chips: one menu holds them, beside the other filters */}
-                {vibe || picture ? null : (
-                  <TopicMenu
-                    topic={shown.topic}
-                    onChange={(topic) => onShownChange({ ...shown, topic, picked: null })}
-                  />
-                )}
-                {fixedPeriod ? null : (
-                  <PeriodMenu period={filters.period} onChange={(period) => onFiltersChange({ ...filters, period })} />
-                )}
-                {!vibe && projects && projects.length > 0 ? (
-                  <ProjectMenu
-                    project={filters.project ?? null}
-                    projects={projects}
-                    onChange={(project) => {
-                      const { project: _dropped, ...rest } = filters
-                      onFiltersChange(project === null ? rest : { ...rest, project })
-                    }}
-                  />
-                ) : null}
-              </div>
-            </div>
-            {processChips ? (
-              <div role='group' aria-label='Process' className='flex flex-wrap gap-2'>
-                {STATISTICS_PROCESSES.map((process) => (
-                  <Toggle
-                    key={process}
-                    variant='chip'
-                    size='sm'
-                    className={CHIP}
-                    pressed={filters.process === process}
-                    onPressedChange={(pressed) => {
-                      if (pressed) onFiltersChange({ ...filters, process })
-                    }}
-                  >
-                    {STATISTICS_PROCESS_LABELS[process]}
-                    {processRuns ? <span>{countText(processRuns[process])}</span> : null}
-                  </Toggle>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </FrameSurface>
-      </Frame>
-    </section>
+              {topic.title}
+            </Toggle>
+          ))}
+        </div>
+      ) : null}
+      {processChips ? (
+        <div role='group' aria-label='Process' className='flex flex-wrap gap-2'>
+          {STATISTICS_PROCESSES.map((process) => (
+            <Toggle
+              key={process}
+              variant='chip'
+              size='sm'
+              className={CHIP}
+              pressed={filters.process === process}
+              onPressedChange={(pressed) => {
+                if (pressed) onFiltersChange({ ...filters, process })
+              }}
+            >
+              {STATISTICS_PROCESS_LABELS[process]}
+              {processRuns ? <span>{countText(processRuns[process])}</span> : null}
+            </Toggle>
+          ))}
+        </div>
+      ) : null}
+    </ScreenBar>
   )
 }

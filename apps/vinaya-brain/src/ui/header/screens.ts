@@ -1,5 +1,7 @@
+import type { BrainScreenName } from '@vinaya/ui'
+
 /** Vinaya Brain's screens, in the order the header shows them; Brain opens on Mission Control. */
-export const BRAIN_SCREENS: readonly { label: string; href: string }[] = [
+export const BRAIN_SCREENS: readonly { label: BrainScreenName; href: string }[] = [
   { label: 'Mission Control', href: '/mission-control' },
   { label: 'Statistics', href: '/statistics' },
   { label: 'Findings', href: '/findings' },

@@ -854,21 +854,37 @@ function Choice({
   now,
   value,
   onValueChange,
+  plain = false,
   children
 }: {
   name: string
   now?: string
+  /** The name in the ink of a heading with what is picked beside it, for a window; else small, as a popup's label. */
+  plain?: boolean
   value: string | null
   onValueChange: (value: string) => void
   children: React.ReactNode
 }) {
   return (
     <div className='flex flex-col gap-1.5'>
-      <div aria-hidden className='flex items-baseline justify-between gap-4'>
-        <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
-          {name}
-        </Text>
-        <Text as='span' family='sans' size='sm' weight='medium' tone='foreground' data-now>
+      <div aria-hidden className={cn('flex items-baseline', plain ? 'gap-2' : 'justify-between gap-4')}>
+        {plain ? (
+          <Text as='span' size='sm' weight='semibold' tone='foreground'>
+            {name}
+          </Text>
+        ) : (
+          <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+            {name}
+          </Text>
+        )}
+        <Text
+          as='span'
+          family='sans'
+          size='sm'
+          weight={plain ? 'normal' : 'medium'}
+          tone={plain ? 'muted' : 'foreground'}
+          data-now
+        >
           {now}
         </Text>
       </div>
@@ -967,11 +983,14 @@ function HexOption({
  */
 export function AppearanceRows({
   themes = [],
-  onSurfacePick
+  onSurfacePick,
+  plain
 }: {
   themes?: CMSTheme[]
   /** Told before a picked surface fades in. */
   onSurfacePick?: () => void
+  /** Each row's name as a window's own heading, not a popup's small label. */
+  plain?: boolean
 }) {
   const { theme } = useTheme()
   const scheme = useScheme()
@@ -981,7 +1000,7 @@ export function AppearanceRows({
   return (
     <>
       {themes.length > 1 && theme ? (
-        <Choice name='Theme' now={theme.name} {...radio}>
+        <Choice plain={plain} name='Theme' now={theme.name} {...radio}>
           {themes.map((each) => {
             const picked = each._id === theme._id
             return (
@@ -995,6 +1014,7 @@ export function AppearanceRows({
         </Choice>
       ) : null}
       <Choice
+        plain={plain}
         name='Surface'
         now={SURFACES.find(({ id }) => id === surface.picked)?.name}
         value={surface.picked}
@@ -1011,6 +1031,7 @@ export function AppearanceRows({
         ))}
       </Choice>
       <Choice
+        plain={plain}
         name='Scheme'
         now={SCHEMES.find(({ id }) => id === scheme)?.name}
         value={scheme}
