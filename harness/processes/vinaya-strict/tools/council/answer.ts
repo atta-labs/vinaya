@@ -181,7 +181,9 @@ export function citationErrors(citation: Citation, binding: InvestigationBinding
       }
       const lines = binding.lineCount(path)
       if (lines === null) return [`${citation.path} is not a file of the commit`]
-      if (citation.lineEnd > lines) return [`${citation.path}:${citation.lineEnd} is past the file's ${lines} lines`]
+      // An empty file has no line, so it is cited as line 1 to 1.
+      if (citation.lineEnd > Math.max(lines, 1))
+        return [`${citation.path}:${citation.lineEnd} is past the file's ${lines} lines`]
       return []
     }
   }

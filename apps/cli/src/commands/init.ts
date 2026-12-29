@@ -12,6 +12,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_VENDORS, type AgentVendor, isAgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
 import {
+  AUTO_APPROVE_NOTE,
   buildInitOps,
   CONFIG_PATH,
   type HookDir,
@@ -181,6 +182,10 @@ export function renderNextSteps(plan: InstallPlan, branch: { current: string | n
       const line = POINTER_LINES[e.op.path]
       if (line !== undefined) notes.push(`Your ${e.op.path} was not changed. Add this line to it: ${line}`)
     }
+  }
+  // Only for the file this run creates: a configuration that was already there is left as it was.
+  if (plan.entries.some((e) => e.kind === 'create-file' && e.op.path === CONFIG_PATH && e.action === 'create')) {
+    notes.push(AUTO_APPROVE_NOTE)
   }
   // Each file by its path, never a whole folder: a folder can hold a file of the person's own that must not be staged.
   const paths = new Set<string>()

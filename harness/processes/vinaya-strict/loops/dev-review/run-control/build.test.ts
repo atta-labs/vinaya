@@ -20,7 +20,8 @@ import {
 } from './build.js'
 import { BatchHeldDifferentlyError } from './batch-record.js'
 import { draftFilePath, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store.js'
-import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
+import { refusalFindings, WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
+import { findingsRefusal } from '@harness/workflow/thinking/planner/tools/planner-tools.js'
 import type { BuildStopKind } from './start-refusal.js'
 
 const DOCUMENT = '# Export\n\n- A reader exports a list as a file.\n- The export runs at night.\n'
@@ -83,6 +84,8 @@ type World = {
     checkError: string | null
     reviewFindings: { task: number | null; question: number; resolution: string; needsPerson?: boolean }[]
     reviewError: string | null
+    /** The reasons the next review rounds are lost for, one each. */
+    reviewLosses: string[]
     batchError: string | null
     publishError: string | null
     writeBeforeRefusal: boolean
@@ -100,6 +103,10 @@ type World = {
   judged: (string | undefined)[]
 }
 
+/** The coordinator's message for a review lost for `reason`. */
+const lostWords = (reason: string): string =>
+  `the round on claude-code produced no review (${reason}): the detail. It is not counted.`
+
 function world(over: Partial<BuildDeps> = {}): World {
   const plan: World['plan'] = { draft: null }
   const calls: string[] = []
@@ -112,6 +119,7 @@ function world(over: Partial<BuildDeps> = {}): World {
     checkError: null,
     reviewFindings: [],
     reviewError: null,
+    reviewLosses: [],
     batchError: null,
     publishError: null,
     writeBeforeRefusal: true,
@@ -178,6 +186,8 @@ function world(over: Partial<BuildDeps> = {}): World {
           calls.push(args.by === undefined ? tool : `${tool} by=${args.by}`)
           if (tool === 'plan_review_start') {
             if (answers.reviewError !== null) return refusal(answers.reviewError)
+            const lostReview = answers.reviewLosses.shift()
+            if (lostReview) return { ...refusal(lostWords(lostReview)), lostReview }
             const usageLimit = answers.reviewLimits.shift()
             if (usageLimit) return { ...refusal('the round produced no review (usage_limit)'), usageLimit }
             judged.push(draft.scopeDocument)
@@ -1918,7 +1928,7 @@ describe('build corrects its own plan', () => {
 const TEMPLATE_FILE = join(import.meta.dir, '..', '..', '..', 'artifacts', 'templates', 'issue-rationale-template.md')
 const COMPLETE = 'the complete form every task body of the plan is written in'
 const REPAIR = 'lets the Planner correct'
-const BY_HAND = 'A coding agent with the Planner role can correct the stored plan'
+const BY_HAND = 'To have the stored plan corrected, '
 const REFUSED = 'task 1: no Surface'
 
 describe('the Planner gets the task form', () => {
@@ -2436,4 +2446,111 @@ describe('a build and an agent\u2019s usage limit', () => {
     expect(w.calls.filter((call) => call === 'plan_review_start')).toHaveLength(1)
     expect(w.records).toEqual([[TRANCHE, 'checkout_not_current']])
   })
+})
+
+describe('a lost plan review', () => {
+  const starts = (w: World) => w.calls.filter((call) => call === 'plan_review_start').length
+  const printing = () => {
+    const printed: string[] = []
+    return { w: world({ out: (line) => printed.push(line) }), printed }
+  }
+
+  it('is read as lost from the refusal written as text the way the tool server writes it', () => {
+    const { detail } = findingsRefusal([
+      { check: 'plan-review', message: lostWords('malformed'), recovery: 'Again.', lostReview: 'malformed' }
+    ])
+    expect(refusalFindings(detail)).toEqual({ findings: [lostWords('malformed')], lostReview: 'malformed' })
+  })
+
+  for (const reason of ['malformed', 'incomplete', 'unverified', 'stale', 'rejected', 'wrong_role']) {
+    it(`starts one more review after an answer lost as ${reason}, and ends as an approval does`, async () => {
+      const { w, printed } = printing()
+      w.answers.reviewLosses = [reason]
+      const result = await first(w)
+      expect(result.kind, result.message).toBe('stopped')
+      expect(result.message).toContain('Fingerprint:')
+      expect(starts(w)).toBe(2)
+      expect(planners(w)).toBe(1)
+      expect(printed.join('\n')).toContain(`was lost: ${lostWords(reason)}`)
+      expect(printed).toContain(`Plan review round 1 of \`${TRANCHE}\`: 0 findings, approved.`)
+      expect(w.records).toEqual([])
+    })
+  }
+
+  const stopsAsLost = async (losses: string[], reviews: number) => {
+    const { w } = printing()
+    w.answers.reviewLosses = [...losses]
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(starts(w)).toBe(reviews)
+    expect(result.message).toContain(`was lost: ${lostWords(losses.at(-1) as string)}`)
+    expect(result.message).toContain('The plan itself was not judged')
+    expect(result.message).toContain(`vinaya build ${FILE} --agent codex`)
+    expect(result.message).not.toContain('When it is fixed')
+    expect(w.records).toEqual([[TRANCHE, 'review_failed']])
+  }
+
+  it('stops as lost after a second unusable answer', () => stopsAsLost(['malformed', 'unverified'], 2))
+
+  it('stops as lost when the second review is lost for another reason', () =>
+    stopsAsLost(['incomplete', 'timed_out'], 2))
+
+  for (const reason of ['missing', 'timed_out', 'context_exhausted', 'provider_error', 'cancelled', 'unstaged']) {
+    it(`repeats no review lost as ${reason}`, () => stopsAsLost([reason], 1))
+  }
+
+  it('waits out a usage limit the repeated review meets', async () => {
+    let now = 0
+    const w = world({
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms
+      }
+    })
+    w.answers.reviewLosses = ['malformed']
+    const seat = w.deps.planner
+    w.deps.planner = (...args) => {
+      const inner = seat(...args)
+      return {
+        ...inner,
+        call: async (tool, input) => {
+          const answer = await inner.call(tool, input)
+          // The limit is met by the review after the lost one.
+          if (tool === 'plan_review_start' && !answer.ok && 'lostReview' in answer) {
+            w.answers.reviewLimits = [{ agent: 'claude', resetAtMs: 1000 }]
+          }
+          return answer
+        }
+      }
+    }
+    const result = await first(w)
+    expect(result.message).toContain('Fingerprint:')
+    expect(starts(w)).toBe(3)
+    expect(now).toBeGreaterThan(0)
+  })
+
+  it('does not repeat a refused start', async () => {
+    const w = world()
+    w.answers.reviewError = 'review has stopped for lack of progress'
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(starts(w)).toBe(1)
+    expect(result.message).toContain('When it is fixed')
+  })
+})
+
+describe('a stop on findings names the next step', () => {
+  for (const [agent, how] of [
+    ['claude', 'open the Planner in Claude Code with `/vinaya planner`'],
+    ['codex', 'open the Planner in Codex with the installed skill `vinaya-planner`']
+  ] as const) {
+    it(`for a build on ${agent}`, async () => {
+      const w = world()
+      w.answers.reviewFindings = [{ task: 1, question: 2, resolution: 'name a check' }]
+      const result = await first(w, agent)
+      expect(result.message).toContain(how)
+      expect(result.message).toContain(`then, as your next message, ask it to correct the stored plan \`${TRANCHE}\``)
+      expect(result.message).toContain(`\`vinaya build ${FILE} --agent ${agent}\``)
+    })
+  }
 })

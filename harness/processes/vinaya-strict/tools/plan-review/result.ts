@@ -343,7 +343,9 @@ export function evidenceErrors(evidence: PlanReviewEvidence, binding: PlanReview
       }
       const lines = binding.lineCount(evidence.path)
       if (lines === null) return [`${evidence.path} does not exist at revision ${binding.draft.revision}`]
-      if (evidence.lineEnd > lines) return [`${evidence.path}:${evidence.lineEnd} is past the file's ${lines} lines`]
+      // An empty file has no line, so it is cited as line 1 to 1.
+      if (evidence.lineEnd > Math.max(lines, 1))
+        return [`${evidence.path}:${evidence.lineEnd} is past the file's ${lines} lines`]
       return []
     }
     case 'scope': {

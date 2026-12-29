@@ -25,7 +25,15 @@ export type LimitMet = { agent: 'claude' | 'codex'; resetAtMs: number | null }
 /** One answer of the Planner's tool server: the tool's result, or the refusal's message and every finding it carries. */
 export type PlannerCall =
   | { ok: true; result: Record<string, unknown> }
-  | { ok: false; message: string; findings?: readonly string[]; busy?: true; usageLimit?: LimitMet }
+  | {
+      ok: false
+      message: string
+      findings?: readonly string[]
+      busy?: true
+      usageLimit?: LimitMet
+      /** Why a plan review round produced no review. */
+      lostReview?: string
+    }
 
 /** A connection to the Planner's tool server, over which the command calls the real planner operations. */
 export type PlannerSeatClient = {
@@ -48,6 +56,17 @@ export class UsageLimitRefusal extends Refusal {
     readonly limit: LimitMet
   ) {
     super(message, 'usage_limit')
+  }
+}
+/** A plan review round that produced no review: `said` is the tool's own account, `reason` why it was lost. */
+export class LostReviewRefusal extends Refusal {
+  constructor(
+    message: string,
+    readonly said: string,
+    readonly reason: string,
+    stop?: Refusal['stop']
+  ) {
+    super(message, stop)
   }
 }
 export const refuse = (message: string, stop?: Refusal['stop']): never => {
@@ -89,16 +108,28 @@ function limitOf(value: unknown): LimitMet | null {
 
 /**
  * What a refusal's `detail` lists as JSON: the messages of its findings, or none when it lists none, whether one says
- * another operation holds the plan, and the usage limit one of them names.
+ * another operation holds the plan, the usage limit one of them names and why a plan review was lost.
  */
-export function refusalFindings(detail: unknown): { findings: string[]; busy?: true; usageLimit?: LimitMet } {
+export function refusalFindings(detail: unknown): {
+  findings: string[]
+  busy?: true
+  usageLimit?: LimitMet
+  lostReview?: string
+} {
   try {
-    const listed = JSON.parse(String(detail)) as { message?: unknown; busy?: unknown; usageLimit?: unknown }[]
+    const listed = JSON.parse(String(detail)) as {
+      message?: unknown
+      busy?: unknown
+      usageLimit?: unknown
+      lostReview?: unknown
+    }[]
     if (!Array.isArray(listed)) return { findings: [] }
     const findings = listed.map((f) => String(f?.message ?? '')).filter((m) => m !== '')
     const usageLimit = listed.map((f) => limitOf(f?.usageLimit)).find((limit) => limit !== null)
+    const lostReview = listed.map((f) => f?.lostReview).find((reason) => typeof reason === 'string')
     return {
       findings,
+      ...(lostReview === undefined ? {} : { lostReview }),
       ...(listed.some((f) => f?.busy === true) ? { busy: true as const } : {}),
       ...(usageLimit ? { usageLimit } : {})
     }
@@ -196,6 +227,7 @@ export async function callPlanner(
   }
   if (answer.ok) return answer.result
   if (answer.usageLimit) throw new UsageLimitRefusal(refusalText(what, answer), answer.usageLimit)
+  if (answer.lostReview) throw new LostReviewRefusal(refusalText(what, answer), answer.message, answer.lostReview, stop)
   return refuse(refusalText(what, answer), answer.busy ? 'unrecorded' : stop)
 }
 

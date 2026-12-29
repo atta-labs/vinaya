@@ -132,6 +132,31 @@ describe('vinaya upgrade', () => {
     expect(out).toContain('already current')
   })
 
+  for (const [name, planning] of [
+    ['without the key', undefined],
+    ['with false', { autoApprove: false }]
+  ] as const) {
+    it(`leaves planning.autoApprove of an existing configuration ${name} as it was`, async () => {
+      writeFileSync(join(root, CONFIG_PATH), JSON.stringify(planning ? { planning } : {}))
+      await captureStdout(() => runInit(['--yes'], initDeps()))
+      // Something for upgrade to regenerate, so it rewrites the configuration rather than finding nothing to do.
+      const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
+      cfg.managed.files.push(TASK_LOG_COLLECTOR_WORKFLOW_PATH)
+      writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(cfg, null, 2)}\n`)
+      mkdirSync(join(root, '.github/workflows'), { recursive: true })
+      writeFileSync(join(root, TASK_LOG_COLLECTOR_WORKFLOW_PATH), '# stale collector workflow\n')
+
+      let rc = -1
+      await captureStdout(async () => {
+        rc = await runUpgrade(['--yes'], upgradeDeps())
+      })
+      expect(rc).toBe(0)
+      const after = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
+      expect(after.managed.files).not.toContain(TASK_LOG_COLLECTOR_WORKFLOW_PATH)
+      expect(after.planning).toEqual(planning)
+    })
+  }
+
   it('removes a stale generated agent skill for a retired role, dropping it from the manifest', async () => {
     await runInit(['--yes'], initDeps())
 

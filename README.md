@@ -46,7 +46,7 @@ Three settings in `vinaya.config.json` let the factory go on without you:
 
 | Setting | When it is set | Default |
 |---|---|---|
-| `planning.autoApprove` | `vinaya build` approves a plan that passed its check and its review, and starts building it | Off |
+| `planning.autoApprove` | `vinaya build` approves a plan that passed its check and its review, and starts building it | On in a new project; off when the key is absent |
 | `factoryMode` | Vinaya merges a pull request once every condition holds | Off |
 | `council.automatic` | Vinaya starts investigations of findings by itself, up to a daily limit you set | Not set |
 
@@ -64,11 +64,15 @@ vinaya build spec.md --agent claude        # or codex: plan it, review the plan,
 vinaya build --approve <fingerprint>       # publish the tasks and start building them
 ```
 
-With `planning.autoApprove` on, the first command is enough. It corrects its own plan when the check or
-the review finds a problem, moves your checkout forward if the default branch moved and that is safe, then
-publishes the tasks and starts them. With `factoryMode` on as well, the document goes to merged code
-without a planned stop. The command still stops when a finding needs a person or the plan stays blocked.
-Your GitHub login must be on the `principals` list.
+In a new project the first command is enough: `vinaya init` writes `planning.autoApprove` as `true` into
+the `vinaya.config.json` it creates, and `false` turns it off. A project that already has that file keeps
+what it says, and turns the setting on by adding the key.
+
+With the setting on, the first command corrects its own plan when the check or the review finds a problem,
+moves your checkout forward if the default branch moved and that is safe, then publishes the tasks and
+starts them. With `factoryMode` on as well, the document goes to merged code without a planned stop. The
+command still stops when a finding needs a person or the plan stays blocked. Your GitHub login must be on
+the `principals` list.
 
 If the agent reaches its usage limit, the command waits for the reset and goes on by itself. When the
 reset time is not known, it stops and names the command that continues it.
