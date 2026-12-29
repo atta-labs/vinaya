@@ -624,6 +624,37 @@ describe('the Log server', () => {
     }
   )
 
+  test('a route switch preserves the former server summary across later collects', async () => {
+    const { folder, storeDir, server, store, traceId } = pendingWithLocalStart()
+    await collectSummaries({ folder, storeDir, server })
+    const summary = await store.get(traceId)
+    expect(summary?.agentClockMs).toEqual({ known: true, value: 4000 })
+
+    const replacement = fakeRoute()
+    replacement.add('started', 'run-b', startedDocument('run-b', 'w3'))
+    const nextServer = { ...replacement.server(), recordsUrl: 'https://other.example/v1/repos/o/r/otlp/records' }
+    const options = { folder, storeDir, server: nextServer }
+    await collectSummaries(options)
+    expect(replacement.requests[0]).toMatchObject({ after: 0, run: null })
+    expect(replacement.requests.some((request) => request.run === 'run-a')).toBe(false)
+    expect(await store.position()).toMatchObject({ route: nextServer.recordsUrl, after: 1, pending: ['run-b'] })
+    expect(await store.get(traceId)).toEqual(summary)
+
+    await collectSummaries({ folder, storeDir })
+    expect(await store.get(traceId)).toEqual(summary)
+
+    replacement.requests.length = 0
+    await collectSummaries(options)
+    expect(replacement.requests).toEqual([{ after: 1, run: null, authorization: 'Bearer good' }])
+    expect(await store.get(traceId)).toEqual(summary)
+    expect(await store.position()).toMatchObject({ pending: ['run-b'], pendingFromOtherRoutes: ['run-a'] })
+
+    writeFolderFile(folder, 'run-a', 'traces', runSpanDocument('run-a', 'w1'))
+    await collectSummaries(options)
+    expect((await store.get(traceId))?.finished).toBe(true)
+    expect((await store.position())?.pendingFromOtherRoutes).toBeUndefined()
+  })
+
   test('an unfinished run without news leaves pending when the local copy finishes it', async () => {
     const { folder, storeDir, route, server, store, traceId } = pendingWithLocalStart()
     await collectSummaries({ folder, storeDir, server })

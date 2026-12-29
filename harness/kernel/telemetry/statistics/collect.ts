@@ -413,7 +413,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
   const batchesCollected = await store.batchesCollected()
   const saved = await store.position()
   // The local copy may hold only part of a pending run, even when the collect has no server.
-  const pendingLocally = new Set(saved?.pending)
+  const pendingLocally = new Set([...(saved?.pending ?? []), ...(saved?.pendingFromOtherRoutes ?? [])])
 
   async function keep(summary: RunSummary, stored: RunSummary | null, whole: boolean): Promise<void> {
     // Records without the run's started event are part of the run at most: what is stored stays.
@@ -495,13 +495,16 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       for (const { runId, summary } of read.reads) {
         if (!summary.finished) pending.add(runId)
       }
-      for (const runId of pending) {
+      const pendingFromOtherRoutes: string[] = []
+      for (const runId of new Set([...pending, ...pendingLocally])) {
         if ((await store.get(traceIdFor(runId)))?.finished === true) pending.delete(runId)
+        else if (!pending.has(runId)) pendingFromOtherRoutes.push(runId)
       }
       await store.savePosition({
         route: options.server.recordsUrl,
         after: read.after,
         pending: [...pending],
+        ...(pendingFromOtherRoutes.length > 0 ? { pendingFromOtherRoutes } : {}),
         ...(read.unavailable.length > 0 ? { unavailable: { version: SUMMARY_VERSION, runs: read.unavailable } } : {})
       })
       server = { state: 'read', after: read.after }
