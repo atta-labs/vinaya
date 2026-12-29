@@ -1,5 +1,30 @@
 # @attalabs/vinaya-log-sdk
 
+## 0.51.0
+
+### Minor Changes
+
+- 5f44a4f: A call the command guard of a launched agent refuses now says what was refused and a permitted way to do the same work. The Log holds, for every agent launch of an Engine run, how many calls the guard judged and how many it refused for each reason, for each tool, with no command or path, so `vinaya findings` lists a repeated refusal with its rate. What the guard allows and refuses is unchanged.
+- 49f6418: The Log can record a person's judgement of a finding, a stored proposal and a decision on it, each with its texts whole: `log.finding.judged`, `log.proposal.stored` and `log.proposal.decided`. Collecting keeps each of these records once in the statistics store, apart from every run. No command writes them yet. A Log server takes them once it runs with this version's event names.
+- ab477c8: A pause now names its real cause, and a task reads as waiting on a person only when a person is asked. The Log SDK exports `pauseWords`, the words of a pause's reason without the sentence around them.
+- 87d14d5: The Log records why a round was sent back: one record for each send-back, with the round and one cause from a closed list, and for a red test of the round the failing test files with how they ran alone. The findings split the rounds sent back after both approvals by that cause.
+- 670bbf4: A vibe change is now followed until it is merged or closed. A vibe review hands its pull request over, so the Log gets its opening, checks, merge or close and a later revert under the task's Issue, also when no session recorded the branch.
+
+### Patch Changes
+
+- 7b2defa: Comments and texts name the app Vinaya Brain.
+- 2ce330e: Command-line fixes for a first install: `--help` works on every command and `--version` and `-v` print the version; an unknown option is refused instead of ignored; `vinaya studio` points at `vinaya brain`. The `new` scaffolds refuse to write outside a repository. A batch that cannot start because `gh` is signed out says so instead of retrying forever. Refusals about the Principal list name the sign-in when GitHub cannot be read. Running from the home folder no longer reports a recorder failure, Node 22 no longer prints a SQLite warning, `eject` removes the folders it empties, and the published package no longer contains the build computer's folder path.
+- ec62dcb: Every pause and every ruling of a run is counted. Each pause of a round now has its own id, so a second one keeps its own start, end and ruling. Runs already recorded count each pause start, with a lost end read as not recorded. A pause the run raised again is counted once in the findings, and a missing pause cause reads `unrecorded`, apart from `unknown`. Stored summaries are read again.
+- de7d9fc: A coding session that shipped a vibe Issue is no longer recorded as working on it after the Issue's pull request is merged or closed. The Log sync, which a marked session now also starts from its tool calls at most once in five minutes, takes the mark off when it sees the pull request ended, wherever it was merged. Later records of the session carry no work reference until it ships another Issue.
+- fca01af: A run refused for GitHub's hourly GraphQL limit now takes the reset time from the headers of a GraphQL answer that has no request left, and its pause line says that GitHub's request limit is used up and that the run goes on by itself. Mission Control shows such a task as running.
+- 8e56193: A Log writer whose local-copy file has been deleted saves the record in a new file and carries on. A link, a replaced file or a resized file at its path is still refused for that one record, and the next record goes to a new file. A home directory made only of slashes no longer makes redaction shorten paths or change web addresses.
+- 8a5e6d7: Following a run while it is being written no longer reports a record as lost when the record was saved in a file the read had already passed or had not listed. Each read of the local copy takes a second look for the lower-numbered records its first pass missed and hands them in the same read. A record that is in no file is still reported as a gap.
+- 291536c: A log file that another command already removed is no longer reported as an error when old local-copy files are cleaned up.
+- 57468db: A command's records reach the Log server again when the local copy has grown large: a send takes the newest records first. A new setting, `logs.keepUnsentDays` (30 when absent), keeps a file with an undelivered record longer than `logs.keepDays` when it is the larger of the two; with both at their defaults the local copy is still kept 90 days. Other new settings: `logs.sendSeconds`, `missionControl.quietMinutes` and `missionControl.presumedDeadMinutes`.
+- 413b6af: You can now set `logs.readHeaders` with `logs.otlp` alone, without the older `logs.url`. The read credential is only ever sent to an address that the same configuration names.
+  
+  `vinaya findings` now lists a run as severe when the security reviewer raised a blocking finding in any of its rounds.
+
 ## 0.50.0
 
 ### Minor Changes

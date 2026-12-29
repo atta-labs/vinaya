@@ -1,5 +1,15 @@
 # @attalabs/test-selection
 
+## 0.7.0
+
+### Minor Changes
+
+- 6ff7b2b: A test whose record is outdated or incomplete, or whose last recording failed, is now also selected by what the record it has says it read, so a selection can hold more tests. `test-selection-record --merge` takes `--earlier <file>`: a test that could not be recorded keeps its entry from that record, marked `earlier`.
+
+### Patch Changes
+
+- cbcb111: A path added or deleted inside a new folder no longer selects every test that listed a folder far above it: it reaches a test through that listing only when the name directly below the listed folder appears or goes, or when the test listed it recursively. It still reaches every test whose recorded run read the new folder or anything beneath it.
+
 ## 0.6.0
 
 ### Minor Changes

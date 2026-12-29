@@ -1,0 +1,24 @@
+# @vinaya/mission-control-reading
+
+## 0.0.2
+
+### Patch Changes
+
+- Updated dependencies [7b2defa]
+- Updated dependencies [5f44a4f]
+- Updated dependencies [2ce330e]
+- Updated dependencies [ec62dcb]
+- Updated dependencies [49f6418]
+- Updated dependencies [de7d9fc]
+- Updated dependencies [fca01af]
+- Updated dependencies [ab477c8]
+- Updated dependencies [8e56193]
+- Updated dependencies [8a5e6d7]
+- Updated dependencies [291536c]
+- Updated dependencies [57468db]
+- Updated dependencies [413b6af]
+- Updated dependencies [87d14d5]
+- Updated dependencies [670bbf4]
+  - @attalabs/vinaya-log-sdk@0.51.0
+  - @attalabs/process-vinaya@0.1.0
+  - @attalabs/harness@0.0.10
