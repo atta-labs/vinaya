@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkBriefSections, checkConsumerTests, checkPremiseCoverage, checkWorktreeStep0 } from './brief-validation'
+import {
+  checkBriefSections,
+  checkConsumerTests,
+  checkPremiseCoverage,
+  checkWorktreeStep0,
+  NOTHING_TO_INSTALL_STEP0
+} from './brief-validation'
 import { NEW_FILES_ONLY_PREMISE } from './premise-check'
 import { ISSUE_SECTIONS, RATIONALE_FIELD_SPECS } from './issue-sections'
 import {
@@ -535,6 +541,30 @@ describe('renderBrief', () => {
       expect(result.brief).toContain('**Step 0 (mandatory, verbatim):**\n\n```\nnpm ci\n```')
       expect(result.brief).not.toContain('bun install --frozen-lockfile')
       expect(checkWorktreeStep0(result.brief).status).toBe('pass')
+    })
+
+    it('writes one sentence and no command block at Step 0 when there is no package.json to install', () => {
+      const result = renderBrief(
+        baseFacts({ localGateCommands: { install: null, dispatchReadiness: null, docCoverage: null } }),
+        TEMPLATE
+      )
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.brief).toContain(`**Step 0 (mandatory, verbatim):**\n\n${NOTHING_TO_INSTALL_STEP0}\n\n1. `)
+      expect(result.brief).not.toContain('--frozen-lockfile')
+      expect(checkWorktreeStep0(result.brief).status).toBe('pass')
+    })
+
+    it('keeps the Bun line for a caller that states nothing, which is not stating there is no package.json', () => {
+      const result = renderBrief(
+        baseFacts({ localGateCommands: { dispatchReadiness: null, docCoverage: null } }),
+        TEMPLATE
+      )
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.brief).toContain(
+        '**Step 0 (mandatory, verbatim):**\n\n```\nbun install --frozen-lockfile --silent\n```'
+      )
     })
 
     it('renders at least one premise pin when the surface resolves to a real, admitted tracked file', () => {

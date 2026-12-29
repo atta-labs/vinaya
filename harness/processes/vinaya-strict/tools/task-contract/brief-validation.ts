@@ -264,9 +264,16 @@ export function checkDocUpdateList(prBody: string): BriefSectionResult {
  * (`git worktree add`), the middle one (`cd .worktrees/`), and the newest
  * (the install line for the repository's lockfile: `bun install
  * --frozen-lockfile`, or under the rendered Step 0 heading `npm ci`,
- * `pnpm install --frozen-lockfile` or `yarn install --frozen-lockfile`). This
+ * `pnpm install --frozen-lockfile` or `yarn install --frozen-lockfile`), or,
+ * for a repository with no `package.json`, the one sentence
+ * `NOTHING_TO_INSTALL_STEP0` under that heading. This
  * gate judges presence of a Step 0 marker, never which generation rendered it.
  */
+const STEP0_HEADING = '**Step 0 (mandatory, verbatim):**'
+
+/** What Step 0 says, in place of a command block, for a repository with no `package.json`. */
+export const NOTHING_TO_INSTALL_STEP0 = 'There is nothing to install: this repository has no `package.json`.'
+
 export function checkWorktreeStep0(body: string): BriefSectionResult {
   const prBody = body.replaceAll('\r\n', '\n')
   if (
@@ -277,13 +284,19 @@ export function checkWorktreeStep0(body: string): BriefSectionResult {
     // writes for an npm, pnpm or Yarn lockfile.
     /\*\*Step 0 \(mandatory, verbatim\):\*\*\n\n```\n(?:npm ci|pnpm install --frozen-lockfile|yarn install --frozen-lockfile)\n```/.test(
       prBody
-    )
+    ) ||
+    // Exactly the rendered sentence, alone on its line under the same heading.
+    prBody
+      .split('\n')
+      .some(
+        (line, i, lines) => line === NOTHING_TO_INSTALL_STEP0 && lines[i - 1] === '' && lines[i - 2] === STEP0_HEADING
+      )
   )
     return { status: 'pass', errors: [] }
   return {
     status: 'fail',
     errors: [
-      'brief-validation worktree Step 0: no `git worktree add`, `cd .worktrees/`, or frozen-lockfile install (`bun install --frozen-lockfile`, `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`) found in the PR body.'
+      'brief-validation worktree Step 0: no `git worktree add`, `cd .worktrees/`, or frozen-lockfile install (`bun install --frozen-lockfile`, `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`), and no nothing-to-install sentence under the Step 0 heading, found in the PR body.'
     ]
   }
 }

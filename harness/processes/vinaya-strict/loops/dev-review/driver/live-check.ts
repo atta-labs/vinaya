@@ -18,7 +18,7 @@
 
 import type { DevReviewLoopEventInput, LoopState } from '@harness/workflow/tools/dev-review-policy/types'
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -244,6 +244,7 @@ function runFile(
 /**
  * The real preparer: a detached worktree of `head` in a fresh directory of
  * this driver's own, never the Developer's worktree, with a frozen install
+ * (none when the head has no `package.json` at its root)
  * from a package cache that directory alone holds — so what a live line runs
  * is the approved head's tracked files and its locked dependencies, never an
  * ignored file or a cached package the Developer's sandbox could have written.
@@ -280,12 +281,15 @@ export async function prepareRealLiveCheckout(
         timeoutMs
       }
     )
-    const [file, ...args] = opts.install ?? ['bun', 'install', '--frozen-lockfile']
-    await runFile(file as string, args, {
-      cwd: tree,
-      env: { ...liveRunEnv(), BUN_INSTALL_CACHE_DIR: join(dir, 'bun-cache') },
-      timeoutMs
-    })
+    // A head with no `package.json` at its root has nothing to install, so no program is started.
+    if (existsSync(join(tree, 'package.json'))) {
+      const [file, ...args] = opts.install ?? ['bun', 'install', '--frozen-lockfile']
+      await runFile(file as string, args, {
+        cwd: tree,
+        env: { ...liveRunEnv(), BUN_INSTALL_CACHE_DIR: join(dir, 'bun-cache') },
+        timeoutMs
+      })
+    }
     return { cwd: tree, dispose }
   } catch (err) {
     dispose()
