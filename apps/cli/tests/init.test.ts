@@ -455,6 +455,15 @@ describe('vinaya init', () => {
     }
   })
 
+  it('names every file it writes, and stages each by its path, never a whole folder', async () => {
+    const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    expect(out).toContain(`  + ${CLAUDE_COMMAND_PATH}`)
+    expect(out).not.toContain('new files under')
+    const add = out.slice(out.indexOf('git add '), out.indexOf('git commit -m'))
+    expect(add).toContain(CLAUDE_COMMAND_PATH)
+    expect(add).not.toMatch(/ \.claude( |\n)/)
+  })
+
   it('says with the branch rule that a private repository needs a paid plan for it', async () => {
     const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
     expect(out).toContain('A private repository needs a paid GitHub plan for this rule.')

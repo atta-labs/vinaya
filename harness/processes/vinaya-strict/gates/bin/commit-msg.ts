@@ -37,12 +37,12 @@ function mergeInProgress(): boolean {
 
 /** The refused line with its type start-case and one space after the colon, when that alone makes it pass. */
 export function correctedCommitMessage(line: string): string | null {
-  const parts = /^\s*([A-Za-z]+)(\([^)]*\))?\s*:\s*(\S.*)$/.exec(line)
+  const parts = /^\s*([A-Za-z]+)\s*(\([^)]*\))?\s*:\s*(\S.*)$/.exec(line)
   if (!parts) return null
   const [, type = '', scope = '', description = ''] = parts
   const known = COMMIT_TYPES.find((name) => name.toLowerCase() === type.toLowerCase())
   if (!known) return null
-  const corrected = `${known}${scope}: ${description.charAt(0).toUpperCase()}${description.slice(1)}`
+  const corrected = `${known}${scope.replace(/\s+/g, '').toLowerCase()}: ${description.charAt(0).toUpperCase()}${description.slice(1)}`
   return COMMIT_TYPE_STYLE.test(corrected) ? corrected : null
 }
 

@@ -94,8 +94,9 @@ In `vinaya.config.json`, set `principals` to the GitHub logins of the people who
 It is read from the default branch, so it has to be in the pull request that installs Vinaya.
 
 ### Commit, open the pull request, merge
+`vinaya init` ends by printing a `git add` line that names each file it wrote. Run that line, and `git add .gitignore`. Then:
+
 ```bash
-git add -A
 git commit -m "Chore: Install vinaya"
 git push -u origin HEAD
 gh pr create --title "Chore: Install vinaya" --body "Installs Vinaya."

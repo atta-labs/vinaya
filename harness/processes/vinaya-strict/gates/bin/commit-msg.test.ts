@@ -167,6 +167,11 @@ describe('vinaya commit-msg (Issue #63)', () => {
     expect(stderr).toContain('Yours passes as: Chore: Install vinaya')
   })
 
+  it('shows the accepted form when a space stands before the scope or the scope has capitals', () => {
+    const stderr = captureStderr(() => commitMsgCommand([messageFile('fix (CLI): correct the total\n')]))
+    expect(stderr).toContain('Yours passes as: Fix(cli): Correct the total')
+  })
+
   it('offers no corrected form for a message with no known type', () => {
     const stderr = captureStderr(() => commitMsgCommand([messageFile('install vinaya\n')]))
     expect(stderr).not.toContain('Yours passes as')

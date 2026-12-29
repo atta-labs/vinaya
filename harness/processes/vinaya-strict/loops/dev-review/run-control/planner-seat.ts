@@ -240,7 +240,7 @@ export function planTrancheHasIssues(tranche: string): boolean {
 
 /** What to do about a failed Planner, from the agent's own error: sign in again when that is what it says. */
 function nextStep(agent: 'claude' | 'codex', said: string): string {
-  return /authenticat|oauth|logged? ?in|sign(ed)? ?in|\b401\b|api key/i.test(said)
+  return /authenticat|oauth|\blog(ged)?[ -]?in\b|\bsign(ed)?[ -]?in\b|\b401\b|api key/i.test(said)
     ? `Sign in again with \`${agent === 'claude' ? 'claude auth login' : 'codex login'}\`, then run the command again.`
     : 'Fix that, then run the command again.'
 }

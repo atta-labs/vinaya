@@ -118,9 +118,6 @@ const STEP_GROUPS = {
   protection: 'Branch protection (printed, never applied)'
 }
 
-/** A group of more files than this is shown as one count per top folder. */
-const LISTED_FILES = 6
-
 /** What the plan writes, by path: the short form of `renderInstallDiff`. A refusal is always named. */
 export function renderInstallSummary(plan: InstallPlan): string {
   const written: string[] = []
@@ -149,16 +146,7 @@ export function renderInstallSummary(plan: InstallPlan): string {
       else if (c.action === 'refuse') refused.push(`  ✖ REFUSE ${e.op.path} — ${c.message}`)
     }
   }
-  const folders = new Map<string, string[]>()
-  for (const path of written) {
-    const top = path.includes('/') ? `${path.split('/')[0]}/` : ''
-    folders.set(top, [...(folders.get(top) ?? []), path])
-  }
-  const lines: string[] = []
-  for (const [top, paths] of folders) {
-    if (top !== '' && paths.length > LISTED_FILES) lines.push(`  + ${paths.length} new files under ${top}`)
-    else lines.push(...paths.map((path) => `  + ${path}`))
-  }
+  const lines = written.map((path) => `  + ${path}`)
   lines.push(...changed)
   if (kept > 0) lines.push(`  = ${kept} already in place`)
   if (labels > 0) lines.push(`  + ${labels} labels on the code host (only the missing ones)`)
@@ -190,11 +178,15 @@ export function renderNextSteps(plan: InstallPlan, branch: { current: string | n
       if (line !== undefined) notes.push(`Your ${e.op.path} was not changed. Add this line to it: ${line}`)
     }
   }
-  const tops = new Set<string>()
+  // Each file by its path, never a whole folder: a folder can hold a file of the person's own that must not be staged.
+  const paths = new Set<string>()
   for (const e of plan.entries) {
     if (e.kind === 'print' || e.kind === 'create-label') continue
-    const top = e.op.path.split('/')[0] as string
-    if (top !== '.git') tops.add(top)
+    const refused =
+      (e.kind === 'create-file' && e.action === 'refuse-foreign') ||
+      (e.kind === 'hook-merge' && e.classification.action === 'refuse')
+    if (refused && POINTER_LINES[e.op.path] === undefined) continue
+    if (!e.op.path.startsWith('.git/')) paths.add(e.op.path)
   }
   const onOwnBranch = branch.current !== null && branch.base !== null && branch.current !== branch.base
   const steps = [
@@ -205,7 +197,7 @@ export function renderNextSteps(plan: InstallPlan, branch: { current: string | n
         : 'Commit the install on a branch of its own and open its pull request:',
       '',
       ...(onOwnBranch ? [] : ['  git switch -c chore/install-vinaya']),
-      `  git add ${[...tops].sort().join(' ')}`,
+      `  git add ${[...paths].sort().join(' \\\n    ')}`,
       '  git commit -m "Chore: Install vinaya"',
       '  git push -u origin HEAD',
       '  gh pr create --fill',
