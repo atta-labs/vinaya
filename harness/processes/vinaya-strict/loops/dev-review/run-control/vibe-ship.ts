@@ -11,8 +11,8 @@
  *    finished change: a title, a few lines on what changed and why, and one to
  *    three outcome sentences. The command composes the light vibe Issue from
  *    that record and the branch's diff against the default branch — the
- *    Project line from the registered projects of the changed paths (the
- *    repository itself when none is registered), the
+ *    Project line from eligible projects in the branch and default registries
+ *    (the repository itself when both are empty), the
  *    Surface from their directories, the pinned files from the changed files,
  *    the vibe label and the head — and stores it through the Planner's tool
  *    server. No plan review judges it: a vibe Issue records a finished change,
@@ -1143,8 +1143,10 @@ function vibeForLine(agent: 'claude' | 'codex' | undefined, models: readonly str
 export function vibePullRequestBody(input: {
   issue: number
   brief: string
-  /** The Project line, when the Issue was updated after the brief was frozen. */
-  project?: string
+  /** The Project line from the registries of the commit to ship and the default branch. */
+  project: string
+  /** Whether the first pull request opens on a commit newer than the originally approved draft. */
+  shippedAfterDraft?: boolean
   issueBody: string
   deferred?: DeferredTestsRecord | null
   /** The agent the draft was made with; the `For` line names it. */
@@ -1166,12 +1168,14 @@ export function vibePullRequestBody(input: {
     '',
     `**For:** ${vibeForLine(input.agent, input.models ?? [])}`,
     '<!-- VINAYA:PROJECT:START -->',
-    `**Project:** ${pullRequestProjects(input.project ?? briefField(input.brief, 'Project') ?? 'vinaya')}`,
+    `**Project:** ${pullRequestProjects(input.project)}`,
     '<!-- VINAYA:PROJECT:END -->',
     '',
     '## Decisions',
     '',
-    'The branch was finished before the Issue was written. The Issue was drafted from the finished diff, checked as a whole and approved before this pull request opened.',
+    input.shippedAfterDraft
+      ? 'The Issue was drafted from the original finished diff, checked as a whole and approved. This pull request includes later commits, and the Issue was brought up to date before it opened.'
+      : 'The branch was finished before the Issue was written. The Issue was drafted from the finished diff, checked as a whole and approved before this pull request opened.',
     '',
     '## Test plan',
     '',
@@ -1221,9 +1225,9 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   const shippedHead = settle()
   const shipFit: Fit = { ...fit, head: shippedHead }
   refuseUnlessPrincipal(deps, 'a vibe Issue')
-  const changed = git(deps.cwd, ['diff', '--name-only', '--no-renames', '-z', fit.base, shippedHead, '--'])
-    .split('\0')
-    .filter(Boolean)
+  const changed = changedBy(deps.cwd, fit.remoteSha, shippedHead)
+  const project =
+    record.pullRequest === undefined ? projectLine(shipProjects(deps, shipFit, changed), changed) : undefined
   const seat = deps.planner(deps.cwd)
   let task: DraftTask
   try {
@@ -1239,7 +1243,6 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       refuse(`The fingerprint ${fingerprint} is not the stored draft's (${checked.fingerprint}).`)
     }
     if (record.issue === undefined) {
-      const project = projectLine(shipProjects(deps, shipFit, changed), changed)
       if (projectFieldFromBody(task.body).names.join(', ') !== project) {
         refuse('The projects for the changed paths have changed since the Issue was drafted: draft it again.')
       }
@@ -1288,16 +1291,21 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     writeRecord(path, record)
   }
 
-  if (record.pullRequest === undefined) {
+  if (project !== undefined) {
+    if (later === null) {
+      const current = await deps.readIssue(n)
+      if (current === null) return refuse(after('the published Issue could not be read.'))
+      if (projectFieldFromBody(current.body).names.join(', ') !== project) {
+        // A retry can change project ownership without changing the shipped commit. Retain the approved Issue text.
+        const body = current.body.replace(/^\*\*Project:\*\*[^\r\n]*/, () => `**Project:** ${project}`)
+        if (body === current.body) return refuse(after('the published Issue has no Project line to update.'))
+        const reason = 'Refresh project ownership from both registries before opening the pull request.'
+        for (const line of updateIssue(deps, { n, body, fit: shipFit, reason })) deps.out(line)
+      }
+    }
     if (record.shippedHead !== shippedHead) {
       record.shippedHead = shippedHead
       writeRecord(path, record)
-    }
-    // The recorded brief is the first one: an updated Issue's Project line is its commit's.
-    let project: string | undefined
-    if (record.levelHead === shippedHead && shippedHead !== record.head) {
-      const paths = changedBy(deps.cwd, fit.remoteSha, shippedHead)
-      project = projectLine(shipProjects(deps, shipFit, paths), paths)
     }
     const pushed = () => {
       record.pushed = true
@@ -1305,11 +1313,22 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     }
     const brief = record.brief as string
     const { agent } = record
-    const opened = openPullRequest(deps, { n, fit: shipFit, brief, agent, project, task, after, pushed })
+    const opened = openPullRequest(deps, {
+      n,
+      fit: shipFit,
+      brief,
+      agent,
+      project,
+      draftHead: record.head,
+      task,
+      after,
+      pushed
+    })
     record.pullRequest = /https?:\/\/\S+/.exec(opened)?.[0] ?? opened.trim()
     writeRecord(path, record)
   }
   const link = record.pullRequest
+  if (link === undefined) return refuse(after('the pull request could not be opened.'))
 
   let marking = `This session's Log run is already marked with Issue #${n}.`
   if (record.marked !== true) {
@@ -1576,6 +1595,7 @@ function openPullRequest(
     brief,
     agent,
     project,
+    draftHead,
     task,
     after,
     pushed
@@ -1584,7 +1604,8 @@ function openPullRequest(
     fit: Fit
     brief: string
     agent: 'claude' | 'codex' | undefined
-    project: string | undefined
+    project: string
+    draftHead: string
     task: DraftTask
     after: (step: string) => string
     /** Records that the push returned success, before any later step can fail. */
@@ -1630,7 +1651,16 @@ function openPullRequest(
                 untilMs: Date.now()
               }).find((work) => work.agent === 'codex')?.models ?? [])
             : []
-      const text = vibePullRequestBody({ issue: n, brief, project, issueBody: task.body, deferred, agent, models })
+      const text = vibePullRequestBody({
+        issue: n,
+        brief,
+        project,
+        shippedAfterDraft: fit.head !== draftHead,
+        issueBody: task.body,
+        deferred,
+        agent,
+        models
+      })
       writeFileSync(bodyFile, text)
       const report = deps.runProgram('pr-report', ['--write', bodyFile], checkout)
       if (report.status !== 0) refuse(after(`filling the evidence failed: ${programFailure('pr-report', report)}.`))
@@ -1791,12 +1821,12 @@ function issueUpdateOutcome(stdout: string): IssueUpdateOutcome | null {
  * Brings the published Issue level with `body` through the Issue update program, run from a throwaway detached
  * checkout at the remote default branch's tip like the first brief, and returns the lines that say what it changed.
  */
-function updateIssue(deps: VibeShipDeps, input: { n: number; body: string; fit: Fit }): string[] {
+function updateIssue(deps: VibeShipDeps, input: { n: number; body: string; fit: Fit; reason?: string }): string[] {
   const { n, body, fit } = input
   tryGit(deps.cwd, ['fetch', '--no-tags', 'origin', fit.defaultBranch])
   const tip = deps.remoteDefault(deps.cwd)
   if (!tip) refuse(`The remote default branch could not be resolved to update Issue #${n}; nothing was written.`)
-  const reason = `The branch moved to ${fit.head}, shipped again with vinaya vibe ship.`
+  const reason = input.reason ?? `The branch moved to ${fit.head}, shipped again with vinaya vibe ship.`
   const ran = withWorktree(deps.cwd, ['--detach', (tip as { sha: string }).sha], (checkout) => {
     const bodyFile = join(dirname(checkout), 'issue-body.md')
     writeFileSync(bodyFile, body)
@@ -1944,7 +1974,8 @@ async function updateShippedBranch(
   const freshBody = (deferred: DeferredTestsRecord | null) =>
     vibePullRequestBody({
       issue: n,
-      brief: `**Project:** ${project}\n**Tier:** ${tier}\n`,
+      brief: `**Tier:** ${tier}\n`,
+      project,
       issueBody: body,
       deferred
     })

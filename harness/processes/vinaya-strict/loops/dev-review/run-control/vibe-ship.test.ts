@@ -1188,6 +1188,9 @@ describe('vibe ship --approve on a branch that moved forward', () => {
     expect(result.kind, result.message).toBe('opened')
     expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(moved)
     expect(w.calls.filter((c) => c === `publish ${vibeDraftName('feature/shine')}`)).toHaveLength(1)
+    expect(w.pull?.body).toContain(
+      'The Issue was drafted from the original finished diff, checked as a whole and approved. This pull request includes later commits, and the Issue was brought up to date before it opened.'
+    )
   })
 
   it('a second resume after a failed later step ships the recorded head, not a newer one', async () => {
@@ -2764,6 +2767,61 @@ describe('vibe ship names only projects both registries hold', () => {
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('draft it again')
     expect(w.issues.size).toBe(0)
+    expect(w.pull).toBeNull()
+  })
+
+  for (const [change, defaultRows] of [
+    ['drops the project', [ROOT_PROJECT]],
+    ['moves the project under the same name', [ROOT_PROJECT, TOOL_PROJECT.replace('| tool |', '| cli |')]]
+  ] as const) {
+    it(`refreshes a same-head retry when the default branch ${change}`, async () => {
+      const rows = [ROOT_PROJECT, CLI_PROJECT]
+      const w = registryWorld(rows, rows)
+      const install = w.deps.install
+      w.deps.install = () => ({ status: 1, stdout: '', stderr: 'install refused' })
+      expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+      expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('install refused')
+      const original = w.issues.get(ISSUE)?.body ?? ''
+      expectProjectsInBoth(w, original, ['cli', 'repository'])
+      const upstream = join(dirname(w.remote), 'upstream')
+      commitRegistry(upstream, defaultRows)
+      git(upstream, 'push', 'origin', 'main')
+
+      const readIssue = w.deps.readIssue
+      w.deps.readIssue = async () => null
+      const unreadable = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(unreadable.kind).toBe('refused')
+      expect(unreadable.message).toContain('the published Issue could not be read')
+      w.deps.readIssue = readIssue
+      const retry = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(retry.message).toContain('install refused')
+      w.deps.install = install
+      const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(opened.kind, opened.message).toBe('opened')
+      const current = w.issues.get(ISSUE)?.body ?? ''
+      expect(current).toBe(original.replace('**Project:** cli, repository', '**Project:** repository'))
+      expectProjectsInBoth(w, current, ['repository'])
+      expectProjectsInBoth(w, w.pull?.body ?? '', ['repository'])
+      expect(w.calls.filter((c) => c === `publish ${vibeDraftName('feature/shine')}`)).toHaveLength(1)
+      expect(w.calls.filter((c) => c === 'program task-brief --issue --body-file')).toHaveLength(1)
+    })
+  }
+
+  it('refuses a same-head retry that has lost every shared owner before attempting a push', async () => {
+    const w = registryWorld([CLI_PROJECT], [CLI_PROJECT])
+    const install = w.deps.install
+    w.deps.install = () => ({ status: 1, stdout: '', stderr: 'install refused' })
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).message).toContain('install refused')
+    const upstream = join(dirname(w.remote), 'upstream')
+    commitRegistry(upstream, [TOOL_PROJECT])
+    git(upstream, 'push', 'origin', 'main')
+    w.deps.install = install
+    const before = w.calls.length
+    const retry = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(retry.kind).toBe('refused')
+    expect(retry.message).toContain('default branch first')
+    expect(w.calls).toHaveLength(before)
     expect(w.pull).toBeNull()
   })
 
