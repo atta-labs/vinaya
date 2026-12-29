@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import { markedCommentBody } from '../../tools/task-contract/forge/forge-write.js'
 import { briefMarkerFor } from '../../tools/task-contract/brief-validation'
 import {
@@ -2316,5 +2317,117 @@ describe('dispatch over the in-memory tracker — no GitHub command is reachable
       )
       expect(await w.tracker.listComments('memory-1')).toEqual([])
     })
+  })
+})
+
+describe("a start's reads of its own Issue over a dropped connection", () => {
+  const failure = (stderr: string) => Object.assign(new Error('Command failed: gh'), { stderr })
+  const DROPPED = 'error connecting to api.github.com\n'
+  const ROW = { number: 1, title: 't', state: 'open', labels: [{ name: 'bug' }], assignees: [{ login: 'ada' }] }
+
+  /** A GitHub tracker over a `gh` that fails its first `failures` matching calls with `stderr`. */
+  function world(opts: { failures: number; stderr?: string; fails?: (args: string[]) => boolean; reply?: string }) {
+    const calls: string[][] = []
+    const waits: number[] = []
+    let left = opts.failures
+    const runner = (args: string[]): string => {
+      calls.push(args)
+      if (left > 0 && (opts.fails?.(args) ?? true)) {
+        left -= 1
+        throw failure(opts.stderr ?? DROPPED)
+      }
+      if (opts.reply !== undefined) return opts.reply
+      if (args[0] === 'issue') return JSON.stringify({ body: 'the body' })
+      const path = args.find((arg) => arg === 'user' || arg.startsWith('repos/')) ?? ''
+      if (path === 'user') return JSON.stringify({ login: 'ada' })
+      if (path.includes('/comments?')) return '[]'
+      return JSON.stringify(ROW)
+    }
+    const tracker = resolveTracker('o/r', { runner, env: {} })
+    const ops = createDispatchTrackerOps(
+      async () => tracker,
+      undefined,
+      async (ms) => void waits.push(ms)
+    )
+    return { ops, calls, waits }
+  }
+
+  const READS = [
+    {
+      name: 'comments',
+      run: (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.fetchIssueComments(1),
+      answer: [] as unknown,
+      lost: /could not fetch Issue #1's comments to check for an existing brief/
+    },
+    {
+      name: 'body',
+      run: (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.fetchIssueBody(1),
+      answer: 'the body',
+      lost: /could not fetch Issue #1's body/
+    },
+    {
+      name: 'labels',
+      run: (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.fetchIssueLabels(1),
+      answer: ['bug'],
+      lost: /could not fetch Issue #1's labels/
+    },
+    {
+      name: 'assignees',
+      run: (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.fetchIssueAssignees(1),
+      answer: ['ada'],
+      lost: null
+    },
+    {
+      name: 'login',
+      run: (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.currentLogin(),
+      answer: 'ada',
+      lost: null
+    }
+  ]
+
+  for (const read of READS) {
+    it(`${read.name}: answers after one and after three dropped connections; a fourth is today's outcome`, async () => {
+      for (const failures of [1, 3]) {
+        const w = world({ failures })
+        expect(await read.run(w.ops)).toEqual(read.answer as never)
+        expect(w.waits).toEqual([2000, 5000, 15000].slice(0, failures))
+      }
+      const w = world({ failures: 4 })
+      if (read.lost === null) expect(await read.run(w.ops)).toBeNull()
+      else await expect(read.run(w.ops) as Promise<unknown>).rejects.toThrow(read.lost)
+      expect(w.waits).toEqual([2000, 5000, 15000])
+      expect(w.calls).toHaveLength(4)
+    })
+  }
+
+  it('asks once after an answer that is not a dropped connection: missing Issue, rate limit, server error, unreadable reply', async () => {
+    const answers = [
+      { failures: 1, stderr: 'gh: Not Found (HTTP 404)' },
+      { failures: 1, stderr: 'gh: API rate limit exceeded (HTTP 403)' },
+      { failures: 1, stderr: 'gh: Server Error (HTTP 503)' },
+      { failures: 0, reply: 'not json' }
+    ]
+    for (const answer of answers) {
+      for (const read of READS) {
+        const w = world(answer)
+        await (read.run(w.ops) as Promise<unknown>).catch(() => undefined)
+        expect(w.waits).toEqual([])
+        expect(w.calls).toHaveLength(1)
+      }
+    }
+  })
+
+  it('a dropped connection on a comment, an assignment and a body write is not sent again', async () => {
+    const writes = [
+      (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.postMarkedCommentOrThrow(1, '<!-- m -->', 'text'),
+      (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.addAssignee(1, 'bob'),
+      (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.writeBody(1, 'new body')
+    ]
+    for (const write of writes) {
+      const w = world({ failures: 9, fails: (args) => args.includes('-X') })
+      await expect(write(w.ops) as Promise<unknown>).rejects.toThrow()
+      expect(w.calls.filter((args) => args.includes('-X'))).toHaveLength(1)
+      expect(w.waits).toEqual([])
+    }
   })
 })

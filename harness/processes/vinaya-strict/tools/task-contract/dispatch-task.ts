@@ -45,6 +45,7 @@ import {
   assembleAndRenderBriefForIssue,
   readReviewRecord,
   realReviewRecordReaders,
+  repeatUnanswered,
   reviewRecordReason,
   type ReviewRecordReaders,
   type ReviewRecordVerdict,
@@ -155,7 +156,7 @@ export type DispatchTaskRefFor = (issue: number) => string
 
 const decimalTaskRef: DispatchTaskRefFor = (issue) => String(issue)
 
-/** What dispatch asks of one tracker; each operation is one call on the tracker contract. */
+/** What dispatch asks of one tracker; each operation is one call on the tracker contract. A read that gets no answer is repeated (`repeatUnanswered`); a write is made once. */
 export type DispatchTrackerOps = {
   fetchIssueComments: (n: number) => Promise<IssueComment[]>
   fetchIssueBody: (n: number) => Promise<string>
@@ -174,8 +175,12 @@ export type DispatchTrackerOps = {
 
 export function createDispatchTrackerOps(
   source: DispatchTrackerSource,
-  taskRef: DispatchTaskRefFor = decimalTaskRef
+  taskRef: DispatchTaskRefFor = decimalTaskRef,
+  wait?: (ms: number) => Promise<void>
 ): DispatchTrackerOps {
+  // Resolving the tracker is part of each read, so it is repeated with it.
+  const read = <T>(call: (tracker: Tracker) => Promise<T>): Promise<T> =>
+    repeatUnanswered(async () => call(await source()), wait)
   const postOrThrow = async (issue: number, marker: string, body: string): Promise<string> => {
     const tracker = await source()
     return (await tracker.postComment(taskRef(issue), markedCommentBody(marker, body))).url
@@ -183,8 +188,8 @@ export function createDispatchTrackerOps(
   return {
     async fetchIssueComments(n) {
       try {
-        const tracker = await source()
-        return (await tracker.listComments(taskRef(n))).map((c) => ({ body: c.body, url: c.url, author: c.author }))
+        const comments = await read((tracker) => tracker.listComments(taskRef(n)))
+        return comments.map((c) => ({ body: c.body, url: c.url, author: c.author }))
       } catch (err) {
         const cause = rootCause(err)
         if (isForgeReadOversize(cause)) {
@@ -200,7 +205,7 @@ export function createDispatchTrackerOps(
     },
     async fetchIssueBody(n) {
       try {
-        const task = await (await source()).getTask(taskRef(n))
+        const task = await read((tracker) => tracker.getTask(taskRef(n)))
         if (task === null) throw new Error(`no Issue #${n}`)
         return task.body ?? ''
       } catch (err) {
@@ -211,7 +216,7 @@ export function createDispatchTrackerOps(
     },
     async fetchIssueLabels(n) {
       try {
-        const task = await (await source()).getTask(taskRef(n))
+        const task = await read((tracker) => tracker.getTask(taskRef(n)))
         if (task === null) throw new Error(`no Issue #${n}`)
         return [...task.labels]
       } catch (err) {
@@ -220,7 +225,7 @@ export function createDispatchTrackerOps(
     },
     async fetchIssueAssignees(n) {
       try {
-        const task = await (await source()).getTask(taskRef(n))
+        const task = await read((tracker) => tracker.getTask(taskRef(n)))
         return task === null ? null : task.assignees.filter(Boolean)
       } catch {
         return null
@@ -228,7 +233,7 @@ export function createDispatchTrackerOps(
     },
     async currentLogin() {
       try {
-        const login = (await (await source()).authenticatedUser()).trim()
+        const login = (await read((tracker) => tracker.authenticatedUser())).trim()
         return login || null
       } catch {
         return null
