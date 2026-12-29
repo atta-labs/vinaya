@@ -283,7 +283,10 @@ function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; 
       if (state === 'stopped_itself' && reviewStopCode(task) === 'review_change_requested') {
         return { whoActs: SESSION, command: null }
       }
-      return { whoActs: PRINCIPAL, command: pr === null ? null : `vinaya pr rule ${pr} --file <ruling.md>` }
+      return {
+        whoActs: PRINCIPAL,
+        command: pr === null ? null : `vinaya pr rule ${pr} --kind <kind> --file <ruling.md>`
+      }
   }
 }
 

@@ -73,6 +73,7 @@ import {
   startRefusalKind,
   type StartSubject
 } from './start-refusal.js'
+import { rulingCommand } from '@harness/workflow/tools/task-contract/ruling-ordinal.js'
 import { parseTaskBranchIdentity } from '@harness/workflow/tools/task-contract/task-branch-identity.js'
 import { rulingRequestPaths } from '@harness/workflow/executing/developer/developer-turn-result.js'
 import { readTurnResultRecords, type TurnResultRecord } from '../driver/turn-result.js'
@@ -814,7 +815,7 @@ export function widenSurfaceEscalationOf(
   const pr = pause.prNumber ?? openPr
   if (pr !== null) {
     throw new RunTaskError(
-      `runTask: ${label}'s pause has pull request #${pr} — its continuation is a Principal ruling on that pull request (\`vinaya pr rule ${pr} --file <ruling>\`), never \`--widen-surface\`, which answers only a pause raised before any pull request existed.`
+      `runTask: ${label}'s pause has pull request #${pr} — its continuation is a Principal ruling on that pull request (\`${rulingCommand('pr', pr)}\`), never \`--widen-surface\`, which answers only a pause raised before any pull request existed.`
     )
   }
   const continueCommand = noPushResumeCommandFor(issue, pause.branch, pause.agent, pause.model, pause.effort)

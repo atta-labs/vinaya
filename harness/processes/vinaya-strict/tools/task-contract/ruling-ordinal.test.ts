@@ -12,7 +12,8 @@ import {
   principalRulingKindById,
   principalRulingMarker,
   principalRulingTextById,
-  RULING_KINDS
+  RULING_KINDS,
+  rulingCommand
 } from './ruling-ordinal'
 
 const ALLOWLIST = ['daniboomerang']
@@ -23,6 +24,11 @@ const marker = (pr: number, k: number) => `<!-- ${PRINCIPAL_RULING_MARKER.old}:$
 describe('ruling markers across the rename', () => {
   it('a new ruling is written with the current prefix', () => {
     expect(principalRulingMarker(501, 3)).toBe(`<!-- ${COMMENT_MARKER_PREFIX.current}:principal:ruling:501-3 -->`)
+  })
+
+  it('the command that posts a ruling names its kind, for a pull request and for an Issue', () => {
+    expect(rulingCommand('pr', 501)).toBe('vinaya pr rule 501 --kind <kind> --file <ruling.md>')
+    expect(rulingCommand('issue', 502)).toBe('vinaya task rule 502 --kind <kind> --file <ruling.md>')
   })
 
   it('old-spelling and new-spelling rulings are counted together, so no ordinal is reused', () => {
