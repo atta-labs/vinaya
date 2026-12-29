@@ -241,7 +241,7 @@ function nextStep(agent: 'claude' | 'codex', said: string): string {
 }
 
 /**
- * Dispatches one Planner on `agent` with `prompt` in `cwd`, and returns its closing message; refuses when the
+ * Dispatches one Planner on `agent` with `prompt` in `cwd`, and refuses when the
  * dispatch fails, naming the agent's own reason and what to do next.
  */
 export async function dispatchPlanner(
@@ -249,7 +249,7 @@ export async function dispatchPlanner(
   agent: 'claude' | 'codex',
   prompt: string,
   correction?: { tranche: string; fingerprint: string }
-): Promise<string | null> {
+): Promise<void> {
   const scratch = mkdtempSync(join(tmpdir(), 'vinaya-planner-prompt-'))
   let handle: Awaited<ReturnType<typeof dispatchRole>>
   try {
@@ -270,13 +270,13 @@ export async function dispatchPlanner(
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
-  if (!handle.failureReason) return handle.finalMessage ?? null
+  if (!handle.failureReason) return
   const failed = `The Planner dispatch on ${agent} failed: ${handle.failureReason}.`
   if (handle.failureReason === 'usage-limit') {
     throw new UsageLimitRefusal(failed, { agent, resetAtMs: handle.usageLimit?.resetAtMs ?? null })
   }
   const said = handle.finalMessage?.split('\n')[0]?.trim().replace(/\.$/, '')
-  return refuse(said ? `${failed}\n${agent} said: ${said}. ${nextStep(agent, said)}` : failed)
+  refuse(said ? `${failed}\n${agent} said: ${said}. ${nextStep(agent, said)}` : failed)
 }
 
 /**

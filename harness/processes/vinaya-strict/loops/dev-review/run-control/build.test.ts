@@ -278,8 +278,8 @@ const first = (w: World, agent: 'claude' | 'codex' = 'codex') => runBuild({ docu
 const fingerprintOf = (message: string): string => /Fingerprint: (\S+)/.exec(message)?.[1] ?? 'none printed'
 const planners = (w: World) => w.calls.filter((call) => call.startsWith('dispatch')).length
 
-describe('the model and the Planner’s own words', () => {
-  it('runs the Planner and the batch on the named model, and shows what the Planner ended with', async () => {
+describe('the named model and a failed sign-in', () => {
+  it('runs the Planner and the batch on the named model', async () => {
     const models: (string | undefined)[] = []
     const w = world()
     const plain = w.deps.dispatch
@@ -287,8 +287,7 @@ describe('the model and the Planner’s own words', () => {
       ...w.deps,
       dispatch: async (role, agent, prompt, opts) => {
         models.push(opts.model)
-        const handle = await plain(role, agent, prompt, opts)
-        return { ...handle, finalMessage: 'Two tasks.\nWarning: counting is not asked for.' }
+        return plain(role, agent, prompt, opts)
       },
       startBatch: async (tranche, agent, issues, model) => {
         models.push(model)
@@ -296,7 +295,6 @@ describe('the model and the Planner’s own words', () => {
       }
     }
     const waiting = await runBuild({ document: FILE, agent: 'codex', model: 'named-model' }, deps)
-    expect(waiting.message).toContain('  Warning: counting is not asked for.')
     await runBuild({ approve: fingerprintOf(waiting.message) }, deps)
     expect(models).toEqual(['named-model', 'named-model'])
   })

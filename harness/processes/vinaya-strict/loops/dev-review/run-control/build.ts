@@ -136,8 +136,6 @@ type BuildRecord = {
   agent: Agent
   /** The model named for the Planner and the batch; absent, the agent's own default. */
   model?: string
-  /** The closing message of the last Planner, shown with the plan it left. */
-  plannerNote?: string
   /** The process whose Planner is running; `null` once that Planner ended. */
   planning: ProcessIdentity | null
   /** The fingerprint last printed for approval. */
@@ -423,13 +421,7 @@ async function startBuildPlanner(
 ): Promise<void> {
   try {
     const { agent, model } = record
-    const said = await dispatchPlanner(
-      { ...deps, ...(model === undefined ? {} : { model }) },
-      agent,
-      prompt,
-      correction
-    )
-    if (said !== null) record.plannerNote = said
+    await dispatchPlanner({ ...deps, ...(model === undefined ? {} : { model }) }, agent, prompt, correction)
   } catch (error) {
     if (error instanceof UsageLimitRefusal) throw error
     refuse(error instanceof Error ? error.message : String(error), 'planner_failed')
@@ -727,13 +719,6 @@ function planSummary(record: BuildRecord, draft: PlanDraft, fingerprint: string)
     'Tasks, in order:',
     ...tasks,
     ...(leftOut.length > 0 ? ['', 'Left out of the plan:', ...leftOut] : []),
-    ...(record.plannerNote === undefined
-      ? []
-      : [
-          '',
-          'The Planner ended with this, its warnings included:',
-          ...record.plannerNote.split('\n').map((l) => `  ${l}`)
-        ]),
     '',
     `To approve this plan, publish it and start its batch on ${record.agent}, run:`,
     `  vinaya build --approve ${fingerprint}`
