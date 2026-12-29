@@ -65,7 +65,7 @@ The instructions tell the agent to read this file first and what it is worth: an
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_INVESTIGATIONS = 20 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_FIELD = 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_ITEMS = 20 -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: PAST_FILE, text: pastFile(keptProposals(request.runtimeDir), request.finding) } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: PAST_FILE, text: pastFile(past, request.finding) } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:An earlier cause is a claim to check against the code of today -->
 
 ### The kept words of stops and returns
@@ -153,7 +153,7 @@ An investigation that stores a proposal, and a decision, write their Log record 
 `readStoredProposals` in `harness/processes/vinaya-strict/tools/council/store.ts` returns every proposal file that can be read, newest first, with the ids of the files that cannot. A folder that does not exist gives none; one that exists and cannot be listed is an error, never an empty list, and the same holds for the store's folder of records. `newestProposals` keeps the newest of each finding, with its id, its decision and whether it established a cause, from which the finding's status is told (`harness/kernel/telemetry/findings.md`). Neither loads the code that starts an agent.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function readStoredProposals( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function newestProposals( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export async function newestProposals( -->
 
 ## The commands
 
