@@ -20,6 +20,7 @@ import {
   type ConfidenceRead,
   confidenceStatedLine,
   customEventLine,
+  findingJudgedLine,
   findingsComparedLine,
   forgeRefusedLine,
   forgeValidatedLine,
@@ -28,6 +29,8 @@ import {
   personAnsweredLine,
   personAskedLine,
   phaseEndedLine,
+  proposalDecidedLine,
+  proposalStoredLine,
   retriedLine,
   runEndedLine,
   runStartedLine,
@@ -478,6 +481,12 @@ function moreLines(
       return actionVerifiedLine(codeOf(a[A.action]), textOf(a[A.target]), codeOf(a[A.result]))
     case E.commandCompleted:
       return commandCompletedLine(codeOf(a[A.action]), textOf(a[A.target]), codeOf(a[A.result]))
+    case E.findingJudged:
+      return findingJudgedLine(codeOf(a[A.findingAspect]), codeOf(a[A.findingValue]))
+    case E.proposalStored:
+      return proposalStoredLine(codeOf(a[A.proposalId]))
+    case E.proposalDecided:
+      return proposalDecidedLine(codeOf(a[A.proposalId]), codeOf(a[A.proposalDecision]))
     case E.batchStarted:
       return batchTransitionLine('starting', 'started')
     case E.batchTaskDispatched:

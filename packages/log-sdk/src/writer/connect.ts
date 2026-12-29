@@ -209,6 +209,13 @@ export type LogHandle = {
   }
   readonly action: { verified(d: outside.ActionVerified): void }
   readonly command: { completed(d: outside.CommandCompleted): void }
+  /** Returns the event id of the record written, or `undefined` when none was. */
+  readonly finding: { judged(d: outside.FindingJudged): string | undefined }
+  /** Each returns the event id of the record written, or `undefined` when none was. */
+  readonly proposal: {
+    stored(d: outside.ProposalStored): string | undefined
+    decided(d: outside.ProposalDecided): string | undefined
+  }
   readonly custom: { recorded(name: string, fields: Readonly<Record<string, unknown>>): void }
   writeSpan(
     name: string,
@@ -337,6 +344,7 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
   const idGenerator = createRunIdGenerator(runId)
   const writerId = randomUUID()
 
+  let lostEvents = 0
   let tracerProvider: BasicTracerProvider | undefined
   let loggerProvider: LoggerProvider | undefined
   let tracer: WriterCore['tracer']
@@ -399,7 +407,11 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
         resource,
         processors: [
           {
-            onEmit: (record) => files.logs.export([record], reportExport),
+            onEmit: (record) =>
+              files.logs.export([record], (result) => {
+                if (result.error) lostEvents += 1
+                reportExport(result)
+              }),
             forceFlush: () => files.logs.forceFlush(),
             shutdown: () => files.logs.shutdown()
           },
@@ -444,6 +456,7 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
           }
         }
       : {}),
+    lostEvents: () => lostEvents,
     report
   }
   const heartbeat = run.createHeartbeat(core, timers)
@@ -457,6 +470,10 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
     <A extends unknown[]>(fn: (...a: A) => SpanParent) =>
     (...a: A): SpanParent =>
       guard(core, () => fn(...a), noSpan)
+  const id =
+    <A extends unknown[]>(fn: (...a: A) => string | undefined) =>
+    (...a: A): string | undefined =>
+      guard<string | undefined>(core, () => fn(...a), undefined)
   const flushAll = async (which: 'forceFlush' | 'shutdown'): Promise<void> => {
     if (which === 'shutdown') heartbeat.stop()
     try {
@@ -559,6 +576,11 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
     },
     action: { verified: g((d: outside.ActionVerified) => outside.actionVerified(core, d)) },
     command: { completed: g((d: outside.CommandCompleted) => outside.commandCompleted(core, d)) },
+    finding: { judged: id((d: outside.FindingJudged) => outside.findingJudged(core, d)) },
+    proposal: {
+      stored: id((d: outside.ProposalStored) => outside.proposalStored(core, d)),
+      decided: id((d: outside.ProposalDecided) => outside.proposalDecided(core, d))
+    },
     custom: {
       recorded: g((name: string, fields: Readonly<Record<string, unknown>>) => custom(core, declarations, name, fields))
     },

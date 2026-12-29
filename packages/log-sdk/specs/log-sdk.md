@@ -94,9 +94,27 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.forge.written` | event `vinaya.forge.written` | A forge write made |
 | `log.action.verified` | event `vinaya.action.verified` | One outside action: success, failure, uncertain |
 | `log.command.completed` | event `vinaya.command.completed` | A command: ok, error, refused, timeout, cancelled, unavailable |
+| `log.finding.judged` | event `vinaya.finding.judged` | A person's judgement of a finding: its kind and key, what was judged (`valid` or `state`), the value, the linked task's Issue number and the proposal's id when given, who judged and why |
+| `log.proposal.stored` | event `vinaya.proposal.stored` | A stored proposal: its id and the whole proposal as JSON text, without its decisions |
+| `log.proposal.decided` | event `vinaya.proposal.decided` | A decision on a proposal: the proposal's id, the decision, who decided, why and the date |
 | `log.custom.recorded` | event `<namespace>.<name>` | A declared event and its fields; the record is marked reported whatever the handle's provenance. A refused event writes no such record: it writes one `vinaya.command.completed` record, action `log.emit`, result `refused`, the refusal's reason as its error type, and the event's name as target only when it is shaped like a declared name |
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/agent.ts contains:[A.agentEffort]: options.effort, -->
+
+**Judgements, proposals and decisions.** These three events are about a finding, not about a run. They are written as a command's own record is: under the run id of the handle that writes them, in the local copy, and sent to the same `/v1/logs` endpoint. A reader takes them as part of no run. Each of the three functions returns the event id of the record it wrote (`vinaya.event.id`), or `undefined` when it wrote none: recording is off, a needed part is missing, the record is too large, or the local copy could not be written. Nothing in them names the coding agent that ran a task.
+
+- `vinaya.finding.kind`, `vinaya.finding.key`: the finding.
+- `vinaya.finding.aspect`, `vinaya.finding.value`: what was judged, `valid` or `state`, and the value given.
+- `vinaya.finding.issue`: the linked task's Issue number.
+- `vinaya.proposal.id`: the proposal.
+- `vinaya.proposal.content`: the proposal as JSON text, without its `decisions`.
+- `vinaya.proposal.decision`, `vinaya.proposal.date`: the decision and its date.
+- `vinaya.actor`, `vinaya.reason`: the person's name and the reason.
+
+Their texts are redacted and never cut (§ 7). Each string of a proposal is redacted by itself before the JSON text is made. The text is redacted again when it is sent, stored and read; when a pattern would match across two neighbouring strings of it, its white space and `@` are written as JSON escapes, so that later redaction leaves the JSON whole. The Log server refuses a record over 1 MiB, so an event whose own attributes take more than 960 KiB as JSON is not written, and the failure goes to `onError`.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/attributes.ts contains:const WHOLE_TEXT_MAX_BYTES = (1024 - 64) * 1024 -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/outside.ts contains:const { decisions: _decisions, ...proposal } = d.proposal -->
 
 A caller can connect with a batch-owned `runId` to write batch events on the handle's trace before any run, round or agent span starts. Every batch event takes `tranche` and `batchId` and records them as `vinaya.batch.tranche` and `vinaya.batch.id`. A task event also records `taskNumber` as a string and `issue` as a number under `vinaya.batch.task.number` and `vinaya.batch.task.issue`. Waiting and start refusal use `vinaya.reason`. A task pause uses `vinaya.batch.task.addressee`.
 
@@ -287,8 +305,8 @@ An `other` phase span whose `vinaya.phase.step` is a bounded code token names th
 - **It never throws.** A failure goes to `onError`; a handle that could not open records nothing and still has every function. A refused custom event is recorded as a refusal record and also reaches `onError`; recording the refusal never throws.
 - **Provenance is the handle's, except for a team's own event.** Every record a handle writes carries the handle's provenance; a declared custom event is always reported.
 - **Absent is absent.** A field not given is not written, never an empty value or a default.
-- **No content is recorded.** Prompts, replies and file contents are not attributes; only names, counts, results and short reasons are.
-- **Free text is capped at 500 characters** after redaction; a longer value is cut so that it ends with `…`, which counts within the 500. A declared custom event's text field over the cap is refused.
+- **No content is recorded.** Prompts, replies and file contents are not attributes; only names, counts, results and short reasons are. A judgement, a proposal and a decision hold their own texts whole (§ 2).
+- **Free text is capped at 500 characters** after redaction; a longer value is cut so that it ends with `…`, which counts within the 500. A declared custom event's text field over the cap is refused. The own texts of `log.finding.judged`, `log.proposal.stored` and `log.proposal.decided` are the exception: they are redacted and kept whole.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/custom.ts contains:export const CUSTOM_TEXT_MAX_LENGTH = 500 -->
 
