@@ -105,6 +105,18 @@ test('every name a handle function writes is in the catalogue', () => {
   handle.forge.written(action)
   handle.action.verified({ ...action, result: 'success' })
   handle.command.completed({ ...action, result: 'ok' })
+  const person = { name: 'Ada', reason: 'seen twice' }
+  handle.finding.judged({
+    kind: 'pause',
+    key: 'k',
+    judged: 'valid',
+    value: 'yes',
+    issue: 1,
+    proposalId: 'p',
+    ...person
+  })
+  handle.proposal.stored({ proposal: { id: 'p' } })
+  handle.proposal.decided({ proposalId: 'p', decision: 'accepted', date: '2026-12-29', ...person })
   handle.run.ended()
   handle.usage.recorded({ agent: { traceId: handle.traceId, spanId: '1111111111111111' }, spanStart: '1000000' })
   expect(errors).toEqual([])

@@ -73,7 +73,10 @@ export const EVENT_NAMES = {
   batchTaskReadyToMerge: 'vinaya.batch.task_ready_to_merge',
   batchTaskMerged: 'vinaya.batch.task_merged',
   batchCompleted: 'vinaya.batch.completed',
-  batchStartRefused: 'vinaya.batch.start_refused'
+  batchStartRefused: 'vinaya.batch.start_refused',
+  findingJudged: 'vinaya.finding.judged',
+  proposalStored: 'vinaya.proposal.stored',
+  proposalDecided: 'vinaya.proposal.decided'
 } as const
 
 export const ATTRIBUTE_NAMES = {
@@ -275,7 +278,20 @@ export const ATTRIBUTE_NAMES = {
   batchTaskIssues: 'vinaya.batch.task_issues',
   batchTaskOutcomes: 'vinaya.batch.task_outcomes',
   batchTaskRulingCounts: 'vinaya.batch.task_ruling_counts',
-  batchWallMs: 'vinaya.batch.wall_ms'
+  batchWallMs: 'vinaya.batch.wall_ms',
+  // Findings: a person's judgement, a stored proposal, and a decision on one
+  findingKind: 'vinaya.finding.kind',
+  findingKey: 'vinaya.finding.key',
+  /** What was judged: `valid` or `state`. */
+  findingAspect: 'vinaya.finding.aspect',
+  findingValue: 'vinaya.finding.value',
+  /** The Issue number of the task linked to the finding. */
+  findingIssue: 'vinaya.finding.issue',
+  proposalId: 'vinaya.proposal.id',
+  /** The whole proposal without its decisions, as JSON text. */
+  proposalContent: 'vinaya.proposal.content',
+  proposalDecision: 'vinaya.proposal.decision',
+  proposalDate: 'vinaya.proposal.date'
 } as const
 
 /**

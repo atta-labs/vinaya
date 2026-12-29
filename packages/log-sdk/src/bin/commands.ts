@@ -61,6 +61,8 @@ export const subjects = {
   forge: { validated: true, refused: true, written: true },
   action: { verified: true },
   command: { completed: true },
+  finding: { judged: true },
+  proposal: { stored: true, decided: true },
   custom: { recorded: true }
 } satisfies Table
 

@@ -625,6 +625,50 @@ const ROWS: Row[] = [
     call: (h) => h.command.completed({ action: 'release', target: 'cli', result: 'timeout' })
   },
   {
+    row: 'log.finding.judged',
+    event: 'vinaya.finding.judged',
+    fields: [
+      'vinaya.finding.kind',
+      'vinaya.finding.key',
+      'vinaya.finding.aspect',
+      'vinaya.finding.value',
+      'vinaya.finding.issue',
+      'vinaya.proposal.id',
+      'vinaya.actor',
+      'vinaya.reason'
+    ],
+    call: (h) =>
+      void h.finding.judged({
+        kind: 'pause',
+        key: 'pause:usage-limit',
+        judged: 'state',
+        value: 'fixed',
+        issue: 12,
+        proposalId: 'p-1',
+        name: 'Ada',
+        reason: 'merged'
+      })
+  },
+  {
+    row: 'log.proposal.stored',
+    event: 'vinaya.proposal.stored',
+    fields: ['vinaya.proposal.id', 'vinaya.proposal.content'],
+    call: (h) => void h.proposal.stored({ proposal: { id: 'p-1', cause: 'none' } })
+  },
+  {
+    row: 'log.proposal.decided',
+    event: 'vinaya.proposal.decided',
+    fields: ['vinaya.proposal.id', 'vinaya.proposal.decision', 'vinaya.actor', 'vinaya.reason', 'vinaya.proposal.date'],
+    call: (h) =>
+      void h.proposal.decided({
+        proposalId: 'p-1',
+        decision: 'accepted',
+        name: 'Ada',
+        reason: 'sound',
+        date: '2026-12-29'
+      })
+  },
+  {
     row: 'log.custom.recorded',
     event: 'team.deployed',
     fields: ['count'],

@@ -26,17 +26,21 @@ function warnOnce(error: unknown): void {
   }
 }
 
-/** Runs one write through the process's own run handle; recording off, or any failure to write, ends quietly or with the one warning. */
-function through(scope: RecordScope | undefined, write: (log: LogHandle) => void): void {
+/**
+ * Runs one write through the process's own run handle and returns what it gives; recording off, or any failure to
+ * write, ends quietly or with the one warning and gives `undefined`.
+ */
+function through<T>(scope: RecordScope | undefined, write: (log: LogHandle) => T): T | undefined {
   try {
     const handle = runRecorder().handle(
       scope?.runId,
       undefined,
       scope?.task === undefined ? undefined : String(scope.task)
     )
-    if (handle !== undefined) write(handle)
+    return handle === undefined ? undefined : write(handle)
   } catch (error) {
     warnOnce(error)
+    return undefined
   }
 }
 
@@ -44,6 +48,13 @@ function through(scope: RecordScope | undefined, write: (log: LogHandle) => void
 export type PersonAskedRecord = Parameters<LogHandle['person']['asked']>[0]
 /** One person's answer: the kind, the question's span id, the answer and who gave it. */
 export type PersonAnsweredRecord = Parameters<LogHandle['person']['answered']>[0]
+
+/** One person's judgement of a finding, as the Log records it: the finding, what was judged, the value, who and why. */
+export type FindingJudgedRecord = Parameters<LogHandle['finding']['judged']>[0]
+/** One stored proposal, as the Log records it: the whole proposal without its decisions. */
+export type ProposalStoredRecord = Parameters<LogHandle['proposal']['stored']>[0]
+/** One decision on a proposal, as the Log records it: the proposal's id, the decision, who, why and the date. */
+export type ProposalDecidedRecord = Parameters<LogHandle['proposal']['decided']>[0]
 
 /** Writes one outside action's final outcome. */
 export function writeAction(record: ActionRecord, scope?: RecordScope): void {
@@ -78,4 +89,19 @@ export function writePersonAsked(record: PersonAskedRecord, scope?: RecordScope)
 /** Writes a person's answer, from whichever process resolves the question; the Log finds the question in the run's local copy. */
 export function writePersonAnswered(record: PersonAnsweredRecord, scope?: RecordScope): void {
   through(scope, (log) => log.person.answered(record))
+}
+
+/** Writes a person's judgement of a finding, its texts whole. Returns the record's event id, or `undefined` when none was written. */
+export function writeFindingJudged(record: FindingJudgedRecord, scope?: RecordScope): string | undefined {
+  return through(scope, (log) => log.finding.judged(record))
+}
+
+/** Writes a proposal whole, without its decisions. Returns the record's event id, or `undefined` when none was written. */
+export function writeProposalStored(record: ProposalStoredRecord, scope?: RecordScope): string | undefined {
+  return through(scope, (log) => log.proposal.stored(record))
+}
+
+/** Writes a decision on a proposal, its texts whole. Returns the record's event id, or `undefined` when none was written. */
+export function writeProposalDecided(record: ProposalDecidedRecord, scope?: RecordScope): string | undefined {
+  return through(scope, (log) => log.proposal.decided(record))
 }

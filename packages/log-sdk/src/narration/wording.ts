@@ -643,6 +643,19 @@ export function commandCompletedLine(
   return line('information', `Command ended${result === null ? '' : ` (${result})`}: ${what}.`)
 }
 
+export function findingJudgedLine(aspect: string | null, value: string | null): NarrationLine {
+  const said = [aspect, value].filter((part) => part !== null).join(': ')
+  return line('information', `A person judged a finding${said === '' ? '' : ` (${said})`}.`)
+}
+
+export function proposalStoredLine(id: string | null): NarrationLine {
+  return line('information', `Proposal${id === null ? '' : ` ${id}`} was stored.`)
+}
+
+export function proposalDecidedLine(id: string | null, decision: string | null): NarrationLine {
+  return line('information', `Proposal${id === null ? '' : ` ${id}`} was ${decision ?? 'decided'}.`)
+}
+
 export function batchTransitionLine(
   kind: NarrationKind,
   transition: string,
