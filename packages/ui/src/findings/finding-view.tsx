@@ -211,9 +211,7 @@ export function FindingView({
                 <Section title='Stored proposals'>
                   {finding.proposals.length === 0 ? (
                     <Words muted>
-                      {finding.status === null
-                        ? 'Not known: the proposals could not be read.'
-                        : 'None on this machine.'}
+                      {finding.status === null ? 'Not known: the proposals could not be read.' : 'None.'}
                     </Words>
                   ) : (
                     <Lines

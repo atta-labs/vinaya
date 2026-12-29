@@ -3,10 +3,11 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { decideProposal, proposalsFolder } from '@harness/workflow/tools/council/store.ts'
 import type { ProposalAnswer, ProposalsAnswer } from '@vinaya/statistics'
+import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
 import { findingsPlaceOf } from '../repositories.ts'
 import { createStatisticsService } from '../statistics/service.ts'
 import { createProposalsRoute } from './route.ts'
-import { type Checkout, call, checkout, daysBefore, propose } from './test-store.ts'
+import { type Checkout, call, checkout, collectElsewhere, daysBefore, propose } from './test-store.ts'
 
 const made: Checkout[] = []
 afterEach(() => {
@@ -54,6 +55,33 @@ describe('the proposals route', () => {
     ])
     expect(answer.unreadableProposals).toBe(0)
     expect(answer.sources).toEqual([{ source: 'proposals', state: 'read' }])
+  })
+
+  test('shows a proposal in both sources once with each decision once, and one only in the store', async () => {
+    const { runtimeDir, place, route } = setup()
+    const elsewhere = checkout()
+    made.push(elsewhere)
+    const both = propose(runtimeDir, 2, { key: 'a' })
+    const storeOnly = propose(elsewhere.runtimeDir, 1, { key: 'b' })
+    await collectElsewhere(place.storeDir, both)
+    await collectElsewhere(place.storeDir, storeOnly)
+    const decided = accept(runtimeDir, both.id).decisions[0]
+    if (!decided) throw new Error('no decision')
+    await createStatisticsStore(place.storeDir).putFindingRecord({
+      record: 'decision',
+      eventId: 'w:d',
+      at: decided.date,
+      proposalId: both.id,
+      ...decided
+    })
+    const answer = (await call(route, '/api/proposals')).json as ProposalsAnswer
+    expect(answer.proposals?.map((p) => [p.id, p.group])).toEqual([
+      [storeOnly.id, 'waiting'],
+      [both.id, 'decided']
+    ])
+    const one = (await call(route, `/api/proposals?id=${both.id}`)).json as ProposalAnswer
+    expect(one.proposal.decisions).toEqual([decided])
+    expect((await call(route, `/api/proposals?id=${storeOnly.id}`)).status).toBe(200)
   })
 
   test('answers one proposal whole, its markup unchanged as JSON text', async () => {

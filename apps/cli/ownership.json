@@ -16,6 +16,7 @@
       "council list",
       "council show",
       "council decide",
+      "council send",
       "eject",
       "doctrine",
       "build",

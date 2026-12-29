@@ -19,7 +19,6 @@ import {
   type CoverageReport,
   type FindingsConfig,
   FindingsReadError,
-  logServerRead,
   readFindings,
   thresholdsOf
 } from '@harness/kernel/telemetry/findings-live'
@@ -30,7 +29,7 @@ import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 
 export { thresholdsOf }
 
-/** The newest stored council proposal of a finding. */
+/** The newest council proposal of a finding, from the files and the statistics store. */
 export type NewestProposal = {
   id: string
   decision: string
@@ -39,11 +38,11 @@ export type NewestProposal = {
   missingEvidence: string | null
 }
 
-/** The newest proposal of each finding, keyed `<kind>\0<key>`, with how many proposal files could not be read. */
+/** The newest proposal of each finding, keyed `<kind>\0<key>`, with how many proposals could not be read. */
 export type NewestProposals = Map<string, NewestProposal> & { readonly unreadable: number }
 
-/** Reads the newest stored proposals from the runtime folder; the program's entry supplies it. */
-export type NewestProposalsReader = (runtimeDir: string) => NewestProposals | Promise<NewestProposals>
+/** Reads the newest proposals from the runtime folder's files and the statistics store; the program's entry supplies it. */
+export type NewestProposalsReader = (runtimeDir: string, storeDir: string) => NewestProposals | Promise<NewestProposals>
 export type { CoverageReport, FindingsConfig }
 
 export type FindingsDeps = {
@@ -250,16 +249,15 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   let proposals: NewestProposals | null = null
   if (deps.runtimeDir !== undefined && deps.newestProposals !== undefined) {
     try {
-      proposals = await deps.newestProposals(await deps.runtimeDir())
+      proposals = await deps.newestProposals(await deps.runtimeDir(), live.place.storeDir)
     } catch {
       proposals = null
     }
   }
   const proposalOf = (finding: Finding): NewestProposal | undefined =>
     proposals?.get(`${finding.kind}\u0000${finding.key}`)
-  const serverRead = logServerRead(coverage)
   const statusOf = (finding: Finding): string =>
-    statusWords(proposals === null ? null : findingStatus(proposalOf(finding)), serverRead)
+    statusWords(proposals === null ? null : findingStatus(proposalOf(finding)))
   const causeOf = (finding: Finding): FindingCause => findingCause(proposalOf(finding), proposals?.unreadable === 0)
 
   if (flags.json) {

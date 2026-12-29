@@ -137,3 +137,17 @@ export async function call(handler: RouteHandler, path: string, method = 'GET') 
   await handler({ method, url: path } as IncomingMessage, res)
   return { status: res.statusCode, text, json: text ? JSON.parse(text) : null }
 }
+
+/** Keeps in the store the record of a proposal stored under another runtime folder, as collecting another machine's would. */
+export async function collectElsewhere(storeDir: string, proposal: ReturnType<typeof propose>): Promise<void> {
+  const { decisions: _decisions, ...content } = proposal
+  const { kind, key } = proposal.finding
+  await createStatisticsStore(storeDir).putFindingRecord({
+    record: 'proposal',
+    eventId: `w:${proposal.id}`,
+    at: proposal.date,
+    proposalId: proposal.id,
+    finding: { kind, key },
+    proposal: content
+  })
+}

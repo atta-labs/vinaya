@@ -1,13 +1,15 @@
 /**
- * `vinaya council` — investigates a finding, lists the stored proposals, shows one, and records a decision on one
+ * `vinaya council` — investigates a finding, lists the proposals, shows one, records a decision on one, and sends the
+ * records that are missing
  * (`harness/processes/vinaya-strict/tools/council/council.md`).
  *
  * `investigate` reads the findings of this repository through `readFindings` (the same read `vinaya findings`
  * makes), starts one fresh read-only agent session on the finding with the Log records of its newest runs, and
- * prints the proposal the investigation stored. `list` and `show` read the stored proposals. `decide` adds one
- * decision to one proposal. None of them changes code, writes an Issue or a Log event, or starts a run; an
- * investigation writes its proposal, and a decision rewrites its proposal, in the repository's runtime folder.
- * Nothing here prints the Log server's read credential.
+ * prints the proposal the investigation stored. `list` and `show` read the proposals of the files and the statistics
+ * store, joined by id. `decide` adds one decision to one proposal. None of them changes code, writes an Issue or starts
+ * a run. An investigation writes its proposal file, and a decision rewrites it when there is one, in the repository's
+ * runtime folder; each also writes its Log record and keeps it in the statistics store. `send` writes the records that
+ * are missing. Nothing here prints the Log server's read credential.
  *
  * The investigation is also handed the refusal messages and the words of stops and returned rounds kept on this
  * machine, the runs' process versions and the commits since the finding's newest run. None of those words is printed.
@@ -29,6 +31,17 @@ import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-r
 import type { Finding } from '@harness/kernel/telemetry/findings/findings'
 import { type FindingsConfig, FindingsReadError, readFindings } from '@harness/kernel/telemetry/findings-live'
 import { readRunRecords } from '@harness/kernel/telemetry/statistics/collect'
+import {
+  createStatisticsStore,
+  type NewFindingRecord,
+  writeAndKeepFindingRecord
+} from '@harness/kernel/telemetry/statistics/store'
+import {
+  type ProposalDecidedRecord,
+  type ProposalStoredRecord,
+  writeProposalDecided,
+  writeProposalStored
+} from '@harness/kernel/log/outside-log'
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import type { RefusalReceipt } from '../executing/developer/developer-turn-result'
 import { readRefusalReceipts, refusalLedgerPath } from '../executing/actions'
@@ -55,14 +68,18 @@ import {
   DECISIONS,
   type DecisionKind,
   decideProposal,
+  decisionId,
   findingId,
-  listProposalIds,
   type LockProcesses,
   newestProposalTimes,
   type Proposal,
+  type ProposalDecision as Decision,
   proposalStatus,
+  readAllProposals,
   readProposal,
   readStarts,
+  readStoredProposals,
+  readStoreRecords,
   recordStart,
   recordStartOutcome,
   takeStartLock
@@ -74,6 +91,12 @@ export { type NewestProposal, newestProposals } from '../tools/council/store'
 export const DEFAULT_MAX_RUNS = 20
 /** The time one investigation session may take: thirty minutes, after which it is stopped and no proposal is stored (reason `timed_out`). */
 export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000
+
+/** Writes a proposal's or a decision's Log record; each gives its event id, or `undefined` when none was written. */
+export type ProposalLog = {
+  stored: (record: ProposalStoredRecord) => string | undefined
+  decided: (record: ProposalDecidedRecord) => string | undefined
+}
 
 /** The configuration keys the command reads. */
 export type CouncilConfig = {
@@ -89,6 +112,7 @@ export type CouncilDeps = {
   place: () => Promise<StatsPlace>
   /** The repository's runtime folder, where proposals are kept. */
   runtimeDir: () => Promise<string>
+  log: ProposalLog
   config: () => CouncilConfig | undefined
   /** The default branch's configuration, `null` when it has none; throws when it cannot be read. `next` alone asks. */
   trustedConfig: () => CouncilConfig | null
@@ -119,6 +143,7 @@ const USAGE = {
   list: 'usage: vinaya council list',
   show: 'usage: vinaya council show <proposal>',
   decide: 'usage: vinaya council decide <proposal> --accept|--dismiss --reason <text>',
+  send: 'usage: vinaya council send',
   next: 'usage: vinaya council next'
 } as const
 
@@ -291,6 +316,51 @@ async function investigate(args: readonly string[], deps: CouncilDeps): Promise<
   return report(outcome, live, deps)
 }
 
+// ── Records ─────────────────────────────────────────────────────────────────
+
+/** A proposal or a decision as the store keeps it, with the Log write that carries the same content. */
+type Unwritten = { record: NewFindingRecord; write: () => string | undefined }
+
+function proposalRecord(
+  content: Readonly<Record<string, unknown>> & { id: string },
+  finding: { kind: string; key: string } | null,
+  log: ProposalLog
+): Unwritten {
+  const proposal: Record<string, unknown> & { id: string } = { ...content }
+  delete proposal.decisions
+  return {
+    record: { record: 'proposal', proposalId: proposal.id, finding, proposal },
+    write: () => log.stored({ proposal })
+  }
+}
+
+function decisionRecord(proposalId: string, { decision, name, reason, date }: Decision, log: ProposalLog): Unwritten {
+  return {
+    record: { record: 'decision', proposalId, decision, name, reason, date },
+    write: () => log.decided({ proposalId, decision, name, reason, date })
+  }
+}
+
+/**
+ * Writes one record to the Log and keeps it in the statistics store. Returns the exit code: 1, with what failed, when
+ * the store cannot be written. `done` says what has already happened by then.
+ */
+async function writeAndKeep(
+  { record, write }: Unwritten,
+  storeDir: string,
+  done: string,
+  deps: CouncilDeps
+): Promise<number> {
+  try {
+    const { logged } = await writeAndKeepFindingRecord(createStatisticsStore(storeDir), record, write, deps.now())
+    if (!logged) deps.stdout('No record was written to the Log; `vinaya council send` sends it.\n')
+    return 0
+  } catch (error) {
+    deps.stderr(`vinaya council: ${done}, but the statistics store could not be written — ${errorText(error)}\n`)
+    return 1
+  }
+}
+
 type Live = Awaited<ReturnType<typeof readFindings>>
 type Prepared = { repoRoot: string; runtimeDir: string; commit: string }
 
@@ -347,6 +417,7 @@ function runSession(
       repoRoot,
       commit,
       runtimeDir,
+      storeDir: live.place.storeDir,
       agent: chosen.agent,
       ...(chosen.model === undefined ? {} : { model: chosen.model }),
       runLimit,
@@ -357,14 +428,25 @@ function runSession(
   )
 }
 
-/** Prints what an investigation came to and returns the exit code. */
-function report(outcome: Awaited<ReturnType<typeof investigateFinding>>, live: Live, deps: CouncilDeps): number {
+/** Prints what an investigation came to, records its proposal and returns the exit code. */
+async function report(
+  outcome: Awaited<ReturnType<typeof investigateFinding>>,
+  live: Live,
+  deps: CouncilDeps
+): Promise<number> {
   if (outcome.kind === 'none') {
     deps.stderr(withoutCredential(noProposalText(outcome.reason, outcome.detail), live.place, deps.env))
     return 1
   }
-  deps.stdout(renderProposal(outcome.proposal))
-  return 0
+  const { proposal } = outcome
+  deps.stdout(renderProposal(proposal))
+  const { kind, key } = proposal.finding
+  return writeAndKeep(
+    proposalRecord(proposal, { kind, key }, deps.log),
+    live.place.storeDir,
+    `proposal ${proposal.id} is stored in its file`,
+    deps
+  )
 }
 
 // ── The automatic command ───────────────────────────────────────────────────
@@ -447,7 +529,7 @@ async function investigateDue(runtimeDir: string, setting: Automatic, deps: Coun
     return 1
   }
 
-  const lookedInto = newestProposalTimes(runtimeDir)
+  const lookedInto = await newestProposalTimes(runtimeDir, live.place.storeDir)
   let lastStart: number | null = null
   for (const start of starts) {
     const at = Date.parse(start.at)
@@ -509,17 +591,14 @@ async function investigateDue(runtimeDir: string, setting: Automatic, deps: Coun
   return report(outcome, live, deps)
 }
 
-/** The stored proposals, newest first; an id whose file cannot be read is kept as a line saying so. */
-function storedProposals(runtimeDir: string): { id: string; proposal?: Proposal; problem?: string }[] {
-  return listProposalIds(runtimeDir)
-    .reverse()
-    .map((id) => {
-      try {
-        return { id, proposal: readProposal(runtimeDir, id) }
-      } catch (error) {
-        return { id, problem: errorText(error) }
-      }
-    })
+/** Why a held proposal cannot be read: its file's error, else that its record is no proposal. */
+function problemOf(runtimeDir: string, id: string): string {
+  try {
+    readProposal(runtimeDir, id)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return errorText(error)
+  }
+  return 'its record in the statistics store is not a valid proposal'
 }
 
 async function list(args: readonly string[], deps: CouncilDeps): Promise<number> {
@@ -528,17 +607,21 @@ async function list(args: readonly string[], deps: CouncilDeps): Promise<number>
     return 1
   }
   const runtimeDir = await deps.runtimeDir()
-  const entries = storedProposals(runtimeDir)
+  const { proposals, unreadable } = await readAllProposals(runtimeDir, (await deps.place()).storeDir)
+  const entries = [
+    ...proposals.map((p) => ({
+      id: p.id,
+      line: `${p.id}  ${p.finding.key}  ${p.date}  ${p.established ? 'cause established' : 'cause not established'}  ${proposalStatus(p)}`
+    })),
+    ...unreadable.map((id) => ({ id, line: `${id}  unreadable: ${problemOf(runtimeDir, id)}` }))
+  ]
   if (entries.length === 0) {
     deps.stdout('No proposals are stored.\n')
     return 0
   }
-  const lines = entries.map(({ id, proposal, problem }) =>
-    proposal === undefined
-      ? `${id}  unreadable: ${problem}`
-      : `${id}  ${proposal.finding.key}  ${proposal.date}  ${proposal.established ? 'cause established' : 'cause not established'}  ${proposalStatus(proposal)}`
-  )
-  deps.stdout(`${lines.join('\n')}\n`)
+  // Ids start with their time, so the reversed order is newest first.
+  entries.sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+  deps.stdout(`${entries.map((entry) => entry.line).join('\n')}\n`)
   return 0
 }
 
@@ -548,12 +631,19 @@ async function show(args: readonly string[], deps: CouncilDeps): Promise<number>
     deps.stderr(`vinaya council: ${USAGE.show}\n`)
     return 1
   }
+  const refuse = (why: string): number => {
+    deps.stderr(`vinaya council: proposal ${JSON.stringify(id)} cannot be shown — ${why}\n`)
+    return 1
+  }
   try {
-    deps.stdout(renderProposal(readProposal(await deps.runtimeDir(), id)))
+    const runtimeDir = await deps.runtimeDir()
+    const { proposals, unreadable } = await readAllProposals(runtimeDir, (await deps.place()).storeDir)
+    const found = proposals.find((p) => p.id === id)
+    if (found === undefined) return refuse(unreadable.includes(id) ? problemOf(runtimeDir, id) : 'it is not stored')
+    deps.stdout(renderProposal(found))
     return 0
   } catch (error) {
-    deps.stderr(`vinaya council: proposal ${JSON.stringify(id)} cannot be shown — ${errorText(error)}\n`)
-    return 1
+    return refuse(errorText(error))
   }
 }
 
@@ -563,26 +653,114 @@ async function decide(args: readonly string[], deps: CouncilDeps): Promise<numbe
     deps.stderr(`vinaya council: ${flags.error}\n`)
     return 1
   }
-  const name = deps.gitUserName((await deps.place()).repoRoot ?? process.cwd())?.trim()
+  const place = await deps.place()
+  const name = deps.gitUserName(place.repoRoot ?? process.cwd())?.trim()
   if (name === undefined || name === '') {
     deps.stderr(
       'vinaya council: no Git user name is set, so the decision has no name to be stored under; run `git config user.name <name>`.\n'
     )
     return 1
   }
+  const decision = { decision: flags.decision, name, reason: flags.reason, date: deps.now().toISOString() }
+  let inFile = false
   try {
-    const proposal = decideProposal(await deps.runtimeDir(), flags.id, {
-      decision: flags.decision,
-      name,
-      reason: flags.reason,
-      date: deps.now().toISOString()
-    })
-    deps.stdout(`Proposal ${proposal.id}: ${flags.decision} by ${name}.\n`)
-    return 0
+    const runtimeDir = await deps.runtimeDir()
+    let problem: unknown
+    try {
+      readProposal(runtimeDir, flags.id)
+      inFile = true
+    } catch (error) {
+      problem = error
+    }
+    if (inFile) decideProposal(runtimeDir, flags.id, decision)
+    // A proposal this machine holds only in the store gets its record and no file.
+    else if (!(await readAllProposals(runtimeDir, place.storeDir)).proposals.some((p) => p.id === flags.id))
+      throw problem
   } catch (error) {
     deps.stderr(`vinaya council: proposal ${JSON.stringify(flags.id)} cannot be decided — ${errorText(error)}\n`)
     return 1
   }
+  const code = await writeAndKeep(
+    decisionRecord(flags.id, decision, deps.log),
+    place.storeDir,
+    inFile ? 'the decision is stored in the proposal file' : 'the decision is in no file',
+    deps
+  )
+  if (code === 0) deps.stdout(`Proposal ${flags.id}: ${flags.decision} by ${name}.\n`)
+  return code
+}
+
+/**
+ * Every proposal and decision, from a file or from a record the Log did not take, that the store holds no written
+ * record of: proposals first, each group oldest first.
+ */
+async function unsent(runtimeDir: string, storeDir: string, log: ProposalLog) {
+  const files = readStoredProposals(runtimeDir)
+  const records = await readStoreRecords(storeDir)
+  const written = records.filter((r) => r.unlogged !== true)
+  const marked = records.filter((r) => r.unlogged === true)
+  const sentProposals = new Set(written.flatMap((r) => (r.record === 'proposal' ? [r.proposalId] : [])))
+  const sentDecisions = new Set(
+    written.flatMap((r) => (r.record === 'decision' ? [decisionId(r.proposalId, r as Decision)] : []))
+  )
+  const proposals = new Map<string, Unwritten>()
+  const decisions = new Map<string, Unwritten>()
+  const addProposal = (id: string, make: () => Unwritten): void => {
+    if (!sentProposals.has(id) && !proposals.has(id)) proposals.set(id, make())
+  }
+  const addDecision = (proposalId: string, decision: Decision): void => {
+    const key = decisionId(proposalId, decision)
+    if (!sentDecisions.has(key) && !decisions.has(key)) decisions.set(key, decisionRecord(proposalId, decision, log))
+  }
+  for (const proposal of [...files.proposals].reverse()) {
+    const { kind, key } = proposal.finding
+    addProposal(proposal.id, () => proposalRecord(proposal, { kind, key }, log))
+    for (const decision of proposal.decisions) addDecision(proposal.id, decision)
+  }
+  for (const r of marked) {
+    if (r.record === 'proposal')
+      addProposal(r.proposalId, () => proposalRecord({ ...r.proposal, id: r.proposalId }, r.finding, log))
+    else if (r.record === 'decision') addDecision(r.proposalId, r as Decision)
+  }
+  return { pending: [...proposals.values(), ...decisions.values()], unreadable: files.unreadable }
+}
+
+async function send(args: readonly string[], deps: CouncilDeps): Promise<number> {
+  if (args.length > 0) {
+    deps.stderr(`vinaya council: unexpected argument ${JSON.stringify(args[0])}; ${USAGE.send}\n`)
+    return 1
+  }
+  const storeDir = (await deps.place()).storeDir
+  const { pending, unreadable } = await unsent(await deps.runtimeDir(), storeDir, deps.log)
+  const store = createStatisticsStore(storeDir)
+  let sent = 0
+  for (const { record, write } of pending) {
+    const eventId = write()
+    if (eventId === undefined) {
+      const soFar = sent === 0 ? 'nothing was sent' : `only ${sent} record(s) were sent`
+      deps.stderr(`vinaya council: ${soFar}: the Log took no record; check that recording is on.\n`)
+      return 1
+    }
+    try {
+      await writeAndKeepFindingRecord(store, record, () => eventId, deps.now())
+    } catch (error) {
+      deps.stderr(
+        `vinaya council: a record was written to the Log, but the statistics store could not be written — ${errorText(error)}\n`
+      )
+      return 1
+    }
+    sent += 1
+  }
+  deps.stdout(
+    sent === 0
+      ? 'Nothing to send: every local proposal and decision that can be read has its record.\n'
+      : `Sent ${sent} record(s).\n`
+  )
+  if (unreadable.length > 0) {
+    deps.stderr(`vinaya council: not sent, because their files cannot be read: ${unreadable.join(', ')}\n`)
+    return 1
+  }
+  return 0
 }
 
 /** Runs one subcommand and returns its exit code. */
@@ -608,6 +786,8 @@ async function dispatchSubcommand(subcommand: string, args: readonly string[], d
       return show(args, deps)
     case 'decide':
       return decide(args, deps)
+    case 'send':
+      return send(args, deps)
     default:
       deps.stderr(`vinaya council: unknown subcommand ${JSON.stringify(subcommand)}\n`)
       return 1
@@ -703,6 +883,7 @@ export async function runCouncilLive(subcommand: string, args: string[]): Promis
     commits: readCommitsSince,
     gitUserName: (repoRoot) => git(repoRoot, ['config', 'user.name']),
     now: () => new Date(),
+    log: { stored: (record) => writeProposalStored(record), decided: (record) => writeProposalDecided(record) },
     stdout: (text) => {
       process.stdout.write(text)
     },

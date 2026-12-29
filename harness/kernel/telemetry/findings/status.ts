@@ -19,8 +19,8 @@ export type FindingCause = {
 }
 
 /**
- * The cause of a finding, from its newest stored proposal. `allRead` is false when the proposals folder, or any
- * proposal file, could not be read: a finding with no proposal is then `unknown`, since one may be what was not read.
+ * The cause of a finding, from its newest stored proposal. `allRead` is false when the proposals, or any one of
+ * them, could not be read: a finding with no proposal is then `unknown`, since one may be what was not read.
  */
 export function findingCause(
   newest: { established: boolean; cause: string | null; missingEvidence: string | null } | undefined,
@@ -36,12 +36,7 @@ export function findingCause(
   return { state: 'not found', line: `Cause not found${missing}` }
 }
 
-/**
- * The words shown for a status. `null` means the proposals could not be read. Proposals are files of one machine and a
- * Log server holds the runs of every machine, so with one read, `new` only says nobody looked on this machine.
- */
-export function statusWords(status: FindingStatus | null, logServerRead: boolean): string {
-  if (status === null) return 'unknown'
-  if (status === 'new' && logServerRead) return 'not investigated on this machine'
-  return status
+/** The words shown for a status. `null` means the proposals could not be read. */
+export function statusWords(status: FindingStatus | null): string {
+  return status ?? 'unknown'
 }

@@ -1297,6 +1297,15 @@ describe('judgements, proposals and decisions are collected', () => {
     expect(await createStatisticsStore(storeDir).findingRecords()).toHaveLength(1)
   })
 
+  test('a folder of records that exists and cannot be listed is an error, and a missing one is empty', async () => {
+    const { storeDir } = dirs()
+    const store = createStatisticsStore(storeDir)
+    expect(await store.findingRecords()).toEqual([])
+    mkdirSync(storeDir, { recursive: true })
+    writeFileSync(join(storeDir, 'finding-records'), 'a file where the folder belongs')
+    await expect(store.findingRecords()).rejects.toThrow()
+  })
+
   test('a proposal whose content is not JSON is left out and stops nothing', async () => {
     const { folder, storeDir } = dirs()
     const parts = [str(A.proposalId, 'p-2'), str(A.proposalContent, '{"id":')]

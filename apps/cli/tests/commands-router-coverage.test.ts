@@ -71,6 +71,7 @@ describe('router -> COMMANDS coverage', () => {
         'council list',
         'council show',
         'council decide',
+        'council send',
         'upgrade',
         'new check',
         'new noop-check',

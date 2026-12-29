@@ -8,10 +8,11 @@
  * copy it keeps that run's folder print, so a finished run is read again only
  * when its files changed. Batch summaries are kept apart from the run summaries.
  * Records of a start are kept apart too, one file for each record, and so are the judgements of findings, the stored
- * proposals and the decisions on them.
+ * proposals and the decisions on them. Those come from collecting, and from the command that wrote one, which keeps it
+ * here at once (`writeAndKeepFindingRecord`).
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type BatchFact, type BatchSummary, summarizeBatchFacts } from './batch-summary'
@@ -62,6 +63,8 @@ type KeptRecord = {
   readonly eventId: string
   /** ISO time of the record. */
   readonly at: string
+  /** `true` for a record the Log did not take: the command that kept it made its event id. */
+  readonly unlogged?: boolean
 }
 
 /** One person's judgement of a finding, as collecting keeps it. */
@@ -98,6 +101,11 @@ export type DecisionFact = KeptRecord & {
 }
 
 export type FindingRecord = JudgementFact | ProposalFact | DecisionFact
+
+type WithoutIdentity<T> = T extends FindingRecord ? Omit<T, 'eventId' | 'at' | 'unlogged'> : never
+
+/** A judgement, a proposal or a decision before it is written and kept. */
+export type NewFindingRecord = WithoutIdentity<FindingRecord>
 
 /** What each kind of finding record gives: the two judgements are two kinds, so one never hides the other. */
 export type FindingRecordKinds = {
@@ -153,7 +161,10 @@ export type StatisticsStore = {
   starts(): Promise<StartFact[]>
   /** Keeps a judgement, a proposal or a decision; one already kept under its event id stays as it is. */
   putFindingRecord(record: FindingRecord): Promise<void>
-  /** Every kept judgement, proposal and decision that can be read, oldest first. */
+  /**
+   * Every kept judgement, proposal and decision that can be read, oldest first; none when none was ever kept. A folder
+   * that exists and cannot be listed is an error.
+   */
   findingRecords(): Promise<FindingRecord[]>
   /** The newest kept record of one kind for one finding, or `null` when none is kept. */
   newestFindingRecord<K extends keyof FindingRecordKinds>(
@@ -194,6 +205,7 @@ const isFindingRecord = (value: unknown): value is FindingRecord => {
   if (!isObject(value) || typeof value.at !== 'string' || !Number.isFinite(Date.parse(value.at))) return false
   const texts = (...fields: string[]): boolean => fields.every((field) => typeof value[field] === 'string')
   if (!texts('eventId')) return false
+  if (value.unlogged !== undefined && typeof value.unlogged !== 'boolean') return false
   if (value.record === 'judgement') {
     return (
       isFindingRef(value.finding) &&
@@ -240,8 +252,15 @@ async function readText(path: string): Promise<string | null> {
   }
 }
 
-/** A folder of records kept for good, one file for each event id: one already kept is never changed. */
-function keptRecords<T extends { readonly eventId: string }>(folder: string, isRecord: (value: unknown) => value is T) {
+/**
+ * A folder of records kept for good, one file for each event id: one already kept is never changed. With `strict`, a
+ * folder that exists and cannot be listed is an error; only a missing one is empty.
+ */
+function keptRecords<T extends { readonly eventId: string }>(
+  folder: string,
+  isRecord: (value: unknown) => value is T,
+  { strict = false }: { strict?: boolean } = {}
+) {
   async function read(name: string): Promise<T | null> {
     const text = await readText(join(folder, name))
     if (text === null) return null
@@ -264,7 +283,8 @@ function keptRecords<T extends { readonly eventId: string }>(folder: string, isR
       let names: string[]
       try {
         names = (await readdir(folder)).filter((name) => name.endsWith('.json')).sort()
-      } catch {
+      } catch (error) {
+        if (strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         return []
       }
       const found: T[] = []
@@ -324,7 +344,7 @@ export function createStatisticsStore(dir: string): StatisticsStore {
   }
 
   const starts = keptRecords(join(dir, STARTS), isStartFact)
-  const kept = keptRecords(join(dir, FINDING_RECORDS), isFindingRecord)
+  const kept = keptRecords(join(dir, FINDING_RECORDS), isFindingRecord, { strict: true })
   const findingRecords = async (): Promise<FindingRecord[]> => (await kept.all()).sort(byTimeThenEventId)
 
   return {
@@ -444,4 +464,27 @@ export function createStatisticsStore(dir: string): StatisticsStore {
       return (newest ?? null) as FindingRecordKinds[K] | null
     }
   }
+}
+
+/**
+ * Writes a record to the Log through `write` and keeps it in the store under the same event id, so the next read shows
+ * it and collecting never adds it twice. When `write` gives no id (recording is off, or the Log did not take it) the id
+ * is made here and the kept record is marked `unlogged`. Throws when the store cannot be written. `logged` says whether
+ * the Log took it.
+ */
+export async function writeAndKeepFindingRecord(
+  store: StatisticsStore,
+  record: NewFindingRecord,
+  write: () => string | undefined,
+  now: Date
+): Promise<{ logged: boolean }> {
+  const eventId = write()
+  const logged = eventId !== undefined
+  await store.putFindingRecord({
+    ...record,
+    eventId: eventId ?? `local-${randomUUID()}`,
+    at: now.toISOString(),
+    ...(logged ? {} : { unlogged: true })
+  })
+  return { logged }
 }

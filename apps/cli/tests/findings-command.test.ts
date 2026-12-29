@@ -430,9 +430,9 @@ describe('the status of each finding', () => {
     expect(await statuses(dir)).toMatchObject(same('dismissed'))
   })
 
-  test('with a Log server read, a finding with no proposal is not investigated on this machine', async () => {
+  test('with a Log server read, a finding with no proposal is new all the same', async () => {
     const dir = folder()
-    expect(await statuses(dir, { serverRead: true })).toMatchObject(same('not investigated on this machine'))
+    expect(await statuses(dir, { serverRead: true })).toMatchObject(same('new'))
     propose(dir, true, '2026-12-01T00:00:00.000Z')
     expect(await statuses(dir, { serverRead: true })).toMatchObject(same('proposal waiting'))
   })
@@ -458,6 +458,28 @@ describe('the status of each finding', () => {
     short: `  ${line}`,
     all: `  ${line}`,
     json: { state, line }
+  })
+
+  test('a proposal held only in the statistics store gives its finding the status, the cause and the proposal', async () => {
+    const h = await harness([stopped('a'), stopped('b')], { server: false })
+    const dir = folder()
+    // Made elsewhere: its file is in another runtime folder, and only its record reaches this store.
+    const elsewhere = propose(folder(), true, '2026-12-01T00:00:00.000Z', 'a cause from elsewhere')
+    const { decisions: _decisions, ...content } = elsewhere
+    await createStatisticsStore(h.place.storeDir).putFindingRecord({
+      record: 'proposal',
+      eventId: 'w:1',
+      at: '2026-12-01T00:00:00.000Z',
+      proposalId: elsewhere.id,
+      finding: { kind: 'stop-time', key: KEY },
+      proposal: content
+    })
+    h.deps.runtimeDir = async () => dir
+    expect(await runFindings(['--json'], h.deps)).toBe(0)
+    const found = (JSON.parse(h.out.join('')) as { findings: Shown[] }).findings.find((f) => f.key === KEY) as Shown
+    expect(found.status).toBe('proposal waiting')
+    expect(found.cause).toEqual({ state: 'found', line: 'a cause from elsewhere' })
+    expect(found.newestProposal).toEqual({ id: elsewhere.id, decision: 'open' })
   })
 
   test('the cause of the newest proposal is printed under each finding and carried in the JSON', async () => {

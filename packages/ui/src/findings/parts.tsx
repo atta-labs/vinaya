@@ -273,13 +273,9 @@ export const STANDINGS: readonly {
 
 export const standingOf = (status: FindingStatus | null) => STANDINGS.find((each) => each.status === status)
 
-/**
- * A status in the screen's words. The stored proposals are one machine's files, so with a Log server read the server
- * says a finding was not investigated on this machine, and the screen claims no more than that.
- */
+/** A status in the screen's words; the server's words where the screen has none. */
 export function standingWords(finding: Pick<FindingAnswer, 'status' | 'statusWords'>): string {
-  const words = standingOf(finding.status)?.words ?? finding.statusWords
-  return finding.status === 'new' && finding.statusWords !== 'new' ? `${words} here` : words
+  return standingOf(finding.status)?.words ?? finding.statusWords
 }
 
 export function StatusBadge({ finding }: { finding: Pick<FindingAnswer, 'status' | 'statusWords'> }) {

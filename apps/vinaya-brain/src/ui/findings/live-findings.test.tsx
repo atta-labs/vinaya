@@ -34,7 +34,7 @@ const finding = (n: number, over: Partial<FindingAnswer> = {}): FindingAnswer =>
   threshold: null,
   runIds: ['r1', 'r2'],
   status: 'new',
-  statusWords: 'not investigated on this machine',
+  statusWords: 'new',
   proposals: [],
   ...over
 })
@@ -438,7 +438,7 @@ test('a title that runs into a list is cut before the list', async () => {
 test('each status some finding has is a filter, and the list follows the one in the address', async () => {
   const findings = [finding(1), finding(2, { status: 'accepted', statusWords: 'accepted' })]
   await show(LiveFindings, 'view=list&status=accepted', answer({ findings }))
-  expect(text()).toContain('2 findings. Nobody has looked at 1 of them on this machine.')
+  expect(text()).toContain('2 findings. Nobody has looked at 1 of them.')
   // the filter stands in the bar that stays in sight, named by the status the address holds
   const menu = container.querySelector('[data-slot="screen-bar"] [aria-label="Status"]') as HTMLElement
   expect(menu.textContent).toBe('fix accepted')
@@ -446,7 +446,7 @@ test('each status some finding has is a filter, and the list follows the one in 
   const options = () => Array.from(document.querySelectorAll('[role="option"]'), (each) => each.textContent)
   for (let i = 0; i < 50 && options().length !== 3; i++)
     await act(async () => new Promise((resolve) => setTimeout(resolve, 10)))
-  expect(options()).toEqual(['All statuses 2', 'not looked at here 1', 'fix accepted 1'])
+  expect(options()).toEqual(['All statuses 2', 'not looked at 1', 'fix accepted 1'])
   const listed = Array.from(container.querySelectorAll('tbody a'), (a) => a.textContent)
   expect(listed).toEqual([String(findings[1]?.detail)])
 })
@@ -457,11 +457,12 @@ test('a status in the address that no finding has is still named, and lists noth
   expect(container.querySelectorAll('tbody a')).toHaveLength(0)
 })
 
-test('with no Log server read, a finding nobody investigated is said to be not looked at, with no word of a machine', async () => {
-  await show(LiveFindings, 'view=list', answer({ findings: [finding(1, { statusWords: 'new' })] }))
+test('a finding nobody investigated is said to be not looked at, with no word of a machine', async () => {
+  await show(LiveFindings, 'view=list', answer({ findings: [finding(1)] }))
   expect(text()).toContain('1 finding. Nobody has looked at 1 of them.')
   expect(container.querySelector('tbody')?.textContent).toContain('not looked at')
   expect(text()).not.toContain('not looked at here')
+  expect(text()).not.toContain('on this machine')
 })
 
 test('drawn without decisions, the screen shows no status, no command and no stored proposal', async () => {

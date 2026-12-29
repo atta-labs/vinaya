@@ -177,7 +177,7 @@ function ProposalList({ repository }: { repository: string | null }) {
         </StatePanel>
       ) : proposals.length === 0 ? (
         <StatePanel state='empty' title='No proposals stored'>
-          A proposal appears after a finding is investigated on this machine.
+          A proposal appears after a finding is investigated.
         </StatePanel>
       ) : (
         <div className='grid items-start gap-2 sm:gap-4 @min-[900px]:grid-cols-3'>
@@ -214,7 +214,7 @@ function OneProposal({ id, repository }: { id: string; repository: string | null
       <Screen slot='proposals' state={read.status === 404 ? 'not-found' : 'failed'}>
         {read.status === 404 ? (
           <StatePanel state='not-found' level={1} title='No such proposal' action={back}>
-            This machine stores no proposal under this address for the chosen repository.
+            No proposal is stored under this address for the chosen repository.
           </StatePanel>
         ) : (
           <NotRead

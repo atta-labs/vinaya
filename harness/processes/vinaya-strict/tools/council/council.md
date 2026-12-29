@@ -55,9 +55,9 @@ The instructions ask to cite the record and to describe a remark in the investig
 
 ### The earlier investigations
 
-The folder also holds `past-investigations/investigations.txt`: the proposals kept on this machine, read from the runtime folder. Those of the same finding (the same kind and key) come first, then the others, each newest first, at most 20. Each names its finding and what that cost then (or that the cost is unknown), the date and the commit, the cause or the missing evidence, what spoke against it, the proposed change, what its citations showed, and its last decision with the reason, or that it is open. It never holds the name of a person who decided: the name is also taken out of any text that repeats it. Every line of an investigation starts with its number and each field is one line. A field over 1,000 characters, and a list over 20 entries, is cut and says so.
+The folder also holds `past-investigations/investigations.txt`: the proposals of the files and the statistics store, [joined by id](#where-proposals-come-from). Those of the same finding (the same kind and key) come first, then the others, each newest first, at most 20. Each names its finding and what that cost then (or that the cost is unknown), the date and the commit, the cause or the missing evidence, what spoke against it, the proposed change, what its citations showed, and its last decision with the reason, or that it is open. It never holds the name of a person who decided: the name is also taken out of any text that repeats it. Every line of an investigation starts with its number and each field is one line. A field over 1,000 characters, and a list over 20 entries, is cut and says so.
 
-Each kept file is read by itself. The file says in words when nothing is kept, when more are kept than are listed, how many kept files could not be read, and when the folder itself could not be read. None of this stops the investigation.
+Each kept file is read by itself. The file says in words when nothing is kept, when more are kept than are listed, how many could not be read, when the folder itself could not be read and when the store could not be read. None of this stops the investigation.
 
 The instructions tell the agent to read this file first and what it is worth: an earlier cause is a claim to check against the code of today, never a proof. A cause a person dismissed is not proposed again unless the answer names evidence the earlier investigation did not have. A citation of an earlier investigation is no evidence by itself; a record or a place in the code may be cited once the agent has found it in what it was handed today. These are instructions: no code compares two causes.
 
@@ -65,7 +65,7 @@ The instructions tell the agent to read this file first and what it is worth: an
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_INVESTIGATIONS = 20 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_FIELD = 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/handed.ts contains:export const MAX_PAST_ITEMS = 20 -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: PAST_FILE, text: pastFile(keptProposals(request.runtimeDir), request.finding) } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:{ path: PAST_FILE, text: pastFile(past, request.finding) } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/investigate.ts contains:An earlier cause is a claim to check against the code of today -->
 
 ### The kept words of stops and returns
@@ -122,7 +122,7 @@ A session that times out, is cancelled, fails, exhausts its context or returns n
 
 ## What a proposal holds
 
-A proposal is one file on this machine, under the repository's runtime folder and outside the repository, replaced whole and atomically. It holds the finding and its coverage as they were, the runs read out of the runs behind the finding (how many stand behind it, which were read with their record counts, which could not be read), the cause, the citations and what each shows, what speaks against the cause, the kind, the change, the expected effect, the agent, the model when one was named, the commit and the date. Two investigations of one finding store two proposals: a proposal's id is its own.
+An investigation stores a proposal as one file under the repository's runtime folder, outside the repository, replaced whole and atomically. It holds the finding and its coverage as they were, the runs read out of the runs behind the finding (how many stand behind it, which were read with their record counts, which could not be read), the cause, the citations and what each shows, what speaks against the cause, the kind, the change, the expected effect, the agent, the model when one was named, the commit and the date. Two investigations of one finding store two proposals: a proposal's id is its own.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function storeProposal( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:renameSync(staging, file) -->
@@ -134,16 +134,30 @@ A decision is `accepted` or `dismissed`, stored on a proposal with a name, a rea
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export const DECISIONS = ['accepted', 'dismissed'] as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:return proposal.decisions.at(-1)?.decision ?? 'open' -->
 
+## Where proposals come from
+
+Proposals and their ids come from the proposal files and the statistics store (`harness/kernel/telemetry/statistics.md`), which holds the records of proposals and decisions this machine wrote and those collected from the Log. `readAllProposals` joins the two by id: a proposal in both appears once, with the decisions of both, each once. The file's text is taken when there is one, because a record's text is redacted on its way to the Log, so the two may differ in a home path. Two decisions are one when they have the same proposal id, decision, name and date. A proposal held only in the store is read like any other. The commands that read proposals collect nothing for it, except `investigate` and `next`, which read the findings first: `vinaya findings`, `vinaya stats` and the Brain bring the store up to date.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function joinProposals( -->
+
+## Records
+
+An investigation that stores a proposal, and a decision, write their Log record and keep it in the statistics store at once, under the same event id, so the next read shows it. With recording off, or when the Log does not take the record, the command makes the id itself, marks the kept record as not written to the Log and says so. When the store cannot be written, the command says what was done and ends with an error. A decision on a proposal held only in the store writes its record and no file.
+
+`vinaya council send` writes a record for every proposal and decision, from a file or from a marked record, that has no unmarked record in the store, and keeps each under the event id the write gave, so a second run writes nothing. When the Log takes no record it says that nothing was sent, or how many were, and ends with an error. It also ends with an error when a proposal file cannot be read, and names it.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:async function send( -->
+
 ## Reading the stored proposals
 
-`readStoredProposals` in `harness/processes/vinaya-strict/tools/council/store.ts` returns every proposal that can be read, newest first, with the ids of the files that cannot. A folder that does not exist gives none; one that exists and cannot be listed is an error, never an empty list. `newestProposals` keeps the newest of each finding, with its id, its decision and whether it established a cause, from which the finding's status is told (`harness/kernel/telemetry/findings.md`). Neither loads the code that starts an agent.
+`readStoredProposals` in `harness/processes/vinaya-strict/tools/council/store.ts` returns every proposal file that can be read, newest first, with the ids of the files that cannot. A folder that does not exist gives none; one that exists and cannot be listed is an error, never an empty list, and the same holds for the store's folder of records. `newestProposals` keeps the newest of each finding, with its id, its decision and whether it established a cause, from which the finding's status is told (`harness/kernel/telemetry/findings.md`). Neither loads the code that starts an agent.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function readStoredProposals( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function newestProposals( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export async function newestProposals( -->
 
 ## The commands
 
-`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person five commands over the investigation and the store. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every stored proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The fifth, `next`, chooses the finding itself.
+`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person six commands over the investigation and the proposals. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every proposal of the files and the store, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `send` writes the missing [records](#records). `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The sixth, `next`, chooses the finding itself.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export async function runCouncil( -->

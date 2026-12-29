@@ -13,8 +13,8 @@
  * Developer, the messages the Developer got when a tool refused a call, the words of the reviewers' remarks as the
  * run's records hold them, the process version of each run and of the
  * later ones, and the commits since the finding's newest run. A kept word or message is private to this machine: an answer that repeats a long piece of one is refused, and no reason, detail or
- * proposal carries one. A further file holds the earlier investigations kept on this machine and the last decision on
- * each, without the decider's name; what cannot be read of them is said there and stops nothing.
+ * proposal carries one. A further file holds the earlier investigations of the files and the statistics store and the
+ * last decision on each, without the decider's name; what cannot be read of them is said there and stops nothing.
  *
  * The agent is a harness agent and not a role of the process: its capability contract is a value held here and
  * its instructions are the prompt below. It starts exactly one session, never resumes one and never retries.
@@ -23,11 +23,12 @@
  * return their reason.
  */
 
-import { mkdirSync, readdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RoleContract } from '@harness/kernel/adapters/agents/manifest'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import type { FindingRecord } from '@harness/kernel/telemetry/statistics/store'
 import type { RefusalReceipt } from '../../executing/developer/developer-turn-result'
 import type { RunWords } from '../../executing/run-words'
 import {
@@ -64,7 +65,14 @@ import {
   runsFile,
   SINCE_FOLDER
 } from './handed'
-import { listProposalIds, type Proposal, proposalsFolder, readProposal, storeProposal } from './store'
+import {
+  type JoinedProposals,
+  joinProposals,
+  type Proposal,
+  readStoredProposals,
+  readStoreRecords,
+  storeProposal
+} from './store'
 
 export const INVESTIGATOR_ROLE = 'council-investigator'
 export const INVESTIGATION_AGENTS = READ_ONLY_SESSION_AGENTS
@@ -128,6 +136,8 @@ export interface InvestigationRequest {
   commit: string
   /** The repository's runtime folder, where the proposal is stored. */
   runtimeDir: string
+  /** The statistics store, whose proposals and decisions join those of the files among the earlier investigations. */
+  storeDir: string
   agent: InvestigationAgent
   model?: string
   /** How many of the newest runs are handed over. */
@@ -217,26 +227,25 @@ function handedRecords(records: readonly OtelRecord[]): { id: string; record: Ot
 const safeName = (runId: string): string => runId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)
 
 /**
- * The kept proposals, each file read by itself so that a damaged one hides no other. `null` when the folder is there
- * and cannot be read.
+ * The earlier proposals of the files and the store, each file read by itself so that a damaged one hides no other.
+ * `null` when the folder of files is there and cannot be read; a store that cannot be read is said by `storeUnread`.
  */
-function keptProposals(runtimeDir: string): KeptProposals | null {
+async function keptProposals(runtimeDir: string, storeDir: string): Promise<KeptProposals | null> {
+  let files: JoinedProposals
   try {
-    // `listProposalIds` answers an unreadable folder as an empty one, so the folder is read here first.
-    readdirSync(proposalsFolder(runtimeDir))
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { proposals: [], unreadable: 0 } : null
+    files = readStoredProposals(runtimeDir)
+  } catch {
+    return null
   }
-  const proposals: Proposal[] = []
-  let unreadable = 0
-  for (const id of listProposalIds(runtimeDir)) {
-    try {
-      proposals.push(readProposal(runtimeDir, id))
-    } catch {
-      unreadable += 1
-    }
+  let records: FindingRecord[] = []
+  let storeUnread = false
+  try {
+    records = await readStoreRecords(storeDir)
+  } catch {
+    storeUnread = true
   }
-  return { proposals, unreadable }
+  const { proposals, unreadable } = joinProposals(files, records)
+  return { proposals, unreadable: unreadable.length, ...(storeUnread ? { storeUnread } : {}) }
 }
 
 /** The instructions: what the agent does, what it may cite, how it answers. */
@@ -412,6 +421,7 @@ export async function investigateFinding(
       history = null
     }
   }
+  const past = await keptProposals(request.runtimeDir, request.storeDir)
   const checks = findingChecks(request.finding)
   const extras: ExtraReadOnlyFile[] = []
   const files = read.map(({ run, handed }, i) => {
@@ -439,7 +449,7 @@ export async function investigateFinding(
       )
     },
     { path: COMMITS_FILE, text: commitsFile(history, request.commit, newestStart) },
-    { path: PAST_FILE, text: pastFile(keptProposals(request.runtimeDir), request.finding) }
+    { path: PAST_FILE, text: pastFile(past, request.finding) }
   )
   let staged: ReturnType<typeof stageRevision>
   try {
