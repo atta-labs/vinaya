@@ -1415,6 +1415,31 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     expect(occurrences(new Map([[REVIEW_WORKFLOW_PATH, review]]), 'name: vinaya review gate')).toBe(1)
   })
 
+  it('a pull request made by hand is told the command before the gate fails, and nothing else of the step moves', async () => {
+    for (const vendored of [false, true]) {
+      rmSync(root, { recursive: true, force: true })
+      mkdirSync(root, { recursive: true })
+      if (vendored) vendorVinaya()
+      await captureStdout(() => runInit(['--yes'], makeDeps()))
+      const review = parse(generated().get(REVIEW_WORKFLOW_PATH) ?? '') as {
+        on: unknown
+        jobs: Record<string, { permissions: unknown; steps: { name?: string; if?: string; run?: string }[] }>
+      }
+      const job = review.jobs['vinaya-review']
+      const step = job?.steps.find((s) => s.name === 'Require a verdict or waiver before building')
+      const run = step?.run ?? ''
+
+      expect(run).toContain("gets its two reviews with 'vinaya vibe ship'")
+      expect(run.indexOf('vinaya vibe ship')).toBeLessThan(run.indexOf('exit 1'))
+      expect(run).toContain('if [ "$HAS_VERDICT" != "true" ] && [ "$HAS_WAIVER_LABEL" != "true" ]; then')
+      expect(step?.if).toBeUndefined()
+      expect(review.on).toEqual({
+        pull_request_target: { types: ['opened', 'synchronize', 'reopened', 'edited', 'labeled', 'unlabeled'] }
+      })
+      expect(job?.permissions).toEqual({ contents: 'read', 'pull-requests': 'read', issues: 'read', checks: 'read' })
+    }
+  })
+
   it('the review workflow runs evidence-fresh on every push and body edit, from default-branch code only, in BOTH shapes', async () => {
     for (const vendored of [false, true]) {
       rmSync(root, { recursive: true, force: true })
@@ -3025,6 +3050,24 @@ describe('onboarding notes: correct groups and per-vendor wording (PR #279 revie
         encoding: 'utf-8'
       })
       expect(JSON.parse(sent)).toEqual(bodyOf(note('branches/main/protection')))
+    }
+  })
+
+  it('tells a public repository how to let the review gate start: command, settings page, why, undo', async () => {
+    const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
+
+    for (const text of [note('branches/main/protection'), out]) {
+      const flat = text.replace(/\s+/g, ' ')
+      for (const phrase of [
+        'GitHub blocks the event pull_request_target on a public repository',
+        'the required review gate never starts, and no pull request can merge',
+        'gh api -X POST repos/{owner}/{repo}/actions/policies --input -',
+        'Settings, Actions, Policies',
+        'checks out the default branch only, never runs code of the pull request and holds no write permission',
+        'To undo it, delete the "Vinaya review gate" policy'
+      ]) {
+        expect(flat).toContain(phrase)
+      }
     }
   })
 

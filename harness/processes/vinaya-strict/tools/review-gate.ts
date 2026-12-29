@@ -541,7 +541,7 @@ export function checkReviewGate(input: ReviewGateInput): ReviewGateResult {
 
   return {
     verdict: 'fail',
-    reason: `${problems.join('; ')}. A principal can apply an actor-verified \`${WAIVER_LABEL_REVIEW}\` label to skip this requirement, or post the missing/clean verdict comment(s).${ignoredNote}${deferredNote}`,
+    reason: `${problems.join('; ')}. A principal can apply an actor-verified \`${WAIVER_LABEL_REVIEW}\` label to skip this requirement, or post the missing/clean verdict comment(s).${ignoredNote}${deferredNote} A pull request made by hand gets its two reviews with \`vinaya vibe ship\`.`,
     waived: false
   }
 }

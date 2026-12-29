@@ -51,10 +51,18 @@ import {
   type HookDir,
   type InitContext,
   RETIRED_DOCTRINE_POINTER_PATH,
+  REVIEW_WORKFLOW_PATH,
   ROLES_FOLDER_PLACEHOLDER_PATH,
   starterConfig,
-  TRACKED_HOOK_DIR
+  TRACKED_HOOK_DIR,
+  GATE_TRIGGER_EVENT,
+  GATE_TRIGGER_HEADING,
+  GATE_TRIGGER_WORKFLOW_PATHS,
+  type GitHubRead,
+  readGateTriggerPolicy,
+  readRepositoryIsPublic
 } from '@harness/workflow/integration/artifacts.js'
+import { ghApiGetAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { CLAUDE_COMMAND_PATH } from '@harness/workflow/integration/claude-command-emitter.js'
 import {
   CLAUDE_SETTINGS_PATH,
@@ -142,6 +150,8 @@ export type DoctorDeps = {
   detectRepo: () => Promise<RepoInfo | null>
   ghAuthStatus: () => Promise<GhAuthStatus>
   branchProtectionConfigured: (owner: string, repo: string) => Promise<BranchProtectionState>
+  /** The GitHub reads behind the `gate-trigger` finding: the repository's visibility and its Actions policies. Throws, or resolves to nothing, when a read was not answered. */
+  readGitHub: GitHubRead
   hookDirFor: (repoRoot: string) => HookDir
   readHooksPath: (repoRoot: string) => Promise<string | null>
   nodeVersion: () => string
@@ -427,12 +437,16 @@ function readPathBunVersion(check: BunCheck): string | null {
   return version === '' ? `found at ${bun}, but it did not report a version` : version
 }
 
+/** How long doctor waits for one GitHub read before it reports the answer as not read. */
+const GITHUB_READ_DEADLINE_MS = 15_000
+
 /** Exported so a per-call-site hardening proof can invoke this exact wiring, not a reimplementation of it. */
 export function realDeps(check?: BunCheck): DoctorDeps {
   return {
     detectRepo: detectGitRepo,
     ghAuthStatus,
     branchProtectionConfigured,
+    readGitHub: (path) => withDeadline<unknown>(ghApiGetAsync(path), GITHUB_READ_DEADLINE_MS, undefined),
     hookDirFor: resolveHookDir,
     readHooksPath: readCoreHooksPath,
     nodeVersion: () => process.version,
@@ -1279,6 +1293,46 @@ async function diagnoseBranchProtection(deps: DoctorDeps, owner: string, repo: s
 }
 
 // ---------------------------------------------------------------------------
+// Whether the review gate can start on a public repository, report-only. An
+// unread answer is `info`, never `ok` and never a warning: the read needs
+// administration rights, which a CI job's own token does not hold.
+// ---------------------------------------------------------------------------
+async function diagnoseGateTrigger(deps: DoctorDeps, repo: RepoInfo, config: VinayaConfig | null): Promise<Finding[]> {
+  const installed =
+    config?.managed?.files.includes(REVIEW_WORKFLOW_PATH) && existsSync(join(repo.repoRoot, REVIEW_WORKFLOW_PATH))
+  if (!installed) return []
+  const isPublic = await readRepositoryIsPublic(deps.readGitHub, repo.owner, repo.repo)
+  if (isPublic === false) return []
+  const reading = isPublic === true ? await readGateTriggerPolicy(deps.readGitHub, repo.owner, repo.repo) : 'unknown'
+  const files = GATE_TRIGGER_WORKFLOW_PATHS.join(' and ')
+  const pointer = `\`vinaya init --dry-run --diff\` prints what to do under "${GATE_TRIGGER_HEADING}".`
+  if (reading === 'allowed') {
+    return [
+      ok(
+        'gate-trigger',
+        `${GATE_TRIGGER_EVENT} is allowed by the Actions policies for ${files}, so the review gate can start.`
+      )
+    ]
+  }
+  if (reading === 'blocked') {
+    return [
+      warn(
+        'gate-trigger',
+        'the review gate cannot start: this repository is public and no active Actions policy allows ' +
+          `${GATE_TRIGGER_EVENT} for ${files}, so no pull request that requires the gate can merge. ${pointer}`
+      )
+    ]
+  }
+  return [
+    info(
+      'gate-trigger',
+      `whether the review gate can start could not be checked — reading the repository's visibility and ` +
+        `Actions policies needs \`gh\` signed in with administration rights. On a public repository ${pointer}`
+    )
+  ]
+}
+
+// ---------------------------------------------------------------------------
 // Check 9 — CODEOWNERS coverage of .github/workflows/**, report-only, local
 // file read only — never applied, and never a fallback identity: the SAME
 // class of mistake `principals`' hardcoded default already made once
@@ -2038,6 +2092,7 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
         return findings
       }
     },
+    { local: false, run: (d) => diagnoseGateTrigger(d, repo, config) },
     { local: true, run: () => [diagnoseCodeowners(repo.repoRoot)] },
     { local: true, run: () => diagnoseTestCi(repo.repoRoot) },
     { local: false, run: (d) => diagnoseLogDestination(d) },
@@ -2094,5 +2149,5 @@ export async function doctorCommand(args: string[], bun: BunCheck): Promise<void
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 28, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 30, retiresVia: 'sharedCommandShell' }
 }

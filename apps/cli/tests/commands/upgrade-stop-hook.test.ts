@@ -71,6 +71,7 @@ function doctorDeps(overrides: Partial<DoctorDeps> = {}): DoctorDeps {
     detectRepo: async () => ({ repoRoot: root, owner: 'acme', repo: 'widget' }),
     ghAuthStatus: async () => ({ authenticated: true, detail: 'ok' }),
     branchProtectionConfigured: async () => null,
+    readGitHub: async () => undefined,
     hookDirFor: () => TRACKED_HOOK_DIR,
     readHooksPath: async () => TRACKED_HOOK_DIR,
     nodeVersion: () => 'v99.0.0',

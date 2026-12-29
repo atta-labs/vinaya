@@ -92,6 +92,9 @@ function doctorDeps(overrides: Partial<DoctorDeps> = {}): DoctorDeps {
     detectRepo: async () => ({ repoRoot: root, owner: 'acme', repo: 'widget' }),
     ghAuthStatus: async () => ({ authenticated: true, detail: 'Logged in to github.com as tester' }),
     branchProtectionConfigured: async () => null,
+    readGitHub: async () => {
+      throw new Error('no forge in this fixture')
+    },
     hookDirFor: () => '.husky',
     readHooksPath: async () => null,
     nodeVersion: () => 'v99.0.0',
@@ -1143,6 +1146,74 @@ describe('vinaya doctor — doc-owners binding health', () => {
     await runDoctorJson()
 
     expect(snapshot(root)).toEqual(before)
+  })
+})
+
+describe('vinaya doctor — gate trigger on a public repository', () => {
+  const policies = 'repos/acme/widget/actions/policies'
+  const allowPolicy = {
+    id: 7,
+    enforcement: 'active',
+    conditions: { workflow_path: { include: ['~ALL'], exclude: [] } },
+    rules: [{ type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } }]
+  }
+
+  /** The forge's answers by path; a path it does not hold is a refused read. */
+  const forge = (answers: Record<string, unknown>) => async (path: string) => {
+    if (!(path in answers)) throw new Error(`HTTP 403: ${path}`)
+    return answers[path]
+  }
+  const repository = (visibility: string) => ({ 'repos/acme/widget': { visibility } })
+
+  async function gateFindings(answers: Record<string, unknown>): Promise<Finding[]> {
+    await runInit(['--yes'], initDeps())
+    const report = await runDoctorJson({ readGitHub: forge(answers) })
+    return report.findings.filter((f) => f.check === 'gate-trigger')
+  }
+
+  it('gate trigger: a public repository with no policy is warned and pointed at the printed text', async () => {
+    const [finding] = await gateFindings({
+      ...repository('public'),
+      [`${policies}?per_page=100`]: { total_count: 0, policies: [] }
+    })
+    expect(finding?.severity).toBe('warn')
+    expect(finding?.message).toContain('the review gate cannot start')
+    expect(finding?.message).toContain('vinaya init --dry-run --diff')
+    expect(finding?.message).toContain('Public repository: allow the event the review gate starts on')
+  })
+
+  it('gate trigger: a policy that allows the event for both files is reported as allowed', async () => {
+    const [finding] = await gateFindings({
+      ...repository('public'),
+      [`${policies}?per_page=100`]: { total_count: 1, policies: [{ id: 7, enforcement: 'active' }] },
+      [`${policies}/7`]: allowPolicy
+    })
+    expect(finding?.severity).toBe('ok')
+    expect(finding?.message).toContain('allowed')
+  })
+
+  it('gate trigger: a failed read of the policies or of the repository is "could not be checked"', async () => {
+    const unreadPolicies = await gateFindings(repository('public'))
+    const report = await runDoctorJson({ readGitHub: forge({}) })
+    const unreadRepository = report.findings.filter((f) => f.check === 'gate-trigger')
+
+    for (const [finding] of [unreadPolicies, unreadRepository]) {
+      expect(finding?.severity).toBe('info')
+      expect(finding?.message).toContain('could not be checked')
+    }
+  })
+
+  it('gate trigger: a private or internal repository gets no warning', async () => {
+    expect(await gateFindings(repository('private'))).toEqual([])
+    const report = await runDoctorJson({ readGitHub: forge(repository('internal')) })
+    expect(report.findings.filter((f) => f.check === 'gate-trigger')).toEqual([])
+  })
+
+  it('gate trigger: a repository without the generated review gate is never asked about', async () => {
+    await runInit(['--yes'], initDeps())
+    rmSync(join(root, REVIEW_WORKFLOW_PATH))
+    const report = await runDoctorJson({ readGitHub: forge(repository('public')) })
+    expect(report.findings.filter((f) => f.check === 'gate-trigger')).toEqual([])
   })
 })
 
