@@ -16,11 +16,11 @@ import {
   SelectValue,
   Switch,
   Text,
-  VinayaBrainIcon
+  VinayaBrainIcon,
+  VinayaMarkIcon
 } from '../components'
 import { VINAYA_SITE_URL } from '../footer'
 import { GithubMark } from '../footer/marks/github-mark'
-import { VinayaMark } from '../footer/marks/vinaya-mark'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 
@@ -50,9 +50,12 @@ export type BrainAboutProps = {
 
 const REPOSITORY_URL = 'https://github.com/atta-labs/vinaya'
 
-/** The ways out of the Brain, under its facts. */
+/** Vinaya's own mark, as large as its box. */
+const WebsiteMark = () => <VinayaMarkIcon size='fill' weight='bold' />
+
+/** The ways out of the Brain, beside its name. */
 const links = (website: string) => [
-  { words: 'Vinaya website', href: website, Mark: VinayaMark },
+  { words: 'Website', href: website, Mark: WebsiteMark },
   { words: 'Docs', href: `${VINAYA_SITE_URL}/docs/start`, Mark: BookOpen },
   { words: 'GitHub', href: REPOSITORY_URL, Mark: GithubMark }
 ]
@@ -89,17 +92,18 @@ function Choice({
 }
 
 /** A group's name over its facts, as the rows of the look name theirs. */
-function Eyebrow({ children }: { children: string }) {
+function Name({ children }: { children: string }) {
   return (
-    <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+    <Text as='span' size='sm' weight='semibold' tone='foreground'>
       {children}
     </Text>
   )
 }
 
 /**
- * What Settings holds: how the Brain looks and whether it moves, the facts about this Brain, and the way to the site.
- * In `columns` the look stands left of the facts, as the dialog on a wide screen shows them; otherwise they stack.
+ * What Settings holds: its name with the ways to the site, how the Brain looks and whether it moves, and the facts about
+ * this Brain.
+ * Where it is wide enough the look stands left of the facts; narrower, they stack.
  */
 export function BrainAbout({
   repositories,
@@ -113,30 +117,41 @@ export function BrainAbout({
   paused,
   onPause,
   website,
-  themes,
-  columns = false
-}: BrainAboutProps & { columns?: boolean }) {
-  const side = columns ? 'px-6' : ''
+  themes
+}: BrainAboutProps) {
   const tasks = repositories.find(({ name }) => name === chosen)?.tasks
   return (
-    <div className='flex flex-col' data-slot='brain-about'>
-      <div className={cn('flex items-center gap-4 border-b border-border py-5', side)}>
+    <div className='@container flex flex-col' data-slot='brain-about'>
+      <div
+        className={cn(
+          'flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-5 pt-3 pb-1',
+          // the dialog's own close cross stands at the end of this row
+          '@min-[640px]:min-h-16 @min-[640px]:py-0 @min-[640px]:pr-16 @min-[640px]:pl-6'
+        )}
+      >
         <VinayaBrainIcon size='heading' still={paused} />
-        <div className='flex flex-col gap-0.5'>
-          <Heading level={2} variant='subtitle'>
-            Vinaya Brain
-          </Heading>
-          <Text size='sm' tone='muted'>
-            Reads the Log of one repository
-          </Text>
+        <Heading level={2} variant='subtitle' className='m-0'>
+          Settings
+        </Heading>
+        <div className='flex w-full flex-wrap items-center gap-x-6 @min-[640px]:ml-auto @min-[640px]:w-auto'>
+          {links(website).map(({ words, href, Mark }) => (
+            <NextLink key={href} href={href} variant='quiet' className='flex min-h-11 items-center gap-1.5'>
+              <span className='flex size-4 shrink-0'>
+                <Mark className='size-full' />
+              </span>
+              <Text as='span' size='sm'>
+                {words}
+              </Text>
+            </NextLink>
+          ))}
         </div>
       </div>
-      <div className={cn('grid', columns && 'grid-cols-2')}>
-        <div className={cn('flex min-w-0 flex-col gap-5 py-5', side, columns && 'border-r border-border')}>
-          <AppearanceRows themes={themes} />
+      <div className='grid @min-[640px]:grid-cols-2'>
+        <div className='flex min-w-0 flex-col gap-5 border-border px-5 py-5 @min-[640px]:border-r @min-[640px]:px-6'>
+          <AppearanceRows themes={themes} plain />
           {onPause ? (
             <div className='flex min-h-8 items-center justify-between'>
-              <Eyebrow>Motion</Eyebrow>
+              <Name>Motion</Name>
               <Switch
                 checked={!paused}
                 onCheckedChange={(on) => onPause(!on)}
@@ -146,8 +161,8 @@ export function BrainAbout({
             </div>
           ) : null}
         </div>
-        <div className={cn('flex min-w-0 flex-col gap-3 py-5', side, !columns && 'border-t border-border')}>
-          <Eyebrow>This Brain</Eyebrow>
+        <div className='flex min-w-0 flex-col gap-3 border-t border-border px-5 py-5 @min-[640px]:border-t-0 @min-[640px]:px-6'>
+          <Name>This Brain</Name>
           <DescriptionList>
             <DescriptionItem term='Repository' termTone='muted' data-about='repository'>
               {repositories.length > 1 ? (
@@ -178,9 +193,19 @@ export function BrainAbout({
                 {tasks}
               </DescriptionItem>
             )}
-            {/* what no run or read has told is left out, never listed as unknown */}
-            {ran ? (
-              <>
+            {lastUpdate === 'unknown' ? null : (
+              <DescriptionItem term='Last update' termTone='muted' data-about='last-update'>
+                {lastUpdate}
+              </DescriptionItem>
+            )}
+          </DescriptionList>
+          {/* what no run or read has told is left out, never listed as unknown */}
+          {ran ? (
+            <>
+              <div className='pt-2'>
+                <Name>Versions</Name>
+              </div>
+              <DescriptionList>
                 <DescriptionItem term='Vinaya' termTone='muted' data-about='release'>
                   {recorded(ran, 'release')}
                 </DescriptionItem>
@@ -193,25 +218,10 @@ export function BrainAbout({
                 <DescriptionItem term='Loop rules' termTone='muted' data-about='rules'>
                   {recorded(ran, 'rules')}
                 </DescriptionItem>
-              </>
-            ) : null}
-            {lastUpdate === 'unknown' ? null : (
-              <DescriptionItem term='Last update' termTone='muted' data-about='last-update'>
-                {lastUpdate}
-              </DescriptionItem>
-            )}
-          </DescriptionList>
+              </DescriptionList>
+            </>
+          ) : null}
         </div>
-      </div>
-      <div className={cn('flex min-h-12 flex-wrap items-center gap-x-6 border-t border-border', side)}>
-        {links(website).map(({ words, href, Mark }) => (
-          <NextLink key={href} href={href} variant='unstyled' className='flex min-h-11 items-center gap-2'>
-            <Mark className='size-4 shrink-0' />
-            <Text as='span' size='sm'>
-              {words}
-            </Text>
-          </NextLink>
-        ))}
       </div>
     </div>
   )

@@ -25,6 +25,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { nodeFileTrace } from '@vercel/nft'
@@ -191,6 +192,25 @@ for (const required of ['next', 'ws', 'react', 'react-dom']) {
   }
 }
 
+// Next writes the build folder's absolute path into its manifests and server chunks. The package must name no folder of
+// the computer that built it, so every copied file has that path replaced, and the build fails if one is left.
+const BUILD_ROOT_PLACEHOLDER = '/vinaya-build'
+const buildRoot = Buffer.from(monorepoRoot)
+let rewritten = 0
+for (const file of listFiles(targetRoot)) {
+  const content = readFileSync(file)
+  if (!content.includes(buildRoot)) continue
+  writeFileSync(
+    file,
+    content.toString('latin1').replaceAll(buildRoot.toString('latin1'), BUILD_ROOT_PLACEHOLDER),
+    'latin1'
+  )
+  rewritten++
+}
+const home = Buffer.from(homedir())
+const leaked = listFiles(targetRoot).filter((file) => readFileSync(file).includes(home))
+if (leaked.length > 0) fail(`files still name this computer's home folder: ${leaked.slice(0, 5).join(', ')}`)
+
 packBrainNodeModules(targetRoot)
 
-console.log(`bundle-brain: assembled Brain into ${targetRoot} (${copied} traced files)`)
+console.log(`bundle-brain: assembled Brain into ${targetRoot} (${copied} traced files, ${rewritten} rewritten)`)

@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -25,11 +35,13 @@ import {
   readCheckoutDigest,
   runBatchProcess
 } from './batch-controller'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
+import { runPath } from '@harness/kernel/run-paths'
 import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
 import { decideBatch, NO_RUN } from './batch-eligibility'
 import type { RoomReaders } from './free-space'
-import { createTaskStartHandler } from './start'
+import { createTaskStartHandler, pruneDeadStartClaims } from './start'
 import type { BatchRunReading } from './batch-eligibility'
 import {
   type BatchRecord,
@@ -508,6 +520,22 @@ describe('batch controller ending', () => {
     expect(sleeps[0]).toBe(77)
     // The failed tick started nothing; the good tick after it started the ready task once.
     expect(fx.launches).toHaveLength(1)
+  })
+
+  test('a batch that never read the code host and is not signed in stops with the sign-in step, starting nothing', async () => {
+    const fx = fixture()
+    let sleeps = 0
+    const controller = controllerFor(makeBatch([{ id: '1' }]), fx, {
+      readForge: async () => {
+        throw new Error('To get started with GitHub CLI, please run:  gh auth login')
+      },
+      sleep: async () => {
+        if (++sleeps > 2) throw new Error('kept waiting')
+      }
+    })
+    await expect(controller.run()).rejects.toThrow('not signed in, so the batch cannot start')
+    expect(sleeps).toBe(0)
+    expect(fx.launches).toHaveLength(0)
   })
 
   describe('pacing of code host reads', () => {
@@ -2013,6 +2041,179 @@ describe('a refused batch start', () => {
     const paused = { kind: 'paused', reason: 'escalation', addressee: 'principal' } as const
     expect(classifyEnding([{ id: '1', disposition: paused }])).toBe('paused')
     expect(classifyEnding([{ id: '1', disposition: { ...paused, startRefused: true } }])).toBeNull()
+  })
+
+  describe('a start that ended after the answer', () => {
+    const scope = { batch: tranche, repo }
+    const errorPath = () => join(runtimeDir, 'start-errors.log')
+    const gone = () => spawnSync('true').pid as number
+
+    /** A start answered as started: its process wrote `text` after whatever the file already held. */
+    function slow(text: string, pid: number = gone()): Start {
+      const errorFrom = existsSync(errorPath()) ? statSync(errorPath()).size : 0
+      appendFileSync(errorPath(), text)
+      return {
+        ...(started as object),
+        launched: { pid, childStartedAt: null, childCommand: null, errorPath: errorPath(), errorFrom }
+      } as unknown as Start
+    }
+
+    const outcomes = async (controller: ReturnType<typeof createBatchController>) =>
+      (await controller.tick()).dispatched.map(({ outcome }) => outcome)
+
+    test('a refusal is kept as needing a change, told once and not started again until the Issue changes', async () => {
+      const { told, extra } = telling()
+      const { state, make, controller } = heldBatch('claude', () => slow('write gate refused\n'), extra)
+      expect(await outcomes(controller)).toEqual(['started'])
+      expect(told.comments).toEqual([])
+      expect(await outcomes(controller)).toEqual(['refused'])
+      expect(readStartRefusal(runtimeDir, scope, '1')?.class).toBe('needs_change')
+      expect(told.comments).toHaveLength(1)
+      expect(told.comments[0]?.body).toContain('captured stderr: write gate refused')
+      const restarted = make()
+      for (let tick = 0; tick < 4; tick += 1) {
+        state.clock += 30_000
+        expect(await outcomes(restarted)).toEqual([])
+      }
+      expect(state.calls).toBe(1)
+      state.updatedAt = '2026-12-20T00:00:06.000Z'
+      expect(await outcomes(restarted)).toEqual(['started'])
+      expect(state.calls).toBe(2)
+      // The same text after the new try adds no comment and no question.
+      expect(await outcomes(restarted)).toEqual(['refused'])
+      expect([told.comments.length, told.asked.length, told.answered.length]).toEqual([1, 1, 0])
+    })
+
+    test('the same output returned at once and then late, with other line clocks, adds no second comment', async () => {
+      const { told, extra } = telling()
+      // The line forms a task run writes to its error output: a driver line and a runner line.
+      const output = (at: string) =>
+        `${formatAgentLine('dev-review-loop', 'preparing', { now: new Date(at), unicode: false })}\n` +
+        `${new Date(at).toISOString()}  write gate refused`
+      let answer: () => Start = () => exited(output('2026-12-20T10:00:01.000Z'))
+      const { state, controller } = heldBatch('claude', () => answer(), extra)
+      await controller.tick()
+      answer = () => slow(`${output('2026-12-20T10:09:59.000Z')}\n`)
+      state.digest = 'digest-2'
+      expect(await outcomes(controller)).toEqual(['started'])
+      expect(await outcomes(controller)).toEqual(['refused'])
+      expect([told.comments.length, told.asked.length]).toEqual([1, 1])
+    })
+
+    test('the question of a refusal is answered only once the task has a run', async () => {
+      const { told, extra } = telling()
+      let run: BatchRunReading = NO_RUN
+      let processAlive = false
+      let answer: () => Start = () => slow('write gate refused\n')
+      const { state, controller } = heldBatch('claude', () => answer(), {
+        ...extra,
+        readRun: () => run,
+        launchedProcessAlive: () => processAlive
+      })
+      await controller.tick()
+      await controller.tick()
+      answer = () => slow('', process.pid)
+      state.updatedAt = '2026-12-20T00:00:06.000Z'
+      expect(await outcomes(controller)).toEqual(['started'])
+      expect(told.answered).toEqual([])
+      // Running by its process alone, then by a start still coming up: neither is a run.
+      processAlive = true
+      expect((await controller.tick()).decisions[0]?.disposition.kind).toBe('running')
+      run = { recorded: true, driverLive: true, publishedRound: null, pause: null, comingUp: true }
+      await controller.tick()
+      expect(readStartRefusal(runtimeDir, scope, '1')).not.toBeNull()
+      expect(told.answered).toEqual([])
+      run = { recorded: true, driverLive: true, publishedRound: null, pause: null }
+      await controller.tick()
+      await controller.tick()
+      expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
+      expect(told.answered).toHaveLength(1)
+      expect(told.answered[0]).toMatchObject({ answer: 'started', by: 'batch' })
+    })
+
+    test('a dropped connection waits its time, and nobody is told', async () => {
+      const { told, extra } = telling()
+      const { state, controller } = heldBatch('claude', () => slow('error connecting to api.github.com\n'), extra)
+      await controller.tick()
+      expect(await outcomes(controller)).toEqual(['refused'])
+      expect(readStartRefusal(runtimeDir, scope, '1')?.class).toBe('transient')
+      state.clock += MINUTE - 1
+      expect(await outcomes(controller)).toEqual([])
+      state.clock += 1
+      expect(await outcomes(controller)).toEqual(['started'])
+      expect([told.comments.length, told.asked.length]).toEqual([0, 0])
+    })
+
+    test('a look an hour later, after another start deleted the start claim, still tells the refusal once', async () => {
+      const { told, extra } = telling()
+      const pid = gone()
+      const claimFile = runPath(runtimeDir, 'unscoped', { area: 'control', file: 'start-request-first.json' })
+      const { state, controller } = heldBatch('claude', () => slow('write gate refused\n', pid), {
+        ...extra,
+        launchedProcessAlive: undefined
+      })
+      await controller.tick()
+      mkdirSync(dirname(claimFile), { recursive: true })
+      writeFileSync(
+        claimFile,
+        JSON.stringify({
+          requestId: 'first',
+          caller: `batch:${tranche}`,
+          target: { tranche, id: '1' },
+          startedAt: new Date(state.clock).toISOString(),
+          pid
+        })
+      )
+      state.clock += 60 * MINUTE
+      expect(pruneDeadStartClaims(runtimeDir, () => new Date(state.clock).toISOString())).toBe(1)
+      expect(await outcomes(controller)).toEqual(['refused'])
+      await controller.tick()
+      expect(told.comments).toHaveLength(1)
+      expect(state.calls).toBe(1)
+    })
+
+    test('an ended launch without text starts again as before, whatever an earlier start wrote', async () => {
+      const { told, extra } = telling()
+      writeFileSync(errorPath(), 'write gate refused\n')
+      const { state, controller } = heldBatch('claude', () => slow(''), extra)
+      await controller.tick()
+      expect(await outcomes(controller)).toEqual(['started'])
+      expect(state.calls).toBe(2)
+      expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
+      expect(told.comments).toEqual([])
+    })
+
+    test('a live process is never read as an ended start, though its file holds text', async () => {
+      const { told, extra } = telling()
+      const { state, controller } = heldBatch('claude', () => slow('preparing\n', process.pid), extra)
+      await controller.tick()
+      expect(await outcomes(controller)).toEqual([])
+      expect(state.calls).toBe(1)
+      expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
+      expect(told.comments).toEqual([])
+    })
+
+    test('a recorded run that stopped is not read as a refused start', async () => {
+      const { told, extra } = telling()
+      let run: BatchRunReading = NO_RUN
+      const { controller } = heldBatch('claude', () => slow('the run broke\n'), { ...extra, readRun: () => run })
+      await controller.tick()
+      run = { recorded: true, driverLive: false, publishedRound: null, pause: null, stopped: true }
+      await controller.tick()
+      expect(readDispatchClaim(runtimeDir, scope, '1')?.launch).toBeUndefined()
+      expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
+      expect(told.comments).toEqual([])
+    })
+
+    test('a dispatch claim without the new fields is read as before', async () => {
+      const { told, extra } = telling()
+      writeFileSync(errorPath(), 'write gate refused\n')
+      const { batch, state, controller } = heldBatch('claude', () => started, extra)
+      recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+      expect(await outcomes(controller)).toEqual(['started'])
+      expect(state.calls).toBe(1)
+      expect(told.comments).toEqual([])
+    })
   })
 
   test('the classifier sorts a refusal by where it came from and its own text', () => {

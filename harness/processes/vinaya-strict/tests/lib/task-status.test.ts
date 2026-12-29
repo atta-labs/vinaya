@@ -31,6 +31,10 @@ import {
   claimDepsForOneRead,
   continueCommandFor,
   confidenceFromSummaryComments,
+  countCutOffWork,
+  cutOffWorkTableLines,
+  type CutOffWorkDeps,
+  defaultCutOffWorkDeps,
   deriveLoopState,
   lastRoundVerdictLines,
   newestEnginePublication,
@@ -56,6 +60,10 @@ import {
   type TaskLoopState,
   type TaskStatusRow
 } from '../../loops/dev-review/run-control/task-status.js'
+import { batchProcessRecordPath } from '../../loops/dev-review/run-control/batch-background.js'
+import { batchRecordPath, recordDispatchClaim } from '../../loops/dev-review/run-control/batch-record.js'
+import { writeDriverLock } from '../../loops/dev-review/driver/pause-resume.js'
+import { ensureRunDir } from '@harness/kernel/run-paths.js'
 import { statusToolState } from '../../loops/dev-review/run-control/handlers.js'
 import { runWaitPath, runWaitWriter } from '../../loops/dev-review/run-control/run-wait.js'
 import { acquireRoundTestLock } from '../../loops/dev-review/v2/round-test-lock.js'
@@ -3334,5 +3342,355 @@ console.log('TABLE:' + JSON.stringify(gatherTaskStatusList(null, 'read').table))
       'Task hold-v1 1 (Issue #801) carries the label `vinaya/blocked`, set by ada at 2026-12-20T10:00:00Z.',
       'Task hold-v1 2 (Issue #802) carries the label `vinaya/blocked`, who set it and when could not be read.'
     ])
+  })
+})
+
+/**
+ * A listing's comments and open pull requests come from one GraphQL request. The `gh` stub records each call and
+ * answers that request from a file, or fails it, so the same forge can be read both ways.
+ */
+describe('gatherTaskStatusList — one request for all tasks', () => {
+  const cli = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
+  const brief = {
+    body: '<!-- vinaya:brief:v1 -->\nBrief hash: deadbeef\n\nA brief body.',
+    author: { login: 'ada' }
+  }
+  const chatter = { body: 'an ordinary reply', author: { login: 'ada' } }
+  const stranger = { ...brief, author: { login: 'mallory' } }
+
+  type Comment = typeof brief
+  type Pull = { number: number; headRefName: string; isCrossRepository: boolean; isDraft: boolean }
+  type Forge = {
+    comments: Record<number, Comment[]>
+    /** What the Issue holds in all, when that is more than the request returns. */
+    total?: Record<number, number>
+    /** What the request returns for an Issue, when that is not all it holds. */
+    returned?: Record<number, Comment[]>
+    pulls?: Pull[]
+    cutShort?: number[]
+    failRequest?: boolean
+  }
+
+  const pull = (number: number, id: number, extra: Partial<Pull> = {}): Pull => ({
+    number,
+    headRefName: `task/batch-v1/${id}`,
+    isCrossRepository: false,
+    isDraft: false,
+    ...extra
+  })
+
+  function list(forge: Forge): { rows: TaskStatusRow[]; calls: string[] } {
+    const home = tempDir()
+    const bin = join(home, 'bin')
+    mkdirSync(bin, { recursive: true })
+    const numbers = Object.keys(forge.comments).map(Number)
+    const idOf = (number: number) => numbers.indexOf(number) + 1
+    const pullsOf = (number: number) =>
+      (forge.pulls ?? []).filter((p) => p.headRefName === `task/batch-v1/${idOf(number)}`)
+    writeFileSync(
+      join(home, 'issues.json'),
+      JSON.stringify(
+        numbers.map((number) => ({
+          number,
+          title: `[batch-v1] ${idOf(number)} — Task`,
+          labels: [{ name: 'vinaya/tranche:batch-v1' }]
+        }))
+      )
+    )
+    for (const number of numbers) {
+      writeFileSync(join(home, `view-${number}.json`), JSON.stringify({ comments: forge.comments[number] }))
+      writeFileSync(join(home, `pulls-task-batch-v1-${idOf(number)}.json`), JSON.stringify(pullsOf(number)))
+    }
+    // One answer for every request: a request reads only the aliases it asked for.
+    const repository: Record<string, unknown> = {}
+    for (const number of numbers) {
+      const nodes = forge.returned?.[number] ?? forge.comments[number] ?? []
+      repository[`i${number}`] = { comments: { totalCount: forge.total?.[number] ?? nodes.length, nodes } }
+      repository[`p${number}`] = {
+        pageInfo: { hasNextPage: forge.cutShort?.includes(number) ?? false },
+        nodes: pullsOf(number)
+      }
+    }
+    writeFileSync(join(home, 'answer.json'), JSON.stringify({ data: { repository } }))
+    const calls = join(home, 'gh-calls')
+    const config = Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')
+    const script = `#!/bin/sh
+printf '%s' "$*" | tr '\\n' ' ' >> "${calls}"
+echo >> "${calls}"
+case "$*" in
+  "api repos/acme/widget/contents/vinaya.config.json"*) echo '${config}' ;;
+  "api graphql"*) ${forge.failRequest ? 'echo "gh: HTTP 502" >&2; exit 1' : `cat "${join(home, 'answer.json')}"`} ;;
+  "issue list"*--search*) echo '[]' ;;
+  "issue list"*) cat "${join(home, 'issues.json')}" ;;
+  "issue view"*) cat "${home}/view-$3.json" ;;
+  "pr list --head"*) cat "${home}/pulls-$(printf '%s' "$4" | tr '/' '-').json" ;;
+  *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
+esac
+`
+    writeFileSync(join(bin, 'gh'), script)
+    chmodSync(join(bin, 'gh'), 0o755)
+    const child = spawnSyncBudgeted(
+      'bun',
+      [
+        '-e',
+        `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
+console.log('ROWS:' + JSON.stringify(gatherTaskStatusList(null, 'skip').rows))`
+      ],
+      {
+        cwd: cli,
+        env: {
+          ...stripVinayaEnv(),
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          VINAYA_REPO: 'acme/widget',
+          GITHUB_REPOSITORY: 'acme/widget'
+        },
+        encoding: 'utf8'
+      }
+    )
+    const line = String(child.stdout)
+      .split('\n')
+      .find((l) => l.startsWith('ROWS:'))
+    if (!line) throw new Error(`reader printed no rows\n${child.stdout}\n${child.stderr}`)
+    return {
+      rows: JSON.parse(line.slice('ROWS:'.length)),
+      calls: readFileSync(calls, 'utf8').split('\n').filter(Boolean)
+    }
+  }
+
+  const requests = (calls: string[]) => calls.filter((c) => c.startsWith('api graphql'))
+  const perTask = (calls: string[]) => calls.filter((c) => c.startsWith('issue view') || c.startsWith('pr list'))
+  const facts = (rows: TaskStatusRow[]) => rows.map((r) => [r.issue, r.state.kind, r.pr?.number ?? null])
+
+  const forge: Forge = {
+    comments: { 801: [brief], 802: [chatter, brief], 803: [chatter], 804: [stranger] },
+    pulls: [pull(901, 1), pull(902, 2)]
+  }
+
+  it('asks once for every task and none per task', () => {
+    const { calls } = list(forge)
+    expect(requests(calls)).toHaveLength(1)
+    expect(perTask(calls)).toEqual([])
+    for (const n of [801, 802, 803, 804]) expect(requests(calls)[0]).toContain(`issue(number: ${n})`)
+  })
+
+  it('gives the rows of the reads per task, when the request answers and when it fails', () => {
+    const batched = list(forge)
+    const single = list({ ...forge, failRequest: true })
+    // Each run has its own throwaway home, which a row's run directory sits under.
+    const outsideHome = (rows: TaskStatusRow[]) =>
+      rows.map((r) => ({ ...r, engine: r.engine && { ...r.engine, runDirectory: null } }))
+    expect(outsideHome(batched.rows)).toEqual(outsideHome(single.rows))
+    expect(facts(batched.rows)).toEqual([
+      [801, 'no_driver', 901],
+      [802, 'no_driver', 902],
+      [803, 'not_started', null],
+      [804, 'not_started', null]
+    ])
+    expect(requests(single.calls)).toHaveLength(1)
+    expect(single.calls.filter((c) => c.startsWith('issue view'))).toHaveLength(4)
+    expect(single.calls.filter((c) => c.startsWith('pr list'))).toHaveLength(2)
+  })
+
+  it('reads an Issue with more comments than came back by itself, and finds its brief', () => {
+    const { rows, calls } = list({
+      comments: { 801: [brief, chatter], 802: [brief] },
+      returned: { 801: [chatter] },
+      total: { 801: 2 }
+    })
+    expect(facts(rows)).toEqual([
+      [801, 'no_driver', null],
+      [802, 'no_driver', null]
+    ])
+    expect(perTask(calls)).toEqual(['issue view 801 --json comments'])
+  })
+
+  it('takes no pull request of a fork and no draft', () => {
+    const { rows } = list({
+      comments: { 801: [brief], 802: [brief] },
+      pulls: [pull(901, 1, { isCrossRepository: true }), pull(902, 2, { isDraft: true })]
+    })
+    expect(facts(rows)).toEqual([
+      [801, 'no_driver', null],
+      [802, 'no_driver', null]
+    ])
+  })
+
+  it('searches the branch by itself when its pull request list may be cut short', () => {
+    const { rows, calls } = list({ comments: { 801: [brief] }, pulls: [pull(901, 1)], cutShort: [801] })
+    expect(facts(rows)).toEqual([[801, 'no_driver', 901]])
+    expect(perTask(calls)).toHaveLength(1)
+    expect(perTask(calls)[0]).toStartWith('pr list --head task/batch-v1/1 ')
+  })
+
+  it('splits more tasks than one request allows into several requests', () => {
+    const comments = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [801 + i, [brief]]))
+    const { rows, calls } = list({ comments })
+    expect(rows).toHaveLength(51)
+    expect(requests(calls)).toHaveLength(2)
+    expect(perTask(calls)).toEqual([])
+  })
+})
+
+describe('the task status table and cut off work', () => {
+  const REPO = { owner: 'acme', repo: 'widget' }
+  const LINE = 'Cut off on this computer: 1 run and 1 batch. `vinaya task continue` starts them again.'
+  const clock = { now: () => new Date('2026-09-27T09:30:00.000Z'), host: () => 'test-host' }
+
+  /** What the injected process reading says of this test's own process, the one live process here. */
+  const SELF = { startedAt: 'start', command: 'bun' }
+
+  const deps = (root: string, extra: Partial<CutOffWorkDeps> = {}): CutOffWorkDeps => ({
+    ...defaultCutOffWorkDeps(root),
+    repo: REPO,
+    hostPause: () => null,
+    snapshot: (pid) => (pid === process.pid ? (SELF as ProcessSnapshot) : null),
+    startTime: () => null,
+    startedAfterRecord: () => false,
+    ...extra
+  })
+
+  const leftRun = (root: string, task: number, pid = deadPid()): void =>
+    writeDriverLock(root, task, { pid, startedAt: new Date().toISOString() })
+
+  /** A batch with a process record naming a dead process, or this one, and a claim for each of its tasks. */
+  function leftBatch(root: string, tranche: string, issues: number[] = [], pid = deadPid()): void {
+    const scope = { batch: tranche, repo: REPO }
+    const id = crypto.randomUUID()
+    const tasks = issues.map((issue, i) => ({ id: String(i + 1), issue, dependsOn: [], conflictsWith: [] }))
+    const path = batchRecordPath(root, scope)
+    ensureRunDir(dirname(path), root)
+    const createdAt = '2026-12-01T00:00:00.000Z'
+    writeFileSync(
+      path,
+      JSON.stringify({ version: 1, id, repo: REPO, tranche, createdAt, agent: 'codex', capacity: 3, tasks }),
+      { mode: 0o600 }
+    )
+    const identity = { pid, ...SELF }
+    ensureRunDir(dirname(batchProcessRecordPath(root, scope)), root)
+    writeFileSync(
+      batchProcessRecordPath(root, scope),
+      JSON.stringify({ version: 1, batchId: id, first: identity, current: identity, logFile: null })
+    )
+    for (const task of tasks) recordDispatchClaim(root, REPO, { id, tranche }, task)
+  }
+
+  const shown = (root: string, extra: Partial<CutOffWorkDeps> = {}): string[] =>
+    renderTaskStatusTable([], { ...clock, cutOffWork: () => countCutOffWork(deps(root, extra)) })
+
+  it('one run and one batch left behind give one line with both numbers and the command', () => {
+    const root = tempDir()
+    leftRun(root, TASK)
+    leftBatch(root, 'batch-v1')
+    expect(shown(root).filter((line) => line.includes('task continue'))).toEqual([LINE])
+  })
+
+  it('an empty listing shows cut off work too', () => {
+    const home = tempDir()
+    const bin = join(home, 'bin')
+    mkdirSync(bin, { recursive: true })
+    const config = Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh
+case "$*" in
+  "api repos/acme/widget/contents/vinaya.config.json"*) echo '${config}' ;;
+  "issue list"*) echo '[]' ;;
+  *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
+esac
+`
+    )
+    chmodSync(join(bin, 'gh'), 0o755)
+    const cli = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
+    const child = spawnSyncBudgeted(
+      'bun',
+      [
+        '-e',
+        `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
+import { writeDriverLock } from '../../harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts'
+import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
+writeDriverLock(runtimeDirForThisRepo(), 515, { pid: ${deadPid()}, startedAt: new Date().toISOString() })
+const { rows, pauseLines } = gatherTaskStatusList()
+console.log('VIEW:' + JSON.stringify({ rows, pauseLines }))`
+      ],
+      {
+        cwd: cli,
+        env: {
+          ...stripVinayaEnv(),
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          VINAYA_REPO: 'acme/widget',
+          GITHUB_REPOSITORY: 'acme/widget'
+        },
+        encoding: 'utf8'
+      }
+    )
+    const line = String(child.stdout)
+      .split('\n')
+      .find((l) => l.startsWith('VIEW:'))
+    if (!line) throw new Error(`reader printed no view\n${child.stdout}\n${child.stderr}`)
+    expect(JSON.parse(line.slice('VIEW:'.length))).toEqual({
+      rows: [],
+      pauseLines: ['', 'Cut off on this computer: 1 run. `vinaya task continue` starts it again.']
+    })
+  })
+
+  it('live work, a paused run and an ended run give no line for cut off work', () => {
+    const root = tempDir()
+    // Live: a driver, a batch, and a run whose driver is gone while its Engine process goes on.
+    leftRun(root, 601, process.pid)
+    leftBatch(root, 'live-v1', [], process.pid)
+    writeDriverLock(root, 602, { pid: deadPid(), startedAt: new Date().toISOString(), childPid: process.pid })
+    // Paused: its pause waits for a ruling.
+    leftRun(root, 603)
+    writeRunFile(
+      root,
+      603,
+      'pause-state.json',
+      JSON.stringify({
+        task: 603,
+        round: 1,
+        head: 'abc123',
+        branch: 'task/issue-603',
+        prNumber: null,
+        reason: 'max_rounds',
+        pausedAt: new Date().toISOString()
+      })
+    )
+    // Ended in order: it removed its lock and left only its folder.
+    writeRunFile(root, 604, 'round-1-reviewer.md', REVIEWER_VERDICT)
+    expect(countCutOffWork(deps(root))).toEqual({ runs: 0, batches: 0 })
+    expect(shown(root).join('\n')).not.toContain('task continue')
+    expect(cutOffWorkTableLines({ runs: 0, batches: 0 })).toEqual([])
+  })
+
+  it('a run of a cut off batch counts once, with the batch', () => {
+    const root = tempDir()
+    leftRun(root, 701)
+    leftRun(root, 702)
+    leftRun(root, 703)
+    leftBatch(root, 'batch-v1', [701, 702])
+    expect(countCutOffWork(deps(root))).toEqual({ runs: 1, batches: 1 })
+  })
+
+  it('a paused computer holds all cut off work', () => {
+    const root = tempDir()
+    leftRun(root, TASK)
+    leftBatch(root, 'batch-v1')
+    const pause = { kind: 'paused' as const, pausedBy: 'ada', pausedAt: '2026-12-20T10:00:00.000Z' }
+    expect(countCutOffWork(deps(root, { hostPause: () => pause }))).toEqual({ runs: 0, batches: 0 })
+  })
+
+  it('an unreadable lock or batch record is left out of cut off work and fails nothing', () => {
+    const root = tempDir()
+    leftRun(root, 801)
+    mkdirSync(taskDir(root, 802), { recursive: true })
+    writeFileSync(join(taskDir(root, 802), 'driver.pid.json'), 'not json')
+    mkdirSync(join(taskDir(root, 803), 'driver.pid.json'), { recursive: true })
+    leftBatch(root, 'batch-v1')
+    writeFileSync(batchProcessRecordPath(root, { batch: 'batch-v1', repo: REPO }), 'not json')
+    leftBatch(root, 'other-v1')
+    writeFileSync(batchRecordPath(root, { batch: 'other-v1', repo: REPO }), 'not json')
+    expect(countCutOffWork(deps(root))).toEqual({ runs: 1, batches: 0 })
   })
 })

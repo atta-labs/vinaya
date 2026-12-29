@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import './lib/quiet-sqlite-warning.js'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -8,6 +9,7 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-path.js'
 import {
   installServices,
+  loadBunCheck,
   newestProposals,
   readBatchStatus,
   registerOperationRecord,
@@ -20,6 +22,7 @@ import {
   runVibeReview,
   runVibeShip
 } from '@harness/workflow/integration/cli-services.js'
+import { preflight } from './lib/command-args.js'
 import { printGroupHelp, printHelp } from './lib/output.js'
 import { packageRoot } from './lib/package-root.js'
 import { resolveAuthorRepoSourceEntry } from '@harness/workflow/tools/self-host.js'
@@ -84,7 +87,12 @@ function readVersion(): string {
   return pkg.version
 }
 
-const [, , command, ...args] = process.argv
+const [, , typed, ...typedArgs] = process.argv
+
+// `--version`, `-v` and `help <command>` are the spellings people try first.
+const command =
+  typed === '--version' || typed === '-v' ? 'version' : typed === 'help' && typedArgs[0] ? typedArgs[0] : typed
+const args = typed === 'help' && typedArgs[0] ? [...typedArgs.slice(1), '--help'] : typedArgs
 
 // A taskless invocation's event lands in its own folder file, never the shared
 // `none.ndjson`, so a test run's real-runtime guard can exempt it alone. The Log client loads here, once, and only
@@ -107,6 +115,22 @@ if (Object.hasOwn(roleTools, command)) {
   process.exit(2)
 }
 
+const checked = preflight(command, args)
+if (checked.kind === 'help') {
+  process.stdout.write(checked.text)
+  process.exit(0)
+}
+if (checked.kind === 'group-help') {
+  printGroupHelp(checked.group)
+  process.exit(0)
+}
+if (checked.kind === 'refuse') {
+  console.error(checked.message)
+  process.exit(2)
+}
+
+if (checked.chdir !== undefined) process.chdir(checked.chdir)
+
 if (command !== 'version') installServices()
 
 try {
@@ -125,7 +149,7 @@ try {
       if (subcommand === 'product') {
         await (await import('./commands/init.js')).initProductCommand(rest)
       } else {
-        await (await import('./commands/init.js')).initCommand(args)
+        await (await import('./commands/init.js')).initCommand(args, await loadBunCheck())
       }
       break
     }
@@ -134,7 +158,7 @@ try {
       break
     }
     case 'doctor': {
-      await (await import('./commands/doctor.js')).doctorCommand(args)
+      await (await import('./commands/doctor.js')).doctorCommand(args, await loadBunCheck())
       break
     }
     case 'stats': {
@@ -200,7 +224,7 @@ try {
       break
     }
     case 'build': {
-      await (await import('./commands/build.js')).buildCommand(args, runBuild)
+      await (await import('./commands/build.js')).buildCommand(args, runBuild, await loadBunCheck())
       break
     }
     case 'pause': {
@@ -210,7 +234,7 @@ try {
     case 'batch': {
       const [subcommand, ...rest] = args
       if (subcommand === 'run') {
-        await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch)
+        await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch, await loadBunCheck())
       } else if (subcommand === 'status') {
         await (await import('./commands/batch.js')).batchStatusCommand(rest, readBatchStatus)
       } else if (subcommand === '--help' || subcommand === '-h') {
@@ -228,9 +252,13 @@ try {
       } else if (subcommand === 'run') {
         await (await import('./commands/task-run.js')).taskRunCommand(rest)
       } else if (subcommand === 'continue') {
-        await (await import('./commands/task-continue.js')).taskContinueCommand(rest, runTaskContinue)
+        await (await import('./commands/task-continue.js')).taskContinueCommand(
+          rest,
+          runTaskContinue,
+          await loadBunCheck()
+        )
       } else if (subcommand === 'switch') {
-        await (await import('./commands/task-switch.js')).taskSwitchCommand(rest)
+        await (await import('./commands/task-switch.js')).taskSwitchCommand(rest, await loadBunCheck())
       } else if (subcommand === 'status') {
         await (await import('./commands/task-status.js')).taskStatusCommand(rest)
       } else if (subcommand === '--help' || subcommand === '-h') {
@@ -246,21 +274,17 @@ try {
     case 'vibe': {
       const [subcommand, ...rest] = args
       if (subcommand === 'check') {
-        await (await import('./commands/vibe-check.js')).vibeCheckCommand(rest, runVibeCheck)
+        await (await import('./commands/vibe-check.js')).vibeCheckCommand(rest, runVibeCheck, await loadBunCheck())
       } else if (subcommand === 'review') {
         await (await import('./commands/vibe-review.js')).vibeReviewCommand(rest, runVibeReview)
       } else if (subcommand === 'ship') {
-        await (await import('./commands/vibe-ship.js')).vibeShipCommand(rest, runVibeShip)
+        await (await import('./commands/vibe-ship.js')).vibeShipCommand(rest, runVibeShip, await loadBunCheck())
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('vibe')
       } else {
         console.error(`Unknown 'vibe' subcommand: ${subcommand ?? '(none)'} (expected 'check', 'review' or 'ship')`)
         process.exit(2)
       }
-      break
-    }
-    case 'quickstart': {
-      await (await import('./commands/quickstart.js')).quickstartCommand(args)
       break
     }
     case 'brain': {

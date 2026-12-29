@@ -22,7 +22,10 @@
  * carries it; none of them is ever estimated.
  */
 
-import { describeHostPause, type HostPause, readHostPause } from './host-pause.js'
+import { describeHostPause, type HostPause, hostPauseFolder, readHostPause } from './host-pause.js'
+import { type CutOffDeps, findCutOffBatches, lockedRuns, readLock, stillRunning } from './cut-off-work.js'
+import { liveStartTime } from '@harness/workflow/bin/run-lifecycle.js'
+import { processStartedAfterRecord } from './process-start.js'
 import { describeHoldAuthor, TASK_HELD_PHRASE, type TaskHeld, taskHoldFromLabels } from './task-hold.js'
 import { isPublishedSummaryComment } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
 import { parseSummaryConfidenceRows } from '@harness/workflow/tools/dev-review-policy/render-summary'
@@ -58,9 +61,16 @@ import {
 } from './task-run-engine.js'
 import { describeRunWait, liveRoomWait } from './run-wait.js'
 import { noPushResumeCommandFor } from '../driver/pause-resume.js'
-import { findOpenPrForBranch } from '../driver/developer-dispatch.js'
+import { findOpenPrForBranch, type OpenPrListing, ownRepoPrForBranch } from '../driver/developer-dispatch.js'
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
-import { DRIVER_LOCK_FILENAME, runPath, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
+import {
+  DRIVER_LOCK_FILENAME,
+  isSafeRepoSegment,
+  resolveRepoSync as resolveRunRepoSync,
+  runPath,
+  runtimeDirForThisRepo,
+  tasksExecutionRoot
+} from '@harness/kernel/run-paths.js'
 import { loopLogPathFor, loopsRoot, type LoopLogRepo } from '@harness/kernel/log/client/loop-log.js'
 import {
   newestStage,
@@ -79,6 +89,7 @@ import {
 import { findRecordedControllerRun } from './task-run-background.js'
 import {
   claimIsPastReporting,
+  defaultPauseDisposition,
   claimIsStale,
   claimLaunchIsAlive,
   readStartClaims,
@@ -256,14 +267,87 @@ function principalAllowlist(): string[] {
 }
 
 /** True iff the Issue carries a principal-authored, frozen `vinaya:brief:v<k>` comment (either spelling) — the same resolver the driver's own `fetchFrozenBrief` uses, read here for its presence rather than its content. */
-function hasFrozenBrief(issue: number, allowlist: readonly string[]): boolean {
-  return resolveNewestFrozenBrief(fetchIssueComments(issue), allowlist as string[]) !== null
+function hasFrozenBrief(issue: number, allowlist: readonly string[], reads: ForgeReads): boolean {
+  return resolveNewestFrozenBrief(reads.comments(issue), allowlist as string[]) !== null
 }
 
 /** The open pull request on this ref's developer branch, or `null` — `findOpenPrForBranch` unchanged, `branchForRef` deriving the tranche or backlog branch name the same way every other reader in this codebase derives it. */
 function findPrForRef(ref: TaskRef): { number: number } | null {
   const pr = findOpenPrForBranch(branchForRef(ref))
   return pr ? { number: pr.number } : null
+}
+
+/** The two forge facts a row is built from, however they were read. */
+type ForgeReads = {
+  comments: (issue: number) => { body: string; author: string | null }[]
+  openPr: (ref: TaskRef) => { number: number } | null
+}
+
+const readsPerTask: ForgeReads = { comments: fetchIssueComments, openPr: findPrForRef }
+
+/** Tasks in one request: each brings up to 100 comments, and the answer has to arrive within one read's timeout. */
+const TASKS_PER_REQUEST = 50
+
+type BatchedRepository = Record<string, unknown>
+type BatchedComments = { comments?: { totalCount: number; nodes: RawComment[] } } | null | undefined
+type BatchedPulls = { pageInfo: { hasNextPage: boolean }; nodes: OpenPrListing[] } | undefined
+
+/**
+ * One GraphQL request for these tasks: the newest comments of each Issue (`i<n>`) and the open pull requests of its
+ * branch (`p<n>`, in the order and number `gh pr list --head` asks for them). `{owner}` and `{repo}` are filled by
+ * `gh` itself, so this asks the same repository the reads per task ask.
+ */
+function requestTaskFacts(refs: readonly TaskRef[]): BatchedRepository {
+  const fields = refs.map(
+    ({ issue }) =>
+      `i${issue}: issue(number: ${issue}) { comments(last: 100) { totalCount nodes { body author { login } } } }
+p${issue}: pullRequests(headRefName: $b${issue}, states: OPEN, first: 30, orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { number headRefName isCrossRepository isDraft } }`
+  )
+  const variables = refs.map(({ issue }) => `, $b${issue}: String!`).join('')
+  const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) {
+${fields.join('\n')}
+} }`
+  const raw = sh('gh', [
+    'api',
+    'graphql',
+    '-f',
+    `query=${query}`,
+    '-F',
+    'owner={owner}',
+    '-F',
+    'name={repo}',
+    ...refs.flatMap((ref) => ['-f', `b${ref.issue}=${branchForRef(ref)}`])
+  ])
+  return (JSON.parse(raw) as { data: { repository: BatchedRepository } }).data.repository
+}
+
+/**
+ * The listing's forge facts, asked for once. What the answer does not hold whole — an Issue with more comments than
+ * came back (an older one can hold the brief), a pull request list that may be cut short — is read per task, and a
+ * failed request leaves every task to those reads.
+ */
+function batchedReadsFor(refs: readonly TaskRef[]): ForgeReads {
+  const answered: BatchedRepository = {}
+  try {
+    for (let at = 0; at < refs.length; at += TASKS_PER_REQUEST) {
+      Object.assign(answered, requestTaskFacts(refs.slice(at, at + TASKS_PER_REQUEST)))
+    }
+  } catch {
+    return readsPerTask
+  }
+  return {
+    comments: (issue) => {
+      const found = (answered[`i${issue}`] as BatchedComments)?.comments
+      if (!found || found.totalCount > found.nodes.length) return readsPerTask.comments(issue)
+      return found.nodes.map((c) => ({ body: c.body, author: c.author?.login ?? null }))
+    },
+    openPr: (ref) => {
+      const found = answered[`p${ref.issue}`] as BatchedPulls
+      if (!found || found.pageInfo.hasNextPage) return readsPerTask.openPr(ref)
+      const pr = ownRepoPrForBranch(found.nodes, branchForRef(ref))
+      return pr ? { number: pr.number } : null
+    }
+  }
 }
 
 // --- outbox reads --------------------------------------------------------
@@ -1537,12 +1621,18 @@ export function renderTaskStatusFooter(rowCount: number, at: Date, host: string)
 }
 
 /** What the renderer needs that is not a row — injectable so a test asserts a fixed footer rather than the wall clock and this machine's own name. */
-export type TaskStatusTableDeps = { now: () => Date; host: () => string; hostPause?: () => HostPause | null }
+export type TaskStatusTableDeps = {
+  now: () => Date
+  host: () => string
+  hostPause?: () => HostPause | null
+  cutOffWork?: () => CutOffWork | null
+}
 
 export const defaultTaskStatusTableDeps: TaskStatusTableDeps = {
   now: () => new Date(),
   host: () => hostname(),
-  hostPause: () => readHostPause()
+  hostPause: () => readHostPause(),
+  cutOffWork: () => countCutOffWork()
 }
 
 /**
@@ -1610,6 +1700,78 @@ export function hostPauseTableLines(pause: HostPause | null = readHostPause()): 
   return ['', `${said.charAt(0).toUpperCase()}${said.slice(1)}.`]
 }
 
+/** How much work `vinaya task continue` would look at. */
+export type CutOffWork = { runs: number; batches: number }
+
+export type CutOffWorkDeps = Omit<CutOffDeps, 'repo'> & {
+  /** `null` when this checkout names no repository: its batches cannot be found. */
+  repo: CutOffDeps['repo'] | null
+  hostPause: () => HostPause | null
+  disposition: (issue: number) => PauseDisposition
+}
+
+export function defaultCutOffWorkDeps(runtimeDir: string = runtimeDirForThisRepo()): CutOffWorkDeps {
+  const origin = resolveRunRepoSync()
+  const repo = origin && { owner: origin.owner.toLowerCase(), repo: origin.repo.toLowerCase() }
+  return {
+    runtimeDir,
+    repo: repo && isSafeRepoSegment(repo.owner) && isSafeRepoSegment(repo.repo) ? repo : null,
+    snapshot: getProcessSnapshot,
+    startTime: liveStartTime,
+    isPidAlive: isDriverPidAlive,
+    startedAfterRecord: processStartedAfterRecord,
+    hostPause: () => readHostPause(hostPauseFolder(runtimeDir)),
+    disposition: (issue) => defaultPauseDisposition(issue, runtimeDir)
+  }
+}
+
+/**
+ * The runs and batches cut off on this computer that `vinaya task continue` would start again, as far as local records
+ * say. A pause holds what it leaves: everything on a paused computer, and a run waiting for a ruling, cancelled or with
+ * an unreadable pause. A run a cut off batch dispatched counts with its batch. What cannot be read is left out: a
+ * status never fails over it.
+ */
+export function countCutOffWork(deps: CutOffWorkDeps = defaultCutOffWorkDeps()): CutOffWork {
+  const work = { runs: 0, batches: 0 }
+  try {
+    if (deps.hostPause() !== null) return work
+    const claimed = new Set<number>()
+    const { repo } = deps
+    for (const batch of repo === null ? [] : findCutOffBatches({ ...deps, repo })) {
+      if (batch.kind !== 'cut_off') continue
+      for (const issue of batch.claimed) claimed.add(issue)
+      if (batch.record !== null) work.batches += 1
+    }
+    for (const issue of lockedRuns(deps.runtimeDir)) {
+      if (claimed.has(issue)) continue
+      try {
+        // The readings of `cut-off-work.ts` use no repository for a run.
+        const run = { ...deps, repo: repo ?? { owner: '', repo: '' } }
+        const lock = readLock(issue, run)
+        if (lock === null || stillRunning(issue, lock, run) !== null) continue
+        const held = deps.disposition(issue)
+        if (held === 'awaiting_ruling' || held === 'resolved_cancel' || held === 'unreadable') continue
+        work.runs += 1
+      } catch {
+        // Left out of the count.
+      }
+    }
+  } catch {
+    // The folders themselves cannot be read: what was counted so far stands.
+  }
+  return work
+}
+
+/** The line that names the command which starts cut off work again; none when nothing was cut off. */
+export function cutOffWorkTableLines(work: CutOffWork | null): string[] {
+  if (work === null || work.runs + work.batches === 0) return []
+  const counted = (count: number, one: string, many: string): string[] =>
+    count === 0 ? [] : [`${count} ${count === 1 ? one : many}`]
+  const said = [...counted(work.runs, 'run', 'runs'), ...counted(work.batches, 'batch', 'batches')].join(' and ')
+  const them = work.runs + work.batches === 1 ? 'it' : 'them'
+  return ['', `Cut off on this computer: ${said}. \`vinaya task continue\` starts ${them} again.`]
+}
+
 /** One open task whose Issue carries the blocked label. */
 export type HeldTaskLine = TaskStatusIdentity & { hold: TaskHeld }
 
@@ -1644,6 +1806,7 @@ export function renderTaskStatusTable(
   if (rows.some((row) => row.phaseHistory !== null)) lines.push('', renderTaskStatusHistoryNote())
   lines.push(...heldTaskTableLines(held))
   lines.push(...hostPauseTableLines(deps.hostPause?.() ?? null))
+  lines.push(...cutOffWorkTableLines(deps.cutOffWork?.() ?? null))
   lines.push('', renderTaskStatusFooter(rows.length, deps.now(), deps.host()))
   return lines
 }
@@ -1796,9 +1959,10 @@ function buildRow(
   history: PhaseHistoryLookup,
   readComments: PrCommentReader,
   claimDeps: StartClaimDeps,
-  readPrFacts: PrFactsReader
+  readPrFacts: PrFactsReader,
+  reads: ForgeReads = readsPerTask
 ): { row: TaskStatusRow; briefFrozen: boolean } {
-  const started = hasFrozenBrief(ref.issue, allowlist)
+  const started = hasFrozenBrief(ref.issue, allowlist, reads)
   const root = runtimeDir()
   const base = rowIdentityFor(ref)
   // A claim written against a tranche ordinal is matched by that ordinal — the
@@ -1837,7 +2001,7 @@ function buildRow(
       }
     }
   }
-  const pr = findPrForRef(ref)
+  const pr = reads.openPr(ref)
   const derived = deriveLoopState(root, ref.issue, undefined, startClaim)
   // O3: a pause holds the run whatever its driver did. `task run`'s watching
   // driver keeps its lock through a pause, so a pause whose driver was then
@@ -1947,7 +2111,10 @@ export function taskStatusIdentityMatches(selector: NonNullable<TaskStatusSelect
 export type TaskStatusListView = {
   rows: TaskStatusRow[]
   table: string[]
-  /** The paused-computer lines on their own, for a listing with no row to print a table for; empty without a pause. */
+  /**
+   * The table's lines about the whole computer on their own — a pause, or work cut off — for a listing with no row to
+   * print a table for; empty without either.
+   */
   pauseLines: string[]
   /**
    * The Issues whose brief `task run`'s own preparation has already frozen.
@@ -1992,6 +2159,7 @@ export function gatherTaskStatusList(
   const held: HeldTaskLine[] = []
   const briefFrozenIssues = new Set<number>()
   let briefCandidates: Set<number> | null = null
+  const candidates: { ref: TaskRef; unstartedBacklog: boolean }[] = []
   for (const ref of listOpenTaskIssues()) {
     // A named read builds ONLY the row it named — before any per-row read is
     // made, so the pull-request budget is spent on that row rather than on
@@ -2012,9 +2180,14 @@ export function gatherTaskStatusList(
       briefCandidates ??= listBriefCandidateIssues()
       if (!briefCandidates.has(ref.issue)) continue
     }
+    candidates.push({ ref, unstartedBacklog })
+  }
+  // A named read keeps to the reads of its one row.
+  const reads = selector === null ? batchedReadsFor(candidates.map((c) => c.ref)) : readsPerTask
+  for (const { ref, unstartedBacklog } of candidates) {
     let built: ReturnType<typeof buildRow>
     try {
-      built = buildRow(ref, allowlist, history, readComments, claimDeps, readPrFacts)
+      built = buildRow(ref, allowlist, history, readComments, claimDeps, readPrFacts, reads)
     } catch (error) {
       // A search hit is only a candidate: one whose own read fails is not a
       // task this listing can show, and must not take the other rows with it.
@@ -2032,8 +2205,10 @@ export function gatherTaskStatusList(
     const line = prFacts === 'read' ? heldTaskLine(ref, built.row) : null
     if (line !== null) held.push(line)
   }
-  const table = renderTaskStatusTable(rows, defaultTaskStatusTableDeps, held)
-  return { rows, table, pauseLines: hostPauseTableLines(), briefFrozenIssues }
+  // Read once for both places it is printed; a read that only resolves an Issue number prints neither.
+  const cutOff = prFacts === 'read' ? countCutOffWork() : null
+  const table = renderTaskStatusTable(rows, { ...defaultTaskStatusTableDeps, cutOffWork: () => cutOff }, held)
+  return { rows, table, pauseLines: [...hostPauseTableLines(), ...cutOffWorkTableLines(cutOff)], briefFrozenIssues }
 }
 
 export type SingleTaskStatus =

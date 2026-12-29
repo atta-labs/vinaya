@@ -4,8 +4,9 @@
  * 1. `<document> --agent <claude|codex>` dispatches a Planner on that vendor with the Planner's tool server minus its
  *    approval and publish tools. The Planner cuts the document into the tasks of one tranche and stores the plan
  *    draft. The command writes the document into the draft as its agreed scope, runs the whole-plan check and one
- *    plan review round, then stops: it prints the tasks in order and the draft's fingerprint. Nothing is published. A
- *    blocking finding of either stops it before any fingerprint is printed.
+ *    plan review round, then stops: it prints the tasks in order, each with its objectives and the folders it may
+ *    change, the file of the stored plan and the draft's fingerprint. Nothing is published. A blocking finding of either
+ *    stops it before any fingerprint is printed.
  * 2. `--approve <fingerprint>`, run by a forge identity on the Principal allowlist, records the approval and publishes
  *    the plan through the real planner operations, then starts the tranche's batch in the background with the vendor
  *    the first invocation named. How the batch runs and whether it merges is the batch's own.
@@ -50,7 +51,7 @@ import {
   type PlanDraft,
   resolveDraftEdges
 } from '@harness/workflow/tools/plan-draft/draft.js'
-import { takePlanLock } from '@harness/workflow/tools/plan-draft/store.js'
+import { draftFilePath, takePlanLock } from '@harness/workflow/tools/plan-draft/store.js'
 import type { ReviewStatus, StoredFinding } from '@harness/workflow/tools/plan-review/coordinator.js'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
@@ -59,6 +60,8 @@ import {
   trancheLabel,
   trancheSlugLengthError
 } from '@harness/workflow/tools/task-contract/forge/labels.js'
+import { parseIssueSurface } from '@harness/workflow/tools/task-contract/issue-validation.js'
+import { objectivesOf } from '@harness/workflow/tools/task-contract/objectives.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 import { describeUsageLimitPause, engineUsageLimitWaitMs, usageLimitPauseDetail } from '../driver/round-assess.js'
 import type { BatchHandle } from './batch-background.js'
@@ -688,22 +691,44 @@ async function runCorrection(
   return revised
 }
 
-/** The plan as the Principal approves it: its tasks in order, what it leaves out, and the command that continues. */
-function planSummary(record: BuildRecord, draft: PlanDraft, fingerprint: string): string {
+/** What a task promises and where it may write, read from its text as the checks read them. */
+function promiseLines(body: string): string[] {
+  const unread = 'could not be read from the text of this task.'
+  const objectives = objectivesOf(body)
+  const surface = parseIssueSurface(body)
+  return [
+    ...(objectives.ok
+      ? ['     Objectives:', ...objectives.objectives.map((o) => `       ${o.id}. ${o.text}`)]
+      : [`     Objectives: ${unread}`]),
+    `     May change: ${surface.ok && surface.value.in.length > 0 ? surface.value.in.join(', ') : unread}`
+  ]
+}
+
+/**
+ * The plan as the Principal approves it: each task in order with its objectives and folders, what it leaves out, the
+ * file that holds it and the command that continues. `draft` is the plan `fingerprint` names.
+ */
+function planSummary(
+  record: BuildRecord,
+  draft: PlanDraft,
+  { fingerprint, stored }: { fingerprint: string; stored: string }
+): string {
   const after = new Map(resolveDraftEdges(draft).map((edges) => [edges.task, edges.dependsOnTasks]))
   const leftOut = draft.scope.flatMap((s) =>
     s.disposition.kind === 'left-out' ? [`  - ${s.item} (${s.disposition.reason})`] : []
   )
   const tasks = [...draft.tasks]
     .sort((a, b) => a.number - b.number)
-    .map((task) => {
+    .flatMap((task) => {
       const waits = after.get(task.number) ?? []
-      return `  ${task.number}. ${task.title}${waits.length > 0 ? ` (after ${waits.join(', ')})` : ''}`
+      const title = `  ${task.number}. ${task.title}${waits.length > 0 ? ` (after ${waits.join(', ')})` : ''}`
+      return [title, ...promiseLines(task.body)]
     })
   return [
     `The plan \`${draft.tranche}\` passed its checks and the plan review. Nothing is published yet.`,
     `Fingerprint: ${fingerprint}`,
     `Document: ${record.document}`,
+    `The whole stored plan: ${stored}`,
     '',
     'Tasks, in order:',
     ...tasks,
@@ -754,6 +779,21 @@ function hasPublishedIssues(deps: BuildDeps, draft: PlanDraft): boolean {
       `Could not read the Issues of \`${draft.tranche}\` to decide whether its plan can be revised: ${error instanceof Error ? error.message : String(error)}`
     )
   }
+}
+
+/** The plan `fingerprint` names: `inHand` when it is that plan, else the stored one; refuses when neither is. */
+async function planOfFingerprint(
+  seat: PlannerSeatClient,
+  record: BuildRecord,
+  inHand: PlanDraft,
+  fingerprint: string
+): Promise<PlanDraft> {
+  if (draftFingerprint(inHand) === fingerprint) return inHand
+  const stored = await readDraft(seat, record.tranche)
+  if (stored !== null && draftFingerprint(stored.draft) === fingerprint) return stored.draft
+  return refuse(
+    `The plan \`${record.tranche}\` changed while it was checked and reviewed, so it cannot be shown for approval: run \`${againCommand(record)}\` again.`
+  )
 }
 
 /**
@@ -901,11 +941,13 @@ async function checkAndReview(
     // A run that may revise goes on: the next pass judges the round just stored. Any other stops with its findings.
     mayRevise(status, blocked(open), open.some((f) => f.needsPerson) ? 'person_needed' : 'review_findings')
   }
+  const shown = await planOfFingerprint(seat, record, draft, fingerprint)
   delete record.reviewAfterCorrection
   record.fingerprint = fingerprint
   writeRecord(deps, record)
+  const waiting = planSummary(record, shown, { fingerprint, stored: draftFilePath(deps.runtimeDir(), tranche) })
   // Nothing is carried for a plan reviewed just now: `plan_approve` answers with an approval that is there already.
-  return { waiting: planSummary(record, draft, fingerprint), fingerprint, principal: false, configurationRound: null }
+  return { waiting, fingerprint, principal: false, configurationRound: null }
 }
 
 /** Where a published plan stands. */

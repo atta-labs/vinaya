@@ -2,7 +2,7 @@
 // jobs by an explicit, measured-balanced file list (`ci-shards/shard-{1..6}
 // .txt`, one path per line, relative to `apps/cli/`) rather than a directory
 // split (Trap: sharding by directory concentrates the suite's few genuinely
-// slow files — `dispatch.test.ts`, `quickstart.test.ts`, `demo.test.ts` — in
+// slow files, `dispatch.test.ts` among them, in
 // whichever directory happens to hold them, defeating the balance a shard
 // exists to provide).
 //

@@ -62,7 +62,7 @@ import {
 } from '../dispatch-gate'
 import { classifyEdge, parseRationaleDeps } from './forge/parse-rationale-deps'
 import { createForgeSource } from '../sources/forge-adapter.js'
-import { readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import { type ForgeRunner, ghRunner, readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 import {
   describeRecordChange,
   judgePlanReviewRecord,
@@ -154,10 +154,12 @@ export function repoBriefCommandFacts(repoRoot: string): {
  * Step 0's dependency install for the repository at `repoRoot`, read from the
  * lockfile it commits: Bun's for a `bun.lock` or `bun.lockb`, then npm's,
  * pnpm's and Yarn's for theirs. A repository with no lockfile gets the Bun
- * install, as before.
+ * install, as before. A repository with no `package.json` at its root has
+ * nothing to install, which is `null`.
  */
-export function step0InstallCommand(repoRoot: string): string {
+export function step0InstallCommand(repoRoot: string): string | null {
   const has = (file: string): boolean => existsSync(join(repoRoot, file))
+  if (!has('package.json')) return null
   if (has('bun.lock') || has('bun.lockb')) return DEFAULT_STEP0_INSTALL
   if (has('package-lock.json')) return 'npm ci'
   if (has('pnpm-lock.yaml')) return 'pnpm install --frozen-lockfile'
@@ -295,42 +297,63 @@ export type RepeatableForgeReads = Pick<TrancheForgeReads, 'tranche' | 'openIssu
 }
 
 /**
- * The same three reads, each made again after two, five and fifteen seconds
- * while it gets no answer because the connection to the code host failed. An
- * answer is returned or thrown as it is, and the fourth attempt's outcome is
- * final. The tranche read throws, so its failure is judged from the error; the
- * other two return a value that says no answer came.
+ * One read, made again after two, five and fifteen seconds while it gets no
+ * answer because the connection to the code host failed. An answer is returned
+ * or thrown as it is, and the fourth attempt's outcome is final. `unanswered`
+ * names a returned value that says no answer came. For a read only: a write is
+ * never handed to this.
+ */
+export async function repeatUnanswered<T>(
+  read: () => Promise<T>,
+  wait: (ms: number) => Promise<void> = pause,
+  unanswered: (value: T) => boolean = () => false
+): Promise<T> {
+  for (const ms of UNANSWERED_READ_WAITS_MS) {
+    try {
+      const value = await read()
+      if (!unanswered(value)) return value
+    } catch (err) {
+      if (!isGitHubConnectionFailure(err)) throw err
+    }
+    await wait(ms)
+  }
+  return read()
+}
+
+/** `repeatUnanswered` for a read that blocks and throws when it gets no answer. */
+export function repeatUnansweredSync<T>(read: () => T, wait: (ms: number) => void = pauseMs): T {
+  for (const ms of UNANSWERED_READ_WAITS_MS) {
+    try {
+      return read()
+    } catch (err) {
+      if (!isGitHubConnectionFailure(err)) throw err
+    }
+    wait(ms)
+  }
+  return read()
+}
+
+/**
+ * The same three reads, each repeated by `repeatUnanswered`. The tranche read
+ * throws, so its failure is judged from the error; the other two return a value
+ * that says no answer came.
  */
 export function repeatUnansweredReads(
   reads: RepeatableForgeReads,
   wait: (ms: number) => Promise<void>
 ): RepeatableForgeReads {
-  const repeating = async <T>(read: () => Promise<T>, unanswered: (value: T) => boolean): Promise<T> => {
-    for (const ms of UNANSWERED_READ_WAITS_MS) {
-      try {
-        const value = await read()
-        if (!unanswered(value)) return value
-      } catch (err) {
-        if (!isGitHubConnectionFailure(err)) throw err
-      }
-      await wait(ms)
-    }
-    return read()
-  }
   return {
-    tranche: (slug) =>
-      repeating(
-        () => reads.tranche(slug),
-        () => false
-      ),
+    tranche: (slug) => repeatUnanswered(() => reads.tranche(slug), wait),
     openIssues: (slug) =>
-      repeating(
+      repeatUnanswered(
         () => reads.openIssues(slug),
+        wait,
         (read) => !read.ok && read.noResponse === true
       ),
     taskFacts: (slug, tasks) =>
-      repeating(
+      repeatUnanswered(
         () => reads.taskFacts(slug, tasks),
+        wait,
         (read) => read.noResponse === true
       )
   }
@@ -921,20 +944,34 @@ export type ReviewRecordVerdict =
   | { state: 'stale'; changed: string[]; relatedOnly?: true }
   | { state: 'unread'; reason: string }
 
-export const realReviewRecordReaders: ReviewRecordReaders = {
-  readIssue: (issue) => {
-    const out = execFileSync('gh', ['issue', 'view', String(issue), '--json', 'title,body,labels'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    const parsed = JSON.parse(out) as { title?: string; body?: string; labels?: Array<{ name: string }> }
-    return { title: parsed.title ?? '', body: parsed.body ?? '', labels: (parsed.labels ?? []).map((l) => l.name) }
-  },
-  readComments: (issue) =>
-    readIssueComments(issue, `Issue #${issue}`).map((c) => ({ body: c.body, author: c.author?.login ?? null })),
-  principals: () => resolveTrustedPrincipals(),
-  questionVersion: PLAN_REVIEW_QUESTION_VERSION
+/** `gh`'s default output buffer for a single Issue's read. */
+const ISSUE_READ_MAX_BYTES = 1024 * 1024
+
+/** The review record's readers over `runner`; a read of an Issue or its comments that gets no answer is repeated. */
+export function reviewRecordReadersOf(
+  runner: ForgeRunner = ghRunner,
+  wait: (ms: number) => void = pauseMs
+): ReviewRecordReaders {
+  return {
+    readIssue: (issue) => {
+      const out = repeatUnansweredSync(
+        () => runner(['issue', 'view', String(issue), '--json', 'title,body,labels'], ISSUE_READ_MAX_BYTES),
+        wait
+      )
+      const parsed = JSON.parse(out) as { title?: string; body?: string; labels?: Array<{ name: string }> }
+      return { title: parsed.title ?? '', body: parsed.body ?? '', labels: (parsed.labels ?? []).map((l) => l.name) }
+    },
+    readComments: (issue) =>
+      repeatUnansweredSync(() => readIssueComments(issue, `Issue #${issue}`, runner), wait).map((c) => ({
+        body: c.body,
+        author: c.author?.login ?? null
+      })),
+    principals: () => resolveTrustedPrincipals(),
+    questionVersion: PLAN_REVIEW_QUESTION_VERSION
+  }
 }
+
+export const realReviewRecordReaders: ReviewRecordReaders = reviewRecordReadersOf()
 
 /**
  * Whether the review record on a published task's Issue is current, stale or
@@ -1449,12 +1486,17 @@ export type DraftIssueOverride = { title: string; body: string; labels: string[]
 
 type IssueForBrief = { title: string; body: string; labels: string[]; state: 'OPEN' | 'CLOSED' }
 
-function fetchIssueForBrief(issueNumber: number): IssueForBrief | null {
+/** A backlog task's Issue, or `null` when it cannot be read; a read that gets no answer is repeated first. */
+export function fetchIssueForBrief(
+  issueNumber: number,
+  runner: ForgeRunner = ghRunner,
+  wait: (ms: number) => void = pauseMs
+): IssueForBrief | null {
   try {
-    const out = execFileSync('gh', ['issue', 'view', String(issueNumber), '--json', 'title,body,labels,state'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    const out = repeatUnansweredSync(
+      () => runner(['issue', 'view', String(issueNumber), '--json', 'title,body,labels,state'], ISSUE_READ_MAX_BYTES),
+      wait
+    )
     const parsed = JSON.parse(out) as {
       title: string
       body: string

@@ -37,7 +37,7 @@ export const DOCS_NAV: DocsGroup[] = [
     id: 'start',
     title: 'Docs',
     href: S,
-    line: 'Harness setup, Log-only setup and Quickstart',
+    line: 'Harness setup and Log-only setup',
     sections: [
       {
         title: 'Start',

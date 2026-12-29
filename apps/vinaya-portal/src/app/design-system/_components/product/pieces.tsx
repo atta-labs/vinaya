@@ -1,13 +1,14 @@
 import type { ComponentType } from 'react'
 import type { PieceId } from '../../_data/product'
 import { Alerts } from './brain/Alerts'
-import { AnswerCards, Questions } from './brain/Answers'
+import { AnswerCards, AnswerTable, Questions } from './brain/Answers'
 import { Board } from './brain/Board'
 import { BrainBar } from './brain/BrainBar'
 import { Descriptions } from './brain/Descriptions'
 import { Drawer } from './brain/Drawer'
 import { Feed } from './brain/Feed'
 import { Figures } from './brain/Figures'
+import { ScreenBars } from './brain/ScreenBars'
 import { ScreenStates } from './brain/ScreenStates'
 import { Stats } from './brain/Stats'
 import { StatusMarks } from './brain/StatusMarks'
@@ -64,6 +65,7 @@ export const PIECES: Record<PieceId, ComponentType> = {
   alert: Alerts,
   'figure-strip': Figures,
   'brain-bar': BrainBar,
+  'screen-bar': ScreenBars,
   'task-row': TaskRows,
   board: Board,
   'live-feed': Feed,
@@ -75,6 +77,7 @@ export const PIECES: Record<PieceId, ComponentType> = {
   'state-counts': StateCountsSample,
   terminal: Terminal,
   'answer-card': AnswerCards,
+  'answer-table': AnswerTable,
   'question-list': Questions,
   'screen-states': ScreenStates,
   tables: WhichTable,

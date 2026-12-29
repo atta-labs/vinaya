@@ -1192,7 +1192,10 @@ export function createTrustedPrincipalsResolver(reads: TrustedPrincipalsReads) {
       content = fetcher()
     } catch (err) {
       if ((err as Error)?.message === NO_TRUST_ANCHOR_REPO_MESSAGE) {
-        throw principalsNotConfigured('no repository resolves for the read')
+        throw new PrincipalsUnresolvedError(
+          'not-configured',
+          `no Principal can be read (no repository resolves for the read): check that \`origin\` is a GitHub repository and that \`gh auth status\` shows you signed in, and ${PRINCIPALS_FIX}.`
+        )
       }
       if (isMissingFileError(err)) throw principalsNotConfigured('the default branch has no vinaya.config.json')
       throw new PrincipalsUnresolvedError(

@@ -1,6 +1,6 @@
 'use client'
 
-import { Menu, SlidersHorizontal } from 'lucide-react'
+import { SlidersHorizontal } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -9,11 +9,6 @@ import {
   DialogContent,
   DialogTrigger,
   LiveMark,
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
   Text,
   VinayaBrainIcon
 } from '../components'
@@ -23,8 +18,18 @@ import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
 import { BrainAbout, type BrainAboutProps } from './brain-about'
 
+/** Each screen's name on a phone, where the four share the bar with the logo and Settings. */
+const SHORT_NAME = {
+  'Mission Control': 'Control',
+  Statistics: 'Stats',
+  Findings: 'Findings',
+  Proposals: 'Proposals'
+}
+
+export type BrainScreenName = keyof typeof SHORT_NAME
+
 /** A screen of the Brain. One with no address is not there yet: it is named, marked "Soon" and is no link. */
-export type BrainScreen = { label: string; href?: string; active: boolean }
+export type BrainScreen = { label: BrainScreenName; href?: string; active: boolean }
 
 export type BrainHeaderProps = Omit<BrainAboutProps, 'workflows'> & {
   /** Where the mark leads: the screen the Brain opens on. */
@@ -48,16 +53,15 @@ function pulseWord(pulse: Pulse): string {
 /**
  * Vinaya Brain's top bar, from its props alone: its mark, its screens, the live hexagon and Settings. Settings holds the
  * theme, the surface, the colour scheme and the motion switch, the repository, the workflow and what ran, and the way
- * to the site. Narrow, one menu button holds the screens and all of Settings.
+ * to the site. On a phone the screens keep their place in the bar, by shorter names, and Settings is a mark alone with the hexagon on its corner; no
+ * menu hides them. A screen that is not there yet is dimmed there, with no room to say "Soon".
  */
 export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text, ...about }: BrainHeaderProps) {
   const facts: BrainAboutProps = { ...about, workflows: about.workflows ?? [about.workflow] }
   const animated = about.paused !== true
-  const navigation = (direction: 'row' | 'column') => (
-    <nav
-      aria-label='Vinaya Brain screens'
-      className={cn('flex', direction === 'row' ? 'items-center gap-7' : 'flex-col items-start gap-4')}
-    >
+  // the four screens by their names from `md`, and by their short names under it
+  const words = (
+    <nav aria-label='Vinaya Brain screens' className='flex items-center gap-7'>
       {screens.map(({ label, href, active }) =>
         href ? (
           <NextLink
@@ -83,6 +87,37 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
       )}
     </nav>
   )
+  const shortWords = (
+    <nav aria-label='Vinaya Brain screens' className='flex items-center gap-2.5 min-[390px]:gap-4 sm:gap-6'>
+      {screens.map(({ label, href, active }) =>
+        href ? (
+          <NextLink
+            key={label}
+            href={href}
+            variant='nav'
+            active={active}
+            aria-label={label}
+            aria-current={active ? 'page' : undefined}
+            className='flex min-h-11 items-center whitespace-nowrap text-xs min-[360px]:text-sm'
+          >
+            {SHORT_NAME[label]}
+          </NextLink>
+        ) : (
+          <Text
+            key={label}
+            as='span'
+            size='xs'
+            tone='muted'
+            className='whitespace-nowrap opacity-60 min-[360px]:text-sm'
+            title='Soon'
+          >
+            {SHORT_NAME[label]}
+            <span className='sr-only'>, soon</span>
+          </Text>
+        )
+      )}
+    </nav>
+  )
   return (
     <header>
       <ChromeFrame
@@ -99,12 +134,11 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
         >
           <VinayaBrainIcon size='heading' still={about.paused} />
         </NextLink>
-        <div className='absolute inset-y-0 left-1/2 hidden -translate-x-1/2 items-center lg:flex'>
-          {navigation('row')}
-        </div>
-        <div className='ml-auto flex items-center gap-1 sm:gap-3'>
+        <div className='absolute inset-y-0 left-1/2 hidden -translate-x-1/2 items-center md:flex'>{words}</div>
+        <div className='flex min-w-0 flex-1 justify-center md:hidden'>{shortWords}</div>
+        <div className='relative ml-auto flex items-center gap-3'>
           <div
-            className='flex min-w-6 items-center justify-center gap-2'
+            className='flex items-center justify-center gap-2 max-md:pointer-events-none max-md:absolute max-md:-top-1.5 max-md:-right-1.5 max-md:z-10 md:min-w-6'
             role='status'
             title={pulseTitle}
             data-board-field='pulse'
@@ -125,27 +159,20 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
                 Settings
               </Button>
             </DialogTrigger>
-            <DialogContent aria-label='Vinaya Brain settings' className={cn('max-w-212 p-0', WINDOW_SURFACE)}>
-              <BrainAbout {...facts} columns />
+            <DialogTrigger asChild>
+              <Button variant='outline' size='icon' className='lg:hidden' data-header-control='settings-narrow'>
+                <SlidersHorizontal aria-hidden />
+                <span className='sr-only'>Settings</span>
+              </Button>
+            </DialogTrigger>
+            <DialogContent
+              data-unlit=''
+              aria-label='Vinaya Brain settings'
+              className={cn('max-w-212 p-0', WINDOW_SURFACE)}
+            >
+              <BrainAbout {...facts} />
             </DialogContent>
           </Dialog>
-          <Sheet>
-            <SheetTrigger asChild>
-              <Button variant='outline' size='icon' className='lg:hidden' data-header-control='menu'>
-                <Menu aria-hidden />
-                <span className='sr-only'>Open the menu</span>
-              </Button>
-            </SheetTrigger>
-            <SheetContent side='right' className={cn('overflow-y-auto', WINDOW_SURFACE)}>
-              <SheetHeader>
-                <SheetTitle className='sr-only'>Vinaya Brain menu</SheetTitle>
-              </SheetHeader>
-              <div className='flex flex-col gap-6 px-5 pb-6'>
-                {navigation('column')}
-                <BrainAbout {...facts} />
-              </div>
-            </SheetContent>
-          </Sheet>
         </div>
       </ChromeFrame>
     </header>

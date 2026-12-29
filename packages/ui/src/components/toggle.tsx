@@ -17,6 +17,8 @@ const toggleVariants = cva(
         bare: 'bg-transparent hover:bg-transparent hover:text-current data-[state=on]:text-current',
         // A filter chip: outlined and quiet at rest, filled with the primary ink while pressed.
         chip: 'border border-input bg-transparent font-normal text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground',
+        // One of a row of words in a bar: quiet at rest, in ink with a line along the bar's foot while pressed.
+        text: 'rounded-none bg-transparent font-normal text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:text-foreground data-[state=on]:after:absolute data-[state=on]:after:inset-x-1.5 data-[state=on]:after:bottom-0 data-[state=on]:after:h-0.5 data-[state=on]:after:bg-foreground',
         // The same chip for a failures filter: red at rest, filled red while pressed.
         'chip-destructive':
           'border border-destructive/40 bg-transparent font-normal text-destructive hover:text-destructive data-[state=on]:border-destructive data-[state=on]:bg-destructive data-[state=on]:text-destructive-foreground',

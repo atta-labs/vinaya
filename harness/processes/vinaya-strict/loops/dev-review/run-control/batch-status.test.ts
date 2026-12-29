@@ -230,14 +230,13 @@ async function drive(mode: 'enabled' | 'disabled' | 'unwritable') {
   w.cancelled.add(103)
   const records: ReadableLogRecord[] = []
   const errors: unknown[] = []
-  const blockedFolder = join(w.deps.runtimeDir, 'not-a-folder')
-  if (mode === 'unwritable') writeFileSync(blockedFolder, '')
+  // A file where the log folder goes: every write then fails.
+  if (mode === 'unwritable') writeFileSync(join(w.deps.runtimeDir, 'logs'), '')
   const log = connect({
     runId: w.batch.id,
     runtimeDir: w.deps.runtimeDir,
     repoRoot: root,
     ...(mode === 'disabled' ? { destination: false } : {}),
-    ...(mode === 'unwritable' ? { destination: { folder: blockedFolder } } : {}),
     onError: (error) => errors.push(error),
     logRecordProcessors: [
       {

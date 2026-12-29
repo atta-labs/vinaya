@@ -1,3 +1,5 @@
+import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
+
 const USAGE = [
   'Usage: vinaya vibe ship --agent <claude|codex> [--adds "<sentence>"]... [--source <path>]... [--approve <fingerprint>]',
   '   or: vinaya vibe ship --approve <fingerprint>'
@@ -45,7 +47,8 @@ export async function vibeShipCommand(
   args: string[],
   runVibeShip: (
     input: VibeShipInput
-  ) => Promise<{ kind: 'stopped' | 'opened' | 'updated' | 'refused'; message: string }>
+  ) => Promise<{ kind: 'stopped' | 'opened' | 'updated' | 'refused'; message: string }>,
+  bun: BunCheck
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     process.stdout.write(`${USAGE}\n`)
@@ -58,6 +61,7 @@ export async function vibeShipCommand(
     return
   }
 
+  if (refusedWithoutBun('vibe ship', bun)) return
   const result = await runVibeShip(input)
   if (result.kind === 'refused') {
     console.error(result.message)

@@ -19,7 +19,8 @@
  *   5. CSS variable declarations            --x: 1px, '--x': v, setProperty('--x', v)
  *   6. Icon packages beyond lucide-react    react-icons, @heroicons/*, ...
  *   7. Raw interactive HTML elements        <button>, <a>, <input>, ... outside the component library
- *   8–12. Arbitrary size, tracking, leading, radius and spacing utilities
+ *   8. A card or a table built by hand      `rounded-xl border bg-card`, <table>, role='row', gridTemplateColumns
+ *   9–13. Arbitrary size, tracking, leading, radius and spacing utilities
  *         also compare added and removed lines and check changed-file counts.
  *
  * `var(--x)` is a use, never a declaration, and is not flagged.
@@ -154,6 +155,15 @@ const IMPORT_SPECIFIER_RE = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)['"](
 
 const RAW_ELEMENT_RE = /<(button|a|input|textarea|select|option|dialog|details|summary)(?=[\s>/]|$)/g
 
+// A card drawn from classes: a radius, a border and the card's own fill in one class string.
+const CARD_CLASS = (name: string) => String.raw`(?=[^'"\`]*(?<![\w:/-])${name}(?![\w/-]))`
+const HAND_BUILT_CARD_RE = new RegExp(
+  String.raw`['"\`]${CARD_CLASS('rounded-(?:md|lg|xl|2xl|3xl)')}${CARD_CLASS('border')}${CARD_CLASS('bg-card')}[^'"\`]*['"\`]`,
+  'g'
+)
+const HAND_BUILT_TABLE_RE =
+  /<(?:table|thead|tbody|tfoot|tr|th|td)(?=[\s>/]|$)|\brole=\{?['"](?:table|grid|rowgroup|row|columnheader|rowheader|cell|gridcell)['"]|\bgridTemplateColumns\b/g
+
 const NUMBER = String.raw`[+-]?(?:\d*\.\d+|\d+)(?:[eE][+-]?\d+)?`
 const LENGTH_UNIT =
   'px|cm|mm|q|in|pt|pc|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|(?:[sld])?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)'
@@ -206,6 +216,11 @@ const VARIANT_DIR_RE = /^packages\/ui\/src\/(?:components|styles)\//
 // the shared UI package. A web app's own chrome builds from the library.
 const COMPONENT_LIBRARY_RES = [/^packages\/ui\//]
 
+// Where `Card` and `Table` themselves are drawn. The library's screens beside it (Statistics, Findings, Mission
+// Control) use them like any page. Tests may name the markup they look for.
+const COMPONENTS_RE = /^packages\/ui\/src\/components\//
+const TEST_RE = /\.test\.[jt]sx?$/
+
 // Files allowed to hold colour literals and variable declarations, and files
 // no rule applies to.
 const EXEMPT_RES = [
@@ -243,11 +258,12 @@ function collect(
   text: string,
   re: RegExp,
   rule: string,
-  ruleFile: string
+  ruleFile: string,
+  recovery?: string
 ): void {
   re.lastIndex = 0
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-    out.push({ file, line, snippet: m[0], rule, ruleFile })
+    out.push({ file, line, snippet: m[0], rule, ruleFile, ...(recovery ? { recovery } : {}) })
   }
 }
 
@@ -289,6 +305,28 @@ export function scanLine(file: string, line: number, text: string): Finding[] {
       RAW_ELEMENT_RE,
       'raw interactive HTML element outside the component library',
       COMPONENT_RULES
+    )
+  }
+  if (JSX_FILE_RE.test(file) && !COMPONENTS_RE.test(file) && !TEST_RE.test(file)) {
+    collect(
+      out,
+      file,
+      line,
+      text,
+      HAND_BUILT_CARD_RE,
+      'card built by hand',
+      COMPONENT_RULES,
+      "Use `Card` from `@vinaya/ui` (`variant='link'` when the whole card opens something). It brings the border, the radius, the fill and the material a visitor picked; pass only layout classes."
+    )
+    collect(
+      out,
+      file,
+      line,
+      text,
+      HAND_BUILT_TABLE_RE,
+      'table built by hand',
+      COMPONENT_RULES,
+      'Use `Table` and its parts from `@vinaya/ui`, `TableDisclosureRow` for a row that opens, or `ComparisonTable`. For a layout that is not a table, use Tailwind `grid-cols-*` classes.'
     )
   }
   return out
