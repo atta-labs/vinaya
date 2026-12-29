@@ -596,6 +596,7 @@ describe('never-clobber', () => {
     // foreign root AGENTS.md: untouched, and REFUSE shown in the diff
     expect(readFileSync(join(root, DOCTRINE_POINTER_PATH), 'utf-8')).toBe('# my own notes\n')
     expect(out).toContain(DOCTRINE_POINTER_PATH)
+    expect(out).toContain(`Your ${DOCTRINE_POINTER_PATH} was not changed. Add this line to it:`)
     // the non-foreign review workflow still installs
     expect(existsSync(join(root, REVIEW_WORKFLOW_PATH))).toBe(true)
   })

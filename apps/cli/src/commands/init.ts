@@ -42,6 +42,7 @@ import {
   type InstallPlan
 } from '@harness/kernel/gates/ops.js'
 import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
+import { CLAUDE_POINTER_PATH, DOCTRINE_POINTER_PATH } from '@harness/workflow/integration/artifacts.js'
 import {
   applyConfigProjectEntry,
   applyRegistryRow,
@@ -166,6 +167,13 @@ export function renderInstallSummary(plan: InstallPlan): string {
   return `${lines.join('\n')}\n`
 }
 
+/** What a person adds by hand to a file of their own that `init` would not change, so their agent finds Vinaya. */
+const POINTER_LINES: Record<string, string> = {
+  [DOCTRINE_POINTER_PATH]:
+    'This repository is governed by Vinaya. Run `vinaya doctrine` and read the file it prints first.',
+  [CLAUDE_POINTER_PATH]: '@AGENTS.md'
+}
+
 /** What the person does after the install, in order, with the commit message the commit-msg hook accepts. */
 export function renderNextSteps(plan: InstallPlan, branch: { current: string | null; base: string | null }): string {
   const notes: string[] = []
@@ -179,6 +187,9 @@ export function renderNextSteps(plan: InstallPlan, branch: { current: string | n
       else notes.push(message)
     } else if (e.kind === 'hook-merge' && ['create', 'merge'].includes(e.classification.action)) {
       if (e.op.notice !== undefined) notes.push(e.op.notice)
+    } else if (e.kind === 'create-file' && e.action === 'refuse-foreign') {
+      const line = POINTER_LINES[e.op.path]
+      if (line !== undefined) notes.push(`Your ${e.op.path} was not changed. Add this line to it: ${line}`)
     }
   }
   const tops = new Set<string>()

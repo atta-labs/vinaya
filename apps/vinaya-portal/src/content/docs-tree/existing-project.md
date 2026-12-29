@@ -1,0 +1,188 @@
+# Use Vinaya in a project you already have
+
+Summary: Add Vinaya to a project with its own code, hooks and CI, then build a first change from a document. A person or a coding agent can follow this page from top to bottom.
+Parent: Start
+Badges: Needs · Install · Branch rule · First build · Remove
+
+## Before you start
+
+You need all of these. Run each command and check that it answers.
+
+| Need | Check |
+| --- | --- |
+| Node 22.13 or later | `node --version` |
+| Bun | `bun --version` |
+| Git | `git --version` |
+| GitHub CLI, signed in | `gh auth status` |
+| Claude Code or Codex, signed in | `claude auth status` or `codex login status` |
+
+The project needs a repository on GitHub, and you need to be able to change its settings.
+
+```callout-note
+If you are a coding agent: stop and ask the person before you change repository settings, approve a plan or merge. Never sign in for them.
+```
+
+## What install adds and what it leaves alone
+
+| In your project | What happens |
+| --- | --- |
+| Your git hooks, husky included | Kept. Vinaya adds its own marked block to them |
+| Your `AGENTS.md` and `CLAUDE.md` | Not changed. `init` prints `REFUSE` for each, and you add one line yourself |
+| Your CI workflows | Not changed. Vinaya adds its own `vinaya-*.yml` files beside them |
+| Agent settings and hooks | Kept. Vinaya merges its entries in |
+| Your code | Not touched |
+
+It also adds `vinaya.config.json`, a `.vinaya/` folder and the instructions your agents read.
+
+## Install
+
+Work on a branch, from an up to date default branch with no uncommitted changes.
+
+````steps
+### Install the command
+```bash
+npm install -g @attalabs/vinaya
+```
+
+### See what would change
+```bash
+vinaya init --dry-run
+```
+
+Nothing is written.
+
+### Make a branch and install
+```bash
+git switch -c chore/install-vinaya
+vinaya init
+```
+
+`init` shows the changes and asks before it writes.
+
+### Point your agents at Vinaya
+If the project already had an `AGENTS.md`, add this line to it:
+
+```text
+This repository is governed by Vinaya. Run `vinaya doctrine` and read the file it prints first.
+```
+
+If it already had a `CLAUDE.md`, add this line to that file:
+
+```text
+@AGENTS.md
+```
+
+Then keep the folder the agents work in out of git:
+
+```bash
+echo '.worktrees/' >> .gitignore
+```
+
+### Name who may approve
+In `vinaya.config.json`, set `principals` to the GitHub logins of the people who approve plans and make rulings:
+
+```json
+"principals": ["your-github-login"]
+```
+
+It is read from the default branch, so it has to be in the pull request that installs Vinaya.
+
+### Commit, open the pull request, merge
+```bash
+git add -A
+git commit -m "Chore: Install vinaya"
+git push -u origin HEAD
+gh pr create --title "Chore: Install vinaya" --body "Installs Vinaya."
+gh pr merge --squash
+```
+
+Every commit message is `Type: Description`, such as `Fix: Keep the total`. Merge this pull request before you add the branch rule.
+````
+
+## Add the branch rule
+
+The rule makes GitHub refuse a merge until the checks and the review have passed. This command is for a repository where one account opens and merges the pull requests:
+
+```bash
+gh api -X PUT repos/{owner}/{repo}/branches/main/protection --input - <<'JSON'
+{
+  "required_status_checks": { "strict": false, "contexts": ["vinaya check --all --diff-only", "vinaya review gate"] },
+  "required_pull_request_reviews": { "required_approving_review_count": 0 },
+  "enforce_admins": true,
+  "restrictions": null
+}
+JSON
+```
+
+It replaces any protection your default branch already has, so add your own required checks to `contexts` first. If your default branch is not `main`, change the name in the address.
+
+From now on a pull request that Vinaya did not review cannot pass the `vinaya review gate` check. For a change you make by hand, finish it with a [Vibe issue](/docs/process/guides/vibe-issue), or have a person add the `vinaya/waiver:review` label.
+
+### A private repository on GitHub Free
+
+GitHub offers protected branches for private repositories on its [paid plans](https://docs.github.com/en/get-started/learning-about-github/githubs-plans), not on Free. Public repositories have them on Free.
+
+Without the rule, the hooks still check each commit and push, the checks and reviews still run on each pull request, and Vinaya still merges its own tasks only when they are approved and green. What you lose is the lock: GitHub lets anyone with write access merge a red pull request or push to the default branch. CI also uses your included GitHub Actions usage.
+
+## Check the install
+
+```bash
+vinaya doctor
+```
+
+It reports what is missing and changes nothing.
+
+## Build your first change
+
+Write the change down in a short text file: the problem, what should happen and how you will know it works. Start small.
+
+````steps
+### Plan it
+From an up to date default branch:
+
+```bash
+vinaya build docs/my-change.md --agent claude
+```
+
+Use `--agent codex` for Codex. The command plans the tasks, has the plan reviewed, prints the plan with its fingerprint and stops. It takes several minutes.
+
+### Read the plan and approve it
+A person reads the tasks and what was left out, then runs the command it printed:
+
+```bash
+vinaya build --approve <fingerprint>
+```
+
+This publishes each task as a GitHub Issue and builds them one at a time in the background.
+
+### Follow it
+```bash
+vinaya batch status <tranche>
+```
+
+The tranche is named after your file: `my-change.md` becomes `my-change-v1`.
+````
+
+See [From a document](/docs/process/guides/from-a-document) for every case where the command refuses.
+
+## When it stops
+
+A task stops when it needs a person. `vinaya batch status` says which task, who has to act and why. The message on the pull request, or in the terminal when there is no pull request yet, names the command that answers it. See [Pauses and rulings](/docs/process/executing/pauses-and-rulings).
+
+## Remove it
+
+```bash
+vinaya eject --dry-run
+vinaya eject
+```
+
+`eject` removes what `init` installed and keeps your own files and blocks. It lists the labels for you to delete by hand. Commit the result through a pull request, and remove the branch rule in the repository's settings, or its two checks will never report.
+
+## What's next
+
+```cards
+- [Harness setup](/docs/start/get-started) Install, upgrade, check and remove
+- [From a document](/docs/process/guides/from-a-document) The whole path from a document to a batch
+- [Configuration](/docs/features/configuration) The one file that sets what runs
+- [Gates](/docs/process/gates) The checks every commit, push and pull request runs
+```
