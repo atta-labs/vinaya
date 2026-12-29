@@ -398,6 +398,28 @@ describe('a pause comment names the command that posts a ruling', () => {
     expect(onPr(reason)).not.toContain('task rule')
   })
 
+  it.each([
+    ['stale_driver', undefined, 'The run tries again by itself'],
+    ['objectives_changed', { agent: 'claude', inputRecovery: true }, 'on the inputs as they read now'],
+    ['ruling_posted', { agent: 'claude', inputRecovery: true }, 'on the inputs as they read now'],
+    ['brief_superseded', { agent: 'claude', inputRecovery: true }, 'on the inputs as they read now'],
+    ['policy_changed', { agent: 'claude', inputRecovery: true }, 'on the inputs as they read now']
+  ] as const)('%s goes on by itself: neither comment demands a ruling now', (reason, invocation, says) => {
+    for (const body of [
+      renderPauseComment(682, reason, undefined, invocation),
+      renderNoPushStopComment(631, 'task/issue-631', reason, undefined, invocation)
+    ]) {
+      expect(body).toContain(says)
+      expect(body).toContain('only once these tries are used up')
+      expect(body).not.toContain('A Principal ruling is needed before this can continue')
+    }
+  })
+
+  it('a moved review input the run does not continue by itself asks for a ruling now', () => {
+    expect(onPr('objectives_changed')).toContain('A Principal ruling is needed before this can continue')
+    expect(onIssue('objectives_changed')).toContain('A Principal ruling is needed before this can continue')
+  })
+
   it('both comments say in one line each what continue and widen-surface do', () => {
     for (const body of [onIssue('escalation'), onPr('escalation')]) {
       expect(body.split('\n').filter((l) => l.startsWith('- `continue`:'))).toHaveLength(1)
