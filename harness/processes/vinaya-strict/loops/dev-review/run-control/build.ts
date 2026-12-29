@@ -173,6 +173,8 @@ type Repair = {
   sha256: string
   /** The content of the plan the Planner was given, its bound document aside. */
   before: string
+  /** The commit that plan was cut from. */
+  revision: string
 }
 
 /** One correction of the stored plan: what the Planner was given, and the plan it was given. */
@@ -771,7 +773,11 @@ async function runCorrection(
   if (repair !== undefined) {
     // Judged before the new text is bound, which by itself would change the fingerprint.
     const stored = await readDraft(seat, tranche)
-    if (stored === null || planContent(stored.draft) === repair.before) {
+    // Moving the plan to the tip can resolve a finding by itself, so a new commit alone counts only when it did.
+    const onlyMoved = async (draft: PlanDraft): Promise<boolean> =>
+      planContent({ ...draft, revision: repair.revision }) === repair.before &&
+      !(await checkWholePlan(seat, tranche)).ok
+    if (stored === null || planContent(stored.draft) === repair.before || (await onlyMoved(stored.draft))) {
       delete record.revising
       writeRecord(deps, record)
       unchanged()
@@ -858,7 +864,7 @@ async function repairRefusedPlan(
     round: 0,
     findings: findings.map((f) => `- ${f}`),
     source: 'check',
-    repair: { tip: sha, sha256: doc.sha256, before: planContent(stored.draft) }
+    repair: { tip: sha, sha256: doc.sha256, before: planContent(stored.draft), revision: stored.draft.revision }
   })
 }
 

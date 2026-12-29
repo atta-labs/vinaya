@@ -2101,6 +2101,28 @@ describe('a second run corrects a refused plan', () => {
     expect(w.plan.draft?.scopeDocument).toBe(DOCUMENT)
   })
 
+  for (const passes of [false, true]) {
+    it(`takes a new revision alone as ${passes ? 'a correction when the check then passes' : 'no correction while the check refuses'}`, async () => {
+      const { w, effect } = await refused()
+      const { sha256 } = recordOf()
+      writeFileSync(join(work, 'code.ts'), 'export const one = 2\n')
+      git(work, 'commit', '-am', 'moved')
+      git(work, 'push', 'origin', 'main')
+      effect.run = () => {
+        const { scopeDocument: _dropped, ...draft } = w.plan.draft as PlanDraft
+        w.plan.draft = { ...draft, revision: git(work, 'rev-parse', 'HEAD') }
+        if (passes) w.answers.checkFindings = []
+        return undefined
+      }
+      changeDocument()
+      const again = await first(w)
+      expect(again.kind, again.message).toBe(passes ? 'stopped' : 'refused')
+      expect(again.message.includes('unchanged')).toBe(!passes)
+      expect(recordOf().sha256 === sha256).toBe(!passes)
+      expect(w.judged).toEqual(passes ? [CHANGED] : [])
+    })
+  }
+
   it('names the current tip to the Planner, and is refused on another commit', async () => {
     const { w } = await refused()
     writeFileSync(join(work, 'code.ts'), 'export const one = 2\n')
