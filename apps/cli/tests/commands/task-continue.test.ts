@@ -9,6 +9,10 @@ import { taskContinueCommand } from '../../src/commands/task-continue.js'
 
 const INDEX_PATH = fileURLToPath(new URL('../../src/index.ts', import.meta.url))
 
+const bunThere = { find: () => '/somewhere/bun', needed: () => '', missingNotice: () => '' }
+const taskContinue = (args: string[], run: Parameters<typeof taskContinueCommand>[1]) =>
+  taskContinueCommand(args, run, bunThere)
+
 let home: string
 let err: string[]
 
@@ -87,7 +91,7 @@ describe('task continue', () => {
     const started: string[][] = []
     const out: string[] = []
 
-    await taskContinueCommand([], (input) =>
+    await taskContinue([], (input) =>
       runTaskContinue(input, {
         runtimeDir: home,
         repo,
@@ -112,17 +116,17 @@ describe('task continue', () => {
 
   test('task continue: the command hands its flag to the run and ends with its code', async () => {
     const inputs: unknown[] = []
-    await taskContinueCommand([], async (input) => {
+    await taskContinue([], async (input) => {
       inputs.push(input)
       return { exitCode: 1 }
     })
     expect(process.exitCode).toBe(1)
-    await taskContinueCommand(['--list'], async (input) => {
+    await taskContinue(['--list'], async (input) => {
       inputs.push(input)
       return { exitCode: 0 }
     })
     expect(inputs).toEqual([{ list: false }, { list: true }])
-    await taskContinueCommand(['--now'], runTaskContinue)
+    await taskContinue(['--now'], runTaskContinue)
     expect(process.exitCode).toBe(2)
     expect(err.join('\n')).toContain('Usage: vinaya task continue [--list]')
   })

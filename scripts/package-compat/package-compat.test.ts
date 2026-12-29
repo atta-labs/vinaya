@@ -307,12 +307,12 @@ describe('the packed install is used from a repository without Vinaya source, on
     expect(crashed.map((o) => `${o.name}: ${o.errors.map((e) => e.message).join(' | ')}`)).toEqual([])
   }, 360_000)
 
-  test('a batch of the installed command line answers on its own: no open tasks to run, and no record to show', async () => {
+  test('a batch of the installed command line answers on its own: a run says it needs Bun, and status has no record to show', async () => {
     const bin = join(run.installDir, 'node_modules/.bin/vinaya')
     const repo = customerRepo('src/cart.js')
     const started = await start(bin, ['batch', 'run', 'nothing-here', '--agent', 'claude'], repo)
-    expect({ status: started.status, stderr: started.stderr.slice(-2000) }).toMatchObject({ status: 1 })
-    expect(started.stderr).toContain('tranche nothing-here has no open task Issues')
+    expect({ status: started.status, stderr: started.stderr.slice(-2000) }).toMatchObject({ status: 3 })
+    expect(started.stderr).toContain('`vinaya batch run` needs Bun, and Bun is not on the PATH')
     const shown = await start(bin, ['batch', 'status', 'nothing-here'], repo)
     expect({ status: shown.status, stderr: shown.stderr.slice(-2000) }).toMatchObject({ status: 1 })
     expect(shown.stderr).toContain('No batch record for tranche nothing-here on this host.')
