@@ -74,12 +74,20 @@ function harness(
   keep?: LiveReadingOptions['keep']
 ) {
   const asked: Asked[] = []
-  const state = { now: Date.now(), status: 200, hold: Promise.resolve(), head: records.length, records }
+  const state = {
+    now: Date.now(),
+    status: 200,
+    refuseProbe: false,
+    hold: Promise.resolve(),
+    head: records.length,
+    records
+  }
   const fetchImpl: FetchLike = async (url, init) => {
     asked.push({ url, headers: init.headers })
     await state.hold
     if (state.status === 0) throw new Error(`connect refused at ${url}`)
     const query = new URL(url).searchParams
+    if (state.refuseProbe && query.get('limit') === '1') return new Response('', { status: 503 })
     const after = Number(query.get('after'))
     const page = state.records.slice(after, after + Number(query.get('limit')))
     return new Response(page.map((record) => `{"record":${record}}\n`).join(''), {
@@ -396,6 +404,61 @@ describe('kept pictures', () => {
     await reading.picture()
     await reading.settled()
     expect(save).toHaveBeenCalledTimes(2)
+  })
+
+  it('rereads a buffered record released on a failed poll before saving a kept picture', async () => {
+    const writerRecords = records.map((line) => ({ line, record: readOtlpDocument(JSON.parse(line), 'test Log')?.[0] }))
+    const merged = writerRecords.find(({ record }) => record?.name === 'vinaya.change.merged')
+    const seq = merged?.record?.seq
+    if (!merged || typeof seq !== 'number') throw new Error('expected a sequenced merge record')
+    const latest = Math.max(...writerRecords.map(({ record }) => record?.seq ?? 0))
+    const delayedMerge = merged.line.replace(/("vinaya\.seq","value":\{"intValue":"?)\d+/, `$1${latest + 2}`)
+    expect(readOtlpDocument(JSON.parse(delayedMerge), 'test Log')?.[0]?.seq).toBe(latest + 2)
+
+    const save = mock(async (_picture: string) => {})
+    const { reading, state, asked } = harness(undefined, { load: async () => null, save })
+    state.records = records.filter((line) => line !== merged.line)
+    state.head = state.records.length
+    await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(1)
+
+    state.now += 5 * 60_000
+    state.records.push(delayedMerge)
+    state.head = state.records.length
+    await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(1)
+
+    state.now += FRESH_MS
+    state.status = 503
+    await reading.picture()
+    await reading.settled()
+
+    state.now += FRESH_MS
+    state.status = 200
+    state.refuseProbe = true
+    const sinceFailure = asked.length
+    const incomplete = await reading.picture()
+    await reading.settled()
+    expect(new URL(asked[sinceFailure]?.url ?? '').searchParams.get('after')).toBe(String(state.head))
+    expect(incomplete).toMatchObject({ repositories: [{ status: { live: true } }], finished: [] })
+    const beforeRecovery = parseLivePicture(JSON.stringify(incomplete))
+    expect(beforeRecovery?.repository.tasks).not.toContainEqual(expect.objectContaining({ task: 41, state: 'merged' }))
+    expect(save).toHaveBeenCalledTimes(1)
+
+    state.now += FRESH_MS
+    state.refuseProbe = false
+    await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(2)
+    const recovered = parseLivePicture(save.mock.lastCall?.[0] ?? '')
+    expect([...(recovered?.repository.tasks ?? []), ...(recovered?.finished ?? [])]).toContainEqual(
+      expect.objectContaining({ task: 41, state: 'merged' })
+    )
+    expect(await reading.terminal(41, 0)).toMatchObject({
+      lines: expect.arrayContaining([expect.objectContaining({ recordName: 'vinaya.change.merged' })])
+    })
   })
 })
 

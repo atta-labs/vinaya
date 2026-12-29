@@ -80,6 +80,7 @@ type Reading = {
   id: string
   service: PictureService
   hasBufferedRecords(): boolean
+  lostBufferedRecords(): boolean
   /** When the Log was last read to its newest record; 0 before the first time. */
   readAt: number
   /** The Log's newest position, as its server last stated it. */
@@ -108,6 +109,7 @@ export function createLiveReading({
     const decoder = createLineReader('the Log server')
     let probe = true
     let buffered = 0
+    let lostBuffered = false
 
     // The shared feed consumes the page and drops the duplicate count. Use the SDK's ordering on the same input
     // to account for its buffer without changing the feed or the picture shown by its consumers.
@@ -130,6 +132,13 @@ export function createLiveReading({
       buffered += records.length - ready.length - duplicates
     }
 
+    function accountForFailure(): void {
+      // The SDK advances ordering on an empty batch, but the feed discards the update from a failed page.
+      const before = buffered
+      accountForPage('')
+      if (buffered < before) lostBuffered = true
+    }
+
     const recordsOnly: FetchLike = async (url, init) => {
       // The reading asks for nothing but this repository's records; anything else never leaves this server.
       if (!url.startsWith(`${base}/records?`)) throw new Error('not the records route')
@@ -140,16 +149,17 @@ export function createLiveReading({
         reading.head = Math.max(reading.head, Number(response.headers.get('vinaya-log-last-seq')) || 0)
         if (isProbe) return response
         if (!response.ok) {
-          accountForPage('')
+          accountForFailure()
           return response
         }
         const body = await response.text()
         const next = response.headers.get('vinaya-log-next-after')
         reading.position = next !== null && /^\d+$/.test(next) ? Number(next) : null
-        accountForPage(reading.position === null ? '' : body)
+        if (reading.position === null) accountForFailure()
+        else accountForPage(body)
         return { ok: response.ok, status: response.status, headers: response.headers, text: async () => body }
       } catch (error) {
-        if (!isProbe) accountForPage('')
+        if (!isProbe) accountForFailure()
         throw error
       }
     }
@@ -179,6 +189,7 @@ export function createLiveReading({
       id: randomUUID(),
       service,
       hasBufferedRecords: () => buffered > 0,
+      lostBufferedRecords: () => lostBuffered,
       readAt: 0,
       head: 0,
       position: null
@@ -203,10 +214,18 @@ export function createLiveReading({
     }
   }
 
-  function keepWhole(reading: Reading): void {
-    if (!keep || keeping || clock() - savedAt < KEEP_EVERY_MS) return
+  function isWhole(reading: Reading): boolean {
     // The cursor can reach the head while the SDK is still holding records behind a missing writer sequence.
-    if (reading.position === null || reading.position < reading.head || reading.hasBufferedRecords()) return
+    return (
+      reading.position !== null &&
+      reading.position >= reading.head &&
+      !reading.hasBufferedRecords() &&
+      !reading.lostBufferedRecords()
+    )
+  }
+
+  function keepWhole(reading: Reading): void {
+    if (!keep || keeping || clock() - savedAt < KEEP_EVERY_MS || !isWhole(reading)) return
     const picture = pictureOf(reading)
     if (typeof picture === 'string') return
     keeping = keep
@@ -258,12 +277,14 @@ export function createLiveReading({
       current ??= reading
       if (current === reading) keepWhole(reading)
     }
-    if (!current || !isOutgrown(current) || reopening) return
-    // The outgrown reading keeps answering while its successor opens.
+    if (!current || reopening) return
+    const recovering = current.lostBufferedRecords()
+    if (!recovering && !isOutgrown(current)) return
+    // An empty poll cannot recover discarded records. Reopen from the Log while the current reading keeps answering.
     const successor = newReading()
     reopening = follow(successor)
       .then((opened) => {
-        if (opened) {
+        if (opened && (!recovering || isWhole(successor))) {
           current = successor
           keepWhole(successor)
         }
