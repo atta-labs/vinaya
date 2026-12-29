@@ -4,7 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
-import { collectSummaries, type CollectFetch, type CollectServer, listRunIds, readRunRecords } from './collect'
+import {
+  collectSummaries,
+  type CollectFetch,
+  type CollectServer,
+  listRunIds,
+  MAX_PAGES,
+  readRunRecords,
+  STRETCH_PAGES
+} from './collect'
 import { groupByWorkflow } from './questions'
 import { createStatisticsStore, type FindingRecord } from './store'
 import { type RunSummary, SUMMARY_VERSION } from './summary'
@@ -1357,5 +1365,242 @@ describe('judgements, proposals and decisions are collected', () => {
     await store.putFindingRecord(judged('c', 90, 'changed'))
     expect(await store.newestFindingRecord('valid', FINDING)).toMatchObject({ eventId: 'c', at: at(20), value: 'yes' })
     expect(await store.findingRecords()).toHaveLength(9)
+  })
+})
+
+describe('a long Log is read in stretches', () => {
+  type Route = ReturnType<typeof fakeRoute>
+
+  /** A start of a task, written outside any run. */
+  function taskStartDocument(runId: string, writer: string) {
+    const document = commandDocument(runId, writer)
+    document.resourceLogs[0]!.scopeLogs[0]!.logRecords[0]!.attributes = [
+      str(A.action, 'task_start'),
+      str(A.target, 'issue:41'),
+      str(A.result, 'ok'),
+      ...stamp(writer)
+    ]
+    return document
+  }
+
+  /** Records that say nothing: one stretch of them, when a page holds one record. */
+  function fill(route: Route, count: number = STRETCH_PAGES): void {
+    for (let i = 0; i < count; i++) route.add('started', 'filler', commandDocument('filler', 'fill'))
+  }
+
+  /** More than two stretches: a run and a batch that span them, records outside any run and runs with odd ends. */
+  function longLog(route: Route): void {
+    route.add('started', 'run-a', startedDocument('run-a', 'la'))
+    route.add('started', 'batch-a', batchDocument('batch-a', 'lb', E.batchStarted))
+    route.add('started', 'start-a', taskStartDocument('start-a', 'lc'))
+    route.add('started', 'run-open', startedDocument('run-open', 'ld'))
+    // Its start arrives two stretches after its first record; the other's never does.
+    route.add('started', 'run-late', noiseDocument('run-late', 'le'))
+    route.add('started', 'run-none', noiseDocument('run-none', 'lf'))
+    fill(route)
+    route.add('started', 'batch-a', batchDocument('batch-a', 'lg', E.batchTaskWaiting, waitingOn('one'), 50))
+    route.add('started', 'run-none', noiseDocument('run-none', 'lh'))
+    fill(route)
+    route.add('span', 'run-a', runSpanDocument('run-a', 'li'))
+    route.add('started', 'run-a', revertedDocument('run-a', 'lj'))
+    route.add('started', 'run-open', noiseDocument('run-open', 'lk'))
+    route.add('started', 'run-late', startedDocument('run-late', 'll'))
+  }
+
+  async function contents(storeDir: string) {
+    const store = createStatisticsStore(storeDir)
+    return {
+      summaries: await Promise.all((await store.traceIds()).map((traceId) => store.get(traceId))),
+      batches: await store.batches(),
+      starts: await store.starts(),
+      findings: await store.findingRecords(),
+      position: await store.position()
+    }
+  }
+
+  const pagesAsked = (route: Route) => route.requests.filter((request) => request.run === null)
+
+  /** The server's fetch, with a step before each request of the unfiltered route. */
+  function watching(route: Route, step: (after: number) => Promise<void> | void): CollectServer {
+    return {
+      ...route.server(),
+      fetch: async (input, init) => {
+        const url = new URL(input)
+        if (!url.searchParams.has('run')) await step(Number(url.searchParams.get('after')))
+        return route.fetch(input, init)
+      }
+    }
+  }
+
+  test('the store and the report are those of one unbroken read', async () => {
+    // The same records, byte for byte, behind a route of one page and behind one of a record a page.
+    const whole = fakeRoute()
+    const paged = fakeRoute({ pageSize: 1 })
+    longLog({
+      ...whole,
+      add(kind, runId, record) {
+        whole.add(kind, runId, record)
+        paged.add(kind, runId, record)
+      }
+    })
+    const unbroken = dirs()
+    const stretched = dirs()
+
+    const one = await collectSummaries({ ...unbroken, server: whole.server() })
+    const many = await collectSummaries({ ...stretched, server: paged.server() })
+
+    expect(pagesAsked(paged).length).toBeGreaterThan(2 * STRETCH_PAGES)
+    expect(many).toEqual(one)
+    expect(one).toMatchObject({ runsRead: 3, summariesAdded: 3, unfinished: 2, noRunStart: 1 })
+    const kept = await contents(stretched.storeDir)
+    expect(kept).toEqual(await contents(unbroken.storeDir))
+    expect(kept.position?.pending).toEqual(['run-late', 'run-open'])
+    expect([kept.batches.length, kept.starts.length]).toEqual([1, 1])
+    // Each was read whole once, though its records lie in several stretches.
+    for (const runId of ['run-a', 'run-open', 'batch-a']) {
+      expect(paged.requests.filter((request) => request.run === runId && request.after === 0)).toHaveLength(1)
+    }
+  })
+
+  test('a failure in the second stretch keeps the first, and the next collect starts at its position', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute({ pageSize: 1 })
+    longLog(route)
+    let broken = true
+    const server = watching(route, (after) => {
+      if (broken && after > STRETCH_PAGES) throw new Error('connect ECONNREFUSED')
+    })
+
+    const failed = await collectSummaries({ folder, storeDir, server })
+
+    expect(failed).toMatchObject({ runsRead: 2, summariesAdded: 2, server: { state: 'failed', kind: 'unreachable' } })
+    const first = await contents(storeDir)
+    expect(first.summaries).toHaveLength(2)
+    expect(first.position).toMatchObject({ after: STRETCH_PAGES })
+
+    broken = false
+    route.requests.length = 0
+    const retried = await collectSummaries({ folder, storeDir, server })
+    expect(route.requests[0]).toMatchObject({ after: STRETCH_PAGES, run: null })
+    expect(retried.server).toMatchObject({ state: 'read' })
+    const unbroken = dirs()
+    await collectSummaries({ ...unbroken, server: route.server() })
+    const resumed = await contents(storeDir)
+    const straight = await contents(unbroken.storeDir)
+    expect(resumed).toEqual(straight)
+  })
+
+  test('the first stretch is stored before the first page of the second is asked for', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute({ pageSize: 1 })
+    longLog(route)
+    let atSecond: Awaited<ReturnType<typeof contents>> | null = null
+    const server = watching(route, async (after) => {
+      if (after === STRETCH_PAGES) atSecond = await contents(storeDir)
+    })
+
+    await collectSummaries({ folder, storeDir, server })
+
+    const seen = atSecond as unknown as Awaited<ReturnType<typeof contents>>
+    expect(seen.summaries).toHaveLength(2)
+    expect(seen.batches).toHaveLength(1)
+    expect(seen.starts).toHaveLength(1)
+    expect(seen.position).toMatchObject({ after: STRETCH_PAGES, pending: ['run-open'] })
+  })
+
+  test('a server that never ends its pages fails at the limit of the whole collect', async () => {
+    const { folder, storeDir } = dirs()
+    const line = JSON.stringify({ record: commandDocument('endless', 'en') })
+    let pages = 0
+    const fetch: CollectFetch = async (input) => {
+      const after = Number(new URL(input).searchParams.get('after'))
+      pages += 1
+      return new Response(`${line}\n`, { headers: { 'vinaya-log-next-after': String(after + 1) } })
+    }
+
+    const report = await collectSummaries({ folder, storeDir, server: { ...fakeRoute().server(), fetch } })
+
+    expect(report.server).toMatchObject({ state: 'failed', kind: 'server-error' })
+    expect(pages).toBe(MAX_PAGES)
+    expect(await createStatisticsStore(storeDir).position()).toMatchObject({ after: MAX_PAGES })
+  })
+
+  test('a short Log makes the same requests as before', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-a', startedDocument('run-a', 'sh'))
+    route.add('span', 'run-a', runSpanDocument('run-a', 'sh'))
+
+    await collectSummaries({ folder, storeDir, server: route.server() })
+
+    expect(route.requests.map(({ after, run }) => [after, run])).toEqual([
+      [0, null],
+      [2, null],
+      [0, 'run-a'],
+      [2, 'run-a']
+    ])
+  })
+
+  test.each(['whole', 'without its start'])('an older summary the server holds %s is read again once', async (held) => {
+    const { folder, storeDir } = dirs()
+    const before = fakeRoute()
+    before.add('started', 'run-v', startedDocument('run-v', 'ov'))
+    before.add('span', 'run-v', runSpanDocument('run-v', 'ov'))
+    await collectSummaries({ folder, storeDir, server: before.server() })
+    const store = createStatisticsStore(storeDir)
+    const current = (await store.get(traceIdFor('run-v'))) as RunSummary
+    await store.put({ ...current, summaryVersion: SUMMARY_VERSION - 1 }, { replaceFinished: true })
+
+    // The server grew past the saved position, and records of the run lie in two later stretches.
+    const route = fakeRoute({ pageSize: 1 })
+    fill(route, 2)
+    if (held === 'whole') route.add('started', 'run-v', startedDocument('run-v', 'ov'))
+    route.add('span', 'run-v', runSpanDocument('run-v', 'ov'))
+    fill(route)
+    route.add('started', 'run-v', revertedDocument('run-v', 'ow'))
+    fill(route)
+
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 0 })
+    expect(route.requests.filter((request) => request.run === 'run-v' && request.after === 0)).toHaveLength(1)
+    expect((await store.position())?.unavailable?.runs).toEqual(held === 'whole' ? undefined : ['run-v'])
+  })
+
+  test('records written after a run was read are read in their stretch, and the run is counted once', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute({ pageSize: 1 })
+    route.add('started', 'run-a', startedDocument('run-a', 'ga'))
+    fill(route)
+    let grown = false
+    const server = watching(route, (after) => {
+      if (grown || after !== STRETCH_PAGES) return
+      grown = true
+      route.add('span', 'run-a', runSpanDocument('run-a', 'gb'))
+    })
+
+    const report = await collectSummaries({ folder, storeDir, server })
+
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 1, unfinished: 0 })
+    const store = createStatisticsStore(storeDir)
+    expect((await store.get(traceIdFor('run-a')))?.finished).toBe(true)
+    expect(await store.position()).toMatchObject({ pending: [] })
+  })
+
+  test('a run that waits from another route stays on its own list through every stretch', async () => {
+    const { folder, storeDir } = dirs()
+    const store = createStatisticsStore(storeDir)
+    await store.savePosition({ route: 'https://other.example/otlp/records', after: 9, pending: ['run-old'] })
+    const route = fakeRoute({ pageSize: 1 })
+    fill(route)
+    fill(route)
+
+    await collectSummaries({ folder, storeDir, server: route.server() })
+
+    expect(await store.position()).toMatchObject({
+      after: 2 * STRETCH_PAGES,
+      pending: [],
+      pendingFromOtherRoutes: ['run-old']
+    })
   })
 })
