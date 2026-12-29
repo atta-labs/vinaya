@@ -509,11 +509,13 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
   it('O3: class resolution is a verified, non-stale table for Claude, and deliberately empty for Codex', () => {
     expect(resolveClassModel('claude', 'high')).toBe('opus')
     expect(resolveClassModel('claude', 'mid')).toBe('sonnet')
-    expect(resolveClassModel('claude', 'fast')).toBe('haiku')
-    // No non-stale alias layer exists for either vendor (verified against
-    // each CLI's own --help, see `VendorSpec`'s doc comment) — never a
-    // guessed, version-pinned model name.
+    expect(resolveClassModel('claude', 'fast')).toBe('sonnet')
+    // No non-stale alias layer exists for Codex (verified against its CLI's
+    // own --help, see `VendorSpec`'s doc comment) — never a guessed,
+    // version-pinned model name.
     expect(resolveClassModel('codex', 'high')).toBeNull()
+    expect(resolveClassModel('codex', 'mid')).toBeNull()
+    expect(resolveClassModel('codex', 'fast')).toBeNull()
   })
 })
 
