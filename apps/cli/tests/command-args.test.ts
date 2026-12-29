@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMANDS } from '@harness/workflow/integration/commands.js'
-import { Glob } from 'bun'
 import { OPTIONS, preflight } from '../src/lib/command-args.js'
 
 describe('preflight', () => {
@@ -111,7 +110,7 @@ describe('accepted options', () => {
       /vinaya (init product|init|upgrade|eject|doctor|doctrine|version)((?: +(?:<[^>\n]*>|\[?--[a-z][\w=<>.,/-]*\]?|[a-z][\w.-]*))*)/g
     const unknown: string[] = []
     for (const pattern of documents) {
-      for (const file of new Glob(pattern).scanSync({ cwd: repository })) {
+      for (const file of globSync(pattern, { cwd: repository })) {
         if (file.includes('node_modules')) continue
         for (const match of readFileSync(join(repository, file), 'utf8').matchAll(named)) {
           const name = match[1] as string
