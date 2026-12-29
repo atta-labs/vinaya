@@ -641,11 +641,25 @@ export const NO_SECRET_SCAN = 'no secret scan is registered in this repository'
 
 const NO_SECRET_SCAN_SENTENCE = new RegExp(NO_SECRET_SCAN, 'gi')
 
-/** Whether `text` speaks of a secret scan: the check's name, a scan or scanner, or the scanning tool. */
+/** The agent-configuration scan is another scan; the security summary states its judgement of it too. */
+const AGENT_CONFIG_SCAN = /\b(?:agent[\s-]*)?config(?:uration)?[\s-]*(?:security[\s-]*)?scan(?:ner)?\b/gi
+
+const NAMES_SECRET_SCAN = [
+  // The check's name, a secret scan, scanner or check, and the scanning tool.
+  /\bsecrets?[\s_-]*(?:scan(?:s|ner|ners|ning)?|checks?(?![\s-]+in))\b|\bgitleaks\b/i,
+  // A scan or scanner spoken of as the repository's own, or a leak detector.
+  /\b(?:the|ci|security)[\s-]+scan(?:ner|ning)?\b(?![\s-]+fixtures?\b)|\bleak[\s-]*(?:detection|scan(?:ner|ning)?)\b/i,
+  // A scan given an outcome.
+  /\bscan(?:s|ner|ners|ning)?[\s:=–—-]+(?:(?:has|have|is|was|did)[\s]+)?(?:not\b|pass(?:es|ed|ing)?\b|succeeded\b|green\b|clean\b|fail(?:s|ed|ing)?\b|ran\b|found\b|reported\b|pending\b|skipped\b)/i
+]
+
+/**
+ * Whether `text` names a secret scan. Words about the reviewer's own reading ("I scanned every changed line",
+ * "no secrets checked in") name none, and neither does the agent-configuration scan.
+ */
 export function namesSecretScan(text: string): boolean {
-  return /\bscan(?:s|ned|ner|ners|ning)?\b|secrets?[\s_-]*(?:scan|check)|gitleaks/i.test(
-    text.replace(NO_SECRET_SCAN_SENTENCE, ' ')
-  )
+  const rest = text.replace(NO_SECRET_SCAN_SENTENCE, ' ').replace(AGENT_CONFIG_SCAN, ' ')
+  return NAMES_SECRET_SCAN.some((pattern) => pattern.test(rest))
 }
 
 /**

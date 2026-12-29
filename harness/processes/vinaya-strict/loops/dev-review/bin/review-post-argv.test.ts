@@ -30,6 +30,8 @@ import {
   readSecretScan,
   SECRET_SCAN_CHECK,
   secretScanRegistered,
+  namesSecretScan,
+  unregisteredSecretsLine,
   type ObjectiveResult,
   ObjectivesParseError,
   parseFindingsFile,
@@ -2791,6 +2793,32 @@ describe('secretScanRegistered — the default branch configuration decides', ()
       process.chdir(before)
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('unregisteredSecretsLine — which words name a scan', () => {
+  it.each([
+    'none found — no secrets checked in',
+    'none found — I scanned every changed line by hand',
+    'none found — I read the diff and its scanner fixtures',
+    'none found — the agent-config scan was not applicable',
+    'not reported clean — a token sits in a scanner fixture'
+  ])('keeps the reviewer words of %j', (summary) => {
+    expect(namesSecretScan(summary)).toBe(false)
+    expect(unregisteredSecretsLine(summary)).toBe(`${summary} — ${NOT_REGISTERED_LINE}`)
+  })
+
+  it.each([
+    `none found — ${SECRET_SCAN_CHECK} passed`,
+    'none found — the secret scan passed',
+    'none found — secrets check green',
+    'none found — the scan has not run yet',
+    'none found — CI scan is clean',
+    'none found — scanning passed',
+    'none found — gitleaks reports nothing',
+    'none found — the leak detection job passed'
+  ])('replaces %j', (summary) => {
+    expect(unregisteredSecretsLine(summary)).toBe(`none found — ${NOT_REGISTERED_LINE}; the reviewer read the change`)
   })
 })
 
