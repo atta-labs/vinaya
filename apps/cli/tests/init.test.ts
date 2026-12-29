@@ -455,6 +455,12 @@ describe('vinaya init', () => {
     }
   })
 
+  it('says with the branch rule that a private repository needs a paid plan for it', async () => {
+    const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    expect(out).toContain('A private repository needs a paid GitHub plan for this rule.')
+    expect(out).toContain('keep factoryMode off and merge yourself.')
+  })
+
   it('dry-run output byte-matches what install then writes (content artifacts)', async () => {
     await runInit(['--yes'], makeDeps())
     for (const op of buildInitOps({
