@@ -355,6 +355,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       scanReads.push(`${pr} ${branch} ${head}`)
       return scanQueue.shift() ?? 'present'
     },
+    mergeReading: () => ({ mergeable: 'MERGEABLE', head: '', base: 'main', defaultBranch: null }),
     sleep: async () => {
       sleeps.push(1)
     },
@@ -3029,4 +3030,139 @@ it('describes the finished diff, draft check and approval in the pull request De
   expect(decisions).toBe(
     'The branch was finished before the Issue was written. The Issue was drafted from the finished diff, checked as a whole and approved before this pull request opened.'
   )
+})
+
+describe('vibe ship on a pull request that conflicts with the default branch', () => {
+  const SHIP = 'bun apps/cli/src/index.ts vibe ship --agent'
+  const STATED = 'conflicts with the default branch `trunk`'
+
+  /** A repository that carries the CLI, so its commands are named from source. Untracked: it is in no commit. */
+  function carriesCli(w: World): void {
+    mkdirSync(join(w.work, 'apps', 'cli', 'src'), { recursive: true })
+    writeFileSync(join(w.work, 'package.json'), '{"workspaces":["apps/*"]}\n')
+    writeFileSync(join(w.work, 'apps', 'cli', 'package.json'), '{"name":"@attalabs/vinaya"}\n')
+    writeFileSync(join(w.work, 'apps', 'cli', 'src', 'index.ts'), '\n')
+  }
+
+  /** The code host's answer about the commit the task branch holds there. */
+  function answers(w: World, over: Partial<ReturnType<VibeShipDeps['mergeReading']>> = {}) {
+    return () => ({
+      mergeable: 'CONFLICTING',
+      head: git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`),
+      base: 'trunk',
+      defaultBranch: 'trunk',
+      ...over
+    })
+  }
+
+  const scanAbsent = (w: World) => {
+    w.deps.scanState = async (pr, branch, head) => {
+      w.scanReads.push(`${pr} ${branch} ${head}`)
+      return 'absent'
+    }
+  }
+
+  /** Drafts, or updates, up to the point of the run that waits for the scan. */
+  async function readyToShip(kind: 'first ship' | 'update') {
+    const w = world()
+    if (kind === 'first ship') await runVibeShip({ agent: 'claude' }, w.deps)
+    else {
+      await shipFirst(w, 'claude')
+      commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    }
+    carriesCli(w)
+    w.scanReads.length = 0
+    w.sleeps.length = 0
+    w.reviews.length = 0
+    const run = () => runVibeShip(kind === 'first ship' ? { approve: FINGERPRINT } : { agent: 'claude' }, w.deps)
+    return { w, run }
+  }
+
+  for (const kind of ['first ship', 'update'] as const) {
+    it(`${kind}: an absent scan and a conflict end after one read, with no sleep and no review`, async () => {
+      const { w, run } = await readyToShip(kind)
+      scanAbsent(w)
+      w.deps.mergeReading = answers(w)
+      const result = await run()
+      expect(result.kind, result.message).toBe(kind === 'first ship' ? 'opened' : 'updated')
+      expect(w.scanReads).toHaveLength(1)
+      expect(w.sleeps).toEqual([])
+      expect(w.reviews).toEqual([])
+      expect(result.message).toContain(STATED)
+      expect(result.message).toContain('starts no pull request checks')
+      expect(result.message).toContain(`${SHIP} claude`)
+      expect(result.message).not.toContain('bun apps/cli/src/index.ts vibe review')
+      expect(result.message).not.toContain('vinaya vibe review')
+      expect(result.message).not.toContain('has not started')
+    })
+
+    it(`${kind}: a conflict first reported on the third read ends the wait there`, async () => {
+      const { w, run } = await readyToShip(kind)
+      scanAbsent(w)
+      w.deps.mergeReading = () => answers(w, w.scanReads.length < 3 ? { mergeable: 'UNKNOWN' } : {})()
+      const result = await run()
+      expect(w.scanReads).toHaveLength(3)
+      expect(w.sleeps).toHaveLength(2)
+      expect(w.reviews).toEqual([])
+      expect(result.message).toContain(STATED)
+    })
+
+    it(`${kind}: a posted review ends with the conflict beside the line on the required checks`, async () => {
+      const { w, run } = await readyToShip(kind)
+      w.deps.mergeReading = answers(w)
+      const result = await run()
+      expect(w.reviews).toEqual(['7 claude'])
+      const [checks, conflict] = result.message.split('\n').slice(-2)
+      expect(checks).toContain('Required checks on')
+      expect(conflict).toContain(STATED)
+    })
+
+    it(`${kind}: a refused review with the scan present names the conflict too`, async () => {
+      const { w, run } = await readyToShip(kind)
+      w.deps.mergeReading = answers(w)
+      w.deps.review = async () => ({ kind: 'refused', message: 'A finding.' })
+      const result = await run()
+      expect(result.message).toContain('A finding.')
+      expect(result.message.split('\n').at(-1)).toContain(STATED)
+    })
+
+    it(`${kind}: a review refused for the conflict names no review command`, async () => {
+      const { w, run } = await readyToShip(kind)
+      w.deps.review = async () => ({ kind: 'refused', message: 'The conflict answer.', conflict: true })
+      const result = await run()
+      expect(result.message).toContain('The review was refused: The conflict answer.')
+      expect(result.message).not.toContain('resume')
+    })
+
+    const unstated: [string, (w: World) => VibeShipDeps['mergeReading']][] = [
+      ['an unsettled answer', (w) => answers(w, { mergeable: 'UNKNOWN' })],
+      ['a conflict reported for another commit', (w) => answers(w, { head: 'd'.repeat(40) })],
+      [
+        'a read that throws',
+        () => () => {
+          throw new Error('forge unreachable')
+        }
+      ]
+    ]
+    for (const [name, reading] of unstated) {
+      it(`${kind}: ${name} waits, reviews and answers as before`, async () => {
+        const { w, run } = await readyToShip(kind)
+        w.deps.mergeReading = reading(w)
+        w.scanQueue.push('absent', 'present')
+        const result = await run()
+        expect(w.sleeps).toHaveLength(1)
+        expect(w.reviews).toEqual(['7 claude'])
+        expect(result.message).not.toContain('conflicts with')
+      })
+
+      it(`${kind}: ${name} with the scan never starting gives the text on a scan not started`, async () => {
+        const { w, run } = await readyToShip(kind)
+        w.deps.mergeReading = reading(w)
+        scanAbsent(w)
+        const result = await run()
+        expect(result.message).toContain('has not started')
+        expect(result.message).not.toContain('conflicts with')
+      })
+    }
+  }
 })
