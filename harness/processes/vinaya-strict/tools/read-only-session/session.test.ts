@@ -73,7 +73,7 @@ interface Spawned {
 }
 
 /** A fake spawn: the agent prints `lines` on stdout and exits cleanly. */
-function fakeSpawn(lines: string[]) {
+function fakeSpawn(lines: string[], exitCode = 0) {
   const spawned: Spawned[] = []
   const spawnFn = ((command: string, args: readonly string[], options?: { cwd?: string }) => {
     spawned.push({ command, args, cwd: options?.cwd })
@@ -85,7 +85,7 @@ function fakeSpawn(lines: string[]) {
       started = true
       setTimeout(() => {
         for (const line of lines) for (const listener of stdout) listener(`${line}\n`)
-        for (const listener of close) listener(0)
+        for (const listener of close) listener(exitCode)
       }, 0)
     }
     return {
@@ -156,6 +156,52 @@ describe('a read-only session', () => {
     expect(facts).toMatchObject({ hasResult: true, raw: { ok: true }, sessionId: 'codex-thread', cancelled: false })
     expect(facts.terminal).toBe('turn.completed')
     expect(existsSync(join(input.scratch, 'generated'))).toBe(true)
+  })
+
+  test('a Claude session that ends at the usage limit reports the agent and the reset', async () => {
+    const { spawnFn } = fakeSpawn(
+      [
+        JSON.stringify({
+          type: 'rate_limit_event',
+          rate_limit_info: { status: 'rejected', isUsingOverage: false, resetsAt: 1_900_000_000 }
+        }),
+        JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'limit', session_id: 's' })
+      ],
+      1
+    )
+    const facts = await startReadOnlySession(request('claude-code'), spawnFn)
+    expect(facts.usageLimit).toEqual({ agent: 'claude', message: 'limit', resetAtMs: 1_900_000_000_000 })
+  })
+
+  test('a Codex session that ends at the usage limit reports the agent and the reset', async () => {
+    const message = "You've hit your usage limit. Try again at Jan 5th, 2027 6:25 PM."
+    const { spawnFn } = fakeSpawn([JSON.stringify({ type: 'turn.failed', error: { message } })], 1)
+    const login = mkdtempSync(join(tmpdir(), 'read-only-session-login-'))
+    folders.push(login)
+    writeFileSync(join(login, 'auth.json'), '{}')
+    const previous = process.env.CODEX_HOME
+    process.env.CODEX_HOME = login
+    let facts: Awaited<ReturnType<typeof startReadOnlySession>>
+    try {
+      facts = await startReadOnlySession(request('codex'), spawnFn)
+    } finally {
+      if (previous === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = previous
+    }
+    expect(facts.usageLimit).toEqual({ agent: 'codex', message, resetAtMs: new Date(2027, 0, 5, 18, 25).getTime() })
+  })
+
+  test('an answered session reports no usage limit', async () => {
+    const { spawnFn } = fakeSpawn([
+      JSON.stringify({
+        type: 'rate_limit_event',
+        rate_limit_info: { status: 'rejected', isUsingOverage: false, resetsAt: 1_900_000_000 }
+      }),
+      JSON.stringify({ type: 'result', subtype: 'success', session_id: 's', structured_output: { ok: true } })
+    ])
+    const facts = await startReadOnlySession(request('claude-code'), spawnFn)
+    expect(facts.hasResult).toBe(true)
+    expect(facts.usageLimit).toBeUndefined()
   })
 
   test('a session that prints no answer has no result', async () => {

@@ -21,6 +21,9 @@
  * the findings, and the plan is checked and reviewed again, for as long as the limit of review rounds without progress
  * allows one more. It stops instead when a finding needs a person, or the Planner leaves the plan unchanged.
  *
+ * An agent's usage limit met while the build plans, corrects or reviews does not stop it when the reset time is known:
+ * the build says which agent it waits for and until when, waits, and takes the step again, from the same checkout.
+ *
  * A document is planned once. What a second first invocation does is decided from the build record and the stored
  * draft: it continues the step that stopped, an interrupted revision included, or prints where the plan stands. No
  * Planner plans the document again while a draft exists.
@@ -57,6 +60,7 @@ import {
   trancheSlugLengthError
 } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
+import { describeUsageLimitPause, engineUsageLimitWaitMs, usageLimitPauseDetail } from '../driver/round-assess.js'
 import type { BatchHandle } from './batch-background.js'
 import { BatchHeldDifferentlyError } from './batch-record.js'
 import {
@@ -75,7 +79,8 @@ import {
   refuseDispatchedSession,
   refuseUnlessPrincipal,
   startPlannerSeat,
-  tryGit
+  tryGit,
+  UsageLimitRefusal
 } from './planner-seat.js'
 import { type BuildRecorder, type BuildStopKind, recordBuild } from './start-refusal.js'
 
@@ -116,6 +121,9 @@ export type BuildDeps = {
   /** This process's identity, recorded while its Planner runs. */
   processIdentity: () => ProcessIdentity | null
   isAlive: (identity: ProcessIdentity) => boolean
+  /** The clock and the pause a wait for a usage limit is counted on. */
+  now: () => number
+  sleep: (ms: number) => Promise<void>
   out: (line: string) => void
 }
 
@@ -201,6 +209,8 @@ const LIVE: BuildDeps = {
   },
   processIdentity: () => identityOf(process.pid),
   isAlive: isSameProcessAlive,
+  now: Date.now,
+  sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
   out: (line) => process.stdout.write(`${line}\n`)
 }
 
@@ -341,6 +351,80 @@ async function followDefaultTip(deps: BuildDeps, document: string): Promise<void
   )
 }
 
+// --- a usage limit ------------------------------------------------------------
+
+/** The longest single pause of a wait: the clock is read again after it, so a computer that slept waits no longer. */
+const WAIT_SLICE_MS = 60_000
+
+/** The code a step starts from: the commit, and the uncommitted changes to tracked files, the document's aside. */
+function checkoutState(deps: BuildDeps, document: string): { head: string; changes: string } {
+  const own = isAbsolute(document) ? [] : [`:(top,exclude,literal)${document}`]
+  return {
+    head: git(deps.cwd, ['rev-parse', 'HEAD']),
+    changes: git(deps.cwd, ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--binary', '--', ':/', ...own])
+  }
+}
+
+/**
+ * Waits out the usage limit `error` names, and returns once the step may be taken again. Any other error is thrown on.
+ * With no reset time there is nothing to wait for, and a checkout that is no longer `planned` stops the build.
+ */
+async function waitOutUsageLimit(
+  deps: BuildDeps,
+  record: BuildRecord,
+  error: unknown,
+  planned: ReturnType<typeof checkoutState>
+): Promise<void> {
+  if (!(error instanceof UsageLimitRefusal)) throw error
+  const { agent, resetAtMs } = error.limit
+  const started = deps.now()
+  const waitMs = engineUsageLimitWaitMs(resetAtMs, started)
+  const again = `run \`${againCommand(record)}\` again`
+  if (waitMs === null) {
+    return refuse(
+      `${error.message}\nThe build stopped at ${agent}'s usage limit: no reset time was given, so it does not wait. When the limit has reset, ${again}.`,
+      'usage_limit'
+    )
+  }
+  const limit = describeUsageLimitPause(usageLimitPauseDetail({ agent, message: '', resetAtMs }, started))
+  deps.out(`The build waits: ${limit}. It goes on by itself after the reset.`)
+  const until = started + waitMs
+  for (let left = waitMs; left > 0; left = until - deps.now()) await deps.sleep(Math.min(left, WAIT_SLICE_MS))
+  const found = checkoutState(deps, record.document)
+  if (found.head === planned.head && found.changes === planned.changes) return
+  refuse(
+    `${found.head === planned.head ? 'The uncommitted changes to tracked files differ' : `This checkout moved from ${planned.head} to ${found.head}`} since before the wait for ${agent}'s usage limit, so the build does not go on: the plan is cut from the code at ${planned.head}. Bring the checkout back, then ${again}.`,
+    'checkout_not_current'
+  )
+}
+
+/** Takes `step`, and takes it again after each usage limit it meets and the build waited out. */
+async function outwaitingUsageLimits(deps: BuildDeps, record: BuildRecord, step: () => Promise<void>): Promise<void> {
+  const planned = checkoutState(deps, record.document)
+  while (true) {
+    try {
+      return await step()
+    } catch (error) {
+      await waitOutUsageLimit(deps, record, error, planned)
+    }
+  }
+}
+
+/** Dispatches one Planner; a failure that is no usage limit stops the build as the Planner's. */
+async function startBuildPlanner(
+  deps: BuildDeps,
+  agent: Agent,
+  prompt: string,
+  correction?: { tranche: string; fingerprint: string }
+): Promise<void> {
+  try {
+    await dispatchPlanner(deps, agent, prompt, correction)
+  } catch (error) {
+    if (error instanceof UsageLimitRefusal) throw error
+    refuse(error instanceof Error ? error.message : String(error), 'planner_failed')
+  }
+}
+
 // --- the build record ---------------------------------------------------------
 
 const recordsDir = (deps: BuildDeps): string => join(deps.runtimeDir(), 'build')
@@ -432,7 +516,6 @@ async function planDocument(deps: BuildDeps, doc: Document, tranche: string, age
       'unrecorded'
     )
   }
-  deps.out(`The Planner is running on ${agent}: it cuts ${doc.id} into the tasks of \`${tranche}\`.`)
   const prompt = buildPlannerPrompt({
     doctrineCommand: deps.doctrineCommand(),
     tranche,
@@ -441,9 +524,10 @@ async function planDocument(deps: BuildDeps, doc: Document, tranche: string, age
     text: doc.text
   })
   try {
-    await dispatchPlanner(deps, agent, prompt)
-  } catch (error) {
-    refuse(error instanceof Error ? error.message : String(error), 'planner_failed')
+    await outwaitingUsageLimits(deps, record, () => {
+      deps.out(`The Planner is running on ${agent}: it cuts ${doc.id} into the tasks of \`${tranche}\`.`)
+      return startBuildPlanner(deps, agent, prompt)
+    })
   } finally {
     record.planning = null
     writeRecord(deps, record)
@@ -559,31 +643,35 @@ async function runCorrection(
   revision: Revision
 ): Promise<PlanDraft> {
   const { tranche } = record
-  const current = await readDraft(seat, tranche)
-  if (current === null || current.fingerprint !== draftFingerprint(draft)) {
-    return refuse(`The stored plan \`${tranche}\` changed before correction. Run build again to check it.`)
+  let waited = false
+  const correct = async (): Promise<void> => {
+    const current = await readDraft(seat, tranche)
+    // A Planner a usage limit cut off may have stored part of its work: after a wait, the stored plan is corrected.
+    if (current === null || (!waited && current.fingerprint !== draftFingerprint(draft))) {
+      return refuse(`The stored plan \`${tranche}\` changed before correction. Run build again to check it.`)
+    }
+    waited = true
+    const status = await readReviewStatus(seat, tranche)
+    if (status.principalApproved || hasPublishedIssues(deps, current.draft)) {
+      return refuse(
+        `The plan \`${tranche}\` gained Principal approval or published Issues before correction.\n${revision.findings.join('\n')}`
+      )
+    }
+    const prompt = buildRevisionPrompt({
+      doctrineCommand: deps.doctrineCommand(),
+      draft: current.draft,
+      findings: revision.findings,
+      document: record.document,
+      text
+    })
+    record.revising = revision
+    record.planning = deps.processIdentity()
+    writeRecord(deps, record)
+    deps.out(`The Planner revises the plan \`${tranche}\` on ${record.agent}.`)
+    await startBuildPlanner(deps, record.agent, prompt, { tranche, fingerprint: current.fingerprint })
   }
-  const status = await readReviewStatus(seat, tranche)
-  if (status.principalApproved || hasPublishedIssues(deps, current.draft)) {
-    return refuse(
-      `The plan \`${tranche}\` gained Principal approval or published Issues before correction.\n${revision.findings.join('\n')}`
-    )
-  }
-  const prompt = buildRevisionPrompt({
-    doctrineCommand: deps.doctrineCommand(),
-    draft,
-    findings: revision.findings,
-    document: record.document,
-    text
-  })
-  record.revising = revision
-  record.planning = deps.processIdentity()
-  writeRecord(deps, record)
-  deps.out(`The Planner revises the plan \`${tranche}\` on ${record.agent}.`)
   try {
-    await dispatchPlanner(deps, record.agent, prompt, { tranche, fingerprint: current.fingerprint })
-  } catch (error) {
-    refuse(error instanceof Error ? error.message : String(error), 'planner_failed')
+    await outwaitingUsageLimits(deps, record, correct)
   } finally {
     record.planning = null
     writeRecord(deps, record)
@@ -785,13 +873,22 @@ async function checkAndReview(
       continue
     }
     deps.out(`The plan review of \`${tranche}\` is running.`)
-    const round = await callPlanner(
-      seat,
-      'plan_review_start',
-      { tranche },
-      `The plan \`${tranche}\` was not reviewed, so nothing waits for approval. When it is fixed, ${again} What was refused`,
-      'review_failed'
-    )
+    const planned = checkoutState(deps, record.document)
+    let round: Record<string, unknown>
+    try {
+      round = await callPlanner(
+        seat,
+        'plan_review_start',
+        { tranche },
+        `The plan \`${tranche}\` was not reviewed, so nothing waits for approval. When it is fixed, ${again} What was refused`,
+        'review_failed'
+      )
+    } catch (error) {
+      await waitOutUsageLimit(deps, record, error, planned)
+      // The wait can be long: the next pass reads the plan and its review again before it asks for the round.
+      draft = await bindDocument(deps, seat, record, text)
+      continue
+    }
     const open = (round.openFindings ?? []) as StoredFinding[]
     const approved = round.verdict === 'approved'
     deps.out(

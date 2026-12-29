@@ -57,6 +57,7 @@ import {
 import { PlanDraftSchema } from '@harness/workflow/tools/plan-draft/draft'
 import type {
   ApproveOutcome,
+  CoordinatorFinding,
   DecideOutcome,
   DecisionChoice,
   StartOutcome,
@@ -90,8 +91,8 @@ export type PlannerToolName = (typeof PLANNER_TOOL_NAMES)[number]
 
 // --- findings and the typed refusal -----------------------------------------
 
-/** One finding as a refusal's detail carries it. */
-export type PlannerFinding = { check: string; message: string; recovery: string; busy?: true }
+/** One finding as a refusal's detail carries it; `busy` and `usageLimit` are the coordinator's. */
+export type PlannerFinding = Pick<CoordinatorFinding, 'check' | 'message' | 'recovery' | 'busy' | 'usageLimit'>
 
 const finding = (check: string, message: string, recovery: string): PlannerFinding => ({ check, message, recovery })
 

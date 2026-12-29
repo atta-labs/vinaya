@@ -52,7 +52,8 @@ import {
   type PlanReviewAgent,
   type PlanRoundOutcome,
   type RoundLauncher,
-  runPlanReviewRound
+  runPlanReviewRound,
+  type PlanUsageLimit
 } from './launch'
 import { bodyOutsideDocumentation, issueJudgedPartsHash, issueJudgedPartsHashOutsideConflicts } from './record'
 import { type PlanReview, type PlanReviewScope, type PlanVerdict, StoredPlanReviewSchema } from './result'
@@ -610,8 +611,17 @@ export function resolveReviewerAgent(setting: 'same' | 'different', planner: Pla
 
 // --- starting a round ---------------------------------------------------------------
 
-/** `busy`: another operation holds the plan, so the refusal says nothing about the plan itself. */
-export type CoordinatorFinding = { check: string; message: string; recovery: string; busy?: true }
+/**
+ * `busy`: another operation holds the plan, so the refusal says nothing about the plan itself. `usageLimit`: the
+ * round produced no review because the reviewing agent reached its usage limit.
+ */
+export type CoordinatorFinding = {
+  check: string
+  message: string
+  recovery: string
+  busy?: true
+  usageLimit?: PlanUsageLimit
+}
 
 export type StartRefusal = 'no_draft' | 'unchecked' | 'stopped' | 'limit' | 'no_review' | 'draft_changed'
 
@@ -750,7 +760,9 @@ export async function startPlanReview(deps: CoordinatorDeps, tranche: string): P
         {
           check: 'plan-review',
           message: `the round on ${outcome.agent} produced no review (${outcome.reason}): ${outcome.detail}. It is not counted.`,
-          recovery: 'Start the round again.'
+          ...(outcome.usageLimit === undefined
+            ? { recovery: 'Start the round again.' }
+            : { recovery: 'Start the round again once the usage limit resets.', usageLimit: outcome.usageLimit })
         }
       ],
       status

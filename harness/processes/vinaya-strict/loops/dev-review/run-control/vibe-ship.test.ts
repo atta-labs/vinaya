@@ -423,6 +423,24 @@ describe('vibe ship refuses an unfit branch, writing nothing', () => {
   }
 })
 
+describe('vibe ship at a usage limit', () => {
+  it('stops at once at a usage limit, as on any failed dispatch', async () => {
+    const w = world()
+    let dispatches = 0
+    w.deps.dispatch = async () => {
+      dispatches++
+      return {
+        failureReason: 'usage-limit',
+        usageLimit: { agent: 'codex', message: 'limit', resetAtMs: Date.now() + 3_600_000 }
+      } as never
+    }
+    const result = await runVibeShip({ agent: 'codex' }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('The Planner dispatch on codex failed: usage-limit.')
+    expect(dispatches).toBe(1)
+  })
+})
+
 describe('vibe ship drafts, stops, then ships on the Principal approval', () => {
   it('stops printing the fingerprint, the preview and the continuing command, then publishes and opens', async () => {
     const w = world()
