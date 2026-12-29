@@ -173,11 +173,12 @@ import {
   DEV_TOOLS_TOOL_TIMEOUT_SEC
 } from '@harness/kernel/tools/dev-tools-registration.js'
 
-/** The Planner's tool server as one dispatch registers it: how to start it, and the tools withheld from the agent. */
+/** How a dispatch starts the Planner's tool server and sets the seat's tool permissions. */
 export type PlannerSeatRegistration = {
   command: string
   args: readonly string[]
   withheldTools: readonly string[]
+  allowedShellCommands?: readonly string[]
 }
 
 /** The name the Planner's tool server is registered under, the same name the repository's `.mcp.json` gives it. */
@@ -230,12 +231,16 @@ const CLAUDE_NO_PERSONAL_SETUP_ENV = {
 } as const
 
 /**
- * The Claude flags registering the Planner's tool server and nothing else:
- * `--strict-mcp-config` so no other MCP source loads, the server's tools
- * allowed, each withheld tool denied by its full `mcp__<server>__<tool>`
- * name, and the seat's forge and push commands denied — a deny wins over an allow.
+ * The Claude flags load only the Planner's MCP server and allow its tools and
+ * the seat's listed shell commands. Each withheld tool is denied by its full
+ * `mcp__<server>__<tool>` name, and the seat's forge and push commands are
+ * denied. A deny wins over an allow.
  */
 export function claudePlannerSeatArgs(mcpConfigPath: string, seat: PlannerSeatRegistration): string[] {
+  const allowed = [
+    `mcp__${PLANNER_SEAT_SERVER_NAME}`,
+    ...(seat.allowedShellCommands ?? []).map((command) => `Bash(${command}:*)`)
+  ]
   const denied = [
     ...seat.withheldTools.map((tool) => `mcp__${PLANNER_SEAT_SERVER_NAME}__${tool}`),
     ...PLANNER_SEAT_DENIED_COMMANDS.map((tokens) => `Bash(${tokens.join(' ')}:*)`)
@@ -245,7 +250,7 @@ export function claudePlannerSeatArgs(mcpConfigPath: string, seat: PlannerSeatRe
     '--mcp-config',
     mcpConfigPath,
     '--allowedTools',
-    `mcp__${PLANNER_SEAT_SERVER_NAME}`,
+    allowed.join(','),
     ...(denied.length > 0 ? ['--disallowedTools', denied.join(',')] : [])
   ]
 }
