@@ -42,7 +42,14 @@ const CLAUDE_SKILL_FIELDS = [
   'agent',
   'hooks'
 ] as const
-const CLAUDE_COMMAND_FIELDS = ['description', 'allowed-tools', 'argument-hint', 'model', 'disable-model-invocation']
+const CLAUDE_COMMAND_FIELDS = [
+  'description',
+  'arguments',
+  'allowed-tools',
+  'argument-hint',
+  'model',
+  'disable-model-invocation'
+]
 
 const VENDOR_LOCATIONS: readonly VendorLocation[] = [
   {
