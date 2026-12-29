@@ -344,7 +344,7 @@ const PASSING_RUN_CONCLUSIONS = new Set(['success', 'neutral', 'skipped'])
  * Whether the code host requires no check and no commit status on the head, as in a repository without a branch rule.
  * A run set aside still says what the code host requires.
  */
-function noCheckRequired({ runs, statuses, untold = [] }: MergeChecks): boolean {
+export function noCheckRequired({ runs, statuses, untold = [] }: MergeChecks): boolean {
   return ![...runs, ...untold, ...statuses].some((item) => item.required)
 }
 
@@ -352,7 +352,13 @@ function noCheckRequired({ runs, statuses, untold = [] }: MergeChecks): boolean 
  * The newest check run of each name and the newest run of each workflow, less what is unfinished in an advisory
  * workflow. A check belongs to a workflow by its check suite.
  */
-function waitedFor({ reading, advisoryWorkflows = [] }: MergeInput): {
+export function waitedFor({
+  reading,
+  advisoryWorkflows = []
+}: {
+  reading: { checks: MergeChecks; workflowRuns: readonly RestWorkflowRun[] | null }
+  advisoryWorkflows?: readonly string[]
+}): {
   checks: MergeCheckRun[]
   workflowRuns: RestWorkflowRun[]
 } {
