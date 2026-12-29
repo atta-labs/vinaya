@@ -40,6 +40,7 @@ import { confidenceText, RoundCard } from './round-card'
 import { PERSON_NEEDED_STATES } from './task-drawer'
 import { countedTo, roundLasted, runningMs, trackerHref, waitedMs } from './task-facts'
 import { TaskTerminal, type TerminalTurn } from './task-terminal'
+import { isVibeTask } from './task-words'
 import { type Reconnect, useReconnect } from './use-reconnect'
 import { useRoomBelow } from '../lib/use-room-below'
 
@@ -129,7 +130,8 @@ function TaskFactsLine({ repository, task, now }: { repository: string; task: Ta
       <Fact>started {updateTimeText(task.startedAt ?? null, task.timeZone)}</Fact>
       <Fact>running {durationText(runningMs(task, now))}</Fact>
       <Fact>
-        round {latestRound} of {task.roundLimit ?? UNKNOWN}
+        round {latestRound}
+        {isVibeTask(task) ? null : ` of ${task.roundLimit ?? UNKNOWN}`}
       </Fact>
     </div>
   )
@@ -177,6 +179,7 @@ const Rounds = memo(function Rounds({
               className={cn('w-75 shrink-0 sm:w-90', column && 'lg:w-full')}
               round={round}
               lasted={roundLasted(task, round, now)}
+              statesConfidence={!isVibeTask(task)}
               now={countedTo(task, now)}
               runStartedAt={task.startedAt}
               timeZone={task.timeZone}
@@ -209,19 +212,33 @@ function timeByRole(task: TaskView, now: number): Detail[] {
   return rows
 }
 
-/** What ran the task, as recorded. A run whose start was not read is unknown; a name its start left out was not recorded. */
-function whatRan({ ran }: TaskView): Detail[] {
+/**
+ * What ran the task, as recorded. A run whose start was not read is unknown; a name its start left out was not recorded.
+ * A vibe task has no engine and no loop rules to name.
+ */
+function whatRan(task: TaskView): Detail[] {
+  const { ran } = task
+  const vibe = isVibeTask(task)
   const said = (value: string | null | undefined) => (ran ? (value ?? 'not recorded') : UNKNOWN)
-  return [
+  const rows: (Detail | false)[] = [
     ['Vinaya', said(ran?.release)],
-    ['Engine', said(ran?.engine)],
+    !vibe && ['Engine', said(ran?.engine)],
     ['Loop', said(ran?.loop)],
-    ['Loop rules', said(ran?.rules)]
+    !vibe && ['Loop rules', said(ran?.rules)]
   ]
+  return rows.filter((row) => row !== false)
 }
 
 /** What else is recorded about the task, in a window behind one button: read now and then, not while it runs. */
 function TaskDetails({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
+  const vibe = isVibeTask(task)
+  const facts: (Detail | false)[] = [
+    ['Repository', repository],
+    ['Machine', task.machine ?? UNKNOWN],
+    ['Model', task.model ?? UNKNOWN],
+    !vibe && ['Round limit', String(task.roundLimit ?? UNKNOWN)],
+    ['Merged', task.prState === 'merged' ? updateTimeText(task.prStateSince, task.timeZone) : 'not yet, per the Log']
+  ]
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -241,31 +258,20 @@ function TaskDetails({ repository, task, now }: { repository: string; task: Task
               <Details rows={whatRan(task)} />
             </Panel>
             <Panel bare title='Facts'>
-              <Details
-                rows={[
-                  ['Repository', repository],
-                  ['Machine', task.machine ?? UNKNOWN],
-                  ['Model', task.model ?? UNKNOWN],
-                  ['Round limit', String(task.roundLimit ?? UNKNOWN)],
-                  [
-                    'Merged',
-                    task.prState === 'merged'
-                      ? updateTimeText(task.prStateSince, task.timeZone)
-                      : 'not yet, per the Log'
-                  ]
-                ]}
-              />
+              <Details rows={facts.filter((row) => row !== false)} />
             </Panel>
           </div>
           <div className='flex min-w-0 flex-col gap-7'>
             <TaskTokens bare task={task} />
-            <Panel bare title='Stated confidence'>
-              {task.rounds.length ? (
-                <Details rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
-              ) : (
-                <Fact>{UNKNOWN}</Fact>
-              )}
-            </Panel>
+            {vibe ? null : (
+              <Panel bare title='Stated confidence'>
+                {task.rounds.length ? (
+                  <Details rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
+                ) : (
+                  <Fact>{UNKNOWN}</Fact>
+                )}
+              </Panel>
+            )}
           </div>
         </DialogBody>
       </DialogContent>

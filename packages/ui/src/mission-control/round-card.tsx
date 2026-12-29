@@ -75,6 +75,7 @@ export function RoundCard({
   onChoose,
   picture = false,
   wide = false,
+  statesConfidence = true,
   className
 }: {
   round: RoundView
@@ -88,6 +89,8 @@ export function RoundCard({
   picture?: boolean
   /** The seats stand side by side where the `picked` container has the room; otherwise one under the other. */
   wide?: boolean
+  /** `false` for a task whose Developer states no confidence: its row's detail line is left empty. */
+  statesConfidence?: boolean
   className?: string
 }) {
   const { paused } = useMotion()
@@ -147,7 +150,7 @@ export function RoundCard({
                 data-seat-detail
                 {...(reviewer ? { 'data-verdict-counts': '' } : {})}
               >
-                {seat === 'developer' ? `confidence ${confidenceText(round)}` : (counts ?? '')}
+                {seat !== 'developer' ? (counts ?? '') : statesConfidence ? `confidence ${confidenceText(round)}` : ''}
               </Text>
             </>
           )

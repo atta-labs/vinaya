@@ -335,6 +335,47 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   expect(details?.textContent).toContain('Mergednot yet, per the Log')
 })
 
+test('a vibe task shows none of the values it never records, and a loop task shows them all', async () => {
+  const [developer] = secondRound.seats as [RoundView['seats'][number]]
+  const recorded: TaskView = {
+    ...waitingTask,
+    ran: { release: '1.2.3', engine: 'engine 4', loop: 'vinaya-strict', rules: '7' },
+    rounds: [firstRound, { ...secondRound, seats: [developer] }]
+  }
+  const page = async (task: TaskView) => {
+    const container = await render(task)
+    const details = await openDetails(container)
+    return {
+      facts: container.querySelector('[aria-label="Task facts"]')?.textContent,
+      cards: container.querySelector('[aria-label="Rounds"]')?.textContent,
+      details: details.textContent,
+      whole: document.body.textContent
+    }
+  }
+  const loop = await page(recorded)
+  expect(loop.facts).toEndWith('round 2 of 3')
+  expect(loop.cards).toContain('confidence 91%')
+  expect(loop.cards).toContain('confidence not asked in round one')
+  expect(loop.details).toContain('Engineengine 4')
+  expect(loop.details).toContain('Loop rules7')
+  expect(loop.details).toContain('Round limit3')
+  expect(loop.details).toContain('Stated confidenceRound 1not asked in round oneRound 291%')
+
+  await act(async () => root.unmount())
+  const vibe = await page({
+    ...recorded,
+    ran: { release: '1.2.3', engine: null, loop: 'vibe', rules: null },
+    roundLimit: null,
+    reviewerRoles: ['code-reviewer'],
+    rounds: recorded.rounds.map((round) => ({ ...round, confidence: null }))
+  })
+  expect(vibe.facts).toEndWith('round 2')
+  expect(vibe.details).toContain('What ranVinaya1.2.3Loopvibe')
+  expect(vibe.details).toContain('ModelcodexMerged')
+  for (const words of [/confidence/i, /round limit/i, /Engine/, /Loop rules/, /unknown/i, /not recorded/i, / of 3/])
+    expect(vibe.whole).not.toMatch(words)
+})
+
 test('counts the time of a turn still at work up to now', async () => {
   const working = { seat: 'developer', state: 'working' as const, startedAt: NOW - 3 * MIN, endedAt: null }
   const coming = { seat: 'code-reviewer', state: 'not_started' as const }
