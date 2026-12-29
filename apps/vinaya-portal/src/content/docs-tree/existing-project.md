@@ -13,8 +13,11 @@ You need all of these. Run each command and check that it answers.
 | Node 22.13 or later | `node --version` |
 | Bun | `bun --version` |
 | Git | `git --version` |
+| A `package.json` at the top of the project | `ls package.json` |
 | GitHub CLI, signed in | `gh auth status` |
 | Claude Code or Codex, signed in | `claude auth status` or `codex login status` |
+
+This page is for a project that has a `package.json`. An npm lockfile is fine, and TypeScript is not needed. It does not cover projects in other languages.
 
 The project needs a repository on GitHub, and you need to be able to change its settings.
 
@@ -114,8 +117,9 @@ GitHub offers protected branches for private repositories on its [paid plans](ht
 ### Private on GitHub Free: what changes
 
 - The hooks still check each commit and push, and the checks and both reviews still run on each pull request.
-- Vinaya's loop and batch still wait for every check and both reviews before a task is ready to merge or merged.
+- While a task is built, Vinaya's loop waits for every check to finish.
 - Nothing stops a person: GitHub lets anyone with write access merge a red pull request or push to the default branch. Look at the pull request's checks before you merge.
+- Without a rule GitHub marks no check as required, and Vinaya's merge step does not wait for a check that is still running. Keep `factoryMode` off, which is the default: Vinaya then says a task is ready to merge and you merge it yourself. "Ready to merge" can be said while a check still runs.
 - At its end, `vinaya vibe ship` reports the required checks as `still running`, because without a rule GitHub marks no check as required. Read the checks on the pull request instead.
 - `vinaya doctor` says that branch protection could not be checked on your plan.
 
@@ -142,7 +146,7 @@ It replaces any protection your default branch already has, so add your own requ
 GitHub restricts the `pull_request_target` event on public repositories by default. Vinaya's `vinaya review gate` and body checks run on that event. Where it is blocked, their runs end with `Startup failure`, the review gate never reports and, with the branch rule on, nothing can merge.
 ```
 
-The owner allows the event under the repository's **Settings**, **Actions**, **Policies**. Read [GitHub's guidance on this event](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) first: it is a security setting, so a person decides it. Private repositories are not affected.
+[GitHub's guidance on this event](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) says that the owner can allow it with a rule under the repository's **Settings**, **Actions**, **Policies**, and that private and internal repositories are not affected. It is a security setting, so a person decides it.
 
 ## Bring in your own changes
 
