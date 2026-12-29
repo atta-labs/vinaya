@@ -88,9 +88,11 @@ function Label({ children }: { children: string }) {
  * then its four facts two to a line, each at the same place in every row. */
 const ROW =
   'relative @max-xl/tbl:grid @max-xl/tbl:grid-cols-[3fr_2fr] @max-xl/tbl:gap-x-3 @max-xl/tbl:items-baseline @max-xl/tbl:gap-y-1.5 @max-xl/tbl:px-4 @max-xl/tbl:py-3.5'
-const CELL = '@max-xl/tbl:p-0 @max-xl/tbl:text-left @xl/tbl:@max-4xl/tbl:px-3 @xl/tbl:@max-4xl/tbl:first:pl-4'
+const CELL = '@max-xl/tbl:p-0 @max-xl/tbl:text-left @xl/tbl:@max-5xl/tbl:px-3 @xl/tbl:@max-5xl/tbl:first:pl-4'
 
-const HEAD = '@max-4xl/tbl:px-3 @max-4xl/tbl:first:pl-4'
+/** The last seen column makes room for the status in a table too narrow for both; the opened finding says it. */
+const GIVES_WAY = '@xl/tbl:@max-3xl/tbl:hidden'
+const HEAD = '@max-5xl/tbl:px-3 @max-5xl/tbl:first:pl-4'
 
 /** The time lost in a few words, for one row; how many times have no recorded time is on the opened finding. */
 function Lost({ finding }: { finding: FindingAnswer }) {
@@ -132,7 +134,9 @@ function FindingsTable({ findings, hrefOf, decisions }: Listed) {
             <TableHead className={`${HEAD} whitespace-nowrap`}>Time lost, at least</TableHead>
             <TableHead className={`${HEAD} text-right`}>Times</TableHead>
             <TableHead className={`${HEAD} text-right`}>Tasks</TableHead>
-            <TableHead className={`${HEAD} whitespace-nowrap text-right`}>Last seen</TableHead>
+            <TableHead className={`${HEAD} whitespace-nowrap text-right ${decisions ? GIVES_WAY : ''}`}>
+              Last seen
+            </TableHead>
             {decisions ? <TableHead className={HEAD}>Status</TableHead> : null}
             <TableHead className='@max-4xl/tbl:hidden'>
               <span className='sr-only'>Open</span>
@@ -143,7 +147,7 @@ function FindingsTable({ findings, hrefOf, decisions }: Listed) {
           {findings.slice(0, shown).map((finding) => (
             // the link's target is the whole row
             <TableRow key={finding.key} className={ROW}>
-              <TableCell className={`${CELL} @max-xl/tbl:col-span-full @xl/tbl:w-full @xl/tbl:min-w-44`}>
+              <TableCell className={`${CELL} @max-xl/tbl:col-span-full @xl/tbl:w-full @xl/tbl:min-w-32`}>
                 <Text as='div' size='md' weight='medium' tone='foreground'>
                   <NextLink
                     href={hrefOf(finding.key)}
@@ -176,7 +180,7 @@ function FindingsTable({ findings, hrefOf, decisions }: Listed) {
                 {countText(finding.tasks.length)}
               </TableCell>
               <TableCell
-                className={`${CELL} whitespace-nowrap text-right text-muted-foreground @max-xl/tbl:col-start-2 @max-xl/tbl:row-start-2`}
+                className={`${CELL} whitespace-nowrap text-right text-muted-foreground @max-xl/tbl:col-start-2 @max-xl/tbl:row-start-2 ${decisions ? GIVES_WAY : ''}`}
               >
                 <span className='@max-xs/tbl:sr-only'>
                   <Label>Seen</Label>
@@ -301,8 +305,31 @@ const STATUS_PARAM = 'status'
 /** A status as the page address writes it. */
 const slug = (status: string) => status.replaceAll(' ', '-')
 
-/** One sentence that says how bad it is, then a filter for each standing that some finding has. */
-function Standings({
+/** The standings some finding has, each in the words shown for it and with how many share it. */
+function heldBy(findings: readonly FindingAnswer[]) {
+  return STANDINGS.map((standing) => {
+    const those = findings.filter((finding) => finding.status === standing.status)
+    return { ...standing, words: those[0] ? standingWords(those[0]) : standing.words, count: those.length }
+  }).filter((standing) => standing.count > 0)
+}
+
+/** One sentence that says how bad it is. */
+function Standing({ findings }: { findings: readonly FindingAnswer[] }) {
+  const held = heldBy(findings)
+  const unseen = held.find((standing) => standing.status === 'new')?.count ?? 0
+  const onlyHere = findings.some((finding) => finding.status === 'new' && finding.statusWords !== 'new')
+  const waiting = held.find((standing) => standing.status === 'proposal waiting')?.count ?? 0
+  return (
+    <Text as='p' size='lg' weight='semibold' tone='foreground' className='m-0'>
+      {counted(findings.length, 'finding')}.
+      {unseen ? ` Nobody has looked at ${unseen} of them${onlyHere ? ' on this machine' : ''}.` : ''}
+      {waiting ? ` ${countText(waiting)} ${waiting === 1 ? 'fix' : 'fixes'} waiting for your decision.` : ''}
+    </Text>
+  )
+}
+
+/** The findings of one standing, or all: a menu of the standings some finding has. */
+function StatusMenu({
   findings,
   chosen,
   onChoose
@@ -311,39 +338,28 @@ function Standings({
   chosen: string
   onChoose: (status: string) => void
 }) {
-  const held = STANDINGS.map((standing) => {
-    const those = findings.filter((finding) => finding.status === standing.status)
-    return { ...standing, words: those[0] ? standingWords(those[0]) : standing.words, count: those.length }
-  }).filter((standing) => standing.count > 0)
-  const unseen = held.find((standing) => standing.status === 'new')?.count ?? 0
-  const onlyHere = findings.some((finding) => finding.status === 'new' && finding.statusWords !== 'new')
-  const waiting = held.find((standing) => standing.status === 'proposal waiting')?.count ?? 0
+  const options = [
+    { value: 'all', words: 'All statuses', count: findings.length },
+    ...heldBy(findings).map(({ status, words, count }) => ({ value: slug(status), words, count }))
+  ]
+  // a status kept in the address may have no finding in this period: it is still named
+  const shown =
+    options.find((option) => option.value === chosen)?.words ??
+    STANDINGS.find(({ status }) => slug(status) === chosen)?.words ??
+    chosen
   return (
-    <div className='flex flex-col items-start gap-3'>
-      <Text as='p' size='lg' weight='semibold' tone='foreground' className='m-0'>
-        {counted(findings.length, 'finding')}.
-        {unseen ? ` Nobody has looked at ${unseen} of them${onlyHere ? ' on this machine' : ''}.` : ''}
-        {waiting ? ` ${counted(waiting, 'fix')} waiting for your decision.` : ''}
-      </Text>
-      {held.length ? (
-        <ToggleGroup
-          type='single'
-          variant='outline'
-          size='sm'
-          aria-label='Status'
-          className='flex-wrap'
-          value={chosen}
-          onValueChange={onChoose}
-        >
-          <ToggleGroupItem value='all'>All {findings.length}</ToggleGroupItem>
-          {held.map((standing) => (
-            <ToggleGroupItem key={standing.status} value={slug(standing.status)}>
-              {standing.words} {standing.count}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      ) : null}
-    </div>
+    <Select<string> value={chosen} onValueChange={onChoose}>
+      <SelectTrigger size='sm' aria-label='Status'>
+        <SelectValue>{() => shown}</SelectValue>
+      </SelectTrigger>
+      <SelectContent aria-label='Status'>
+        {options.map(({ value, words, count }) => (
+          <SelectItem key={value} value={value}>
+            {words} {count}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 
@@ -424,6 +440,28 @@ export function LiveFindings({
   const listed = answer.findings.filter(
     (finding) => status === 'all' || (finding.status !== null && slug(finding.status) === status)
   )
+  const filtered = decisions && answer.findings.length > 0
+  const periodMenu = (
+    <Select<string>
+      value={period}
+      onValueChange={(next) =>
+        router.replace(addressWith(pathname, params, { [PERIOD_PARAM]: next === '7d' ? null : next }), {
+          scroll: false
+        })
+      }
+    >
+      <SelectTrigger size='sm' aria-label='Period'>
+        <SelectValue>{() => PERIOD_LABELS[period]}</SelectValue>
+      </SelectTrigger>
+      <SelectContent aria-label='Period'>
+        {periods.map((name) => (
+          <SelectItem key={name} value={name}>
+            {PERIOD_LABELS[name]}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
   return (
     <Screen
       slot='findings'
@@ -431,29 +469,32 @@ export function LiveFindings({
       bar={
         <ScreenBar
           title='Findings'
-          summary={`${countText(answer.findings.length)} in ${counted(answer.runsKept, 'run')}`}
+          summary={
+            // the sentence under the bar says the count too, so a phone's bar keeps its room for the switch
+            <span className={filtered ? '@max-[701px]:hidden' : undefined}>
+              {countText(answer.findings.length)} in {counted(answer.runsKept, 'run')}
+            </span>
+          }
           about={<AboutReading answer={answer} />}
+          filters={
+            filtered ? (
+              <>
+                {periodMenu}
+                <StatusMenu
+                  findings={answer.findings}
+                  chosen={status}
+                  onChoose={(next) =>
+                    router.replace(addressWith(pathname, params, { [STATUS_PARAM]: next === 'all' ? null : next }), {
+                      scroll: false
+                    })
+                  }
+                />
+              </>
+            ) : undefined
+          }
           view={
             <>
-              <Select<string>
-                value={period}
-                onValueChange={(next) =>
-                  router.replace(addressWith(pathname, params, { [PERIOD_PARAM]: next === '7d' ? null : next }), {
-                    scroll: false
-                  })
-                }
-              >
-                <SelectTrigger size='sm' aria-label='Period'>
-                  <SelectValue>{() => PERIOD_LABELS[period]}</SelectValue>
-                </SelectTrigger>
-                <SelectContent aria-label='Period'>
-                  {periods.map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {PERIOD_LABELS[name]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {filtered ? null : periodMenu}
               <ToggleGroup
                 type='single'
                 variant='outline'
@@ -474,17 +515,7 @@ export function LiveFindings({
         />
       }
     >
-      {decisions && answer.findings.length > 0 ? (
-        <Standings
-          findings={answer.findings}
-          chosen={status}
-          onChoose={(next) =>
-            router.replace(addressWith(pathname, params, { [STATUS_PARAM]: next === 'all' ? null : next }), {
-              scroll: false
-            })
-          }
-        />
-      ) : null}
+      {filtered ? <Standing findings={answer.findings} /> : null}
       {answer.tooFew ? (
         <Alert variant='warning'>
           <AlertTitle>

@@ -34,6 +34,7 @@ export function ScreenBar({
   return (
     <section
       aria-label='Views and filters'
+      data-slot='screen-bar'
       className={cn('@container border-b border-border', !picture && 'sticky top-0 z-20 bg-background')}
       {...data}
     >

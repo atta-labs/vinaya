@@ -439,10 +439,22 @@ test('each status some finding has is a filter, and the list follows the one in 
   const findings = [finding(1), finding(2, { status: 'accepted', statusWords: 'accepted' })]
   await show(LiveFindings, 'view=list&status=accepted', answer({ findings }))
   expect(text()).toContain('2 findings. Nobody has looked at 1 of them on this machine.')
-  expect(text()).toContain('not looked at here 1')
-  expect(text()).toContain('fix accepted 1')
+  // the filter stands in the bar that stays in sight, named by the status the address holds
+  const menu = container.querySelector('[data-slot="screen-bar"] [aria-label="Status"]') as HTMLElement
+  expect(menu.textContent).toBe('fix accepted')
+  await act(async () => menu.click())
+  const options = () => Array.from(document.querySelectorAll('[role="option"]'), (each) => each.textContent)
+  for (let i = 0; i < 50 && options().length !== 3; i++)
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)))
+  expect(options()).toEqual(['All statuses 2', 'not looked at here 1', 'fix accepted 1'])
   const listed = Array.from(container.querySelectorAll('tbody a'), (a) => a.textContent)
   expect(listed).toEqual([String(findings[1]?.detail)])
+})
+
+test('a status in the address that no finding has is still named, and lists nothing', async () => {
+  await show(LiveFindings, 'status=dismissed', answer({ findings: [finding(1)] }))
+  expect(container.querySelector('[data-slot="screen-bar"] [aria-label="Status"]')?.textContent).toBe('dismissed')
+  expect(container.querySelectorAll('tbody a')).toHaveLength(0)
 })
 
 test('with no Log server read, a finding nobody investigated is said to be not looked at, with no word of a machine', async () => {
