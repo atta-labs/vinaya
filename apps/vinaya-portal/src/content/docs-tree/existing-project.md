@@ -63,10 +63,11 @@ vinaya init
 `init` shows the changes and asks before it writes.
 
 ### Point your agents at Vinaya
-If the project already had an `AGENTS.md`, add this line to it:
+If the project already had an `AGENTS.md`, add these lines to it:
 
 ```text
-This repository is governed by Vinaya. Run `vinaya doctrine` and read the file it prints first.
+This repository is governed by Vinaya.
+Run `vinaya doctrine` and read the file it prints first.
 ```
 
 If it already had a `CLAUDE.md`, add this line to that file:
