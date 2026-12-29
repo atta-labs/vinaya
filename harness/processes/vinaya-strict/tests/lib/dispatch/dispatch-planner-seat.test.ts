@@ -7,7 +7,7 @@
  * was given), so nothing reaches this machine's own login or configuration.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import {
   chmodSync,
   existsSync,
@@ -34,6 +34,7 @@ import {
   dispatchedPlannerSeat,
   plannerDoctrineCommand
 } from '@harness/workflow/loops/dev-review/run-control/planner-seat.js'
+import * as programs from '@harness/workflow/tools/programs.js'
 
 const DISPATCH_MODULE = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -128,6 +129,28 @@ function dispatchWithFakeVendor(agent: 'claude' | 'codex', seat?: PlannerSeatReg
 describe('the Planner seat registration helpers', () => {
   it('a started Planner registers exactly the doctrine command named in its prompt', () => {
     expect(dispatchedPlannerSeat()).toMatchObject({ allowedShellCommands: [plannerDoctrineCommand()] })
+  })
+
+  it('Bash runs the doctrine command when both paths contain spaces and apostrophes', () => {
+    const dir = tempDir('vinaya-planner-doctrine-')
+    const executable = join(dir, "Planner's runtime")
+    const cliEntry = join(dir, "Planner's CLI", 'index.ts')
+    writeFileSync(executable, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 })
+
+    const originalExecPath = process.execPath
+    const entry = spyOn(programs, 'cliEntryFor').mockReturnValue(cliEntry)
+    let command: string
+    try {
+      process.execPath = executable
+      command = plannerDoctrineCommand()
+    } finally {
+      process.execPath = originalExecPath
+      entry.mockRestore()
+    }
+
+    const result = spawnSyncBudgeted('bash', ['-c', command], { encoding: 'utf8' }, 10_000, 'Planner doctrine command')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout.trimEnd().split('\n')).toEqual([cliEntry, 'doctrine', '--role', 'planner', '--print'])
   })
 
   it('Claude: only the seat server loads, its tools are allowed and the withheld ones are denied by full name', () => {

@@ -205,9 +205,13 @@ export function refusalText(what: string, answer: Extract<PlannerCall, { ok: fal
   return findings.length > 1 ? `${what}:\n${findings.map((f) => `- ${f}`).join('\n')}` : `${what}: ${answer.message}`
 }
 
+function quoteShellPath(path: string): string {
+  return /^[A-Za-z0-9_./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`
+}
+
 /** The command line that prints the Planner's doctrine, used in the prompt and the seat's shell permissions. */
 export const plannerDoctrineCommand = (): string =>
-  `${process.execPath} ${cliEntryFor()} doctrine --role planner --print`
+  `${quoteShellPath(process.execPath)} ${quoteShellPath(cliEntryFor())} doctrine --role planner --print`
 
 /** The dispatched Planner's tool server and permissions. */
 export const dispatchedPlannerSeat = (): PlannerSeatRegistration => ({
