@@ -1,12 +1,13 @@
 'use client'
 
 import { MotionProvider, type Pulse } from '@vinaya/ui'
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { MissionControlLinks, MissionControlState } from '@vinaya/mission-control'
 import { boardState, livePulse } from '@/lib/live/board'
 import { TERMINAL_IS_PUBLIC } from '@/lib/live/public-terminal'
 import {
   clockOffset,
+  holdRead,
   type LiveReads,
   NO_READS,
   nextReadIn,
@@ -72,10 +73,10 @@ async function readPicture(): Promise<LivePicture | LiveFailure> {
  */
 function useReads(): LiveReads {
   const [reads, setReads] = useState(NO_READS)
+  const held = useRef(reads)
   useEffect(() => {
     let stopped = false
     let reading = false
-    let failures = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     const read = async () => {
       if (stopped || reading || document.hidden) return
@@ -83,14 +84,9 @@ function useReads(): LiveReads {
       const result = await readPicture()
       reading = false
       if (stopped) return
-      const failure = typeof result === 'string' ? result : null
-      failures = failure === null ? 0 : failures + 1
-      setReads((held) => ({
-        picture: result === 'not-configured' ? null : typeof result === 'string' ? held.picture : result,
-        failure,
-        failures
-      }))
-      timer = setTimeout(read, nextReadIn(failures))
+      held.current = holdRead(held.current, result)
+      setReads(held.current)
+      timer = setTimeout(read, nextReadIn(held.current.failures))
     }
     const onVisibility = () => {
       clearTimeout(timer)
