@@ -97,6 +97,7 @@
       "tests/cli-allowlist.test.ts",
       "tests/commands-router-coverage.test.ts",
       "tests/commands/",
+      "tests/conformance/packed-build-first-plan.test.ts",
       "tests/conformance/packed-push-progress.test.ts",
       "tests/conformance/packed-task-tools-node.test.ts",
       "tests/command-args.test.ts",
