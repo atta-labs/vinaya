@@ -4,7 +4,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -77,18 +76,17 @@ beforeAll(() => {
   bin = join(installed, manifest.bin.vinaya as string)
 
   home = join(base, 'home')
-  calls = join(base, 'agent-calls')
+  calls = join(base, 'agent-calls.jsonl')
+  writeFileSync(calls, '')
   const programs = join(base, 'programs')
-  for (const dir of [home, calls, programs]) mkdirSync(dir)
+  for (const dir of [home, programs]) mkdirSync(dir)
   // The agent: records what it was handed and ends, storing nothing.
   standIn(programs, 'claude', [
     "const fs = require('node:fs')",
     "if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0) }",
     "let input = ''",
     "try { input = fs.readFileSync(0, 'utf8') } catch {}",
-    `const dir = ${JSON.stringify(calls)}`,
-    "const n = String(fs.readdirSync(dir).length).padStart(2, '0')",
-    'fs.writeFileSync(`${dir}/${n}.json`, JSON.stringify({ args: process.argv.slice(2), input }))',
+    `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args: process.argv.slice(2), input }) + '\\n')`,
     "console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: '00000000-0000-4000-8000-000000000000' }))"
   ])
   // The code host: it holds no Issue and no label, and a default-branch configuration that names one Principal.
@@ -130,15 +128,17 @@ afterAll(() => {
 
 type Handed = { args: string[]; input: string; prompt: string }
 
+/** What the stand-in agent recorded, one call per line. */
+const recorded = (): string[] => readFileSync(calls, 'utf8').split('\n').filter(Boolean)
+
 /** Runs the installed `build` and returns its output with what the agent was handed during it. */
 function build(): { output: string; handed: Handed[] } {
-  const before = readdirSync(calls).length
+  const before = recorded().length
   const done = run('node', [bin, 'build', 'export-lists.md', '--agent', 'claude'], work, env)
-  const handed = readdirSync(calls)
-    .sort()
+  const handed = recorded()
     .slice(before)
-    .map((name) => {
-      const call = JSON.parse(readFileSync(join(calls, name), 'utf8')) as { args: string[]; input: string }
+    .map((line) => {
+      const call = JSON.parse(line) as { args: string[]; input: string }
       return { ...call, prompt: [...call.args, call.input].join('\n') }
     })
   return { output: `${done.stdout}${done.stderr}`, handed }
