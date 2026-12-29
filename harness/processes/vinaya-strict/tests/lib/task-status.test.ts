@@ -31,6 +31,10 @@ import {
   claimDepsForOneRead,
   continueCommandFor,
   confidenceFromSummaryComments,
+  countCutOffWork,
+  cutOffWorkTableLines,
+  type CutOffWorkDeps,
+  defaultCutOffWorkDeps,
   deriveLoopState,
   lastRoundVerdictLines,
   newestEnginePublication,
@@ -56,6 +60,10 @@ import {
   type TaskLoopState,
   type TaskStatusRow
 } from '../../loops/dev-review/run-control/task-status.js'
+import { batchProcessRecordPath } from '../../loops/dev-review/run-control/batch-background.js'
+import { batchRecordPath, recordDispatchClaim } from '../../loops/dev-review/run-control/batch-record.js'
+import { writeDriverLock } from '../../loops/dev-review/driver/pause-resume.js'
+import { ensureRunDir } from '@harness/kernel/run-paths.js'
 import { statusToolState } from '../../loops/dev-review/run-control/handlers.js'
 import { runWaitPath, runWaitWriter } from '../../loops/dev-review/run-control/run-wait.js'
 import { acquireRoundTestLock } from '../../loops/dev-review/v2/round-test-lock.js'
@@ -3521,5 +3529,168 @@ console.log('ROWS:' + JSON.stringify(gatherTaskStatusList(null, 'skip').rows))`
     expect(rows).toHaveLength(51)
     expect(requests(calls)).toHaveLength(2)
     expect(perTask(calls)).toEqual([])
+  })
+})
+
+describe('the task status table and cut off work', () => {
+  const REPO = { owner: 'acme', repo: 'widget' }
+  const LINE = 'Cut off on this computer: 1 run and 1 batch. `vinaya task continue` starts them again.'
+  const clock = { now: () => new Date('2026-09-27T09:30:00.000Z'), host: () => 'test-host' }
+
+  /** What the injected process reading says of this test's own process, the one live process here. */
+  const SELF = { startedAt: 'start', command: 'bun' }
+
+  const deps = (root: string, extra: Partial<CutOffWorkDeps> = {}): CutOffWorkDeps => ({
+    ...defaultCutOffWorkDeps(root),
+    repo: REPO,
+    hostPause: () => null,
+    snapshot: (pid) => (pid === process.pid ? (SELF as ProcessSnapshot) : null),
+    startTime: () => null,
+    startedAfterRecord: () => false,
+    ...extra
+  })
+
+  const leftRun = (root: string, task: number, pid = deadPid()): void =>
+    writeDriverLock(root, task, { pid, startedAt: new Date().toISOString() })
+
+  /** A batch with a process record naming a dead process, or this one, and a claim for each of its tasks. */
+  function leftBatch(root: string, tranche: string, issues: number[] = [], pid = deadPid()): void {
+    const scope = { batch: tranche, repo: REPO }
+    const id = crypto.randomUUID()
+    const tasks = issues.map((issue, i) => ({ id: String(i + 1), issue, dependsOn: [], conflictsWith: [] }))
+    const path = batchRecordPath(root, scope)
+    ensureRunDir(dirname(path), root)
+    const createdAt = '2026-12-01T00:00:00.000Z'
+    writeFileSync(
+      path,
+      JSON.stringify({ version: 1, id, repo: REPO, tranche, createdAt, agent: 'codex', capacity: 3, tasks }),
+      { mode: 0o600 }
+    )
+    const identity = { pid, ...SELF }
+    ensureRunDir(dirname(batchProcessRecordPath(root, scope)), root)
+    writeFileSync(
+      batchProcessRecordPath(root, scope),
+      JSON.stringify({ version: 1, batchId: id, first: identity, current: identity, logFile: null })
+    )
+    for (const task of tasks) recordDispatchClaim(root, REPO, { id, tranche }, task)
+  }
+
+  const shown = (root: string, extra: Partial<CutOffWorkDeps> = {}): string[] =>
+    renderTaskStatusTable([], { ...clock, cutOffWork: () => countCutOffWork(deps(root, extra)) })
+
+  it('one run and one batch left behind give one line with both numbers and the command', () => {
+    const root = tempDir()
+    leftRun(root, TASK)
+    leftBatch(root, 'batch-v1')
+    expect(shown(root).filter((line) => line.includes('task continue'))).toEqual([LINE])
+  })
+
+  it('an empty listing shows cut off work too', () => {
+    const home = tempDir()
+    const bin = join(home, 'bin')
+    mkdirSync(bin, { recursive: true })
+    const config = Buffer.from(JSON.stringify({ principals: ['ada'] })).toString('base64')
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh
+case "$*" in
+  "api repos/acme/widget/contents/vinaya.config.json"*) echo '${config}' ;;
+  "issue list"*) echo '[]' ;;
+  *) echo "gh stub: unhandled: $*" >&2; exit 1 ;;
+esac
+`
+    )
+    chmodSync(join(bin, 'gh'), 0o755)
+    const cli = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
+    const child = spawnSyncBudgeted(
+      'bun',
+      [
+        '-e',
+        `import { gatherTaskStatusList } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts'
+import { writeDriverLock } from '../../harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts'
+import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
+writeDriverLock(runtimeDirForThisRepo(), 515, { pid: ${deadPid()}, startedAt: new Date().toISOString() })
+const { rows, pauseLines } = gatherTaskStatusList()
+console.log('VIEW:' + JSON.stringify({ rows, pauseLines }))`
+      ],
+      {
+        cwd: cli,
+        env: {
+          ...stripVinayaEnv(),
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH ?? ''}`,
+          VINAYA_REPO: 'acme/widget',
+          GITHUB_REPOSITORY: 'acme/widget'
+        },
+        encoding: 'utf8'
+      }
+    )
+    const line = String(child.stdout)
+      .split('\n')
+      .find((l) => l.startsWith('VIEW:'))
+    if (!line) throw new Error(`reader printed no view\n${child.stdout}\n${child.stderr}`)
+    expect(JSON.parse(line.slice('VIEW:'.length))).toEqual({
+      rows: [],
+      pauseLines: ['', 'Cut off on this computer: 1 run. `vinaya task continue` starts it again.']
+    })
+  })
+
+  it('live work, a paused run and an ended run give no line for cut off work', () => {
+    const root = tempDir()
+    // Live: a driver, a batch, and a run whose driver is gone while its Engine process goes on.
+    leftRun(root, 601, process.pid)
+    leftBatch(root, 'live-v1', [], process.pid)
+    writeDriverLock(root, 602, { pid: deadPid(), startedAt: new Date().toISOString(), childPid: process.pid })
+    // Paused: its pause waits for a ruling.
+    leftRun(root, 603)
+    writeRunFile(
+      root,
+      603,
+      'pause-state.json',
+      JSON.stringify({
+        task: 603,
+        round: 1,
+        head: 'abc123',
+        branch: 'task/issue-603',
+        prNumber: null,
+        reason: 'max_rounds',
+        pausedAt: new Date().toISOString()
+      })
+    )
+    // Ended in order: it removed its lock and left only its folder.
+    writeRunFile(root, 604, 'round-1-reviewer.md', REVIEWER_VERDICT)
+    expect(countCutOffWork(deps(root))).toEqual({ runs: 0, batches: 0 })
+    expect(shown(root).join('\n')).not.toContain('task continue')
+    expect(cutOffWorkTableLines({ runs: 0, batches: 0 })).toEqual([])
+  })
+
+  it('a run of a cut off batch counts once, with the batch', () => {
+    const root = tempDir()
+    leftRun(root, 701)
+    leftRun(root, 702)
+    leftRun(root, 703)
+    leftBatch(root, 'batch-v1', [701, 702])
+    expect(countCutOffWork(deps(root))).toEqual({ runs: 1, batches: 1 })
+  })
+
+  it('a paused computer holds all cut off work', () => {
+    const root = tempDir()
+    leftRun(root, TASK)
+    leftBatch(root, 'batch-v1')
+    const pause = { kind: 'paused' as const, pausedBy: 'ada', pausedAt: '2026-12-20T10:00:00.000Z' }
+    expect(countCutOffWork(deps(root, { hostPause: () => pause }))).toEqual({ runs: 0, batches: 0 })
+  })
+
+  it('an unreadable lock or batch record is left out of cut off work and fails nothing', () => {
+    const root = tempDir()
+    leftRun(root, 801)
+    mkdirSync(taskDir(root, 802), { recursive: true })
+    writeFileSync(join(taskDir(root, 802), 'driver.pid.json'), 'not json')
+    mkdirSync(join(taskDir(root, 803), 'driver.pid.json'), { recursive: true })
+    leftBatch(root, 'batch-v1')
+    writeFileSync(batchProcessRecordPath(root, { batch: 'batch-v1', repo: REPO }), 'not json')
+    leftBatch(root, 'other-v1')
+    writeFileSync(batchRecordPath(root, { batch: 'other-v1', repo: REPO }), 'not json')
+    expect(countCutOffWork(deps(root))).toEqual({ runs: 1, batches: 0 })
   })
 })
