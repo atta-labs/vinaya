@@ -518,6 +518,8 @@ On the same runtime, correction and publication take turns for each tranche. A c
 
 A `vinaya build` waits out a usage limit met by the Planner it started, on a first plan or a correction, or by the reviewing agent in a plan review round. The limit is recognised as a task's loop recognises it (`detectUsageLimit`), and the wait is the Engine's (`engineUsageLimitWaitMs`): until the reset plus its slack, however far away, again after each new limit. The build first says which agent it waits for and until when. It waits in slices of at most a minute against the clock, and holds its lock and, for a Planner, the record of the running Planner. Then it goes on only from the same commit with the same uncommitted changes to tracked files, the document's aside; anything else stops it. A correction starts from the plan stored by then, and the lost review round is not counted. A limit with no known reset stops the build as `usage_limit` and names the command that continues it. `vinaya vibe ship` does not wait. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/build.ts contains:async function waitOutUsageLimit( -->
 
+When `vinaya build` or `vinaya vibe ship` starts a Planner, on Claude Code the start allows one shell command, the one that prints the Planner's doctrine and appears first in its prompt. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/planner-seat.ts contains:allowedShellCommands: [plannerDoctrineCommand()] -->
+
 When separate runtime directories target the same repository, publication in one can create an Issue after correction in another checks the forge and before it replaces its draft.
 
 Storing a review round shares the tranche's write lock with approval and review decisions. The reviewer runs before the lock is taken. When the round returns, its store step reads the latest state while holding the lock, preserving approval recorded during the review. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/plan-review/coordinator.ts contains:function storeReviewRound( -->
@@ -2053,6 +2055,8 @@ Both phrases reach an Operator unchanged through `task_status`: the catalog's st
 ### Where a run is: round, phase, time in phase, and the last confidence
 
 `task_status` and `vinaya task status` answer more than "is it running": each row carries WHERE the run is, and every field is read from a record that either exists or explicitly does not — an absent fact reads `null` (a dash, in the table), never an estimate.
+
+For what each row reads off the forge, a listing asks the code host once for the comments and pull requests of all its tasks: one GraphQL request for every 50 of them. An Issue holding more comments than the request returned, or a pull request list that may be cut short, is read by itself; a failed request leaves every task to its own two reads. A read of one named task asks only for that task.
 
 - **Round and phase** come from the loop's own `loop_state` record — the same record this file's "The loop's own recovery record" section describes, whose `phase` string mirrors `Decision['type']`. The shown phase maps one-to-one from the recorded one (`TASK_PHASE_LABELS`, `harness/processes/vinaya-strict/tools/task-phase-history.ts`):
 

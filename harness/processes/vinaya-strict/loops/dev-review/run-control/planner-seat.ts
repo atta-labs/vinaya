@@ -205,15 +205,20 @@ export function refusalText(what: string, answer: Extract<PlannerCall, { ok: fal
   return findings.length > 1 ? `${what}:\n${findings.map((f) => `- ${f}`).join('\n')}` : `${what}: ${answer.message}`
 }
 
-/** The Planner's tool server as a dispatched Planner gets it: without the approval and publish tools. */
+function quoteShellPath(path: string): string {
+  return /^[A-Za-z0-9_./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`
+}
+
+/** The command line that prints the Planner's doctrine, used in the prompt and the seat's shell permissions. */
+export const plannerDoctrineCommand = (): string =>
+  `${quoteShellPath(process.execPath)} ${quoteShellPath(cliEntryFor())} doctrine --role planner --print`
+
+/** The dispatched Planner's tool server and permissions. */
 export const dispatchedPlannerSeat = (): PlannerSeatRegistration => ({
   ...plannerSeatServer(),
-  withheldTools: WITHHELD_PLANNER_TOOLS
+  withheldTools: WITHHELD_PLANNER_TOOLS,
+  allowedShellCommands: [plannerDoctrineCommand()]
 })
-
-/** The command line that prints the Planner's doctrine, for a dispatched Planner's prompt. */
-export const plannerDoctrineCommand = (): string =>
-  `${process.execPath} ${cliEntryFor()} doctrine --role planner --print`
 
 /** The login the forge credential of this machine belongs to, or `null` when it cannot be read. */
 export function readForgeLogin(): string | null {
