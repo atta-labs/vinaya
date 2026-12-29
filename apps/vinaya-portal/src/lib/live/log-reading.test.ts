@@ -1,10 +1,20 @@
+// First: Next's storage takes AsyncLocalStorage when the first import that needs it loads.
+import 'next/dist/server/node-environment-baseline'
 import { afterAll, describe, expect, it, mock } from 'bun:test'
 import type { FetchLike } from '@vinaya/mission-control-reading'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
-import { createLiveReading, FRESH_MS, LOG_SERVER_VARIABLE, READ_TOKEN_VARIABLE, recordsBase } from './log-reading'
+import * as nextServer from 'next/server'
+import {
+  createLiveReading,
+  FRESH_MS,
+  type LiveReadingOptions,
+  LOG_SERVER_VARIABLE,
+  READ_TOKEN_VARIABLE,
+  recordsBase
+} from './log-reading'
 import * as publicTerminal from './public-terminal'
 import { parseLivePicture, parseLiveTerminal } from './wire'
 
@@ -13,12 +23,15 @@ import { parseLivePicture, parseLiveTerminal } from './wire'
 const TOKEN = 'read-token-value-5c21'
 const RECORDS = 'https://log.example/v1/repos/atta-labs/vinaya/otlp/records'
 const HOUR = 60 * 60_000
+const DAY = 24 * HOUR
 
 const scratch = mkdtempSync(join(tmpdir(), 'portal-live-'))
 const terminalSwitch = { ...publicTerminal }
+const nextServerExports = { ...nextServer }
 afterAll(() => {
   rmSync(scratch, { recursive: true, force: true })
   mock.module('@/lib/live/public-terminal', () => terminalSwitch)
+  mock.module('next/server', () => nextServerExports)
 })
 
 /** One finished task and one running task, as a records route stores them. */
@@ -56,24 +69,29 @@ const records = await storedRecords()
 
 type Asked = { url: string; headers: Record<string, string> }
 
-function harness(env: Record<string, string | undefined> = { [READ_TOKEN_VARIABLE]: TOKEN }) {
+function harness(
+  env: Record<string, string | undefined> = { [READ_TOKEN_VARIABLE]: TOKEN },
+  keep?: LiveReadingOptions['keep']
+) {
   const asked: Asked[] = []
-  const state = { now: Date.now(), status: 200, asked }
+  const state = { now: Date.now(), status: 200, hold: Promise.resolve(), head: records.length }
   const fetchImpl: FetchLike = async (url, init) => {
     asked.push({ url, headers: init.headers })
+    await state.hold
     if (state.status === 0) throw new Error(`connect refused at ${url}`)
     const query = new URL(url).searchParams
     const after = Number(query.get('after'))
     const page = records.slice(after, after + Number(query.get('limit')))
     return new Response(page.map((record) => `{"record":${record}}\n`).join(''), {
       status: state.status,
-      headers: { 'vinaya-log-next-after': String(after + page.length), 'vinaya-log-last-seq': String(records.length) }
+      headers: { 'vinaya-log-next-after': String(after + page.length), 'vinaya-log-last-seq': String(state.head) }
     })
   }
   const reading = createLiveReading({
     env: { [LOG_SERVER_VARIABLE]: 'https://log.example', ...env },
     fetchImpl,
-    clock: () => state.now
+    clock: () => state.now,
+    keep
   })
   return { state, reading, asked }
 }
@@ -176,6 +194,119 @@ describe('when there is no picture', () => {
   })
 })
 
+describe('kept pictures', () => {
+  async function savedPicture(readAt: number) {
+    const { reading, state } = harness()
+    state.now = readAt
+    return JSON.stringify(await reading.picture())
+  }
+
+  it('answers with the kept picture at its original time while the Log is held, then answers from the Log', async () => {
+    const now = Date.now()
+    const kept = await savedPicture(now - DAY)
+    const hold = Promise.withResolvers<void>()
+    const { reading, state, asked } = harness(undefined, { load: async () => kept, save: async () => {} })
+    state.now = now
+    state.hold = hold.promise
+    expect(await reading.missionControl()).toEqual({ kept })
+    expect(parseLivePicture(kept)?.readAt).toBe(now - DAY)
+    expect(asked.length).toBeGreaterThan(0)
+    hold.resolve()
+    await reading.settled()
+    expect(await reading.missionControl()).toHaveProperty('readAt', now)
+  })
+
+  it('waits for the Log when a kept picture is too old, unreadable, or the cache fails', async () => {
+    const now = Date.now()
+    const expired = await savedPicture(now - DAY - 1)
+    const incompatible = JSON.stringify({ ...JSON.parse(await savedPicture(now)), v: 2 })
+    for (const load of [
+      async () => expired,
+      async () => incompatible,
+      async () => {
+        throw new Error('cache failed')
+      }
+    ]) {
+      const hold = Promise.withResolvers<void>()
+      const { reading, state } = harness(undefined, { load, save: async () => {} })
+      state.now = now
+      state.hold = hold.promise
+      const reply = reading.missionControl()
+      const ended = mock(() => {})
+      void reply.then(ended)
+      await Bun.sleep(0)
+      expect(ended).not.toHaveBeenCalled()
+      hold.resolve()
+      expect(await reply).toHaveProperty('readAt', now)
+      await reading.settled()
+    }
+  })
+
+  it('prefers the completed Log read when a kept picture arrives late from the cache', async () => {
+    const now = Date.now()
+    const kept = await savedPicture(now - HOUR)
+    const cache = Promise.withResolvers<string>()
+    const { reading, state } = harness(undefined, { load: () => cache.promise, save: async () => {} })
+    state.now = now
+    const reply = reading.missionControl()
+    await reading.settled()
+    cache.resolve(kept)
+    expect(await reply).toHaveProperty('readAt', now)
+  })
+
+  it('does not look for a kept picture without the read credential', async () => {
+    const load = mock(async () => null)
+    const save = mock(async () => {})
+    const { reading, asked } = harness({}, { load, save })
+    expect(await reading.missionControl()).toBe('not-configured')
+    expect(load).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+    expect(asked).toEqual([])
+  })
+
+  it('tries a failed kept picture write again and counts five minutes from a successful write completing', async () => {
+    const write = Promise.withResolvers<void>()
+    const save = mock(async (_picture: string) => {})
+    save.mockRejectedValueOnce(new Error('cache failed')).mockImplementationOnce(() => write.promise)
+    const { reading, state } = harness(undefined, { load: async () => null, save })
+    await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(1)
+    state.now += FRESH_MS
+    const readAt = state.now
+    expect(await reading.picture()).toHaveProperty('readAt', readAt)
+    expect(save).toHaveBeenCalledTimes(2)
+    state.now += 5 * 60_000
+    await reading.picture()
+    expect(save).toHaveBeenCalledTimes(2)
+    write.resolve()
+    await reading.settled()
+    expect(parseLivePicture(save.mock.calls[1]?.[0] ?? '')?.readAt).toBe(readAt)
+    state.now += 5 * 60_000 - 1
+    await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(2)
+    state.now += FRESH_MS
+    await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(3)
+  })
+
+  it('leaves the kept picture alone after a failed read or a read that did not reach the Log head', async () => {
+    const save = mock(async () => {})
+    const { reading, state } = harness(undefined, { load: async () => null, save })
+    state.status = 503
+    expect(await reading.picture()).toBe('unreachable')
+    await reading.settled()
+    state.now += FRESH_MS
+    state.status = 200
+    state.head += 1
+    await reading.picture()
+    await reading.settled()
+    expect(save).not.toHaveBeenCalled()
+  })
+})
+
 describe('the terminal', () => {
   it('pages a task on the board and a finished one, and does not find any other', async () => {
     const { reading, state } = harness()
@@ -192,8 +323,10 @@ describe('the terminal', () => {
 
 describe('the routes', () => {
   /** The routes over a stubbed platform fetch, as a deployment runs them. */
-  async function routes(answer: () => Response) {
+  async function routes(answer: () => Response | Promise<Response>) {
     mock.module('server-only', () => ({}))
+    const background = mock((_task: () => Promise<void>) => {})
+    mock.module('next/server', () => ({ ...nextServerExports, after: background }))
     // The terminal route is judged open: closed, it answers nothing whatever it is asked.
     mock.module('@/lib/live/public-terminal', () => ({ TERMINAL_IS_PUBLIC: true }))
     const asked: string[] = []
@@ -209,6 +342,7 @@ describe('the routes', () => {
     const terminal = await import('@/app/api/live/terminal/route')
     return {
       asked,
+      background,
       picture,
       status,
       terminal,
@@ -220,6 +354,107 @@ describe('the routes', () => {
   }
 
   const empty = () => new Response('', { headers: { 'vinaya-log-next-after': '0', 'vinaya-log-last-seq': '0' } })
+
+  it('serves a kept picture with no-store and holds after work through the Log read and the cache replacement', async () => {
+    const next = 'next/dist/server'
+    const { IncrementalCache } = await import(`${next}/lib/incremental-cache`)
+    const { workAsyncStorage } = await import(`${next}/app-render/work-async-storage.external`)
+    const now = Date.now
+    const first = now() - HOUR
+    let tick = first
+    const entries = new Map<string, { value: unknown; at: number }>()
+    let written = Promise.resolve()
+    const writing = Promise.withResolvers<void>()
+    class Store {
+      async get(key: string) {
+        const entry = entries.get(key)
+        return entry ? { value: entry.value, lastModified: now() - (tick - entry.at) } : null
+      }
+      async set(key: string, value: unknown) {
+        if (entries.has(key)) writing.resolve()
+        await written
+        entries.set(key, { value, at: tick })
+      }
+      async revalidateTag() {}
+      resetRequestCache() {}
+    }
+    const incrementalCache = new IncrementalCache({
+      dev: false,
+      requestHeaders: {},
+      previewProps: { previewModeId: 'preview' },
+      prerenderManifest: { routes: {}, dynamicRoutes: {}, preview: {}, notFoundRoutes: [] },
+      CurCacheHandler: Store
+    })
+    const request = <T>(work: () => Promise<T>): Promise<T> =>
+      workAsyncStorage.run({ route: '/api/live/mission-control', incrementalCache }, work)
+
+    const log = Promise.withResolvers<void>()
+    const write = Promise.withResolvers<void>()
+    let received = Promise.resolve()
+    const route = await routes(async () => {
+      await received
+      return new Response(records.map((record) => `{"record":${record}}\n`).join(''), {
+        headers: { 'vinaya-log-next-after': String(records.length), 'vinaya-log-last-seq': String(records.length) }
+      })
+    })
+    const liveStore = globalThis as Record<symbol, unknown>
+    const key = Symbol.for('vinaya.portal.live-reading')
+    Date.now = () => tick
+    try {
+      await request(async () => {
+        expect(await (await route.picture.GET()).json()).toHaveProperty('readAt', first)
+        await route.background.mock.calls[0]?.[0]()
+      })
+      delete liveStore[key]
+      tick += HOUR
+      received = log.promise
+      written = write.promise
+
+      await request(async () => {
+        const response = await route.picture.GET()
+        expect(response.headers.get('cache-control')).toBe('no-store')
+        expect(await response.json()).toHaveProperty('readAt', first)
+        const ended = mock(() => {})
+        const task = route.background.mock.calls[1]?.[0]
+        expect(task).toBeFunction()
+        const background = task?.().then(ended)
+        const status = route.status.GET()
+        const terminal = route.terminal.GET(new Request('https://site.example/api/live/terminal?task=42'))
+        const otherAnswers = mock(() => {})
+        void Promise.all([status, terminal]).then(otherAnswers)
+        await Bun.sleep(0)
+        expect(ended).not.toHaveBeenCalled()
+        expect(otherAnswers).not.toHaveBeenCalled()
+
+        log.resolve()
+        await writing.promise
+        expect(ended).not.toHaveBeenCalled()
+        expect(await (await route.picture.GET()).json()).toHaveProperty('readAt', tick)
+        expect((await (await status).json()).state).not.toBe('down')
+        expect((await terminal).status).toBe(200)
+        write.resolve()
+        await background
+        expect(ended).toHaveBeenCalledTimes(1)
+      })
+
+      delete liveStore[key]
+      const restart = Promise.withResolvers<void>()
+      received = restart.promise
+      await request(async () => {
+        const restarted = await route.picture.GET()
+        expect(restarted.headers.get('cache-control')).toBe('no-store')
+        expect(await restarted.json()).toHaveProperty('readAt', tick)
+        restart.resolve()
+        await route.background.mock.lastCall?.[0]()
+      })
+    } finally {
+      log.resolve()
+      write.resolve()
+      delete liveStore[key]
+      Date.now = now
+      route.restore()
+    }
+  })
 
   it('answer GET only', async () => {
     const { picture, terminal, restore } = await routes(empty)

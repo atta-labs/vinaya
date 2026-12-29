@@ -8,6 +8,7 @@ import { boardState, livePulse, pulseText } from './board'
 import { liveScreens } from './screens'
 import {
   clockOffset,
+  holdRead,
   nextReadIn,
   NO_READS,
   sinceText,
@@ -35,6 +36,18 @@ const picture = (tasks: Partial<TaskView>[], coverage: object = { complete: true
     finished: [],
     readAt: NOW
   }) as unknown as LivePicture
+
+it('keeps the picture on screen when an answer was read earlier, and counts a successful read', () => {
+  const newest = picture([{ task: 42 }])
+  const older = { ...picture([]), readAt: NOW - 60_000 }
+  const held = holdRead(holdRead(holdRead(NO_READS, newest), 'unreachable'), 'unreachable')
+  expect(held).toEqual({ picture: newest, failure: 'unreachable', failures: 2 })
+  const next = holdRead(held, older)
+  expect(next).toEqual({ picture: newest, failure: null, failures: 0 })
+  expect(next.picture).toBe(newest)
+  expect(nextReadIn(next.failures)).toBe(nextReadIn(0))
+  expect(holdRead(next, 'not-configured')).toEqual({ picture: null, failure: 'not-configured', failures: 1 })
+})
 
 describe('standingOf', () => {
   it('waits for a first answer, then tells a missing setting from an outage', () => {

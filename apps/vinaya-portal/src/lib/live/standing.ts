@@ -29,6 +29,13 @@ export type LiveReads = {
 
 export const NO_READS: LiveReads = { picture: null, failure: null, failures: 0 }
 
+export function holdRead(held: LiveReads, result: LivePicture | LiveFailure): LiveReads {
+  if (result === 'not-configured') return { picture: null, failure: result, failures: held.failures + 1 }
+  if (typeof result === 'string') return { ...held, failure: result, failures: held.failures + 1 }
+  const picture = held.picture && held.picture.readAt > result.readAt ? held.picture : result
+  return { picture, failure: null, failures: 0 }
+}
+
 export type Standing =
   /** No answer yet. */
   | 'loading'
