@@ -1189,13 +1189,16 @@ function ranOf({ attributes, resource }: OtelRecord): RanPicture {
 /**
  * A vibe task's start, joined to what its earlier runs recorded: its Developer's work and each of its reviews are runs
  * of their own, and a later start names only its own seats and facts. The task keeps its first start time, every seat,
- * and each fact a later start does not name.
+ * and each fact a later start does not name. A task the loop ran stays the loop's: a vibe run of it replaces neither
+ * what ran it nor its round limit.
  */
 function joinVibeStart(before: TaskPicture, started: TaskPicture): TaskPicture {
   const seats = [...new Set([...before.runSeats, ...started.runSeats])]
   const sources = [...new Set([...(before.sources ?? []), ...(started.sources ?? [])])]
+  const loop = before.ran && before.ran.loop !== 'vibe' ? { ran: before.ran, roundLimit: before.roundLimit } : {}
   return {
     ...started,
+    ...loop,
     trackerUrl: started.trackerUrl ?? before.trackerUrl,
     tracker: started.tracker ?? before.tracker,
     group: started.group ?? before.group,
