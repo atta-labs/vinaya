@@ -32,6 +32,7 @@ import {
   type PullRequestState,
   type RanPicture,
   type RecordEvent,
+  type RecordTime,
   type ReviewerOutcome,
   type ReviewerVerdict,
   type RoleTokens,
@@ -175,15 +176,28 @@ function causeReason(code: string | null, cause: string): string {
   return `paused: ${words}`
 }
 
+function usageResetOf(task: TaskPicture): number | null {
+  return task.signals.pause?.cause === 'usage-limit' ? (task.signals.usageLimit?.resetAt ?? null) : null
+}
+
+/** Give the driver ten minutes after the reset or its latest sign to start work again. */
+function usageWaitUntil(task: TaskPicture, reset: number): number {
+  return Math.max(reset, task.lastSign) + DEFAULT_SILENCE.deadMs
+}
+
 /** The one state a task is in at `now`, from its signals and its last sign. `now` `null` (no tick yet) reads as no silence at all. */
 export function standingOf(task: TaskPicture, now: number | null, limits: SilenceLimits = DEFAULT_SILENCE): Standing {
-  const { pause, handoff, stop, endedReady, exit, change } = task.signals
+  const { pause, handoff, infrastructureHandoff, stop, endedReady, exit, change } = task.signals
   // The loop's own record that the pull request ended is the whole truth of the task: nothing after it competes.
   if (change) return { state: change.state, amber: false, reason: null, decision: null }
   const caused = pause?.cause === undefined ? null : causeReason(pause.code, pause.cause)
-  if (handoff) {
-    return { state: 'needs_you', amber: false, reason: caused ?? reasonSentence(handoff.class), decision: null }
+  const reset = usageResetOf(task)
+  const waitingForReset = reset !== null && (now ?? task.lastSign) <= usageWaitUntil(task, reset)
+  const question = handoff ?? (waitingForReset ? undefined : infrastructureHandoff)
+  if (question) {
+    return { state: 'needs_you', amber: false, reason: caused ?? reasonSentence(question.class), decision: null }
   }
+  if (waitingForReset) return { state: 'running', amber: false, reason: null, decision: null }
   if (pause) {
     const waitsOn = pauseWaitsOn(pause.code, pause.reason, pause.cause)
     const recorded = pause.code ?? pause.reason
@@ -368,7 +382,13 @@ function limitWords(ms: number): string {
   return `${words} ${minutes === 1 ? 'minute' : 'minutes'}`
 }
 
-function nowLineOf(task: TaskPicture, standing: Standing, limits: SilenceLimits): string {
+function nowLineOf(
+  task: TaskPicture,
+  standing: Standing,
+  limits: SilenceLimits,
+  now: number | null,
+  timeZone?: string
+): string {
   const { pause } = task.signals
   // A question's line says nothing of where the task is, so the line before it stays.
   const newest = task.feed.filter((entry) => entry.position !== null && entry.text !== QUESTION_LINE).at(-1)
@@ -383,6 +403,13 @@ function nowLineOf(task: TaskPicture, standing: Standing, limits: SilenceLimits)
         ? `${capital(standing.reason)}.`
         : `Stopped: ${standing.reason ?? standing.decision}.`
     case 'running': {
+      const reset = usageResetOf(task)
+      if (reset !== null) {
+        const at = signText(reset, timeZone)
+        return (now ?? task.lastSign) <= reset
+          ? `Waiting for the usage limit to reset at ${at}.`
+          : `The usage limit reset at ${at}. Waiting for the loop to resume.`
+      }
       if (standing.amber) return `No sign of life for ${limitWords(limits.quietMs)} or more.`
       // The round's end can be recorded after the pause, so a run retrying after a pause keeps the pause's line.
       const retried = pause?.cause === undefined ? null : pauseLine(pause.code, pause.cause)
@@ -422,7 +449,8 @@ function nowLineOf(task: TaskPicture, standing: Standing, limits: SilenceLimits)
 function attentionOf(task: TaskPicture, state: TaskState, limits: SilenceLimits): number | null {
   if (state === 'running' || state === 'merged' || state === 'closed') return null
   if (state === 'presumed_dead') return task.lastSign > 0 ? task.lastSign + limits.deadMs : null
-  return task.signals.wait?.since ?? null
+  const reset = state === 'needs_you' && !task.signals.handoff ? usageResetOf(task) : null
+  return task.signals.wait?.since ?? (reset === null ? null : usageWaitUntil(task, reset))
 }
 
 /**
@@ -439,7 +467,12 @@ function prStateOf(task: TaskPicture): PullRequestState | null {
 }
 
 /** The task with its state and everything worked out from the state brought up to `now`. */
-function settle(task: TaskPicture, now: number | null, limits: SilenceLimits = DEFAULT_SILENCE): TaskPicture {
+function settle(
+  task: TaskPicture,
+  now: number | null,
+  limits: SilenceLimits = DEFAULT_SILENCE,
+  timeZone?: string
+): TaskPicture {
   const standing = standingOf(task, now, limits)
   return {
     ...task,
@@ -448,7 +481,7 @@ function settle(task: TaskPicture, now: number | null, limits: SilenceLimits = D
     prState: prStateOf(task),
     prStateSince: task.signals.change?.at ?? null,
     attentionSince: attentionOf(task, standing.state, limits),
-    nowLine: nowLineOf(task, standing, limits)
+    nowLine: nowLineOf(task, standing, limits, now, timeZone)
   }
 }
 
@@ -764,7 +797,7 @@ function boundedLoops(loops: Picture['loops'], tasks: readonly { task: number }[
 export function tick(
   picture: Picture,
   now: number,
-  timeZone?: string
+  timeZone = picture.timeZone
 ): { picture: Picture; changed: number[]; removed: number[] } {
   if (!Number.isFinite(now) || (picture.now !== null && now < picture.now)) {
     return { picture, changed: [], removed: [] }
@@ -778,12 +811,13 @@ export function tick(
       continue
     }
     const next = previewStage(
-      addSilence(settle(task, now, picture.silence), picture.silence ?? DEFAULT_SILENCE, timeZone),
+      addSilence(settle(task, now, picture.silence, timeZone), picture.silence ?? DEFAULT_SILENCE, timeZone),
       now
     )
     if (
       next.state !== task.state ||
       next.amber !== task.amber ||
+      next.nowLine !== task.nowLine ||
       next.feed !== task.feed ||
       next.terminalStage !== task.terminalStage
     ) {
@@ -802,7 +836,16 @@ export function tick(
   // not read into a fresh task (`reduceRecord`). The runs of tasks that left are kept up to a fixed count, the oldest
   // dropped first, so a server that runs for months holds a bounded map.
   return {
-    picture: withHeld({ ...picture, now, tasks: ordered(tasks), loops: boundedLoops(loops, tasks) }, held),
+    picture: withHeld(
+      {
+        ...picture,
+        ...(timeZone === undefined ? {} : { timeZone }),
+        now,
+        tasks: ordered(tasks),
+        loops: boundedLoops(loops, tasks)
+      },
+      held
+    ),
     changed: changed.sort((a, b) => a - b),
     removed: removed.sort((a, b) => a - b)
   }
@@ -1187,10 +1230,7 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   return { ...next, rounds }
 }
 
-function beforeLoopResume(
-  { record, receivedAt }: RecordEvent,
-  resume: NonNullable<TaskPicture['signals']['resumedAt']>
-): boolean {
+function beforeLoopResume({ record, receivedAt }: RecordEvent, resume: RecordTime): boolean {
   // The board's clock can round or clamp distinct log times to the same millisecond.
   if (record.time !== '0' && resume.time !== '0' && record.time !== resume.time) {
     return BigInt(record.time) < BigInt(resume.time)
@@ -1199,6 +1239,18 @@ function beforeLoopResume(
     return record.seq < resume.seq
   }
   return receivedAt < resume.receivedAt
+}
+
+function recordTime({ record, receivedAt }: RecordEvent): RecordTime {
+  return { time: record.time, writerId: record.writerId, seq: record.seq, receivedAt }
+}
+
+function clearUsagePause(signals: TaskPicture['signals']): void {
+  if (signals.pause?.cause !== 'usage-limit') return
+  signals.pause = null
+  delete signals.infrastructureHandoff
+  if (signals.stop?.condition === 'principal_stop') signals.stop = null
+  if (signals.exit?.reason === 'paused') signals.exit = null
 }
 
 function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEvent): TaskPicture {
@@ -1224,12 +1276,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   const markEnd = (scope: 'all' | 'resume' = 'all'): void => {
     if (scope === 'resume') {
       // A resume supersedes the stop and pause, while cancellation and an unanswered question can still arrive.
-      signals.resumedAt = {
-        time: record.time,
-        writerId: record.writerId,
-        seq: record.seq,
-        receivedAt: event.receivedAt
-      }
+      signals.resumedAt = recordTime(event)
       return
     }
     if (event.receivedAt <= (signals.endedAt ?? 0)) return
@@ -1263,6 +1310,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
 
   if (record.name === E.roundStarted) {
     if (!late) {
+      clearUsagePause(signals)
       signals.pause = null
       signals.stop = null
       signals.endedReady = false
@@ -1302,6 +1350,13 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       })
     }
   } else if (record.name === E.agentStarted) {
+    if (!vibe && (signals.usageLimit === undefined || !beforeLoopResume(event, signals.usageLimit))) {
+      if (signals.pause?.cause === 'usage-limit') {
+        clearUsagePause(signals)
+        markEnd('resume')
+      }
+      signals.usageLimit = { ...recordTime(event), resetAt: null }
+    }
     if (seat !== null) {
       const model = countedAlready ? null : text(a[A.requestModel])
       if (model) {
@@ -1323,6 +1378,17 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       }
     }
   } else if (isSpanOf(record, S.agent)) {
+    if (
+      !vibe &&
+      a[A.errorType] === 'usage_limit' &&
+      !beforeResume &&
+      (signals.usageLimit === undefined || !beforeLoopResume(event, signals.usageLimit))
+    ) {
+      const recorded = text(a[A.agentResetAt])
+      const reset = Date.parse(recorded ?? '')
+      const resetAt = Number.isFinite(reset) && new Date(reset).toISOString() === recorded ? reset : null
+      signals.usageLimit = { ...recordTime(event), resetAt }
+    }
     const role = seat ?? safeWord(record.name.slice(S.agent.length + 1))
     if (role !== null) {
       const model = countedAlready ? null : (text(a[A.responseModel]) ?? text(a[A.requestModel]))
@@ -1406,6 +1472,11 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     }
   } else if (isSpanOf(record, S.pause)) {
     if (!late) {
+      if (!vibe && !beforeResume && (signals.pause?.cause === 'usage-limit' || a[A.pauseCause] === 'usage-limit')) {
+        clearUsagePause(signals)
+        signals.usageLimit = { ...recordTime(event), resetAt: null }
+        markEnd('resume')
+      }
       signals.pause = null
       if (!vibe && !beforeResume && a[A.pauseBy] === 'person') {
         if (signals.stop?.condition !== 'cancelled') signals.stop = null
@@ -1413,9 +1484,19 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       }
     }
   } else if (record.name === E.personAsked) {
-    if (!late) signals.handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff' }
+    const handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff', spanId: record.spanId }
+    if (!late || (signals.pause?.cause === 'usage-limit' && signals.exit?.reason !== 'finished')) {
+      if (a[A.personWhy] !== 'infrastructure') signals.handoff = handoff
+      else if (!beforeResume) signals.infrastructureHandoff = handoff
+    }
   } else if (isSpanOf(record, S.person)) {
-    signals.handoff = null
+    if (signals.infrastructureHandoff?.spanId === record.spanId) delete signals.infrastructureHandoff
+    else if (
+      signals.handoff?.spanId === record.spanId ||
+      (!signals.infrastructureHandoff && a[A.personWhy] === undefined)
+    ) {
+      signals.handoff = null
+    }
   } else if (record.name === E.stopRuleMet) {
     const rule = text(a[A.rule])
     const condition = rule === null ? null : (CONDITION_OF_RULE[rule] ?? rule)
@@ -1715,7 +1796,8 @@ function addStory(task: TaskPicture, record: OtelRecord, event: RecordEvent): Ta
     // The command as the task stood when this record was read: kept with the entry, never refreshed from a later one.
     command: whoAndCommand(task, standingOf(task, null).state).command
   }
-  return { ...task, feed: storyWith(task.feed, entry, narratable, task.signals.handoff !== null) }
+  const asked = task.signals.handoff !== null || task.signals.infrastructureHandoff !== undefined
+  return { ...task, feed: storyWith(task.feed, entry, narratable, asked) }
 }
 
 /**
@@ -1813,7 +1895,7 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
     task = addTerminal(task, event)
   }
 
-  const settled = settle(task, read.now, read.silence)
+  const settled = settle(task, read.now, read.silence, read.timeZone)
   const left = hasLeft(settled, read.now)
   const others = withoutHeld(read.held, id)
   if (holds && !left) return { ...read, held: boundedHeld({ ...others, [String(id)]: settled }) }

@@ -2222,6 +2222,144 @@ describe('the record reading — a pause for a GitHub limit', () => {
   })
 })
 
+describe('the record reading — usage limit with a reset', () => {
+  const reset = T0 + 2 * 60 * MIN
+  const ask = (log: LogHandle, why: string, key = why) => log.person.asked({ kind: 'product', key, why, startTime: T0 })
+
+  function limited(resetAt: number | null = reset, cause: 'usage-limit' | 'sign-in-refused' = 'usage-limit') {
+    const run = startRun(550)
+    turn(run.log, 'developer', 1, 'open')
+    run.log.agent.failed({
+      errorType: 'usage_limit',
+      ...(resetAt === null ? {} : { resetAt: new Date(resetAt).toISOString() })
+    })
+    const question = ask(run.log, 'infrastructure')
+    run.log.run.paused({ round: 1, why: 'infrastructure', cause })
+    return { ...run, question }
+  }
+
+  it('reads running in every order of the three records and names the reset in the picture’s time zone', async () => {
+    const events = await recordsOf(limited().runId)
+    const prefix = events.slice(0, -3)
+    const last = events.slice(-3)
+    expect(last.map(({ record }) => record.name)).toEqual([`${S.agent} developer`, E.personAsked, E.pauseStarted])
+    for (const order of [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0]
+    ]) {
+      const reordered = order.map((index, position) => ({
+        ...last[index]!,
+        position: prefix.length + position + 1
+      }))
+      const picture = reduceAllRecords(emptyPicture(), [...prefix, ...reordered])
+      expect(only(picture)).toMatchObject({ state: 'running', whoActs: 'the loop', attentionSince: null })
+      const timed = tick(picture, T0 + MIN, 'Asia/Bangkok').picture
+      expect(only(timed).nowLine).toBe('Waiting for the usage limit to reset at 19:00:00 Asia/Bangkok.')
+    }
+  })
+
+  for (const [name, now] of [
+    ['an hour of silence', reset - 60 * MIN],
+    ['the instant of reset', reset],
+    ['five minutes after reset', reset + 5 * MIN],
+    ['ten minutes after reset', reset + 10 * MIN]
+  ] as const) {
+    it(`keeps running without a silence warning at ${name}`, async () => {
+      const task = only(tick(await readRun(limited().runId), now).picture)
+      expect(task).toMatchObject({ state: 'running', amber: false, command: null })
+      expect(task.feed.filter(({ position }) => position === null)).toEqual([])
+    })
+  }
+
+  it('needs a person eleven minutes after reset without a sign of life', async () => {
+    const task = only(tick(await readRun(limited().runId), reset + 11 * MIN).picture)
+    expect(task).toMatchObject({ state: 'needs_you', whoActs: 'the Principal' })
+  })
+
+  it('keeps waiting on the loop when the run has given a fresh sign after reset', async () => {
+    const { runId, log } = limited()
+    const before = await recordsOf(runId)
+    log.run.alive()
+    const beat = (await recordsOf(runId)).at(-1)!
+    const picture = reduceAllRecords(emptyPicture(), [...before, { ...beat, receivedAt: reset + 8 * MIN }])
+    expect(only(tick(picture, reset + 11 * MIN).picture)).toMatchObject({ state: 'running', amber: false })
+  })
+
+  it('needs a person immediately without a reset or when sign-in was refused', async () => {
+    for (const run of [limited(null), limited(reset, 'sign-in-refused')]) {
+      const task = only(await readRun(run.runId))
+      expect(task.state).toBe('needs_you')
+      expect(task.nowLine).not.toContain('reset at')
+    }
+  })
+
+  it('keeps a different question open when the infrastructure question arrives or is answered', async () => {
+    const run = limited()
+    const other = ask(run.log, 'escalation')
+    const events = await recordsOf(run.runId)
+    const otherEvent = events.at(-1)!
+    const reordered = [...events.slice(0, -3), otherEvent, ...events.slice(-3, -1)].map((event, index) => ({
+      ...event,
+      position: index + 1,
+      receivedAt: T0 + index * 1000
+    }))
+    let picture = reduceAllRecords(emptyPicture(), reordered)
+    expect(only(picture).state).toBe('needs_you')
+    run.log.person.answered({ kind: 'product', spanId: run.question.spanId, by: 'principal' })
+    const answered = (await recordsOf(run.runId)).at(-1)!
+    picture = reduceRecord(picture, answered)
+    expect(only(picture).state).toBe('needs_you')
+    picture = reduceRecord(picture, { ...answered, position: answered.position + 1 })
+    expect(only(picture).state).toBe('needs_you')
+    run.log.person.answered({ kind: 'product', spanId: other.spanId, by: 'principal' })
+    const answeredOther = (await recordsOf(run.runId)).at(-1)!
+    expect(only(reduceRecord(picture, { ...answeredOther, position: answeredOther.position + 1 })).state).toBe(
+      'running'
+    )
+  })
+
+  it('ends the wait immediately when the pause is resumed or a new turn starts', async () => {
+    for (const resume of [false, true]) {
+      const { runId, log } = limited()
+      log.run.exited({ kind: 'paused', code: 0 })
+      if (resume) log.run.resumed({ by: 'run', round: 1 })
+      else turn(log, 'developer', 1, 'open')
+      const task = only(await readRun(runId))
+      expect(task).toMatchObject({ state: 'running', whoActs: 'the loop' })
+      expect(task.nowLine).not.toContain('reset at')
+    }
+  })
+
+  it('does not reuse an earlier reset for a newer usage limit that names none', async () => {
+    const { runId, log } = limited()
+    log.run.resumed({ by: 'run', round: 1 })
+    turn(log, 'developer', 1, 'open')
+    log.agent.failed({ errorType: 'usage_limit' })
+    ask(log, 'infrastructure', 'new-limit')
+    log.run.paused({ round: 1, why: 'infrastructure', cause: 'usage-limit' })
+    const events = (await recordsOf(runId)).filter(({ record }) => record.name !== E.agentStarted)
+    expect(only(reduceAllRecords(emptyPicture(), events)).state).toBe('needs_you')
+  })
+
+  it('does not reopen a wait when the old failed turn arrives after a new turn starts', async () => {
+    const { runId, log } = limited()
+    turn(log, 'developer', 1, 'open')
+    const events = await recordsOf(runId)
+    const failed = events.find(({ record }) => record.attributes[A.errorType] === 'usage_limit')!
+    const picture = reduceAllRecords(
+      emptyPicture(),
+      events.filter((event) => event !== failed)
+    )
+    const task = only(reduceRecord(picture, { ...failed, position: events.length + 1 }))
+    expect(task).toMatchObject({ state: 'running', whoActs: 'the loop' })
+    expect(task.nowLine).not.toContain('reset at')
+  })
+})
+
 const RETRIED = [
   ['infrastructure', 'forge-timeout', 'the connection to GitHub failed'],
   ['developer_forge_outage', 'forge-unreadable', 'GitHub could not be read'],
