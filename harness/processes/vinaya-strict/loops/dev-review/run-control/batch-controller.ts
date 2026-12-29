@@ -86,6 +86,7 @@ import {
   noteStartRefusal,
   readBatchCompletion,
   readDispatchClaim,
+  recordDispatchLaunch,
   readStartRefusal,
   readStopContinuations,
   recordBatchCompletion,
@@ -116,6 +117,7 @@ import {
   defaultTaskStartDeps,
   type LaunchOptions,
   readStartClaims,
+  type TaskStartAnswer,
   resolvePauseDisposition,
   type TaskStartDeps
 } from './start'
@@ -138,6 +140,7 @@ import {
   readStartClaim
 } from './task-status'
 import { findRecordedControllerRun } from './task-run-background'
+import { readCapturedStderr } from './detached-launch'
 import { processStartedAfterRecord } from './process-start'
 import type { TaskToolCallResult } from './handlers'
 
@@ -428,6 +431,21 @@ function oneLineRefusal(message: string): string {
     .join(' ')
   return sanitizePublicPauseDetail(joined)
 }
+
+/** What a launch's captured output follows in a refusal's message. */
+const CAPTURED_OUTPUT = 'captured stderr:'
+
+/**
+ * What a refusal said, for telling whether it is the same one again: a launch's captured output without the line
+ * clocks, so that one that ended after the answer compares equal to one that ended before it.
+ */
+function refusalSaid(message: string): string {
+  const at = message.indexOf(CAPTURED_OUTPUT)
+  return (at < 0 ? message : message.slice(at)).replace(LINE_CLOCK, '')
+}
+
+/** A clock that begins a line: a driver line's time of day, a runner line's ISO time, either one also in brackets. */
+const LINE_CLOCK = /^\[?(?:\d{4}-\d{2}-\d{2}T)?\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\]? +/gm
 
 /** The prefix of the line the Engine runner writes when it stops a start itself. */
 const RUNNER_STOP_PREFIX = 'run-engine: '
@@ -1577,7 +1595,10 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const base = { task: task.id, message, refusedAt: at.toISOString() }
       if (wait === 'needs_change') {
         // The same refusal read again keeps what the batch already did for it: one comment, one question.
-        const same = previous?.class === 'needs_change' && previous.message === message ? previous : undefined
+        const same =
+          previous?.class === 'needs_change' && refusalSaid(previous.message) === refusalSaid(message)
+            ? previous
+            : undefined
         recordStartRefusal(deps.runtimeDir, scope, {
           ...base,
           class: 'needs_change',
@@ -1743,11 +1764,12 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       if (hostPaused()) return { task: task.id, outcome: 'held_by_pause' }
       const claim = recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const madeAt = nowDate().getTime()
-      const result = await deps.startHandler(
+      const result: TaskStartAnswer = await deps.startHandler(
         { tranche: named.batch.tranche, id: named.task.id },
         batchCaller(named.batch.tranche)
       )
       if (!result.ok) {
+        forgetLaunch(task)
         const refused = await refuseDispatch(
           task,
           result.error.kind,
@@ -1763,11 +1785,16 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         }
         return refused
       }
-      forgetRecordedRefusal(task)
-      const held = readStartRefusal(deps.runtimeDir, scope, task.id)
-      releaseStartRefusal(task)
-      answerStartRefusal(task, held)
+      // A replayed start launched nothing: it leads to no run, so nothing is released or answered for it.
       if (!result.result.started) return { task: task.id, outcome: 'already_claimed' }
+      // A process still coming up has shown no run: its refusal and question wait until the task has one. A
+      // continuation is of a run that began, so it releases them now, as a confirmed start does.
+      if (!keepLaunch(task, continuation ? undefined : result.launched)) {
+        forgetRecordedRefusal(task)
+        const held = readStartRefusal(deps.runtimeDir, scope, task.id)
+        releaseStartRefusal(task)
+        answerStartRefusal(task, held)
+      }
       // Only an answer that this call started the run marks it: from here the batch merges it, and the run does not.
       if (everyPlan) markStarted(task)
       startTimes.push(madeAt)
@@ -1789,6 +1816,78 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         error,
         (error as HandedStartRecord | null)?.startRecord
       )
+    } finally {
+      lock.release()
+    }
+  }
+
+  /** Keeps the launch beside the task's claim, or drops the one kept. Returns whether a launch is now kept. */
+  function keepLaunch(task: BatchTask, launch: TaskStartAnswer['launched']): boolean {
+    try {
+      recordDispatchLaunch(deps.runtimeDir, scope, task.id, launch ?? null)
+      return launch !== undefined
+    } catch (error) {
+      log(`task ${task.id}: the launch could not be kept: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
+  const forgetLaunch = (task: BatchTask): void => void keepLaunch(task, undefined)
+
+  /** The launch kept beside the task's claim, or undefined when there is none or the claim cannot be read. */
+  function keptLaunch(task: BatchTask) {
+    try {
+      return readDispatchClaim(deps.runtimeDir, scope, task.id)?.launch
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Whether the task has a run. A process or a start claim that is only coming up is none. */
+  function hasRun(task: BatchTask): boolean {
+    const named = own(task)
+    const run = deps.readRun(named.task, named.batch)
+    if (hasRunOnThisHost(run) && run.comingUp !== true) return true
+    return (
+      (deps.driverLockAlive?.(named.task) ?? driverLockHoldsLiveDriver(task.issue, deps.runtimeDir)) ||
+      (deps.engineRunInFlight?.(named.task) ?? engineRunInFlightOnThisHost(task.issue, deps.runtimeDir))
+    )
+  }
+
+  /**
+   * The start that was answered as started, read before the task starts again. `live`: its process may still be
+   * coming up, so nothing starts. A dispatch outcome: it ended with an error text, which is now a refused start.
+   * Null: there is none to tell, and the task is read as any other.
+   */
+  async function readEndedLaunch(task: BatchTask): Promise<DispatchOutcome | 'live' | null> {
+    if (!keptLaunch(task)) return null
+    const lock = acquireDispatchLock(deps.runtimeDir, scope, task.id, deps.isPidAlive)
+    if (!lock) return 'live'
+    try {
+      const launch = keptLaunch(task)
+      if (!launch) return null
+      // A process that answers but cannot be identified is taken for the launched one, never for an ended start.
+      if (
+        isDriverPidAlive(launch.pid) &&
+        (claimLaunchIsAlive(launch, isDriverPidAlive, getProcessSnapshot) || getProcessSnapshot(launch.pid) === null)
+      ) {
+        return 'live'
+      }
+      const said = hasRun(task) ? '' : readCapturedStderr(launch.errorPath, launch.errorFrom)
+      if (said === '') {
+        forgetLaunch(task)
+        return null
+      }
+      const named = own(task)
+      const outcome = await refuseDispatch(
+        task,
+        'infrastructure',
+        `task_start: ${named.batch.tranche}/${named.task.id} ended after it was answered as started${said}`,
+        'returned'
+      )
+      // Dropped only once the refusal is kept: a process replaced in between reads the same text again.
+      forgetLaunch(task)
+      return outcome
     } finally {
       lock.release()
     }
@@ -2041,27 +2140,56 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         return !quiet && task && disposition.kind === 'stopped' ? [holdExhaustedTask(task)] : []
       })
     )
-    return Promise.all(
+    const outcomes = await Promise.all(
       decisions.flatMap(({ id, disposition }) => {
         const task = byId.get(id)
         if (!task) return []
-        if (disposition.kind === 'paused' && disposition.startRefused) return []
-        // A stopped task keeps the refusal it holds: only a live run of it, a merge or a pause releases that.
-        if (['merged', 'cancelled', 'running', 'published', 'paused'].includes(disposition.kind)) {
+        if (disposition.kind === 'paused' && disposition.startRefused) {
+          return taken.has(id) ? [] : [startOrReadEnded(task, disposition, checkoutDigest, quiet)]
+        }
+        // A stopped task keeps the refusal it holds: only a live run of it, a merge or a pause releases that. One
+        // whose kept launch led to the run that stopped releases it too.
+        const launched = keptLaunch(task) !== undefined
+        if (
+          ['merged', 'cancelled', 'running', 'published', 'paused'].includes(disposition.kind) ||
+          (disposition.kind === 'stopped' && launched)
+        ) {
+          // Running by a launched process alone is no run yet: what the batch already told a person stays.
+          if (disposition.kind === 'running' && !hasRun(task)) return []
           const held = readStartRefusal(deps.runtimeDir, scope, task.id)
           releaseStartRefusal(task)
+          forgetLaunch(task)
           // The task got past its start: a later refusal of it is a new one.
           forgetRecordedRefusal(task)
-          if (held?.issueOnly) answerStartRefusal(task, held)
+          if (held?.issueOnly || (launched && disposition.kind !== 'cancelled')) answerStartRefusal(task, held)
           return []
         }
-        if (disposition.kind !== 'ready' || taken.has(id)) return []
-        observe(task, 'ready', 'ready to dispatch')
-        // A refused start waits for what refused it to change: no start call, no code host read, no dispatch outcome.
-        if (startIsHeld(task, checkoutDigest)) return []
-        return [dispatch(task, true)]
+        if (taken.has(id)) return []
+        return [startOrReadEnded(task, disposition, checkoutDigest, quiet)]
       })
     )
+    return outcomes.filter((outcome) => outcome !== null)
+  }
+
+  /** One task that may start: an ended launch of it is told first, and only then is it started. */
+  async function startOrReadEnded(
+    task: BatchTask,
+    disposition: TaskDisposition,
+    checkoutDigest: () => string,
+    quiet: boolean
+  ): Promise<DispatchOutcome | null> {
+    const mayStart = disposition.kind === 'ready'
+    const waits =
+      disposition.kind === 'waiting_capacity' || (disposition.kind === 'paused' && disposition.startRefused === true)
+    if (!mayStart && !waits) return null
+    if (mayStart) observe(task, 'ready', 'ready to dispatch')
+    if (!quiet) {
+      const ended = await readEndedLaunch(task)
+      if (ended !== null) return ended === 'live' ? null : ended
+    }
+    // A refused start waits for what refused it to change: no start call, no code host read, no dispatch outcome.
+    if (!mayStart || startIsHeld(task, checkoutDigest)) return null
+    return dispatch(task, true)
   }
 
   /**
@@ -2615,7 +2743,8 @@ function readRunStateOnThisHost(
         driverLive: true,
         publishedRound:
           (newestPublication(root, task.issue) ?? newestEnginePublication(root, task.issue))?.round ?? null,
-        pause: null
+        pause: null,
+        ...(state.kind === 'starting' ? { comingUp: true as const } : {})
       }
     case 'published':
       return { recorded: true, driverLive: false, publishedRound: state.round, pause: null }

@@ -42,8 +42,11 @@ export function launchSelfDetached(argv: string[], stdio: StdioOptions): ChildPr
  */
 export type LaunchResult =
   | { status: 'confirmed'; pid: number | null }
-  | { status: 'starting'; pid: number | null }
+  | { status: 'starting'; pid: number | null; errorText?: CapturedErrorText }
   | { status: 'exited'; error: Error; unrecorded?: true }
+
+/** Where one launch's own part of a captured stderr file begins. */
+export type CapturedErrorText = { path: string; from: number }
 
 /** The size of a captured stderr file now, or zero when it does not exist: the offset a launch notes before it starts. */
 export function capturedStderrSize(path: string): number {
@@ -113,7 +116,11 @@ export function waitForLiveDriver(
       // The run is alive and must outlive this process — unref only now, never
       // before the race is decided, so a premature exit is still observed.
       child.unref()
-      resolve({ status, pid: child.pid ?? null })
+      const pid = child.pid ?? null
+      // Only a launch still coming up can end later with nobody waiting on it: say where its own error text begins.
+      resolve(
+        status === 'starting' ? { status, pid, errorText: { path: stderrPath, from: stderrOffset } } : { status, pid }
+      )
     }
     const finishDead = (reason: string) => {
       if (settled) return
