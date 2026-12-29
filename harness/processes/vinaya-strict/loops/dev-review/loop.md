@@ -320,7 +320,7 @@ with `git merge --abort`, the branch stays as it was, and the turn's prompt
 leads with the conflict re-entry's text naming the conflicting files
 (`renderConflictPrompt`). A branch already holding the tip, a dirty worktree and
 an unreadable tip merge nothing. The driver never merges during a turn, and
-never rebases, resets, stashes or force-pushes for this merge.
+never rebases, resets, stashes or force-pushes for this merge. The one reset made before it is the way back after a stopped lease push (below).
 
 **A conflicting merge the Developer's sandbox cannot start stays open.** The
 Developer's sandbox refuses git, too, several of its agent's own configuration
@@ -1745,8 +1745,11 @@ hook runs. A Developer publication can also settle the same effect. A missing or
 different ref, an unreadable repository, or missing push proof leaves visible
 uncertainty and keeps the local commit and its started effect available for
 a later read.
-A plain push whose git process is gone and was stopped during its pre-push hook sent nothing, so it is retried with that hook, or a new commit goes on top; a lease push, a running process or a trace naming no process stays uncertain.
+A push whose git process is gone and was stopped during its pre-push hook sent nothing, with a lease or without; a running process or a trace naming no process stays uncertain. A plain push is retried with that hook, or a new commit goes on top.
+The rebased commit of a lease push is not pushed again: after a stopped push with a lease the branch goes back to its commit before the rebase, and the next publication starts over.
+The commit before the rebase is written to the task's control files before that push starts, and removed once the push landed or the branch went back. The step stands before the merge of the default branch that opens a Developer turn (`mergeMovedDefaultBranchReport`), so the default branch is merged into the old commit and the publication after it is a plain one. It goes back only while the worktree is at the very commit the stopped push named, keeping uncommitted changes (`git reset --keep`); a changed file in the way, or a remote branch that cannot be read, stops the run. A push that left no record of the earlier commit, a remote that holds the rebased commit and a commit made on top of it read as before. A remote branch that moved keeps its commit: the publication that follows is refused.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:if (pid !== undefined && !isPidAlive(Number.parseInt(pid, 16))) return 'interrupted' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:function goBackAfterStoppedLeasePush(scope: LivePublicationScope): void { -->
 The reconciliation makes one ref read
 under the Engine's existing bounded connection retry. An explicit hook or lease
 refusal retains its own result.

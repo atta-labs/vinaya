@@ -31,6 +31,7 @@ import {
   controllerGitAuthEntries,
   continuedPublicationOrigin,
   continuedPublicationRuntime,
+  engineLiveDevToolsContext,
   publicationReadyPolicies,
   publicationHookExtras,
   publicationRepository,
@@ -52,6 +53,7 @@ import {
   defaultReadMergedDefaultCommit,
   defaultRebaseOntoDefaultTip,
   defaultReadDefaultBranchTip,
+  defaultRestoreWorktreeHead,
   ownChangesRangeBase,
   readTaskSurface
 } from '@harness/workflow/loops/dev-review/driver/git-defaults'
@@ -82,6 +84,8 @@ import {
   PushHookRefusal,
   pushTraceProof,
   type LiveDeveloperContextParams,
+  type LivePublicationScope,
+  mergeMovedDefaultBranchReport,
   mergeInProgress,
   publishDeveloperTurn,
   pushedCommitRangeBase
@@ -617,8 +621,8 @@ describe('the push trace proof', () => {
     expect(pushTraceProof(cutOff('root'), 'branch-push', gone)).toBeNull()
   })
 
-  test('a lease push stopped during its pre-push hook proves nothing', () => {
-    expect(pushTraceProof(cutOff(ROOT_SID), 'branch-lease-push', gone)).toBeNull()
+  test('a lease push stopped during its pre-push hook sent nothing, and a trace of no named push proves nothing', () => {
+    expect(pushTraceProof(cutOff(ROOT_SID), 'branch-lease-push', gone)).toBe('interrupted')
     expect(pushTraceProof(cutOff(ROOT_SID), undefined, gone)).toBeNull()
   })
 
@@ -650,6 +654,276 @@ describe('the push trace proof', () => {
     expect(pushTraceProof(join(runtimeRoot, 'missing-trace.jsonl'))).toBeNull()
   })
 })
+
+/**
+ * A real repository with a remote, where the default branch moves a protected path during a turn and the hook of the
+ * lease push that follows the rebase kills its own git process, as a restart of the computer would.
+ */
+async function withStoppedLeasePush(run: (scene: Awaited<ReturnType<typeof stoppedScene>>) => Promise<void>) {
+  await withPublicationLaunch(runtimeRoot, 'claude', async () => {
+    const hold = mkdtempSync(join(tmpdir(), 'live-stopped-lease-'))
+    try {
+      await run(await stoppedScene(hold))
+    } finally {
+      rmSync(hold, { recursive: true, force: true })
+    }
+  })
+}
+
+async function stoppedScene(hold: string) {
+  const remote = join(hold, 'remote.git')
+  const root = join(hold, 'repo')
+  mkdirSync(remote)
+  mkdirSync(root)
+  fixtureGit(remote, 'init', '-q', '--bare', '-b', 'main')
+  const git = (...args: string[]) => fixtureGit(root, ...args)
+  const write = (path: string, content: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), content)
+  }
+  const commit = (message: string) => {
+    git('add', '-A')
+    git('commit', '-q', '-m', message)
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 't')
+  git('config', 'user.email', 't@t')
+  git('config', 'commit.gpgsign', 'false')
+  git('config', 'core.hooksPath', '.git/hooks')
+  const hook = (body: string) =>
+    writeFileSync(join(root, '.git', 'hooks', 'pre-push'), `#!/bin/sh\n${body}\n`, { mode: 0o700 })
+  hook('exit 0')
+  write('.mcp.json', 'one\n')
+  write(OWN, 'one\n')
+  commit('Chore: first')
+  git('push', '-q', remote, 'main')
+  git('checkout', '-q', '-b', BRANCH)
+  write(OWN, 'pushed\n')
+  const pushed = commit('Feat(cli): pushed work')
+  git('push', '-q', remote, BRANCH)
+  write(OWN, 'unpushed\n')
+  const before = commit('Feat(cli): unpushed work')
+
+  const moveDefault = (content: string) => {
+    git('checkout', '-q', 'main')
+    write('.mcp.json', content)
+    const tip = commit('Chore: the default branch moves a protected path')
+    git('push', '-q', remote, 'main')
+    git('checkout', '-q', BRANCH)
+    return tip
+  }
+  const head = () => git('rev-parse', 'HEAD')
+  const remoteHead = () => git('ls-remote', remote, `refs/heads/${BRANCH}`).split(/\s+/)[0] ?? null
+  const holds = (ancestor: string) =>
+    spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', ancestor, 'HEAD']).status === 0
+  const record = join(taskControlDir(runtimeRoot, 8), 'lease-push-before-rebase.json')
+  const recordedAtPush: boolean[] = []
+  let tip = ''
+  const deps = {
+    ...fakeDeps(makeWorld()),
+    readWorktreeHead: head,
+    readUnpushedWorkDetail,
+    gitMergeBase: async () => git('merge-base', 'HEAD', 'main'),
+    gitIsAncestor: (ancestor: string, of: string) =>
+      spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', ancestor, of]).status === 0,
+    // The default branch's protected path shows as a change only until the branch holds the tip that moved it.
+    gitWorktreeChangedPaths: () => (holds(tip) ? [OWN] : ['.mcp.json']),
+    classifyAgainstDefaultTip: () => ({ sameAsTip: [], mainDrift: ['.mcp.json'], taskChanged: [] }),
+    readDefaultBranchTip: () => defaultReadDefaultBranchTip(remote),
+    rebaseOntoDefaultTip: defaultRebaseOntoDefaultTip,
+    restoreWorktreeHead: defaultRestoreWorktreeHead,
+    mergeDefaultTip: (worktree: string, at: string) => defaultMergeDefaultTip(worktree, at, remote)
+  }
+  const session = () =>
+    engineLiveDevToolsContext({
+      enginePublication: {
+        remoteUrl: remote,
+        readHead: remoteHead,
+        push: (input, tracePath, lease) => {
+          recordedAtPush.push(existsSync(record))
+          pushBranchClassified(root, input.branch, lease, { remoteUrl: remote, sha: input.sha, tracePath })
+        }
+      },
+      branch: BRANCH,
+      worktreePath: root,
+      task: 8,
+      runtimeDir: runtimeRoot,
+      agent: 'claude',
+      repo: null,
+      round: () => 1,
+      deps,
+      readContinuation: () => null,
+      generatedOutputs: { produce: () => ({ ok: true, committed: null }), verify: () => new Set<string>() }
+    })
+  const scope: LivePublicationScope = {
+    d: deps,
+    task: 8,
+    branch: BRANCH,
+    repo: null,
+    worktree: root,
+    runtimeRoot,
+    loopLogPath: join(runtimeRoot, 'driver.log'),
+    state: createLivePublicationState(null),
+    agent: 'claude'
+  }
+
+  /** A turn during which the default branch moves and the lease push is killed inside its hook. */
+  const stop = async () => {
+    const first = session()
+    await first.beginTurn()
+    tip = moveDefault('two\n')
+    hook('kill -9 $PPID')
+    const result = await first.context.publishChanges(HEADER)
+    hook('exit 0')
+    expect(result).toMatchObject({ ok: false, error: { effectState: 'uncertain' } })
+    const rebased = head()
+    expect(rebased).not.toBe(before)
+    expect(remoteHead()).toBe(pushed)
+    return rebased
+  }
+  return {
+    remote,
+    root,
+    git,
+    write,
+    commit,
+    hook,
+    head,
+    remoteHead,
+    record,
+    recordedAtPush,
+    pushed,
+    before,
+    session,
+    scope,
+    stop,
+    moveAgain: () => {
+      tip = moveDefault('three\n')
+      return tip
+    },
+    tip: () => tip,
+    /** The record's push trace, rewritten. */
+    rewriteTrace: (change: (trace: string, rootSid: string) => string) => {
+      const { trace } = JSON.parse(readFileSync(record, 'utf8')) as { trace: string }
+      const text = readFileSync(trace, 'utf8')
+      const sid = (JSON.parse(text.split('\n')[0]!) as { sid: string }).sid
+      writeFileSync(trace, change(text, sid))
+    }
+  }
+}
+
+describe('a stopped push with a lease', () => {
+  for (const movedAgain of [false, true]) {
+    test(`goes back before the turn and the publication lands${movedAgain ? ', the default branch moved again' : ''}`, () =>
+      withStoppedLeasePush(async (scene) => {
+        await scene.stop()
+        const tip = movedAgain ? scene.moveAgain() : scene.tip()
+        const next = scene.session()
+        expect(await next.beginTurn()).toEqual({ conflictFiles: null })
+        expect(scene.git('rev-parse', 'HEAD^1')).toBe(scene.before)
+        expect(scene.git('rev-parse', 'HEAD^2')).toBe(tip)
+        expect(existsSync(scene.record)).toBe(false)
+        const merged = scene.head()
+        expect(await next.context.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: merged } })
+        expect(scene.remoteHead()).toBe(merged)
+      }))
+  }
+
+  test('keeps uncommitted changes when the branch goes back', () =>
+    withStoppedLeasePush(async (scene) => {
+      await scene.stop()
+      scene.write(OWN, 'uncommitted\n')
+      scene.write('notes/untracked.txt', 'untracked\n')
+      await scene.session().beginTurn()
+      expect(scene.head()).toBe(scene.before)
+      expect(readFileSync(join(scene.root, OWN), 'utf8')).toBe('uncommitted\n')
+      expect(readFileSync(join(scene.root, 'notes/untracked.txt'), 'utf8')).toBe('untracked\n')
+    }))
+
+  test('stops when a changed file stands in the way of going back', () =>
+    withStoppedLeasePush(async (scene) => {
+      const rebased = await scene.stop()
+      scene.write('.mcp.json', 'uncommitted\n')
+      await expect(scene.session().beginTurn()).rejects.toThrow('without losing changed files')
+      expect(scene.head()).toBe(rebased)
+      expect(readFileSync(join(scene.root, '.mcp.json'), 'utf8')).toBe('uncommitted\n')
+    }))
+
+  test('overwrites nothing when the remote branch moved', () =>
+    withStoppedLeasePush(async (scene) => {
+      await scene.stop()
+      const other = scene.git('commit-tree', `${scene.pushed}^{tree}`, '-p', scene.pushed, '-m', 'other')
+      scene.git('push', '-q', '--no-verify', scene.remote, `${other}:refs/heads/${BRANCH}`)
+      const next = scene.session()
+      await next.beginTurn()
+      expect(scene.git('rev-parse', 'HEAD^1')).toBe(scene.before)
+      expect(await next.context.publishChanges(HEADER)).toMatchObject({
+        ok: false,
+        error: { check: 'task-branch-push' }
+      })
+      expect(scene.remoteHead()).toBe(other)
+    }))
+
+  test('takes nothing back when the remote holds the rebased commit', () =>
+    withStoppedLeasePush(async (scene) => {
+      const rebased = await scene.stop()
+      scene.git('push', '-q', '--no-verify', '--force', scene.remote, `${rebased}:refs/heads/${BRANCH}`)
+      await expect(scene.session().beginTurn()).rejects.toThrow('no successful hook proof')
+      mergeMovedDefaultBranchReport(scene.scope)
+      expect(scene.head()).toBe(rebased)
+    }))
+
+  test('takes nothing back under a commit made on top of the rebased one', () =>
+    withStoppedLeasePush(async (scene) => {
+      await scene.stop()
+      scene.write(OWN, 'on top\n')
+      const top = scene.commit('Feat(cli): on top')
+      mergeMovedDefaultBranchReport(scene.scope)
+      expect(scene.head()).toBe(top)
+    }))
+
+  const asToday: Record<string, (scene: Awaited<ReturnType<typeof stoppedScene>>) => void> = {
+    'a running process': (scene) =>
+      scene.rewriteTrace((trace, sid) =>
+        trace.replaceAll(sid, sid.replace(/-P[0-9a-f]+$/i, `-P${process.pid.toString(16).padStart(8, '0')}`))
+      ),
+    'a hook that ended': (scene) =>
+      scene.rewriteTrace(
+        (trace, sid) => `${trace}\n${JSON.stringify({ event: 'child_exit', sid, child_id: hookChild(trace), code: 0 })}`
+      ),
+    'a commit before the rebase that was not written down': (scene) => rmSync(scene.record)
+  }
+  for (const [name, change] of Object.entries(asToday)) {
+    test(`reads as before with ${name}`, () =>
+      withStoppedLeasePush(async (scene) => {
+        const rebased = await scene.stop()
+        change(scene)
+        await expect(scene.session().beginTurn()).rejects.toThrow('interrupted publication')
+        mergeMovedDefaultBranchReport(scene.scope)
+        expect(scene.head()).toBe(rebased)
+      }))
+  }
+
+  test('leaves no record after a landed push, and wrote it before the push', () =>
+    withStoppedLeasePush(async (scene) => {
+      const turn = scene.session()
+      await turn.beginTurn()
+      scene.moveAgain()
+      expect(await turn.context.publishChanges(HEADER)).toMatchObject({ ok: true })
+      expect(scene.recordedAtPush).toEqual([true])
+      expect(existsSync(scene.record)).toBe(false)
+    }))
+})
+
+/** The id of the pre-push hook's child in a push trace. */
+function hookChild(trace: string): number | undefined {
+  return trace
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { child_class?: string; child_id?: number })
+    .find((event) => event.child_class === 'hook')?.child_id
+}
 
 describe('a push that changes workflow files while a draft is open', () => {
   function publish(changed: string[], find: () => number | null) {
