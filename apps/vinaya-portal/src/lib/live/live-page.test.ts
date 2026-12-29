@@ -6,7 +6,16 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { boardState, livePulse, pulseText } from './board'
 import { liveScreens } from './screens'
-import { nextReadIn, NO_READS, sinceText, STALE_MS, standingOf, UPDATE_GRACE_MS, updatingSince } from './standing'
+import {
+  nextReadIn,
+  NO_READS,
+  sinceText,
+  STALE_MS,
+  standingOf,
+  UPDATE_GRACE_MS,
+  UPDATING_AFTER_MS,
+  updatingSince
+} from './standing'
 import { ACTIVE_MS, liveStatusOf } from './status'
 import { createTerminalReader } from './terminal-reader'
 import { LIVE_REPOSITORY_ID, type LivePicture } from './wire'
@@ -40,6 +49,15 @@ describe('standingOf', () => {
     expect(standingOf({ picture: held, failure: 'unreachable', failures: 2 }, NOW)).toBe('offline')
     const old = { picture: held, failure: null, failures: 0 }
     expect(standingOf(old, NOW + STALE_MS, NOW)).toBe('offline')
+  })
+
+  it('calls a picture the CDN hands out while the server is still reading being updated, not live', () => {
+    const reads = { picture: picture([]), failure: null, failures: 0 }
+    expect(standingOf(reads, NOW + UPDATING_AFTER_MS - 1)).toBe('live')
+    for (const age of [UPDATING_AFTER_MS, 20_000, 30_000]) {
+      const since = updatingSince(reads, NOW + age, null)
+      expect(standingOf(reads, NOW + age, since)).toBe('updating')
+    }
   })
 
   it('returns to live from being updated once a fresh picture arrives', () => {

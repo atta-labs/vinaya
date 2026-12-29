@@ -13,46 +13,30 @@ const store = globalThis as { [KEY]?: LiveStatistics }
  */
 const remember: Remember = (key, make) => unstable_cache(make, ['live-statistics', key], { revalidate: false })()
 
-/* Each interval takes the first whole reading saved in it. Short intervals keep recent answers closer to the last
-   read. Wider intervals cover a day, including across an interval boundary, without extending the search. */
-const RECENT_MS = 60_000
-const HISTORY_MS = 2 * 60 * 60_000
-const LOOK_BACK = 18
-const HISTORY_ENTRIES = KEPT_MS / HISTORY_MS + 1
-const WINDOWS = [
-  { width: RECENT_MS, entries: LOOK_BACK - HISTORY_ENTRIES },
-  { width: HISTORY_MS, entries: HISTORY_ENTRIES }
-]
+/* One entry for each answer, which a later whole reading replaces. To a caller that finds the entry older than its
+   `revalidate` seconds, the cache hands back the old value, runs the caller's callback behind it and stores what that
+   returns: so a save asks with the shortest time there is, and a load with `false`, which never replaces. */
+const REPLACE_AFTER_S = 1
 
-function keptAt(key: string, width: number, slot: number, value?: KeptReply): Promise<KeptReply> {
+function keptEntry(key: string, revalidate: number | false, value?: KeptReply): Promise<KeptReply> {
   // Next includes the callback's source in the key. Both paths must use this same function.
   return unstable_cache(
     async () => {
       if (value === undefined) throw new Error('nothing kept')
       return value
     },
-    ['live-statistics-whole-v2', key, String(width), String(slot)],
-    { revalidate: false }
+    ['live-statistics-whole-v3', key],
+    { revalidate }
   )()
 }
 
 export const keep: Keep = {
   async load(key, now) {
-    const found = await Promise.all(
-      WINDOWS.flatMap(({ width, entries }) =>
-        Array.from({ length: entries }, (_, back) =>
-          keptAt(key, width, Math.floor(now / width) - back).catch(() => null)
-        )
-      )
-    )
-    let newest: KeptReply | null = null
-    for (const entry of found) {
-      if (entry && now - entry.at <= KEPT_MS && (newest === null || entry.at > newest.at)) newest = entry
-    }
-    return newest
+    const found = await keptEntry(key, false).catch(() => null)
+    return found && now - found.at <= KEPT_MS ? found : null
   },
-  async save(key, now, kept) {
-    await Promise.allSettled(WINDOWS.map(async ({ width }) => keptAt(key, width, Math.floor(now / width), kept)))
+  async save(key, _now, kept) {
+    await keptEntry(key, REPLACE_AFTER_S, kept)
   }
 }
 

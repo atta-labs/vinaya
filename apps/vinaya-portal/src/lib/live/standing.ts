@@ -6,7 +6,15 @@ import type { LiveFailure, LivePicture } from './wire'
 export const PICTURE_EVERY_MS = 4_000
 /** Time to the next read after one, two, three… failures in a row; the last repeats. */
 const AFTER_FAILURE_MS = [4_000, 8_000, 15_000, 30_000, 60_000] as const
-/** A picture read longer ago than this is no longer called live, whatever the last request said. */
+/**
+ * A picture this old is no longer called live on this page: it is past the few seconds that reading every
+ * `PICTURE_EVERY_MS` through the CDN takes, so the server has not brought it up to date yet.
+ */
+export const UPDATING_AFTER_MS = 15_000
+/**
+ * The age at which the "Live" link calls the Log down, and until which this page leaves on screen as read a picture the
+ * server says it is not following.
+ */
 export const STALE_MS = 45_000
 /** How long an old picture can show as being updated before the page calls it offline. */
 export const UPDATE_GRACE_MS = 45_000
@@ -38,7 +46,7 @@ export function nextReadIn(failures: number): number {
 
 /** The first time this page saw a picture age out. Further old replies do not restart the wait. */
 export function updatingSince({ picture }: LiveReads, now: number, since: number | null): number | null {
-  return picture !== null && now - picture.readAt >= STALE_MS ? (since ?? now) : null
+  return picture !== null && now - picture.readAt >= UPDATING_AFTER_MS ? (since ?? now) : null
 }
 
 export function standingOf(
@@ -48,11 +56,12 @@ export function standingOf(
 ): Standing {
   if (failure === 'not-configured') return 'unavailable'
   if (picture === null) return failure === null ? 'loading' : 'offline'
-  // One failed read is not yet an outage: the picture on screen is a few seconds old.
-  const fresh = now - picture.readAt < STALE_MS
+  // One failed read is not yet an outage: the picture on screen may be a few seconds old.
   if (failures >= 2) return 'offline'
-  if (fresh) return 'live'
-  return picture.repository.status.live && now - (since ?? now) < UPDATE_GRACE_MS ? 'updating' : 'offline'
+  const age = now - picture.readAt
+  if (age < UPDATING_AFTER_MS) return 'live'
+  if (!picture.repository.status.live) return age < STALE_MS ? 'live' : 'offline'
+  return now - (since ?? now) < UPDATE_GRACE_MS ? 'updating' : 'offline'
 }
 
 /** `4s`, `12m`, `3h`, `2d`: how long ago a time was; a time ahead of this device's clock reads as now. */

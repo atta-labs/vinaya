@@ -419,20 +419,42 @@ describe('the last whole figures', () => {
 })
 
 describe('the shared data cache after a day without visits', () => {
-  const entries = new Map<string, string>()
+  const entries = new Map<string, { body: string; at: number }>()
   const asked: string[] = []
+  const cacheClock = { now: 0 }
   mock.module('server-only', () => ({}))
   mock.module('next/cache', () => ({
-    unstable_cache: (make: () => Promise<unknown>, parts: string[]) => async () => {
-      const key = `${make.toString()} ${JSON.stringify(parts)}`
-      asked.push(key)
-      const entry = entries.get(key)
-      if (entry !== undefined) return JSON.parse(entry) as unknown
-      const value = await make()
-      entries.set(key, JSON.stringify(value))
-      return value
-    }
+    // As the data cache does: an entry older than the caller's `revalidate` is handed back, then replaced.
+    unstable_cache:
+      (make: () => Promise<unknown>, parts: string[], { revalidate }: { revalidate: number | false }) =>
+      async () => {
+        const key = `${make.toString()} ${JSON.stringify(parts)}`
+        asked.push(key)
+        const write = async () => {
+          const value = await make()
+          entries.set(key, { body: JSON.stringify(value), at: cacheClock.now })
+          return value
+        }
+        const entry = entries.get(key)
+        if (entry === undefined) return write()
+        if (revalidate !== false && cacheClock.now - entry.at > revalidate * 1000) await write()
+        return JSON.parse(entry.body) as unknown
+      }
   }))
+
+  it('keeps the later of two whole readings, however close, and finds it a day after a visit-free morning', async () => {
+    const { keep } = await import('./statistics-server')
+    const early = Date.UTC(2026, 11, 28, 8, 1)
+    const reading = (at: number): KeptReply => ({ at, findings: { readAt: String(at) } }) as unknown as KeptReply
+    for (const at of [early, early + 30_000, Date.UTC(2026, 11, 28, 9, 59)]) {
+      cacheClock.now = at
+      await keep.save('findings:30d', at, reading(at))
+      expect((await keep.load('findings:30d', at))?.at).toBe(at)
+    }
+    asked.length = 0
+    expect((await keep.load('findings:30d', early + 24 * 60 * 60_000 + 60_000))?.at).toBe(cacheClock.now)
+    expect(asked).toHaveLength(1)
+  })
 
   for (const key of ['', 'findings:7d']) {
     it(`finds ${key || 'figures'} after a day without visits in at most eighteen cache reads`, async () => {
@@ -441,6 +463,7 @@ describe('the shared data cache after a day without visits', () => {
       const at = now - 23 * 60 * 60_000
       const first = harness({ keep })
       first.state.now = at
+      cacheClock.now = at
       await first.statistics.read(BOARD)
       await first.statistics.settled()
       asked.length = 0
