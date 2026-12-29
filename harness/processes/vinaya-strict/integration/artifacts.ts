@@ -2356,9 +2356,9 @@ export function labelOps(): CreateLabelOp[] {
 const BRANCH_PROTECTION_NOTE = `Recommended (run yourself — vinaya never applies branch protection):
 
 A private repository needs a paid GitHub plan for this rule. Without it the
-hooks, the checks and the reviews still run, but GitHub lets anyone with write
-access merge a red pull request, and Vinaya's merge step does not wait for a
-check that is still running: keep factoryMode off and merge yourself.
+hooks, the checks and the reviews still run, and Vinaya's merge step waits
+until everything reported on the pull request has finished and passed. GitHub
+still lets anyone with write access merge a red pull request.
 
   gh api -X PUT repos/{owner}/{repo}/branches/main/protection --input - <<<'{
     "required_status_checks": {
