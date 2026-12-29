@@ -17,11 +17,14 @@ import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.
 import { boundaryAccount } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import { projectFieldFromBody } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
+import { buildInitOps } from '@harness/workflow/integration/artifacts.js'
 import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
 import {
   composeVibeBody,
   installShipDependencies,
   liveMarkCommand,
+  readRegisteredProjects,
   readShortRecord,
   readRequiredChecks,
   requiredChecksMessage,
@@ -2460,5 +2463,173 @@ describe('the For line of a shipped pull request', () => {
     const env = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: config }
     expect(await shippedForLine(env, 'codex')).toBe('Codex, model not known, together with a person')
     expect(await shippedForLine(env, 'claude', true)).toBe('a coding agent, model not known, together with a person')
+  })
+})
+
+/** Gives the world the files `vinaya init` writes, on the default branch, with the branch to ship on top of them. */
+function adoptInit(w: World): void {
+  const ops = buildInitOps({
+    owner: 'acme',
+    repo: 'app',
+    hookDir: '.husky',
+    selfHost: null,
+    ciSetup: null,
+    agents: new Set()
+  })
+  git(w.main, 'checkout', '--', 'README.md')
+  git(w.main, 'switch', 'main')
+  git(w.main, 'pull', '--ff-only', 'origin', 'main')
+  for (const op of ops) {
+    if (op.kind !== 'create-file' && op.kind !== 'managed-block') continue
+    mkdirSync(dirname(join(w.main, op.path)), { recursive: true })
+    writeFileSync(join(w.main, op.path), op.kind === 'create-file' ? op.content : `${op.body}\n`)
+  }
+  git(w.main, 'add', '.')
+  git(w.main, 'commit', '-m', 'adopt')
+  git(w.main, 'push', 'origin', 'main')
+  git(w.work, 'fetch', 'origin')
+  git(w.work, 'rebase', 'origin/main')
+}
+
+/** The blocking findings of the real whole-draft check on the draft the ship stored, run from the branch to ship. */
+async function wholeDraftBlocking(w: World): Promise<string[]> {
+  const bin = tempDir('vinaya-vibe-ship-gh-')
+  const config = Buffer.from(JSON.stringify({ principals: ['principal-login'] })).toString('base64')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh\nif [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${config}'; exit 0; fi\nexit 1\n`,
+    { mode: 0o755 }
+  )
+  const before = process.cwd()
+  const saved = { repo: process.env.VINAYA_REPO, github: process.env.GITHUB_REPOSITORY, path: process.env.PATH }
+  try {
+    process.env.PATH = `${bin}:${saved.path ?? ''}`
+    process.env.VINAYA_REPO = 'test-owner/test-repo'
+    process.env.GITHUB_REPOSITORY = 'test-owner/test-repo'
+    process.chdir(w.work)
+    const { checkDraft } = await import('@harness/workflow/tools/plan-draft/check.js')
+    const draft = w.drafts.get(vibeDraftName('feature/shine'))?.draft as PlanDraft
+    const report = await checkDraft(draft, {
+      milestoneSource: null,
+      readLabel: (name) => name === 'vinaya/vibe',
+      gate: { runIssueChecks: async () => [] },
+      readPeers: () => ({ ok: true, value: { peers: [], capHit: false } })
+    })
+    return [...report.tasks.flatMap((t) => t.findings), ...report.cross, ...report.coverage]
+      .filter((e) => e.severity !== 'warning')
+      .map((e) => `${e.check}: ${e.message}`)
+  } finally {
+    process.chdir(before)
+    process.env.PATH = saved.path
+    if (saved.repo === undefined) delete process.env.VINAYA_REPO
+    else process.env.VINAYA_REPO = saved.repo
+    if (saved.github === undefined) delete process.env.GITHUB_REPOSITORY
+    else process.env.GITHUB_REPOSITORY = saved.github
+  }
+}
+
+/** A world read by the real registry reader, on a repository the code host names `repository`. */
+function unregistered(repository: string | undefined = 'acme/My.App_2'): World {
+  const w = world({ brief: BRIEF.replace('**Project:** vinaya', '**Project:** my-app-2') })
+  w.deps.projects = readRegisteredProjects
+  w.deps.readRepository = () => repository
+  return w
+}
+
+function writeRegistry(w: World, rows: readonly string[]): void {
+  mkdirSync(join(w.work, '.vinaya'), { recursive: true })
+  writeFileSync(
+    join(w.work, '.vinaya', 'projects.md'),
+    ['## Registry', '', '| Project | Path | Specs | State |', '| --- | --- | --- | --- |', ...rows, ''].join('\n')
+  )
+}
+
+const storedBody = (w: World) => w.drafts.get(vibeDraftName('feature/shine'))?.draft.tasks[0]?.body ?? ''
+
+describe('vibe ship in a repository without a registered project', () => {
+  it('drafts the files init writes under the repository name, passes the whole-draft check and keeps the name', async () => {
+    const w = unregistered()
+    adoptInit(w)
+    expect(existsSync(join(w.work, '.vinaya', 'projects.md'))).toBe(false)
+    const first = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(first.kind, first.message).toBe('stopped')
+    expect(storedBody(w)).toContain('**Project:** my-app-2\n')
+    expect(await wholeDraftBlocking(w)).toEqual([])
+    const approved = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(approved.kind, approved.message).toBe('opened')
+    expect(w.issues.get(ISSUE)?.body).toContain('**Project:** my-app-2\n')
+    commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    const again = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(again.kind, again.message).toBe('updated')
+    expect(w.issues.get(ISSUE)?.body).toContain('**Project:** my-app-2\n')
+  })
+
+  it('takes the repository name when the registry file holds no project row', async () => {
+    const w = unregistered()
+    writeRegistry(w, [])
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(storedBody(w)).toContain('**Project:** my-app-2\n')
+  })
+
+  for (const [name, repository] of [
+    ['cannot be read', undefined],
+    ['holds no letter or digit', 'acme/._']
+  ] as const) {
+    it(`refuses before any Planner when the repository name ${name}`, async () => {
+      const w = unregistered()
+      w.deps.readRepository = () => repository
+      const result = await runVibeShip({ agent: 'claude' }, w.deps)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain('name could not be read')
+      expect(w.calls).toEqual([])
+      expect(w.toolsCalled).toEqual([])
+    })
+  }
+
+  for (const [name, command, carriesSource] of [
+    ['an adopter', 'vinaya init product <name> --path <folder>', false],
+    ['the CLI source repository', 'bun apps/cli/src/index.ts init product <name> --path <folder>', true]
+  ] as const) {
+    it(`in ${name}, refuses paths no registered project owns before any Planner, naming them and the command`, async () => {
+      const w = unregistered()
+      writeRegistry(w, ['| other | `tools` | `specs` | none |'])
+      if (carriesSource) {
+        writeFileSync(join(w.work, 'package.json'), JSON.stringify({ workspaces: ['apps/cli'] }))
+        writeFileSync(join(w.work, 'apps', 'cli', 'package.json'), JSON.stringify({ name: '@attalabs/vinaya' }))
+        mkdirSync(join(w.work, 'apps', 'cli', 'src'))
+        writeFileSync(join(w.work, 'apps', 'cli', 'src', 'index.ts'), '')
+      }
+      let reads = 0
+      w.deps.readRepository = () => {
+        reads++
+        return 'acme/app'
+      }
+      const result = await runVibeShip({ agent: 'claude' }, w.deps)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain('`NOTES.md`, `apps/cli/glow.ts`, `src/feature.ts`')
+      expect(result.message).toContain(`with \`${command}\` and commit it`)
+      expect(reads).toBe(0)
+      expect(w.calls).toEqual([])
+      expect(w.toolsCalled).toEqual([])
+      expect(w.drafts.size).toBe(0)
+    })
+  }
+
+  it('writes a name holding a digit in backticks in the pull request, on the first ship and a later one', async () => {
+    const w = unregistered()
+    const texts: string[] = []
+    await shipFirst(w, 'claude')
+    texts.push(w.programCwds.body as string)
+    commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    const again = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(again.kind, again.message).toBe('updated')
+    texts.push(w.pull?.body ?? '')
+    for (const text of texts) {
+      expect(text).toContain('**Project:** `my-app-2`\n')
+      expect(checkBareDigits(text).violations).toEqual([])
+      expect(projectFieldFromBody(text).names).toEqual(['my-app-2'])
+    }
+    expect(w.issues.get(ISSUE)?.body).toContain('**Project:** my-app-2\n')
   })
 })

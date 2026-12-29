@@ -11,7 +11,8 @@
  *    finished change: a title, a few lines on what changed and why, and one to
  *    three outcome sentences. The command composes the light vibe Issue from
  *    that record and the branch's diff against the default branch — the
- *    Project line from the registered projects of the changed paths, the
+ *    Project line from the registered projects of the changed paths (the
+ *    repository itself when none is registered), the
  *    Surface from their directories, the pinned files from the changed files,
  *    the vibe label and the head — and stores it through the Planner's tool
  *    server. No plan review judges it: a vibe Issue records a finished change,
@@ -64,6 +65,8 @@ import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
+import { unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
+import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import { BACKTICKED_SPAN_RE, filePathOf } from '@harness/workflow/tools/task-contract/prose-facts.js'
 import {
@@ -447,7 +450,7 @@ export function installShipDependencies(checkout: string, runInstall: typeof run
 }
 
 /** The registry rows of `.vinaya/projects.md` at the repository's top level, or none when it has no registry. */
-function readRegisteredProjects(cwd: string): { name: string; path: string }[] {
+export function readRegisteredProjects(cwd: string): { name: string; path: string }[] {
   const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
   if (top === null) return []
   try {
@@ -733,8 +736,56 @@ export function readShortRecord(task: DraftTask | undefined): ShortRecord {
   return { title: task.title.trim(), summary: summary.join(' '), objectives }
 }
 
-/** The registered projects owning the changed paths: each path belongs to the registered project with the longest path prefix of it. */
-function projectLine(registry: Registry, changed: readonly string[]): string {
+/**
+ * A repository's name on the code host (the part after the owner) as a project name: lower case, every character other
+ * than a letter or a digit turned into a hyphen, none at either end. `null` when nothing is left or it is not read.
+ */
+function repositoryProjectName(repository: string | undefined): string | null {
+  const name = repository?.split('/').at(-1) ?? ''
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '-')
+      .replace(/^-+|-+$/g, '') || null
+  )
+}
+
+/** The command that registers a project: run from the CLI's source where the repository carries it. */
+function registerCommand(cwd: string): string {
+  const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
+  const vendored = top === null ? null : detectVendoredVinaya(top)
+  const source = vendored && join(vendored.dir, 'src', 'index.ts')
+  const cli = top !== null && source && existsSync(join(top, source)) ? `bun ${source}` : 'vinaya'
+  return `${cli} init product <name> --path <folder>`
+}
+
+/**
+ * The projects the changed paths can belong to, for the draft, the approval and a later ship alike: the registry's,
+ * or, when it holds none, the repository itself. Refused when no changed path belongs to a registered project, and
+ * when there is none and the repository's name cannot be read.
+ */
+function shipProjects(deps: VibeShipDeps, changed: readonly string[]): Registry {
+  const registry = deps.projects(deps.cwd)
+  if (registry.length === 0) {
+    // Read only here: it costs a call to the code host.
+    const name = repositoryProjectName(deps.readRepository())
+    if (name === null) {
+      return refuse(
+        "No project is registered, and the repository's name could not be read from the code host to take its place."
+      )
+    }
+    return [{ name, path: '.' }]
+  }
+  if (ownedProjects(registry, changed).length === 0) {
+    return refuse(
+      `No registered project owns a changed path (${changed.map((path) => `\`${path}\``).join(', ')}). Register the folder with \`${registerCommand(deps.cwd)}\` and commit it, then run the command again.`
+    )
+  }
+  return registry
+}
+
+/** The projects owning the changed paths: each path belongs to the project with the longest path prefix of it. */
+function ownedProjects(registry: Registry, changed: readonly string[]): string[] {
   const rows = registry.map((row) => ({
     name: row.name.trim(),
     path: row.path.replace(/^\.\//, '').replace(/\/+$/, '')
@@ -750,11 +801,20 @@ function projectLine(registry: Registry, changed: readonly string[]): string {
     }
     if (best) owned.add(best.name)
   }
-  if (owned.size === 0) {
-    return refuse('No registered project owns a changed path: the project registry (`.vinaya/projects.md`) names none.')
-  }
-  return [...owned].sort().join(', ')
+  return [...owned].sort()
 }
+
+/** The Project line's value; `shipProjects` has already refused changed paths no project owns. */
+const projectLine = (registry: Registry, changed: readonly string[]): string =>
+  ownedProjects(registry, changed).join(', ')
+
+/** The Project line as a pull request writes it: a name holding a digit in backticks, or its digit check refuses it. */
+const pullRequestProjects = (line: string): string =>
+  line
+    .split(',')
+    .map((name) => name.trim())
+    .map((name) => (/\p{Nd}/u.test(name) ? `\`${unwrapValue(name)}\`` : name))
+    .join(', ')
 
 /**
  * The Surface `in:` globs of the changed paths: each one's directory, and `*` for a file at the repository root. A
@@ -937,12 +997,14 @@ async function draftAndReview(
     )
   }
   deps.out(formatVibeCheck(fastChecks))
-  // An earlier ship record goes before the Planner starts: while it runs, no
-  // record exists that an approving run could act on.
-  rmSync(recordPath(deps, draft), { force: true })
   const changed = git(deps.cwd, ['diff', '--name-only', '--no-renames', '-z', fit.base, fit.head, '--'])
     .split('\0')
     .filter(Boolean)
+  // Settled before the Planner starts, so a ship with no project for its paths costs no Planner.
+  const registry = shipProjects(deps, changed)
+  // An earlier ship record goes before the Planner starts: while it runs, no
+  // record exists that an approving run could act on.
+  rmSync(recordPath(deps, draft), { force: true })
   const diff = git(deps.cwd, ['diff', '--no-ext-diff', '--no-textconv', fit.base, fit.head, '--'])
   const prompt = plannerPrompt(deps, fit, draft, changed, diff)
   const dispatchedFrom = Date.now()
@@ -954,7 +1016,7 @@ async function draftAndReview(
   const seat = deps.planner(deps.cwd)
   let checked: Awaited<ReturnType<typeof checkDraft>>
   try {
-    await composeAndStore(seat, draft, deps.projects(deps.cwd), changed, fit)
+    await composeAndStore(seat, draft, registry, changed, fit)
     checked = await checkDraft(seat, draft, changed)
   } finally {
     seat.close()
@@ -1100,7 +1162,7 @@ export function vibePullRequestBody(input: {
     '',
     `**For:** ${vibeForLine(input.agent, input.models ?? [])}`,
     '<!-- VINAYA:PROJECT:START -->',
-    `**Project:** ${input.project ?? briefField(input.brief, 'Project') ?? 'vinaya'}`,
+    `**Project:** ${pullRequestProjects(input.project ?? briefField(input.brief, 'Project') ?? 'vinaya')}`,
     '<!-- VINAYA:PROJECT:END -->',
     '',
     '## Decisions',
@@ -1224,10 +1286,11 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       writeRecord(path, record)
     }
     // The recorded brief is the first one: an updated Issue's Project line is its commit's.
-    const project =
-      record.levelHead === shippedHead && shippedHead !== record.head
-        ? projectLine(deps.projects(deps.cwd), changedBy(deps.cwd, fit.remoteSha, shippedHead))
-        : undefined
+    let project: string | undefined
+    if (record.levelHead === shippedHead && shippedHead !== record.head) {
+      const paths = changedBy(deps.cwd, fit.remoteSha, shippedHead)
+      project = projectLine(shipProjects(deps, paths), paths)
+    }
     const pushed = () => {
       record.pushed = true
       writeRecord(path, record)
@@ -1406,7 +1469,7 @@ async function levelledIssue(
   const outcomes = updatedOutcomes(objectives.ok ? objectives.objectives.map((o) => o.text) : [], adds)
   const body = composeVibeBody({
     record: { title: published.title, summary: boundaryAccount(published.body), objectives: outcomes },
-    registry: deps.projects(deps.cwd),
+    registry: shipProjects(deps, changed),
     changed,
     accountApproved: true
   })
