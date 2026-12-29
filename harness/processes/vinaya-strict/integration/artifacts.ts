@@ -2679,3 +2679,11 @@ export function buildInitOps(ctx: InitContext): Op[] {
  */
 
 export { BRANCH_PROTECTION_NOTE }
+export {
+  GATE_TRIGGER_EVENT,
+  GATE_TRIGGER_HEADING,
+  GATE_TRIGGER_WORKFLOW_PATHS,
+  type GitHubRead,
+  readGateTriggerPolicy,
+  readRepositoryIsPublic
+} from './gate-trigger-policy.js'

@@ -54,16 +54,14 @@ import {
   REVIEW_WORKFLOW_PATH,
   ROLES_FOLDER_PLACEHOLDER_PATH,
   starterConfig,
-  TRACKED_HOOK_DIR
-} from '@harness/workflow/integration/artifacts.js'
-import {
+  TRACKED_HOOK_DIR,
   GATE_TRIGGER_EVENT,
   GATE_TRIGGER_HEADING,
   GATE_TRIGGER_WORKFLOW_PATHS,
   type GitHubRead,
   readGateTriggerPolicy,
   readRepositoryIsPublic
-} from '@harness/workflow/integration/gate-trigger-policy.js'
+} from '@harness/workflow/integration/artifacts.js'
 import { ghApiGetAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { CLAUDE_COMMAND_PATH } from '@harness/workflow/integration/claude-command-emitter.js'
 import {
