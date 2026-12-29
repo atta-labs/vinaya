@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http'
-import { findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status.ts'
+import { findingCause, findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status.ts'
 import { thresholdsOf } from '@harness/kernel/telemetry/findings-live.ts'
 import { findingId, proposalStatus, readStoredProposals } from '@harness/workflow/tools/council/store.ts'
 import { filtersFromParams } from '@vinaya/statistics'
@@ -142,9 +142,11 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
       readAt: new Date(read.readAt).toISOString(),
       ...computed,
       findings: computed.findings.map((finding) => {
-        const proposals = (ofFinding.get(findingId(finding.kind, finding.key)) ?? []).map(rowOf)
+        const held = ofFinding.get(findingId(finding.kind, finding.key)) ?? []
+        const proposals = held.map(rowOf)
         const status = stored.proposals === null ? null : findingStatus(proposals[0])
-        return { ...finding, status, statusWords: statusWords(status, logServerRead), proposals }
+        const cause = findingCause(held[0], stored.unreadable === 0)
+        return { ...finding, status, statusWords: statusWords(status, logServerRead), cause, proposals }
       }),
       sources: [...read.states, stored.source],
       unreadableProposals: stored.unreadable

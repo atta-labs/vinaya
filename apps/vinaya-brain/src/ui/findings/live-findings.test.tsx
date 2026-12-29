@@ -391,6 +391,41 @@ test('the overview draws one card a finding, and never a zero for a time not rec
   expect(links()).toContain('/?view=overview&finding=pause%3Ared-ci%3A2')
 })
 
+const causeLine = () => container.querySelector('[data-slot="finding-cause"]')
+const follows = (first: Node | null | undefined, then: Node | null | undefined) =>
+  Boolean(first && then && first.compareDocumentPosition(then) & Node.DOCUMENT_POSITION_FOLLOWING)
+const leaf = (words: string) => Array.from(container.querySelectorAll('*')).find((each) => each.textContent === words)
+
+test('the cause stands under the title and above the figure in list and overview, and above the figures when opened', async () => {
+  const one = finding(1, { cause: { state: 'found', line: 'the <b>cache</b> is cold' } })
+  const again = async (address: string, screen: () => ReactNode = LiveFindings) => {
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await show(screen, address, answer({ findings: [one] }))
+  }
+
+  await show(LiveFindings, 'view=overview', answer({ findings: [one] }))
+  expect(causeLine()?.textContent).toBe('the <b>cache</b> is cold')
+  expect(container.querySelector('b')).toBeNull()
+  expect(causeLine()?.previousElementSibling?.textContent).toBe('finding number 1')
+  expect(follows(causeLine(), leaf('20m 00s'))).toBe(true)
+
+  await again('view=list')
+  const cell = causeLine()?.closest('td')
+  expect(cell?.textContent).toBe('finding number 1the <b>cache</b> is cold')
+  expect(follows(cell?.querySelector('a'), causeLine())).toBe(true)
+
+  await again('finding=pause%3Ared-ci%3A1')
+  expect(follows(container.querySelector('h1'), causeLine())).toBe(true)
+  expect(follows(causeLine(), leaf('times it happened'))).toBe(true)
+
+  const Public = () => <LiveFindings decisions={false} />
+  for (const address of ['view=overview', 'view=list', 'finding=pause%3Ared-ci%3A1']) {
+    await again(address, Public)
+    expect(causeLine()).toBeNull()
+  }
+})
+
 test('a title that runs into a list is cut before the list', async () => {
   const hosts = Array.from({ length: 12 }, (_, at) => `task ${at + 1} on one host`).join(', ')
   const detail = `Infrastructure stops began in different tasks on one host; ${hosts}.`

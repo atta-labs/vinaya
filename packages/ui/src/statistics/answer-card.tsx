@@ -26,7 +26,8 @@ export function StatisticsAnswerCard({
   href,
   onOpen,
   picture = false,
-  badge
+  badge,
+  underTitle
 }: {
   answer: StatisticsAnswer | StatisticsCard
   href?: string
@@ -35,6 +36,8 @@ export function StatisticsAnswerCard({
   picture?: boolean
   /** Where the thing asked about stands, above its question. */
   badge?: ReactNode
+  /** What is said of the thing asked about, directly under its question. */
+  underTitle?: ReactNode
 }) {
   const figure = answer.figure ?? UNKNOWN_FIGURE
   const opens = onOpen !== undefined || href !== undefined
@@ -77,6 +80,7 @@ export function StatisticsAnswerCard({
             answer.question
           )}
         </Heading>
+        {underTitle}
       </div>
       <div className='flex flex-col gap-1.5 pb-3.5'>
         <Text

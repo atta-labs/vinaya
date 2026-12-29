@@ -186,21 +186,32 @@ export function readStoredProposals(runtimeDir: string): { proposals: Proposal[]
   return { proposals, unreadable }
 }
 
-/** The newest stored proposal of a finding: its id, its decision and whether it established a cause. */
-export type NewestProposal = { id: string; decision: ProposalStatus; established: boolean }
+/** The newest stored proposal of a finding: its id, its decision and what it says of the cause. */
+export type NewestProposal = {
+  id: string
+  decision: ProposalStatus
+  established: boolean
+  cause: string | null
+  missingEvidence: string | null
+}
+
+/** The newest proposal of each finding, with how many proposal files could not be read. */
+export type NewestProposals = Map<string, NewestProposal> & { readonly unreadable: number }
 
 /**
- * The newest stored proposal of each finding, by `findingId`; a proposal that cannot be read is left out. A folder
- * that exists and cannot be listed is an error.
+ * The newest stored proposal of each finding, by `findingId`; a proposal that cannot be read is left out and counted
+ * in `unreadable`. A folder that exists and cannot be listed is an error.
  */
-export function newestProposals(runtimeDir: string): Map<string, NewestProposal> {
+export function newestProposals(runtimeDir: string): NewestProposals {
   const newest = new Map<string, NewestProposal>()
-  for (const proposal of readStoredProposals(runtimeDir).proposals) {
+  const { proposals, unreadable } = readStoredProposals(runtimeDir)
+  for (const proposal of proposals) {
     const key = findingId(proposal.finding.kind, proposal.finding.key)
     if (newest.has(key)) continue
-    newest.set(key, { id: proposal.id, decision: proposalStatus(proposal), established: proposal.established })
+    const { id, established, cause, missingEvidence } = proposal
+    newest.set(key, { id, decision: proposalStatus(proposal), established, cause, missingEvidence })
   }
-  return newest
+  return Object.assign(newest, { unreadable: unreadable.length })
 }
 
 /** When the newest proposal of each finding was stored, by `findingId`; a proposal that cannot be read is left out. */

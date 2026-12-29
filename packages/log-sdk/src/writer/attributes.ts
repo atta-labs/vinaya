@@ -103,6 +103,8 @@ export type WriterCore = {
   seq: number
   /** The run's local copy: its folder and the name its files start with; `undefined` when nothing is copied. */
   readonly copy?: { folder(): string; prefix: string }
+  /** How many events could not be written to the local copy. */
+  readonly lostEvents: () => number
   report(error: unknown): void
 }
 
@@ -125,10 +127,14 @@ function bound(text: string): string {
   return `${text.slice(0, end)}…`
 }
 
-/** Checks names against the catalogue, drops content attributes and undefined values, redacts strings, then caps each at 500 characters. */
+/**
+ * Checks names against the catalogue, drops content attributes and undefined values, redacts strings, then passes each
+ * through `fit`, which caps it at 500 characters unless the caller keeps texts whole.
+ */
 export function sanitize(
   core: Pick<WriterCore, 'home'>,
-  attrs: Attrs
+  attrs: Attrs,
+  fit: (text: string) => string = bound
 ): Record<string, Exclude<AttributeValue, undefined>> {
   const out: Record<string, Exclude<AttributeValue, undefined>> = {}
   for (const [name, value] of Object.entries(attrs)) {
@@ -137,9 +143,9 @@ export function sanitize(
     if (value === undefined) continue
     out[name] =
       typeof value === 'string'
-        ? bound(redact(value, core.home))
+        ? fit(redact(value, core.home))
         : Array.isArray(value)
-          ? (value.map((v) => (typeof v === 'string' ? bound(redact(v, core.home)) : v)) as typeof value)
+          ? (value.map((v) => (typeof v === 'string' ? fit(redact(v, core.home)) : v)) as typeof value)
           : value
   }
   return out
@@ -231,20 +237,77 @@ export function emitEvent(
             typeof value === 'string' ? redact(value, core.home) : value
           ])
         )
-  const seq = nextSeq(core)
   // A team's own declared event is reported whatever the handle was opened with;
   // every other record keeps the handle's provenance.
+  emitStamped(
+    core,
+    core.logger,
+    name,
+    own,
+    ref,
+    time,
+    customFields === undefined ? {} : { [ATTRIBUTE_NAMES.provenance]: 'reported' }
+  )
+}
+
+/** Stamps attributes already fit to be written and emits them. Returns the record's event id. */
+function emitStamped(
+  core: WriterCore,
+  logger: Logger,
+  name: string,
+  own: Record<string, Exclude<AttributeValue, undefined>>,
+  ref?: SpanParent,
+  time?: TimeInput,
+  over: Attrs = {}
+): string {
+  const seq = nextSeq(core)
+  const eventId = `${core.writerId}:${seq}`
   const stamped = sanitize(core, {
     ...stamps(core, seq, openSeat(core, ref)),
-    ...(customFields === undefined ? {} : { [ATTRIBUTE_NAMES.provenance]: 'reported' }),
-    [ATTRIBUTE_NAMES.eventId]: `${core.writerId}:${seq}`
+    ...over,
+    [ATTRIBUTE_NAMES.eventId]: eventId
   })
-  core.logger.emit({
+  logger.emit({
     eventName: name,
     timestamp: time ?? Date.now(),
     attributes: { ...own, ...stamped },
     context: contextFor(ref)
   })
+  return eventId
+}
+
+/**
+ * The most bytes the attributes of a record with whole texts may take as JSON. The Log server refuses a record over
+ * 1 MiB with its resource and scope; the 64 KiB left are for those and for the stamps.
+ */
+const WHOLE_TEXT_MAX_BYTES = (1024 - 64) * 1024
+
+/**
+ * Emits one named event whose own texts are redacted and kept whole, never cut. An event too large for the Log server
+ * throws and is not written. Returns the event id of the record, or `undefined` when none reached the local copy.
+ */
+export function emitWholeEvent(core: WriterCore, name: string, attrs: Attrs, ref?: SpanParent): string | undefined {
+  if (!core.enabled || core.logger === undefined) return undefined
+  if (!ALL_EVENT_NAMES.includes(name)) throw new Error(`event "${name}" is not in the catalogue`)
+  const own = sanitize(core, attrs, (text) => text)
+  const bytes = Buffer.byteLength(JSON.stringify(own))
+  if (bytes > WHOLE_TEXT_MAX_BYTES) {
+    throw new Error(`event "${name}" was not recorded: ${bytes} bytes is over the limit of ${WHOLE_TEXT_MAX_BYTES}`)
+  }
+  const lost = core.lostEvents()
+  const eventId = emitStamped(core, core.logger, name, own, ref)
+  return core.lostEvents() === lost ? eventId : undefined
+}
+
+/**
+ * A value as JSON text, each string in it redacted. The text is redacted again as one string when it is written, sent
+ * and read, and a pattern could then match across two neighbouring strings and break the JSON. When one would, white
+ * space and `@` are written as JSON escapes, which no such pattern matches and which parse to the same value.
+ */
+export function redactedJson(core: Pick<WriterCore, 'home'>, value: unknown): string {
+  const text = JSON.stringify(redact(value, core.home))
+  if (redact(text, core.home) === text) return text
+  return text.replace(/[\s@]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
 export type StartSpanInput = {

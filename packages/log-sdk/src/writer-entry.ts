@@ -42,8 +42,11 @@ export {
 export type {
   ActionVerified,
   CommandCompleted,
+  FindingJudged,
   ForgeRefusal,
-  ForgeWrite
+  ForgeWrite,
+  ProposalDecided,
+  ProposalStored
 } from './writer/outside.js'
 export type { PersonAnswered, PersonAsked, PersonKind } from './writer/person.js'
 export type { FindingsCompared, ReviewVerdicts } from './writer/review.js'

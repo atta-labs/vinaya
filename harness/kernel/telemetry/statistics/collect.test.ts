@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
-import { collectSummaries, type CollectFetch, type CollectServer, listRunIds } from './collect'
+import { collectSummaries, type CollectFetch, type CollectServer, listRunIds, readRunRecords } from './collect'
 import { groupByWorkflow } from './questions'
-import { createStatisticsStore } from './store'
+import { createStatisticsStore, type FindingRecord } from './store'
 import { type RunSummary, SUMMARY_VERSION } from './summary'
 
 const root = mkdtempSync(join(tmpdir(), 'statistics-collect-'))
@@ -991,5 +991,202 @@ describe('refused starts are collected', () => {
     writeFolderFile(folder, 'command-d', 'logs', commandDocument('command-d', 'sd'))
     await collectSummaries({ folder, storeDir })
     expect(await createStatisticsStore(storeDir).starts()).toEqual([])
+  })
+})
+
+describe('judgements, proposals and decisions are collected', () => {
+  const FINDING = { kind: 'pause', key: 'pause:usage-limit' }
+  type Part = ReturnType<typeof str> | ReturnType<typeof num>
+
+  function findingDocument(runId: string, writer: string, eventName: string, attributes: Part[]) {
+    const document = commandDocument(runId, writer)
+    const record = document.resourceLogs[0]!.scopeLogs[0]!.logRecords[0]!
+    record.eventName = eventName as typeof record.eventName
+    record.attributes = [...attributes, ...stamp(writer)]
+    return document
+  }
+  const judgement = (runId: string, writer: string) =>
+    findingDocument(runId, writer, E.findingJudged, [
+      str(A.findingKind, FINDING.kind),
+      str(A.findingKey, FINDING.key),
+      str(A.findingAspect, 'state'),
+      str(A.findingValue, 'fixed'),
+      num(A.findingIssue, 41),
+      str(A.proposalId, 'p-1'),
+      str(A.actor, 'Ada'),
+      str(A.reason, 'the change merged')
+    ])
+  const PROPOSAL = { id: 'p-1', finding: { ...FINDING, title: 'Runs pause' }, cause: 'x'.repeat(2000) }
+  const proposal = (runId: string, writer: string) =>
+    findingDocument(runId, writer, E.proposalStored, [
+      str(A.proposalId, 'p-1'),
+      str(A.proposalContent, JSON.stringify(PROPOSAL))
+    ])
+  const decision = (runId: string, writer: string) =>
+    findingDocument(runId, writer, E.proposalDecided, [
+      str(A.proposalId, 'p-1'),
+      str(A.proposalDecision, 'accepted'),
+      str(A.actor, 'Ada'),
+      str(A.reason, 'sound'),
+      str(A.proposalDate, '2026-12-29')
+    ])
+
+  test('one record in the folder and on the server is kept once, with no run summary and no run counted', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    const documents = { fa: proposal('fa', 'wfa'), fb: judgement('fb', 'wfb'), fc: decision('fc', 'wfc') }
+    for (const [runId, document] of Object.entries(documents)) {
+      writeFolderFile(folder, runId, 'logs', document)
+      route.add('started', runId, document)
+    }
+    const collect = () => collectSummaries({ folder, storeDir, server: route.server() })
+    const report = await collect()
+    expect(report.server.state).toBe('read')
+    expect([report.runsRead, report.summariesAdded, report.unfinished, report.noRunStart]).toEqual([0, 0, 0, 0])
+    const store = createStatisticsStore(storeDir)
+    expect(await store.traceIds()).toEqual([])
+    const kept = await store.findingRecords()
+    const at = new Date(40_000).toISOString()
+    expect(kept).toEqual([
+      { record: 'proposal', eventId: 'wfa:1', at, proposalId: 'p-1', finding: FINDING, proposal: PROPOSAL },
+      {
+        record: 'judgement',
+        eventId: 'wfb:1',
+        at,
+        finding: FINDING,
+        judged: 'state',
+        value: 'fixed',
+        issue: 41,
+        proposalId: 'p-1',
+        name: 'Ada',
+        reason: 'the change merged'
+      },
+      {
+        record: 'decision',
+        eventId: 'wfc:1',
+        at,
+        proposalId: 'p-1',
+        decision: 'accepted',
+        name: 'Ada',
+        reason: 'sound',
+        date: '2026-12-29'
+      }
+    ])
+    await collect()
+    expect(await store.findingRecords()).toEqual(kept)
+  })
+
+  test('each source alone gives the same records and counts no run', async () => {
+    const local = dirs()
+    const remote = dirs()
+    const route = fakeRoute()
+    const document = judgement('fd', 'wfd')
+    writeFolderFile(local.folder, 'fd', 'logs', document)
+    route.add('started', 'fd', document)
+    const reports = [await collectSummaries(local), await collectSummaries({ ...remote, server: route.server() })]
+    for (const report of reports) expect([report.runsRead, report.noRunStart]).toEqual([0, 0])
+    const kept = await createStatisticsStore(local.storeDir).findingRecords()
+    expect(kept).toHaveLength(1)
+    expect(await createStatisticsStore(remote.storeDir).findingRecords()).toEqual(kept)
+  })
+
+  test("a record written under a run's id is kept and changes nothing of the run", async () => {
+    const plain = dirs()
+    const mixed = dirs()
+    for (const { folder } of [plain, mixed]) {
+      writeFolderFile(folder, 'run-f', 'logs', startedDocument('run-f', 'wrf'))
+      writeFolderFile(folder, 'run-f', 'traces', runSpanDocument('run-f', 'wrf'))
+    }
+    writeFolderFile(mixed.folder, 'run-f', 'logs', judgement('run-f', 'wff'))
+    await collectSummaries(plain)
+    await collectSummaries(mixed)
+    const summaryOf = ({ storeDir }: typeof plain) => createStatisticsStore(storeDir).get(traceIdFor('run-f'))
+    // The two folders differ in the stamps' sequence numbers alone, which no summary holds.
+    expect(await summaryOf(mixed)).toEqual(await summaryOf(plain))
+    expect(await createStatisticsStore(mixed.storeDir).findingRecords()).toHaveLength(1)
+    const names = (await readRunRecords({ folder: mixed.folder }, 'run-f')).map((record) => record.name)
+    expect(names).not.toContain(E.findingJudged)
+  })
+
+  test('a finished run is not read again for a record about a finding that arrives on a later page', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-g', startedDocument('run-g', 'wrg'))
+    route.add('span', 'run-g', runSpanDocument('run-g', 'wrg'))
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    route.add('started', 'run-g', judgement('run-g', 'wfg'))
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect([report.runsRead, report.noRunStart]).toEqual([0, 0])
+    expect(await createStatisticsStore(storeDir).findingRecords()).toHaveLength(1)
+  })
+
+  test('a proposal whose content is not JSON is left out and stops nothing', async () => {
+    const { folder, storeDir } = dirs()
+    const parts = [str(A.proposalId, 'p-2'), str(A.proposalContent, '{"id":')]
+    writeFolderFile(folder, 'fh', 'logs', findingDocument('fh', 'wfh', E.proposalStored, parts))
+    const report = await collectSummaries({ folder, storeDir })
+    expect([report.runsRead, report.noRunStart]).toEqual([0, 0])
+    expect(await createStatisticsStore(storeDir).findingRecords()).toEqual([])
+  })
+
+  test('the newest record of one kind for one finding counts: by time, then by event id, and none is changed', async () => {
+    const store = createStatisticsStore(dirs().storeDir)
+    const at = (seconds: number): string => new Date(seconds * 1000).toISOString()
+    const judged = (eventId: string, seconds: number, value: string, more: object = {}): FindingRecord => ({
+      record: 'judgement',
+      eventId,
+      at: at(seconds),
+      finding: FINDING,
+      judged: 'valid',
+      value,
+      issue: null,
+      proposalId: null,
+      name: 'Ada',
+      reason: 'seen',
+      ...more
+    })
+    const decided = (eventId: string, seconds: number, proposalId: string): FindingRecord => ({
+      record: 'decision',
+      eventId,
+      at: at(seconds),
+      proposalId,
+      decision: 'accepted',
+      name: 'Ada',
+      reason: 'sound',
+      date: '2026-12-29'
+    })
+    const newest = async (kind: 'valid' | 'state' | 'proposal' | 'decision') =>
+      (await store.newestFindingRecord(kind, FINDING))?.eventId
+    expect(await store.newestFindingRecord('valid', FINDING)).toBeNull()
+    await store.putFindingRecord(judged('b', 20, 'no'))
+    await store.putFindingRecord(judged('z', 10, 'yes'))
+    await store.putFindingRecord(judged('a', 20, 'yes'))
+    expect(await newest('valid')).toBe('b')
+    await store.putFindingRecord(judged('c', 20, 'yes'))
+    expect(await newest('valid')).toBe('c')
+
+    // Another kind, another finding and a decision on another finding's proposal never count.
+    await store.putFindingRecord(judged('d', 30, 'fixed', { judged: 'state' }))
+    await store.putFindingRecord(judged('e', 40, 'no', { finding: { ...FINDING, key: 'pause:other' } }))
+    await store.putFindingRecord({
+      record: 'proposal',
+      eventId: 'f',
+      at: at(50),
+      proposalId: 'p-1',
+      finding: FINDING,
+      proposal: PROPOSAL
+    })
+    await store.putFindingRecord(decided('g', 60, 'p-1'))
+    await store.putFindingRecord(decided('h', 70, 'p-9'))
+    expect([await newest('valid'), await newest('state'), await newest('proposal'), await newest('decision')]).toEqual([
+      'c',
+      'd',
+      'f',
+      'g'
+    ])
+
+    await store.putFindingRecord(judged('c', 90, 'changed'))
+    expect(await store.newestFindingRecord('valid', FINDING)).toMatchObject({ eventId: 'c', at: at(20), value: 'yes' })
+    expect(await store.findingRecords()).toHaveLength(9)
   })
 })

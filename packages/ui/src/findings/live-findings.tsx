@@ -42,6 +42,7 @@ import { StatisticsSegmentBar } from '../statistics/parts'
 import { FindingView } from './finding-view'
 import {
   addressWith,
+  CauseLine,
   counted,
   dayText,
   lostText,
@@ -152,6 +153,7 @@ function FindingsTable({ findings, hrefOf, decisions }: Listed) {
                     {firstSentence(finding.detail).first}
                   </NextLink>
                 </Text>
+                {decisions ? <CauseLine finding={finding} /> : null}
               </TableCell>
               <TableCell className={`${CELL} whitespace-nowrap`}>
                 <div className='flex items-baseline gap-1 @xl/tbl:items-center @4xl/tbl:gap-4'>
@@ -248,6 +250,7 @@ function FindingCards({ findings, hrefOf, decisions }: Listed) {
             answer={findingCard(finding, at, largest, decisions)}
             href={hrefOf(finding.key)}
             badge={decisions ? <StatusBadge finding={finding} /> : undefined}
+            underTitle={decisions ? <CauseLine finding={finding} /> : undefined}
           />
         ))}
       </div>

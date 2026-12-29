@@ -149,6 +149,17 @@ const cases: Case[] = [
   { type: E.batchTaskMerged, record: record(E.batchTaskMerged, {}), kind: 'done' },
   { type: E.batchCompleted, record: record(E.batchCompleted, {}), kind: 'done' },
   { type: E.batchStartRefused, record: record(E.batchStartRefused, {}), kind: 'failed' },
+  {
+    type: E.findingJudged,
+    record: record(E.findingJudged, { [A.findingAspect]: 'valid', [A.findingValue]: 'no' }),
+    kind: 'information'
+  },
+  { type: E.proposalStored, record: record(E.proposalStored, { [A.proposalId]: 'p-1' }), kind: 'information' },
+  {
+    type: E.proposalDecided,
+    record: record(E.proposalDecided, { [A.proposalId]: 'p-1', [A.proposalDecision]: 'accepted' }),
+    kind: 'information'
+  },
   { type: 'a declared custom event', record: record('acme.deployed', { region: 'eu' }), kind: 'information' }
 ]
 

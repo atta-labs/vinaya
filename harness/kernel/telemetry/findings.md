@@ -166,6 +166,22 @@ Every finding has one status, from its newest stored proposal. `findingStatus` i
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:export const logServerRead = -->
 <!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:statusWords(proposals === null ? null : findingStatus(proposalOf(finding)), serverRead) -->
 
+## The cause
+
+Every finding also has one cause line, from its newest stored proposal. `findingCause` in `harness/kernel/telemetry/findings/status.ts` picks it:
+
+| State | Newest proposal | Line |
+| --- | --- | --- |
+| `found` | established a cause | the cause's recorded text |
+| `not found` | established no cause | `Cause not found`, with the missing evidence when the proposal names it |
+| `never looked` | none, and every proposal was read | `Never looked` |
+| `unknown` | none readable, and the folder or a proposal file could not be read | `Cause not known: the stored proposals could not be read` |
+
+A decision does not change the line. `vinaya findings` prints it under each finding's first line, in the short list and with `--all`, and gives `state` and `line` as `cause` on each finding of `--json`.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/status.ts contains:export function findingCause( -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:findingCause(proposalOf(finding), proposals?.unreadable === 0) -->
+
 ## The newest decision
 
 `vinaya findings` also shows, beside a finding that has stored council proposals (`harness/processes/vinaya-strict/tools/council/council.md`), the id and the decision of the newest of them, in its text and in the `newestProposal` field of its `--json` document. A decision never changes a finding and never hides one: a finding whose proposal was dismissed is listed like any other, and `computeFindings` never reads a proposal.

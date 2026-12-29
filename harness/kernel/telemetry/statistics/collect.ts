@@ -15,7 +15,8 @@
  * read again whole from the server or from an intact local copy. A batch is not a run:
  * its events give a batch summary, kept apart and counted in no run figure.
  * The command records of task starts, batch starts and plan builds are kept apart as well,
- * once for each record, from both places.
+ * once for each record, from both places. So are the judgements of findings, the stored proposals and the decisions on
+ * them, which are part of no run.
  */
 
 import { readdir, stat } from 'node:fs/promises'
@@ -33,6 +34,8 @@ import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { type BatchFact, batchFacts, isBatchRecord, summarizeBatchFacts } from './batch-summary'
 import {
   createStatisticsStore,
+  type FindingRecord,
+  type FindingRef,
   type FolderPrint,
   type FolderPrintEntry,
   type StartFact,
@@ -150,7 +153,20 @@ const lostFiles = (before: FolderPrint, now: FolderPrint): boolean => {
 /** A `vinaya` command's own record: written under a run id of its own, it is never part of a run. */
 const isCommandRecord = (record: OtelRecord): boolean => record.name === E.commandCompleted
 
-const onlyCommands = (records: readonly OtelRecord[]): boolean => records.length > 0 && records.every(isCommandRecord)
+const FINDING_EVENTS: ReadonlySet<string> = new Set([E.findingJudged, E.proposalStored, E.proposalDecided])
+
+/** A judgement, a stored proposal or a decision: part of no run, whatever run id it was written under. */
+const isFindingEvent = (record: OtelRecord): boolean => FINDING_EVENTS.has(record.name)
+
+/** A record written outside a run: a command's own, or one about a finding. */
+const isOutsideRecord = (record: OtelRecord): boolean => isCommandRecord(record) || isFindingEvent(record)
+
+const onlyOutside = (records: readonly OtelRecord[]): boolean => records.length > 0 && records.every(isOutsideRecord)
+
+const withoutFindingEvents = (records: readonly OtelRecord[]): OtelRecord[] =>
+  records.filter((record) => !isFindingEvent(record))
+
+const isoTimeOf = (record: OtelRecord): string => new Date(Number(BigInt(record.time) / 1_000_000n)).toISOString()
 
 /** The fact of a task start, batch start or plan build. Every other command's record gives `null`. */
 function startFactOf(record: OtelRecord): StartFact | null {
@@ -163,7 +179,7 @@ function startFactOf(record: OtelRecord): StartFact | null {
   const kind = record.attributes[A.errorType]
   return {
     eventId: record.eventId ?? identityOf(record),
-    at: new Date(Number(BigInt(record.time) / 1_000_000n)).toISOString(),
+    at: isoTimeOf(record),
     action,
     target,
     result,
@@ -171,10 +187,69 @@ function startFactOf(record: OtelRecord): StartFact | null {
   }
 }
 
-async function keepStarts(store: StatisticsStore, records: readonly OtelRecord[]): Promise<void> {
+/** The proposal a record carries as JSON text, or `null` when the text is not an object. */
+function proposalOf(text: string): Record<string, unknown> | null {
+  try {
+    const value = JSON.parse(text) as unknown
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function findingRefOf(value: unknown): FindingRef | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { kind, key } = value as Partial<FindingRef>
+  return typeof kind === 'string' && typeof key === 'string' ? { kind, key } : null
+}
+
+/** The judgement, proposal or decision a record holds; `null` for every other record and for one that lacks a part. */
+function findingRecordOf(record: OtelRecord): FindingRecord | null {
+  if (!isFindingEvent(record)) return null
+  const text = (name: string): string | null => stringAttribute(record, name)
+  const base = { eventId: record.eventId ?? identityOf(record), at: isoTimeOf(record) }
+  const proposalId = text(A.proposalId)
+  if (record.name === E.proposalStored) {
+    const proposal = proposalOf(text(A.proposalContent) ?? '')
+    if (proposalId === null || proposal === null) return null
+    return { record: 'proposal', ...base, proposalId, finding: findingRefOf(proposal.finding), proposal }
+  }
+  const name = text(A.actor)
+  const reason = text(A.reason)
+  if (name === null || reason === null) return null
+  if (record.name === E.proposalDecided) {
+    const decision = text(A.proposalDecision)
+    const date = text(A.proposalDate)
+    if (proposalId === null || decision === null || date === null) return null
+    return { record: 'decision', ...base, proposalId, decision, name, reason, date }
+  }
+  const finding = findingRefOf({ kind: text(A.findingKind), key: text(A.findingKey) })
+  const judged = text(A.findingAspect)
+  const value = text(A.findingValue)
+  if (finding === null || (judged !== 'valid' && judged !== 'state') || value === null) return null
+  const issue = record.attributes[A.findingIssue]
+  return {
+    record: 'judgement',
+    ...base,
+    finding,
+    judged,
+    value,
+    issue: typeof issue === 'number' ? issue : null,
+    proposalId,
+    name,
+    reason
+  }
+}
+
+/** Keeps the records the store holds one by one: those of starts and builds, and those about findings. */
+async function keepRecords(store: StatisticsStore, records: readonly OtelRecord[]): Promise<void> {
   for (const record of records) {
-    const fact = startFactOf(record)
-    if (fact !== null) await store.putStart(fact)
+    const start = startFactOf(record)
+    if (start !== null) await store.putStart(start)
+    const finding = findingRecordOf(record)
+    if (finding !== null) await store.putFindingRecord(finding)
   }
 }
 
@@ -217,19 +292,20 @@ async function readFolderRun(folder: string, runId: string): Promise<OtelRecord[
 
 /**
  * Every record of one run: its local-copy files and, when a server is given, the server's records of it read whole
- * through the route's `run` filter. A record found in both is kept twice; whether a span is open reads the same.
+ * through the route's `run` filter. A record found in both is kept twice; whether a span is open reads the same. A
+ * judgement, proposal or decision written under the run's id is left out: it is part of no run.
  */
 export async function readRunRecords(
   options: { folder: string; server?: CollectServer },
   runId: string
 ): Promise<OtelRecord[]> {
   const records = (await listRunFiles(options.folder)).has(runId) ? await readFolderRun(options.folder, runId) : []
-  if (options.server === undefined) return records
+  if (options.server === undefined) return withoutFindingEvents(records)
   const documents: unknown[] = []
   await createRoute(options.server).pages(0, runId, async (next) => {
     documents.push(...next.documents)
   })
-  return [...records, ...(await decode(documents))]
+  return withoutFindingEvents([...records, ...(await decode(documents))])
 }
 
 type Page = { documents: unknown[]; nextAfter: number; lastSeq: number | null }
@@ -359,19 +435,20 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       await store.saveFolderPrint(traceId, print)
       continue
     }
-    // A print is saved only for a run stored finished, a run with no run start, or a run id that held only command records.
+    // A print is saved only for a run stored finished, a run with no run start, or a run id that held only records written outside a run.
     // A print saved before batches were read may be a batch's: a run id with no stored summary is opened once more.
     if (before !== null && (stored?.finished === true || (stored === null && batchesCollected))) {
       if (samePrint(before, print) && !lacksWorkflow && !outdated) continue
       // Files the folder's cleaning removed: the summary read from them whole stays, though new files arrived.
       if (stored !== null && lostFiles(before, print)) continue
     }
-    const records = await readFolderRun(options.folder, runId)
-    await keepStarts(store, records)
-    if (stored === null && onlyCommands(records)) {
+    const read = await readFolderRun(options.folder, runId)
+    await keepRecords(store, read)
+    if (onlyOutside(read)) {
       await store.saveFolderPrint(traceId, print)
       continue
     }
+    const records = withoutFindingEvents(read)
     const summary = summarizeRun(records)
     const facts = summary === null ? batchFacts(records) : []
     if (facts.length > 0) {
@@ -403,7 +480,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       noRunStart += read.noRunStart
       for (const { summary, stored, whole } of read.reads) await keep(summary, stored, whole)
       for (const { traceId, facts } of read.batches) await keepBatch(store, traceId, facts)
-      for (const fact of read.starts) await store.putStart(fact)
+      await keepRecords(store, read.outside)
       // Only now, with every summary of the stretch stored, does the position move.
       const pending: string[] = []
       for (const { runId, summary } of read.reads) {
@@ -437,8 +514,8 @@ type ServerRead = {
   unavailable: string[]
   /** Each batch with an event on the new pages, read whole. */
   batches: { traceId: string; facts: BatchFact[] }[]
-  /** Each record of a start on the new pages. */
-  starts: StartFact[]
+  /** Each record written outside a run on the new pages. */
+  outside: OtelRecord[]
 }
 
 /** Reads the server without storing anything: a failure anywhere leaves the store and its position as they were. */
@@ -453,12 +530,13 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
   // Traces with a record other than their run start or run span, with the run id one of those records carried.
   const changed = new Map<string, string | null>()
   const batchRuns = new Set<string>()
-  const starts: StartFact[] = []
+  const outside: OtelRecord[] = []
   const note = async ({ documents }: Page): Promise<void> => {
     for (const record of await decode(documents)) {
-      const start = startFactOf(record)
-      if (start !== null) starts.push(start)
-      if (isCommandRecord(record)) continue
+      if (isOutsideRecord(record)) {
+        outside.push(record)
+        continue
+      }
       // A batch has no start to find: one of its events says to read it whole.
       if (isBatchRecord(record)) {
         const runId = stringAttribute(record, A.runId)
@@ -548,7 +626,7 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     await route.pages(0, runId, async (next) => {
       documents.push(...next.documents)
     })
-    const records = await decode(documents)
+    const records = withoutFindingEvents(await decode(documents))
     const summary = summarizeRun(records)
     const whole = summary !== null && holdsRunStart(records) && (stored?.finished !== true || summary.finished)
     if (outdated.has(runId) && !whole) unavailable.add(runId)
@@ -558,5 +636,5 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     }
     reads.push({ runId, summary, stored, whole: holdsRunStart(records) })
   }
-  return { runsRead, noRunStart, after: end, reads, unavailable: [...unavailable].sort(), batches, starts }
+  return { runsRead, noRunStart, after: end, reads, unavailable: [...unavailable].sort(), batches, outside }
 }

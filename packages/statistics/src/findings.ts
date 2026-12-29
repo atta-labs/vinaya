@@ -11,7 +11,7 @@ import type {
   FindingsResult,
   FindingsThresholds
 } from '@harness/kernel/telemetry/findings/findings.ts'
-import type { FindingStatus } from '@harness/kernel/telemetry/findings/status.ts'
+import type { FindingCause, FindingStatus } from '@harness/kernel/telemetry/findings/status.ts'
 import type { Proposal } from '@harness/workflow/tools/council/store.ts'
 
 export const FINDINGS_ROUTE = '/api/findings'
@@ -20,7 +20,7 @@ export const PROPOSALS_ROUTE = '/api/proposals'
 export const FINDINGS_PERIODS = ['7d', '30d', 'all'] as const
 export type FindingsPeriodName = (typeof FINDINGS_PERIODS)[number]
 
-export type { Finding, FindingCost, FindingStatus, FindingsThresholds, Proposal }
+export type { Finding, FindingCause, FindingCost, FindingStatus, FindingsThresholds, Proposal }
 
 /** Why a source was not read, in fixed words: never an error's text, a folder or an address. */
 export type NotReadReason =
@@ -53,6 +53,8 @@ export type FindingAnswer = Finding & {
   /** `null` when the proposals could not be read. */
   readonly status: FindingStatus | null
   readonly statusWords: string
+  /** From the newest stored proposal; absent from a server that reads no proposals. */
+  readonly cause?: FindingCause
   /** The stored proposals of this finding, newest first. */
   readonly proposals: readonly FindingProposal[]
 }

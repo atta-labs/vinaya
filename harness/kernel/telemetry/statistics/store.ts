@@ -7,7 +7,8 @@
  * until a person removes the folder. Beside each summary read from the local
  * copy it keeps that run's folder print, so a finished run is read again only
  * when its files changed. Batch summaries are kept apart from the run summaries.
- * Records of a start are kept apart too, one file for each record.
+ * Records of a start are kept apart too, one file for each record, and so are the judgements of findings, the stored
+ * proposals and the decisions on them.
  */
 
 import { createHash } from 'node:crypto'
@@ -50,6 +51,58 @@ export type StartFact = {
   readonly result: 'ok' | 'refused'
   /** The kind of a refusal; `null` when the start went on or no kind was recorded. */
   readonly kind: string | null
+}
+
+/** A finding by its kind and key. */
+export type FindingRef = { readonly kind: string; readonly key: string }
+
+type KeptRecord = {
+  readonly eventId: string
+  /** ISO time of the record. */
+  readonly at: string
+}
+
+/** One person's judgement of a finding, as collecting keeps it. */
+export type JudgementFact = KeptRecord & {
+  readonly record: 'judgement'
+  readonly finding: FindingRef
+  readonly judged: 'valid' | 'state'
+  readonly value: string
+  /** The linked task's Issue number; `null` when none was given. */
+  readonly issue: number | null
+  readonly proposalId: string | null
+  readonly name: string
+  readonly reason: string
+}
+
+/** One stored proposal, as collecting keeps it. */
+export type ProposalFact = KeptRecord & {
+  readonly record: 'proposal'
+  readonly proposalId: string
+  /** The finding the proposal names; `null` when it names none. */
+  readonly finding: FindingRef | null
+  /** The whole proposal, without its decisions. */
+  readonly proposal: Readonly<Record<string, unknown>>
+}
+
+/** One decision on a proposal, as collecting keeps it. */
+export type DecisionFact = KeptRecord & {
+  readonly record: 'decision'
+  readonly proposalId: string
+  readonly decision: string
+  readonly name: string
+  readonly reason: string
+  readonly date: string
+}
+
+export type FindingRecord = JudgementFact | ProposalFact | DecisionFact
+
+/** What each kind of finding record gives: the two judgements are two kinds, so one never hides the other. */
+export type FindingRecordKinds = {
+  valid: JudgementFact
+  state: JudgementFact
+  proposal: ProposalFact
+  decision: DecisionFact
 }
 
 /** What putting a summary did. */
@@ -96,6 +149,15 @@ export type StatisticsStore = {
   putStart(fact: StartFact): Promise<void>
   /** Every kept record of a start that can be read. */
   starts(): Promise<StartFact[]>
+  /** Keeps a judgement, a proposal or a decision; one already kept under its event id stays as it is. */
+  putFindingRecord(record: FindingRecord): Promise<void>
+  /** Every kept judgement, proposal and decision that can be read, oldest first. */
+  findingRecords(): Promise<FindingRecord[]>
+  /** The newest kept record of one kind for one finding, or `null` when none is kept. */
+  newestFindingRecord<K extends keyof FindingRecordKinds>(
+    kind: K,
+    finding: FindingRef
+  ): Promise<FindingRecordKinds[K] | null>
 }
 
 const TRACE_ID = /^[0-9a-f]{32}$/
@@ -105,6 +167,7 @@ const POSITION = 'position.json'
 const BATCHES = 'batches'
 const BATCHES_COLLECTED = 'batches-collected'
 const STARTS = 'starts'
+const FINDING_RECORDS = 'finding-records'
 
 const isStartFact = (value: unknown): value is StartFact => {
   if (typeof value !== 'object' || value === null) return false
@@ -118,6 +181,35 @@ const isStartFact = (value: unknown): value is StartFact => {
     (fact.kind === null || typeof fact.kind === 'string')
   )
 }
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isFindingRef = (value: unknown): value is FindingRef =>
+  isObject(value) && typeof value.kind === 'string' && typeof value.key === 'string'
+
+const isFindingRecord = (value: unknown): value is FindingRecord => {
+  if (!isObject(value) || typeof value.at !== 'string' || !Number.isFinite(Date.parse(value.at))) return false
+  const texts = (...fields: string[]): boolean => fields.every((field) => typeof value[field] === 'string')
+  if (!texts('eventId')) return false
+  if (value.record === 'judgement') {
+    return (
+      isFindingRef(value.finding) &&
+      (value.judged === 'valid' || value.judged === 'state') &&
+      texts('value', 'name', 'reason') &&
+      (value.issue === null || typeof value.issue === 'number') &&
+      (value.proposalId === null || texts('proposalId'))
+    )
+  }
+  if (value.record === 'proposal') {
+    return texts('proposalId') && (value.finding === null || isFindingRef(value.finding)) && isObject(value.proposal)
+  }
+  return value.record === 'decision' && texts('proposalId', 'decision', 'name', 'reason', 'date')
+}
+
+/** The order that says which record is newer: its time, then its event id compared as text. */
+const byTimeThenEventId = (a: KeptRecord, b: KeptRecord): number =>
+  Date.parse(a.at) - Date.parse(b.at) || (a.eventId < b.eventId ? -1 : a.eventId > b.eventId ? 1 : 0)
 
 const isBatchFact = (value: unknown): value is BatchFact => {
   if (typeof value !== 'object' || value === null) return false
@@ -143,6 +235,43 @@ async function readText(path: string): Promise<string | null> {
     return await readFile(path, 'utf8')
   } catch {
     return null
+  }
+}
+
+/** A folder of records kept for good, one file for each event id: one already kept is never changed. */
+function keptRecords<T extends { readonly eventId: string }>(folder: string, isRecord: (value: unknown) => value is T) {
+  async function read(name: string): Promise<T | null> {
+    const text = await readText(join(folder, name))
+    if (text === null) return null
+    try {
+      const record = JSON.parse(text) as unknown
+      return isRecord(record) ? record : null
+    } catch {
+      return null
+    }
+  }
+  return {
+    async put(record: T): Promise<void> {
+      const name = `${createHash('sha256').update(record.eventId).digest('hex')}.json`
+      // A file that cannot be read keeps no record: it is written again.
+      if ((await read(name)) !== null) return
+      await mkdir(folder, { recursive: true, mode: 0o700 })
+      await writeWhole(join(folder, name), `${JSON.stringify(record)}\n`)
+    },
+    async all(): Promise<T[]> {
+      let names: string[]
+      try {
+        names = (await readdir(folder)).filter((name) => name.endsWith('.json')).sort()
+      } catch {
+        return []
+      }
+      const found: T[] = []
+      for (const name of names) {
+        const record = await read(name)
+        if (record !== null) found.push(record)
+      }
+      return found
+    }
   }
 }
 
@@ -192,7 +321,9 @@ export function createStatisticsStore(dir: string): StatisticsStore {
     }
   }
 
-  const startsDir = join(dir, STARTS)
+  const starts = keptRecords(join(dir, STARTS), isStartFact)
+  const kept = keptRecords(join(dir, FINDING_RECORDS), isFindingRecord)
+  const findingRecords = async (): Promise<FindingRecord[]> => (await kept.all()).sort(byTimeThenEventId)
 
   return {
     get,
@@ -289,29 +420,22 @@ export function createStatisticsStore(dir: string): StatisticsStore {
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await writeWhole(join(dir, BATCHES_COLLECTED), '')
     },
-    async putStart(fact) {
-      const path = join(startsDir, `${createHash('sha256').update(fact.eventId).digest('hex')}.json`)
-      if ((await readText(path)) !== null) return
-      await mkdir(startsDir, { recursive: true, mode: 0o700 })
-      await writeWhole(path, `${JSON.stringify(fact)}\n`)
-    },
-    async starts() {
-      let names: string[]
-      try {
-        names = (await readdir(startsDir)).filter((name) => name.endsWith('.json')).sort()
-      } catch {
-        return []
-      }
-      const found: StartFact[] = []
-      for (const name of names) {
-        const text = await readText(join(startsDir, name))
-        if (text === null) continue
-        try {
-          const fact = JSON.parse(text) as unknown
-          if (isStartFact(fact)) found.push(fact)
-        } catch {}
-      }
-      return found
+    putStart: starts.put,
+    starts: starts.all,
+    putFindingRecord: kept.put,
+    findingRecords,
+    async newestFindingRecord<K extends keyof FindingRecordKinds>(kind: K, finding: FindingRef) {
+      const records = await findingRecords()
+      const about = (ref: FindingRef | null): boolean => ref?.kind === finding.kind && ref.key === finding.key
+      // A decision names only its proposal, and the kept proposal names the finding.
+      const proposals = new Set(
+        records.flatMap((r) => (r.record === 'proposal' && about(r.finding) ? [r.proposalId] : []))
+      )
+      const newest = records.reverse().find((r) => {
+        if (r.record === 'judgement') return r.judged === kind && about(r.finding)
+        return r.record === kind && proposals.has(r.proposalId)
+      })
+      return (newest ?? null) as FindingRecordKinds[K] | null
     }
   }
 }

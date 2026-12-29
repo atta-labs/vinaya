@@ -23,7 +23,7 @@ import {
   readFindings,
   thresholdsOf
 } from '@harness/kernel/telemetry/findings-live'
-import { findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status'
+import { type FindingCause, findingCause, findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status'
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
@@ -31,12 +31,19 @@ import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 export { thresholdsOf }
 
 /** The newest stored council proposal of a finding. */
-export type NewestProposal = { id: string; decision: string; established: boolean }
+export type NewestProposal = {
+  id: string
+  decision: string
+  established: boolean
+  cause: string | null
+  missingEvidence: string | null
+}
 
-/** Reads the newest stored proposal of each finding, keyed `<kind>\0<key>`, from the runtime folder; the program's entry supplies it. */
-export type NewestProposalsReader = (
-  runtimeDir: string
-) => Map<string, NewestProposal> | Promise<Map<string, NewestProposal>>
+/** The newest proposal of each finding, keyed `<kind>\0<key>`, with how many proposal files could not be read. */
+export type NewestProposals = Map<string, NewestProposal> & { readonly unreadable: number }
+
+/** Reads the newest stored proposals from the runtime folder; the program's entry supplies it. */
+export type NewestProposalsReader = (runtimeDir: string) => NewestProposals | Promise<NewestProposals>
 export type { CoverageReport, FindingsConfig }
 
 export type FindingsDeps = {
@@ -147,20 +154,23 @@ function terminalText(text: string): string {
   )
 }
 
-/** A single finding line, including the stable key used by council. */
-function renderShort(finding: Finding, proposal: NewestProposal | undefined, status: string): string {
+/** What is printed beside a finding, from the stored proposals. */
+type Stored = { proposal: NewestProposal | undefined; status: string; cause: FindingCause }
+
+/** A finding line, including the stable key used by council, with its cause on the line under it. */
+function renderShort(finding: Finding, { proposal, status, cause }: Stored): string {
   const tasks = finding.tasks.length + finding.runsWithoutTask
   const council = proposal === undefined ? '' : ` · council: ${proposal.id} ${proposal.decision}`
   const minutes = minutesText(finding)
   const lost = minutes === null ? '' : ` · ${minutes}`
-  return terminalText(
-    `${finding.detail} [${finding.key}]${lost} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'} · status: ${status}${council}`
-  )
+  const line = `${finding.detail} [${finding.key}]${lost} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'} · status: ${status}${council}`
+  return [line, `  ${cause.line}`].map(terminalText).join('\n')
 }
 
-function renderFinding(finding: Finding, proposal: NewestProposal | undefined, status: string): string {
+function renderFinding(finding: Finding, { proposal, status, cause }: Stored): string {
   const lines = [
     `${finding.kind}  ${finding.key}`,
+    `  ${cause.line}`,
     `  status: ${status}`,
     `  count: ${finding.count}`,
     `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rateText(finding)}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
@@ -237,7 +247,7 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
 
   // A stored proposal is shown beside its finding and never changes which findings there are.
   // `null` when the proposals could not be read: then no finding is said to have none.
-  let proposals: Map<string, NewestProposal> | null = null
+  let proposals: NewestProposals | null = null
   if (deps.runtimeDir !== undefined && deps.newestProposals !== undefined) {
     try {
       proposals = await deps.newestProposals(await deps.runtimeDir())
@@ -250,6 +260,7 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   const serverRead = logServerRead(coverage)
   const statusOf = (finding: Finding): string =>
     statusWords(proposals === null ? null : findingStatus(proposalOf(finding)), serverRead)
+  const causeOf = (finding: Finding): FindingCause => findingCause(proposalOf(finding), proposals?.unreadable === 0)
 
   if (flags.json) {
     deps.stdout(
@@ -264,7 +275,7 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
           security: result.security,
           refusals: result.refusals,
           findings: result.findings.map((finding) => {
-            const shown = { ...finding, status: statusOf(finding) }
+            const shown = { ...finding, status: statusOf(finding), cause: causeOf(finding) }
             const newest = proposalOf(finding)
             if (newest === undefined) return shown
             return { ...shown, newestProposal: { id: newest.id, decision: newest.decision } }
@@ -282,7 +293,11 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   const problems = result.findings.filter((finding) => finding.kind !== 'severe-run')
   const parts = [damage.length === 0 ? 'Damage after merge: none recorded.' : 'Damage after merge']
   const render = (finding: Finding) =>
-    (flags.all ? renderFinding : renderShort)(finding, proposalOf(finding), statusOf(finding))
+    (flags.all ? renderFinding : renderShort)(finding, {
+      proposal: proposalOf(finding),
+      status: statusOf(finding),
+      cause: causeOf(finding)
+    })
   parts.push(...damage.map(render), renderPeriod(result.period), 'Every finding is observed, not a diagnosis.')
   if (result.status === 'not-enough-data') {
     parts.push(`Not enough data: ${result.runsKept} runs kept, at least ${result.minRuns} needed for recurring counts.`)

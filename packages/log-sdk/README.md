@@ -30,7 +30,7 @@ try {
 
 Pass `identity` to `connect` to say what ran the run: any of `runnerName`, `runnerVersion`, `cliVersion`, `flowId`, `flowVersion`, `processDigest` and `settingsDigest`. Each part given is written once, as a resource attribute on every record (`vinaya.runner.name`, `vinaya.runner.version`, `vinaya.cli.version`, `vinaya.flow.id`, `vinaya.flow.version`, `vinaya.process.digest`, `vinaya.settings.digest`); a part not given is not written. The SDK fills `os.type` (OpenTelemetry's value for the machine's operating system, such as `darwin`, `linux` or `windows`) and `vinaya.ci` (`true` when the `CI` environment variable is set to anything but empty or `false`; `identity.ci` overrides it) itself. `log.agent.sent` takes an optional `effort` text, written as `vinaya.agent.effort` on the agent's started event and span.
 
-Every text value the SDK writes is at most 500 characters after redaction; a longer one is cut so that it ends with `…`, which counts within the 500. A declared custom event's text field over 500 characters is still refused.
+Every text value the SDK writes is at most 500 characters after redaction; a longer one is cut so that it ends with `…`, which counts within the 500. The texts of `finding.judged`, `proposal.stored` and `proposal.decided` are redacted and kept whole; a record too large for the Log server is not written and reaches `onError`. A declared custom event's text field over 500 characters is still refused.
 
 Reuse the handle for the life of a run. Call `flush()` to flush processors during the run and `shutdown()` when finished.
 
@@ -88,6 +88,7 @@ Every record a handle writes carries the `version` field of this package's own `
 | Change | `saved`, `pushed`, `opened`, `conflicted`, `recovered`, `merged`, `reverted`, `incident`, `closed` |
 | Person | `asked`, `answered` |
 | Forge, action and command | `forge.validated`, `forge.refused`, `forge.written`, `action.verified`, `command.completed` |
+| Findings | `finding.judged`, `proposal.stored`, `proposal.decided`; each returns the event id of the record it wrote |
 | Custom | `custom.recorded(name, fields)` |
 
 ### A run across processes

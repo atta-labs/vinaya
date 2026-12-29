@@ -413,6 +413,7 @@
             "FINDING_CATEGORIES",
             "FORBIDDEN_CONTENT_ATTRIBUTES",
             "FindingCategory",
+            "FindingJudged",
             "FindingsCompared",
             "FixtureStoreOptions",
             "Flow",
@@ -487,6 +488,8 @@
             "PersonAsked",
             "PersonKind",
             "PhaseEnded",
+            "ProposalDecided",
+            "ProposalStored",
             "Provenance",
             "ProvenanceSchema",
             "REFUSAL_REASONS",
@@ -718,7 +721,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:aa533f0798782c9ce2912cc10ea0b4dc2db030971f03a5184b0858d57b4bb96b"],
+            "ATTRIBUTE_NAMES": ["sha256:b3d39f6009bbaa1bfe5c04ece65b439da16cef6f327dd2a73982bead01de4e93"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -826,7 +829,7 @@
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
             "EMIT_USAGE": ["const EMIT_USAGE: string"],
-            "EVENT_NAMES": ["sha256:8466aba0a6249a5f57755514c460081755b43933a57ff81c3467b1739d68fd79"],
+            "EVENT_NAMES": ["sha256:112e4badd07aae21872bf19159b6028960e1f9dd4ee1aecfa4ea92c22e20d323"],
             "EarlierOpenStart": ["type EarlierOpenStart = { spanKey: string; startTimeUnixNano: string; };"],
             "EarlierOtlpDocuments": [
               "type EarlierOtlpDocuments = { traces: { resourceSpans: { resource: Resource; scopeSpans: { scope: typeof scope; spans: Span[]; }[]; }[]; }; logs: { resourceLogs: { resource: Resource; scopeLogs: { scope: typeof scope; logRecords: LogRecord[]; }[]; }[]; }; };"
@@ -846,6 +849,9 @@
             ],
             "FORBIDDEN_CONTENT_ATTRIBUTES": ["const FORBIDDEN_CONTENT_ATTRIBUTES: readonly string[]"],
             "FindingCategory": ["type FindingCategory = (typeof FINDING_CATEGORIES)[number];"],
+            "FindingJudged": [
+              "type FindingJudged = { kind: string; key: string; judged: 'valid' | 'state'; value: string; /** The Issue number of the task linked to the finding. */ issue?: number; proposalId?: string; /** Who judged. */ name: string; reason: string; };"
+            ],
             "FindingsCompared": [
               "type FindingsCompared = { open: readonly string[]; resolved: readonly string[]; new: readonly string[]; recurring: readonly string[]; /** Durable finding identities; left out, all of them, by a writer that keeps none. Never an empty stand-in. */ openIds?: readonly string[]; carriedIds?: readonly string[]; newIds?: readonly string[]; resolvedIds?: readonly string[]; reopenedIds?: readonly string[]; };"
             ],
@@ -925,7 +931,7 @@
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
             "LogEventSchema": ["sha256:bb6ca13e18ea9098db319d5919066916e29422cfbc3713a43abeb2b835d452c7"],
-            "LogHandle": ["sha256:a85b03bb35997ef3c3b89a6173b3f51efc4ac8e7e38d1880a513fda1bbc420ac"],
+            "LogHandle": ["sha256:4b381b0493330531e9f41252efd62dbce1b61b94361b1f9b6737af3b11987e10"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -977,6 +983,12 @@
             "PersonKind": ["type PersonKind = 'authority' | 'strategy' | 'product';"],
             "PhaseEnded": [
               "type PhaseEnded = { /** developer, local checks, review, push, CI or other */ phase: string; step?: string; startTime?: TimeInput; endTime?: TimeInput; errorType?: string; };"
+            ],
+            "ProposalDecided": [
+              "type ProposalDecided = { proposalId: string; decision: string; name: string; reason: string; date: string; };"
+            ],
+            "ProposalStored": [
+              "type ProposalStored = { proposal: { readonly id: string; readonly [field: string]: unknown; }; };"
             ],
             "Provenance": ["type Provenance = z.infer<typeof ProvenanceSchema>;"],
             "ProvenanceSchema": [
@@ -1249,11 +1261,11 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:aa533f0798782c9ce2912cc10ea0b4dc2db030971f03a5184b0858d57b4bb96b"],
+            "ATTRIBUTE_NAMES": ["sha256:b3d39f6009bbaa1bfe5c04ece65b439da16cef6f327dd2a73982bead01de4e93"],
             "AttributeName": ["type AttributeName = (typeof ATTRIBUTE_NAMES)[keyof typeof ATTRIBUTE_NAMES];"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
-            "EVENT_NAMES": ["sha256:8466aba0a6249a5f57755514c460081755b43933a57ff81c3467b1739d68fd79"],
+            "EVENT_NAMES": ["sha256:112e4badd07aae21872bf19159b6028960e1f9dd4ee1aecfa4ea92c22e20d323"],
             "EventName": ["type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES];"],
             "FORBIDDEN_CONTENT_ATTRIBUTES": ["const FORBIDDEN_CONTENT_ATTRIBUTES: readonly string[]"],
             "GENAI_CONVENTIONS_VERSION": [
@@ -1988,6 +2000,7 @@
             "EndRound",
             "EndRun",
             "ExitKind",
+            "FindingJudged",
             "FindingsCompared",
             "ForgeRefusal",
             "ForgeWrite",
@@ -2000,6 +2013,8 @@
             "PersonAsked",
             "PersonKind",
             "PhaseEnded",
+            "ProposalDecided",
+            "ProposalStored",
             "ReadableLogRecord",
             "ReadableSpan",
             "ResolvedSettings",
@@ -2084,6 +2099,9 @@
               "type EndRun = { rounds?: number; totalMs?: number; timeToGreenMs?: number; filesChanged?: number; outcome?: 'ready' | 'stopped'; errorType?: string; endTime?: TimeInput; };"
             ],
             "ExitKind": ["type ExitKind = 'finished' | 'paused' | 'restarted' | 'error' | 'signal';"],
+            "FindingJudged": [
+              "type FindingJudged = { kind: string; key: string; judged: 'valid' | 'state'; value: string; /** The Issue number of the task linked to the finding. */ issue?: number; proposalId?: string; /** Who judged. */ name: string; reason: string; };"
+            ],
             "FindingsCompared": [
               "type FindingsCompared = { open: readonly string[]; resolved: readonly string[]; new: readonly string[]; recurring: readonly string[]; /** Durable finding identities; left out, all of them, by a writer that keeps none. Never an empty stand-in. */ openIds?: readonly string[]; carriedIds?: readonly string[]; newIds?: readonly string[]; resolvedIds?: readonly string[]; reopenedIds?: readonly string[]; };"
             ],
@@ -2092,7 +2110,7 @@
             "InputVersions": [
               "type InputVersions = { brief?: string | number | undefined; objectives?: string | number | undefined; ruling?: string | number | undefined; policy?: string | number | undefined; };"
             ],
-            "LogHandle": ["sha256:a85b03bb35997ef3c3b89a6173b3f51efc4ac8e7e38d1880a513fda1bbc420ac"],
+            "LogHandle": ["sha256:4b381b0493330531e9f41252efd62dbce1b61b94361b1f9b6737af3b11987e10"],
             "LogsSetting": ["type LogsSetting = z.infer<typeof logsSchema>;"],
             "PassedSettings": [
               "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; /** Replaces the settings files' `logs.keepUnsentDays`. */ keepUnsentDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
@@ -2109,6 +2127,12 @@
             "PersonKind": ["type PersonKind = 'authority' | 'strategy' | 'product';"],
             "PhaseEnded": [
               "type PhaseEnded = { /** developer, local checks, review, push, CI or other */ phase: string; step?: string; startTime?: TimeInput; endTime?: TimeInput; errorType?: string; };"
+            ],
+            "ProposalDecided": [
+              "type ProposalDecided = { proposalId: string; decision: string; name: string; reason: string; date: string; };"
+            ],
+            "ProposalStored": [
+              "type ProposalStored = { proposal: { readonly id: string; readonly [field: string]: unknown; }; };"
             ],
             "ReadableLogRecord": ["from @opentelemetry/sdk-logs"],
             "ReadableSpan": ["from @opentelemetry/sdk-trace"],

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { type CollectOptions, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
 import { type FindingsConfig, readFindings } from '@harness/kernel/telemetry/findings-live.ts'
@@ -69,7 +71,7 @@ async function setup(
 
 /** The findings of an answer without what the route adds to them, to compare with the command's. */
 const bare = (answer: FindingsAnswer) =>
-  answer.findings.map(({ status, statusWords, proposals, ...finding }) => finding)
+  answer.findings.map(({ status, statusWords, cause, proposals, ...finding }) => finding)
 
 async function commands(one: Awaited<ReturnType<typeof setup>>, recent: boolean, from?: string) {
   const live = await readFindings({
@@ -133,11 +135,25 @@ describe('the findings route', () => {
     expect(of(second.key)?.status).toBe('accepted')
     const untouched = answer.findings.find((f) => f.key !== first.key && f.key !== second.key)
     expect(untouched).toMatchObject({ status: 'new', statusWords: 'new', proposals: [] })
+    expect(untouched?.cause).toEqual({ state: 'never looked', line: 'Never looked' })
+    expect(of(first.key)?.cause).toEqual({
+      state: 'not found',
+      line: 'Cause not found. Missing evidence: the records stop early'
+    })
+    expect(of(second.key)?.cause).toEqual({ state: 'found', line: 'a cause' })
     expect(answer.unreadableProposals).toBe(0)
     expect(answer.sources).toEqual([
       { source: 'local-copy', state: 'read' },
       { source: 'proposals', state: 'read' }
     ])
+  })
+
+  test('a proposals folder that cannot be listed makes every cause unknown', async () => {
+    const one = await setup()
+    writeFileSync(join(one.runtimeDir, 'council'), 'a file')
+    const { findings } = await one.answer()
+    expect(findings.length).toBeGreaterThan(0)
+    expect(new Set(findings.map((finding) => finding.cause?.state))).toEqual(new Set(['unknown']))
   })
 
   test('after a Statistics read, the Log is not read again', async () => {

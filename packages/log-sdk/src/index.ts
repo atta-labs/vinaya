@@ -102,8 +102,11 @@ export { writeWholeSpan } from './writer/whole-span.js'
 export type {
   ActionVerified,
   CommandCompleted,
+  FindingJudged,
   ForgeRefusal,
-  ForgeWrite
+  ForgeWrite,
+  ProposalDecided,
+  ProposalStored
 } from './writer/outside.js'
 export type {
   AgentFailed,
