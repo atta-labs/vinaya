@@ -99,17 +99,29 @@ gh pr merge --squash
 Every commit message is `Type: Description`, such as `Fix: Keep the total`. Merge this pull request before you add the branch rule.
 ````
 
-## Public repositories: allow the review check
+## The branch rule depends on your repository
 
-```callout-note
-GitHub restricts the `pull_request_target` event on public repositories by default. Vinaya's `vinaya review gate` and body checks run on that event. Where it is blocked, their runs end with `Startup failure`, the review gate never reports and, with the branch rule on, nothing can merge.
-```
+A branch rule makes GitHub refuse a merge until the checks and the review have passed. Which case is yours?
 
-The owner allows the event under the repository's **Settings**, **Actions**, **Policies**. Read [GitHub's guidance on this event](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) first: it is a security setting, so a person decides it. Private repositories are not affected.
+| Your repository | Branch rule |
+| --- | --- |
+| Private, GitHub Free | Not available. Skip the next command and read what changes below |
+| Private, a paid plan | Available. Run the command below |
+| Public | Available. Allow the review check first, as below |
 
-## Add the branch rule
+GitHub offers protected branches for private repositories on its [paid plans](https://docs.github.com/en/get-started/learning-about-github/githubs-plans).
 
-The rule makes GitHub refuse a merge until the checks and the review have passed. This command is for a repository where one account opens and merges the pull requests:
+### Private on GitHub Free: what changes
+
+- The hooks still check each commit and push, and the checks and both reviews still run on each pull request.
+- Vinaya's loop and batch still wait for every check and both reviews before a task is ready to merge or merged.
+- Nothing stops a person: GitHub lets anyone with write access merge a red pull request or push to the default branch. Look at the pull request's checks before you merge.
+- At its end, `vinaya vibe ship` reports the required checks as `still running`, because without a rule GitHub marks no check as required. Read the checks on the pull request instead.
+- `vinaya doctor` says that branch protection could not be checked on your plan.
+
+### Set the rule
+
+This command is for a repository where one account opens and merges the pull requests:
 
 ```bash
 gh api -X PUT repos/{owner}/{repo}/branches/main/protection --input - <<'JSON'
@@ -124,16 +136,17 @@ JSON
 
 It replaces any protection your default branch already has, so add your own required checks to `contexts` first. If your default branch is not `main`, change the name in the address.
 
+### Public repositories: allow the review check
 
-### A private repository on GitHub Free
+```callout-note
+GitHub restricts the `pull_request_target` event on public repositories by default. Vinaya's `vinaya review gate` and body checks run on that event. Where it is blocked, their runs end with `Startup failure`, the review gate never reports and, with the branch rule on, nothing can merge.
+```
 
-GitHub offers protected branches for private repositories on its [paid plans](https://docs.github.com/en/get-started/learning-about-github/githubs-plans), not on Free. Public repositories have them on Free.
-
-Without the rule, the hooks still check each commit and push, the checks and reviews still run on each pull request, and Vinaya still merges its own tasks only when they are approved and green. What you lose is the lock: GitHub lets anyone with write access merge a red pull request or push to the default branch. CI also uses your included GitHub Actions usage.
+The owner allows the event under the repository's **Settings**, **Actions**, **Policies**. Read [GitHub's guidance on this event](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) first: it is a security setting, so a person decides it. Private repositories are not affected.
 
 ## Bring in your own changes
 
-Once the branch rule is on, a pull request that Vinaya did not review cannot pass `vinaya review gate`. So do not open one by hand for your own change. Commit it on a branch, then run:
+With the branch rule on, a pull request that Vinaya did not review cannot pass `vinaya review gate`. So do not open one by hand for your own change. Commit it on a branch, then run:
 
 ```bash
 vinaya vibe ship --agent claude
@@ -193,7 +206,7 @@ vinaya eject --dry-run
 vinaya eject
 ```
 
-`eject` removes what `init` installed and keeps your own files and blocks. It lists the labels for you to delete by hand. Commit the result through a pull request, and remove the branch rule in the repository's settings, or its two checks will never report.
+`eject` removes what `init` installed and keeps your own files and blocks. It lists the labels for you to delete by hand. Commit the result through a pull request, and remove the branch rule if you set one, or its two checks will never report.
 
 ## What's next
 
