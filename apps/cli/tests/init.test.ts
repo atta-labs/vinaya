@@ -545,6 +545,21 @@ describe('planning.autoApprove at install', () => {
     expect(out).not.toContain('planning.autoApprove')
   })
 
+  it('still says so when the code host refuses every label, since the next run will not', async () => {
+    const labels: LabelGateway = {
+      async exists() {
+        return false
+      },
+      async create() {
+        throw new Error('label refused')
+      }
+    }
+    const out = await captureStdout(async () => {
+      expect(await runInit(['--yes'], makeDeps({ labelGateway: () => labels }))).toBe(0)
+    })
+    for (const part of NOTE_PARTS) expect(out).toContain(part)
+  })
+
   for (const [name, existing] of [
     ['without the key', { checks: {} }],
     ['with false', { planning: { autoApprove: false } }]
