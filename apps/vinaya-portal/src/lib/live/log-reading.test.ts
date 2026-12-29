@@ -580,7 +580,9 @@ describe('the routes', () => {
       written = write.promise
       rejectReadAfterWrite = true
 
+      let refreshedAt = tick
       await request(async () => {
+        const requestedAt = tick
         const response = await route.picture.GET()
         expect(response.headers.get('cache-control')).toBe('no-store')
         expect(await response.json()).toHaveProperty('readAt', first)
@@ -596,12 +598,17 @@ describe('the routes', () => {
         expect(ended).not.toHaveBeenCalled()
         expect(otherAnswers).not.toHaveBeenCalled()
 
+        // Several records pages can finish within their own timeouts and still take longer than a minute together.
+        tick += 150_000
+        refreshedAt = tick
         log.resolve()
         await writing.promise
         expect(ended).not.toHaveBeenCalled()
         expect(await (await route.picture.GET()).json()).toHaveProperty('readAt', tick)
         expect((await (await status).json()).state).not.toBe('down')
         expect((await terminal).status).toBe(200)
+        tick += 15_000
+        expect(tick - requestedAt).toBeLessThan(route.picture.maxDuration * 1_000)
         write.resolve()
         await background
         expect(ended).toHaveBeenCalledTimes(1)
@@ -618,7 +625,7 @@ describe('the routes', () => {
       await request(async () => {
         const restarted = await route.picture.GET()
         expect(restarted.headers.get('cache-control')).toBe('no-store')
-        expect(await restarted.json()).toHaveProperty('readAt', tick - FRESH_MS)
+        expect(await restarted.json()).toHaveProperty('readAt', refreshedAt)
         restart.resolve()
         await route.background.mock.lastCall?.[0]()
       })
