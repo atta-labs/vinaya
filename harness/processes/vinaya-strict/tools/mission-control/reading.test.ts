@@ -2388,6 +2388,61 @@ describe('the record reading — usage limit with a reset', () => {
     }
   })
 
+  for (const kind of ['signal', 'error'] as const) {
+    it(`needs a person once the driver leaves by ${kind} during the wait, in any order`, async () => {
+      const { runId, log } = limited()
+      log.run.exited({ kind, code: 1 })
+      const events = await recordsOf(runId)
+      const prefix = events.slice(0, -4)
+      const [failed, asked, paused, exited] = events.slice(-4)
+      for (const tail of [
+        [failed!, asked!, paused!, exited!],
+        [exited!, failed!, asked!, paused!],
+        [failed!, exited!, paused!, asked!]
+      ]) {
+        const picture = reduceAllRecords(
+          emptyPicture(),
+          [...prefix, ...tail].map((event, i) => ({ ...event, position: i + 1, receivedAt: T0 + i }))
+        )
+        const task = only(tick(picture, T0 + MIN, 'UTC').picture)
+        expect(task).toMatchObject({ state: 'needs_you', whoActs: 'the Principal' })
+        expect(task.nowLine).not.toContain('reset at')
+      }
+    })
+  }
+
+  it('keeps the unanswered question of a limit without a reset when it arrives after a new turn or resume', async () => {
+    for (const resume of [false, true]) {
+      const { runId, log } = limited(null)
+      if (resume) log.run.resumed({ by: 'run', round: 1 })
+      else turn(log, 'developer', 1, 'open')
+      const events = await recordsOf(runId)
+      const asked = events.find(({ record }) => record.name === E.personAsked)!
+      const late = [...events.filter((event) => event !== asked), asked]
+      const picture = reduceAllRecords(
+        emptyPicture(),
+        late.map((event, i) => ({ ...event, position: i + 1, receivedAt: T0 + i }))
+      )
+      expect(only(picture).state).toBe('needs_you')
+    }
+  })
+
+  it('drops the deferred question that arrives after the resume that ended its wait', async () => {
+    for (const resume of [false, true]) {
+      const { runId, log } = limited()
+      if (resume) log.run.resumed({ by: 'run', round: 1 })
+      else turn(log, 'developer', 1, 'open')
+      const events = await recordsOf(runId)
+      const asked = events.find(({ record }) => record.name === E.personAsked)!
+      const late = [...events.filter((event) => event !== asked), asked]
+      const picture = reduceAllRecords(
+        emptyPicture(),
+        late.map((event, i) => ({ ...event, position: i + 1, receivedAt: T0 + i }))
+      )
+      expect(only(picture).state).toBe('running')
+    }
+  })
+
   it('keeps the unanswered question when the pause closes after the reset grace period', async () => {
     const { runId, log } = limited()
     const overdue = reset + 11 * MIN

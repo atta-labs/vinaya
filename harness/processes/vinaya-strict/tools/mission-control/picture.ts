@@ -249,7 +249,7 @@ export type TaskSignals = {
   /** The approved run has ended: nothing more of it is on its way. */
   over?: boolean
   /** The newest driver exit, while no other loop record came after it. */
-  exit: { reason: string; lastDecision: string } | null
+  exit: { reason: string; lastDecision: string; recordedAt?: RecordTime } | null
   /**
    * The recorded time of the newest end signal read (an exit, a stop, an ended-ready record or a pause). A record
    * recorded before it never clears a signal. Absent while no end signal has a readable time.
@@ -257,6 +257,8 @@ export type TaskSignals = {
   endedAt?: number
   /** The loop's latest resume, with the original log time and writer order for delayed stop and pause records. */
   resumedAt?: RecordTime
+  /** The resume that ended a wait for a usage-limit reset: the pause's own question recorded before it is closed. */
+  deferredQuestionClosedAt?: RecordTime
   /**
    * The wait a person is in, opened by the event that moved the task out of running: when that event was received
    * (`since` is `null` when its time was unknown). Every later event keeps it while the wait lasts, so a heartbeat or

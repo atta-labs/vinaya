@@ -180,6 +180,16 @@ function usageResetOf(task: TaskPicture): number | null {
   return task.signals.pause?.cause === 'usage-limit' ? (task.signals.usageLimit?.resetAt ?? null) : null
 }
 
+/** A driver that left, other than to wait out its pause or to start itself again, resumes nothing. */
+function driverLeft(exit: TaskPicture['signals']['exit']): boolean {
+  return exit !== null && exit.reason !== 'paused' && exit.reason !== 'reexec'
+}
+
+/** The reset the loop is still there to wait for: none once its driver has left. */
+function usageWaitOf(task: TaskPicture): number | null {
+  return driverLeft(task.signals.exit) ? null : usageResetOf(task)
+}
+
 /** Give the driver ten minutes after the reset or its latest sign to start work again. */
 function usageWaitUntil(task: TaskPicture, reset: number): number {
   return Math.max(reset, task.lastSign) + DEFAULT_SILENCE.deadMs
@@ -191,7 +201,7 @@ export function standingOf(task: TaskPicture, now: number | null, limits: Silenc
   // The loop's own record that the pull request ended is the whole truth of the task: nothing after it competes.
   if (change) return { state: change.state, amber: false, reason: null, decision: null }
   const caused = pause?.cause === undefined ? null : causeReason(pause.code, pause.cause)
-  const reset = usageResetOf(task)
+  const reset = usageWaitOf(task)
   const waitingForReset = reset !== null && (now ?? task.lastSign) <= usageWaitUntil(task, reset)
   const question = handoff ?? (waitingForReset ? undefined : infrastructureHandoff)
   if (question) {
@@ -449,7 +459,7 @@ function nowLineOf(
 function attentionOf(task: TaskPicture, state: TaskState, limits: SilenceLimits): number | null {
   if (state === 'running' || state === 'merged' || state === 'closed') return null
   if (state === 'presumed_dead') return task.lastSign > 0 ? task.lastSign + limits.deadMs : null
-  const reset = state === 'needs_you' && !task.signals.handoff ? usageResetOf(task) : null
+  const reset = state === 'needs_you' && !task.signals.handoff ? usageWaitOf(task) : null
   return task.signals.wait?.since ?? (reset === null ? null : usageWaitUntil(task, reset))
 }
 
@@ -1245,12 +1255,15 @@ function recordTime({ record, receivedAt }: RecordEvent): RecordTime {
   return { time: record.time, writerId: record.writerId, seq: record.seq, receivedAt }
 }
 
-function clearUsagePause(task: TaskPicture, at: number): void {
+function clearUsagePause(task: TaskPicture, event: RecordEvent): void {
   const { signals } = task
   if (signals.pause?.cause !== 'usage-limit') return
   const reset = usageResetOf(task)
-  // Only the question deferred to an automatic reset can leave with the pause.
-  if (reset !== null && at <= usageWaitUntil(task, reset)) delete signals.infrastructureHandoff
+  // Only the question deferred to an automatic reset can leave with the pause, whether it is read yet or not.
+  if (reset !== null && event.receivedAt <= usageWaitUntil(task, reset)) {
+    delete signals.infrastructureHandoff
+    signals.deferredQuestionClosedAt = recordTime(event)
+  }
   signals.pause = null
   if (signals.stop?.condition === 'principal_stop') signals.stop = null
   if (signals.exit?.reason === 'paused') signals.exit = null
@@ -1290,7 +1303,9 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   }
   // Neither a review's own end span nor its verdicts say that a driver which exited is at work again.
   const keepsExit = record.name === E.exited || reviewSpan || (vibe && record.name === E.reviewVerdicts)
-  if (!keepsExit && !late) signals.exit = null
+  // A driver's leaving also stands against what was recorded before it and delivered after it.
+  const left = !vibe && driverLeft(signals.exit) ? signals.exit?.recordedAt : undefined
+  if (!keepsExit && !late && !(left && beforeLoopResume(event, left))) signals.exit = null
   /** Notes this end of a vibe review's run and returns the word its end records give so far. */
   const noteReviewEnd = (): string | null => {
     const word = pair?.word ?? safeWord(a[A.errorType])
@@ -1315,7 +1330,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
 
   if (record.name === E.roundStarted) {
     if (!late) {
-      clearUsagePause(next, event.receivedAt)
+      clearUsagePause(next, event)
       signals.pause = null
       signals.stop = null
       signals.endedReady = false
@@ -1357,7 +1372,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (record.name === E.agentStarted) {
     if (!vibe && (signals.usageLimit === undefined || !beforeLoopResume(event, signals.usageLimit))) {
       if (signals.pause?.cause === 'usage-limit') {
-        clearUsagePause(next, event.receivedAt)
+        clearUsagePause(next, event)
         markEnd('resume')
       }
       signals.usageLimit = { ...recordTime(event), resetAt: null }
@@ -1480,7 +1495,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (isSpanOf(record, S.pause)) {
     if (!late) {
       if (!vibe && !beforeResume && (signals.pause?.cause === 'usage-limit' || a[A.pauseCause] === 'usage-limit')) {
-        clearUsagePause(next, event.receivedAt)
+        clearUsagePause(next, event)
         signals.usageLimit = { ...recordTime(event), resetAt: null }
         markEnd('resume')
       }
@@ -1494,7 +1509,10 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     const handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff', spanId: record.spanId }
     if (!late || awaitingPause || (signals.pause?.cause === 'usage-limit' && signals.exit?.reason !== 'finished')) {
       if (a[A.personWhy] !== 'infrastructure') signals.handoff = handoff
-      else if (!beforeResume) signals.infrastructureHandoff = handoff
+      else {
+        const closed = signals.deferredQuestionClosedAt
+        if (!closed || !beforeLoopResume(event, closed)) signals.infrastructureHandoff = handoff
+      }
     }
   } else if (isSpanOf(record, S.person)) {
     if (signals.infrastructureHandoff?.spanId === record.spanId) delete signals.infrastructureHandoff
@@ -1523,7 +1541,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     if (vibe && late) return next
     const kind = text(a[A.exitKind])
     const reason = kind === null ? 'unknown' : (REASON_OF_EXIT_KIND[kind] ?? kind)
-    signals.exit = { reason, lastDecision: safeWord(a[A.errorType]) ?? reason }
+    signals.exit = { reason, lastDecision: safeWord(a[A.errorType]) ?? reason, recordedAt: recordTime(event) }
     if (reason === 'finished') {
       signals.endedReady = true
       signals.over = true
