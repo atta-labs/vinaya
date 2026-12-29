@@ -271,6 +271,17 @@ describe('starting a round', () => {
     expect(statusOf(h).roundsSpent).toBe(0)
   })
 
+  test('the refusal of a lost review carries its reason in a field, and spends no round', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    h.answer({ tasks: [1, 2] })
+    const outcome = await h.start()
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.findings[0]?.lostReview).toBe('incomplete')
+    expect(statusOf(h).roundsSpent).toBe(0)
+  })
+
   test('a round at a usage limit is refused with the agent and the reset, and stores no round', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness({

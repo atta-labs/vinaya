@@ -50,6 +50,7 @@ import {
   type OpenFindingBrief,
   PLAN_REVIEW_AGENTS,
   type PlanReviewAgent,
+  type PlanNoReviewReason,
   type PlanRoundOutcome,
   type RoundLauncher,
   runPlanReviewRound,
@@ -613,7 +614,8 @@ export function resolveReviewerAgent(setting: 'same' | 'different', planner: Pla
 
 /**
  * `busy`: another operation holds the plan, so the refusal says nothing about the plan itself. `usageLimit`: the
- * round produced no review because the reviewing agent reached its usage limit.
+ * round produced no review because the reviewing agent reached its usage limit. `lostReview`: a round ran or was
+ * to run and produced no review, and why.
  */
 export type CoordinatorFinding = {
   check: string
@@ -621,6 +623,7 @@ export type CoordinatorFinding = {
   recovery: string
   busy?: true
   usageLimit?: PlanUsageLimit
+  lostReview?: PlanNoReviewReason
 }
 
 export type StartRefusal = 'no_draft' | 'unchecked' | 'stopped' | 'limit' | 'no_review' | 'draft_changed'
@@ -760,6 +763,7 @@ export async function startPlanReview(deps: CoordinatorDeps, tranche: string): P
         {
           check: 'plan-review',
           message: `the round on ${outcome.agent} produced no review (${outcome.reason}): ${outcome.detail}. It is not counted.`,
+          lostReview: outcome.reason,
           ...(outcome.usageLimit === undefined
             ? { recovery: 'Start the round again.' }
             : { recovery: 'Start the round again once the usage limit resets.', usageLimit: outcome.usageLimit })

@@ -589,6 +589,21 @@ describe('the plan review tools', () => {
     expect((refusalFindings(r)[0] as { usageLimit?: unknown }).usageLimit).toEqual(usageLimit)
   })
 
+  it('plan_review_start carries the reason of a lost review as a field of its finding', async () => {
+    const r = await call(
+      stubOps({
+        startPlanReview: async () => ({
+          ok: false,
+          reason: 'no_review',
+          findings: [{ check: 'plan-review', message: 'no review', recovery: 'Again.', lostReview: 'malformed' }]
+        })
+      }),
+      'plan_review_start',
+      { tranche: 'sample-plan' }
+    )
+    expect((refusalFindings(r)[0] as { lostReview?: unknown }).lostReview).toBe('malformed')
+  })
+
   it('plan_review_status returns the drift of the published tasks, and a status without it stays valid', async () => {
     const drift = {
       matching: [1],
