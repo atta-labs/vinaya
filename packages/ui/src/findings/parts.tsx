@@ -296,6 +296,25 @@ export function CauseLine({ finding }: { finding: Pick<FindingAnswer, 'cause'> }
   ) : null
 }
 
+/** The mark of real or noise in words. */
+export const validText = (valid: NonNullable<FindingAnswer['valid']> | null): string => valid ?? 'not judged'
+
+/** The linked tasks' Issue numbers, each once; `null` means the stored judgements were not read. */
+export function linkedText(linked: FindingAnswer['linkedTasks']): string {
+  if (!linked) return 'unknown'
+  return [...new Set(linked.map((task) => `#${task.issue}`))].join(', ') || 'none'
+}
+
+/** A finding's valid mark, state and linked tasks, on one line; nothing when the answer carries no state. */
+export function JudgedLine({ finding }: { finding: Pick<FindingAnswer, 'valid' | 'state' | 'linkedTasks'> }) {
+  const { valid, state, linkedTasks } = finding
+  return state ? (
+    <Text as='p' size='sm' tone='muted' className='m-0 wrap-anywhere' data-slot='finding-judged'>
+      Valid: {validText(valid ?? null)} · State: {state.words} · Linked tasks: {linkedText(linkedTasks)}
+    </Text>
+  ) : null
+}
+
 /** The time a finding lost: never a zero where some or all of it was not recorded. */
 export function lostText({ loss, count }: Pick<FindingAnswer, 'loss' | 'count'>): string {
   if (loss === undefined) return 'not measured'

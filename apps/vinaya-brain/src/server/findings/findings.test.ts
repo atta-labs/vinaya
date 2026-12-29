@@ -3,12 +3,13 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CollectOptions, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
+import { known } from '@harness/kernel/telemetry/statistics/summary.ts'
 import { type FindingsConfig, readFindings } from '@harness/kernel/telemetry/findings-live.ts'
 import { decideProposal } from '@harness/workflow/tools/council/store.ts'
 import type { FindingsAnswer } from '@vinaya/statistics'
 import { findingsPlaceOf } from '../repositories.ts'
 import { createStatisticsService } from '../statistics/service.ts'
-import { createFindingsRoute } from './route.ts'
+import { createFindingsRoute, createProposalsRoute } from './route.ts'
 import { type Checkout, call, checkout, collectElsewhere, daysBefore, keep, propose, run } from './test-store.ts'
 
 const LIMITS: FindingsConfig = { minRuns: 2, count: 2, rounds: 2 }
@@ -71,7 +72,10 @@ async function setup(
 
 /** The findings of an answer without what the route adds to them, to compare with the command's. */
 const bare = (answer: FindingsAnswer) =>
-  answer.findings.map(({ status, statusWords, cause, proposals, ...finding }) => finding)
+  answer.findings.map(
+    ({ status, statusWords, cause, proposals, valid, state, linkedTasks, history, investigationsRead, ...finding }) =>
+      finding
+  )
 
 async function commands(one: Awaited<ReturnType<typeof setup>>, recent: boolean, from?: string) {
   const live = await readFindings({
@@ -167,6 +171,86 @@ describe('the findings route', () => {
     const { findings } = await one.answer()
     expect(findings.length).toBeGreaterThan(0)
     expect(new Set(findings.map((finding) => finding.cause?.state))).toEqual(new Set(['unknown']))
+  })
+
+  test('valid, state, tasks and history come from all runs in a shorter period, oldest first', async () => {
+    // Task 7 ran and merged before the seven days; later runs show the finding again.
+    const merged = { ...run(4, 20, '7'), mergedAt: known(daysBefore(10)) }
+    const one = await setup({ runs: [...RUNS.filter((r) => r.traceId !== merged.traceId), merged] })
+    const before = (await one.answer()).findings.find((f) => f.kind === 'pause')
+    if (!before) throw new Error('a pause finding is needed')
+    expect(before).toMatchObject({ valid: null, state: { name: 'open' }, linkedTasks: [] })
+
+    const { kind, key } = before
+    const store = createStatisticsStore(one.place.storeDir)
+    const judge = (eventId: string, days: number, judged: 'valid' | 'state', value: string, issue: number | null) =>
+      store.putFindingRecord({
+        record: 'judgement',
+        eventId,
+        at: daysBefore(days),
+        finding: { kind, key },
+        judged,
+        value,
+        issue,
+        proposalId: null,
+        name: 'Ada',
+        reason: `<b>${value}</b>`
+      })
+    await judge('j2', 14, 'state', 'planned', 7)
+    await judge('j1', 15, 'valid', 'real', null)
+    const proposal = propose(one.runtimeDir, 16, { kind, key })
+
+    const answer = await one.answer()
+    expect(answer.runsKept).toBe(3)
+    const found = answer.findings.find((f) => f.key === key)
+    expect(found).toMatchObject({
+      valid: 'real',
+      state: { name: 'came-back' },
+      linkedTasks: [{ issue: 7, mergedAt: daysBefore(10) }],
+      investigationsRead: true
+    })
+    expect(found?.history?.map((entry) => [entry.event, entry.at])).toEqual([
+      ['first-seen', daysBefore(60)],
+      ['investigation', proposal.date],
+      ['judgement', daysBefore(15)],
+      ['judgement', daysBefore(14)],
+      ['merge', daysBefore(10)],
+      ['return', daysBefore(2)]
+    ])
+    expect(found?.history?.[2]).toMatchObject({ name: 'Ada', reason: '<b>real</b>' })
+    const all = (await one.answer('?period=all')).findings.find((f) => f.key === key)
+    expect(all?.state).toEqual(found?.state)
+    expect(all?.history).toEqual(found?.history)
+  })
+
+  test('judgements that cannot be read are unknown, never none', async () => {
+    const one = await setup()
+    writeFileSync(join(one.place.storeDir, 'finding-records'), 'a file')
+    const { findings } = await one.answer()
+    expect(findings.length).toBeGreaterThan(0)
+    for (const finding of findings) {
+      expect(finding).toMatchObject({ valid: 'unknown', linkedTasks: null, history: null })
+      expect(finding.state?.name).toBe('unknown')
+    }
+  })
+
+  test('a method that writes is refused by both routes', async () => {
+    const one = await setup()
+    const deps = {
+      statistics: one.statistics,
+      repositories: [one.repository],
+      placeOf: () => findingsPlaceOf(one.repository)
+    }
+    for (const [handler, path] of [
+      [createFindingsRoute(deps), '/api/findings'],
+      [createProposalsRoute(deps), '/api/proposals']
+    ] as const) {
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+        expect((await call(handler, path, method)).status).toBe(405)
+      }
+      expect((await call(handler, path, 'HEAD')).status).toBe(200)
+    }
+    expect(await createStatisticsStore(one.place.storeDir).findingRecords()).toEqual([])
   })
 
   test('after a Statistics read, the Log is not read again', async () => {

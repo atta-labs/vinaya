@@ -1,6 +1,6 @@
 'use client'
 
-import { type FindingAnswer, type FindingsAnswer, investigateCommand } from '@vinaya/statistics'
+import { type FindingAnswer, type FindingsAnswer, type HistoryEntry, investigateCommand } from '@vinaya/statistics'
 import { DescriptionItem, DescriptionList, Frame, FrameSurface, Stat, StatePanel, TerminalCommand } from '../components'
 import { countText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
@@ -20,10 +20,15 @@ import {
   Words,
   FirstLines,
   firstSentence,
-  Rest
+  linkedText,
+  Rest,
+  validText
 } from './parts'
 
-/** One finding opened: every figure it holds, its tasks and runs, its stored proposals and the command to copy. */
+/**
+ * One finding opened: every figure it holds, its tasks and runs and, with `decisions`, where it stands, its history,
+ * its stored proposals and the command to copy.
+ */
 
 /** A recorded day as its day and month, with the year apart. */
 function dayParts(at: string | null | undefined): { value: string; note: string | undefined } {
@@ -137,6 +142,83 @@ function Figures({ finding }: { finding: FindingAnswer }) {
   )
 }
 
+/** The valid mark, the state and each linked task with its recorded merge. */
+function WhereItStands({ finding }: { finding: FindingAnswer }) {
+  const { valid, state, linkedTasks } = finding
+  if (!state) return null
+  return (
+    <Section title='Where it stands'>
+      <DescriptionList>
+        <DescriptionItem term='Valid' termTone='muted'>
+          {validText(valid ?? null)}
+        </DescriptionItem>
+        <DescriptionItem term='State' termTone='muted'>
+          {state.words}
+        </DescriptionItem>
+        <DescriptionItem term='Linked tasks' termTone='muted'>
+          {linkedTasks?.length ? (
+            <Lines
+              items={linkedTasks.map((task) =>
+                task.mergedAt === null
+                  ? `#${task.issue} · merge not recorded`
+                  : `#${task.issue} · merged ${dayText(task.mergedAt)}`
+              )}
+            />
+          ) : (
+            linkedText(linkedTasks)
+          )}
+        </DescriptionItem>
+      </DescriptionList>
+    </Section>
+  )
+}
+
+const MARKS: Readonly<Record<string, string>> = {
+  real: 'Marked real',
+  noise: 'Marked noise',
+  dismissed: 'Dismissed',
+  reopened: 'Reopened'
+}
+
+/** One entry of the history in words. A name and a reason are recorded text, drawn as text. */
+function eventText(entry: HistoryEntry): string {
+  switch (entry.event) {
+    case 'first-seen':
+      return 'First seen'
+    case 'investigation':
+      return `Investigated · proposal ${entry.proposalId.slice(-8)}`
+    case 'judgement': {
+      const what =
+        entry.value === 'planned' ? `Planned as task #${entry.issue}` : (MARKS[entry.value] ?? `Judged ${entry.value}`)
+      return `${what} by ${entry.name}: ${entry.reason}`
+    }
+    case 'merge':
+      return `Task #${entry.issue} merged`
+    case 'return':
+      return `Came back in run ${entry.runId}`
+  }
+}
+
+/** What happened to the finding, in the server's order: oldest first. */
+function History({ finding }: { finding: FindingAnswer }) {
+  const { history, investigationsRead } = finding
+  if (history === undefined) return null
+  return (
+    <Section title='History' line='Oldest first'>
+      {history === null ? (
+        <Words muted>Not known: the stored judgements could not be read.</Words>
+      ) : history.length === 0 ? (
+        <Words muted>Nothing recorded.</Words>
+      ) : (
+        <Lines items={history.map((entry) => `${dayText(entry.at)} · ${eventText(entry)}`)} />
+      )}
+      {investigationsRead === false ? (
+        <Words muted>Some stored proposals could not be read, so an investigation may be missing.</Words>
+      ) : null}
+    </Section>
+  )
+}
+
 export function FindingView({
   finding,
   answer,
@@ -145,7 +227,10 @@ export function FindingView({
   allRunsHref,
   decisions
 }: {
-  /** Whether stored proposals are part of the screen: their status, their list and the command that makes one. */
+  /**
+   * Whether stored proposals and judgements are part of the screen: the status, the valid mark, state, linked tasks
+   * and history, the proposals' list and the command that makes one.
+   */
   decisions: boolean
   /** `null` when the period's answer holds no finding under the address's key. */
   finding: FindingAnswer | null
@@ -196,6 +281,8 @@ export function FindingView({
             {finding.loss?.blockingKinds ? <BlockingKinds kinds={finding.loss.blockingKinds} /> : null}
             {decisions ? (
               <>
+                <WhereItStands finding={finding} />
+                <History finding={finding} />
                 <Section title='Investigate'>
                   {command === null ? (
                     <Words>No command is shown: none can be written safely for this finding.</Words>

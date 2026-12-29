@@ -1,7 +1,9 @@
 import type { ServerResponse } from 'node:http'
+import type { Finding, FindingsThresholds } from '@harness/kernel/telemetry/findings/findings.ts'
+import { findingStates, type JudgedFinding } from '@harness/kernel/telemetry/findings/state.ts'
 import { findingCause, findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status.ts'
 import { thresholdsOf } from '@harness/kernel/telemetry/findings-live.ts'
-import { statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
+import { createStatisticsStore, statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
 import { findingId, proposalStatus, readAllProposals } from '@harness/workflow/tools/council/store.ts'
 import { filtersFromParams } from '@vinaya/statistics'
 import { findingsOfRuns } from '@vinaya/statistics-reading'
@@ -21,13 +23,16 @@ import {
 import { chosenRepository } from '../../lib/scope.ts'
 import type { RouteHandler } from '../host.ts'
 import { type FindingsPlace, repositoryWireId, type BrainRepository } from '../repositories.ts'
-import type { StatisticsService } from '../statistics/service.ts'
+import type { StatisticsRead, StatisticsService } from '../statistics/service.ts'
 
 /**
  * The Findings and Proposals routes. The findings are computed from the read Statistics shares, by the same function
  * and limits the `vinaya findings` command uses. The proposals and their ids come from the files of the repository's
- * runtime folder and the records of its statistics store, joined by id. A repository is chosen as Statistics chooses it. Only `GET` is answered, and no answer holds a folder, a
- * server address, an error's text or a credential. The host's session, Host and Origin checks run before both.
+ * runtime folder and the records of its statistics store, joined by id. Each finding's valid mark, state, linked
+ * tasks and history come from the command's state rule, over every run of the read and the store's judgements. A
+ * repository is chosen as Statistics chooses it. Only `GET` and `HEAD` are answered, neither route writes a judgement
+ * or a proposal, and no answer holds a folder, a server address, an error's text or a credential. The host's session,
+ * Host and Origin checks run before both.
  */
 
 export type FindingsRouteDeps = {
@@ -95,6 +100,45 @@ function listRow(proposal: Proposal): ProposalRow {
   }
 }
 
+const UNREAD_STATE = 'unknown: the stored judgements could not be read'
+
+/** Each finding's judged facts, by finding key; `null` when the stored judgements cannot be read. */
+async function judgedFindings(
+  place: FindingsPlace | null,
+  findings: readonly Finding[],
+  read: StatisticsRead,
+  proposals: readonly Proposal[],
+  thresholds: FindingsThresholds
+): Promise<Map<string, JudgedFinding> | null> {
+  if (place === null) return null
+  try {
+    return findingStates({
+      findings,
+      summaries: read.summaries,
+      starts: read.starts,
+      records: await createStatisticsStore(statisticsStoreDir(place.runtimeDir)).findingRecords(),
+      investigations: proposals.map(({ finding, id, date }) => ({
+        kind: finding.kind,
+        key: finding.key,
+        proposalId: id,
+        at: date
+      })),
+      thresholds
+    })
+  } catch {
+    return null
+  }
+}
+
+/** The fields a finding carries for its judged facts; an unread mark is never answered as none. */
+const judgedFields = (judged: JudgedFinding | undefined, investigationsRead: boolean) => ({
+  valid: judged === undefined ? ('unknown' as const) : judged.valid,
+  state: judged?.state ?? { name: 'unknown' as const, words: UNREAD_STATE },
+  linkedTasks: judged?.linkedTasks ?? null,
+  history: judged?.history ?? null,
+  investigationsRead
+})
+
 const periodName = (value: string | null): FindingsPeriodName => FINDINGS_PERIODS.find((p) => p === value) ?? '7d'
 
 /** A request the route answers, with the repository it names; `null` when it was already answered with a refusal. */
@@ -130,8 +174,10 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
     }
     const place = deps.placeOf(request.repository)
     const name = periodName(request.query.get('period'))
-    const computed = findingsOfRuns(read.summaries, name, thresholdsOf(place?.findings), read.starts)
+    const thresholds = thresholdsOf(place?.findings)
+    const computed = findingsOfRuns(read.summaries, name, thresholds, read.starts)
     const stored = await storedProposals(place)
+    const judged = await judgedFindings(place, computed.findings, read, stored.proposals ?? [], thresholds)
     const ofFinding = new Map<string, Proposal[]>()
     for (const proposal of stored.proposals ?? []) {
       const key = findingId(proposal.finding.kind, proposal.finding.key)
@@ -146,7 +192,14 @@ export function createFindingsRoute(deps: FindingsRouteDeps): RouteHandler {
         const proposals = held.map(rowOf)
         const status = stored.proposals === null ? null : findingStatus(proposals[0])
         const cause = findingCause(held[0], stored.unreadable === 0)
-        return { ...finding, status, statusWords: statusWords(status), cause, proposals }
+        return {
+          ...finding,
+          status,
+          statusWords: statusWords(status),
+          cause,
+          proposals,
+          ...judgedFields(judged?.get(finding.key), stored.unreadable === 0)
+        }
       }),
       sources: [...read.states, stored.source],
       unreadableProposals: stored.unreadable

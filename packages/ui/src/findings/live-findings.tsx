@@ -45,6 +45,7 @@ import {
   CauseLine,
   counted,
   dayText,
+  JudgedLine,
   lostText,
   NotRead,
   ProposalNotices,
@@ -65,7 +66,8 @@ import {
 /**
  * Findings of one repository, computed by the server behind `endpoint`: the list, in the server's order, or the one
  * finding the page address names. The page sorts and counts nothing. The Brain draws it with `decisions`, over the stored
- * proposals; the public site has none, so it draws no status and offers no command.
+ * proposals and judgements; the public site has neither, so it draws no status, valid mark, state, task link or
+ * history and offers no command.
  */
 
 /** The query parameter that names the opened finding. */
@@ -158,6 +160,7 @@ function FindingsTable({ findings, hrefOf, decisions }: Listed) {
                   </NextLink>
                 </Text>
                 {decisions ? <CauseLine finding={finding} /> : null}
+                {decisions ? <JudgedLine finding={finding} /> : null}
               </TableCell>
               <TableCell className={`${CELL} whitespace-nowrap`}>
                 <div className='flex items-baseline gap-1 @xl/tbl:items-center @4xl/tbl:gap-4'>
@@ -254,7 +257,14 @@ function FindingCards({ findings, hrefOf, decisions }: Listed) {
             answer={findingCard(finding, at, largest, decisions)}
             href={hrefOf(finding.key)}
             badge={decisions ? <StatusBadge finding={finding} /> : undefined}
-            underTitle={decisions ? <CauseLine finding={finding} /> : undefined}
+            underTitle={
+              decisions ? (
+                <>
+                  <CauseLine finding={finding} />
+                  <JudgedLine finding={finding} />
+                </>
+              ) : undefined
+            }
           />
         ))}
       </div>
