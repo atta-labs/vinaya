@@ -57,8 +57,6 @@ export type Reader = {
   follow(options?: { intervalMs?: number; signal?: AbortSignal }): AsyncGenerator<ReaderUpdate, void>
   /** The started events whose span has not arrived. */
   openSpans(): OtelRecord[]
-  /** Whether records already read are still waiting behind a missing writer sequence. */
-  hasBufferedRecords(): boolean
   position(): string | undefined
 }
 
@@ -128,7 +126,6 @@ export function createReader(source: RecordSource, options: ReaderOptions = {}):
       }
     },
     openSpans: () => ordering.openSpans(),
-    hasBufferedRecords: ordering.hasBufferedRecords,
     position: () => position
   }
 }

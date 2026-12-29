@@ -383,7 +383,8 @@ describe('kept pictures', () => {
     expect(save).toHaveBeenCalledTimes(1)
 
     state.now += 5 * 60_000
-    state.records.push(later.line)
+    // A duplicate in the same page must not hide the record waiting on the missing sequence.
+    state.records.push(start.line, later.line)
     state.head = state.records.length
     expect(await reading.picture()).toMatchObject({ repositories: [{ status: { live: true } }] })
     await reading.settled()

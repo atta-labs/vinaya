@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { applyTrust, createLineReader, createOrdering, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import {
   createPictureService,
   createServerFeed,
@@ -77,8 +78,8 @@ export function recordsBase(serverUrl: string | undefined): string {
 
 type Reading = {
   id: string
-  feed: ReturnType<typeof createServerFeed>
   service: PictureService
+  hasBufferedRecords(): boolean
   /** When the Log was last read to its newest record; 0 before the first time. */
   readAt: number
   /** The Log's newest position, as its server last stated it. */
@@ -103,14 +104,54 @@ export function createLiveReading({
   let savedAt = Number.NEGATIVE_INFINITY
 
   function newReading(): Reading {
+    const ordering = createOrdering()
+    const decoder = createLineReader('the Log server')
+    let probe = true
+    let buffered = 0
+
+    // The shared feed consumes the page and drops the duplicate count. Use the SDK's ordering on the same input
+    // to account for its buffer without changing the feed or the picture shown by its consumers.
+    function accountForPage(body: string): void {
+      const records: OtelRecord[] = []
+      for (const line of body.split('\n')) {
+        if (line.trim() === '') continue
+        let document: unknown
+        try {
+          document = (JSON.parse(line) as { record?: unknown }).record
+        } catch {
+          continue
+        }
+        const decoded = typeof document === 'string' ? decoder.readLine(document) : null
+        if (decoded?.problem) continue
+        const found = decoded ? decoded.records : decoder.readDocument(document)
+        for (const record of found ?? []) records.push(applyTrust(record, { foreign: false }))
+      }
+      const { ready, duplicates } = ordering.push(records)
+      buffered += records.length - ready.length - duplicates
+    }
+
     const recordsOnly: FetchLike = async (url, init) => {
       // The reading asks for nothing but this repository's records; anything else never leaves this server.
       if (!url.startsWith(`${base}/records?`)) throw new Error('not the records route')
-      const response = await fetchImpl(url, init)
-      reading.head = Math.max(reading.head, Number(response.headers.get('vinaya-log-last-seq')) || 0)
-      const next = response.headers.get('vinaya-log-next-after')
-      reading.position = next === null ? null : Number(next)
-      return response
+      const isProbe = probe
+      probe = false
+      try {
+        const response = await fetchImpl(url, init)
+        reading.head = Math.max(reading.head, Number(response.headers.get('vinaya-log-last-seq')) || 0)
+        if (isProbe) return response
+        if (!response.ok) {
+          accountForPage('')
+          return response
+        }
+        const body = await response.text()
+        const next = response.headers.get('vinaya-log-next-after')
+        reading.position = next !== null && /^\d+$/.test(next) ? Number(next) : null
+        accountForPage(reading.position === null ? '' : body)
+        return { ok: response.ok, status: response.status, headers: response.headers, text: async () => body }
+      } catch (error) {
+        if (!isProbe) accountForPage('')
+        throw error
+      }
     }
     const readHeaders = { authorization: `Bearer \${${READ_TOKEN_VARIABLE}}` }
     const feed = createServerFeed({
@@ -134,7 +175,14 @@ export function createLiveReading({
       timers: { setInterval: () => null, clearInterval: () => {} },
       createSource: () => feed
     })
-    const reading: Reading = { id: randomUUID(), feed, service, readAt: 0, head: 0, position: null }
+    const reading: Reading = {
+      id: randomUUID(),
+      service,
+      hasBufferedRecords: () => buffered > 0,
+      readAt: 0,
+      head: 0,
+      position: null
+    }
     return reading
   }
 
@@ -158,7 +206,7 @@ export function createLiveReading({
   function keepWhole(reading: Reading): void {
     if (!keep || keeping || clock() - savedAt < KEEP_EVERY_MS) return
     // The cursor can reach the head while the SDK is still holding records behind a missing writer sequence.
-    if (reading.position === null || reading.position < reading.head || reading.feed.hasBufferedRecords()) return
+    if (reading.position === null || reading.position < reading.head || reading.hasBufferedRecords()) return
     const picture = pictureOf(reading)
     if (typeof picture === 'string') return
     keeping = keep
@@ -174,7 +222,7 @@ export function createLiveReading({
 
   function openingNeedsPoll(reading: Reading): boolean {
     if (snapshotOf(reading)?.status.connection === 'unavailable') return false
-    return reading.feed.hasBufferedRecords() || (reading.position !== null && reading.position < reading.head)
+    return reading.hasBufferedRecords() || (reading.position !== null && reading.position < reading.head)
   }
 
   /** Reads what is new, lets the clock pass, and notes whether the Log was read to its end. */
