@@ -845,7 +845,7 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(checkBareDigits(body).violations).toEqual([])
     expect(body).toContain(`Closes #${ISSUE}`)
     expect(body).toContain('Test Plan: unit-tests-only')
-    expect(body).toContain('**Project:** vinaya')
+    expect(projectFieldFromBody(body).names).toEqual(['cli', 'vinaya'])
     expect(body).toContain('**Tier:** 1')
   })
 
