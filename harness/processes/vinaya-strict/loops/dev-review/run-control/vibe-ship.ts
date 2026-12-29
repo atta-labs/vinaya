@@ -11,8 +11,8 @@
  *    finished change: a title, a few lines on what changed and why, and one to
  *    three outcome sentences. The command composes the light vibe Issue from
  *    that record and the branch's diff against the default branch — the
- *    Project line from the registered projects of the changed paths (the
- *    repository itself when none is registered), the
+ *    Project line from eligible projects in the branch and default registries
+ *    (the repository itself when both are empty), the
  *    Surface from their directories, the pinned files from the changed files,
  *    the vibe label and the head — and stores it through the Planner's tool
  *    server. No plan review judges it: a vibe Issue records a finished change,
@@ -65,7 +65,7 @@ import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
-import { unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
+import { projectFieldFromBody, unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import { BACKTICKED_SPAN_RE, filePathOf } from '@harness/workflow/tools/task-contract/prose-facts.js'
@@ -118,6 +118,7 @@ import {
   refuse,
   refuseDispatchedSession,
   refuseUnlessPrincipal,
+  replaceVibeIssueProject,
   startPlannerSeat,
   tryGit
 } from './planner-seat.js'
@@ -191,8 +192,8 @@ export type VibeShipDeps = {
   /** The runtime folder the draft name's ship record is kept in. */
   runtimeDir: () => string
   remoteDefault: (cwd: string) => { branch: string; sha: string } | null
-  /** The registered projects (name and path) of the repository at `cwd`. */
-  projects: (cwd: string) => { name: string; path: string }[]
+  /** The registered projects (name and path) at a commit of the repository at `cwd`. */
+  projects: (cwd: string, commit: string) => Registry
   /** Starts the Planner's tool server, whose seat calls the real planner operations. */
   planner: (cwd: string) => PlannerSeatClient
   dispatch: typeof dispatchRole
@@ -449,15 +450,22 @@ export function installShipDependencies(checkout: string, runInstall: typeof run
   return runInstall('bun', ['install', '--frozen-lockfile'], checkout)
 }
 
-/** The registry rows of `.vinaya/projects.md` at the repository's top level, or none when it has no registry. */
-export function readRegisteredProjects(cwd: string): { name: string; path: string }[] {
-  const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
-  if (top === null) return []
-  try {
-    return parseRegistry(readFileSync(join(top, '.vinaya/projects.md'), 'utf8'))
-  } catch {
-    return []
+/** Reads the registry in `commit`, following tracked links within that tree. */
+export function readRegisteredProjects(cwd: string, commit: string): Registry {
+  const registry = `${commit}:.vinaya/projects.md`
+  const read = spawnSync('git', ['cat-file', '--batch', '--follow-symlinks'], {
+    cwd,
+    input: `${registry}\n`,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024
+  })
+  if (read.status === 0) {
+    const end = read.stdout.indexOf('\n')
+    const header = read.stdout.slice(0, end)
+    if (header === `${registry} missing`) return []
+    if (/^[a-f0-9]+ blob \d+$/.test(header)) return parseRegistry(read.stdout.slice(end + 1, -1))
   }
+  return refuse(`The registry \`.vinaya/projects.md\` at ${commit} could not be read as a file in that commit.`)
 }
 
 /**
@@ -760,13 +768,13 @@ function registerCommand(cwd: string): string {
 }
 
 /**
- * The projects the changed paths can belong to, for the draft, the approval and a later ship alike: the registry's,
- * or, when it holds none, the repository itself. Refused when no changed path belongs to a registered project, and
- * when there is none and the repository's name cannot be read.
+ * The draft and the frozen brief check project names against different trees. Use rows shared by both registries,
+ * or the rows of the only populated registry. The repository name stands in only when both registries are empty.
  */
-function shipProjects(deps: VibeShipDeps, changed: readonly string[]): Registry {
-  const registry = deps.projects(deps.cwd)
-  if (registry.length === 0) {
+function shipProjects(deps: VibeShipDeps, fit: Fit, changed: readonly string[]): Registry {
+  const branch = deps.projects(deps.cwd, fit.head)
+  const defaults = deps.projects(deps.cwd, fit.remoteSha)
+  if (branch.length === 0 && defaults.length === 0) {
     // Read only here: it costs a call to the code host.
     const name = repositoryProjectName(deps.readRepository())
     if (name === null) {
@@ -776,9 +784,17 @@ function shipProjects(deps: VibeShipDeps, changed: readonly string[]): Registry 
     }
     return [{ name, path: '.' }]
   }
+  const shared = branch.filter((row) => defaults.some((other) => row.name === other.name && row.path === other.path))
+  const registry = branch.length === 0 ? defaults : defaults.length === 0 ? branch : shared
   if (ownedProjects(registry, changed).length === 0) {
+    const branchOnly = defaults.length > 0 ? ownedProjects(branch, changed) : []
+    const registration =
+      branchOnly.length > 0
+        ? ` The branch registers ${branchOnly.map((name) => `\`${name}\``).join(', ')} for these paths without a matching registration on the default branch.`
+        : ''
+    const destination = defaults.length > 0 ? ' on the default branch first' : ''
     return refuse(
-      `No registered project owns a changed path (${changed.map((path) => `\`${path}\``).join(', ')}). Register the folder with \`${registerCommand(deps.cwd)}\` and commit it, then run the command again.`
+      `No registered project owns a changed path (${changed.map((path) => `\`${path}\``).join(', ')}).${registration} Register the folder with \`${registerCommand(deps.cwd)}\` and commit it${destination}, then run the command again.`
     )
   }
   return registry
@@ -1001,7 +1017,7 @@ async function draftAndReview(
     .split('\0')
     .filter(Boolean)
   // Settled before the Planner starts, so a ship with no project for its paths costs no Planner.
-  const registry = shipProjects(deps, changed)
+  const registry = shipProjects(deps, fit, changed)
   // An earlier ship record goes before the Planner starts: while it runs, no
   // record exists that an approving run could act on.
   rmSync(recordPath(deps, draft), { force: true })
@@ -1051,18 +1067,32 @@ async function draftAndReview(
   }
 }
 
-/** Adds a throwaway worktree with git hooks off, runs `work` in it, and removes it afterwards. */
-function withWorktree<T>(cwd: string, addArgs: readonly string[], work: (path: string) => T): T {
+/** Adds a throwaway worktree with git hooks off and hands its cleanup to the caller. */
+function addShipWorktree(cwd: string, addArgs: readonly string[]): { path: string; remove: () => void } {
   const root = mkdtempSync(join(tmpdir(), 'vinaya-vibe-ship-'))
   const path = join(root, 'checkout')
-  let added = false
   try {
     git(cwd, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', ...addArgs.slice(0, -1), path, ...addArgs.slice(-1)])
-    added = true
-    return work(path)
-  } finally {
-    if (added) tryGit(cwd, ['worktree', 'remove', '--force', path])
+  } catch (error) {
     rmSync(root, { recursive: true, force: true })
+    throw error
+  }
+  return {
+    path,
+    remove: () => {
+      tryGit(cwd, ['worktree', 'remove', '--force', path])
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+}
+
+/** Runs synchronous work in a throwaway worktree and removes it afterwards. */
+function withWorktree<T>(cwd: string, addArgs: readonly string[], work: (path: string) => T): T {
+  const checkout = addShipWorktree(cwd, addArgs)
+  try {
+    return work(checkout.path)
+  } finally {
+    checkout.remove()
   }
 }
 
@@ -1139,8 +1169,10 @@ function vibeForLine(agent: 'claude' | 'codex' | undefined, models: readonly str
 export function vibePullRequestBody(input: {
   issue: number
   brief: string
-  /** The Project line, when the Issue was updated after the brief was frozen. */
-  project?: string
+  /** The Project line from the registries of the commit to ship and the default branch. */
+  project: string
+  /** Whether the first pull request opens on a commit newer than the originally approved draft. */
+  shippedAfterDraft?: boolean
   issueBody: string
   deferred?: DeferredTestsRecord | null
   /** The agent the draft was made with; the `For` line names it. */
@@ -1162,12 +1194,14 @@ export function vibePullRequestBody(input: {
     '',
     `**For:** ${vibeForLine(input.agent, input.models ?? [])}`,
     '<!-- VINAYA:PROJECT:START -->',
-    `**Project:** ${pullRequestProjects(input.project ?? briefField(input.brief, 'Project') ?? 'vinaya')}`,
+    `**Project:** ${pullRequestProjects(input.project)}`,
     '<!-- VINAYA:PROJECT:END -->',
     '',
     '## Decisions',
     '',
-    '- Written after the work: the branch was finished in a pair-programming session the Principal watched, and its Issue was drafted from the finished diff, checked as a whole and approved by the Principal before this pull request opened.',
+    input.shippedAfterDraft
+      ? 'The Issue was drafted from the original finished diff, checked as a whole and approved. This pull request includes later commits, and the Issue was brought up to date before it opened.'
+      : 'The branch was finished before the Issue was written. The Issue was drafted from the finished diff, checked as a whole and approved before this pull request opened.',
     '',
     '## Test plan',
     '',
@@ -1200,6 +1234,57 @@ function writeRecord(path: string, record: ShipRecord): void {
   writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`)
 }
 
+/**
+ * The default branch's tip now, where the Issue and its brief are checked. A commit that reached it mid-run stops the
+ * ship only when it changes which projects own the changed paths.
+ */
+function currentDefault(deps: VibeShipDeps, fit: Fit): string {
+  const tip = deps.remoteDefault(deps.cwd)
+  if (!tip) throw new Error('The remote default branch could not be verified. Run the same ship command again.')
+  const changedDefault = 'The default branch changed while selecting projects. Run the same ship command again.'
+  if (tip.branch !== fit.defaultBranch) refuse(changedDefault)
+  if (tip.sha === fit.remoteSha) return tip.sha
+  if (tryGit(deps.cwd, ['cat-file', '-e', `${tip.sha}^{commit}`]) === null) {
+    git(deps.cwd, ['fetch', '--no-tags', 'origin', fit.defaultBranch])
+    // A registry read at an absent commit would answer as a registry that is not there.
+    git(deps.cwd, ['cat-file', '-e', `${tip.sha}^{commit}`])
+  }
+  const changed = changedBy(deps.cwd, fit.remoteSha, fit.head)
+  const selected = (remoteSha: string) => projectLine(shipProjects(deps, { ...fit, remoteSha }, changed), changed)
+  if (selected(tip.sha) !== selected(fit.remoteSha)) refuse(changedDefault)
+  return tip.sha
+}
+
+async function freezeFirstShipBrief(
+  deps: VibeShipDeps,
+  input: { n: number; fit: Fit; projectBody: string | null; after: (step: string) => string }
+): Promise<string> {
+  const { n, fit, projectBody, after } = input
+  const checkout = addShipWorktree(deps.cwd, ['--detach', currentDefault(deps, fit)])
+  try {
+    if (projectBody !== null) {
+      // The first brief must validate the corrected Issue. Edit only the Project line, which the plan review record
+      // does not hash as a judged part. Use the normal Issue write gate in the same checkout as the brief.
+      const seat = deps.planner(checkout.path)
+      try {
+        await callPlanner(
+          seat,
+          'task_issue_edit',
+          { issue: n, body: projectBody },
+          after('updating its Project line failed.')
+        )
+      } finally {
+        seat.close()
+      }
+    }
+    const frozen = deps.runProgram('task-brief', ['--issue', String(n)], checkout.path)
+    if (frozen.status !== 0) refuse(after(`freezing its brief failed: ${programFailure('task-brief', frozen)}.`))
+    return frozen.stdout
+  } finally {
+    checkout.remove()
+  }
+}
+
 async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<VibeShipResult> {
   refuseDispatchedSession(deps.env)
   const fit = fitBranch(deps, false)
@@ -1217,9 +1302,9 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   const shippedHead = settle()
   const shipFit: Fit = { ...fit, head: shippedHead }
   refuseUnlessPrincipal(deps, 'a vibe Issue')
-  const changed = git(deps.cwd, ['diff', '--name-only', '--no-renames', '-z', fit.base, shippedHead, '--'])
-    .split('\0')
-    .filter(Boolean)
+  const changed = changedBy(deps.cwd, fit.remoteSha, shippedHead)
+  const project =
+    record.pullRequest === undefined ? projectLine(shipProjects(deps, shipFit, changed), changed) : undefined
   const seat = deps.planner(deps.cwd)
   let task: DraftTask
   try {
@@ -1235,6 +1320,10 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       refuse(`The fingerprint ${fingerprint} is not the stored draft's (${checked.fingerprint}).`)
     }
     if (record.issue === undefined) {
+      if (projectFieldFromBody(task.body).names.join(', ') !== project) {
+        refuse('The projects for the changed paths have changed since the Issue was drafted: draft it again.')
+      }
+      currentDefault(deps, shipFit)
       const published = await approveAndPublish(seat, draft, fingerprint, 'the Issue', {
         out: deps.out,
         again: `vinaya vibe ship --approve ${fingerprint}`
@@ -1256,18 +1345,23 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       : null
   if (later?.kind === 'stopped') return later
 
-  // The brief is frozen from a detached checkout at the remote default
-  // branch's tip, which the freshness step accepts unchanged.
+  let projectBody: string | null = null
+  if (project !== undefined && (record.brief === undefined || later === null)) {
+    const current = await deps.readIssue(n)
+    if (current === null) return refuse(after('the published Issue could not be read.'))
+    const field = projectFieldFromBody(current.body)
+    if (!field.declared || field.unreadable || field.unparsed.length > 0 || field.names.join(', ') !== project) {
+      // Preserve the approved Issue while refreshing the line the registries determine.
+      projectBody = replaceVibeIssueProject(current.body, project)
+      if (projectBody === null) return refuse(after('the published Issue Project declaration could not be updated.'))
+    }
+  }
   if (record.brief === undefined) {
-    git(deps.cwd, ['fetch', '--no-tags', 'origin', fit.defaultBranch])
-    const tip = deps.remoteDefault(deps.cwd)
-    if (!tip) refuse(after('the remote default branch could not be resolved to freeze its brief.'))
-    const frozen = withWorktree(deps.cwd, ['--detach', (tip as { sha: string }).sha], (checkout) =>
-      deps.runProgram('task-brief', ['--issue', String(n)], checkout)
-    )
-    if (frozen.status !== 0) refuse(after(`freezing its brief failed: ${programFailure('task-brief', frozen)}.`))
-    record.brief = frozen.stdout
+    record.brief = await freezeFirstShipBrief(deps, { n, fit: shipFit, projectBody, after })
     writeRecord(path, record)
+  } else if (projectBody !== null) {
+    const reason = 'Refresh project ownership from both registries before opening the pull request.'
+    for (const line of updateIssue(deps, { n, body: projectBody, fit: shipFit, reason })) deps.out(line)
   }
 
   if (later !== null) {
@@ -1280,16 +1374,10 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     writeRecord(path, record)
   }
 
-  if (record.pullRequest === undefined) {
+  if (project !== undefined) {
     if (record.shippedHead !== shippedHead) {
       record.shippedHead = shippedHead
       writeRecord(path, record)
-    }
-    // The recorded brief is the first one: an updated Issue's Project line is its commit's.
-    let project: string | undefined
-    if (record.levelHead === shippedHead && shippedHead !== record.head) {
-      const paths = changedBy(deps.cwd, fit.remoteSha, shippedHead)
-      project = projectLine(shipProjects(deps, paths), paths)
     }
     const pushed = () => {
       record.pushed = true
@@ -1297,11 +1385,22 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     }
     const brief = record.brief as string
     const { agent } = record
-    const opened = openPullRequest(deps, { n, fit: shipFit, brief, agent, project, task, after, pushed })
+    const opened = openPullRequest(deps, {
+      n,
+      fit: shipFit,
+      brief,
+      agent,
+      project,
+      draftHead: record.head,
+      task,
+      after,
+      pushed
+    })
     record.pullRequest = /https?:\/\/\S+/.exec(opened)?.[0] ?? opened.trim()
     writeRecord(path, record)
   }
   const link = record.pullRequest
+  if (link === undefined) return refuse(after('the pull request could not be opened.'))
 
   let marking = `This session's Log run is already marked with Issue #${n}.`
   if (record.marked !== true) {
@@ -1408,7 +1507,7 @@ async function prepareLaterCommit(
 ): Promise<{ kind: 'stopped'; message: string } | { kind: 'ready'; body: string | null }> {
   const { record, path, n, fit, changed, fingerprint } = input
   record.checks = await requireFastChecks(deps, fit.head)
-  const { published, body, newlyProtected } = await levelledIssue(deps, { n, changed, adds: [] })
+  const { published, body, newlyProtected } = await levelledIssue(deps, { n, fit, changed, adds: [] })
   const printed = updateFingerprint(body, fit.head)
   if (newlyProtected.length > 0 && fingerprint !== printed) {
     record.stopFingerprints = [...new Set([...(record.stopFingerprints ?? []), printed])]
@@ -1458,7 +1557,7 @@ function listedFiles(body: string): string[] {
  */
 async function levelledIssue(
   deps: VibeShipDeps,
-  input: { n: number; changed: readonly string[]; adds: readonly string[] }
+  input: { n: number; fit: Fit; changed: readonly string[]; adds: readonly string[] }
 ): Promise<{ published: { title: string; body: string }; body: string; newlyProtected: string[] }> {
   const { n, changed, adds } = input
   const issue = await deps.readIssue(n)
@@ -1469,7 +1568,7 @@ async function levelledIssue(
   const outcomes = updatedOutcomes(objectives.ok ? objectives.objectives.map((o) => o.text) : [], adds)
   const body = composeVibeBody({
     record: { title: published.title, summary: boundaryAccount(published.body), objectives: outcomes },
-    registry: shipProjects(deps, changed),
+    registry: shipProjects(deps, input.fit, changed),
     changed,
     accountApproved: true
   })
@@ -1568,6 +1667,7 @@ function openPullRequest(
     brief,
     agent,
     project,
+    draftHead,
     task,
     after,
     pushed
@@ -1576,7 +1676,8 @@ function openPullRequest(
     fit: Fit
     brief: string
     agent: 'claude' | 'codex' | undefined
-    project: string | undefined
+    project: string
+    draftHead: string
     task: DraftTask
     after: (step: string) => string
     /** Records that the push returned success, before any later step can fail. */
@@ -1594,6 +1695,7 @@ function openPullRequest(
       const install = deps.install(checkout)
       if (install.status !== 0)
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
+      currentDefault(deps, fit)
       // The ship marker asks the hook to leave the selected tests to required CI for this one push; it goes when
       // the push ends, however it ends. Whether the hook deferred is read from the record it left, never assumed.
       const runId = shipRunId(n)
@@ -1622,7 +1724,16 @@ function openPullRequest(
                 untilMs: Date.now()
               }).find((work) => work.agent === 'codex')?.models ?? [])
             : []
-      const text = vibePullRequestBody({ issue: n, brief, project, issueBody: task.body, deferred, agent, models })
+      const text = vibePullRequestBody({
+        issue: n,
+        brief,
+        project,
+        shippedAfterDraft: fit.head !== draftHead,
+        issueBody: task.body,
+        deferred,
+        agent,
+        models
+      })
       writeFileSync(bodyFile, text)
       const report = deps.runProgram('pr-report', ['--write', bodyFile], checkout)
       if (report.status !== 0) refuse(after(`filling the evidence failed: ${programFailure('pr-report', report)}.`))
@@ -1781,15 +1892,13 @@ function issueUpdateOutcome(stdout: string): IssueUpdateOutcome | null {
 
 /**
  * Brings the published Issue level with `body` through the Issue update program, run from a throwaway detached
- * checkout at the remote default branch's tip like the first brief, and returns the lines that say what it changed.
+ * checkout at the remote default branch's tip, and returns the lines that say what it changed.
  */
-function updateIssue(deps: VibeShipDeps, input: { n: number; body: string; fit: Fit }): string[] {
+function updateIssue(deps: VibeShipDeps, input: { n: number; body: string; fit: Fit; reason?: string }): string[] {
   const { n, body, fit } = input
-  tryGit(deps.cwd, ['fetch', '--no-tags', 'origin', fit.defaultBranch])
-  const tip = deps.remoteDefault(deps.cwd)
-  if (!tip) refuse(`The remote default branch could not be resolved to update Issue #${n}; nothing was written.`)
-  const reason = `The branch moved to ${fit.head}, shipped again with vinaya vibe ship.`
-  const ran = withWorktree(deps.cwd, ['--detach', (tip as { sha: string }).sha], (checkout) => {
+  const tip = currentDefault(deps, fit)
+  const reason = input.reason ?? `The branch moved to ${fit.head}, shipped again with vinaya vibe ship.`
+  const ran = withWorktree(deps.cwd, ['--detach', tip], (checkout) => {
     const bodyFile = join(dirname(checkout), 'issue-body.md')
     writeFileSync(bodyFile, body)
     return deps.runProgram(
@@ -1889,7 +1998,7 @@ async function updateShippedBranch(
   const changed = git(deps.cwd, ['diff', '--name-only', '--no-renames', '-z', fit.base, fit.head, '--'])
     .split('\0')
     .filter(Boolean)
-  const { published, body, newlyProtected } = await levelledIssue(deps, { n, changed, adds: input.adds })
+  const { published, body, newlyProtected } = await levelledIssue(deps, { n, fit, changed, adds: input.adds })
 
   const command = [
     `vinaya vibe ship --agent ${input.agent}`,
@@ -1936,7 +2045,8 @@ async function updateShippedBranch(
   const freshBody = (deferred: DeferredTestsRecord | null) =>
     vibePullRequestBody({
       issue: n,
-      brief: `**Project:** ${project}\n**Tier:** ${tier}\n`,
+      brief: `**Tier:** ${tier}\n`,
+      project,
       issueBody: body,
       deferred
     })
@@ -1948,6 +2058,7 @@ async function updateShippedBranch(
       if (install.status !== 0) {
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
       }
+      currentDefault(deps, fit)
       const runId = shipRunId(n)
       if (pushNeeded) {
         beginShipDeferral(checkout, deps.processIdentity(), { branch: taskBranch, head: fit.head, runId })
