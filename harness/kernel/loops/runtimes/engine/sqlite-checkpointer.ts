@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { createRequire } from 'node:module'
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import enginePackage from '@attalabs/vinaya-engine/package.json' with { type: 'json' }
 import type { RunnableConfig } from '@langchain/core/runnables'
 import {
@@ -264,7 +265,10 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
     this.flow = options.flow ?? null
     this.onCommit = options.onCommit
     try {
-      this.db = new DatabaseSync(options.path)
+      // Required here, never imported at the top: a static import makes every command load SQLite, and Node 22
+      // prints its experimental warning for that before any code of ours can run.
+      const sqlite = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
+      this.db = new sqlite.DatabaseSync(options.path)
     } catch (error) {
       throw new CheckpointCorruptError(options.path, error)
     }

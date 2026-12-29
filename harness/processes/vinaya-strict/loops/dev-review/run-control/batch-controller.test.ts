@@ -510,6 +510,22 @@ describe('batch controller ending', () => {
     expect(fx.launches).toHaveLength(1)
   })
 
+  test('a batch that never read the code host and is not signed in stops with the sign-in step, starting nothing', async () => {
+    const fx = fixture()
+    let sleeps = 0
+    const controller = controllerFor(makeBatch([{ id: '1' }]), fx, {
+      readForge: async () => {
+        throw new Error('To get started with GitHub CLI, please run:  gh auth login')
+      },
+      sleep: async () => {
+        if (++sleeps > 2) throw new Error('kept waiting')
+      }
+    })
+    await expect(controller.run()).rejects.toThrow('not signed in, so the batch cannot start')
+    expect(sleeps).toBe(0)
+    expect(fx.launches).toHaveLength(0)
+  })
+
   describe('pacing of code host reads', () => {
     const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
     const INTERVAL = 30_000

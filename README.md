@@ -37,8 +37,8 @@ every step that would break a guarantee. A person merges.
 ## Quick start
 
 ```bash
-npx @attalabs/vinaya quickstart   # plug in: hooks, CI workflow, starter config, a demo break, push
-vinaya eject                      # unplug: removes exactly what quickstart installed, nothing else
+npx @attalabs/vinaya init         # plug in: hooks, CI workflow, starter config
+vinaya eject                      # unplug: removes exactly what init installed, nothing else
 ```
 
 Prefer to go step by step? `vinaya init` prints the full diff of what it will install and waits for
