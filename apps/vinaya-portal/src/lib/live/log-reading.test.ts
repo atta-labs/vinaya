@@ -205,10 +205,12 @@ describe('the routes', () => {
     process.env[READ_TOKEN_VARIABLE] = TOKEN
     delete (globalThis as Record<symbol, unknown>)[Symbol.for('vinaya.portal.live-reading')]
     const picture = await import('@/app/api/live/mission-control/route')
+    const status = await import('@/app/api/live/status/route')
     const terminal = await import('@/app/api/live/terminal/route')
     return {
       asked,
       picture,
+      status,
       terminal,
       restore() {
         globalThis.fetch = real
@@ -258,11 +260,43 @@ describe('the routes', () => {
   })
 
   it('share an answer through the CDN, and never a failure, which says nothing of the upstream', async () => {
-    const good = await routes(empty)
-    const answered = await good.picture.GET()
-    good.restore()
-    expect(answered.status).toBe(200)
-    expect(answered.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=2, stale-while-revalidate=10')
+    let logStatus = 200
+    const good = await routes(
+      () =>
+        new Response(records.map((record) => `{"record":${record}}\n`).join(''), {
+          status: logStatus,
+          headers: { 'vinaya-log-next-after': String(records.length), 'vinaya-log-last-seq': String(records.length) }
+        })
+    )
+    const now = Date.now
+    const first = now()
+    let tick = first
+    Date.now = () => tick
+    try {
+      const short = 'public, max-age=0, s-maxage=2, stale-while-revalidate=10'
+      const answered = await good.picture.GET()
+      expect(answered.status).toBe(200)
+      expect(answered.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=2, stale-while-revalidate=86400')
+      const terminal = await good.terminal.GET(new Request('https://site.example/api/live/terminal?task=42'))
+      expect(terminal.status).toBe(200)
+      expect(terminal.headers.get('cache-control')).toBe(short)
+      expect((await good.status.GET()).headers.get('cache-control')).toBe(
+        'public, max-age=0, s-maxage=20, stale-while-revalidate=60'
+      )
+      logStatus = 503
+      tick += FRESH_MS
+      const previous = await good.picture.GET()
+      expect(previous.status).toBe(200)
+      expect(previous.headers.get('cache-control')).toBe(short)
+      expect(await previous.json()).toMatchObject({ readAt: first, repositories: [{ status: { live: false } }] })
+      delete process.env[READ_TOKEN_VARIABLE]
+      const closed = await good.picture.GET()
+      expect(closed.headers.get('cache-control')).toBe('no-store')
+      expect(await closed.json()).toEqual({ error: 'not-configured' })
+    } finally {
+      Date.now = now
+      good.restore()
+    }
 
     const bad = await routes(() => new Response(`refused ${TOKEN}`, { status: 401 }))
     const refused = await bad.picture.GET()

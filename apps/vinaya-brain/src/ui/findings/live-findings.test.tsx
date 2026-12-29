@@ -305,10 +305,16 @@ test('an unknown proposal says so', async () => {
   expect(text()).toContain('No such proposal')
 })
 
-test('the coverage line says when the runs were read', async () => {
-  await show(LiveFindings, '', answer())
+test('the coverage line names the day of an old answer and shows only the time for today', async () => {
+  const today = new Date()
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
   const at = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-  expect(text()).toContain(`read at ${at.format(Date.parse('2026-12-07T10:42:00.000Z'))}`)
+  const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  await show(LiveFindings, '', answer({ readAt: today.toISOString() }))
+  expect(text()).toContain(`read at ${at.format(today)}`)
+  await show(LiveFindings, 'period=30d', answer({ readAt: yesterday.toISOString() }))
+  expect(text()).toContain(`read on ${day.format(yesterday)} at ${at.format(yesterday)}`)
 })
 
 test('a finding’s first sentence is its link and title, and the rest is on the opened finding', async () => {

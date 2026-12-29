@@ -17,6 +17,8 @@ function sourceStatus(standing: Standing, picture: LivePicture | null): SourceSt
       return picture?.repository.status ?? { live: false, connection: 'opening', reason: null }
     case 'loading':
       return { live: false, connection: 'opening', reason: null }
+    case 'updating':
+      return { live: false, connection: 'catching-up', reason: null }
     case 'offline':
       return {
         live: false,
@@ -63,18 +65,19 @@ const PULSES: Record<LiveState, Pulse> = {
 
 /**
  * The header's dot, by the rule of the "Live" link's hexagon, so the two agree. Records the reading leaves out do not
- * colour it: the board says that above its rows. Its words stay the same from second to second, to be read out once.
+ * colour it: the board says that above its rows. An old picture that is being updated gives its age.
  */
 export function livePulse(picture: LivePicture | null, standing: Standing, now: number): Pulse {
   if (standing === 'loading') return { tone: 'idle', text: 'connecting' }
   if (standing === 'unavailable') return { tone: 'down', text: 'not available' }
   if (standing === 'offline' || picture === null) return { tone: 'down', text: 'offline' }
+  if (standing === 'updating') return { tone: 'working', text: `being updated · ${sinceText(now, picture.readAt)} ago` }
   return PULSES[liveStatusOf(picture, now).state]
 }
 
 /** The dot's hover title: its words, and how old the picture on screen is. */
 export function pulseText(pulse: Pulse, standing: Standing, picture: LivePicture | null, now: number): string {
-  if (picture === null) return pulse.text
+  if (picture === null || standing === 'updating') return pulse.text
   const age = `${sinceText(now, picture.readAt)} ago`
   return standing === 'live' ? `${pulse.text} · updated ${age}` : `${pulse.text} · this picture is from ${age}`
 }

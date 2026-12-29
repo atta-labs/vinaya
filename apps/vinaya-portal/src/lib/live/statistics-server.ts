@@ -2,7 +2,7 @@ import 'server-only'
 import type { Remember } from '@vinaya/statistics-reading'
 import { unstable_cache } from 'next/cache'
 import { recordsFetch } from './log-reading'
-import { createLiveStatistics, type Keep, type KeptReply, type LiveStatistics } from './statistics-reading'
+import { createLiveStatistics, KEPT_MS, type Keep, type KeptReply, type LiveStatistics } from './statistics-reading'
 
 const KEY = Symbol.for('vinaya.portal.live-statistics')
 const store = globalThis as { [KEY]?: LiveStatistics }
@@ -13,27 +13,30 @@ const store = globalThis as { [KEY]?: LiveStatistics }
  */
 const remember: Remember = (key, make) => unstable_cache(make, ['live-statistics', key], { revalidate: false })()
 
-/* The data cache cannot be overwritten under one key without recomputing in the request, so the whole figures are
-   written once per ten minutes under that stretch's own key, and a reader looks back over the last three hours. */
-const STRETCH_MS = 10 * 60_000
-const LOOK_BACK = 18
+/* One entry for each answer, which a later whole reading replaces. To a caller that finds the entry older than its
+   `revalidate` seconds, the cache hands back the old value, runs the caller's callback behind it and stores what that
+   returns: so a save asks with the shortest time there is, and a load with `false`, which never replaces. */
+const REPLACE_AFTER_S = 1
 
-const keptAt = (key: string, stretch: number, make: () => Promise<KeptReply>) =>
-  unstable_cache(make, ['live-statistics-whole', key, String(stretch)], { revalidate: false })()
+function keptEntry(key: string, revalidate: number | false, value?: KeptReply): Promise<KeptReply> {
+  // Next includes the callback's source in the key. Both paths must use this same function.
+  return unstable_cache(
+    async () => {
+      if (value === undefined) throw new Error('nothing kept')
+      return value
+    },
+    ['live-statistics-whole-v3', key],
+    { revalidate }
+  )()
+}
 
-const keep: Keep = {
+export const keep: Keep = {
   async load(key, now) {
-    const stretch = Math.floor(now / STRETCH_MS)
-    // A stretch nothing was written in throws, and a throw is not cached.
-    const found = await Promise.all(
-      Array.from({ length: LOOK_BACK }, (_, back) =>
-        keptAt(key, stretch - back, () => Promise.reject(new Error('nothing kept'))).catch(() => null)
-      )
-    )
-    return found.find((kept) => kept !== null) ?? null
+    const found = await keptEntry(key, false).catch(() => null)
+    return found && now - found.at <= KEPT_MS ? found : null
   },
-  async save(key, now, kept) {
-    await keptAt(key, Math.floor(now / STRETCH_MS), () => Promise.resolve(kept))
+  async save(key, _now, kept) {
+    await keptEntry(key, REPLACE_AFTER_S, kept)
   }
 }
 

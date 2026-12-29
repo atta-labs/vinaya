@@ -15,6 +15,7 @@ export const LIVE_REPOSITORY_ID = `${LIVE_REPOSITORY.owner}/${LIVE_REPOSITORY.re
 
 export const LIVE_PICTURE_ROUTE = '/api/live/mission-control'
 export const LIVE_TERMINAL_ROUTE = '/api/live/terminal'
+export const LIVE_CLOCK_ROUTE = '/api/live/clock'
 /**
  * The first moment the public Statistics may cover: the release of Vinaya 0.49 to npm, from which nearly every run ends
  * green.

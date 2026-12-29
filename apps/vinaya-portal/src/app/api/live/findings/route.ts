@@ -10,9 +10,10 @@ export const maxDuration = 60
 
 export async function GET(request: Request) {
   const asked = new URL(request.url).searchParams.get('period')
-  const read = await liveStatistics().findings(LIVE_FINDINGS_PERIODS.find((period) => period === asked) ?? '7d')
-  // A first reading outlasts this answer: the platform keeps the function going for it as long as it may run.
-  after(() => liveStatistics().settled())
+  const statistics = liveStatistics()
+  const read = await statistics.findings(LIVE_FINDINGS_PERIODS.find((period) => period === asked) ?? '7d')
+  // The refresh and its cache writes can outlast this answer.
+  after(() => statistics.settled())
   if (read === 'reading') return Response.json({}, { status: 202, headers: { 'cache-control': 'no-store' } })
   if (typeof read === 'string') return liveFailure(read)
   return read.settled
