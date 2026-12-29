@@ -24,7 +24,6 @@ import { taskToolError, type TaskToolError } from '@harness/kernel/tools/catalog
 import type { SeatCallResult, SeatHandler } from '@harness/kernel/tools/host/seat-host.js'
 import type { McpToolListEntry } from '@harness/kernel/tools/mcp-protocol.js'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
-import type { CoordinatorFinding } from '../../../tools/plan-review/coordinator'
 import {
   checkStoredPlanDraft,
   createIssue,
@@ -58,6 +57,7 @@ import {
 import { PlanDraftSchema } from '@harness/workflow/tools/plan-draft/draft'
 import type {
   ApproveOutcome,
+  CoordinatorFinding,
   DecideOutcome,
   DecisionChoice,
   StartOutcome,
