@@ -396,6 +396,22 @@ describe('whether the Engine runner can start', () => {
     }
   })
 
+  it('looks for bun.exe on Windows, where Bun is installed under that name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bun-lookup-windows-'))
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor
+    try {
+      writeFileSync(join(dir, 'bun.exe'), '')
+      chmodSync(join(dir, 'bun.exe'), 0o755)
+      Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+      expect(findBunOnPath(dir)).toBe(join(dir, 'bun.exe'))
+      Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+      expect(findBunOnPath(dir)).toBeNull()
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   for (const [cause, engine, expected] of [
     ['its program is absent', { exists: () => false, findBun: () => BUN }, 'its program /runner.ts is absent'],
     ['Bun is not on the PATH', { exists: () => true, findBun: () => null }, 'Bun is not on the PATH']

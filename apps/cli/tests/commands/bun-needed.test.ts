@@ -174,5 +174,6 @@ describe('the one list and the tested version', () => {
       .find((text) => text.includes('need Bun'))
     for (const command of COMMANDS_THAT_NEED_BUN) expect(line).toContain(`\`vinaya ${command}\``)
     expect(line).toContain('https://bun.sh')
+    expect(line).toContain(TESTED_BUN_VERSION)
   })
 })

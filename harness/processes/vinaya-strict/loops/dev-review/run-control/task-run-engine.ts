@@ -167,13 +167,14 @@ export type EngineRunnerDeps = {
 }
 
 /**
- * A plain `bun` executable in one of the PATH's directories, or null. Scanned by hand rather than asked of Bun,
- * because the command runs under Node in an installed package.
+ * A plain `bun` executable (`bun.exe` on Windows) in one of the PATH's directories, or null. Scanned by hand rather
+ * than asked of Bun, because the command runs under Node in an installed package.
  */
 export function findBunOnPath(path: string | undefined = process.env.PATH): string | null {
+  const name = process.platform === 'win32' ? 'bun.exe' : 'bun'
   for (const directory of (path ?? '').split(delimiter)) {
     if (directory === '') continue
-    const candidate = join(directory, 'bun')
+    const candidate = join(directory, name)
     try {
       if (!statSync(candidate).isFile()) continue
       accessSync(candidate, constants.X_OK)
