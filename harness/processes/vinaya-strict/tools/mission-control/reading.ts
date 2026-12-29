@@ -1245,10 +1245,13 @@ function recordTime({ record, receivedAt }: RecordEvent): RecordTime {
   return { time: record.time, writerId: record.writerId, seq: record.seq, receivedAt }
 }
 
-function clearUsagePause(signals: TaskPicture['signals']): void {
+function clearUsagePause(task: TaskPicture, at: number): void {
+  const { signals } = task
   if (signals.pause?.cause !== 'usage-limit') return
+  const reset = usageResetOf(task)
+  // Only the question deferred to an automatic reset can leave with the pause.
+  if (reset !== null && at <= usageWaitUntil(task, reset)) delete signals.infrastructureHandoff
   signals.pause = null
-  delete signals.infrastructureHandoff
   if (signals.stop?.condition === 'principal_stop') signals.stop = null
   if (signals.exit?.reason === 'paused') signals.exit = null
 }
@@ -1271,6 +1274,8 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   const pair = reviewEnds && signals.reviewEnd?.run === record.traceId ? signals.reviewEnd : undefined
   // A record recorded before the newest end signal never clears one: it was delivered late.
   const late = (pair?.before ?? signals.endedAt ?? 0) > event.receivedAt
+  // A paused exit reports that the leg halted. The pause itself can arrive later with the cause.
+  const awaitingPause = !vibe && signals.exit?.reason === 'paused' && signals.pause === null && !signals.over
   const resumed = signals.resumedAt
   const beforeResume = !vibe && resumed !== undefined && beforeLoopResume(event, resumed)
   const markEnd = (scope: 'all' | 'resume' = 'all'): void => {
@@ -1310,7 +1315,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
 
   if (record.name === E.roundStarted) {
     if (!late) {
-      clearUsagePause(signals)
+      clearUsagePause(next, event.receivedAt)
       signals.pause = null
       signals.stop = null
       signals.endedReady = false
@@ -1352,7 +1357,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (record.name === E.agentStarted) {
     if (!vibe && (signals.usageLimit === undefined || !beforeLoopResume(event, signals.usageLimit))) {
       if (signals.pause?.cause === 'usage-limit') {
-        clearUsagePause(signals)
+        clearUsagePause(next, event.receivedAt)
         markEnd('resume')
       }
       signals.usageLimit = { ...recordTime(event), resetAt: null }
@@ -1385,9 +1390,11 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       (signals.usageLimit === undefined || !beforeLoopResume(event, signals.usageLimit))
     ) {
       const recorded = text(a[A.agentResetAt])
-      const reset = Date.parse(recorded ?? '')
-      const resetAt = Number.isFinite(reset) && new Date(reset).toISOString() === recorded ? reset : null
-      signals.usageLimit = { ...recordTime(event), resetAt }
+      // An explicit zone keeps the reading independent of the host's local time.
+      const zoned =
+        recorded !== null && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(recorded)
+      const reset = zoned ? Date.parse(recorded) : Number.NaN
+      signals.usageLimit = { ...recordTime(event), resetAt: Number.isFinite(reset) ? reset : null }
     }
     const role = seat ?? safeWord(record.name.slice(S.agent.length + 1))
     if (role !== null) {
@@ -1464,7 +1471,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     const recorded = text(a[A.pauseWhy])
     const why = recorded !== null && knownCode(recorded) !== null ? recorded : 'paused'
     const cause = knownCause(a[A.pauseCause])
-    if (!late && !beforeResume) {
+    if (!beforeResume && (!late || (cause === 'usage-limit' && awaitingPause))) {
       signals.pause = { code: why, reason: why, ...(cause === undefined ? {} : { cause }) }
       // A decided pause records a stop for a person just before it, and the run goes on by itself.
       if (retriesByItself(why, cause) && signals.stop?.condition === 'principal_stop') signals.stop = null
@@ -1473,7 +1480,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (isSpanOf(record, S.pause)) {
     if (!late) {
       if (!vibe && !beforeResume && (signals.pause?.cause === 'usage-limit' || a[A.pauseCause] === 'usage-limit')) {
-        clearUsagePause(signals)
+        clearUsagePause(next, event.receivedAt)
         signals.usageLimit = { ...recordTime(event), resetAt: null }
         markEnd('resume')
       }
@@ -1485,7 +1492,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     }
   } else if (record.name === E.personAsked) {
     const handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff', spanId: record.spanId }
-    if (!late || (signals.pause?.cause === 'usage-limit' && signals.exit?.reason !== 'finished')) {
+    if (!late || awaitingPause || (signals.pause?.cause === 'usage-limit' && signals.exit?.reason !== 'finished')) {
       if (a[A.personWhy] !== 'infrastructure') signals.handoff = handoff
       else if (!beforeResume) signals.infrastructureHandoff = handoff
     }
@@ -1881,14 +1888,15 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   ) {
     task = freshRun(task)
   }
-  task = { ...task, lastSign: Math.max(task.lastSign, event.receivedAt) }
   if (record.traceId !== '' && !task.loopIds.includes(record.traceId)) {
     task = { ...task, loopIds: [...task.loopIds, record.traceId] }
   }
   // A swept session's outcome closes the chat. It gives neither a task outcome nor a line about the task ending.
-  if (!isSweptSessionEnd(record)) {
-    const wasReady = isReady(task)
-    task = withReadyRound(readOtelRecord(task, record, event))
+  const swept = isSweptSessionEnd(record)
+  const wasReady = isReady(task)
+  if (!swept) task = withReadyRound(readOtelRecord(task, record, event))
+  task = { ...task, lastSign: Math.max(task.lastSign, event.receivedAt) }
+  if (!swept) {
     task = withReadyTime(task, wasReady, record, event)
     task = withWait(task, event.receivedAt)
     task = addStory(task, record, event)
