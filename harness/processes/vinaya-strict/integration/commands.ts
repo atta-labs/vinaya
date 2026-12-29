@@ -20,6 +20,8 @@ export type Command = {
   needs: readonly CommandNeed[]
   description: string
   flags?: CommandFlag[]
+  /** Left out of the general help; the command runs and answers its own `--help` as any other. */
+  hidden?: true
   /**
    * Long-form description paragraphs, rendered only by surfaces that have room
    * for them (the web command reference does; `printHelp()` renders
@@ -140,6 +142,7 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'init product',
     needs: [],
+    hidden: true,
     description: 'Register a project in .vinaya/projects.md in an already-initialized repo',
     flags: [
       {
@@ -175,6 +178,7 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'new role',
     needs: [],
+    hidden: true,
     description: 'Scaffold an additive role contract into vinaya/roles/',
     details: [
       'Takes the REGISTRATION KEY: `vinaya new role <yourname>/<id>` writes `vinaya/roles/<id>.md` — a structurally-valid role contract stub (the six frontmatter keys plus `title`/`order`, and a non-empty "## The short version" section) whose own `role_id` is set to `<id>` — and prints the `roles` entry to paste. It refuses a bare, un-namespaced key: that shape resolves as an OVERRIDE of a core role, a complete replacement of that role\'s contract and a real governance decision this scaffolder does not make for you.'
@@ -549,16 +553,6 @@ export const COMMANDS: readonly Command[] = [
     flags: [
       { flag: '--dry-run', description: 'Print the full removal diff without removing anything' },
       { flag: '--yes', description: 'Skip the confirmation prompt' }
-    ],
-    status: 'shipped'
-  },
-  {
-    name: 'quickstart',
-    needs: ['forge'],
-    description: 'Guided wizard: init, doc-owners, project, commit, demo break, doctor, push — one command',
-    details: [
-      "Calls `init`'s own diff-and-confirm flow unchanged (pausing on Enter before the diff prints, so its own step header isn't scrolled off by a long diff), then Y/n-prompts through the workarounds a guest used to run by hand: binding `.vinaya/doc-owners` pairs (bad input offers a retry instead of silently skipping, and a pointer that doesn't exist on disk is refused outright — both loop across as many pairs as the guest wants, not just one), registering tracked projects (`init product`, same retry/loop shape), committing the install, running `demo break` as proof the gates actually work (default yes — the one step this wizard makes hardest to skip), running `doctor`, and pushing. Each declined prompt skips only that step; the install commit itself is never prompt-gated — it just no-ops when there is genuinely nothing to commit.",
-      'Never reimplements or edits `init`/`init product`/`demo break`/`doctor` — it only calls their existing, unmodified entry points in sequence.'
     ],
     status: 'shipped'
   },

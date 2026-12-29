@@ -26,7 +26,7 @@
  * the CALLER's pull-request body from inside the fixture and refuse the
  * fixture's own commit or push. A caller that exports one is ordinary, not
  * exotic — `vinaya pr report` runs every Test-plan command with `PR_BODY` set,
- * which is exactly how `quickstart.test.ts` came to fail three tests under it
+ * which is exactly how a fixture-repository test file once failed three tests under it
  * while passing everywhere else.
  *
  * Restore is unconditional and total — the returned callback puts back exactly

@@ -46,6 +46,7 @@ export function printHelp(): void {
   const lines = ['vinaya — Vinaya CLI', '', 'USAGE', '  vinaya <command> [options]', '', 'COMMANDS']
 
   for (const command of COMMANDS) {
+    if (command.hidden) continue
     const marker = command.status === 'planned' ? PLANNED_MARKER : ''
     lines.push(row('  ', command.name, `${marker}${command.description}`))
     for (const flag of command.flags ?? []) {

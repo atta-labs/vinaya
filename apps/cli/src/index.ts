@@ -282,10 +282,6 @@ try {
       }
       break
     }
-    case 'quickstart': {
-      await (await import('./commands/quickstart.js')).quickstartCommand(args)
-      break
-    }
     case 'brain': {
       await (await import('./commands/brain.js')).brainCommand(args)
       break

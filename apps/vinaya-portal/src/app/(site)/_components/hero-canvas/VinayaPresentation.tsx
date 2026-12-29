@@ -131,7 +131,7 @@ const SECTIONS: Section[] = [
     line: 'One command sets Vinaya up in your repository. It runs inside Claude Code or Codex, on your own subscription.',
     points: [
       { title: 'Install', line: 'One command, and it shows you what it will write before it writes it.' },
-      { title: 'Prove it', line: 'It runs a broken commit through the checks, so you see it refused.' },
+      { title: 'Prove it', line: 'Commit something broken and you see it refused.' },
       { title: 'Make it yours', line: 'One committed file says how your repository is governed.' }
     ],
     more: { label: 'Install guide', href: '/docs/start/get-started' },

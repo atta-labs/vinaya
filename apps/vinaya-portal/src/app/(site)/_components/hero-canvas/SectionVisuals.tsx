@@ -200,14 +200,14 @@ function LearnPanels({ step }: { step: number }) {
   )
 }
 
-// Start in one line: a real recording of `vinaya quickstart` in a fresh repository. It shows what it will write and
-// commits it, runs a broken commit through the checks to show it refused, then reads the install back.
-const START_CAST = '/casts/quickstart.json'
-// the install shown and committed; the refusal proof; the doctor reading the install back
+// Start in one line: a real recording of `vinaya init` in a fresh repository. It shows what it writes, the install
+// is committed, a badly formed commit is refused and the fixed one passes, then `eject --dry-run` lists the install.
+const START_CAST = '/casts/init.json'
+// the install shown and committed; the refusal and the fix; the list of what was installed
 const START_PARTS: readonly Part[] = [
-  [0, 6.2],
-  [6.2, 8.3],
-  [8.3, END]
+  [0, 6.8],
+  [6.8, 15.2],
+  [15.2, END]
 ]
 
 function StartWindow({ step }: { step: number }) {

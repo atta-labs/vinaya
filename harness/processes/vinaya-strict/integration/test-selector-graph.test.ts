@@ -1173,12 +1173,12 @@ describe('a relative specifier written with an output extension resolves to its 
   })
 
   // The brief's own O1 fixture, on the REAL tree rather than a constructed one:
-  // `apps/cli/tests/demo.test.ts` imports `'../src/commands/demo.js'`, and before
-  // this resolution existed a change to `demo.ts` selected nothing but the
+  // `apps/cli/tests/command-args.test.ts` imports `'../src/lib/command-args.js'`, and before
+  // this resolution existed a change to `command-args.ts` selected nothing but the
   // always-run list.
-  it('on the real repository, a change to apps/cli/src/commands/demo.ts selects apps/cli/tests/demo.test.ts', () => {
-    const selected = new Set(selectOnRealRepo([join(REPO_ROOT, 'apps/cli/src/commands/demo.ts')]).selected)
-    expect(selected).toContain(join(REPO_ROOT, 'apps/cli/tests/demo.test.ts'))
+  it('on the real repository, a change to apps/cli/src/lib/command-args.ts selects apps/cli/tests/command-args.test.ts', () => {
+    const selected = new Set(selectOnRealRepo([join(REPO_ROOT, 'apps/cli/src/lib/command-args.ts')]).selected)
+    expect(selected).toContain(join(REPO_ROOT, 'apps/cli/tests/command-args.test.ts'))
   }, 120_000)
 })
 
@@ -1187,17 +1187,17 @@ describe('a relative specifier written with an output extension resolves to its 
 // line; the compiler is what makes the selection narrow as well as safe.
 describe('the compiler resolves the graph, and the text scan remains a safe fallback', () => {
   it('on the real repository the compiler answers, and reports its program build separately from selection', () => {
-    const result = selectOnRealRepo([join(REPO_ROOT, 'apps/cli/src/commands/demo.ts')])
+    const result = selectOnRealRepo([join(REPO_ROOT, 'apps/cli/src/lib/command-args.ts')])
     expect(result.resolver).toBe('compiler')
   }, 120_000)
 
   it('the text-scan fallback is reachable, resolves .js specifiers too, and never omits what the compiler selects', () => {
-    const changed = [join(REPO_ROOT, 'apps/cli/src/commands/demo.ts')]
+    const changed = [join(REPO_ROOT, 'apps/cli/src/lib/command-args.ts')]
     const scan = selectOnRealRepo(changed, { resolver: 'text-scan' })
     const compiler = selectOnRealRepo(changed)
     expect(scan.resolver).toBe('text-scan')
     expect(scan.programMs).toBe(0)
-    expect(scan.selected).toContain(join(REPO_ROOT, 'apps/cli/tests/demo.test.ts'))
+    expect(scan.selected).toContain(join(REPO_ROOT, 'apps/cli/tests/command-args.test.ts'))
     // The fallback is a strict over-approximation: anything the compiler proves
     // reachable, the coarser scan must also reach.
     const scanned = new Set(scan.selected)
@@ -1456,7 +1456,7 @@ describe('tests that read the repository tree are selected from what they scan (
       REPO_ROOT,
       'harness/processes/vinaya-strict/integration/conformance/unit/process-fixture-coverage.test.ts'
     )
-    const changedTest = join(REPO_ROOT, 'apps/cli/tests/demo.test.ts')
+    const changedTest = join(REPO_ROOT, 'apps/cli/tests/command-args.test.ts')
     expect(selectOnRealRepo([changedTest]).selected).toContain(auditor)
     // And it is reachability through the scan rule that does it, not an import
     // edge and not the configured always-run list. The declared triggers are

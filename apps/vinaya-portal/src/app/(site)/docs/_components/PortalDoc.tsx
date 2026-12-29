@@ -140,11 +140,7 @@ export function CommandList({ names }: { names: string[] }) {
           <div className='flex'>
             <TerminalCommand
               size='sm'
-              command={
-                command.name === 'init' || command.name === 'quickstart'
-                  ? `npx @attalabs/vinaya ${command.name}`
-                  : `vinaya ${command.name}`
-              }
+              command={command.name === 'init' ? `npx @attalabs/vinaya ${command.name}` : `vinaya ${command.name}`}
             />
           </div>
           <Text family='sans'>{command.description}</Text>

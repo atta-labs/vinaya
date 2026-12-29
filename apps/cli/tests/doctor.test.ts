@@ -965,8 +965,8 @@ describe('vinaya doctor — raw git hooks inside a linked worktree', () => {
     git(root, ['add', '-A'])
     // --no-verify: this commit's only job is to land the files `runInit` just
     // wrote (doctor compares their on-disk bytes against the generator, so the
-    // real hook content must survive untouched — no local-fixture swap here,
-    // unlike quickstart.test.ts). Running the real hook for real would shell
+    // real hook content must survive untouched — no local-fixture swap here).
+    // Running the real hook for real would shell
     // to `npx --yes @attalabs/vinaya@<this workspace's current package.json
     // version>`, which is network-dependent and fails outright whenever that
     // version isn't published yet (e.g. mid-bump, exactly the state this repo

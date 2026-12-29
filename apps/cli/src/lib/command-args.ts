@@ -23,7 +23,8 @@ const GROUPS = new Set(['batch', 'council', 'task', 'vibe', 'new', 'pr'])
 
 /** Removed commands, each with the line that names what replaced it. */
 export const REMOVED_COMMANDS: Record<string, string> = {
-  studio: 'vinaya studio was renamed. Use `vinaya brain`.'
+  studio: 'vinaya studio was renamed. Use `vinaya brain`.',
+  quickstart: 'vinaya quickstart was removed. Use `vinaya init`.'
 }
 
 /** Options of the commands that would otherwise ignore one they do not know; `true` takes a value. */
@@ -34,8 +35,7 @@ const OPTIONS: Record<string, Record<string, boolean>> = {
   upgrade: { '--dry-run': false, '--yes': false },
   eject: { '--dry-run': false, '--yes': false },
   doctor: { '--json': false },
-  doctrine: { '--role': true, '--template': true, '--print': false, '--json': false },
-  quickstart: { '--dry-run': false, '--yes': false }
+  doctrine: { '--role': true, '--template': true, '--print': false, '--json': false }
 }
 
 export type CommandName = { name: string; rest: string[] }

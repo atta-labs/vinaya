@@ -16,7 +16,7 @@ export function ZeroLockInSection() {
           </>
         }
         commands={[
-          { label: 'plug in', command: INSTALL_COMMAND, href: '/docs/start/cli#command-quickstart' },
+          { label: 'plug in', command: INSTALL_COMMAND, href: '/docs/start/cli#command-init' },
           { label: 'unplug', command: 'vinaya eject', href: '/docs/start/cli#command-eject' }
         ]}
         lead="Eject removes Vinaya's managed setup from your repository, and lists any GitHub labels it created for you to remove by hand."
