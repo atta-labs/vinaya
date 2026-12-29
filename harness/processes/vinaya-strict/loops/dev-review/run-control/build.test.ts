@@ -415,6 +415,42 @@ describe('build records', () => {
     })
   }
 
+  const running = { pid: 4242, logFile: null, started: false }
+  for (const [name, handle] of [
+    ['its own batch', running],
+    ['the batch over every plan', { ...running, everyPlan: { agent: 'claude' as const } }]
+  ] as const) {
+    it(`records how it ended when ${name} already runs and takes the plan after a stop`, async () => {
+      const w = world({ loadTrustAnchor: on, startBatch: async () => handle })
+      w.answers.plannerFails = true
+      await first(w)
+      w.answers.plannerFails = false
+      expect((await first(w)).kind).toBe('started')
+      expect(w.records).toEqual([
+        [TRANCHE, 'planner_failed'],
+        [TRANCHE, null]
+      ])
+    })
+  }
+
+  it('records that it went on once, and again only after a later batch start failed', async () => {
+    const w = world()
+    const approve = fingerprintOf((await first(w)).message)
+    const answering = (startBatch: BuildDeps['startBatch']) => runBuild({ approve }, { ...w.deps, startBatch })
+    await answering(async () => running)
+    await answering(async () => running)
+    expect(w.records).toEqual([[TRANCHE, null]])
+    await answering(async () => {
+      throw new Error('no process')
+    })
+    await answering(async () => running)
+    expect(w.records).toEqual([
+      [TRANCHE, null],
+      [TRANCHE, 'batch_not_started'],
+      [TRANCHE, null]
+    ])
+  })
+
   it('records nothing when its batch is already running with other options', async () => {
     const w = world({
       loadTrustAnchor: on,

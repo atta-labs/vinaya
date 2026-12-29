@@ -86,7 +86,8 @@ export type BuildInput = { document: string; agent: Agent } | { approve: string 
 export type BuildResult = { kind: 'stopped' | 'started' | 'refused'; message: string }
 
 type BuildEnding = BuildResult & { stop?: Refusal['stop'] }
-type BuildAttempt = { plan?: string; batchStarted?: boolean }
+/** `wentOn`: a batch answered this run; `true` when the run is to record that the build went on. */
+type BuildAttempt = { plan?: string; wentOn?: boolean }
 
 export type BuildDeps = {
   recordBuild: BuildRecorder
@@ -137,6 +138,8 @@ type BuildRecord = {
   issues?: { task: number; issue: number }[]
   /** The process of the batch the command last started, and which batch answered when it was not the plan's own. */
   batch?: { pid: number; logFile: string | null; everyPlan?: { agent: Agent } }
+  /** A batch took the plan and no batch start has failed since. */
+  wentOn?: boolean
   /** The corrections of whole-plan check findings so far: they spend no review round, and count against the limit. */
   checkCorrections?: number
   /** Set while a revision runs, so a run interrupted during it revises again from the same findings. */
@@ -1084,14 +1087,22 @@ async function startPublished(
     const justPublished = record.batch === undefined ? record.issues?.map((i) => i.issue) : undefined
     handle = await deps.startBatch(tranche, agent, justPublished)
   } catch (error) {
+    const held = error instanceof BatchHeldDifferentlyError
+    // The stop to be recorded opens a new wait, which the next batch that answers ends.
+    if (!held && record.wentOn) {
+      delete record.wentOn
+      writeRecord(deps, record)
+    }
     return refuse(
       `${published} Its batch did not start: ${error instanceof Error ? error.message : String(error)}\nWhen that is fixed, run \`${again}\` again: nothing is published twice.`,
       // A batch already held under other options is work in progress, not a stopped build.
-      error instanceof BatchHeldDifferentlyError ? 'unrecorded' : 'batch_not_started'
+      held ? 'unrecorded' : 'batch_not_started'
     )
   }
   const { everyPlan } = handle
-  attempt.batchStarted = handle.started && !everyPlan
+  // A batch already running, the one over every plan too, takes the plan: the build went on, recorded once.
+  attempt.wentOn = handle.started || !record.wentOn
+  record.wentOn = true
   record.batch = { pid: handle.pid, logFile: handle.logFile, ...(everyPlan ? { everyPlan } : {}) }
   writeRecord(deps, record)
   return {
@@ -1131,7 +1142,7 @@ async function settle(deps: BuildDeps, attempt: BuildAttempt, run: () => Promise
     result = { kind: 'refused', message: error instanceof Error ? error.message : String(error) }
     stop = (error instanceof Refusal ? error.stop : undefined) ?? 'other'
   }
-  const recorded = attempt.batchStarted === undefined ? stop : attempt.batchStarted ? null : undefined
+  const recorded = attempt.wentOn === undefined ? stop : attempt.wentOn ? null : undefined
   if (attempt.plan !== undefined && recorded !== undefined && recorded !== 'unrecorded') {
     try {
       deps.recordBuild(attempt.plan, recorded)
