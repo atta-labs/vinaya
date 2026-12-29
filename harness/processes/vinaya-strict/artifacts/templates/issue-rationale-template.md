@@ -70,7 +70,7 @@ O2. [SECOND OBJECTIVE — numbered contiguously from O1, one line per objective,
 
 ## Surface
 
-in: [SURFACE IN — directory-level globs this task touches, comma-separated, e.g. `src/commands`, `docs`; no file path. Files at the top of the repository are named by the single entry `*`, which covers them and no folder. A folder that does not exist yet is named like any other, and resolves once the Boundary pins a file inside it]
+in: [SURFACE IN — directory-level globs this task touches, comma-separated, e.g. `lib`, `docs`; no file path. Files at the top of the repository are named by the single entry `*`, which covers them and no folder. A folder that does not exist yet is named like any other, and resolves once the Boundary pins a file inside it]
 out: [SURFACE OUT — directory-level globs explicitly excluded from this task's surface, comma-separated]
 
 ## Parts
