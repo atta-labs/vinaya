@@ -21,6 +21,8 @@ export const HOST_PAUSE_FILE = 'host-pause.json'
 /** The words every refusal and every held task carries. */
 export const HOST_PAUSED_PHRASE = 'this computer is paused'
 
+const EVERY_PROJECT = 'This pauses every project on this computer, not only this one.'
+
 const LIFT_HINT =
   'A configured Principal lifts it with `vinaya pause --lift`, with `gh` signed in and their login in "principals" on the default branch.'
 
@@ -137,7 +139,7 @@ export function runPauseCommand(
       reason: input.reason?.trim() || undefined
     })
     const lead = created ? 'Paused' : 'Already paused, the first record is kept'
-    return { ok: true, message: `${lead}: ${describeHostPause(pause)}. ${LIFT_HINT}` }
+    return { ok: true, message: `${lead}: ${describeHostPause(pause)}. ${EVERY_PROJECT} ${LIFT_HINT}` }
   }
   const held = readHostPause(folder)
   if (held === null) return { ok: true, message: 'This computer is not paused.' }
@@ -149,5 +151,5 @@ export function runPauseCommand(
     }
   }
   rmSync(join(folder, HOST_PAUSE_FILE), { recursive: true, force: true })
-  return { ok: true, message: `The pause is lifted by ${actor}.` }
+  return { ok: true, message: `The pause is lifted by ${actor}, for every project on this computer.` }
 }

@@ -84,7 +84,7 @@ describe('accepted options', () => {
       const parsed = [...source.matchAll(/'(--[a-z][a-z-]*)=?'/g)]
         .map((match) => match[1] as string)
         // An option this module hands to another program (git, or the `bun` doctor asks its version), not one it reads.
-        .filter((flag) => !['--absolute-git-dir', '--version'].includes(flag))
+        .filter((flag) => !['--absolute-git-dir', '--quiet', '--short', '--verify', '--version'].includes(flag))
       expect({ module, options: [...new Set(parsed)].sort() }).toEqual({ module, options: accepted(...names) })
     }
   })

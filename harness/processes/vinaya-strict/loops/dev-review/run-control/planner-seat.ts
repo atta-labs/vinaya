@@ -238,9 +238,19 @@ export function planTrancheHasIssues(tranche: string): boolean {
   )
 }
 
-/** Dispatches one Planner on `agent` with `prompt` in `cwd`, and refuses when the dispatch fails. */
+/** What to do about a failed Planner, from the agent's own error: sign in again when that is what it says. */
+function nextStep(agent: 'claude' | 'codex', said: string): string {
+  return /authenticat|oauth|\blog(ged)?[ -]?in\b|\bsign(ed)?[ -]?in\b|\b401\b|api key/i.test(said)
+    ? `Sign in again with \`${agent === 'claude' ? 'claude auth login' : 'codex login'}\`, then run the command again.`
+    : 'Fix that, then run the command again.'
+}
+
+/**
+ * Dispatches one Planner on `agent` with `prompt` in `cwd`, and refuses when the
+ * dispatch fails, naming the agent's own reason and what to do next.
+ */
 export async function dispatchPlanner(
-  deps: { cwd: string; dispatch: typeof dispatchRole; plannerSeat: () => PlannerSeatRegistration },
+  deps: { cwd: string; dispatch: typeof dispatchRole; plannerSeat: () => PlannerSeatRegistration; model?: string },
   agent: 'claude' | 'codex',
   prompt: string,
   correction?: { tranche: string; fingerprint: string }
@@ -254,6 +264,7 @@ export async function dispatchPlanner(
     handle = await deps.dispatch('planner', agent, prompt, {
       promptFile,
       cwd: deps.cwd,
+      ...(deps.model === undefined ? {} : { model: deps.model }),
       plannerSeat: correction
         ? {
             ...plannerSeat,
@@ -269,7 +280,8 @@ export async function dispatchPlanner(
   if (handle.failureReason === 'usage-limit') {
     throw new UsageLimitRefusal(failed, { agent, resetAtMs: handle.usageLimit?.resetAtMs ?? null })
   }
-  refuse(failed)
+  const said = handle.finalMessage?.split('\n')[0]?.trim().replace(/\.$/, '')
+  refuse(said ? `${failed}\n${agent} said: ${said}. ${nextStep(agent, said)}` : failed)
 }
 
 /**

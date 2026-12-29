@@ -191,7 +191,7 @@ function main(): void {
       check: CHECK_NAME,
       severity: 'warning',
       message:
-        'changeset-coverage: could not determine this diff against origin/main or main (a shallow clone, no merge base, or an orphan/single-commit history) — shipped-path coverage could not be evaluated for this diff.',
+        'changeset-coverage: could not determine this diff (no history shared with main, as in a new or shallow clone), so it checked nothing this time.',
       agent_recovery_prompt:
         'Fetch enough history to establish a real merge base against origin/main (e.g. remove a shallow --depth from the checkout, or run `git fetch --unshallow`), then re-run `vinaya-check changeset-coverage`.'
     })

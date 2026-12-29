@@ -41,7 +41,7 @@ npx @attalabs/vinaya init         # plug in: hooks, CI workflow, starter config
 vinaya eject                      # unplug: removes exactly what init installed, nothing else
 ```
 
-Prefer to go step by step? `vinaya init` prints the full diff of what it will install and waits for
+Prefer to go step by step? `vinaya init` lists what it will install and waits for
 your confirmation. `vinaya --help` lists every command.
 
 ## How it works

@@ -421,9 +421,9 @@ describe('vinaya init', () => {
     }
   })
 
-  it('--dry-run writes nothing but shows the exact content install would write', async () => {
+  it('--dry-run --diff writes nothing but shows the exact content install would write', async () => {
     const before = snapshot(root)
-    const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    const out = await captureStdout(() => runInit(['--dry-run', '--diff'], makeDeps()))
     const after = snapshot(root)
     expect(after).toEqual(before) // nothing written
     // dry-run diff shows the exact bytes a real install writes
@@ -440,18 +440,38 @@ describe('vinaya init', () => {
     expect(out).toContain('nothing was written')
   })
 
-  it('a completed install says to commit it on a branch of its own, before branch protection; a dry run does not', async () => {
+  it('lists files without their content, and ends with the steps and a commit command the hook accepts', async () => {
     const dry = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
     const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
-    for (const text of [
-      'on a branch of its own',
-      'once the remote has a default branch, the installed hook refuses a commit on it',
-      'git switch -c chore/install-vinaya',
-      'Merge that branch before you turn branch protection on.'
-    ]) {
-      expect(out).toContain(text)
-      expect(dry).not.toContain(text)
+    for (const printed of [dry, out]) {
+      expect(printed).toContain(CHECKS_WORKFLOW_PATH)
+      expect(printed).not.toContain('runs-on:')
+      const steps = printed.slice(printed.indexOf('What you do next, in order:'))
+      for (const text of [
+        '"principals"',
+        'git switch -c chore/install-vinaya',
+        'git commit -m "Chore: Install vinaya"',
+        'Merge that pull request before you turn branch protection on.',
+        'branches/main/protection'
+      ]) {
+        expect(steps).toContain(text)
+      }
     }
+  })
+
+  it('names every file it writes, and stages each by its path, never a whole folder', async () => {
+    const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    expect(out).toContain(`  + ${CLAUDE_COMMAND_PATH}`)
+    expect(out).not.toContain('new files under')
+    const add = out.slice(out.indexOf('git add '), out.indexOf('git commit -m'))
+    expect(add).toContain(CLAUDE_COMMAND_PATH)
+    expect(add).not.toMatch(/ \.claude( |\n)/)
+  })
+
+  it('says with the branch rule that a private repository needs a paid plan for it', async () => {
+    const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    expect(out).toContain('A private repository needs a paid GitHub plan for this rule.')
+    expect(out).toContain('keep factoryMode off and merge yourself.')
   })
 
   it('dry-run output byte-matches what install then writes (content artifacts)', async () => {
@@ -614,6 +634,7 @@ describe('never-clobber', () => {
     // foreign root AGENTS.md: untouched, and REFUSE shown in the diff
     expect(readFileSync(join(root, DOCTRINE_POINTER_PATH), 'utf-8')).toBe('# my own notes\n')
     expect(out).toContain(DOCTRINE_POINTER_PATH)
+    expect(out).toContain(`Your ${DOCTRINE_POINTER_PATH} was not changed. Add this line to it:`)
     // the non-foreign review workflow still installs
     expect(existsSync(join(root, REVIEW_WORKFLOW_PATH))).toBe(true)
   })
