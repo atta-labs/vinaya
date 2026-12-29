@@ -22,6 +22,9 @@
  * the findings, and the plan is checked and reviewed again, for as long as the limit of review rounds without progress
  * allows one more. It stops instead when a finding needs a person, or the Planner leaves the plan unchanged.
  *
+ * A plan review that ends with an answer that cannot be used is lost: the build says why and starts one more review,
+ * once in a run of the command. A review lost a second time, or for any other reason, stops the build.
+ *
  * An agent's usage limit met while the build plans, corrects or reviews does not stop it when the reset time is known:
  * the build says which agent it waits for and until when, waits, and takes the step again, from the same checkout.
  *
@@ -56,6 +59,7 @@ import {
 } from '@harness/workflow/tools/plan-draft/draft.js'
 import { draftFilePath, takePlanLock } from '@harness/workflow/tools/plan-draft/store.js'
 import type { ReviewStatus, StoredFinding } from '@harness/workflow/tools/plan-review/coordinator.js'
+import type { PlanNoReviewReason } from '@harness/workflow/tools/plan-review/launch.js'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import {
@@ -76,6 +80,7 @@ import {
   dispatchedPlannerSeat,
   dispatchPlanner,
   git,
+  LostReviewRefusal,
   plannerDoctrineCommand,
   planTrancheHasIssues,
   type PlannerSeatClient,
@@ -799,8 +804,14 @@ function planContent({ scopeDocument: _bound, ...plan }: PlanDraft): string {
 const repairAdvice = (record: BuildRecord): string =>
   `Run \`${againCommand(record)}\` again: it lets the Planner correct the stored plan.`
 
+/** How a person opens the Planner in each agent: what `vinaya init` installs for it. */
+const OPEN_PLANNER: Record<Agent, string> = {
+  claude: 'open the Planner in Claude Code with `/vinaya planner`',
+  codex: 'open the Planner in Codex with the installed skill `vinaya-planner`'
+}
+
 const handAdvice = (record: BuildRecord): string =>
-  `A coding agent with the Planner role can correct the stored plan with the Planner's tools, after which \`${againCommand(record)}\` checks it again; or save the document under another file name to plan it anew.`
+  `To have the stored plan corrected, ${OPEN_PLANNER[record.agent]}; then, as your next message, ask it to correct the stored plan \`${record.tranche}\` from these findings. Afterwards run \`${againCommand(record)}\`: it checks the plan again. Or save the document under another file name to plan it anew.`
 
 /**
  * Whether the stored plan has no review round, approval or Issue: the plan a later run may have corrected. A list of
@@ -973,6 +984,16 @@ async function planOfFingerprint(
   )
 }
 
+/** The reasons of a lost review in which an answer was given and could not be used: one more review may give one. */
+const UNUSABLE_ANSWERS: ReadonlySet<string> = new Set<PlanNoReviewReason>([
+  'malformed',
+  'stale',
+  'incomplete',
+  'unverified',
+  'rejected',
+  'wrong_role'
+])
+
 /**
  * Checks the plan as a whole and has it reviewed when no review judged it yet; refuses with every finding. With the key
  * on and both guards passed, a blocking finding of either is first corrected by a revising Planner, as long as the
@@ -1001,6 +1022,7 @@ async function checkAndReview(
     !status.stopped && status.roundsSpent + (record.checkCorrections ?? 0) < status.roundsAllowed
 
   let fingerprint = ''
+  let repeatedLostReview = false
   while (true) {
     const status = await readReviewStatus(seat, tranche)
     let check: ReturnType<typeof checkWholePlan> | undefined
@@ -1101,8 +1123,20 @@ async function checkAndReview(
         'review_failed'
       )
     } catch (error) {
-      await waitOutUsageLimit(deps, record, error, planned)
-      // The wait can be long: the next pass reads the plan and its review again before it asks for the round.
+      if (error instanceof LostReviewRefusal) {
+        const lost = `The plan review of \`${tranche}\` was lost: ${error.said}`
+        if (repeatedLostReview || !UNUSABLE_ANSWERS.has(error.reason)) {
+          refuse(
+            `${lost}\nThe plan itself was not judged, so nothing waits for approval. To start the review again, ${again}`,
+            'review_failed'
+          )
+        }
+        repeatedLostReview = true
+        deps.out(`${lost}\nOne more review starts.`)
+      } else {
+        await waitOutUsageLimit(deps, record, error, planned)
+      }
+      // A review or a wait can be long: the next pass reads the plan and its review again before it asks for the round.
       draft = await bindDocument(deps, seat, record, text)
       continue
     }

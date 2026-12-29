@@ -91,8 +91,11 @@ export type PlannerToolName = (typeof PLANNER_TOOL_NAMES)[number]
 
 // --- findings and the typed refusal -----------------------------------------
 
-/** One finding as a refusal's detail carries it; `busy` and `usageLimit` are the coordinator's. */
-export type PlannerFinding = Pick<CoordinatorFinding, 'check' | 'message' | 'recovery' | 'busy' | 'usageLimit'>
+/** One finding as a refusal's detail carries it; `busy`, `usageLimit` and `lostReview` are the coordinator's. */
+export type PlannerFinding = Pick<
+  CoordinatorFinding,
+  'check' | 'message' | 'recovery' | 'busy' | 'usageLimit' | 'lostReview'
+>
 
 const finding = (check: string, message: string, recovery: string): PlannerFinding => ({ check, message, recovery })
 
