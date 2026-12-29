@@ -164,6 +164,12 @@ const POINTER_LINES: Record<string, string> = {
   'CLAUDE.md': '@AGENTS.md'
 }
 
+/** What a new configuration file turns on, so nobody finds out from a build that did not ask. */
+const AUTO_APPROVE_NOTE =
+  `${CONFIG_PATH} turns \`planning.autoApprove\` on: \`vinaya build <document>\` then corrects, approves, ` +
+  'publishes and starts a reviewed plan without asking.\n' +
+  'That needs your GitHub login on the `principals` list. Set the key to `false` to turn it off.'
+
 /** What the person does after the install, in order, with the commit message the commit-msg hook accepts. */
 export function renderNextSteps(plan: InstallPlan, branch: { current: string | null; base: string | null }): string {
   const notes: string[] = []
@@ -181,6 +187,10 @@ export function renderNextSteps(plan: InstallPlan, branch: { current: string | n
       const line = POINTER_LINES[e.op.path]
       if (line !== undefined) notes.push(`Your ${e.op.path} was not changed. Add this line to it: ${line}`)
     }
+  }
+  // Only for the file this run creates: a configuration that was already there is left as it was.
+  if (plan.entries.some((e) => e.kind === 'create-file' && e.op.path === CONFIG_PATH && e.action === 'create')) {
+    notes.push(AUTO_APPROVE_NOTE)
   }
   // Each file by its path, never a whole folder: a folder can hold a file of the person's own that must not be staged.
   const paths = new Set<string>()
