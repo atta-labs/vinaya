@@ -82,10 +82,24 @@ import {
   readStoreRecords,
   recordStart,
   recordStartOutcome,
-  takeStartLock
+  takeStartLock,
+  newestProposals as newestStoredProposals
 } from '../tools/council/store'
 
-export { type NewestProposal, newestProposals } from '../tools/council/store'
+export type { NewestProposal } from '../tools/council/store'
+
+/** What `vinaya findings` is handed: the newest proposal of each finding, and every investigation with its date. */
+export async function newestProposals(runtimeDir: string, storeDir: string) {
+  const newest = await newestStoredProposals(runtimeDir, storeDir)
+  const { proposals } = await readAllProposals(runtimeDir, storeDir)
+  const investigations = proposals.map(({ finding, id, date }) => ({
+    kind: finding.kind as string,
+    key: finding.key,
+    proposalId: id,
+    at: date
+  }))
+  return Object.assign(newest, { investigations })
+}
 
 /** How many runs one investigation reads when `council.maxRuns` is not set. */
 export const DEFAULT_MAX_RUNS = 20

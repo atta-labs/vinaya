@@ -76,6 +76,8 @@ export type FindingsThresholds = {
   /** A task is over when one of its runs reached more rounds than this, or its runs together ran longer than `taskMinutes`. */
   readonly taskRounds: number
   readonly taskMinutes: number
+  /** A finding's silence says something only when at least this many affected runs were expected at its old rate. */
+  readonly expectedRuns: number
 }
 
 export const DEFAULT_THRESHOLDS: FindingsThresholds = {
@@ -88,7 +90,8 @@ export const DEFAULT_THRESHOLDS: FindingsThresholds = {
   writeRefusals: 3,
   categoryFindings: 3,
   taskRounds: 5,
-  taskMinutes: 120
+  taskMinutes: 120,
+  expectedRuns: 5
 }
 
 /** What a finding cost, each figure known only when every run behind it recorded it. */
@@ -430,8 +433,11 @@ function tasksOf(runs: readonly RunSummary[]): { tasks: string[]; without: numbe
   return { tasks: [...refs].sort(), without }
 }
 
+/** Per finding key, the kept runs that could have shown that finding, with one name for one check. */
+export type FindingsExposure = Map<string, readonly RunSummary[]>
+
 /** What every finding of one result is judged among. */
-type Kept = { readonly runs: readonly RunSummary[]; readonly tasks: number }
+type Kept = { readonly runs: readonly RunSummary[]; readonly tasks: number; readonly exposure?: FindingsExposure }
 
 /** The start of the newest run behind, and the kept runs after it that hold the figure the finding is counted from. */
 function quietOf(
@@ -456,6 +462,7 @@ function build(
 ): Finding {
   const { tasks, without } = tasksOf(runs)
   const { first, last } = seen(runs)
+  kept.exposure?.set(base.key, kept.runs.filter(couldShow))
   return {
     denominator: unknown('no population is stated for this finding'),
     per: 'none',
@@ -1620,21 +1627,23 @@ function byOrder(a: Finding, b: Finding): number {
 
 /**
  * The findings over `summaries` kept by `filter`. The same summaries, filter and thresholds always return the same
- * findings in the same order. Only the findings command opts into the default seven-day period.
+ * findings in the same order. Only the findings command opts into the default seven-day period. A given `exposure`
+ * is filled with the runs that could have shown each finding counted from runs; it changes no finding.
  */
 export function computeFindings(
   summaries: readonly RunSummary[],
   filter: FindingsFilter = {},
   thresholds: FindingsThresholds = DEFAULT_THRESHOLDS,
   recent = false,
-  starts: readonly StartFact[] = []
+  starts: readonly StartFact[] = [],
+  exposure?: FindingsExposure
 ): FindingsResult {
   const matching = summaries.filter((run) => matchesRun(run, filter))
   const period = periodOf(matching, filter, recent)
   const kept = matching.filter((run) => inPeriod(run, period))
   const coverage = coverageOf(summaries.length, kept)
   const { runs, names } = joinNames(kept)
-  const all: Kept = { runs, tasks: tasksOf(runs).tasks.length }
+  const all: Kept = { runs, tasks: tasksOf(runs).tasks.length, ...(exposure === undefined ? {} : { exposure }) }
   const grouped = taskRuns(runs)
   const security = { stoppedTasks: 0, lastApprovedTasks: 0 }
   const refusals = { count: 0, tasks: 0 }

@@ -19,7 +19,7 @@ Without dates, the command takes the seven days ending at the newest recorded ru
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:readonly processVersion?: string -->
 
-The thresholds are `minRuns` and one count threshold per kind (`refusals`, `pauses`, `rulings` with `rulingTasks`, `notPassed` for gate runs only, `writeRefusals` for the write path, `categoryFindings`, `taskRounds` and `taskMinutes`). `DEFAULT_THRESHOLDS` holds the defaults.
+The thresholds are `minRuns`, one count threshold per kind (`refusals`, `pauses`, `rulings` with `rulingTasks`, `notPassed` for gate runs only, `writeRefusals` for the write path, `categoryFindings`, `taskRounds` and `taskMinutes`) and `expectedRuns`, the affected runs a silence must have been long enough to expect before it says anything ([the state](#the-state)); no configuration key changes it. `DEFAULT_THRESHOLDS` holds the defaults.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export const DEFAULT_THRESHOLDS: FindingsThresholds = { -->
 
@@ -203,12 +203,42 @@ Each writes one `vinaya.finding.judged` record to the Log and keeps it in the st
 
 The key has to name a finding over all recorded runs, with no filter and no seven-day window; the configured thresholds apply. A proposal id has to name a stored proposal of that finding. The name stored is the Git user name, and without one the command is refused. The commands read and write no Issue, change no code and start no run.
 
-`judgementsOf(records, finding)` in `harness/kernel/telemetry/findings/judgements.ts` reads the records of one finding. The newest record counts by time, then event id, separately for `valid` and for `state`, and the finding is dismissed when its newest `state` record is `dismissed`. Every task planned since the last reopen is linked, each pair of Issue number and proposal once; only the Issue number is stored, never a pull request. A reopen ends the links made before it and leaves the `valid` mark. Neither the list of `vinaya findings` nor the status of a finding reads these records.
+`judgementsOf(records, finding)` in `harness/kernel/telemetry/findings/judgements.ts` reads the records of one finding. The newest record counts by time, then event id, separately for `valid` and for `state`, and the finding is dismissed when its newest `state` record is `dismissed`. Every task planned since the last reopen is linked, each pair of Issue number and proposal once; only the Issue number is stored, never a pull request. A reopen ends the links made before it and leaves the `valid` mark. These records never change which findings `vinaya findings` lists, their order, their figures or their status; they give each listed finding its valid mark, its linked tasks and part of [its state](#the-state).
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/judgements.ts contains:export function judgementsOf( -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/judgements.ts contains:if (record.value === 'reopened') links.clear() -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/findings-judge-command.ts contains:export async function runFindingsJudge( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/findings-judge-command.ts contains:reason: `task #${issue} linked` -->
+
+## The state
+
+`findingStates` in `harness/kernel/telemetry/findings/state.ts` gives each finding its state. It is a pure function of the run summaries, the kept start records, the judgement records and the investigations. It computes the findings again over every recorded run, with no filter, period or `minRuns`, so the state is the same whatever period is shown. Nothing it computes is stored. The first state that applies, in this order:
+
+| State | When |
+| --- | --- |
+| `dismissed` | the newest `state` judgement is a dismissal |
+| `planned` | at least one task is linked, and not every linked task is merged |
+| `came back` | every linked task is merged, and a run that started after the last of those merges shows the finding |
+| `fixed` | every linked task is merged, the finding was not seen since, and enough work ran since |
+| `merged, too early to tell` | every linked task is merged, the finding was not seen since, and too little work ran since |
+| `quiet` | no task is linked, and the finding was not seen while enough work ran |
+| `open` | none of these |
+
+**Merged.** A linked task is merged when a run of it records a merge time (`mergedAt`, see [statistics.md](statistics.md)); a run is the task's when its work reference is the Issue number, alone or as `owner/repo#<number>`. A linked task with no recorded merge time counts as not merged, and the state reads `planned: the merge of task #<number> is not recorded`.
+
+**Enough work.** Silence alone is never called fixed or quiet. The silence is counted from the last merge for a linked finding, and for one with no task from the last time it was seen (the later of its `lastSeen` and the newest start of a run behind it). The runs that could have shown a finding are those [quiet](#quiet) counts. The old rate is the runs behind the finding among them, over all of them, before that moment. The work is enough when that rate times the later runs that could have shown it is at least `expectedRuns`, 5. A run that did not record what the finding is counted from, or records no start, is on neither side. For a merge, a run that started before it and is recorded as ending after it is on neither side too.
+
+**Findings that are not counted.** A `task-over-threshold` or `severe-run` finding is about one task or run, and a `refused-start` or `stopped-build` finding has no run to count. None of them ever reads `quiet`, `fixed` or `came back`. With every linked task merged, such a finding reads `merged, too early to tell` while it was not seen since, and `open` once it was. They keep their valid mark, linked tasks and history.
+
+A merged state's words say `not seen since the task was merged`, with the date and, for a counted finding, the number of later runs that could have shown it. They say what was seen and when, never that the task caused the change. The `quiet` state is not the [`quiet` figure](#quiet), which is a date and a number for every finding.
+
+**History**, oldest first: when the finding was first seen, each stored investigation of it, each judgement with its name and reason, the recorded merge of each task ever linked to it and, when a later run showed it after the last merge of a counted finding, that return.
+
+`vinaya findings` prints `valid` (`real`, `noise` or `not judged`) and the state of every finding it lists, in the short list and with `--all`. Each finding of `--json` carries `valid` (`null` when not judged), `state`, `linkedTasks` and `history`. When the stored judgements cannot be read, `valid` and `state` read `unknown`.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/state.ts contains:export function findingStates( -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/state.ts contains:affected * later >= expected * old -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:judged = findingStates({ -->
 
 ## The development set
 
