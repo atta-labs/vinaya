@@ -446,6 +446,7 @@ export const COMMANDS: readonly Command[] = [
       'The text shows damage after merge first, then up to five losses of time, the largest first, followed by the security stops, immediate agent refusals and the number of remaining findings.',
       'The default period is the seven days ending at the newest matching run start. Dates set another period, and `--all` without dates covers all matching runs.',
       'The coverage report names each source read, a source that could not be read and why, and the time range covered.',
+      'Each finding shows its valid mark and its state (open, planned, merged and too early to tell, fixed, came back, quiet or dismissed), told from every recorded run whatever the period; the `--json` document also carries its linked tasks and history.',
       'A finding with stored council proposals also shows the id and decision of the newest one, in the text and in the `--json` document; a decision never hides or changes a finding.'
     ],
     status: 'shipped'

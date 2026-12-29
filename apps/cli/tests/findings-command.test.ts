@@ -776,6 +776,105 @@ describe('a person judges, plans, dismisses and reopens a finding', () => {
     expect(h.logged).toEqual([])
   })
 
+  const dated = (summary: RunSummary, day: string, extra: Partial<RunSummary> = {}): RunSummary => ({
+    ...summary,
+    startedAt: known(`${day}T00:00:00.000Z`),
+    endedAt: known(`${day}T01:00:00.000Z`),
+    ...extra
+  })
+  /** The run of the linked task that records its merge. */
+  const merged = (day: string) =>
+    dated(run('task-run'), day, { workRef: known('41'), mergedAt: known(`${day}T02:00:00.000Z`) })
+  const cleanRun = (id: string) =>
+    dated(run(id, { checkJudged: known({ 'no-push': { ...judged(0), refusalReasons: known({}) } }) }), '2026-12-05')
+
+  type Judged = Finding & {
+    valid: string | null
+    state: { name: string; words: string; laterRuns: number | null }
+    linkedTasks: { issue: number; mergedAt: string | null }[]
+    history: { event: string; name?: string; reason?: string; proposalId?: string }[]
+  }
+
+  test('prints valid and state for each finding, and the JSON carries the linked tasks and the history', async () => {
+    const h = await judging([
+      refused('a'),
+      refused('b'),
+      merged('2026-12-04'),
+      ...['c', 'd', 'e', 'f', 'g'].map(cleanRun)
+    ])
+    const listed = async (args: string[]) => {
+      h.out.length = 0
+      expect(await runFindings(args, h.deps)).toBe(0)
+      return h.out.join('')
+    }
+    expect(await listed(['--all'])).toContain(
+      '  valid: not judged\n  state: quiet: not seen since 2026-12-03; 5 later runs could have shown it\n'
+    )
+
+    expect(await runFindingsJudge('judge', [KEY, '--real', '--reason', 'seen twice'], h.judge)).toBe(0)
+    expect(await runFindingsJudge('plan', [KEY, '--task', '41'], h.judge)).toBe(0)
+    const words = 'fixed: not seen since the task was merged on 2026-12-04; 5 later runs could have shown it'
+    expect(await listed(['--all'])).toContain(`  valid: real\n  state: ${words}\n`)
+
+    const json = JSON.parse(await listed(['--json'])) as { findings: Judged[] }
+    const found = json.findings.find((f) => f.key === KEY) as Judged
+    expect(found.valid).toBe('real')
+    expect(found.state).toMatchObject({ name: 'fixed', words, laterRuns: 5 })
+    expect(found.linkedTasks).toEqual([{ issue: 41, proposalId: null, mergedAt: '2026-12-04T02:00:00.000Z' }] as never)
+    expect(found.history.map((entry) => entry.event)).toEqual(['first-seen', 'merge', 'judgement', 'judgement'])
+    expect(found.history.at(-2)).toMatchObject({ name: 'Ada', reason: 'seen twice' })
+  })
+
+  test('the history holds every investigation of a finding, not only the newest', async () => {
+    const h = await judging()
+    const older = proposalFor(h.runtimeDir, FINDING)
+    const newer = proposalFor(h.runtimeDir, FINDING)
+    h.deps.runtimeDir = async () => h.runtimeDir
+    expect(await runFindings(['--json'], h.deps)).toBe(0)
+    const found = (JSON.parse(h.out.join('')) as { findings: Judged[] }).findings[0]
+    expect(found?.history.flatMap((entry) => entry.proposalId ?? []).sort()).toEqual([older.id, newer.id].sort())
+    expect(found).toMatchObject({ investigationsRead: true })
+
+    writeFileSync(join(h.runtimeDir, 'council', `${newer.id}.json`), 'not json')
+    h.out.length = 0
+    expect(await runFindings(['--json'], h.deps)).toBe(0)
+    expect((JSON.parse(h.out.join('')) as { findings: Judged[] }).findings[0]).toMatchObject({
+      investigationsRead: false
+    })
+  })
+
+  test('the default seven days show a state that only older runs and an older merge can give', async () => {
+    const stopped = run('late', {
+      startedAt: known('2026-12-20T00:00:00.000Z'),
+      endedAt: known('2026-12-20T01:00:00.000Z'),
+      pauses: 1,
+      pauseEntries: known([
+        {
+          why: 'infrastructure',
+          cause: 'disk',
+          verifiedCause: null,
+          startedAt: known('2026-12-20T00:00:00.000Z'),
+          end: known({ at: '2026-12-20T00:30:00.000Z', by: 'person' })
+        }
+      ])
+    })
+    const h = await judging([merged('2026-11-01'), stopped])
+    expect(await runFindingsJudge('plan', ['stop-time:disk', '--task', '41'], h.judge)).toBe(0)
+    h.out.length = 0
+    expect(await runFindings([], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('[stop-time:disk]')
+    expect(h.out.join('')).toContain(
+      'valid: not judged · state: came back: seen in a run that started after the task was merged on 2026-11-01'
+    )
+  })
+
+  test('judgements that cannot be read leave valid and state unknown, never not judged or open', async () => {
+    const h = await judging()
+    writeFileSync(join(h.place.storeDir, 'finding-records'), 'a file')
+    expect(await runFindings(['--all'], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('  valid: unknown\n  state: unknown: the stored judgements could not be read\n')
+  })
+
   test('a finding last seen before the default seven days is accepted by its key', async () => {
     const old = (id: string) => ({ ...refused(id), startedAt: known('2026-11-01T00:00:00.000Z') })
     const h = await judging([old('a'), old('b'), run('c')])

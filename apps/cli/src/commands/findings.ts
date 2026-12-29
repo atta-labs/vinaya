@@ -10,7 +10,7 @@
  * server, from that server. This command keeps the flags and the printing. It never runs the forge facts sync and
  * never writes an Issue, a comment, a Log event or a repository file; collecting writes the statistics layer's own
  * summary store, the one file it may write. It never prints the read credential's value. Every finding is observed,
- * never a diagnosis.
+ * never a diagnosis. Each finding's valid mark, state and history come from `findingStates`, over every recorded run.
  *
  * The folder, the server and the credential come in through `FindingsDeps`, so a fake server and a temporary folder
  * prove every behaviour.
@@ -26,6 +26,8 @@ import {
   thresholdsOf
 } from '@harness/kernel/telemetry/findings-live'
 import { type FindingCause, findingCause, findingStatus, statusWords } from '@harness/kernel/telemetry/findings/status'
+import { findingStates, type Investigation, type JudgedFinding } from '@harness/kernel/telemetry/findings/state'
+import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
@@ -41,8 +43,14 @@ export type NewestProposal = {
   missingEvidence: string | null
 }
 
-/** The newest proposal of each finding, keyed `<kind>\0<key>`, with how many proposals could not be read. */
-export type NewestProposals = Map<string, NewestProposal> & { readonly unreadable: number }
+/**
+ * The newest proposal of each finding, keyed `<kind>\0<key>`, with how many proposals could not be read and every
+ * investigation that could, for a finding's history.
+ */
+export type NewestProposals = Map<string, NewestProposal> & {
+  readonly unreadable: number
+  readonly investigations?: readonly Investigation[]
+}
 
 /** Reads the newest proposals from the runtime folder's files and the statistics store; the program's entry supplies it. */
 export type NewestProposalsReader = (runtimeDir: string, storeDir: string) => NewestProposals | Promise<NewestProposals>
@@ -156,24 +164,41 @@ function terminalText(text: string): string {
   )
 }
 
-/** What is printed beside a finding, from the stored proposals. */
-type Stored = { proposal: NewestProposal | undefined; status: string; cause: FindingCause }
+/** What is printed beside a finding, from the stored proposals and judgements. */
+type Stored = {
+  proposal: NewestProposal | undefined
+  status: string
+  cause: FindingCause
+  judged: JudgedFinding | undefined
+}
+
+/** Said when the judgements cannot be read: an unread mark is never shown as none, nor a state as open. */
+const UNREAD_STATE = 'unknown: the stored judgements could not be read'
+
+const validWords = (judged: JudgedFinding | undefined): string =>
+  judged === undefined ? 'unknown' : (judged.valid ?? 'not judged')
+
+const stateWords = (judged: JudgedFinding | undefined): string => judged?.state.words ?? UNREAD_STATE
 
 /** A finding line, including the stable key used by council, with its cause on the line under it. */
-function renderShort(finding: Finding, { proposal, status, cause }: Stored): string {
+function renderShort(finding: Finding, { proposal, status, cause, judged }: Stored): string {
   const tasks = finding.tasks.length + finding.runsWithoutTask
   const council = proposal === undefined ? '' : ` · council: ${proposal.id} ${proposal.decision}`
   const minutes = minutesText(finding)
   const lost = minutes === null ? '' : ` · ${minutes}`
   const line = `${finding.detail} [${finding.key}]${lost} · ${counted(finding.count, 'time')} · ${counted(tasks, 'task')} · last seen ${finding.lastSeen?.slice(0, 10) ?? 'unknown'} · status: ${status}${council}`
-  return [line, `  ${cause.line}`].map(terminalText).join('\n')
+  return [line, `  ${cause.line}`, `  valid: ${validWords(judged)} · state: ${stateWords(judged)}`]
+    .map(terminalText)
+    .join('\n')
 }
 
-function renderFinding(finding: Finding, { proposal, status, cause }: Stored): string {
+function renderFinding(finding: Finding, { proposal, status, cause, judged }: Stored): string {
   const lines = [
     `${finding.kind}  ${finding.key}`,
     `  ${cause.line}`,
     `  status: ${status}`,
+    `  valid: ${validWords(judged)}`,
+    `  state: ${stateWords(judged)}`,
     `  count: ${finding.count}`,
     `  denominator: ${figureText(finding.denominator)} (per ${finding.per}); rate: ${rateText(finding)}${finding.runsOutsideRate > 0 ? `; ${finding.runsOutsideRate} runs outside the rate` : ''}`,
     `  affected: ${finding.runs} runs, ${tasksText(finding)}${finding.tasks.length > 0 ? `: ${finding.tasks.join(', ')}` : ''}`,
@@ -263,6 +288,22 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
     statusWords(proposals === null ? null : findingStatus(proposalOf(finding)))
   const causeOf = (finding: Finding): FindingCause => findingCause(proposalOf(finding), proposals?.unreadable === 0)
 
+  // Told from every recorded run, whatever the filters and the period kept. Computed here and never stored.
+  let judged: Map<string, JudgedFinding> | null = null
+  try {
+    const store = createStatisticsStore(live.place.storeDir)
+    judged = findingStates({
+      findings: result.findings,
+      summaries: live.summaries,
+      starts: await store.starts(),
+      records: await store.findingRecords(),
+      investigations: proposals?.investigations ?? [],
+      thresholds
+    })
+  } catch {
+    judged = null
+  }
+
   if (flags.json) {
     deps.stdout(
       `${JSON.stringify(
@@ -276,7 +317,18 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
           security: result.security,
           refusals: result.refusals,
           findings: result.findings.map((finding) => {
-            const shown = { ...finding, status: statusOf(finding), cause: causeOf(finding) }
+            const own = judged?.get(finding.key)
+            const shown = {
+              ...finding,
+              status: statusOf(finding),
+              cause: causeOf(finding),
+              valid: own === undefined ? 'unknown' : own.valid,
+              state: own?.state ?? { name: 'unknown', words: UNREAD_STATE },
+              linkedTasks: own?.linkedTasks ?? null,
+              history: own?.history ?? null,
+              // A history without every stored proposal may lack an investigation, and says so.
+              investigationsRead: proposals?.unreadable === 0
+            }
             const newest = proposalOf(finding)
             if (newest === undefined) return shown
             return { ...shown, newestProposal: { id: newest.id, decision: newest.decision } }
@@ -297,7 +349,8 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
     (flags.all ? renderFinding : renderShort)(finding, {
       proposal: proposalOf(finding),
       status: statusOf(finding),
-      cause: causeOf(finding)
+      cause: causeOf(finding),
+      judged: judged?.get(finding.key)
     })
   parts.push(...damage.map(render), renderPeriod(result.period), 'Every finding is observed, not a diagnosis.')
   if (result.status === 'not-enough-data') {
