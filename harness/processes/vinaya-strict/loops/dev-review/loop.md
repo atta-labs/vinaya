@@ -1720,7 +1720,10 @@ restarted Developer turn can merge a moved default branch or before the ready
 hook runs. A Developer publication can also settle the same effect. A missing or
 different ref, an unreadable repository, or missing push proof leaves visible
 uncertainty and keeps the local commit and its started effect available for
-a later read. The reconciliation makes one ref read
+a later read.
+A plain push whose git process is gone and was stopped during its pre-push hook sent nothing, so it is retried with that hook, or a new commit goes on top; a lease push, a running process or a trace naming no process stays uncertain.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:if (pid !== undefined && !isPidAlive(Number.parseInt(pid, 16))) return 'interrupted' -->
+The reconciliation makes one ref read
 under the Engine's existing bounded connection retry. An explicit hook or lease
 refusal retains its own result.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:export function readPublicationRef( -->
