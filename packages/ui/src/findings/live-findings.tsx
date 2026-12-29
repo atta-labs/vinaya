@@ -35,6 +35,7 @@ import { StatisticsAnswerCard } from '../statistics/answer-card'
 import { FindingView } from './finding-view'
 import {
   addressWith,
+  CauseLine,
   counted,
   dayText,
   Head,
@@ -115,6 +116,7 @@ function FindingsTable({ findings, hrefOf, decisions }: Listed) {
                     {firstSentence(finding.detail).first}
                   </NextLink>
                 </Text>
+                {decisions ? <CauseLine finding={finding} /> : null}
               </TableCell>
               <TableCell className={`${CELL} @4xl/tbl:whitespace-nowrap`}>
                 <Label>Time lost</Label>
@@ -210,6 +212,7 @@ function FindingCards({ findings, hrefOf, decisions }: Listed) {
             answer={findingCard(finding, at, largest, decisions)}
             href={hrefOf(finding.key)}
             badge={decisions ? <StatusBadge finding={finding} /> : undefined}
+            underTitle={decisions ? <CauseLine finding={finding} /> : undefined}
           />
         ))}
       </div>

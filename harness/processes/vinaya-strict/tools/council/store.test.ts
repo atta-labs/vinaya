@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Finding, FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
+import { findingCause } from '@harness/kernel/telemetry/findings/status'
 import {
   decideProposal,
   findingId,
@@ -120,7 +121,14 @@ describe('every stored proposal', () => {
     const newer = storeProposal(dir, input({ established: false }), at(21))
     decideProposal(dir, older.id, { decision: 'accepted', name: 'Ada', reason: 'ok', date: 'd' })
     expect(readStoredProposals(dir).proposals.map((p) => p.id)).toEqual([newer.id, older.id])
-    expect(newestProposals(dir).get(key)).toEqual({ id: newer.id, decision: 'open', established: false })
+    expect(newestProposals(dir).get(key)).toEqual({
+      id: newer.id,
+      decision: 'open',
+      established: false,
+      cause: 'c',
+      missingEvidence: null
+    })
+    expect(newestProposals(dir).unreadable).toBe(0)
   })
   test('a damaged file is named and the others are returned', () => {
     const dir = runtime()
@@ -131,6 +139,21 @@ describe('every stored proposal', () => {
     expect(read.proposals.map((p) => p.id)).toEqual([whole.id])
     expect(read.unreadable).toEqual([damaged.id])
     expect(newestProposals(dir).get(key)?.id).toBe(whole.id)
+    expect(newestProposals(dir).unreadable).toBe(1)
+  })
+  test('each of the four causes follows from what is stored', () => {
+    const dir = runtime()
+    const causeOf = () => {
+      const stored = newestProposals(dir)
+      return findingCause(stored.get(key), stored.unreadable === 0).state
+    }
+    expect(causeOf()).toBe('never looked')
+    storeProposal(dir, input({ established: false, cause: null, missingEvidence: 'logs' }), at(20))
+    expect(causeOf()).toBe('not found')
+    storeProposal(dir, input(), at(21))
+    expect(causeOf()).toBe('found')
+    for (const id of listProposalIds(dir)) writeFileSync(join(proposalsFolder(dir), `${id}.json`), 'not json')
+    expect(causeOf()).toBe('unknown')
   })
   test('a missing folder gives none', () => {
     const dir = runtime()

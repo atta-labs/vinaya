@@ -7,6 +7,7 @@ import { NextLink } from '../lib/next-link'
 import { StatisticsBarList } from '../statistics/parts'
 import {
   addressWith,
+  CauseLine,
   counted,
   dayText,
   Head,
@@ -180,6 +181,7 @@ export function FindingView({
         title={firstSentence(finding.detail).first}
         control={decisions ? <StatusBadge finding={finding} /> : undefined}
       >
+        {decisions ? <CauseLine finding={finding} /> : null}
         {/* the remarks by kind are drawn as bars below, so their sentence is not said twice */}
         {finding.loss?.blockingKinds ? null : <Rest>{firstSentence(finding.detail).rest}</Rest>}
         <Words muted>

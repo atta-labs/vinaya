@@ -355,7 +355,11 @@ describe('the status of each finding', () => {
       ])
     })
 
-  type Shown = Finding & { status: string; newestProposal?: Record<string, unknown> }
+  type Shown = Finding & {
+    status: string
+    cause: { state: string; line: string }
+    newestProposal?: Record<string, unknown>
+  }
 
   /** The status the short list, `--all` and `--json` show for the lost-time finding. */
   async function statuses(runtimeDir: string, options: { serverRead?: boolean } = {}) {
@@ -381,7 +385,7 @@ describe('the status of each finding', () => {
     }
   }
 
-  const propose = (runtimeDir: string, established: boolean, at: string) =>
+  const propose = (runtimeDir: string, established: boolean, at: string, cause: string | null = null) =>
     storeProposal(
       runtimeDir,
       {
@@ -389,7 +393,7 @@ describe('the status of each finding', () => {
         coverage: {} as FindingsCoverage,
         runs: { behind: 1, read: [], unreadable: [] },
         established,
-        cause: null,
+        cause,
         kind: null,
         change: null,
         expectedEffect: null,
@@ -431,6 +435,50 @@ describe('the status of each finding', () => {
     expect(await statuses(dir, { serverRead: true })).toMatchObject(same('not investigated on this machine'))
     propose(dir, true, '2026-12-01T00:00:00.000Z')
     expect(await statuses(dir, { serverRead: true })).toMatchObject(same('proposal waiting'))
+  })
+
+  /** The cause the short list and `--all` print under the finding, and the one `--json` carries. */
+  async function causes(runtimeDir: string) {
+    const read = async (args: string[]) => {
+      const h = await harness([stopped('a'), stopped('b')], { server: false })
+      h.deps.runtimeDir = async () => runtimeDir
+      expect(await runFindings(args, h.deps)).toBe(0)
+      return h.out.join('')
+    }
+    const short = (await read([])).split('\n')
+    const full = (await read(['--all'])).split('\n')
+    const json = (JSON.parse(await read(['--json'])) as { findings: Shown[] }).findings
+    return {
+      short: short[short.findIndex((line) => line.includes(`[${KEY}]`)) + 1],
+      all: full[full.indexOf(`stop-time  ${KEY}`) + 1],
+      json: json.find((finding) => finding.key === KEY)?.cause
+    }
+  }
+  const shownCause = (state: string, line: string) => ({
+    short: `  ${line}`,
+    all: `  ${line}`,
+    json: { state, line }
+  })
+
+  test('the cause of the newest proposal is printed under each finding and carried in the JSON', async () => {
+    const dir = folder()
+    expect(await causes(dir)).toEqual(shownCause('never looked', 'Never looked'))
+    propose(dir, false, '2026-12-01T00:00:00.000Z')
+    expect(await causes(dir)).toEqual(shownCause('not found', 'Cause not found'))
+    const found = propose(dir, true, '2026-12-02T00:00:00.000Z', 'the cache\nis cold')
+    const shown = await causes(dir)
+    expect(shown.short).toBe('  the cache\\u{a}is cold')
+    expect(shown.all).toBe('  the cache\\u{a}is cold')
+    expect(shown.json).toEqual({ state: 'found', line: 'the cache\nis cold' })
+    writeFileSync(join(dir, 'council', `${found.id}.json`), 'not json')
+    expect(await causes(dir)).toEqual(shownCause('not found', 'Cause not found'))
+  })
+
+  test('a proposals folder that cannot be listed makes every cause unknown, never never looked', async () => {
+    const dir = folder()
+    writeFileSync(join(dir, 'council'), 'a file')
+    const line = 'Cause not known: the stored proposals could not be read'
+    expect(await causes(dir)).toEqual(shownCause('unknown', line))
   })
 
   test('a proposals folder that cannot be listed makes every status unknown', async () => {

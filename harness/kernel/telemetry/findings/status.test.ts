@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { type FindingStatus, findingStatus, statusWords } from './status'
+import { type FindingStatus, findingCause, findingStatus, statusWords } from './status'
 
 const ALL: FindingStatus[] = ['new', 'cause not found', 'proposal waiting', 'accepted', 'dismissed']
 
@@ -16,6 +16,29 @@ describe('the status of a finding', () => {
       expect(findingStatus({ established, decision: 'accepted' })).toBe('accepted')
       expect(findingStatus({ established, decision: 'dismissed' })).toBe('dismissed')
     }
+  })
+})
+
+describe('the cause of a finding', () => {
+  const proposal = { established: true, cause: 'the cache is cold', missingEvidence: null }
+
+  test('is the established cause text', () => {
+    expect(findingCause(proposal, true)).toEqual({ state: 'found', line: 'the cache is cold' })
+    expect(findingCause(proposal, false)).toEqual({ state: 'found', line: 'the cache is cold' })
+  })
+  test('is not found, with the missing evidence when named', () => {
+    const none = { established: false, cause: 'a best reading', missingEvidence: 'the records stop early' }
+    expect(findingCause(none, true)).toEqual({
+      state: 'not found',
+      line: 'Cause not found. Missing evidence: the records stop early'
+    })
+    expect(findingCause({ ...none, missingEvidence: null }, true).line).toBe('Cause not found')
+  })
+  test('is never looked with no proposal when all were read', () => {
+    expect(findingCause(undefined, true)).toEqual({ state: 'never looked', line: 'Never looked' })
+  })
+  test('is unknown with no proposal when they could not all be read', () => {
+    expect(findingCause(undefined, false).state).toBe('unknown')
   })
 })
 
