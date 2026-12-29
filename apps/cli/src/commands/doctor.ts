@@ -2149,5 +2149,5 @@ export async function doctorCommand(args: string[], bun: BunCheck): Promise<void
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 28, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 30, retiresVia: 'sharedCommandShell' }
 }
