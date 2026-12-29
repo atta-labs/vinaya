@@ -77,6 +77,7 @@ import { isHookFolderPath } from '@harness/workflow/tools/task-contract/protecte
 import type { EngineDeveloperOperations, PushTaskBranchInput } from './engine-developer-operations.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
 import { devToolError } from '@harness/kernel/tools/dev-tools-server.js'
+import { OUTSIDE_SURFACE_UNRULED_REASON } from '@harness/workflow/executing/developer/developer-turn-result'
 import { isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
 import {
   createDeveloperDevToolContext,
@@ -522,9 +523,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     rangeHead: string | null,
     judged: Extract<Judged, { ok: true }>
   ): { ok: false; error: ReturnType<typeof devToolError> } | null => {
-    const refuse = (output: string, fix: string) => ({
+    const refuse = (output: string, fix: string, reason?: string) => ({
       ok: false as const,
-      error: devToolError('policy_refusal', 'same_attempt', 'not_started', 'scope-boundary', output, fix)
+      error: devToolError('policy_refusal', 'same_attempt', 'not_started', 'scope-boundary', output, fix, reason)
     })
     let continuation: NonScopeContinuation | null
     try {
@@ -602,7 +603,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     }
     return refuse(
       `${outside.map((path) => `\`${path}\``).join(', ')} lie outside the task's Surface, and the ruling that continued this run (${continuation.rulingId}, kind ${continuation.kind}) does not widen it.`,
-      'Stop before publishing these paths: keep the change inside the Surface, or report that the Principal must rule widen-surface for them. A continue, answer or other non-scope ruling never authorizes an out-of-Surface edit.'
+      'Stop before publishing these paths: keep the change inside the Surface, or report that the Principal must rule widen-surface for them. A continue, answer or other non-scope ruling never authorizes an out-of-Surface edit.',
+      // Read by the controller: after this refusal a request to widen the Surface reaches the Principal.
+      OUTSIDE_SURFACE_UNRULED_REASON
     )
   }
   let driverUnpushedCommit: { sha: string; parent: string | null } | null = null

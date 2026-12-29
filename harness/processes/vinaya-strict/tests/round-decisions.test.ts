@@ -1499,7 +1499,7 @@ describe('a widen-only request through the controller acceptance', () => {
       sourceUses: null
     }
   })
-  async function judge(turn: unknown) {
+  async function judge(turn: unknown, receipts: readonly RefusalReceipt[] = []) {
     const paused: Array<{ reason: string; detail: string }> = []
     const task = {
       runtimeDir: fixtureDir('widen-only-'),
@@ -1522,6 +1522,8 @@ describe('a widen-only request through the controller acceptance', () => {
       handoff: { pause: (request: { reason: string; detail: string }) => paused.push(request) },
       bound: { findOpenPrForBranch: () => ({ number: 70, branch: 'task/x/1' }), readWorktreeHead: () => 'h1' }
     } as unknown as TaskInput
+    const ledger = refusalLedgerPath(task.runtimeDir, task.issueNumber)
+    for (const receipt of receipts) appendRefusalReceipt(ledger, receipt)
     const result = await (
       createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>
     )({
@@ -1533,7 +1535,12 @@ describe('a widen-only request through the controller acceptance', () => {
       decision?: { type?: string }
       sendBack?: { failures?: string[] }
     }
-    return { decision: parsed.decision?.type, failures: parsed.sendBack?.failures ?? [], paused }
+    return {
+      decision: parsed.decision?.type,
+      failures: parsed.sendBack?.failures ?? [],
+      paused,
+      stored: readRefusalReceipts(ledger)
+    }
   }
 
   test('ordinary paths, or none, are a correction with the edit-and-publish instruction', async () => {
@@ -1585,6 +1592,65 @@ describe('a widen-only request through the controller acceptance', () => {
       const judged = await judge(ask('Need `packages/log/src/a.ts`', decisions))
       expect(judged.decision).not.toBe('correction')
       expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+    }
+  })
+
+  const ruled: RefusalReceipt = { id: 'ruling:1', kind: 'ruling' }
+  const outside = (id: string): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    tool: 'publish_changes',
+    check: 'scope-boundary',
+    reason: 'outside-surface-unruled'
+  })
+  const published = (id: string): RefusalReceipt => ({ id, kind: 'tool_success', tool: 'publish_changes' })
+  const request = ask('May I edit `packages/log/src/a.ts`?', ['widen_surface'])
+
+  test('after a publication refused for paths outside the Surface the request pauses and is not charged', async () => {
+    const stored = [ruled, outside('p')]
+    const judged = await judge(request, stored)
+    expect(judged.decision).not.toBe('correction')
+    expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+    expect(judged.paused[0]?.detail).toContain('May I edit `packages/log/src/a.ts`?')
+    expect(judged.stored).toEqual(stored)
+  })
+
+  test('lines of another tool and a refused question after that refusal change nothing', async () => {
+    const stored: RefusalReceipt[] = [
+      ruled,
+      outside('p'),
+      { id: 'c', kind: 'tool_success', tool: 'run_checks' },
+      { id: 'q', kind: 'question_refusal', check: 'widen-not-needed' }
+    ]
+    const judged = await judge(request, stored)
+    expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+    expect(judged.stored).toEqual(stored)
+  })
+
+  test('with no such refusal as the newest publication or ruling line the request is still a correction', async () => {
+    const cases: Array<[string, RefusalReceipt[]]> = [
+      ['an empty record', []],
+      ['a later successful publication', [outside('p'), published('s')]],
+      [
+        'a later publication refused by commit-hook',
+        [
+          outside('p'),
+          // A success between them, so the correction is not the third refusal in a row, which stops the run.
+          { id: 'c', kind: 'tool_success', tool: 'run_checks' },
+          { id: 'h', kind: 'tool_refusal', tool: 'publish_changes', check: 'commit-hook' }
+        ]
+      ],
+      [
+        'a scope-boundary refusal with no reason',
+        [{ id: 'n', kind: 'tool_refusal', tool: 'publish_changes', check: 'scope-boundary' }]
+      ],
+      ['a later ruling', [outside('p'), ruled]]
+    ]
+    for (const [name, stored] of cases) {
+      const judged = await judge(request, stored)
+      expect([name, judged.decision]).toEqual([name, 'correction'])
+      expect(isWidenNotNeededRejection(judged.failures)).toBe(true)
+      expect(judged.paused).toEqual([])
     }
   })
 })

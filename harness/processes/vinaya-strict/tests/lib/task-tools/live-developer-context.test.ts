@@ -1209,6 +1209,36 @@ describe('publication preconditions on the shared live context', () => {
       }
     })
 
+    test('only the refusal of a path outside the Surface carries the reason the controller reads', async () => {
+      const unreadableSurface = (world: World) => ({ ...fakeDeps(world), resolveTaskSurface: () => null })
+      const unreadableRuling = () => {
+        throw new Error('forge unreadable')
+      }
+      // A directory where the ruling marks are stored makes the write of a mark fail.
+      const unwritableMark = () =>
+        mkdirSync(join(taskControlDir(runtimeRoot, 8), 'beyond-surface-rulings.json'), { recursive: true })
+      for (const refusal of ['outside', 'ruling', 'surface', 'mark'] as const) {
+        const world = makeWorld({ changed: [OWN, OUTSIDE] })
+        const state = createLivePublicationState(BASE)
+        state.turnPreHead = world.head
+        if (refusal === 'mark') unwritableMark()
+        const result = await createLiveDeveloperContext({
+          ...paramsFor(world, state, refusal === 'surface' ? unreadableSurface(world) : fakeDeps(world)),
+          readContinuation: refusal === 'ruling' ? unreadableRuling : () => continued,
+          scopeBoundary: () => (refusal === 'mark' ? 'record' : 'refuse')
+        }).publishChanges(HEADER)
+        expect(result.ok).toBe(false)
+        if (!result.ok) {
+          expect(result.error.check).toBe('scope-boundary')
+          expect([refusal, result.error.reason]).toEqual([
+            refusal,
+            refusal === 'outside' ? 'outside-surface-unruled' : undefined
+          ])
+        }
+        expect(world.pushes).toEqual([])
+      }
+    })
+
     test('in-Surface work still publishes', async () => {
       const world = makeWorld({ changed: [OWN] })
       const result = await publish(world, () => continued)

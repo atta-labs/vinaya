@@ -197,6 +197,7 @@ import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,
   offersWidenSurface,
+  publicationAwaitsWidenRuling,
   newestRoundRefusalIsOutage,
   newestRoundRefusalWaitsForReset,
   roundWaitsSpent,
@@ -1145,7 +1146,8 @@ function judgeTurn(
   if (
     result.status === 'needs_ruling' &&
     offersWidenSurface(result.rulingRequest.decisions) &&
-    !namesUncoveredProtectedPath(task, result.rulingRequest.question, result.summary)
+    !namesUncoveredProtectedPath(task, result.rulingRequest.question, result.summary) &&
+    !publicationAwaitsWidenRuling(safeReceipts(task))
   )
     failures.push(WIDEN_NOT_NEEDED_FAILURE)
   if (result.status === 'blocked') {
