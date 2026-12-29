@@ -49,6 +49,13 @@ export const DOCS_NAV: DocsGroup[] = [
             source: 'start-overview.md'
           },
           md(S, 'get-started', 'Harness setup', 'Install, upgrade, check, remove', '1.1.0-get-started.md'),
+          md(
+            S,
+            'existing-project',
+            'Use Vinaya in a project you already have',
+            'Add Vinaya to a project you have',
+            'existing-project.md'
+          ),
           md(S, 'log-only', 'Log-only setup', 'Use the Log from your own workflow', 'log-only-setup.md')
         ]
       }

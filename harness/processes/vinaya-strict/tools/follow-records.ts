@@ -7,7 +7,13 @@ import { redact } from '@attalabs/vinaya-log-sdk/contract'
 import { isProgressLine, plainText } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
 import { lookupRole, registeredRoles } from '@harness/kernel/log/roles.js'
 import type { Role } from '@harness/kernel/log/schema.js'
-import { createFollowRenderer, type DriverLogLine, type FollowViewOptions, parseDriverLogLine } from './follow-view.js'
+import {
+  createFollowRenderer,
+  type DriverLogLine,
+  type FollowViewOptions,
+  parseDriverLogLine,
+  REFUSAL_WORDS_PREFIX
+} from './follow-view.js'
 import { emptyRecordMemory, rememberAgent, terminalText, translateRecord } from './record-lines.js'
 
 type RunReader = { pull: () => Promise<ReaderUpdate> }
@@ -300,7 +306,9 @@ export function createRecordFollow(options: FollowViewOptions) {
       const driverProgress: Extract<DriverLogLine, { kind: 'runner' }>[] = []
       for (const text of rawDetails) {
         const line = parseDriverLogLine(text)
-        if (line.kind !== 'runner' || !isProgressLine(line.text)) continue
+        if (line.kind !== 'runner') continue
+        // No record carries a refusal's words, so they are shown from the driver log, as the progress lines are.
+        if (!isProgressLine(line.text) && !line.text.startsWith(REFUSAL_WORDS_PREFIX)) continue
         if (line.at > through || deferredSummaries.has(text)) driverProgress.push(line)
         else rememberFallback(line)
       }

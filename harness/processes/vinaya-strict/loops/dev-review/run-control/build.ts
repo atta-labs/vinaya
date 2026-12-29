@@ -89,7 +89,7 @@ import { type BuildRecorder, type BuildStopKind, recordBuild } from './start-ref
 
 type Agent = 'claude' | 'codex'
 
-export type BuildInput = { document: string; agent: Agent } | { approve: string }
+export type BuildInput = { document: string; agent: Agent; model?: string } | { approve: string }
 /** `stopped`: the plan waits or its standing was printed; `started`: the plan is published and its batch started. */
 export type BuildResult = { kind: 'stopped' | 'started' | 'refused'; message: string }
 
@@ -118,7 +118,7 @@ export type BuildDeps = {
   trancheHasIssues: (tranche: string) => boolean
   /** Starts the tranche's batch in the background, as `vinaya batch run <tranche> --agent <agent> --background` does. */
   /** `publishedIssues` are the Issues just published, which the batch start waits for. */
-  startBatch: (tranche: string, agent: Agent, publishedIssues?: number[]) => Promise<BatchHandle>
+  startBatch: (tranche: string, agent: Agent, publishedIssues?: number[], model?: string) => Promise<BatchHandle>
   /** Loads the code `startBatch` runs, so a run that moves its checkout never loads part of itself from the new commit. */
   loadBatch: () => Promise<unknown>
   /** This process's identity, recorded while its Planner runs. */
@@ -137,6 +137,8 @@ type BuildRecord = {
   sha256: string
   tranche: string
   agent: Agent
+  /** The model named for the Planner and the batch; absent, the agent's own default. */
+  model?: string
   /** The process whose Planner is running; `null` once that Planner ended. */
   planning: ProcessIdentity | null
   /** The fingerprint last printed for approval. */
@@ -196,11 +198,11 @@ const LIVE: BuildDeps = {
   loadTrustAnchor: liveTrustAnchor(),
   trancheHasIssues: planTrancheHasIssues,
   loadBatch: () => import('./batch-run.js'),
-  startBatch: async (tranche, agent, publishedIssues) => {
+  startBatch: async (tranche, agent, publishedIssues, model) => {
     let handle: BatchHandle | undefined
     const { runBatch } = await import('./batch-run.js')
     await runBatch(
-      { tranche, agent, background: true, publishedIssues },
+      { tranche, agent, background: true, publishedIssues, ...(model === undefined ? {} : { model }) },
       {
         onBackground: (started) => {
           handle = started
@@ -416,12 +418,13 @@ async function outwaitingUsageLimits(deps: BuildDeps, record: BuildRecord, step:
 /** Dispatches one Planner; a failure that is no usage limit stops the build as the Planner's. */
 async function startBuildPlanner(
   deps: BuildDeps,
-  agent: Agent,
+  record: BuildRecord,
   prompt: string,
   correction?: { tranche: string; fingerprint: string }
 ): Promise<void> {
   try {
-    await dispatchPlanner(deps, agent, prompt, correction)
+    const { agent, model } = record
+    await dispatchPlanner({ ...deps, ...(model === undefined ? {} : { model }) }, agent, prompt, correction)
   } catch (error) {
     if (error instanceof UsageLimitRefusal) throw error
     refuse(error instanceof Error ? error.message : String(error), 'planner_failed')
@@ -500,13 +503,21 @@ export function buildPlannerPrompt(input: {
 }
 
 /** Dispatches the document's one Planner, with the record naming this process while it runs. */
-async function planDocument(deps: BuildDeps, doc: Document, tranche: string, agent: Agent, first: boolean) {
+async function planDocument(
+  deps: BuildDeps,
+  doc: Document,
+  tranche: string,
+  agent: Agent,
+  model: string | undefined,
+  first: boolean
+) {
   const { sha } = requireDefaultTip(deps, doc.id)
   const record: BuildRecord = {
     document: doc.id,
     sha256: doc.sha256,
     tranche,
     agent,
+    ...(model === undefined ? {} : { model }),
     planning: deps.processIdentity()
   }
   try {
@@ -529,7 +540,7 @@ async function planDocument(deps: BuildDeps, doc: Document, tranche: string, age
   try {
     await outwaitingUsageLimits(deps, record, () => {
       deps.out(`The Planner is running on ${agent}: it cuts ${doc.id} into the tasks of \`${tranche}\`.`)
-      return startBuildPlanner(deps, agent, prompt)
+      return startBuildPlanner(deps, record, prompt)
     })
   } finally {
     record.planning = null
@@ -671,7 +682,7 @@ async function runCorrection(
     record.planning = deps.processIdentity()
     writeRecord(deps, record)
     deps.out(`The Planner revises the plan \`${tranche}\` on ${record.agent}.`)
-    await startBuildPlanner(deps, record.agent, prompt, { tranche, fingerprint: current.fingerprint })
+    await startBuildPlanner(deps, record, prompt, { tranche, fingerprint: current.fingerprint })
   }
   try {
     await outwaitingUsageLimits(deps, record, correct)
@@ -740,8 +751,8 @@ function planSummary(
 }
 
 /** The command that continues the build of a recorded document. */
-const againCommand = ({ document, agent }: BuildRecord): string =>
-  `vinaya build ${/\s/.test(document) ? JSON.stringify(document) : document} --agent ${agent}`
+const againCommand = ({ document, agent, model }: BuildRecord): string =>
+  `vinaya build ${/\s/.test(document) ? JSON.stringify(document) : document} --agent ${agent}${model === undefined ? '' : ` --model ${model}`}`
 
 /** A reviewed plan: the text the command stops with, and the approval the draft already carries. */
 type Reviewed = {
@@ -969,11 +980,17 @@ function publishedStanding(record: BuildRecord): string {
   ].join('\n')
 }
 
-async function buildDocument(deps: BuildDeps, attempt: BuildAttempt, path: string, agent: Agent): Promise<BuildEnding> {
+async function buildDocument(
+  deps: BuildDeps,
+  attempt: BuildAttempt,
+  path: string,
+  agent: Agent,
+  model: string | undefined
+): Promise<BuildEnding> {
   const doc = readDocument(deps, path)
   const { name: tranche, full } = trancheNameOf(doc.id)
   attempt.plan = tranche
-  return withBuildLock(deps, attempt, tranche, () => buildTranche(deps, attempt, doc, agent, tranche, full))
+  return withBuildLock(deps, attempt, tranche, () => buildTranche(deps, attempt, doc, agent, model, tranche, full))
 }
 
 /** Runs `run` as the plan's only build: its ending is recorded before the next build of the plan can start. */
@@ -997,6 +1014,7 @@ async function buildTranche(
   attempt: BuildAttempt,
   doc: Document,
   agent: Agent,
+  model: string | undefined,
   tranche: string,
   full: string
 ): Promise<BuildEnding> {
@@ -1041,11 +1059,15 @@ async function buildTranche(
   }
   if (tranche !== full) deps.out(`${labelLimit(full)} The plan is named \`${tranche}\`.`)
   if (record === null || !planned) {
-    record = await planDocument(deps, doc, tranche, agent, record === null)
+    record = await planDocument(deps, doc, tranche, agent, model, record === null)
   } else if (record.sha256 !== doc.sha256) {
     refuse(
       `${doc.id} changed since the plan \`${tranche}\` was made from it. Save the changed text under another file name to plan it, or restore the text to continue \`${tranche}\`.`
     )
+  }
+  if (model !== undefined && record.model !== model) {
+    record.model = model
+    writeRecord(deps, record)
   }
   const own = record
   if (own.agent !== agent)
@@ -1224,7 +1246,7 @@ async function startPublished(
   try {
     // Only until a batch is recorded: the code host's list may not hold a new Issue yet.
     const justPublished = record.batch === undefined ? record.issues?.map((i) => i.issue) : undefined
-    handle = await deps.startBatch(tranche, agent, justPublished)
+    handle = await deps.startBatch(tranche, agent, justPublished, record.model)
   } catch (error) {
     const held = error instanceof BatchHeldDifferentlyError
     // The stop to be recorded opens a new wait, which the next batch that answers ends.
@@ -1263,7 +1285,7 @@ export async function runBuild(input: BuildInput, deps: BuildDeps = LIVE): Promi
   return settle(deps, attempt, () =>
     'approve' in input
       ? approveBuild(deps, attempt, input.approve)
-      : buildDocument(deps, attempt, input.document, input.agent)
+      : buildDocument(deps, attempt, input.document, input.agent, input.model)
   )
 }
 

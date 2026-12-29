@@ -117,7 +117,8 @@ function Round({
           )}
         />
       </div>
-      <div className='flex min-w-0 flex-col'>
+      {/* side by side, a round no wider than its words still keeps them clear of the next round's */}
+      <div className={cn('flex min-w-0 flex-col', !latest && '@min-[700px]/board:pr-3')}>
         <span className='flex items-baseline gap-2 whitespace-nowrap'>
           <Text as='span' size='xs' weight='medium' tone='foreground' data-round-label={round.n}>
             Round {round.n}
@@ -138,6 +139,7 @@ function Round({
 export function Rounds({ task, animated }: { task: TaskView; animated: boolean }) {
   const strip = useRef<HTMLDivElement>(null)
   const atNewest = useRef(true)
+  const settledWidth = useRef(0)
   const [edges, setEdges] = useState({ earlier: false, later: false })
   const rounds = [...task.rounds].sort((a, b) => a.n - b.n)
   const measure = useCallback(() => {
@@ -145,7 +147,8 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
     if (!el) return
     const earlier = el.scrollLeft > 1
     const later = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
-    atNewest.current = !later
+    // a strip that has just changed width, as when its arrows appear, was not scrolled by the reader
+    if (el.clientWidth === settledWidth.current) atNewest.current = !later
     setEdges((prev) => (prev.earlier === earlier && prev.later === later ? prev : { earlier, later }))
   }, [])
   const count = rounds.length
@@ -154,6 +157,7 @@ export function Rounds({ task, animated }: { task: TaskView; animated: boolean }
     if (!el || count === 0) return
     // the newest stays in view until the reader goes back to an earlier one
     const settle = () => {
+      settledWidth.current = el.clientWidth
       if (atNewest.current) el.scrollLeft = el.scrollWidth
       measure()
     }

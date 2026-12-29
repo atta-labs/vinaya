@@ -617,6 +617,8 @@ export type DispatchHandle = {
   timedOut: boolean
   /** Set only when the dispatch did not reach a normal `outcome_received`. */
   failureReason?: DispatchFailureReason
+  /** The last thing the agent itself said: its closing message, or the error it ended on. Absent when it said nothing. */
+  finalMessage?: string
   /** Set exactly when `failureReason` is `'usage-limit'`. */
   usageLimit?: UsageLimit
   /** Set exactly when `failureReason` is `'refused'` because the agent's sandbox probe failed on this host. */
@@ -2931,6 +2933,41 @@ export function detectUsageLimit(
     }
   }
   return null
+}
+
+/**
+ * The agent's own closing words in `stdout`: Claude Code's `result`, or Codex's
+ * last error, else its last agent message. `null` when the stream holds neither.
+ */
+export function finalVendorMessage(agent: AgentVendor, stdout: string): string | null {
+  let said: string | null = null
+  let failed: string | null = null
+  for (const raw of stdout.split('\n')) {
+    let obj: {
+      type?: unknown
+      result?: unknown
+      message?: unknown
+      error?: { message?: unknown }
+      item?: { type?: unknown; text?: unknown }
+    }
+    try {
+      obj = JSON.parse(raw) as typeof obj
+    } catch {
+      continue
+    }
+    if (obj === null || typeof obj !== 'object') continue
+    if (agent === 'claude') {
+      if (obj.type === 'result' && typeof obj.result === 'string') said = obj.result
+    } else if (obj.type === 'item.completed' && obj.item?.type === 'agent_message') {
+      if (typeof obj.item.text === 'string') said = obj.item.text
+    } else if (obj.type === 'turn.failed' && typeof obj.error?.message === 'string') {
+      failed = obj.error.message
+    } else if (obj.type === 'error' && typeof obj.message === 'string') {
+      failed = obj.message
+    }
+  }
+  const last = (failed ?? said)?.trim()
+  return last ? last : null
 }
 
 export function parseClaudeResumeId(stdout: string): string | null {
@@ -5970,6 +6007,11 @@ export async function dispatchRole(
         return
       }
 
+      const closingWords = (): { finalMessage?: string } => {
+        const said = finalVendorMessage(agent, stdoutTail) ?? finalVendorMessage(agent, stdoutBuf)
+        return said === null ? {} : { finalMessage: said }
+      }
+
       // An agent's subscription usage limit, read from the vendor's own
       // output before any other non-zero classification: a limit is a wait
       // for a reset, never a crash.
@@ -6020,6 +6062,7 @@ export async function dispatchRole(
           timedOut: false,
           failureReason,
           ...(usageLimit !== null ? { usageLimit } : {}),
+          ...closingWords(),
           effectId
         })
         return
@@ -6061,6 +6104,7 @@ export async function dispatchRole(
         resumeId,
         timedOut: false,
         effectId,
+        ...closingWords(),
         ...developerTurnFacts(),
         ...reviewerTurnFacts()
       })

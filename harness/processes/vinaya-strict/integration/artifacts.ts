@@ -1636,6 +1636,9 @@ const HOOK_STOPS: Record<HookName, string> = {
  * and a finding both end the step with the same status, so the line is true in both cases.
  */
 function hookStopMessage(hook: HookName, step: string): string {
+  if (hook === 'commit-msg' && step === 'message format') {
+    return `vinaya ${hook}: the ${step} step stopped this ${HOOK_STOPS[hook]} — the reason is printed above; correct the message and commit again (with nothing printed above, the step did not start: make sure vinaya runs here)`
+  }
   return `vinaya ${hook}: the ${step} step stopped this ${HOOK_STOPS[hook]} — its findings are printed above; with none above it did not start, so install the dependencies and try again`
 }
 
@@ -2340,6 +2343,11 @@ export function labelOps(): CreateLabelOp[] {
 // the code host ignores. A quoted here-string rather than a here-document, because `init` prints this text twice,
 // indented in the diff and as written after installing, and a here-document's closing line matches only one of them.
 const BRANCH_PROTECTION_NOTE = `Recommended (run yourself — vinaya never applies branch protection):
+
+A private repository needs a paid GitHub plan for this rule. Without it the
+hooks, the checks and the reviews still run, but GitHub lets anyone with write
+access merge a red pull request, and Vinaya's merge step does not wait for a
+check that is still running: keep factoryMode off and merge yourself.
 
   gh api -X PUT repos/{owner}/{repo}/branches/main/protection --input - <<<'{
     "required_status_checks": {

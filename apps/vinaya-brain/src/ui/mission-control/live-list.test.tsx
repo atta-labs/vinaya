@@ -1048,7 +1048,8 @@ describe('the connected list', () => {
     const root = createRoot(container)
     // jsdom lays nothing out: a strip 200 wide holding 600 of rounds
     const proto = window.HTMLElement.prototype
-    Object.defineProperty(proto, 'clientWidth', { configurable: true, get: () => 200 })
+    let width = 200
+    Object.defineProperty(proto, 'clientWidth', { configurable: true, get: () => width })
     Object.defineProperty(proto, 'scrollWidth', { configurable: true, get: () => 600 })
     try {
       const rounds = [1, 2, 3].map((n) => round(n, [{ seat: 'developer', state: 'done' }]))
@@ -1060,6 +1061,12 @@ describe('the connected list', () => {
           for (const run of resizes) run()
         })
       // at the newest: a resize keeps it in view
+      strip.scrollLeft = 400
+      await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
+      await resize()
+      expect(strip.scrollLeft).toBe(600)
+      // its arrows appear and narrow it: the scroll that comes before the resize is not the reader's
+      width = 150
       strip.scrollLeft = 400
       await act(async () => strip.dispatchEvent(new window.Event('scroll', { bubbles: true })))
       await resize()

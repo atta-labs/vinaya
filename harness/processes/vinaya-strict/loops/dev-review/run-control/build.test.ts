@@ -279,6 +279,43 @@ const first = (w: World, agent: 'claude' | 'codex' = 'codex') => runBuild({ docu
 const fingerprintOf = (message: string): string => /Fingerprint: (\S+)/.exec(message)?.[1] ?? 'none printed'
 const planners = (w: World) => w.calls.filter((call) => call.startsWith('dispatch')).length
 
+describe('the named model and a failed sign-in', () => {
+  it('runs the Planner and the batch on the named model', async () => {
+    const models: (string | undefined)[] = []
+    const w = world()
+    const plain = w.deps.dispatch
+    const deps: BuildDeps = {
+      ...w.deps,
+      dispatch: async (role, agent, prompt, opts) => {
+        models.push(opts.model)
+        return plain(role, agent, prompt, opts)
+      },
+      startBatch: async (tranche, agent, issues, model) => {
+        models.push(model)
+        return w.deps.startBatch(tranche, agent, issues)
+      }
+    }
+    const waiting = await runBuild({ document: FILE, agent: 'codex', model: 'named-model' }, deps)
+    await runBuild({ approve: fingerprintOf(waiting.message) }, deps)
+    expect(models).toEqual(['named-model', 'named-model'])
+  })
+
+  it('ends a failed sign-in with the agent’s own reason and the next step', async () => {
+    const w = world()
+    const result = await runBuild(
+      { document: FILE, agent: 'claude' },
+      {
+        ...w.deps,
+        dispatch: async () =>
+          ({ failureReason: 'crash', finalMessage: 'Failed to authenticate: OAuth session expired' }) as never
+      }
+    )
+    expect(result.message).toContain(
+      'claude said: Failed to authenticate: OAuth session expired. Sign in again with `claude auth login`'
+    )
+  })
+})
+
 describe('build records', () => {
   const on = () => ({ planning: { autoApprove: true } }) as never
   const finding = { task: null, question: 1, resolution: 'private finding text' }

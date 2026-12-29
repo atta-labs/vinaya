@@ -13,7 +13,7 @@ import type {
 import { execFileSync } from 'node:child_process'
 import { readRateLimitReset, type RateLimitReader } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import {
   surfaceNamesProtectedPath,
@@ -393,6 +393,16 @@ export function appendRefusalReceipt(path: string, receipt: RefusalReceipt): voi
   if (readRefusalReceipts(path).some((stored) => stored.id === receipt.id)) return
   mkdirSync(dirname(path), { recursive: true })
   appendFileSync(path, `${JSON.stringify(receipt)}\n`, 'utf8')
+}
+
+/** The newest refused tool call whose words were kept, since the last success or ruling; null when there is none. */
+function lastKeptRefusal(receipts: readonly RefusalReceipt[]) {
+  for (const receipt of [...receipts].reverse()) {
+    if (receipt.kind === 'tool_success' || receipt.kind === 'ruling') return null
+    const { tool, check, message } = receipt
+    if (receipt.kind === 'tool_refusal' && tool && message) return { tool, check, message }
+  }
+  return null
 }
 
 const safeReceipts = (task: TaskInput): RefusalReceipt[] => {
@@ -2351,7 +2361,8 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     detail: string,
     error?: unknown,
     acceptedResult?: AcceptedRulingRequest,
-    facts: Omit<PauseCauseFacts, 'error'> = {}
+    facts: Omit<PauseCauseFacts, 'error'> = {},
+    localWords?: string
   ) => {
     const cause = reason === 'infrastructure' ? pauseCauseOf({ ...facts, error }) : undefined
     events.push(
@@ -2362,7 +2373,8 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       detail,
       ...(cause === undefined ? {} : { cause }),
       ...(error === undefined ? {} : { error }),
-      ...(acceptedResult === undefined ? {} : { acceptedResult })
+      ...(acceptedResult === undefined ? {} : { acceptedResult }),
+      ...(localWords === undefined ? {} : { localWords })
     })
     // Its resume dispatches the turn this one answered again, never a second correction.
     return out(BACK, { counters: NO_COUNTERS, sendBack: original, decision: { type: 'pause', reason } })
@@ -2400,17 +2412,27 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   const ledger = refusalLedgerPath(task.runtimeDir, task.issueNumber)
   /** The task's bounded stop: three refusals in a row or twenty in all, counted once each from the ordered ledger. */
   const refusalCap = () => {
-    const tally = tallyRefusals(readRefusalReceipts(ledger))
-    return tally.capped
-      ? pause(
-          'escalation',
-          'developer_refusal_cap',
-          `the Developer's refusals reached the task's bound: ${tally.cause}. Evidence: ${readRefusalReceipts(ledger)
-            .slice(-5)
-            .map((r) => `${r.kind}${r.tool ? ` ${r.tool}` : ''}${r.check ? ` (${r.check})` : ''}`)
-            .join(', ')}`
-        )
-      : null
+    const receipts = readRefusalReceipts(ledger)
+    const tally = tallyRefusals(receipts)
+    if (!tally.capped) return null
+    const refused = lastKeptRefusal(receipts)
+    // The cause goes first: the public comment cuts a long text, and must lose the list of evidence rather than this.
+    const named = refused
+      ? `last refused: ${refused.tool}${refused.check ? `, by the ${refused.check} check` : ''}; its words are in the refusal file ${relative(task.runtimeDir, ledger)} of the repository's runtime folder, on the computer that ran the task. `
+      : ''
+    const evidence = receipts
+      .slice(-5)
+      .map((r) => `${r.kind}${r.tool ? ` ${r.tool}` : ''}${r.check ? ` (${r.check})` : ''}`)
+      .join(', ')
+    return pause(
+      'escalation',
+      'developer_refusal_cap',
+      `the Developer's refusals reached the task's bound: ${named}${tally.cause}. Evidence: ${evidence}`,
+      undefined,
+      undefined,
+      {},
+      refused?.message
+    )
   }
   if (!judged.ok) {
     // A refused in-brief question or an unsupported blocker is charged once: the same rejected result replayed is not.

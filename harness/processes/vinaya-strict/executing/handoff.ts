@@ -122,6 +122,8 @@ export interface PauseRequest {
   cause?: PauseCause
   /** The Developer's evidence the escalation record carries. */
   evidence?: string
+  /** A refusal's own words, for this computer's driver log alone: the handoff never stores, posts or logs them. */
+  localWords?: string
   /** The Developer's accepted `needs_ruling` result this pause answers; the pause record binds it to its own identity. */
   acceptedResult?: AcceptedRulingRequest
   /** True when the run ends on this pause with nothing watching it, so no automatic retry follows. */

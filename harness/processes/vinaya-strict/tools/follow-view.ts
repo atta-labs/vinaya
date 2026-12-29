@@ -110,6 +110,9 @@ export type DriverLogLine =
   | { kind: 'step-detail'; text: string; role?: Role }
   | { kind: 'reset'; run: string }
 
+/** How each driver-log line of a refusal's own words begins; the views that follow a run show these lines. */
+export const REFUSAL_WORDS_PREFIX = 'refusal words | '
+
 export function parseDriverLogLine(line: string): DriverLogLine {
   if (line.trim() === '') return { kind: 'blank' }
   const timed = ISO.exec(line)

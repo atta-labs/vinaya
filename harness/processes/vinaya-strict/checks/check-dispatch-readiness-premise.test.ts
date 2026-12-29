@@ -173,9 +173,7 @@ describe('check-dispatch-readiness: PREMISE_FILE on a non-task branch (PREMISE_F
     const error = JSON.parse(jsonLine ?? '')
     expect(error.check).toBe('dispatch-readiness')
     expect(error.severity).toBe('warning')
-    expect(error.message).toBe(
-      "dispatch-readiness: off a task branch ('main') with no tranche/task given by argument — nothing evaluated."
-    )
+    expect(error.message).toBe("dispatch-readiness: off a task branch ('main'), so there is nothing to check here.")
   })
 
   it('PREMISE_FILE set to a nonexistent path: bypass still fires first — exits 0, no premise error raised, still the off-branch finding', async () => {
@@ -183,7 +181,7 @@ describe('check-dispatch-readiness: PREMISE_FILE on a non-task branch (PREMISE_F
     expect(result.exitCode).toBe(0)
     const jsonLine = result.stderr.split('\n').find((l) => l.trimStart().startsWith('{'))
     const error = JSON.parse(jsonLine ?? '')
-    expect(error.message).toContain('nothing evaluated')
+    expect(error.message).toContain('nothing to check here')
   })
 })
 
@@ -200,7 +198,7 @@ describe('check-dispatch-readiness: <tranche> <n> argument path (issue-661, O2)'
     const jsonLine = result.stderr.split('\n').find((l) => l.trimStart().startsWith('{'))
     expect(jsonLine).toBeDefined()
     const error = JSON.parse(jsonLine ?? '')
-    expect(error.message).not.toContain('nothing evaluated')
+    expect(error.message).not.toContain('nothing to check here')
   })
 })
 

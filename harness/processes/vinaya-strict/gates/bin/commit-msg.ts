@@ -35,6 +35,17 @@ function mergeInProgress(): boolean {
   }
 }
 
+/** The refused line with its type start-case and one space after the colon, when that alone makes it pass. */
+export function correctedCommitMessage(line: string): string | null {
+  const parts = /^\s*([A-Za-z]+)\s*(\([^)]*\))?\s*:\s*(\S.*)$/.exec(line)
+  if (!parts) return null
+  const [, type = '', scope = '', description = ''] = parts
+  const known = COMMIT_TYPES.find((name) => name.toLowerCase() === type.toLowerCase())
+  if (!known) return null
+  const corrected = `${known}${scope.replace(/\s+/g, '').toLowerCase()}: ${description.charAt(0).toUpperCase()}${description.slice(1)}`
+  return COMMIT_TYPE_STYLE.test(corrected) ? corrected : null
+}
+
 export function commitMsgCommand(args: string[]): void {
   const [messageFile] = args
   if (!messageFile) {
@@ -49,11 +60,13 @@ export function commitMsgCommand(args: string[]): void {
 
   if (COMMIT_TYPE_STYLE.test(firstLine)) return
 
+  const corrected = correctedCommitMessage(firstLine)
   process.stderr.write(
     `vinaya commit-msg: "${firstLine}" doesn't match this repo's commit convention.\n` +
       'Expected `Type: Description` or `Type(scope): Description`, where Type is one of ' +
       `${COMMIT_TYPES.join(', ')} — start-case, a colon, a space, then the description.\n` +
-      'Example: Fix(cli): Refuse a malformed commit message\n'
+      'Example: Fix(cli): Refuse a malformed commit message\n' +
+      (corrected === null ? '' : `Yours passes as: ${corrected}\n`)
   )
   process.exitCode = 1
 }

@@ -1,12 +1,13 @@
 // `vinaya init` + `vinaya init product` — the non-destructive installer.
 //
 // Contract: detect (git repo + gh auth) → build the typed op set
-// → render the COMPLETE diff → confirm (unless --yes) → apply forward, and
+// → print what will be written (every line with `--diff`) → confirm (unless --yes) → apply forward, and
 // record ownership into the `managed` manifest so `vinaya eject` can reverse
-// it exactly. `--dry-run` prints that same diff and writes nothing. Nothing
+// it exactly. `--dry-run` prints the same and writes nothing. Nothing
 // runs on package install (no postinstall); PATH is never touched; branch
 // protection is printed, never applied.
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_VENDORS, type AgentVendor, isAgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
@@ -33,7 +34,13 @@ import {
   resolveHookDir,
   setCoreHooksPath
 } from '@harness/kernel/connectors/git/detect.js'
-import { applyInstall, type LabelGateway, planInstall, renderInstallDiff } from '@harness/kernel/gates/ops.js'
+import {
+  applyInstall,
+  type LabelGateway,
+  planInstall,
+  renderInstallDiff,
+  type InstallPlan
+} from '@harness/kernel/gates/ops.js'
 import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
 import {
   applyConfigProjectEntry,
@@ -74,9 +81,9 @@ function realDeps(bun?: BunCheck): InitDeps {
   }
 }
 
-type Flags = { dryRun: boolean; yes: boolean }
+type Flags = { dryRun: boolean; yes: boolean; diff: boolean }
 function flags(args: string[]): Flags {
-  return { dryRun: args.includes('--dry-run'), yes: args.includes('--yes') }
+  return { dryRun: args.includes('--dry-run'), yes: args.includes('--yes'), diff: args.includes('--diff') }
 }
 
 /**
@@ -109,6 +116,128 @@ export function parseAgentsFlag(args: string[]): { ok: true; agents: Set<AgentVe
   return { ok: true, agents: new Set(parts as AgentVendor[]) }
 }
 
+/** The notes of these groups are steps the person takes; every other note is something to know. */
+const STEP_GROUPS = {
+  trust: 'Review trust (printed, never applied)',
+  protection: 'Branch protection (printed, never applied)'
+}
+
+/** What the plan writes, by path: the short form of `renderInstallDiff`. A refusal is always named. */
+export function renderInstallSummary(plan: InstallPlan): string {
+  const written: string[] = []
+  const changed: string[] = []
+  const refused: string[] = []
+  let labels = 0
+  let kept = 0
+  for (const e of plan.entries) {
+    if (e.kind === 'print') continue
+    if (e.kind === 'create-label') labels += 1
+    else if (e.kind === 'create-file') {
+      if (e.action === 'create') written.push(e.op.path)
+      else if (e.action === 'skip-owned') kept += 1
+      else refused.push(`  ✖ REFUSE ${e.op.path} — foreign content exists at this path; not overwritten`)
+    } else if (e.kind === 'managed-block') {
+      if (e.action === 'skip-present') kept += 1
+      else if (e.action === 'append')
+        changed.push(`  ~ append managed block to ${e.op.path} (existing content untouched)`)
+      else written.push(e.op.path)
+    } else {
+      const c = e.classification
+      if (c.action === 'create') written.push(e.op.path)
+      else if (c.action === 'merge')
+        changed.push(`  ~ merge  hooks into ${e.op.path} (every other setting and hook kept)`)
+      else if (c.action === 'unchanged') kept += 1
+      else if (c.action === 'refuse') refused.push(`  ✖ REFUSE ${e.op.path} — ${c.message}`)
+    }
+  }
+  const lines = written.map((path) => `  + ${path}`)
+  lines.push(...changed)
+  if (kept > 0) lines.push(`  = ${kept} already in place`)
+  if (labels > 0) lines.push(`  + ${labels} labels on the code host (only the missing ones)`)
+  lines.push(...refused)
+  return `${lines.join('\n')}\n`
+}
+
+/** What a person adds by hand to a file of their own that `init` would not change, so their agent finds Vinaya. */
+const POINTER_LINES: Record<string, string> = {
+  'AGENTS.md': 'This repository is governed by Vinaya. Run `vinaya doctrine` and read the file it prints first.',
+  'CLAUDE.md': '@AGENTS.md'
+}
+
+/** What the person does after the install, in order, with the commit message the commit-msg hook accepts. */
+export function renderNextSteps(plan: InstallPlan, branch: { current: string | null; base: string | null }): string {
+  const notes: string[] = []
+  const trust: string[] = []
+  const protection: string[] = []
+  for (const e of plan.entries) {
+    if (e.kind === 'print') {
+      const { group, message } = e.op
+      if (group === STEP_GROUPS.trust) trust.push(message)
+      else if (group === STEP_GROUPS.protection) protection.push(message)
+      else notes.push(message)
+    } else if (e.kind === 'hook-merge' && ['create', 'merge'].includes(e.classification.action)) {
+      if (e.op.notice !== undefined) notes.push(e.op.notice)
+    } else if (e.kind === 'create-file' && e.action === 'refuse-foreign') {
+      const line = POINTER_LINES[e.op.path]
+      if (line !== undefined) notes.push(`Your ${e.op.path} was not changed. Add this line to it: ${line}`)
+    }
+  }
+  // Each file by its path, never a whole folder: a folder can hold a file of the person's own that must not be staged.
+  const paths = new Set<string>()
+  for (const e of plan.entries) {
+    if (e.kind === 'print' || e.kind === 'create-label') continue
+    const refused =
+      (e.kind === 'create-file' && e.action === 'refuse-foreign') ||
+      (e.kind === 'hook-merge' && e.classification.action === 'refuse')
+    if (refused && POINTER_LINES[e.op.path] === undefined) continue
+    if (!e.op.path.startsWith('.git/')) paths.add(e.op.path)
+  }
+  const onOwnBranch = branch.current !== null && branch.base !== null && branch.current !== branch.base
+  const steps = [
+    ...trust,
+    [
+      onOwnBranch
+        ? `Commit the install on this branch (\`${branch.current}\`) and open its pull request:`
+        : 'Commit the install on a branch of its own and open its pull request:',
+      '',
+      ...(onOwnBranch ? [] : ['  git switch -c chore/install-vinaya']),
+      `  git add ${[...paths].sort().join(' \\\n    ')}`,
+      '  git commit -m "Chore: Install vinaya"',
+      '  git push -u origin HEAD',
+      '  gh pr create --fill',
+      '',
+      'Every commit message here is `Type: Description`, such as `Fix: Correct the total`.',
+      'Merge that pull request before you turn branch protection on.'
+    ].join('\n'),
+    ...protection
+  ]
+  const indented = (text: string, pad: string): string =>
+    text
+      .split('\n')
+      .map((line) => (line === '' ? line : `${pad}${line}`))
+      .join('\n')
+  return [
+    ...(notes.length > 0 ? ['Good to know:', '', ...notes.map((n) => `${indented(n, '  ')}\n`)] : []),
+    'What you do next, in order:',
+    '',
+    ...steps.map((step, i) => `${i + 1}. ${indented(step, '   ').trimStart()}\n`)
+  ].join('\n')
+}
+
+/** The branch checked out and the default branch of `origin`; `null` for what git cannot say. */
+function readBranches(repoRoot: string): { current: string | null; base: string | null } {
+  const read = (args: string[]): string | null => {
+    const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8' })
+    return result.status === 0 ? result.stdout.trim() || null : null
+  }
+  const head = read(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
+  const known = ['main', 'master'].find((name) => read(['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]))
+  return {
+    current: read(['symbolic-ref', '--quiet', '--short', 'HEAD']),
+    base: head?.replace(/^origin\//, '') ?? known ?? null
+  }
+}
+
 /** A product name must be a safe slug — see `runInitProduct` for what that still guards. */
 const PRODUCT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/
 
@@ -138,7 +267,7 @@ function writeManifest(repoRoot: string, manifest: ManagedManifest): void {
 // vinaya init
 // ---------------------------------------------------------------------------
 export async function runInit(args: string[], deps: InitDeps): Promise<number> {
-  const { dryRun, yes } = flags(args)
+  const { dryRun, yes, diff } = flags(args)
 
   const agentsFlag = parseAgentsFlag(args)
   if (!agentsFlag.ok) {
@@ -201,11 +330,17 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
   const owned = new Set(readManifest(repo.repoRoot)?.files ?? [])
   const plan = planInstall(ops, repo.repoRoot, owned)
 
-  process.stdout.write('vinaya init — the full diff of every intended change:\n\n')
-  process.stdout.write(`${renderInstallDiff(plan)}\n`)
+  if (diff) {
+    process.stdout.write('vinaya init — the full diff of every intended change:\n\n')
+    process.stdout.write(`${renderInstallDiff(plan)}\n`)
+  } else {
+    process.stdout.write('vinaya init — what it will write (every line of it: `vinaya init --dry-run --diff`):\n\n')
+    process.stdout.write(`${renderInstallSummary(plan)}\n`)
+  }
 
   if (dryRun) {
-    process.stdout.write('--dry-run: nothing was written.\n')
+    process.stdout.write(renderNextSteps(plan, readBranches(repo.repoRoot)))
+    process.stdout.write('\n--dry-run: nothing was written.\n')
     return 0
   }
 
@@ -237,13 +372,8 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
     await deps.setHooksPath(repo.repoRoot, TRACKED_HOOK_DIR)
   }
 
-  process.stdout.write('\nVinaya installed.\n')
-  process.stdout.write(
-    'Commit the install on a branch of its own: once the remote has a default branch, the installed hook refuses a commit on it.\n' +
-      'Make the branch with:\n' +
-      '  git switch -c chore/install-vinaya\n' +
-      'Merge that branch before you turn branch protection on.\n'
-  )
+  process.stdout.write('\nVinaya installed.\n\n')
+  process.stdout.write(renderNextSteps(plan, readBranches(repo.repoRoot)))
   if (deps.bun && deps.bun.find() === null) process.stdout.write(`${deps.bun.missingNotice()}\n`)
   return 0
 }

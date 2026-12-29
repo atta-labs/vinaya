@@ -45,7 +45,7 @@ describe('registry-gates — task vinaya-adopter-portability-v1 2 (Issue #232)',
       expect(stderr).toContain('"check":"registry-gates.dormant"')
       expect(stderr).toContain('"severity":"warning"')
       expect(stderr).toContain('dormant')
-      expect(stderr).toContain('no harness/processes/vinaya-strict/doctrine/enforcement.md in this repository')
+      expect(stderr).toContain('which this repository does not hold')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
