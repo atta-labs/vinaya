@@ -1,5 +1,5 @@
 import type { StatisticsCoverage, StatisticsRan } from '@vinaya/statistics'
-import { DescriptionItem, DescriptionList, Frame, FrameSurface, Heading, Text } from '../components'
+import { Card, DescriptionItem, DescriptionList, Heading, Text } from '../components'
 import { countText } from '../lib/format'
 
 /** A panel's title, as every panel of the board has it. */
@@ -13,7 +13,7 @@ export function StatisticsPanelTitle({
   picture?: boolean
 }) {
   return (
-    <header className='flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 pt-2.5 pb-1'>
+    <header className='flex flex-wrap items-baseline gap-x-3 gap-y-1'>
       <Heading level={2} plain={picture} size='lg' weight='semibold' tone='foreground' className='m-0'>
         {title}
       </Heading>
@@ -56,20 +56,24 @@ function read(coverage: StatisticsCoverage): { term: string; value: number; why?
 export function StatisticsAbout({
   coverage,
   ran,
+  line,
   footLine,
   picture = false
 }: {
   coverage: StatisticsCoverage
   ran?: readonly StatisticsRan[]
+  /** What was read, in full. */
+  line?: string | null
+  /** What is not known, and how old the figures are when they are a kept reading. */
   footLine?: string
   picture?: boolean
 }) {
   return (
     <section aria-label='About these numbers' data-slot='statistics-about'>
-      <Frame className='flex flex-col'>
-        <StatisticsPanelTitle title='About these numbers' picture={picture} />
-        <div className='grid grid-cols-1 gap-2 @min-[701px]:grid-cols-2'>
-          <FrameSurface className='flex flex-col gap-3 px-5 py-4'>
+      <div className='flex flex-col gap-3'>
+        <StatisticsPanelTitle title='About these numbers' line={line ?? undefined} picture={picture} />
+        <div className='grid grid-cols-1 gap-3 @min-[701px]:grid-cols-2'>
+          <Card className='flex flex-col gap-3 px-5 py-4'>
             <Text size='md' weight='semibold' tone='foreground' className='m-0'>
               What was read
             </Text>
@@ -90,9 +94,9 @@ export function StatisticsAbout({
             <Text size='sm' tone='muted' className='m-0'>
               Merged work that recorded no run cannot be counted.
             </Text>
-          </FrameSurface>
+          </Card>
           {ran ? (
-            <FrameSurface className='flex flex-col gap-3 px-5 py-4'>
+            <Card className='flex flex-col gap-3 px-5 py-4'>
               <Text size='md' weight='semibold' tone='foreground' className='m-0'>
                 What ran
               </Text>
@@ -108,15 +112,15 @@ export function StatisticsAbout({
                   </DescriptionItem>
                 ))}
               </DescriptionList>
-            </FrameSurface>
+            </Card>
           ) : null}
         </div>
         {footLine ? (
-          <Text size='sm' tone='muted' className='m-0 px-4 pt-1 pb-2'>
+          <Text size='sm' tone='muted' className='m-0'>
             {footLine}
           </Text>
         ) : null}
-      </Frame>
+      </div>
     </section>
   )
 }

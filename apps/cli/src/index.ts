@@ -9,6 +9,7 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-path.js'
 import {
   installServices,
+  loadBunCheck,
   newestProposals,
   readBatchStatus,
   registerOperationRecord,
@@ -148,7 +149,7 @@ try {
       if (subcommand === 'product') {
         await (await import('./commands/init.js')).initProductCommand(rest)
       } else {
-        await (await import('./commands/init.js')).initCommand(args)
+        await (await import('./commands/init.js')).initCommand(args, await loadBunCheck())
       }
       break
     }
@@ -157,7 +158,7 @@ try {
       break
     }
     case 'doctor': {
-      await (await import('./commands/doctor.js')).doctorCommand(args)
+      await (await import('./commands/doctor.js')).doctorCommand(args, await loadBunCheck())
       break
     }
     case 'stats': {
@@ -223,7 +224,7 @@ try {
       break
     }
     case 'build': {
-      await (await import('./commands/build.js')).buildCommand(args, runBuild)
+      await (await import('./commands/build.js')).buildCommand(args, runBuild, await loadBunCheck())
       break
     }
     case 'pause': {
@@ -233,7 +234,7 @@ try {
     case 'batch': {
       const [subcommand, ...rest] = args
       if (subcommand === 'run') {
-        await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch)
+        await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch, await loadBunCheck())
       } else if (subcommand === 'status') {
         await (await import('./commands/batch.js')).batchStatusCommand(rest, readBatchStatus)
       } else if (subcommand === '--help' || subcommand === '-h') {
@@ -251,9 +252,13 @@ try {
       } else if (subcommand === 'run') {
         await (await import('./commands/task-run.js')).taskRunCommand(rest)
       } else if (subcommand === 'continue') {
-        await (await import('./commands/task-continue.js')).taskContinueCommand(rest, runTaskContinue)
+        await (await import('./commands/task-continue.js')).taskContinueCommand(
+          rest,
+          runTaskContinue,
+          await loadBunCheck()
+        )
       } else if (subcommand === 'switch') {
-        await (await import('./commands/task-switch.js')).taskSwitchCommand(rest)
+        await (await import('./commands/task-switch.js')).taskSwitchCommand(rest, await loadBunCheck())
       } else if (subcommand === 'status') {
         await (await import('./commands/task-status.js')).taskStatusCommand(rest)
       } else if (subcommand === '--help' || subcommand === '-h') {
@@ -269,11 +274,11 @@ try {
     case 'vibe': {
       const [subcommand, ...rest] = args
       if (subcommand === 'check') {
-        await (await import('./commands/vibe-check.js')).vibeCheckCommand(rest, runVibeCheck)
+        await (await import('./commands/vibe-check.js')).vibeCheckCommand(rest, runVibeCheck, await loadBunCheck())
       } else if (subcommand === 'review') {
         await (await import('./commands/vibe-review.js')).vibeReviewCommand(rest, runVibeReview)
       } else if (subcommand === 'ship') {
-        await (await import('./commands/vibe-ship.js')).vibeShipCommand(rest, runVibeShip)
+        await (await import('./commands/vibe-ship.js')).vibeShipCommand(rest, runVibeShip, await loadBunCheck())
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('vibe')
       } else {

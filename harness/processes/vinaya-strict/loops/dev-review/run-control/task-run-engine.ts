@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import type { AgentVendor } from '../dispatch/dispatch.js'
+import { bunNeededSentence } from './bun-needed.js'
 import { isDriverPidAlive, readDriverLock } from '../driver/pause-resume.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
@@ -166,13 +167,14 @@ export type EngineRunnerDeps = {
 }
 
 /**
- * A plain `bun` executable in one of the PATH's directories, or null. Scanned by hand rather than asked of Bun,
- * because the command runs under Node in an installed package.
+ * A plain `bun` executable (`bun.exe` on Windows) in one of the PATH's directories, or null. Scanned by hand rather
+ * than asked of Bun, because the command runs under Node in an installed package.
  */
 export function findBunOnPath(path: string | undefined = process.env.PATH): string | null {
+  const name = process.platform === 'win32' ? 'bun.exe' : 'bun'
   for (const directory of (path ?? '').split(delimiter)) {
     if (directory === '') continue
-    const candidate = join(directory, 'bun')
+    const candidate = join(directory, name)
     try {
       if (!statSync(candidate).isFile()) continue
       accessSync(candidate, constants.X_OK)
@@ -198,7 +200,7 @@ export function engineStartRefusal(
     return `the Engine runner cannot start: its program ${script} is absent. Nothing was started; reinstall the @attalabs/vinaya package so its Engine program is there, or in a checkout of this repository restore that file.`
   }
   if (findBun() === null) {
-    return 'the Engine runner cannot start: Bun is not on the PATH, and the Engine runs on Bun. Nothing was started; install Bun (https://bun.sh) and put it on the PATH.'
+    return `the Engine runner cannot start: ${bunNeededSentence('task run')}`
   }
   return null
 }

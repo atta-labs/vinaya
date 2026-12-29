@@ -8,7 +8,7 @@
 // precisely because a doctor that "fixes" silently destroys the support
 // story; `vinaya upgrade` is the only sanctioned path back to a clean state.
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import type { CheckSpec } from '@harness/kernel/gates/checks/contract.js'
@@ -136,6 +136,7 @@ import {
   LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV
 } from '@harness/kernel/isolation/confinement.js'
 import { runRealSandboxProbe, type SandboxProbeRunner } from '@harness/kernel/isolation/sandbox-probe.js'
+import type { BunCheck } from '../lib/require-bun.js'
 
 export type DoctorDeps = {
   detectRepo: () => Promise<RepoInfo | null>
@@ -145,6 +146,8 @@ export type DoctorDeps = {
   readHooksPath: (repoRoot: string) => Promise<string | null>
   nodeVersion: () => string
   bunVersion: () => string | null
+  /** What to say when there is no Bun. Omitted, nothing is said: only `realDeps` reads the real host. */
+  bunMissingNotice?: (() => string) | undefined
   packageVersion: () => string
   meteringCapability: () => MeteringCapability
   /** Where this machine's log events go, and which variables its credential is named by — see `LogDestinationTarget`. */
@@ -411,8 +414,21 @@ export async function readLogServerDigestReal(url: string): Promise<LogServerDig
   }
 }
 
+/** The version the `bun` on the PATH reports, whatever runtime this command runs on; null when there is none. */
+function readPathBunVersion(check: BunCheck): string | null {
+  const bun = check.find()
+  if (bun === null) return null
+  const asked = spawnSync(bun, ['--version'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 10_000
+  })
+  const version = asked.status === 0 ? asked.stdout.trim() : ''
+  return version === '' ? `found at ${bun}, but it did not report a version` : version
+}
+
 /** Exported so a per-call-site hardening proof can invoke this exact wiring, not a reimplementation of it. */
-export function realDeps(): DoctorDeps {
+export function realDeps(check?: BunCheck): DoctorDeps {
   return {
     detectRepo: detectGitRepo,
     ghAuthStatus,
@@ -420,7 +436,8 @@ export function realDeps(): DoctorDeps {
     hookDirFor: resolveHookDir,
     readHooksPath: readCoreHooksPath,
     nodeVersion: () => process.version,
-    bunVersion: () => (typeof Bun === 'undefined' ? null : Bun.version),
+    bunVersion: () => (check ? readPathBunVersion(check) : null),
+    bunMissingNotice: check ? () => check.missingNotice() : undefined,
     packageVersion: readVersion,
     meteringCapability: () => resolveMeteringCapability(hardenedMeteringDeps()),
     resolveLogDestination: resolveLogDestinationForDoctor,
@@ -1219,8 +1236,10 @@ async function diagnoseEnvironment(deps: DoctorDeps, hasDrift: boolean): Promise
     auth.authenticated ? info('environment', `gh: authenticated (${detail})`) : warn('environment', `gh: ${detail}`)
   )
   findings.push(info('environment', `node: ${deps.nodeVersion()}`))
+  // `info` either way: a pipeline may run doctor on Node alone, so a missing Bun never makes it unhealthy.
   const bun = deps.bunVersion()
-  if (bun) findings.push(info('environment', `bun: ${bun}`))
+  const bunLine = bun === null ? deps.bunMissingNotice?.() : `bun: ${bun}`
+  if (bunLine) findings.push(info('environment', bunLine))
 
   const version = deps.packageVersion()
   findings.push(
@@ -2068,12 +2087,12 @@ export async function runDoctor(args: string[], deps: DoctorDeps): Promise<numbe
   return healthy ? 0 : 1
 }
 
-export async function doctorCommand(args: string[]): Promise<void> {
-  process.exit(await runDoctor(args, realDeps()))
+export async function doctorCommand(args: string[], bun: BunCheck): Promise<void> {
+  process.exit(await runDoctor(args, realDeps(bun)))
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 26, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 28, retiresVia: 'sharedCommandShell' }
 }

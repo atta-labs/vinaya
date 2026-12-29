@@ -17,7 +17,7 @@ import {
   runBuild
 } from './build.js'
 import { BatchHeldDifferentlyError } from './batch-record.js'
-import { takePlanLock } from '@harness/workflow/tools/plan-draft/store.js'
+import { draftFilePath, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 import type { BuildStopKind } from './start-refusal.js'
 
@@ -144,6 +144,7 @@ function world(over: Partial<BuildDeps> = {}): World {
             const parsed = parsePlanDraft(draftInput)
             if (!parsed.ok) return refusal(...parsed.errors)
             plan.draft = parsed.draft
+            writePlanDraft(deps.runtimeDir(), parsed.draft)
             return { ok: true, result: { fingerprint: draftFingerprint(parsed.draft) } }
           }
           if (draft === null || draft.tranche !== args.tranche) return refusal('no draft is stored')
@@ -566,7 +567,8 @@ describe('the first run on a document', () => {
     expect(result.kind).toBe('stopped')
     expect(w.calls).toEqual(['dispatch planner codex withheld=plan_approve,plan_publish', 'plan_review_start'])
     expect(result.message).toContain(`\`${TRANCHE}\``)
-    expect(result.message).toContain('  1. Feat(app): Write the file\n  2. Feat(app): Offer the export (after 1)')
+    expect(result.message).toContain('  1. Feat(app): Write the file\n')
+    expect(result.message).toContain('\n  2. Feat(app): Offer the export (after 1)\n')
     expect(result.message).toContain('The export runs at night. (no time is named)')
     expect(fingerprintOf(result.message)).toBe(draftFingerprint(w.plan.draft as PlanDraft))
     expect(result.message).toContain(`vinaya build --approve ${fingerprintOf(result.message)}`)
@@ -651,6 +653,149 @@ describe('the first run on a document', () => {
       message: `The stored plan \`${TRANCHE}\` could not be read: could not start`
     })
     expect(w.calls).toEqual([])
+  })
+})
+
+describe('the message that asks for approval', () => {
+  const taskText = (objectives: string[], folders: string, depends = '') =>
+    [
+      depends,
+      '## Objectives',
+      '',
+      ...objectives.map((text, i) => `O${i + 1}. ${text}`),
+      '',
+      '## Surface',
+      '',
+      `in: ${folders}`,
+      'out: packages',
+      ''
+    ].join('\n')
+  const WRITE = taskText(
+    [
+      'A reader saves the list they are looking at as a file, with every row of it and the columns in the order shown on the screen, however long the list is.',
+      'A list with no row gives a file that holds only the column names.'
+    ],
+    '`apps/web/export`, `.changeset`'
+  )
+  const OFFER = taskText(
+    ['The menu of a list offers the export.'],
+    'apps/web/menu',
+    '**Dependency rationale** \u2014 `Depends-on: 1` `Conflicts-with: \u2014`'
+  )
+
+  /** The Planner stores its two tasks with these texts. */
+  function planning(w: World, bodies: string[]) {
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = async (...args) => {
+      const handle = await dispatch(...args)
+      const draft = w.plan.draft as PlanDraft
+      w.plan.draft = { ...draft, tasks: draft.tasks.map((t, i) => ({ ...t, body: bodies[i] as string })) }
+      return handle
+    }
+  }
+
+  /** Stores another plan before the review round reads it, after it judged one, or both. */
+  function changing(w: World, when: ('before' | 'after')[]) {
+    const planner = w.deps.planner
+    const change = (note: string) => {
+      const draft = w.plan.draft as PlanDraft
+      w.plan.draft = {
+        ...draft,
+        tasks: draft.tasks.map((t) => ({ ...t, body: t.body.replace(/O1\. .*/, `O1. ${note}`) }))
+      }
+    }
+    w.deps.planner = (cwd, agent) => {
+      const seat = planner(cwd, agent)
+      return {
+        ...seat,
+        call: async (tool, args) => {
+          if (tool !== 'plan_review_start') return seat.call(tool, args)
+          if (when.includes('before')) change('Changed before the round.')
+          const answer = await seat.call(tool, args)
+          if (when.includes('after')) change('Changed after the round.')
+          return answer
+        }
+      }
+    }
+  }
+
+  it('waits for approval with every objective and folder of each task, and the file of the stored plan', async () => {
+    const w = world()
+    planning(w, [WRITE, OFFER])
+    const result = await first(w)
+    const fingerprint = draftFingerprint(w.plan.draft as PlanDraft)
+    const stored = draftFilePath(join(root, 'runtime'), TRANCHE)
+    expect(existsSync(stored)).toBe(true)
+    expect(result).toEqual({
+      kind: 'stopped',
+      message: [
+        `The plan \`${TRANCHE}\` passed its checks and the plan review. Nothing is published yet.`,
+        `Fingerprint: ${fingerprint}`,
+        `Document: ${FILE}`,
+        `The whole stored plan: ${stored}`,
+        '',
+        'Tasks, in order:',
+        '  1. Feat(app): Write the file',
+        '     Objectives:',
+        '       O1. A reader saves the list they are looking at as a file, with every row of it and the columns in the order shown on the screen, however long the list is.',
+        '       O2. A list with no row gives a file that holds only the column names.',
+        '     May change: `apps/web/export`, `.changeset`',
+        '  2. Feat(app): Offer the export (after 1)',
+        '     Objectives:',
+        '       O1. The menu of a list offers the export.',
+        '     May change: apps/web/menu',
+        '',
+        'Left out of the plan:',
+        '  - The export runs at night. (no time is named)',
+        '',
+        'To approve this plan, publish it and start its batch on codex, run:',
+        `  vinaya build --approve ${fingerprint}`
+      ].join('\n')
+    })
+  })
+
+  it('waits for approval with a task whose text does not parse named as not readable', async () => {
+    const w = world()
+    planning(w, ['## Objectives\n\nA sentence with no number.\n', OFFER])
+    const { message } = await first(w)
+    expect(message).toContain(
+      [
+        '  1. Feat(app): Write the file',
+        '     Objectives: could not be read from the text of this task.',
+        '     May change: could not be read from the text of this task.',
+        '  2. Feat(app): Offer the export (after 1)',
+        '     Objectives:'
+      ].join('\n')
+    )
+  })
+
+  it('waits for approval with the reviewed plan when it changed after the round', async () => {
+    const w = world()
+    planning(w, [WRITE, OFFER])
+    changing(w, ['after'])
+    const { message } = await first(w)
+    expect(message).toContain('O1. The menu of a list offers the export.')
+    expect(message).not.toContain('Changed after the round.')
+    expect(fingerprintOf(message)).not.toBe(draftFingerprint(w.plan.draft as PlanDraft))
+  })
+
+  it('waits for approval with the plan the round judged when it changed before the round read it', async () => {
+    const w = world()
+    planning(w, [WRITE, OFFER])
+    changing(w, ['before'])
+    const { message } = await first(w)
+    expect(message).toContain('O1. Changed before the round.')
+    expect(fingerprintOf(message)).toBe(draftFingerprint(w.plan.draft as PlanDraft))
+  })
+
+  it('waits for approval with nothing when the plan of the fingerprint is no longer stored', async () => {
+    const w = world()
+    planning(w, [WRITE, OFFER])
+    changing(w, ['before', 'after'])
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`run \`vinaya build ${FILE} --agent codex\` again`)
+    expect(result.message).not.toContain('Fingerprint:')
   })
 })
 

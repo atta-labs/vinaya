@@ -5,6 +5,9 @@ afterEach(() => {
   process.exitCode = 0
 })
 
+const bunThere = { find: () => '/somewhere/bun', needed: () => '', missingNotice: () => '' }
+const build = (args: string[], run: Parameters<typeof buildCommand>[1]) => buildCommand(args, run, bunThere)
+
 describe('the arguments of `vinaya build`', () => {
   it('takes one document with its vendor, or a fingerprint alone', () => {
     expect(parseBuildArgs(['idea.md', '--agent', 'claude'])).toEqual({ document: 'idea.md', agent: 'claude' })
@@ -27,7 +30,7 @@ describe('the arguments of `vinaya build`', () => {
     let ran = 0
     for (const args of wrong) {
       process.exitCode = 0
-      await buildCommand(args, async () => {
+      await build(args, async () => {
         ran++
         return { kind: 'stopped', message: '' }
       })

@@ -271,6 +271,15 @@ describe('checkWorktreeStep0', () => {
     expect(checkWorktreeStep0(step0('echo skip')).status).toBe('fail')
     expect(checkWorktreeStep0(step0('npm ci').replaceAll('\n', '\r\n')).status).toBe('pass')
   })
+  it('accepts the one sentence for no package.json, and no other prose under the Step 0 heading', () => {
+    const step0 = (prose: string): string => `**Step 0 (mandatory, verbatim):**\n\n${prose}\n\n1. Clean status.`
+    const sentence = 'There is nothing to install: this repository has no `package.json`.'
+    expect(checkWorktreeStep0(step0(sentence)).status).toBe('pass')
+    expect(checkWorktreeStep0(step0(sentence).replaceAll('\n', '\r\n')).status).toBe('pass')
+    expect(checkWorktreeStep0(step0('Nothing needs installing here.')).status).toBe('fail')
+    expect(checkWorktreeStep0(step0(`${sentence} Skip it.`)).status).toBe('fail')
+    expect(checkWorktreeStep0(sentence).status).toBe('fail')
+  })
   it('passes when a git worktree add command is present', () => {
     expect(checkWorktreeStep0(WELL_FORMED).status).toBe('pass')
   })

@@ -1,14 +1,6 @@
 import type { ComponentType } from 'react'
-import { AGENT_ICONS, type IconProps } from '@vinaya/ui'
-import {
-  VinayaMarkIcon,
-  VinayaHarnessIcon,
-  VinayaEngineIcon,
-  GetStartedIcon,
-  FeaturesIcon,
-  DevProcessIcon,
-  CliIcon
-} from './harness'
+import { AGENT_ICONS, type IconProps, VinayaMarkIcon } from '@vinaya/ui'
+import { VinayaHarnessIcon, VinayaEngineIcon, GetStartedIcon, FeaturesIcon, DevProcessIcon, CliIcon } from './harness'
 import { LogIcon, NarrationIcon, TelemetryIcon, RunBrainIcon, SelfImprovementIcon, ConfigurationIcon } from './features'
 import {
   IntegrationIcon,
