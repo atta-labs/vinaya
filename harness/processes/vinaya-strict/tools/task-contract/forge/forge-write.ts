@@ -35,7 +35,9 @@ import { join, resolve, sep } from 'node:path'
 import {
   isForgeReadOversize,
   readIssueBody,
-  readIssueComments
+  readIssueComments,
+  type ForgeRunner,
+  ghRunner
 } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { resolveAliasedPath } from '@harness/kernel/imports/alias-table.js'
 import { checkQuotedCommandsExist } from '../named-commands'
@@ -159,6 +161,7 @@ import {
   DRAFT_ISSUE_SENTINEL,
   expandGlob,
   listTrackedFiles,
+  repeatUnansweredSync,
   resolveBoundaryPaths,
   resolveTrancheTaskId,
   type TrancheForgeReads
@@ -2611,13 +2614,20 @@ function extractMilestoneFlagValue(args: string[]): string | null {
 /** The live Milestone read, with a failed read told apart from an Issue that has none — `{ ok: false }` is a lookup failure, never "unset". */
 export type IssueMilestoneRead = { ok: true; title: string | null } | { ok: false }
 
-/** Reads the subject Issue's live Milestone from the forge; a fetch or parse failure is `{ ok: false }`, a missing Milestone is `{ ok: true, title: null }`. */
-function readIssueMilestoneFromForge(issueRef: string): IssueMilestoneRead {
+/** `gh`'s default output buffer for one field of an Issue. */
+const ISSUE_FIELD_MAX_BYTES = 1024 * 1024
+
+/** Reads the subject Issue's live Milestone from the forge; a read that gets no answer is repeated, a fetch or parse failure is `{ ok: false }`, a missing Milestone is `{ ok: true, title: null }`. */
+export function readIssueMilestoneFromForge(
+  issueRef: string,
+  runner: ForgeRunner = ghRunner,
+  wait?: (ms: number) => void
+): IssueMilestoneRead {
   try {
-    const out = execFileSync('gh', ['issue', 'view', issueRef, '--json', 'milestone'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    const out = repeatUnansweredSync(
+      () => runner(['issue', 'view', issueRef, '--json', 'milestone'], ISSUE_FIELD_MAX_BYTES),
+      wait
+    )
     const parsed = JSON.parse(out) as { milestone: { title: string } | null }
     return { ok: true, title: parsed.milestone?.title ?? null }
   } catch {
@@ -2992,12 +3002,16 @@ export function fetchCollisionPeers(
  * (`brief-render.ts` never grades it), so a miss here costs cosmetics, never
  * a false gate result.
  */
-function fetchForgeTitleBestEffort(issueRef: string): string {
+export function fetchForgeTitleBestEffort(
+  issueRef: string,
+  runner: ForgeRunner = ghRunner,
+  wait?: (ms: number) => void
+): string {
   try {
-    return execFileSync('gh', ['issue', 'view', issueRef, '--json', 'title', '--jq', '.title'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    }).trim()
+    return repeatUnansweredSync(
+      () => runner(['issue', 'view', issueRef, '--json', 'title', '--jq', '.title'], ISSUE_FIELD_MAX_BYTES),
+      wait
+    ).trim()
   } catch {
     return ''
   }
@@ -3375,10 +3389,14 @@ async function bareEdgeFindings(
   }
 }
 
-/** An edited Issue's live body, or `null` when the forge cannot give it — an unread Issue excuses nothing. */
-function readLiveIssueBody(issueRef: string): string | null {
+/** An edited Issue's live body, or `null` when the forge cannot give it — an unread Issue excuses nothing. A read that gets no answer is repeated first. */
+export function readLiveIssueBody(
+  issueRef: string,
+  runner: ForgeRunner = ghRunner,
+  wait?: (ms: number) => void
+): string | null {
   try {
-    return readIssueBody(issueRef)
+    return repeatUnansweredSync(() => readIssueBody(issueRef, `Issue ${issueRef}`, runner), wait)
   } catch {
     return null
   }
