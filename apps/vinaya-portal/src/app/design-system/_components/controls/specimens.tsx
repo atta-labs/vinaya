@@ -213,6 +213,21 @@ function Toggles() {
           ))}
         </div>
       </Row>
+      <Row name='text'>
+        <div role='group' aria-label='Topic' className='flex flex-wrap gap-2'>
+          {['All', 'Vibe issue'].map((name) => (
+            <Toggle
+              key={name}
+              variant='text'
+              size='sm'
+              pressed={picked === name}
+              onPressedChange={() => setPicked(name)}
+            >
+              {name}
+            </Toggle>
+          ))}
+        </div>
+      </Row>
       <Row name='tile'>
         <Toggle variant='tile' className='h-15 px-4'>
           <Stat layout='row' size='md' emphasis value={10} label='running' />

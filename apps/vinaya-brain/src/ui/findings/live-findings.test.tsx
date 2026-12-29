@@ -179,18 +179,56 @@ const button = (label: string) =>
   Array.from(container.querySelectorAll('button')).find((each) => each.textContent?.startsWith(label))
 const links = () => Array.from(container.querySelectorAll('a'), (a) => a.getAttribute('href') ?? '')
 
+/** The page with what opened over it. */
+const everything = () => document.body.textContent ?? ''
+const openReading = () =>
+  act(async () => (container.querySelector('button[aria-label="What was read"]') as HTMLElement | null)?.click())
+
+/** A window whose foot the list's end reaches each time `reach` is called. */
+function scrolledWindow() {
+  let near: (() => void) | null = null
+  class Watch {
+    constructor(told: (seen: { isIntersecting: boolean }[]) => void) {
+      near = () => told([{ isIntersecting: true }])
+    }
+    observe() {}
+    disconnect() {
+      near = null
+    }
+  }
+  Object.assign(globalThis, { IntersectionObserver: Watch })
+  return {
+    reach: () => act(async () => near?.()),
+    restore: () => Reflect.deleteProperty(globalThis, 'IntersectionObserver')
+  }
+}
+
+const many = Array.from({ length: 45 }, (_, at) => finding(at + 1))
 const twelve = Array.from({ length: 12 }, (_, at) => finding(at + 1))
 
-test('findings show in the server’s order, ten first, and all on request', async () => {
-  const findings = [twelve[11], ...twelve.slice(0, 11)] as FindingAnswer[]
-  await show(LiveFindings, 'view=list', answer({ findings }))
-  const listed = () => Array.from(container.querySelectorAll('tbody a'), (a) => a.textContent)
-  expect(asked).toEqual(['/api/findings?period=7d'])
-  expect(listed()).toEqual(findings.slice(0, 10).map((each) => each.detail))
-  expect(text()).toContain('9 runs read, 8 kept')
-  expect(text()).toContain('observed, not a diagnosis')
-  await act(async () => button('Show all 12')?.click())
-  expect(listed()).toHaveLength(12)
+test('findings open as rows in the server’s order, twenty first and more as the end comes near', async () => {
+  const findings = [many[44], ...many.slice(0, 44)] as FindingAnswer[]
+  const page = scrolledWindow()
+  try {
+    await show(LiveFindings, '', answer({ findings }))
+    const listed = () => Array.from(container.querySelectorAll('tbody a'), (a) => a.textContent)
+    expect(asked).toEqual(['/api/findings?period=7d'])
+    expect(listed()).toEqual(findings.slice(0, 20).map((each) => each.detail))
+    await page.reach()
+    expect(listed()).toHaveLength(40)
+    await page.reach()
+    expect(listed()).toEqual(findings.map((each) => each.detail))
+  } finally {
+    page.restore()
+  }
+})
+
+test('what was read stands behind the button beside the count', async () => {
+  await show(LiveFindings, '', answer({ findings: twelve }))
+  expect(text()).toContain('12 in 8 runs')
+  await openReading()
+  expect(everything()).toContain('9 runs read, 8 kept')
+  expect(everything()).toContain('observed, not a diagnosis')
 })
 
 test('time unknown for some cases is said so, never zero', async () => {
@@ -208,7 +246,7 @@ test('time unknown for some cases is said so, never zero', async () => {
   expect(text()).toContain('Time lost not recorded')
   expect(text()).toContain('at least 5m 00s')
   expect(text()).toContain('not measured')
-  expect(text()).not.toContain('Time lost 0')
+  expect(text()).not.toMatch(/lost 0/i)
 })
 
 test('one finding opens from its address, with its figures, proposals and command', async () => {
@@ -312,9 +350,11 @@ test('the coverage line names the day of an old answer and shows only the time f
   const at = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
   await show(LiveFindings, '', answer({ readAt: today.toISOString() }))
-  expect(text()).toContain(`read at ${at.format(today)}`)
+  await openReading()
+  expect(everything()).toContain(`read at ${at.format(today)}`)
   await show(LiveFindings, 'period=30d', answer({ readAt: yesterday.toISOString() }))
-  expect(text()).toContain(`read on ${day.format(yesterday)} at ${at.format(yesterday)}`)
+  if (!everything().includes('read on')) await openReading()
+  expect(everything()).toContain(`read on ${day.format(yesterday)} at ${at.format(yesterday)}`)
 })
 
 test('a finding’s first sentence is its link and title, and the rest is on the opened finding', async () => {
@@ -341,17 +381,14 @@ test('an opened finding shows ten tasks and runs first, and all on request', asy
   expect(text()).toContain('run-11')
 })
 
-test('the overview draws one card a finding, six first, and never a zero for a time not recorded', async () => {
+test('the overview draws one card a finding, and never a zero for a time not recorded', async () => {
   const findings = [finding(1, { loss: { knownMinutes: 0, missingTimes: 3 } }), ...twelve.slice(1)]
-  await show(LiveFindings, '', answer({ findings }))
+  await show(LiveFindings, 'view=overview', answer({ findings }))
   const cards = () => container.querySelectorAll('[data-slot="statistics-answer-card"]')
-  expect(cards()).toHaveLength(6)
-  expect(cards()[0]?.textContent).toContain('Not known')
-  expect(cards()[0]?.textContent).toContain('3 not known')
-  expect(cards()[1]?.textContent).toContain('20m')
-  expect(links()).toContain('/?finding=pause%3Ared-ci%3A2')
-  await act(async () => button('Show all 12')?.click())
   expect(cards()).toHaveLength(12)
+  expect(cards()[0]?.textContent).toContain('Not known')
+  expect(cards()[1]?.textContent).toContain('20m')
+  expect(links()).toContain('/?view=overview&finding=pause%3Ared-ci%3A2')
 })
 
 test('a title that runs into a list is cut before the list', async () => {

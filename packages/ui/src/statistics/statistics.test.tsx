@@ -17,9 +17,10 @@ describe('the opened answer', () => {
   if (!detail) throw new Error('the demo has no first answer')
   const markup = renderToStaticMarkup(<StatisticsAnswerPage detail={detail} links={links} />)
 
-  test('lists its keys as buttons in a named group, one of them pressed, and never as table rows', () => {
-    expect(markup).not.toMatch(/role="(?:table|row|columnheader)"/)
-    expect(markup).toContain(`role="group" aria-label="${detail.tableLabel}"`)
+  test('lists its keys in a named table, each a button that picks its row, one of them pressed', () => {
+    const table = markup.match(/<table[^>]*>/g)?.find((tag) => tag.includes(`aria-label="${detail.tableLabel}"`))
+    expect(table).toBeDefined()
+    for (const { label } of detail.columns) expect(markup).toMatch(new RegExp(`<th[^>]*>${label}</th>`))
     expect(markup.match(/<button[^>]*aria-pressed="(?:true|false)"/g)).toHaveLength(detail.rows.length)
     expect(markup.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(1)
   })

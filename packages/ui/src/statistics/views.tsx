@@ -11,7 +11,7 @@ import {
 } from '@vinaya/statistics'
 import { ArrowUpRight } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Button, Frame, FrameSurface, Heading, Text } from '../components'
+import { Button, Card, Frame, FrameSurface, Heading, Text } from '../components'
 import { NextLink } from '../lib/next-link'
 import { ScrollBox } from '../lib/scroll-box'
 import { useRoomBelow } from '../lib/use-room-below'
@@ -33,7 +33,7 @@ export function answersOf(group: StatisticsGroup, answers: readonly StatisticsAn
   return group.answers.flatMap((id) => answers.find((answer) => answer.id === id) ?? [])
 }
 
-function Card({ answer, open }: { answer: StatisticsAnswer; open: StatisticsOpen }) {
+function TopicCard({ answer, open }: { answer: StatisticsAnswer; open: StatisticsOpen }) {
   const { links, onOpenAnswer, picture } = open
   return (
     <StatisticsAnswerCard
@@ -46,9 +46,9 @@ function Card({ answer, open }: { answer: StatisticsAnswer; open: StatisticsOpen
 }
 
 /** Cards side by side by the width of the panel round them, never the window's. */
-const CARD_GRID = 'grid grid-cols-1 gap-2 @min-[701px]:grid-cols-2 @min-[1101px]:grid-cols-3'
+const CARD_GRID = 'grid grid-cols-1 gap-3 @min-[701px]:grid-cols-2 @min-[1101px]:grid-cols-3'
 
-/** One panel of cards under each topic. */
+/** The cards of each topic under its name. */
 export function StatisticsOverview({
   answers,
   topic,
@@ -59,19 +59,19 @@ export function StatisticsOverview({
   open: StatisticsOpen
 }) {
   return (
-    <div data-slot='statistics-answer-grid' className='flex flex-col gap-4'>
+    <div data-slot='statistics-answer-grid' className='flex flex-col gap-8'>
       {STATISTICS_TOPICS.filter((each) => topic === null || each.id === topic).map((group) => {
         const held = answersOf(group, answers)
         return held.length === 0 ? null : (
           <section key={group.id} aria-label={group.title}>
-            <Frame className='flex flex-col'>
+            <div className='flex flex-col gap-3'>
               <StatisticsPanelTitle title={group.title} line={group.line} picture={open.picture} />
               <div className={cn(CARD_GRID, held.length === 2 && '@min-[1101px]:grid-cols-2')}>
                 {held.map((answer) => (
-                  <Card key={answer.id} answer={answer} open={open} />
+                  <TopicCard key={answer.id} answer={answer} open={open} />
                 ))}
               </div>
-            </Frame>
+            </div>
           </section>
         )
       })}
@@ -219,7 +219,7 @@ export function StatisticsList({
 export function StatisticsVibeOverview({ vibe, picture }: { vibe: StatisticsVibe; picture?: boolean }) {
   return (
     <section aria-label='Vibe issues' data-slot='statistics-vibe'>
-      <Frame className='flex flex-col'>
+      <div className='flex flex-col gap-3'>
         <StatisticsPanelTitle
           title='Vibe issues'
           line='Work a person and an agent do together in a chat session, reviewed outside the loop. Counted apart.'
@@ -231,17 +231,17 @@ export function StatisticsVibeOverview({ vibe, picture }: { vibe: StatisticsVibe
           ))}
         </div>
         <StatisticsNotRecorded vibe={vibe} picture={picture} />
-        <Text size='sm' tone='muted' className='m-0 px-4 pt-1 pb-2'>
+        <Text size='sm' tone='muted' className='m-0'>
           {vibe.coverage}
         </Text>
-      </Frame>
+      </div>
     </section>
   )
 }
 
 export function StatisticsNotRecorded({ vibe, picture }: { vibe: StatisticsVibe; picture?: boolean }) {
   return (
-    <FrameSurface className='flex flex-col gap-3 px-5 py-4'>
+    <Card className='flex flex-col gap-3 px-5 py-4'>
       <Heading level={3} plain={picture} size='md' weight='semibold' tone='foreground' className='m-0'>
         Not recorded yet
       </Heading>
@@ -250,6 +250,6 @@ export function StatisticsNotRecorded({ vibe, picture }: { vibe: StatisticsVibe;
           <StatisticsUnknownRow key={unknown.what} unknown={unknown} />
         ))}
       </div>
-    </FrameSurface>
+    </Card>
   )
 }

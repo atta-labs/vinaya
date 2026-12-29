@@ -49,7 +49,7 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | One task on Mission Control's board | `LineRow` | `task`, `repository`, `animated`, `onOpen` | `packages/ui/src/mission-control/line-row.tsx` |
 | A time, a duration or a count as text | No component: the functions of `@vinaya/ui/format` | `durationText`, `ageText`, `waitText`, `clockText`, `countText`, `tokenText`, `percentText` | `packages/ui/src/lib/format.ts` |
 | Heading text | `Heading` | `level`, `variant` | `packages/ui/src/components/typography/heading.tsx` |
-| A surface that groups content, with a title | `Card`, `CardHeader`, `CardTitle`, `CardContent` | — (parts, as shadcn names them) | `packages/ui/src/components/card.tsx` |
+| Any card: a surface that groups content. Never a `div` with a radius, a border and `bg-card` | `Card`, `CardHeader`, `CardTitle`, `CardContent` | `variant='link'` when the whole card opens something | `packages/ui/src/components/card.tsx` |
 | An action | `Button` | `variant`, `size` | `packages/ui/src/components/button.tsx` |
 | A link in text, in a menu, round a card | `NextLink` | `variant` (`unstyled` round something with its own look), `active` | `packages/ui/src/lib/next-link.tsx` |
 | A link that looks like a button | `Button` round `NextLink` | `asChild` on the button, `variant='unstyled'` on the link | `packages/ui/src/components/button.tsx` |
@@ -60,7 +60,9 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | Actions behind a button. A value the page keeps showing in a field is a `Select`. A `DropdownMenu` lists actions; `DropdownMenuRadioItem` belongs only inside such a menu, for one setting among its actions. | `DropdownMenu`, `DropdownMenuContent`, `DropdownMenuRadioItem` | — | `packages/ui/src/components/dropdown-menu.tsx` |
 | One value or several from a list, kept readable | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` | `variant`, `chosen` on the trigger | `packages/ui/src/components/select.tsx` |
 | One line to type in | `Input` | — | `packages/ui/src/components/input.tsx` |
-| The same facts about several things | `Table` and its parts | `variant`, `stickyHeader` | `packages/ui/src/components/table` |
+| Any table: the same facts about several things. Never a grid of `div`s or buttons | `Table` and its parts | `variant`, `stickyHeader`, `containerClassName='bg-card'` | `packages/ui/src/components/table` |
+| A table whose rows are picked, and that becomes blocks on a phone | `StatisticsAnswerTable`: use it for an answer, copy its shape elsewhere | — | `packages/ui/src/statistics/answer-page.tsx` |
+| The one bar over a Brain screen: name, what was read, filters, views | `ScreenBar` | `title`, `summary`, `about`, `filters`, `view` | `packages/ui/src/brain/screen-bar.tsx` |
 | A table row that opens to show more | `TableDisclosureRow`, with `useOpenRow` | `title`, `line`, `detail`, `stacked` | `packages/ui/src/components/table-disclosure-row.tsx` |
 | The same things compared across columns | `ComparisonTable` | `columns` (each with `lines`, `figures`), `groups`, `cell`, `detail`, `cellDetail`, `legend` | `packages/ui/src/components/comparison-table.tsx` |
 | A table to sort, filter or page through | Not in the library yet: ask first | — | — |
@@ -85,7 +87,7 @@ In a row of cards, the same things sit on the same lines, and no card is stretch
 
 ## What the check refuses
 
-The `atta-labs/ui-rules` check refuses palette and absolute colours, colour literals, new CSS variables, other icon packages and raw interactive elements in app code. It also refuses an arbitrary type size, tracking, leading, radius or spacing value written as a class (`text-[…]`, `tracking-[…]`, `leading-[…]`, `rounded-[…]`, a spacing utility with `[…]`). It does not see files git does not know, nor focus, contrast, names or layout: `.claude/rules/ui-components.md` has the full list. Existing arbitrary values are counted in its baseline, `scripts/vinaya-checks/ui-rules.baseline.json`: a file's count may stay or fall, never rise. Each refusal carries a recovery prompt: for a type size, tracking or leading it names the `Text` or `Heading` prop to use instead, and the table above says which component carries that prop; for a radius or spacing it names a class from the theme's scale. Lower a count when an edit touches the line; never raise the baseline to let a new class through.
+The `atta-labs/ui-rules` check refuses palette and absolute colours, colour literals, new CSS variables, other icon packages raw interactive elements in app code, and a card or a table built by hand outside `packages/ui/src/components`. It also refuses an arbitrary type size, tracking, leading, radius or spacing value written as a class (`text-[…]`, `tracking-[…]`, `leading-[…]`, `rounded-[…]`, a spacing utility with `[…]`). It does not see files git does not know, nor focus, contrast, names or layout: `.claude/rules/ui-components.md` has the full list. Existing arbitrary values are counted in its baseline, `scripts/vinaya-checks/ui-rules.baseline.json`: a file's count may stay or fall, never rise. Each refusal carries a recovery prompt: for a type size, tracking or leading it names the `Text` or `Heading` prop to use instead, and the table above says which component carries that prop; for a radius or spacing it names a class from the theme's scale. Lower a count when an edit touches the line; never raise the baseline to let a new class through.
 
 ## When to use `ui-new-component` instead
 
