@@ -610,7 +610,8 @@ export function resolveReviewerAgent(setting: 'same' | 'different', planner: Pla
 
 // --- starting a round ---------------------------------------------------------------
 
-export type CoordinatorFinding = { check: string; message: string; recovery: string }
+/** `busy`: another operation holds the plan, so the refusal says nothing about the plan itself. */
+export type CoordinatorFinding = { check: string; message: string; recovery: string; busy?: true }
 
 export type StartRefusal = 'no_draft' | 'unchecked' | 'stopped' | 'limit' | 'no_review' | 'draft_changed'
 
@@ -769,6 +770,7 @@ function reviewWriteBusy(tranche: string, operation: string): CoordinatorFinding
   return {
     check: 'plan-review',
     message: `the plan "${tranche}" is being written by another operation`,
+    busy: true,
     recovery: `Retry ${operation} once the active operation ends.`
   }
 }

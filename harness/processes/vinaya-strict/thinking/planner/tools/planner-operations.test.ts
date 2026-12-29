@@ -1145,7 +1145,7 @@ describe('publishApprovedTasks', () => {
     if (!release) throw new Error('the test could not take the correction lock')
     try {
       const blocked = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
-      expect(blocked.ok).toBe(false)
+      expect(blocked).toMatchObject({ ok: false, busy: true })
       expect(written).toEqual([])
     } finally {
       release()
@@ -1164,7 +1164,7 @@ describe('publishApprovedTasks', () => {
       try {
         expect(approveStoredPlanReview(input, deps)).toMatchObject({
           ok: false,
-          findings: [{ recovery: 'Retry approval once the active operation ends.' }]
+          findings: [{ recovery: 'Retry approval once the active operation ends.', busy: true }]
         })
       } finally {
         release()

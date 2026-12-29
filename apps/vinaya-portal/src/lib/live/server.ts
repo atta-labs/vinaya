@@ -1,6 +1,6 @@
 import 'server-only'
-import { createLiveReading, type LiveReading, recordsFetch } from './log-reading'
-import type { LiveFailure } from './wire'
+import { createLiveReading, FRESH_MS, type LiveReading, recordsFetch } from './log-reading'
+import type { LiveFailure, LivePictureReply } from './wire'
 
 /* The live routes' shared reading and shared answers. */
 
@@ -18,6 +18,11 @@ export function liveAnswer(body: object, { fresh, stale } = { fresh: 2, stale: 1
   return Response.json(body, {
     headers: { 'cache-control': `public, max-age=0, s-maxage=${fresh}, stale-while-revalidate=${stale}` }
   })
+}
+
+/** A picture returned during a slow or failed refresh keeps the short shared lifetime. */
+export function isCurrentPicture(picture: LivePictureReply, now: number): boolean {
+  return picture.repositories[0].status.live && now - picture.readAt < FRESH_MS
 }
 
 /** A failure names its kind and when to ask again; nothing of the Log server or this server's settings. */

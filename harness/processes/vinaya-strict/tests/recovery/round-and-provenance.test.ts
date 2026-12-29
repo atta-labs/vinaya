@@ -8,6 +8,7 @@ import {
 } from '../../bin/run-engine'
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
+import { spawnSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { appendRefusalReceipt, readRefusalReceipts, refusalLedgerPath } from '@harness/workflow/executing/actions'
 import { tallyRefusals } from '@harness/workflow/executing/developer/developer-turn-result'
@@ -285,6 +286,94 @@ test('a push that failed before its pre-push hook started is pushed again after 
     rmSync(runtimeRoot, { recursive: true, force: true })
   }
 })
+
+for (const changedSince of [false, true]) {
+  const name = changedSince
+    ? 'files changed after a push stopped during its pre-push hook are committed on top and both are published'
+    : 'a push stopped during its pre-push hook is settled without a refusal and pushed once more'
+  test(name, async () => {
+    const runtimeRoot = mkdtempSync(join(tmpdir(), 'publication-cut-off-'))
+    try {
+      await withPublicationLaunch(runtimeRoot, 'claude', async () => {
+        const world = makeWorld()
+        const base = world.remote
+        const pushed: string[] = []
+        // A process that has already ended: the number the stopped git left in its trace.
+        const gonePid = spawnSync('true').pid
+        const transport: EnginePublication = {
+          remoteUrl: 'https://github.com/controller/repo.git',
+          readHead: () => world.remote,
+          push: (input, trace) => {
+            pushed.push(input.sha)
+            if (pushed.length === 1) {
+              const sid = `20260101T000000.000000Z-H0a1b2c3d-P${gonePid.toString(16).padStart(8, '0')}`
+              writeFileSync(
+                trace,
+                [
+                  { event: 'start', sid },
+                  { event: 'child_start', sid, child_class: 'hook', hook_name: 'pre-push', child_id: 1 }
+                ]
+                  .map((event) => JSON.stringify(event))
+                  .join('\n')
+              )
+              throw new Error('the driver was stopped during the pre-push hook')
+            }
+            writeFileSync(trace, passedPushHookTrace())
+            world.remote = input.sha
+          }
+        }
+        const publish = () => {
+          const state = createLivePublicationState(BASE)
+          state.turnPreHead = world.head
+          return createLiveDeveloperContext({
+            d: fakeDeps(world),
+            task: 8,
+            branch: BRANCH,
+            repo: null,
+            worktree: '/worktree',
+            runtimeRoot,
+            loopLogPath: join(runtimeRoot, 'driver.log'),
+            state,
+            agent: 'claude',
+            round: () => 1,
+            enginePublication: transport,
+            helpers: {
+              ownChangesRangeBase: (_worktree, base) => base,
+              defaultGitWorktreeUntrackedPaths: () => [],
+              worktreeCheckEnv: () => ({})
+            }
+          }).publishChanges('Fix(engine): Publish after a stopped push')
+        }
+        expect((await publish()).ok).toBe(false)
+        expect(world.remote).toBe(base)
+        const resumed = engineLiveDevToolsContext({
+          deps: fakeDeps(world),
+          task: 8,
+          branch: BRANCH,
+          repo: null,
+          worktreePath: '/worktree',
+          runtimeDir: runtimeRoot,
+          agent: 'claude',
+          round: () => 1,
+          enginePublication: transport
+        })
+        await resumed.settlePublication(world.head)
+        if (changedSince) world.dirty = [...world.changed]
+        expect(await publish()).toMatchObject({ ok: true, result: { pushedHead: world.head } })
+        expect(pushed).toEqual(changedSince ? ['commit-1', 'commit-2'] : ['commit-1', 'commit-1'])
+        expect(world.commits).toHaveLength(changedSince ? 2 : 1)
+        expect(world.remote).toBe(world.head)
+        const store = defaultControlStoreDeps(() => controlStoreRootFor(runtimeRoot))
+        expect(readEffect(store, 8, `branch-push-${world.head}`)).toMatchObject({
+          status: 'ok',
+          value: { status: 'verified', url: world.head }
+        })
+      })
+    } finally {
+      rmSync(runtimeRoot, { recursive: true, force: true })
+    }
+  })
+}
 
 describe.each(ENGINE_RUNNERS)('%s', (runner) => {
   test('an uninterrupted run publishes round 3 with every round ended once', async () => {

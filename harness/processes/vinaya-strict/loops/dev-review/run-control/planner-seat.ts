@@ -14,6 +14,7 @@ import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.
 import { trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { cliEntryFor, programFile } from '@harness/workflow/tools/programs.js'
 import type { dispatchRole, PlannerSeatRegistration } from '../dispatch/dispatch.js'
+import type { BuildStopKind } from './start-refusal.js'
 
 /** The planner tools the dispatched Planner never holds: only the command's second invocation approves and publishes. */
 export const WITHHELD_PLANNER_TOOLS = ['plan_approve', 'plan_publish'] as const
@@ -21,7 +22,7 @@ export const WITHHELD_PLANNER_TOOLS = ['plan_approve', 'plan_publish'] as const
 /** One answer of the Planner's tool server: the tool's result, or the refusal's message and every finding it carries. */
 export type PlannerCall =
   | { ok: true; result: Record<string, unknown> }
-  | { ok: false; message: string; findings?: readonly string[] }
+  | { ok: false; message: string; findings?: readonly string[]; busy?: true }
 
 /** A connection to the Planner's tool server, over which the command calls the real planner operations. */
 export type PlannerSeatClient = {
@@ -29,9 +30,16 @@ export type PlannerSeatClient = {
   close: () => void
 }
 
-export class Refusal extends Error {}
-export const refuse = (message: string): never => {
-  throw new Refusal(message)
+export class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly stop?: BuildStopKind | 'unrecorded'
+  ) {
+    super(message)
+  }
+}
+export const refuse = (message: string, stop?: Refusal['stop']): never => {
+  throw new Refusal(message, stop)
 }
 
 export function git(cwd: string, args: readonly string[]): string {
@@ -60,13 +68,18 @@ export function plannerSeatServer(): { command: string; args: string[] } {
   return { command: 'bun', args: [programFile('task-tools-serve'), '--seat', 'planner'] }
 }
 
-/** The messages of the findings a refusal's `detail` lists as JSON, or none when it lists none. */
-function refusalFindings(detail: unknown): string[] {
+/**
+ * What a refusal's `detail` lists as JSON: the messages of its findings, or none when it lists none, and whether one
+ * says another operation holds the plan.
+ */
+export function refusalFindings(detail: unknown): { findings: string[]; busy?: true } {
   try {
-    const listed = JSON.parse(String(detail)) as { message?: unknown }[]
-    return Array.isArray(listed) ? listed.map((f) => String(f?.message ?? '')).filter((m) => m !== '') : []
+    const listed = JSON.parse(String(detail)) as { message?: unknown; busy?: unknown }[]
+    if (!Array.isArray(listed)) return { findings: [] }
+    const findings = listed.map((f) => String(f?.message ?? '')).filter((m) => m !== '')
+    return listed.some((f) => f?.busy === true) ? { findings, busy: true } : { findings }
   } catch {
-    return []
+    return { findings: [] }
   }
 }
 
@@ -130,7 +143,7 @@ export function startPlannerSeat(cwd: string, client: string, env: NodeJS.Proces
         return {
           ok: false,
           message: refusal?.message ?? JSON.stringify(content),
-          findings: refusalFindings(refusal?.detail)
+          ...refusalFindings(refusal?.detail)
         }
       }
       return { ok: true, result: content }
@@ -147,11 +160,18 @@ export async function callPlanner(
   seat: PlannerSeatClient,
   tool: string,
   args: Record<string, unknown>,
-  what: string
+  what: string,
+  stop?: BuildStopKind
 ): Promise<Record<string, unknown>> {
-  const answer = await seat.call(tool, args)
+  let answer: PlannerCall
+  try {
+    answer = await seat.call(tool, args)
+  } catch (error) {
+    if (stop === undefined) throw error
+    return refuse(error instanceof Error ? error.message : String(error), stop)
+  }
   if (answer.ok) return answer.result
-  return refuse(refusalText(what, answer))
+  return refuse(refusalText(what, answer), answer.busy ? 'unrecorded' : stop)
 }
 
 /** `what` and the tool's own refusal, every finding of it. */
@@ -260,10 +280,21 @@ export async function approveAndPublish(
   tranche: string,
   fingerprint: string,
   what: string,
-  { out, again, approve = true }: { out: (line: string) => void; again: string; approve?: boolean }
+  {
+    out,
+    again,
+    approve = true,
+    stop
+  }: { out: (line: string) => void; again: string; approve?: boolean; stop?: BuildStopKind }
 ): Promise<{ task: number; issue: number }[]> {
-  if (approve) await callPlanner(seat, 'plan_approve', { tranche, fingerprint }, 'The approval was refused')
-  const published = await callPlanner(seat, 'plan_publish', { tranche, fingerprint }, `Publishing ${what} was refused`)
+  if (approve) await callPlanner(seat, 'plan_approve', { tranche, fingerprint }, 'The approval was refused', stop)
+  const published = await callPlanner(
+    seat,
+    'plan_publish',
+    { tranche, fingerprint },
+    `Publishing ${what} was refused`,
+    stop
+  )
   // A tool server that answers without the field names no task as missing its record.
   const missing = (published.withoutReviewRecord ?? []) as PublishFinding[]
   for (const warning of (published.warnings ?? []) as PublishFinding[]) {
@@ -275,7 +306,8 @@ export async function approveAndPublish(
         `Publishing ${what} stopped: an Issue is not the approved text.`,
         ...missing.map((m) => `- ${m.message}. ${m.recovery}`),
         `To go on once that is repaired, run \`${again}\` again: no Issue is written twice.`
-      ].join('\n')
+      ].join('\n'),
+      stop
     )
   }
   return ((published.tasks ?? []) as { task?: number; issue?: number }[]).flatMap(({ task, issue }) =>

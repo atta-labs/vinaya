@@ -36,6 +36,40 @@ export const START_REFUSAL_KINDS = [
 
 export type StartRefusalKind = (typeof START_REFUSAL_KINDS)[number]
 
+export const BUILD_STOP_KINDS = [
+  'check_findings',
+  'review_findings',
+  'person_needed',
+  'review_failed',
+  'planner_failed',
+  'publish_refused',
+  'checkout_not_current',
+  'approval_held',
+  'batch_not_started',
+  'other'
+] as const
+
+export type BuildStopKind = (typeof BUILD_STOP_KINDS)[number]
+export type BuildRecorder = (plan: string, stop: BuildStopKind | null) => void
+
+/** Records the build's own ending independently of any task or batch start it attempted. */
+export function recordBuild(
+  plan: string,
+  stop: BuildStopKind | null,
+  write: (record: CommandRecord) => void = writeCommand
+): void {
+  try {
+    write({
+      action: 'plan_build',
+      target: plan,
+      result: stop === null ? 'ok' : 'refused',
+      ...(stop === null ? {} : { errorType: stop })
+    })
+  } catch {
+    // The Log has no bearing on the build's result.
+  }
+}
+
 const TASK_RUNNING =
   /already has a live driver|already has a start coming up|a driver is (?:already|still) running|a driver is running for it|already has a controller recorded|already has a live batch process/
 const RUN_CANCELLED = /was cancelled at |resolved as 'cancel'/

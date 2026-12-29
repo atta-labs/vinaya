@@ -173,6 +173,9 @@ export function readUnfinishedBatch(runtimeDir: string, scope: BatchScope): { id
   }
 }
 
+/** The tranche's batch is held already, under other options than this start's. */
+export class BatchHeldDifferentlyError extends Error {}
+
 /** A held record represents a live batch for the tranche. */
 export function existingBatch(
   runtimeDir: string,
@@ -188,7 +191,7 @@ export function existingBatch(
       record.effort !== identity.effort ||
       record.capacity !== identity.capacity)
   ) {
-    throw new Error(
+    throw new BatchHeldDifferentlyError(
       [`Tranche ${identity.tranche} already has live batch ${record.id} with different start options.`, capacityError]
         .filter(Boolean)
         .join(' ')

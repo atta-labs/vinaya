@@ -232,10 +232,14 @@ function periodText({ period }: FindingsAnswer): string {
 
 function Coverage({ answer }: { answer: FindingsAnswer }) {
   const { unknownStartExcluded } = answer.period
+  const day = dayText(answer.readAt)
+  const readTime = timeText(answer.readAt)
+  const readWhen =
+    day === 'unknown' ? day : day === dayText(new Date().toISOString()) ? `at ${readTime}` : `on ${day} at ${readTime}`
   return (
     <Words muted>
-      {answer.repository} · {counted(answer.runsRead, 'run')} read, {answer.runsKept} kept · {periodText(answer)} · read
-      at {timeText(answer.readAt)}
+      {answer.repository} · {counted(answer.runsRead, 'run')} read, {answer.runsKept} kept · {periodText(answer)} · read{' '}
+      {readWhen}
       {unknownStartExcluded ? ` · ${counted(unknownStartExcluded, 'run')} with no start left out` : ''} ·{' '}
       {sourcesText(answer.sources)} · observed, not a diagnosis
     </Words>

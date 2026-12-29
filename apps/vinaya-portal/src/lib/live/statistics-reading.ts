@@ -1,6 +1,12 @@
 import { DEFAULT_THRESHOLDS } from '@harness/kernel/telemetry/findings/findings'
 import { statusWords } from '@harness/kernel/telemetry/findings/status'
-import type { FindingsAnswer, StatisticsAnswerId, StatisticsFilters, StatisticsReply } from '@vinaya/statistics'
+import {
+  type FindingsAnswer,
+  STATISTICS_ANSWER_IDS,
+  type StatisticsAnswerId,
+  type StatisticsFilters,
+  type StatisticsReply
+} from '@vinaya/statistics'
 import {
   createLogRuns,
   findingsOfRuns,
@@ -14,7 +20,13 @@ import {
 } from '@vinaya/statistics-reading'
 import { LOG_SERVER_VARIABLE, READ_TOKEN_VARIABLE, recordsBase } from './log-reading'
 import { sinceText } from './standing'
-import { LIVE_REPOSITORY_ID, type LiveFailure, type LiveFindingsPeriod, statisticsSinceMs } from './wire'
+import {
+  LIVE_FINDINGS_PERIODS,
+  LIVE_REPOSITORY_ID,
+  type LiveFailure,
+  type LiveFindingsPeriod,
+  statisticsSinceMs
+} from './wire'
 
 /* The live page's Statistics: every run of the one repository's Log in the period `statisticsSinceMs` gives, summarized once per server instance and answered
    with the Brain's own translation. The first read can take over a minute, so a request waits a bounded time and
@@ -43,15 +55,23 @@ export type LiveStatistics = {
   read(query: LiveStatisticsQuery): Promise<LiveStatisticsReply | LiveFailure>
   /** What happens again in those runs; `'reading'` until every run is read once, never an empty answer. */
   findings(period: LiveFindingsPeriod): Promise<{ answer: FindingsAnswer; settled: boolean } | 'reading' | LiveFailure>
-  /** Resolves once the reading under way, if any, has ended. */
+  /** Resolves after the reading under way and its writes. */
   settled(): Promise<void>
 }
 
 /** `settled` says whether the figures are whole and fresh, so that everyone may be served the same answer for a while. */
 export type LiveStatisticsReply = { reply: StatisticsReply; settled: boolean }
 
-/** A whole reply as one instance served it, and when its runs were read. */
-export type KeptReply = { at: number; reply: StatisticsReply }
+/** A whole answer and when its runs were read. Each board, detail or period has its own cache entry. */
+export type KeptReply = { at: number } & ({ reply: StatisticsReply } | { findings: FindingsAnswer })
+export const KEPT_MS = 24 * 60 * 60_000
+
+type WholeReading = {
+  at: number
+  summaries: ReturnType<LogRuns['summaries']>
+  merges: ReturnType<LogRuns['merges']>
+  findings: Map<LiveFindingsPeriod, FindingsAnswer>
+}
 
 /**
  * Where the last whole figures are kept for instances that have read nothing yet: a new one serves them at once, with
@@ -63,11 +83,20 @@ export type Keep = {
 }
 
 /** The kept reply with its age said on the picture, so old figures are never read as new. */
-function aged({ at, reply }: KeptReply, now: number): StatisticsReply {
-  if (reply.kind !== 'picture' || reply.picture.kind !== 'answers') return reply
-  const { footLine } = reply.picture
+function aged(reply: StatisticsReply, at: number, now: number): StatisticsReply {
   const age = `Read ${sinceText(now, at)} ago; newer runs are being read.`
-  return { kind: 'picture', picture: { ...reply.picture, footLine: footLine ? `${footLine} ${age}` : age } }
+  const after = (words: string | undefined) => (words ? `${words} ${age}` : age)
+  if (reply.kind === 'detail') {
+    const { detail } = reply
+    return detail === null ? reply : { kind: 'detail', detail: { ...detail, footnote: after(detail.footnote) } }
+  }
+  if (reply.picture.kind !== 'answers') return reply
+  return { kind: 'picture', picture: { ...reply.picture, footLine: after(reply.picture.footLine) } }
+}
+
+/** A kept empty board has no words for its age, so it is not served: the visitor is told the Log is being read. */
+function canSayAge(reply: StatisticsReply): boolean {
+  return reply.kind !== 'picture' || reply.picture.kind === 'answers'
 }
 
 export type LiveStatisticsOptions = {
@@ -83,7 +112,7 @@ export type LiveStatisticsOptions = {
  * The answer a visitor gets. Stored proposals are files of the machine that investigated, which this server does not
  * have: no finding has a status or a proposal here.
  */
-export function publicFindings(computed: FindingsOfRuns, readAt: number, failed: boolean): FindingsAnswer {
+export function publicFindings(computed: FindingsOfRuns, readAt: number): FindingsAnswer {
   return {
     repository: LIVE_REPOSITORY_ID,
     readAt: new Date(readAt).toISOString(),
@@ -94,11 +123,7 @@ export function publicFindings(computed: FindingsOfRuns, readAt: number, failed:
       statusWords: statusWords(null, true),
       proposals: []
     })),
-    sources: [
-      failed
-        ? { source: 'log-server', state: 'not-read', reason: 'not reached' }
-        : { source: 'log-server', state: 'read' }
-    ],
+    sources: [{ source: 'log-server', state: 'read' }],
     unreadableProposals: null
   }
 }
@@ -112,11 +137,11 @@ export function createLiveStatistics({
   waitMs = STATISTICS_WAIT_MS
 }: LiveStatisticsOptions): LiveStatistics {
   let runs: LogRuns | null = null
-  /** When every run was last read; 0 before the first time. */
-  let readAt = 0
+  let whole: WholeReading | null = null
   let triedAt = Number.NEGATIVE_INFINITY
   let failed = false
   let busy: Promise<void> | null = null
+  let keeping: Promise<void> | null = null
 
   function open(token: string): LogRuns {
     return createLogRuns({
@@ -131,8 +156,10 @@ export function createLiveStatistics({
   async function follow(reading: LogRuns): Promise<void> {
     try {
       await reading.refresh()
-      readAt = clock()
+      const at = clock()
+      whole = { at, summaries: reading.summaries(), merges: reading.merges(), findings: new Map() }
       failed = false
+      keeping = saveWhole(whole).catch(() => {})
     } catch {
       // The upstream's words name this server's settings; a visitor is told only that the Log was not reached.
       failed = true
@@ -152,19 +179,58 @@ export function createLiveStatistics({
     clearTimeout(timer)
   }
 
-  function sources(now: number): StatisticsReadSources {
-    const kept = { name: 'Runs already read', reached: true, detail: `read ${sinceText(now, readAt)} ago` }
+  function sourcesFor(reading: WholeReading, now: number): StatisticsReadSources {
+    const held = { name: 'Runs already read', reached: true, detail: `read ${sinceText(now, reading.at)} ago` }
     return {
       repositoryOf: () => LIVE_REPOSITORY_ID,
       // The project registry is a file of a checkout, which this server does not have: a run is counted under the
       // projects it recorded itself, and one that recorded none is in "All projects" alone.
       registry: [],
-      merges: runs?.merges() ?? [],
-      sources: failed ? [kept, { name: 'Log server', reached: false, detail: 'not reached' }] : [kept]
+      merges: reading.merges,
+      sources: failed ? [held, { name: 'Log server', reached: false, detail: 'not reached' }] : [held]
     }
   }
 
-  const answered = new Map<LiveFindingsPeriod, { readAt: number; failed: boolean; answer: FindingsAnswer }>()
+  function filtersOf(project: string | null): StatisticsFilters {
+    return { repository: LIVE_REPOSITORY_ID, period: 'all', process: 'vinaya-strict', ...(project ? { project } : {}) }
+  }
+
+  function findingsKey(period: LiveFindingsPeriod): string {
+    return `findings:${period}`
+  }
+
+  function findingsFor(reading: WholeReading, period: LiveFindingsPeriod): FindingsAnswer {
+    let answer = reading.findings.get(period)
+    if (answer === undefined) {
+      answer = publicFindings(findingsOfRuns(reading.summaries, period, DEFAULT_THRESHOLDS), reading.at)
+      reading.findings.set(period, answer)
+    }
+    return answer
+  }
+
+  async function saveWhole(reading: WholeReading): Promise<void> {
+    if (!keep) return
+    const { at } = reading
+    const read = [reading.summaries, filtersOf(null), at, sourcesFor(reading, at)] as const
+    const board = { kind: 'picture', picture: presentStatisticsPicture(...read) } as const
+    // A cache failure (including an oversized answer) must not affect this reading or the other saved answers.
+    await Promise.allSettled([
+      ...LIVE_FINDINGS_PERIODS.map(async (period) =>
+        keep.save(findingsKey(period), at, { at, findings: findingsFor(reading, period) })
+      ),
+      ...[null, ...STATISTICS_ANSWER_IDS].map(async (answer) => {
+        const detail =
+          answer !== null && board.picture.kind === 'answers' ? presentStatisticsDetail(answer, ...read) : null
+        await keep.save(answer ?? '', at, { at, reply: detail === null ? board : { kind: 'detail', detail } })
+      })
+    ])
+  }
+
+  async function load(key: string): Promise<KeptReply | null> {
+    if (!keep || whole !== null) return null
+    const entry = await keep.load(key, clock()).catch(() => null)
+    return whole === null && entry && clock() - entry.at <= KEPT_MS ? entry : null
+  }
 
   /** The runs, with a new reading started when the last one is old enough; `null` without the read credential. */
   function current(): LogRuns | null {
@@ -179,58 +245,47 @@ export function createLiveStatistics({
     async findings(period) {
       const reading = current()
       if (reading === null) return 'not-configured'
-      if (readAt === 0 || clock() - readAt >= STATISTICS_OLD_MS) await wait(waitMs)
-      if (readAt === 0) return busy === null ? 'unreachable' : 'reading'
-      // Anyone may ask, so one reading's figures are worked out once a period and not once a request.
-      let made = answered.get(period)
-      if (made === undefined || made.readAt !== readAt || made.failed !== failed) {
-        const answer = publicFindings(findingsOfRuns(reading.summaries(), period, DEFAULT_THRESHOLDS), readAt, failed)
-        made = { readAt, failed, answer }
-        answered.set(period, made)
-      }
-      const { answer } = made
+      const kept = await load(findingsKey(period))
+      if (kept && 'findings' in kept) return { answer: kept.findings, settled: false }
+      if (whole === null || clock() - whole.at >= STATISTICS_OLD_MS) await wait(waitMs)
+      if (whole === null) return busy === null ? 'unreachable' : 'reading'
+      const last = findingsFor(whole, period)
+      const answer: FindingsAnswer = failed
+        ? { ...last, sources: [{ source: 'log-server', state: 'not-read', reason: 'not reached' }] }
+        : last
       return { answer, settled: !failed && busy === null }
     },
     async read({ project, answer }) {
       const reading = current()
       if (reading === null) return 'not-configured'
-      // A project is any name a visitor writes, so only the board and its known answers are kept: a bounded set of keys.
-      const key = project === null ? (answer ?? '') : null
-      if (readAt === 0 && keep && key !== null) {
-        const kept = await keep.load(key, clock()).catch(() => null)
-        if (kept) return { reply: aged(kept, clock()), settled: false }
-      }
-      if (readAt === 0) await wait(Math.min(waitMs, FIRST_WAIT_MS))
-      else if (clock() - readAt >= STATISTICS_OLD_MS) await wait(waitMs)
-      const filters: StatisticsFilters = {
-        repository: LIVE_REPOSITORY_ID,
-        // Every run the reading gives, which holds none from before the period starts.
-        period: 'all',
-        process: 'vinaya-strict',
-        ...(project ? { project } : {})
-      }
-      if (readAt === 0) {
+      // A project is any name a visitor writes. The cache holds the all-projects board and its known answers.
+      const kept = project === null ? await load(answer ?? '') : null
+      if (kept && 'reply' in kept && canSayAge(kept.reply))
+        return { reply: aged(kept.reply, kept.at, clock()), settled: false }
+      if (whole === null) await wait(Math.min(waitMs, FIRST_WAIT_MS))
+      else if (clock() - whole.at >= STATISTICS_OLD_MS) await wait(waitMs)
+      if (whole === null) {
         if (busy === null) return 'unreachable'
         const reach = reading.reach()
         const since = new Date(statisticsSinceMs(clock())).toISOString()
         const picture = {
           kind: 'reading',
-          filters,
+          filters: filtersOf(project),
           progress: reading.progress(),
           ...(reach ? { log: { ...reach, since } } : {})
         } as const
         return { reply: { kind: 'picture', picture }, settled: false }
       }
       const now = clock()
-      const read = [reading.summaries(), filters, now, sources(now)] as const
+      const read = [whole.summaries, filtersOf(project), now, sourcesFor(whole, now)] as const
       const detail = answer === null ? null : presentStatisticsDetail(answer, ...read)
       const reply: StatisticsReply =
         detail === null ? { kind: 'picture', picture: presentStatisticsPicture(...read) } : { kind: 'detail', detail }
-      if (!failed && key !== null) await keep?.save(key, now, { at: readAt, reply }).catch(() => {})
       return { reply, settled: !failed && busy === null }
     },
     settled: async () => {
       await busy
+      await keeping
     }
   }
 }

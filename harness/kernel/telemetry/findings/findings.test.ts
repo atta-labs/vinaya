@@ -1205,4 +1205,66 @@ describe('refused starts', () => {
     const runs = [run('a'), run('b')]
     expect(computeFindings(runs, {}, DEFAULT_THRESHOLDS, false, [])).toEqual(computeFindings(runs))
   })
+
+  const build = (minutes: number, kind: string | null, target = 'plan') =>
+    fact(minutes, target, { action: 'plan_build', result: kind === null ? 'ok' : 'refused', kind })
+  const read = (starts: StartFact[], filter = {}) =>
+    computeFindings([], filter, DEFAULT_THRESHOLDS, false, starts).findings
+
+  test('stopped builds group by kind and measure each wait from its first stop until a build goes on', () => {
+    const stop = build(0, 'check_findings')
+    const findings = read([
+      stop,
+      build(2, 'check_findings'),
+      build(3, 'person_needed'),
+      build(7, null),
+      build(8, 'check_findings'),
+      build(10, null),
+      stop
+    ])
+    expect(findings).toMatchObject([
+      {
+        kind: 'stopped-build',
+        key: 'stopped-build:check_findings',
+        tasks: ['plan'],
+        count: 3,
+        loss: { knownMinutes: 9, missingTimes: 0 }
+      },
+      {
+        kind: 'stopped-build',
+        key: 'stopped-build:person_needed',
+        tasks: ['plan'],
+        count: 1,
+        loss: { knownMinutes: 4, missingTimes: 0 }
+      }
+    ])
+  })
+
+  test('stopped builds give a missing time for each stop still waiting and name all affected plans', () => {
+    const [finding] = read([build(0, 'approval_held'), build(1, 'approval_held', 'another'), build(3, null)])
+    expect(finding).toMatchObject({
+      tasks: ['another', 'plan'],
+      loss: { knownMinutes: 3, missingTimes: 1 },
+      cost: { minutes: { known: false } }
+    })
+  })
+
+  test('stopped builds and refused batches of the same name wait separately', () => {
+    const findings = read([
+      build(0, 'batch_not_started'),
+      fact(1, 'plan', { action: 'batch_start' }),
+      fact(2, 'plan', { action: 'batch_start', result: 'ok', kind: null }),
+      build(9, null)
+    ])
+    expect(findings).toMatchObject([
+      { key: 'stopped-build:batch_not_started', loss: { knownMinutes: 9, missingTimes: 0 } },
+      { key: 'refused-start:task_held', loss: { knownMinutes: 1, missingTimes: 0 } }
+    ])
+  })
+
+  test('stopped builds can be resolved beyond the window and are excluded by a run filter', () => {
+    const starts = [build(0, 'approval_held'), build(15, null)]
+    expect(read(starts, { since: at(0), until: at(10) })[0]?.loss).toEqual({ knownMinutes: 15, missingTimes: 0 })
+    expect(read(starts, { model: 'm' })).toEqual([])
+  })
 })

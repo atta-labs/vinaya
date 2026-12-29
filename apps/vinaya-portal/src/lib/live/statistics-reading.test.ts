@@ -1,9 +1,11 @@
+// First: Next's storage takes `AsyncLocalStorage` once, when the first import that needs it loads.
+import 'next/dist/server/node-environment-baseline'
 import { afterAll, describe, expect, it, mock } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
-import type { StatisticsPicture } from '@vinaya/statistics'
+import { STATISTICS_ANSWER_IDS, type StatisticsPicture } from '@vinaya/statistics'
 import type { FindingsOfRuns, RunsFetch } from '@vinaya/statistics-reading'
 import { StatisticsBoard } from '@vinaya/ui'
 import { createElement } from 'react'
@@ -18,7 +20,13 @@ import {
   STATISTICS_FRESH_MS,
   STATISTICS_OLD_MS
 } from './statistics-reading'
-import { STATISTICS_DAYS, STATISTICS_SINCE_MS, statisticsSinceMs, statisticsSinceText } from './wire'
+import {
+  LIVE_FINDINGS_PERIODS,
+  STATISTICS_DAYS,
+  STATISTICS_SINCE_MS,
+  statisticsSinceMs,
+  statisticsSinceText
+} from './wire'
 
 /* The live page's Statistics, over a records route that answers from records the Log SDK's own writer wrote. */
 
@@ -192,7 +200,7 @@ describe('the live Statistics', () => {
 
   it('gives a finding no status and no proposal', () => {
     const computed = { findings: [{ kind: 'pause', key: 'pause:red-ci:1' }] } as unknown as FindingsOfRuns
-    expect(publicFindings(computed, 0, false).findings).toMatchObject([
+    expect(publicFindings(computed, 0).findings).toMatchObject([
       { key: 'pause:red-ci:1', status: null, statusWords: 'unknown', proposals: [] }
     ])
   })
@@ -264,8 +272,7 @@ describe('the last whole figures', () => {
     const first = harness({ keep })
     await first.statistics.read(BOARD)
     await first.statistics.settled()
-    await first.statistics.read(BOARD)
-    expect(kept.size).toBe(1)
+    expect(kept.size).toBe(1 + STATISTICS_ANSWER_IDS.length + LIVE_FINDINGS_PERIODS.length)
 
     const later = harness({ keep })
     later.state.hold = new Promise<void>(() => {})
@@ -273,9 +280,22 @@ describe('the last whole figures', () => {
     const read = await later.statistics.read(BOARD)
     expect(read).toMatchObject({ settled: false, reply: { picture: { kind: 'answers' } } })
     expect(JSON.stringify(read)).toContain('newer runs are being read')
+    const opened = await later.statistics.read({ ...BOARD, answer: 'q1' })
+    if (typeof opened === 'string' || opened.reply.kind !== 'detail') throw new Error('no opened answer')
+    expect(opened.reply.detail?.footnote).toContain('Read 2m ago; newer runs are being read.')
   })
 
-  it('are neither loaded nor saved for a named project', async () => {
+  it('are not served as an empty board, which could not say how old it is', async () => {
+    const { keep } = shelf()
+    const first = harness({ keep, records: [] })
+    await first.statistics.read(BOARD)
+    await first.statistics.settled()
+    const later = harness({ keep, waitMs: 1 })
+    later.state.hold = new Promise<void>(() => {})
+    expect(await later.statistics.read(BOARD)).toMatchObject({ reply: { picture: { kind: 'reading' } } })
+  })
+
+  it('are never loaded or saved under a visitor-supplied project', async () => {
     const asked: string[] = []
     const keep: Keep = {
       load: async (key) => {
@@ -288,7 +308,8 @@ describe('the last whole figures', () => {
     await statistics.read({ project: 'made-up', answer: null })
     await statistics.settled()
     await statistics.read({ project: 'made-up', answer: null })
-    expect(asked).toEqual([])
+    expect(asked).toContain('save ')
+    expect(asked.every((entry) => entry.startsWith('save ') && !entry.includes('made-up'))).toBe(true)
   })
 
   it('are never kept from a reading that is not whole', async () => {
@@ -298,12 +319,228 @@ describe('the last whole figures', () => {
     await slow.statistics.read(BOARD)
     expect(kept.size).toBe(0)
   })
+
+  it('serves kept findings with the original reading time while the first local refresh waits', async () => {
+    const { keep } = shelf()
+    const first = harness({ keep })
+    const original = await first.statistics.findings('7d')
+    await first.statistics.settled()
+
+    const later = harness({ keep, waitMs: 1 })
+    later.state.now = first.state.now + 60_000
+    later.state.hold = new Promise(() => {})
+    if (typeof original === 'string') throw new Error(original)
+    expect(await later.statistics.findings('7d')).toEqual({ answer: original.answer, settled: false })
+    expect(later.asked).toHaveLength(1)
+  })
+
+  it('writes kept findings for every period after a Statistics-only request', async () => {
+    const { keep, kept } = shelf()
+    const first = harness({ keep })
+    await first.statistics.read(BOARD)
+    await first.statistics.settled()
+    for (const period of LIVE_FINDINGS_PERIODS) {
+      expect(kept.get(`findings:${period}`)).toMatchObject({
+        at: first.state.now,
+        findings: { readAt: new Date(first.state.now).toISOString(), period: { name: period } }
+      })
+    }
+  })
+
+  it('writes the board and every opened answer after a request for kept findings', async () => {
+    const { keep, kept } = shelf()
+    const first = harness({ keep })
+    await first.statistics.findings('7d')
+    await first.statistics.settled()
+    const later = harness({ keep })
+    later.state.now = first.state.now + 60_000
+    let release = () => {}
+    later.state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    expect(await later.statistics.findings('7d')).toMatchObject({ settled: false })
+    release()
+    await later.statistics.settled()
+    expect(kept.get('')).toMatchObject({ at: later.state.now, reply: { kind: 'picture' } })
+    for (const id of STATISTICS_ANSWER_IDS) expect(kept.get(id)?.at).toBe(later.state.now)
+  })
+
+  it('refreshes the board in the background when it was served from kept figures and keeps findings too', async () => {
+    const { keep, kept } = shelf()
+    const first = harness({ keep })
+    await first.statistics.read(BOARD)
+    await first.statistics.settled()
+    const later = harness({ keep })
+    later.state.now = first.state.now + 60_000
+    let release = () => {}
+    later.state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    expect(await later.statistics.read(BOARD)).toMatchObject({ settled: false })
+    release()
+    await later.statistics.settled()
+    expect(kept.get('')?.at).toBe(later.state.now)
+    expect(kept.get('findings:7d')?.at).toBe(later.state.now)
+  })
+
+  it('does not replace kept findings or figures when a refresh is unfinished or fails', async () => {
+    const { kept, keep } = shelf()
+    const { statistics, state } = harness({ keep, waitMs: 1 })
+    await statistics.findings('7d')
+    await statistics.settled()
+    const before = [...kept]
+    let release = () => {}
+    state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    state.now += STATISTICS_OLD_MS
+    expect(await statistics.findings('7d')).toMatchObject({ settled: false })
+    expect([...kept]).toEqual(before)
+    state.status = 503
+    release()
+    await statistics.settled()
+    expect(await statistics.findings('7d')).toMatchObject({
+      settled: false,
+      answer: { sources: [{ source: 'log-server', state: 'not-read' }] }
+    })
+    expect([...kept]).toEqual(before)
+  })
+
+  it('does not ask for kept findings or figures without the read credential', async () => {
+    const load = mock(async () => null)
+    const { statistics } = harness({ env: {}, keep: { load, save: async () => {} } })
+    expect(await statistics.findings('7d')).toBe('not-configured')
+    expect(await statistics.read(BOARD)).toBe('not-configured')
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('still returns a whole answer when a write of kept findings fails', async () => {
+    const { keep, kept } = shelf()
+    const { statistics } = harness({
+      keep: {
+        ...keep,
+        save: async (key, now, value) => {
+          if (key === 'findings:7d') throw new Error('too big')
+          await keep.save(key, now, value)
+        }
+      }
+    })
+    expect(await statistics.findings('7d')).toMatchObject({ settled: true, answer: { runsRead: 1 } })
+    await statistics.settled()
+    expect(kept.has('findings:30d')).toBe(true)
+    expect(kept.has('')).toBe(true)
+    expect(kept.has('findings:7d')).toBe(false)
+  })
+})
+
+/*
+ * Next's own `unstable_cache` and `IncrementalCache`, over a store in memory in place of the host's. `cacheClock` is the
+ * time entries are written at, so their age is the one Next works out.
+ */
+async function dataCache() {
+  const next = 'next/dist/server'
+  const { unstable_cache } = await import(`${next}/web/spec-extension/unstable-cache`)
+  const { IncrementalCache } = await import(`${next}/lib/incremental-cache`)
+  const { workAsyncStorage } = await import(`${next}/app-render/work-async-storage.external`)
+  const cacheClock = { now: 0 }
+  const asked: string[] = []
+  const entries = new Map<string, { value: unknown; at: number }>()
+  class Store {
+    async get(key: string) {
+      asked.push(key)
+      const entry = entries.get(key)
+      return entry ? { value: entry.value, lastModified: Date.now() - (cacheClock.now - entry.at) } : null
+    }
+    async set(key: string, value: unknown) {
+      entries.set(key, { value, at: cacheClock.now })
+    }
+    async revalidateTag() {}
+    resetRequestCache() {}
+  }
+  const incrementalCache = new IncrementalCache({
+    dev: false,
+    requestHeaders: {},
+    previewProps: { previewModeId: 'preview' },
+    prerenderManifest: { routes: {}, dynamicRoutes: {}, preview: {}, notFoundRoutes: [] },
+    CurCacheHandler: Store
+  })
+  Object.assign(globalThis, { __incrementalCache: incrementalCache })
+  /** Runs `work` as one request of a route does, then waits for what the cache left to finish behind it. */
+  async function request<T>(work: () => Promise<T>): Promise<T> {
+    const workStore: { pendingRevalidates?: Record<string, Promise<unknown>> } & Record<string, unknown> = {
+      route: '/api/live/findings',
+      incrementalCache
+    }
+    const result = await workAsyncStorage.run(workStore, work)
+    await Promise.all(Object.values(workStore.pendingRevalidates ?? {}))
+    return result
+  }
+  return { unstable_cache, cacheClock, asked, request }
+}
+
+describe('the shared data cache after a day without visits', async () => {
+  const { unstable_cache, cacheClock, asked, request } = await dataCache()
+  mock.module('server-only', () => ({}))
+  mock.module('next/cache', () => ({ unstable_cache }))
+
+  it('replaces a kept answer the same request served, on an instance that had read nothing', async () => {
+    const { keep } = await import('./statistics-server')
+    const first = harness({ keep })
+    first.state.now = cacheClock.now = Date.UTC(2026, 11, 20, 8)
+    await request(async () => {
+      await first.statistics.findings('7d')
+      await first.statistics.settled()
+    })
+    const later = harness({ keep })
+    later.state.now = cacheClock.now = first.state.now + 20 * 60 * 60_000
+    let release = () => {}
+    later.state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    await request(async () => {
+      expect(await later.statistics.findings('7d')).toMatchObject({ settled: false })
+      release()
+      await later.statistics.settled()
+    })
+    expect((await request(() => keep.load('findings:7d', later.state.now)))?.at).toBe(later.state.now)
+  })
+
+  it('keeps the later of two whole readings, however close, and finds it a day after a visit-free morning', async () => {
+    const { keep } = await import('./statistics-server')
+    const early = Date.UTC(2026, 11, 28, 8, 1)
+    const reading = (at: number): KeptReply => ({ at, findings: { readAt: String(at) } }) as unknown as KeptReply
+    for (const at of [early, early + 30_000, Date.UTC(2026, 11, 28, 9, 59)]) {
+      cacheClock.now = at
+      await keep.save('findings:30d', at, reading(at))
+      expect((await keep.load('findings:30d', at))?.at).toBe(at)
+    }
+    asked.length = 0
+    expect((await keep.load('findings:30d', early + 24 * 60 * 60_000 + 60_000))?.at).toBe(cacheClock.now)
+    expect(asked).toHaveLength(1)
+  })
+
+  for (const key of ['', 'findings:7d']) {
+    it(`finds ${key || 'figures'} after a day without visits in at most eighteen cache reads`, async () => {
+      const { keep } = await import('./statistics-server')
+      const now = Date.UTC(2026, 11, 29, 12)
+      const at = now - 23 * 60 * 60_000
+      const first = harness({ keep })
+      first.state.now = at
+      cacheClock.now = at
+      await first.statistics.read(BOARD)
+      await first.statistics.settled()
+      asked.length = 0
+      const found = await keep.load(key, now)
+      expect(found?.at).toBe(at)
+      expect(asked.length).toBeLessThanOrEqual(18)
+      expect(await keep.load(key, at + 24 * 60 * 60_000 + 1)).toBeNull()
+    })
+  }
 })
 
 describe('the route', () => {
   it('answers GET only, reads the one records route whatever a request names, and refuses an unknown answer', async () => {
     mock.module('server-only', () => ({}))
-    mock.module('next/cache', () => ({ unstable_cache: (make: unknown) => make }))
     mock.module('next/server', () => ({ after: () => {} }))
     const asked: string[] = []
     const real = globalThis.fetch
