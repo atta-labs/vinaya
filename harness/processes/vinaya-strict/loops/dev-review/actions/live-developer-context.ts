@@ -11,7 +11,11 @@ import {
   withBeyondSurfaceBlock
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { carryLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
-import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import {
+  defaultControlStoreDeps,
+  defaultIsPidAlive,
+  readEffect
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   createBroker,
   type InvocationContext,
@@ -126,6 +130,7 @@ export type PushBranch = (worktreePath: string, branch: string, lease?: string) 
 
 type PushTaskBranchWithLeaseInput = Parameters<EngineDeveloperOperations['pushTaskBranchWithLease']>[0]
 type PushOperation = 'branch-push' | 'branch-lease-push'
+type PushProof = 'passed' | 'refused' | 'rejected' | 'unstarted' | 'interrupted' | null
 type PushFailure = {
   ok: false
   refusal: string
@@ -1146,9 +1151,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         headBefore !== remoteHeadBefore &&
         unpushed.dirtyFiles.length > 0
       ) {
-        const proof = pushTraceProof(publicationTracePath(root, task, engine, pending, branch, headBefore))
+        const proof = pushTraceProof(publicationTracePath(root, task, engine, pending, branch, headBefore), pending)
         // A known refusal, or a push that never started sending, permits a Developer to commit the fix as a new intent.
-        if (proof === 'refused' || proof === 'rejected' || proof === 'unstarted') pending = null
+        if (provesNothingSent(proof)) pending = null
       }
       if (params.reconcileOnly && (pending === null || headBefore !== remoteHeadBefore))
         return {
@@ -2081,8 +2086,13 @@ export function publicationNeedsSettlement(
 ): boolean {
   const operation = pendingPushOperation(root, task, branch, sha)
   if (!operation) return false
-  const proof = pushTraceProof(publicationTracePath(root, task, engine, operation, branch, sha))
-  return proof !== 'refused' && proof !== 'rejected' && proof !== 'unstarted'
+  const proof = pushTraceProof(publicationTracePath(root, task, engine, operation, branch, sha), operation)
+  return !provesNothingSent(proof)
+}
+
+/** Whether the trace proves that the push changed nothing on the remote branch. */
+function provesNothingSent(proof: PushProof): boolean {
+  return proof === 'refused' || proof === 'rejected' || proof === 'unstarted' || proof === 'interrupted'
 }
 
 function publicationTracePath(
@@ -2106,9 +2116,18 @@ function publicationTracePath(
  * - `unstarted`: the root push session exited non-zero before its pre-push hook ever started. Git runs
  *   that hook before it sends any object or ref update, so this proves no remote write happened —
  *   a push that failed to authenticate or connect, for example;
- * - `null`: nothing provable (a hook that started but never exited, a missing or partial trace).
+ * - `interrupted`: a plain push whose git process is gone, stopped while its pre-push hook ran: neither the
+ *   hook nor git has an exit in the trace. Git records the hook's exit before it sends anything, so nothing was
+ *   sent. A lease push is never judged so;
+ * - `null`: nothing provable (a hook with no exit while git may still run or for a lease push, a missing or
+ *   partial trace).
  */
-export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' | 'unstarted' | null {
+export function pushTraceProof(
+  path: string,
+  /** The push the trace is of; only a plain push can be proven `interrupted`. */
+  operation?: PushOperation,
+  isPidAlive: (pid: number) => boolean = defaultIsPidAlive
+): PushProof {
   let trace: string
   try {
     trace = readFileSync(path, 'utf8')
@@ -2118,6 +2137,7 @@ export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' 
   let session: string | undefined
   let hook: number | undefined
   let rootExit: number | undefined
+  let hookEnded = false
   let proof: 'passed' | 'refused' | null = null
   for (const line of trace.split('\n')) {
     try {
@@ -2135,19 +2155,21 @@ export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' 
       if (event.sid !== session) continue
       if (event.event === 'child_start' && event.child_class === 'hook' && event.hook_name === 'pre-push')
         hook = event.child_id
-      if (
-        event.event === 'child_exit' &&
-        hook !== undefined &&
-        event.child_id === hook &&
-        typeof event.code === 'number'
-      )
-        proof = event.code === 0 ? 'passed' : 'refused'
+      if (event.event === 'child_exit' && hook !== undefined && event.child_id === hook) {
+        hookEnded = true
+        if (typeof event.code === 'number') proof = event.code === 0 ? 'passed' : 'refused'
+      }
       if (event.event === 'exit' && typeof event.code === 'number') rootExit = event.code
     } catch {
       // A partial trace line carries no proof.
     }
   }
   if (proof === null && hook === undefined && rootExit !== undefined && rootExit !== 0) return 'unstarted'
+  if (operation === 'branch-push' && hook !== undefined && !hookEnded && rootExit === undefined) {
+    // A git session identifier ends with `-P` and the process number in hexadecimal.
+    const pid = session?.match(/-P([0-9a-f]+)$/i)?.[1]
+    if (pid !== undefined && !isPidAlive(Number.parseInt(pid, 16))) return 'interrupted'
+  }
   return proof
 }
 
@@ -2248,15 +2270,16 @@ function pushTaskBranchThroughBroker(
     } catch (error) {
       return { outcome: 'ambiguous', reason: `could not read ${ref} on the controller repository: ${String(error)}` }
     }
-    const proof = pushTraceProof(tracePath)
+    const proof = pushTraceProof(tracePath, operation)
     if (head === input.sha && proof === 'passed') return { outcome: 'confirmed', url: input.sha }
     // A proven hook refusal made no remote write. Only a normal fast-forward push
     // can retry it, and only while the remote does not already hold the intended SHA.
     if (recovering && operation === 'branch-push' && !engine.recoveryOnly && proof === 'refused' && head !== input.sha)
       return { outcome: 'absent' }
-    // A push that exited before its pre-push hook started sent nothing, whatever the operation:
-    // retry it while the remote does not already hold the intended SHA.
-    if (recovering && !engine.recoveryOnly && proof === 'unstarted' && head !== input.sha) return { outcome: 'absent' }
+    // A push that exited before its pre-push hook started sent nothing, whatever the operation, and so did a
+    // plain push stopped during that hook: retry it while the remote does not already hold the intended SHA.
+    if (recovering && !engine.recoveryOnly && (proof === 'unstarted' || proof === 'interrupted') && head !== input.sha)
+      return { outcome: 'absent' }
     return {
       outcome: 'ambiguous',
       reason:

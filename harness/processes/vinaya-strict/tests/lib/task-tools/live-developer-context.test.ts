@@ -587,6 +587,49 @@ describe('the push trace proof', () => {
     expect(pushTraceProof(refused)).toBe('refused')
   })
 
+  // The shape git leaves when its process is stopped while the hook runs: no exit of the hook, none of git.
+  const cutOff = (sid: string, ...after: object[]): string =>
+    traceOf([
+      { event: 'start', sid },
+      { event: 'child_start', sid, child_class: 'hook', hook_name: 'pre-push', child_id: 1 },
+      { event: 'start', sid: `${sid}/20260101T000000.000000Z-H1-P00000002` },
+      ...after
+    ])
+  const ROOT_SID = '20260101T000000.000000Z-H0a1b2c3d-P000004d2'
+  const gone = () => false
+
+  test('a gone process stopped during its pre-push hook sent nothing', () => {
+    const asked: number[] = []
+    const proof = pushTraceProof(cutOff(ROOT_SID), 'branch-push', (pid) => {
+      asked.push(pid)
+      return false
+    })
+    expect(proof).toBe('interrupted')
+    // The root session's process, never the nested one's.
+    expect(asked).toEqual([0x4d2])
+  })
+
+  test('a running process whose trace looks stopped during its pre-push hook proves nothing', () => {
+    expect(pushTraceProof(cutOff(ROOT_SID), 'branch-push', () => true)).toBeNull()
+  })
+
+  test('a trace that names no process, stopped during its pre-push hook, proves nothing', () => {
+    expect(pushTraceProof(cutOff('root'), 'branch-push', gone)).toBeNull()
+  })
+
+  test('a lease push stopped during its pre-push hook proves nothing', () => {
+    expect(pushTraceProof(cutOff(ROOT_SID), 'branch-lease-push', gone)).toBeNull()
+    expect(pushTraceProof(cutOff(ROOT_SID), undefined, gone)).toBeNull()
+  })
+
+  test('a hook that ended, or a git exit, is not a push stopped during its pre-push hook', () => {
+    const ended = (code: number) => cutOff(ROOT_SID, { event: 'child_exit', sid: ROOT_SID, child_id: 1, code })
+    expect(pushTraceProof(ended(0), 'branch-push', gone)).toBe('passed')
+    expect(pushTraceProof(ended(1), 'branch-push', gone)).toBe('refused')
+    const exited = cutOff(ROOT_SID, { event: 'exit', sid: ROOT_SID, code: 128 })
+    expect(pushTraceProof(exited, 'branch-push', gone)).toBeNull()
+  })
+
   test('a clean root exit with no hook, or only a nested session failing, proves nothing', () => {
     expect(
       pushTraceProof(
