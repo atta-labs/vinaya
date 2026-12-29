@@ -211,11 +211,17 @@ export type FeedLine = {
 }
 
 /** The facts the state rules read. Each is set and cleared by the events the README names. */
+export type RecordTime = Pick<OtelRecord, 'time' | 'writerId' | 'seq'> & { receivedAt: number }
+
 export type TaskSignals = {
   /** An open pause: its code and three-value reason, as recorded, and its cause when it is one of the known causes. */
   pause: { code: string | null; reason: string | null; cause?: string } | null
-  /** An open handoff to a person, by its class. */
-  handoff: { class: string } | null
+  /** An open handoff to a person, apart from the infrastructure question. */
+  handoff: { class: string; spanId?: string } | null
+  /** Kept separately so an infrastructure question cannot replace another open question. */
+  infrastructureHandoff?: { class: string; spanId: string }
+  /** The newest turn start or usage-limit failure, and the reset it actually recorded. */
+  usageLimit?: RecordTime & { resetAt: number | null }
   /**
    * A stop condition met and not yet followed by a new round, or the stopped end of a vibe task's newest review: its
    * condition, as recorded. A vibe review's ready end clears it. A stop from a vibe review also names its run and the
@@ -243,14 +249,16 @@ export type TaskSignals = {
   /** The approved run has ended: nothing more of it is on its way. */
   over?: boolean
   /** The newest driver exit, while no other loop record came after it. */
-  exit: { reason: string; lastDecision: string } | null
+  exit: { reason: string; lastDecision: string; recordedAt?: RecordTime } | null
   /**
    * The recorded time of the newest end signal read (an exit, a stop, an ended-ready record or a pause). A record
    * recorded before it never clears a signal. Absent while no end signal has a readable time.
    */
   endedAt?: number
   /** The loop's latest resume, with the original log time and writer order for delayed stop and pause records. */
-  resumedAt?: Pick<OtelRecord, 'time' | 'writerId' | 'seq'> & { receivedAt: number }
+  resumedAt?: RecordTime
+  /** The resume that ended a wait for a usage-limit reset: the pause's own question recorded before it is closed. */
+  deferredQuestionClosedAt?: RecordTime
   /**
    * The wait a person is in, opened by the event that moved the task out of running: when that event was received
    * (`since` is `null` when its time was unknown). Every later event keeps it while the wait lasts, so a heartbeat or
@@ -446,6 +454,8 @@ export const DEFAULT_SILENCE: SilenceLimits = { quietMs: AMBER_AFTER_MS, deadMs:
 export type Picture = {
   /** The repository's own limits; `DEFAULT_SILENCE` when absent. */
   silence?: SilenceLimits
+  /** The time zone of the latest tick when the caller supplies one. */
+  timeZone?: string
   /** The time of the newest tick; `null` before the first. */
   now: number | null
   /**
