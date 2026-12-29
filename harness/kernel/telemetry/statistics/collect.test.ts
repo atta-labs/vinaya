@@ -479,7 +479,7 @@ describe('the Log server', () => {
     expect(route.requests).toEqual([{ after: 2, run: null, authorization: 'Bearer good' }])
   })
 
-  test('a run whose span has not arrived is pending and read again until it finishes', async () => {
+  test('an unfinished run without news keeps its summary and stays pending without a run request', async () => {
     const { folder, storeDir } = dirs()
     const route = fakeRoute()
     route.add('started', 'run-a', startedDocument('run-a', 'w2'))
@@ -487,15 +487,153 @@ describe('the Log server', () => {
     expect(first).toMatchObject({ runsRead: 1, summariesAdded: 1, unfinished: 1 })
     const store = createStatisticsStore(storeDir)
     expect(await store.position()).toMatchObject({ after: 1, pending: ['run-a'] })
+    const summary = await store.get(traceIdFor('run-a'))
+    route.requests.length = 0
 
     const again = await collectSummaries({ folder, storeDir, server: route.server() })
-    expect(again).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 1 })
-    expect(route.requests.at(-1)).toMatchObject({ run: 'run-a' })
+    expect(again).toMatchObject({ runsRead: 0, summariesAdded: 0, unfinished: 0 })
+    expect(route.requests).toEqual([{ after: 1, run: null, authorization: 'Bearer good' }])
+    expect(await store.get(traceIdFor('run-a'))).toEqual(summary)
+    expect(await store.position()).toMatchObject({ after: 1, pending: ['run-a'] })
+  })
+
+  test('an unfinished run without news is read when its end arrives after a skipped collect', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    const options = { folder, storeDir, server: route.server() }
+    await collectSummaries(options)
+    await collectSummaries(options)
+    route.requests.length = 0
 
     route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
-    const done = await collectSummaries({ folder, storeDir, server: route.server() })
+    const done = await collectSummaries(options)
     expect(done).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 0 })
+    expect(route.requests).toContainEqual({ after: 0, run: 'run-a', authorization: 'Bearer good' })
+    const store = createStatisticsStore(storeDir)
     expect((await store.get(traceIdFor('run-a')))?.finished).toBe(true)
+    expect(await store.position()).toMatchObject({ after: 2, pending: [] })
+  })
+
+  test('an unfinished run without news stays pending beside a run read after a new event', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    const server = route.server()
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    route.add('started', 'run-b', startedDocument('run-b', 'w2'))
+    await collectSummaries({ folder, storeDir, server })
+    route.add('started', 'run-b', noiseDocument('run-b', 'w2'))
+    route.requests.length = 0
+
+    const report = await collectSummaries({ folder, storeDir, server })
+
+    expect(report).toMatchObject({ runsRead: 1, unfinished: 1 })
+    expect(route.requests.filter((request) => request.after === 0).map((request) => request.run)).toEqual(['run-b'])
+    const store = createStatisticsStore(storeDir)
+    expect(await store.position()).toMatchObject({ after: 3, pending: ['run-a', 'run-b'] })
+    expect((await store.get(traceIdFor('run-b')))?.pauses).toBe(1)
+  })
+
+  test('a reset server can answer without a summary and the unfinished run stays pending', async () => {
+    const { folder, storeDir } = dirs()
+    const original = fakeRoute()
+    original.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    original.add('span', 'run-a', agentSpanDocument('run-a', 'w2'))
+    await collectSummaries({ folder, storeDir, server: original.server() })
+    const store = createStatisticsStore(storeDir)
+    const traceId = traceIdFor('run-a')
+    const summary = await store.get(traceId)
+    const reset = fakeRoute()
+    reset.add('started', 'run-a', noiseDocument('run-a', 'w3'))
+    const options = { folder, storeDir, server: reset.server() }
+
+    const report = await collectSummaries(options)
+    expect(report).toMatchObject({ runsRead: 1, server: { state: 'read', after: 1 } })
+    expect(await store.get(traceId)).toEqual(summary)
+    expect(await store.position()).toMatchObject({ after: 1, pending: ['run-a'] })
+
+    reset.add('started', 'run-a', startedDocument('run-a', 'w3'))
+    reset.add('span', 'run-a', runSpanDocument('run-a', 'w3'))
+    await collectSummaries(options)
+    expect((await store.get(traceId))?.finished).toBe(true)
+    expect(await store.position()).toMatchObject({ after: 3, pending: [] })
+  })
+
+  function pendingWithLocalStart() {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    const server = route.server()
+    const start = startedDocument('run-a', 'w1')
+    writeFolderFile(folder, 'run-a', 'logs', start)
+    route.add('started', 'run-a', start)
+    route.add('span', 'run-a', agentSpanDocument('run-a', 'w2'))
+    const store = createStatisticsStore(storeDir)
+    return { folder, storeDir, route, server, store, traceId: traceIdFor('run-a') }
+  }
+
+  test('an unfinished run without news is read when its summary is missing despite a local start', async () => {
+    const { folder, storeDir, route, server, store, traceId } = pendingWithLocalStart()
+    await store.savePosition({ route: server.recordsUrl, after: 2, pending: ['run-a'] })
+
+    await collectSummaries({ folder, storeDir, server })
+
+    expect(route.requests).toContainEqual({ after: 0, run: 'run-a', authorization: 'Bearer good' })
+    expect(await store.get(traceId)).toMatchObject({
+      summaryVersion: SUMMARY_VERSION,
+      agentClockMs: { known: true, value: 4000 }
+    })
+    expect(await store.position()).toMatchObject({ after: 2, pending: ['run-a'] })
+  })
+
+  test('an unfinished run without news is read when its summary version is older despite a local start', async () => {
+    const { folder, storeDir, route, server, store, traceId } = pendingWithLocalStart()
+    await collectSummaries({ folder, storeDir, server })
+    const current = (await store.get(traceId)) as RunSummary
+    await store.put({ ...current, summaryVersion: SUMMARY_VERSION - 1 })
+    route.requests.length = 0
+
+    await collectSummaries({ folder, storeDir, server })
+
+    expect(route.requests).toContainEqual({ after: 0, run: 'run-a', authorization: 'Bearer good' })
+    expect(await store.get(traceId)).toEqual(current)
+    expect(await store.position()).toMatchObject({ after: 2, pending: ['run-a'] })
+  })
+
+  test.each(['with the server', 'offline', 'with the server unreachable'])(
+    'an unfinished run without news keeps its server summary when collected %s',
+    async (mode) => {
+      const { folder, storeDir, route, server, store, traceId } = pendingWithLocalStart()
+      await collectSummaries({ folder, storeDir, server })
+      const summary = await store.get(traceId)
+      expect(summary?.agentClockMs).toEqual({ known: true, value: 4000 })
+      const position = await store.position()
+      route.requests.length = 0
+      if (mode === 'with the server unreachable') route.failWith('unreachable')
+
+      const report = await collectSummaries(mode === 'offline' ? { folder, storeDir } : { folder, storeDir, server })
+
+      expect(await store.get(traceId)).toEqual(summary)
+      expect(await store.position()).toEqual(position)
+      expect(route.requests).toEqual(mode === 'offline' ? [] : [{ after: 2, run: null, authorization: 'Bearer good' }])
+      if (mode === 'with the server unreachable') expect(report.server).toMatchObject({ state: 'failed' })
+      if (mode === 'offline') {
+        await collectSummaries({ folder, storeDir, server })
+        expect(route.requests).toEqual([{ after: 2, run: null, authorization: 'Bearer good' }])
+        expect(await store.get(traceId)).toEqual(summary)
+      }
+    }
+  )
+
+  test('an unfinished run without news leaves pending when the local copy finishes it', async () => {
+    const { folder, storeDir, route, server, store, traceId } = pendingWithLocalStart()
+    await collectSummaries({ folder, storeDir, server })
+    writeFolderFile(folder, 'run-a', 'traces', runSpanDocument('run-a', 'w1'))
+    route.requests.length = 0
+
+    await collectSummaries({ folder, storeDir })
+    expect((await store.get(traceId))?.finished).toBe(true)
+    await collectSummaries({ folder, storeDir, server })
+    expect(route.requests).toEqual([{ after: 2, run: null, authorization: 'Bearer good' }])
     expect(await store.position()).toMatchObject({ after: 2, pending: [] })
   })
 
