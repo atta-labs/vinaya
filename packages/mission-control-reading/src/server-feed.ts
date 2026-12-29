@@ -95,7 +95,7 @@ export function causeOf(err: unknown): string {
  * request carries the resolved read headers and nothing else. A refused, failed or malformed answer is a failure whose
  * message names the cause and, for a refused credential, the variable to set — never a value.
  */
-export function createServerFeed(options: ServerFeedOptions): RecordFeed {
+export function createServerFeed(options: ServerFeedOptions): RecordFeed & { hasBufferedRecords(): boolean } {
   const pageSize = Math.max(1, Math.min(options.pageSize ?? RECORDS_PAGE_MAX, RECORDS_PAGE_MAX))
   const stretch = Math.max(0, options.stretch ?? DEFAULT_STRETCH)
   const records = `${options.url}/records`
@@ -191,6 +191,7 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
 
   return {
     kind: 'server',
+    hasBufferedRecords: () => reader?.hasBufferedRecords() ?? false,
     async open() {
       const probe = await get('0', 1)
       const newest = probe.headers.get('vinaya-log-last-seq')

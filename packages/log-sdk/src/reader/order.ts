@@ -207,6 +207,11 @@ export function createOrdering(
     push: (records: OtelRecord[]): Ordered => settle(records, false),
     /** Ends the run's reading: every held record leaves and every missing number is reported. */
     flush: (): Ordered => settle([], true),
+    /** Whether any writer has records waiting behind a missing sequence. */
+    hasBufferedRecords(): boolean {
+      for (const writer of writers.values()) if (writer.held.length > 0) return true
+      return false
+    },
     /** The started events whose span has not arrived. */
     openSpans: (): OtelRecord[] => [...open.values()]
   }

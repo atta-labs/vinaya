@@ -77,6 +77,7 @@ export function recordsBase(serverUrl: string | undefined): string {
 
 type Reading = {
   id: string
+  feed: ReturnType<typeof createServerFeed>
   service: PictureService
   /** When the Log was last read to its newest record; 0 before the first time. */
   readAt: number
@@ -102,13 +103,6 @@ export function createLiveReading({
   let savedAt = Number.NEGATIVE_INFINITY
 
   function newReading(): Reading {
-    const reading: Reading = {
-      id: randomUUID(),
-      readAt: 0,
-      head: 0,
-      position: null,
-      service: null as unknown as PictureService
-    }
     const recordsOnly: FetchLike = async (url, init) => {
       // The reading asks for nothing but this repository's records; anything else never leaves this server.
       if (!url.startsWith(`${base}/records?`)) throw new Error('not the records route')
@@ -119,7 +113,15 @@ export function createLiveReading({
       return response
     }
     const readHeaders = { authorization: `Bearer \${${READ_TOKEN_VARIABLE}}` }
-    reading.service = createPictureService({
+    const feed = createServerFeed({
+      url: base,
+      readHeaders,
+      env,
+      fetchImpl: recordsOnly,
+      stretch: STRETCH,
+      align: ALIGN
+    })
+    const service = createPictureService({
       repositories: [
         {
           root: LIVE_REPOSITORY_ID,
@@ -130,9 +132,9 @@ export function createLiveReading({
       clock,
       keepLeft: FINISHED_KEPT,
       timers: { setInterval: () => null, clearInterval: () => {} },
-      createSource: () =>
-        createServerFeed({ url: base, readHeaders, env, fetchImpl: recordsOnly, stretch: STRETCH, align: ALIGN })
+      createSource: () => feed
     })
+    const reading: Reading = { id: randomUUID(), feed, service, readAt: 0, head: 0, position: null }
     return reading
   }
 
@@ -156,7 +158,7 @@ export function createLiveReading({
   function keepWhole(reading: Reading): void {
     if (!keep || keeping || clock() - savedAt < KEEP_EVERY_MS) return
     // The cursor can reach the head while the SDK is still holding records behind a missing writer sequence.
-    if (reading.position === null || reading.position < reading.head || heldBack(reading) > 0) return
+    if (reading.position === null || reading.position < reading.head || reading.feed.hasBufferedRecords()) return
     const picture = pictureOf(reading)
     if (typeof picture === 'string') return
     keeping = keep
@@ -170,12 +172,9 @@ export function createLiveReading({
       })
   }
 
-  /** Records the Log holds past the opening that the reading has not applied: held back behind one that is missing. */
-  function heldBack(reading: Reading): number {
-    const snapshot = snapshotOf(reading)
-    if (!snapshot || snapshot.status.connection === 'unavailable') return 0
-    const { applied, duplicates, unreadable } = snapshot.diagnostics
-    return reading.head - Number(snapshot.coverage.startPosition ?? 0) - applied - duplicates - unreadable
+  function openingNeedsPoll(reading: Reading): boolean {
+    if (snapshotOf(reading)?.status.connection === 'unavailable') return false
+    return reading.feed.hasBufferedRecords() || (reading.position !== null && reading.position < reading.head)
   }
 
   /** Reads what is new, lets the clock pass, and notes whether the Log was read to its end. */
@@ -185,7 +184,7 @@ export function createLiveReading({
     else {
       // The reader gives a missing record a few reads to arrive before it hands on what follows it. A first picture
       // waits for those, or it would show a task as it stood before them.
-      for (let read = 0; read < SETTLING_READS && heldBack(reading) > 0; read += 1) await reading.service.poll()
+      for (let read = 0; read < SETTLING_READS && openingNeedsPoll(reading); read += 1) await reading.service.poll()
     }
     const live = snapshotOf(reading)?.status.live === true
     // Silence is only judged on a Log that was read: unread, a working task must not turn quiet or dead.

@@ -337,6 +337,33 @@ describe('kept pictures', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
+  it('saves a kept picture when the Log includes a duplicate event under a different scope', async () => {
+    const event = records.find((line) => readOtlpDocument(JSON.parse(line), 'test Log')?.[0]?.eventId)
+    if (!event) throw new Error('expected an event with an identity')
+
+    // The records route stores the scoped document, while the SDK orders and deduplicates by event identity.
+    const copy = JSON.parse(event) as { resourceLogs: Array<{ scopeLogs: Array<{ scope: { name: string } }> }> }
+    const scope = copy.resourceLogs[0]?.scopeLogs[0]?.scope
+    if (!scope) throw new Error('expected an event scope')
+    scope.name = 'another instrumentation scope'
+    const duplicate = JSON.stringify(copy)
+
+    const save = mock(async (_picture: string) => {})
+    const { reading, state, asked } = harness(undefined, { load: async () => null, save })
+    state.records = [...records, duplicate]
+    state.head = state.records.length
+    const first = await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledWith(JSON.stringify(first))
+    expect(asked).toHaveLength(3)
+
+    state.now += 5 * 60_000
+    const second = await reading.picture()
+    await reading.settled()
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(save).toHaveBeenLastCalledWith(JSON.stringify(second))
+  })
+
   it('waits to save a kept picture until a warm read applies records behind a missing writer sequence', async () => {
     const writer = records
       .map((line) => ({ line, record: readOtlpDocument(JSON.parse(line), 'test Log')?.[0] }))
