@@ -7,12 +7,14 @@ import {
   Frame,
   FrameSurface,
   Heading,
+  MissionControlIcon,
   Sheet,
   SheetContent,
   SheetTitle,
   STATUS_TABLE,
   StatePanel,
   type StatePanelState,
+  TerminalCommand,
   Text,
   Toggle,
   ToggleGroup,
@@ -22,6 +24,7 @@ import {
 import { COUNTED_STATES, type CountedState, StateCounts } from '../components/state-counts'
 import { Listening } from '../brain/listening'
 import { ReadingLog } from '../brain/reading-log'
+import { useStill } from '../brain/working-line'
 import { MERGED_SHOWN, type MergedEntry, QuietBoard, WAITING_SHOWN } from './quiet-board'
 import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
 import { KeepPlace } from '../lib/keep-place'
@@ -700,6 +703,37 @@ function mergedOf(
     }))
 }
 
+/** The agents `vinaya build` can start a first task with. */
+const BUILD_AGENTS = ['claude', 'codex'] as const
+
+/** A Log read in full that names no task yet: how to start the first one. The commands are copied, never run. */
+function FirstTask() {
+  const still = useStill()
+  return (
+    <StatePanel
+      state='empty'
+      level={2}
+      mark={
+        <span aria-hidden className='block size-24 text-foreground'>
+          <MissionControlIcon size='fill' still={still} />
+        </span>
+      }
+      title='The Log holds no task yet'
+      action={
+        <div className='flex max-w-full flex-col items-center gap-2'>
+          {BUILD_AGENTS.map((agent) => (
+            <TerminalCommand key={agent} size='sm' command={`vinaya build <document> --agent ${agent}`} />
+          ))}
+        </div>
+      }
+      data-board-empty='no-task-yet'
+    >
+      To start the first one, write what you want in a document and build it with one of these commands. The task
+      appears here by itself.
+    </StatePanel>
+  )
+}
+
 /** The presentational list: the projected picture in, rows out. */
 export function LiveList({
   state: full,
@@ -750,6 +784,12 @@ export function LiveList({
   const quiet = !reading && counts.running === 0 && (QUIET_STATUSES.includes(own.kind) || own.kind === 'source-limited')
   // Nothing received and the Log not read: that is the whole screen, with no count, tab or control over nothing.
   const blank = allRows.length === 0 && !aged && (own.kind === 'disconnected' || own.kind === 'credential-failure')
+  // Every Log in view was read whole and names no task: one screen says how to start, until a task is seen.
+  const unstarted =
+    allRows.length === 0 &&
+    !aged &&
+    own.kind === 'empty' &&
+    Object.values(state.repositories).every((repo) => repo.status.holdsNoTask === true)
   const { paused: motionPaused } = useMotion()
   const [selection, setSelection] = useState<{ repository: string; task: number; open: boolean } | null>(null)
   const drawerTrigger = useRef<HTMLButtonElement>(null)
@@ -805,8 +845,9 @@ export function LiveList({
         data-board-part='board'
         data-unlit=''
       >
+        {unstarted ? <FirstTask /> : null}
         {/* the Console lists the tasks under their states with each state's count, so it needs no count tiles */}
-        {calm || view === 'console' ? null : (
+        {unstarted || calm || view === 'console' ? null : (
           <StateCounts
             counts={counted ? counts : null}
             picked={shown}
@@ -838,7 +879,7 @@ export function LiveList({
             )
           }
         />
-        {calm ? (
+        {unstarted ? null : calm ? (
           <QuietBoard
             status={aged ? 'aged-off' : own.kind}
             now={now}

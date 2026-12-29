@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect, type LogHandle } from '@attalabs/vinaya-log-sdk'
@@ -430,20 +439,49 @@ describe('a repository with no logs.otlp follows every run in its Log folder', (
     expect(tasksOf(b)).toEqual([22, 23])
   })
 
-  test('a missing or unreadable folder is a stated source failure, and its path is never in the words', async () => {
-    const folder = logFolder()
-    const missing = boot([folderRepository(folder.repoDir)], createRealSourceFactory())
-    await missing.service.start()
-    expect(missing.snapshot().status).toEqual({
-      live: false,
-      connection: 'unavailable',
-      reason: "the repository's Log folder does not exist: no run has been recorded on this machine yet."
-    })
-    // The folder appears: the next read opens it.
-    await writeRun(folder, 31)
-    await missing.service.poll()
-    expect(tasksOf(missing)).toEqual([31])
+  const EMPTY_AND_LIVE = { live: true, connection: 'live' as const, reason: null, holdsNoTask: true as const }
 
+  test('no Log folder yet: the repository opens live, with no reason, and holds no task yet', async () => {
+    const folder = logFolder()
+    const b = boot([folderRepository(folder.repoDir)], createRealSourceFactory())
+    await b.service.start()
+    expect(b.snapshot().status).toEqual(EMPTY_AND_LIVE)
+    expect(b.snapshot().coverage.complete).toBe(true)
+    await b.service.poll()
+    expect(b.snapshot().status).toEqual(EMPTY_AND_LIVE)
+  })
+
+  test('no Log folder yet: the first run that appears is on the board at the next read, and the mark is gone', async () => {
+    const folder = logFolder()
+    const b = boot([folderRepository(folder.repoDir)], createRealSourceFactory())
+    await b.service.start()
+    b.events.length = 0
+    await writeRun(folder, 31)
+    await b.service.poll()
+    expect(tasksOf(b)).toEqual([31])
+    expect(b.snapshot().status).toEqual({ live: true, connection: 'live', reason: null })
+    const changed = b.events.find((e) => e.type === 'changed')
+    expect(changed?.snapshot.status.holdsNoTask).toBeUndefined()
+  })
+
+  test('no Log folder yet, then one that is removed after a run was read from it, is a failure', async () => {
+    const folder = logFolder()
+    const b = boot([folderRepository(folder.repoDir)], createRealSourceFactory())
+    await b.service.start()
+    await writeRun(folder, 31)
+    await b.service.poll()
+    rmSync(folder.repoDir, { recursive: true })
+    await b.service.poll()
+    expect(b.snapshot().status).toEqual({
+      live: false,
+      connection: 'reconnecting',
+      reason: "the repository's Log folder no longer exists, though it was read before."
+    })
+    expect(tasksOf(b)).toEqual([31])
+  })
+
+  test('no Log folder yet is not the answer for a path that is no folder: a failure, without the path in the words', async () => {
+    const folder = logFolder()
     const notAFolder = join(folder.root, 'a-file')
     writeFileSync(notAFolder, 'x')
     const unreadable = boot([folderRepository(notAFolder)], createRealSourceFactory())
@@ -451,6 +489,82 @@ describe('a repository with no logs.otlp follows every run in its Log folder', (
     expect(unreadable.snapshot().status.connection).toBe('unavailable')
     expect(unreadable.snapshot().status.reason).toBe("the repository's Log folder cannot be read (ENOTDIR).")
     expect(unreadable.snapshot().status.reason).not.toContain(folder.root)
+    expect(unreadable.snapshot().status.holdsNoTask).toBeUndefined()
+  })
+
+  const chatSession = async (folder: ReturnType<typeof logFolder>) => {
+    const chat = connect({
+      runId: 'chat-unmarked',
+      repository: 'acme/widgets',
+      repoRoot: join(folder.root, 'repo'),
+      runtimeDir: join(folder.root, 'runtime'),
+      destination: { folder: folder.logs },
+      workflow: 'vibe',
+      processName: 'claude-code'
+    })
+    chat.agent.sent({ seat: 'main', model: 'opus' })
+    chat.agent.returned({ outcome: 'done' })
+    await chat.shutdown()
+  }
+
+  test('a Log with only chat sessions holds no task yet', async () => {
+    const folder = logFolder()
+    await chatSession(folder)
+    const b = boot([folderRepository(folder.repoDir)], createRealSourceFactory())
+    await b.service.start()
+    expect(b.snapshot().diagnostics.applied).toBeGreaterThan(0)
+    expect(b.snapshot().status).toEqual(EMPTY_AND_LIVE)
+    expect(repositoryView('r', b.snapshot()).status).toEqual(EMPTY_AND_LIVE)
+  })
+
+  test('a record naming a task with no row ends the claim that the Log holds no task yet, and says so', async () => {
+    const folder = logFolder()
+    const b = boot([folderRepository(folder.repoDir)], createRealSourceFactory())
+    await b.service.start()
+    b.events.length = 0
+    const chat = connect({
+      runId: 'chat-marked',
+      repository: 'acme/widgets',
+      repoRoot: join(folder.root, 'repo'),
+      runtimeDir: join(folder.root, 'runtime'),
+      destination: { folder: folder.logs },
+      workRef: '9',
+      workflow: 'vibe',
+      processName: 'claude-code'
+    })
+    chat.agent.sent({ seat: 'main', model: 'opus' })
+    await chat.shutdown()
+    await b.service.poll()
+    expect(tasksOf(b)).toEqual([])
+    expect(b.events.map((e) => e.type)).toEqual(['status'])
+    expect(b.events[0]?.snapshot.status.holdsNoTask).toBeUndefined()
+  })
+
+  test('a Log read in part never claims that it holds no task yet', async () => {
+    const folder = logFolder()
+    await chatSession(folder)
+    await writeRun(folder, 32)
+    for (const file of readdirSync(folder.repoDir)) {
+      if (file.startsWith('run-32-')) utimesSync(join(folder.repoDir, file), 1_000, 1_000)
+    }
+    const b = boot([folderRepository(folder.repoDir)], createRealSourceFactory({ recentRuns: 1 }))
+    await b.service.start()
+    expect(tasksOf(b)).toEqual([])
+    expect(b.snapshot().coverage.complete).toBe(false)
+    expect(b.snapshot().status.holdsNoTask).toBeUndefined()
+  })
+
+  test('a Log with a run file that cannot be read never claims that it holds no task yet', async () => {
+    const folder = logFolder()
+    await writeRun(folder, 33)
+    const files = readdirSync(folder.repoDir).map((file) => join(folder.repoDir, file))
+    for (const file of files) chmodSync(file, 0o000)
+    const b = boot([folderRepository(folder.repoDir)], createRealSourceFactory())
+    await b.service.start()
+    expect(b.snapshot().status.holdsNoTask).toBeUndefined()
+    await b.service.poll()
+    expect(b.snapshot().status.holdsNoTask).toBeUndefined()
+    for (const file of files) chmodSync(file, 0o600)
   })
 })
 
