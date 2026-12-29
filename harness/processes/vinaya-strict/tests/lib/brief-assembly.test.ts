@@ -1287,16 +1287,24 @@ describe('step0InstallCommand', () => {
   }
 
   it('names the package manager whose lockfile the repository commits', () => {
-    withFiles(['bun.lock'], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
-    withFiles(['bun.lockb'], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
-    withFiles(['package-lock.json'], (d) => expect(step0InstallCommand(d)).toBe('npm ci'))
-    withFiles(['pnpm-lock.yaml'], (d) => expect(step0InstallCommand(d)).toBe('pnpm install --frozen-lockfile'))
-    withFiles(['yarn.lock'], (d) => expect(step0InstallCommand(d)).toBe('yarn install --frozen-lockfile'))
+    const withLock = (lock: string, expected: string): void =>
+      withFiles(['package.json', lock], (d) => expect(step0InstallCommand(d)).toBe(expected))
+    withLock('bun.lock', 'bun install --frozen-lockfile --silent')
+    withLock('bun.lockb', 'bun install --frozen-lockfile --silent')
+    withLock('package-lock.json', 'npm ci')
+    withLock('pnpm-lock.yaml', 'pnpm install --frozen-lockfile')
+    withLock('yarn.lock', 'yarn install --frozen-lockfile')
   })
 
-  it('keeps the Bun install for a repository with no lockfile, and prefers Bun when both are committed', () => {
-    withFiles([], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
-    withFiles(['bun.lock', 'package-lock.json'], (d) =>
+  it('says nothing to install for a folder with no package.json, whatever else it holds', () => {
+    withFiles([], (d) => expect(step0InstallCommand(d)).toBeNull())
+    withFiles(['Cargo.toml', 'Cargo.lock'], (d) => expect(step0InstallCommand(d)).toBeNull())
+    withFiles(['bun.lock'], (d) => expect(step0InstallCommand(d)).toBeNull())
+  })
+
+  it('keeps the Bun install for a package.json with no lockfile, and prefers Bun when both are committed', () => {
+    withFiles(['package.json'], (d) => expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent'))
+    withFiles(['package.json', 'bun.lock', 'package-lock.json'], (d) =>
       expect(step0InstallCommand(d)).toBe('bun install --frozen-lockfile --silent')
     )
   })

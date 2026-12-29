@@ -153,6 +153,34 @@ describe('the live check’s parts', () => {
     }
   })
 
+  for (const manifest of [false, true]) {
+    const title = manifest
+      ? 'installs the live checkout of a head that has a package.json'
+      : 'starts no install for the live checkout of a head with no package.json'
+    it(title, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'vinaya-live-manifest-'))
+      const repo = join(root, 'repo')
+      const marker = join(root, 'installed')
+      try {
+        const git = (...args: string[]): string =>
+          execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+            encoding: 'utf8'
+          }).trim()
+        execFileSync('git', ['init', '-q', repo])
+        writeFileSync(join(repo, manifest ? 'package.json' : 'Cargo.toml'), '{}\n')
+        git('add', '.')
+        git('commit', '-q', '-m', 'head')
+
+        const checkout = await prepareRealLiveCheckout(repo, git('rev-parse', 'HEAD'), { install: ['touch', marker] })
+        if (!('cwd' in checkout)) throw new Error(`no checkout: ${checkout.error}`)
+        expect(existsSync(marker)).toBe(manifest)
+        checkout.dispose()
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+  }
+
   it('reads the pass count off a Bun or Vitest summary, or none', () => {
     expect(passCountOf(' 12 pass\n 0 fail\n')).toBe(12)
     expect(passCountOf('Tests  3 passed (3)')).toBe(3)
