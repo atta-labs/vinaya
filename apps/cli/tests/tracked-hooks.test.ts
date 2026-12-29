@@ -96,6 +96,7 @@ function realishDoctorDeps(repoRoot: () => string, overrides: Partial<DoctorDeps
     detectRepo: async () => ({ repoRoot: repoRoot(), owner: 'acme', repo: 'widget' }),
     ghAuthStatus: async () => ({ authenticated: true, detail: 'ok' }),
     branchProtectionConfigured: async () => null,
+    readGitHub: async () => undefined,
     hookDirFor: resolveHookDir,
     readHooksPath: readCoreHooksPath,
     nodeVersion: () => 'v99.0.0',

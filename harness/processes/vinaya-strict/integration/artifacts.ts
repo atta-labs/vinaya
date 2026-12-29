@@ -22,6 +22,7 @@
 
 import { LABELS, type LabelKey } from '../tools/task-contract/forge/labels'
 import { VERDICT_MARKER_SOURCE } from '../tools/task-contract/verdict-extraction'
+import { GATE_TRIGGER_NOTE } from './gate-trigger-policy.js'
 import { WAIVER_LABEL_REVIEW } from '../tools/task-contract/waiver-label'
 import { DOC_OWNERS_PATH } from '../tools/doc-owners'
 import { resolveDoctrineRoot } from '../tools/doctrine/resolve-doctrine'
@@ -924,7 +925,7 @@ ${pullRequestReadStep({ name: 'Read the pull request over REST', prNumber: '${{ 
           HAS_VERDICT=$(jq '[.[][] | (.body // "") | select((. / "\\n") | any(test("${verdictMarkerForJq}")))] | length > 0' "$RAW/pull-comments.json")
           HAS_WAIVER_LABEL=$(jq '[.labels[].name == "${WAIVER_LABEL_REVIEW}"] | any' "$RAW/pull.json")
           if [ "$HAS_VERDICT" != "true" ] && [ "$HAS_WAIVER_LABEL" != "true" ]; then
-            echo "No VERDICT: comment and no ${WAIVER_LABEL_REVIEW} label yet on PR #$PR_NUMBER - nothing to evaluate. Holding the gate red without building until a reviewer posts a verdict or a principal applies the waiver." >&2
+            echo "No VERDICT: comment and no ${WAIVER_LABEL_REVIEW} label yet on PR #$PR_NUMBER - nothing to evaluate. Holding the gate red without building until a reviewer posts a verdict or a principal applies the waiver. A pull request made by hand gets its two reviews with 'vinaya vibe ship'." >&2
             exit 1
           fi
       - uses: actions/checkout@v4
@@ -2376,7 +2377,9 @@ account opens and merges the pull requests: the code host refuses an account's
 approval of its own pull request, and Vinaya's reviews are comments, so they
 never count as an approval. The required "${REVIEW_GATE_CHECK_RUN_NAME}" check still holds
 the merge. A pull request made without Vinaya's reviews passes it by the
-${WAIVER_LABEL_REVIEW} label.`
+${WAIVER_LABEL_REVIEW} label.
+
+${GATE_TRIGGER_NOTE}`
 
 // Workflow files run with elevated trust — vinaya-review.yml's
 // pull_request_target boundary loads them from THIS branch, not the PR's,
