@@ -45,6 +45,7 @@ describe('preflight', () => {
   it('answers help after other words for a command with its own usage', () => {
     expect(preflight('build', ['doc.md', '--help']).kind).toBe('help')
     expect(preflight('pause', ['--lift', '--help']).kind).toBe('help')
+    expect(preflight('brain', ['install', '--help']).kind).toBe('run')
   })
 
   it('points the removed studio command at brain', () => {

@@ -22,6 +22,8 @@ export function commandHelp(name: string): string | null {
     lines.push('', 'OPTIONS')
     for (const flag of command.flags) lines.push(row('  ', flag.flag, flag.description))
   }
+  // The arguments a command takes are told only in these paragraphs.
+  for (const paragraph of command.details ?? []) lines.push('', paragraph)
   return `${lines.join('\n')}\n`
 }
 

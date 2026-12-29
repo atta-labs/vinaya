@@ -74,8 +74,9 @@ export function preflight(command: string, args: readonly string[], cwd: string 
   const { name, rest } = commandName(command, args)
   const asksHelp = rest.includes('--help') || rest.includes('-h')
   if (asksHelp) {
-    // A command with its own usage prints it only when help is the one word after it; its parser refuses the rest.
-    if (OWN_HELP.has(name) && rest.length === 1) return { kind: 'run' }
+    // A command with its own usage prints it only when help is the one word after it, and its parser refuses the
+    // rest. `brain` also reads help after its own subcommands.
+    if (OWN_HELP.has(name) && (rest.length === 1 || name === 'brain')) return { kind: 'run' }
     if (GROUPS.has(name)) return { kind: 'group-help', group: name }
     const text = commandHelp(name)
     return text === null ? { kind: 'run' } : { kind: 'help', text }
