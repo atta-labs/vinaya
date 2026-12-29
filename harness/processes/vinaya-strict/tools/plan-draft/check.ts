@@ -23,7 +23,9 @@
  * draft.
  */
 
+import { execFileSync } from 'node:child_process'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
+import { labelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import { listTrackedFiles, readFileAtRevision } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import {
   type CollisionPeers,
@@ -38,6 +40,7 @@ import {
   type TaskIssueValidationDeps,
   validateRenderedBriefForIssue
 } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import { LABEL_NAMESPACE, trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels'
 import {
   classifyEdge,
   extractSection,
@@ -70,6 +73,7 @@ export const CHECK_DRAFT_CYCLE = 'plan-draft-cycle'
 export const CHECK_DRAFT_DEFERRED = 'plan-draft-deferred-fact'
 export const CHECK_DRAFT_SCOPE = 'plan-draft-scope'
 export const CHECK_DRAFT_DATA_SOURCES = 'plan-draft-data-sources'
+export const CHECK_DRAFT_LABEL = 'plan-draft-label'
 export const CHECK_DRAFT_CONFLICT_LIST = 'plan-draft-conflict-list'
 
 const RETRY = 'plan_draft_check'
@@ -93,6 +97,8 @@ export type DraftCheckDeps = {
   gate?: Partial<TaskIssueValidationDeps>
   /** The open task Issues and pull requests compared against; defaults to the forge read. */
   readPeers?: (allTrackedFiles: string[], retryCommand: string) => FetchCollisionPeersResult
+  /** Whether a label exists in this repository. Throws if the read fails. */
+  readLabel?: (name: string) => boolean
   /** Where a task's Milestone comes from; `null` reads none, so the bare task-number edge check has no Milestone to read. Defaults to the label-driven lookup publication uses. */
   milestoneSource?: MilestoneSource | null
   /** The checkout the revision is read from; defaults to the working directory. */
@@ -100,6 +106,68 @@ export type DraftCheckDeps = {
 }
 
 const blocks = (e: CheckError): boolean => e.severity !== 'warning'
+
+/** Resolve the repository in the publishing checkout. The staged clone only carries origin. */
+function repositoryLabelReader(cwd: string): (name: string) => boolean {
+  const gh = (args: string[]) => execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  let target: { repo: string; host: string } | undefined
+  let canListLabels = false
+  return (name) => {
+    if (target === undefined) {
+      const repo = JSON.parse(gh(['repo', 'view', '--json', 'nameWithOwner,url'])) as {
+        nameWithOwner: string
+        url: string
+      }
+      target = { repo: repo.nameWithOwner, host: new URL(repo.url).hostname }
+    }
+    const { repo, host } = target
+    const exists = labelExists(repo, name, (args) => gh([...args, '--hostname', host]))
+    if (!exists && !canListLabels) {
+      // A 404 can conceal the repository or insufficient access to its labels.
+      gh(['api', `repos/${repo}/labels?per_page=1`, '--hostname', host])
+      canListLabels = true
+    }
+    return exists
+  }
+}
+
+/** Cache label reads for one check, including reads of suggested names. */
+function labelReader(read: NonNullable<DraftCheckDeps['readLabel']>): (name: string) => boolean {
+  const cache = new Map<string, boolean>()
+  return (name) => {
+    const known = cache.get(name)
+    if (known !== undefined) return known
+    try {
+      const exists = read(name)
+      cache.set(name, exists)
+      return exists
+    } catch (error) {
+      const reason =
+        (error as { stderr?: string } | null)?.stderr?.trim() ||
+        (error instanceof Error ? error.message : String(error))
+      throw new Error(`Could not read repository label \`${name}\`: ${reason}`)
+    }
+  }
+}
+
+function labelFindings(task: DraftTask, own: string | null, exists: (name: string) => boolean): CheckError[] {
+  if (task.issue !== null) return []
+  const findings: CheckError[] = []
+  for (const name of new Set(task.labels)) {
+    if (name === own || exists(name)) continue
+    const prefixed = `${LABEL_NAMESPACE}${name}`
+    const suggestion =
+      !name.startsWith(LABEL_NAMESPACE) && exists(prefixed) ? ` The repository has \`${prefixed}\`.` : ''
+    findings.push(
+      makeCheckError(
+        CHECK_DRAFT_LABEL,
+        `${label(task.number)} uses label \`${name}\`, which does not exist in the repository.${suggestion}`,
+        'Use a label that exists in the repository or remove the label, then submit the draft again.'
+      )
+    )
+  }
+  return findings
+}
 
 // --- edges and cycles ------------------------------------------------------------
 
@@ -554,12 +622,16 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
   const milestoneSource: MilestoneSource | undefined =
     deps.milestoneSource === undefined ? { kind: 'create', ghArgs: [] } : (deps.milestoneSource ?? undefined)
 
+  const cwd = deps.cwd ?? process.cwd()
+  const exists = labelReader(deps.readLabel ?? repositoryLabelReader(cwd))
   const staged = await inStagedRevision(
     draft.revision,
     async () => {
       const tasks: TaskFindings[] = []
       const proposals: CheckError[] = []
+      const own = draft.singleIssue === true ? null : trancheLabel(draft.tranche)
       for (const task of ordered) {
+        const labels = labelFindings(task, own, exists)
         const issue = publishedIssueOf(draft, task)
         const collected = await captureRefusal(() =>
           collectTaskIssueErrors(
@@ -578,7 +650,11 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
         const found = collected.ok ? collected.value.errors : collected.errors
         tasks.push({
           task: task.number,
-          findings: [...found.filter((e) => !isDeferredToTask(e)), ...dataSourcesFindings(task, issue.labels)]
+          findings: [
+            ...found.filter((e) => !isDeferredToTask(e)),
+            ...dataSourcesFindings(task, issue.labels),
+            ...labels
+          ]
         })
       }
       const cross = [
@@ -590,7 +666,7 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
       ]
       return { tasks, cross }
     },
-    deps.cwd
+    cwd
   )
 
   if (!staged.ok) {

@@ -40,6 +40,39 @@ function servePrincipalsConfig(): () => void {
   }
 }
 
+function serveRepositoryLabels(checkout: string, canList: boolean): () => void {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-check-labels-'))
+  const path = process.env.PATH
+  writeFileSync(
+    join(dir, 'gh'),
+    `#!${process.execPath}
+const args = process.argv.slice(2)
+if (args[0] === 'repo' && args[1] === 'view') {
+  const owner = process.cwd() === ${JSON.stringify(checkout)} ? 'upstream' : 'fork'
+  console.log(JSON.stringify({ nameWithOwner: owner + '/sample', url: 'https://github.example/' + owner + '/sample' }))
+} else if (args[0] === 'api' && args[1]?.startsWith('repos/upstream/sample/labels') && args[3] === 'github.example') {
+  if (args[1].endsWith('/vinaya%2Ftier%3A1') || (${canList} && args[1].endsWith('?per_page=1'))) {
+    console.log('{}')
+  } else {
+    console.error('gh: Not Found (HTTP 404)')
+    process.exit(1)
+  }
+} else {
+  const run = Bun.spawnSync(['gh', ...args], { env: { ...process.env, PATH: ${JSON.stringify(path)} } })
+  process.stdout.write(run.stdout)
+  process.stderr.write(run.stderr)
+  process.exit(run.exitCode)
+}
+`,
+    { mode: 0o755 }
+  )
+  process.env.PATH = `${dir}:${path ?? ''}`
+  return () => {
+    process.env.PATH = path
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 const PINNED = ['src/a.ts', 'src/b.ts', 'src/c.ts']
 
 function taskBody(
@@ -114,6 +147,7 @@ const draftOf = (revision: string, tasks: Bodies, scope: PlanDraft['scope'] = []
 /** The write gate's groups that need live forge state, replaced by nothing published. */
 const OFFLINE: DraftCheckDeps = {
   milestoneSource: null,
+  readLabel: () => true,
   gate: { runIssueChecks: async () => [] },
   readPeers: () => ({ ok: true, value: { peers: [], capHit: false } })
 }
@@ -127,6 +161,86 @@ describe('the draft check', () => {
   let before = ''
   let repo: string | undefined
   let github: string | undefined
+
+  it('refuses a label the repository lacks and suggests the prefixed name for each affected task', async () => {
+    const draft = draftOf(revision, [{ pins: ['src/a.ts'] }, { pins: ['src/d.ts'] }, { pins: ['src/e.ts'] }])
+    draft.tasks = draft.tasks.map((task) =>
+      task.number === 3 ? { ...task, issue: 73, labels: ['published-only'] } : { ...task, labels: ['tier:1'] }
+    )
+    const reads: string[] = []
+    const deps = {
+      ...OFFLINE,
+      readLabel: (name: string) => {
+        reads.push(name)
+        return name === 'vinaya/tier:1'
+      }
+    }
+    const report = await checkDraft(draft, deps)
+    const missing = report.tasks
+      .flatMap((task) => task.findings)
+      .filter((finding) => finding.check === 'plan-draft-label')
+    expect(missing.map((finding) => finding.message)).toEqual([
+      expect.stringContaining('task 1'),
+      expect.stringContaining('task 2')
+    ])
+    for (const { message } of missing) {
+      expect(message).toContain('`tier:1`')
+      expect(message).toContain('`vinaya/tier:1`')
+    }
+    expect(report.blocking).toBe(true)
+    expect(reads).toEqual(['tier:1', 'vinaya/tier:1'])
+  })
+
+  it('leaves the plan’s own tranche label the repository has yet to create unread', async () => {
+    const draft = draftOf(revision, [{}])
+    draft.tasks = draft.tasks.map((task) => ({ ...task, labels: ['vinaya/tranche:sample-plan'] }))
+    const reads: string[] = []
+    const deps = {
+      ...OFFLINE,
+      readLabel: (name: string) => {
+        reads.push(name)
+        return false
+      }
+    }
+    const report = await checkDraft(draft, deps)
+    expect(report.blocking).toBe(false)
+    expect(reads).toEqual([])
+  })
+
+  it('throws with the reason when a label the repository holds could not be read', async () => {
+    const draft = draftOf(revision, [{}])
+    draft.tasks = draft.tasks.map((task) => ({ ...task, labels: ['tier:1'] }))
+    const deps = {
+      ...OFFLINE,
+      readLabel: () => {
+        throw new Error('forge read timed out')
+      }
+    }
+    await expect(checkDraft(draft, deps)).rejects.toThrow('forge read timed out')
+    expect((await checkDraft(draft, OFFLINE)).blocking).toBe(false)
+  })
+
+  for (const canList of [true, false]) {
+    it(`checks labels against the publishing repository when label access is ${canList ? 'available' : 'hidden'}`, async () => {
+      const cwd = process.cwd()
+      const restoreLabels = serveRepositoryLabels(cwd, canList)
+      try {
+        const draft = draftOf(revision, [{}])
+        draft.tasks = draft.tasks.map((task) => ({ ...task, labels: ['tier:1'] }))
+        const { readLabel: _injected, ...deps } = OFFLINE
+        const checked = checkDraft(draft, { ...deps, cwd })
+        if (canList) {
+          expect((await checked).tasks[0]?.findings).toContainEqual(
+            expect.objectContaining({ check: 'plan-draft-label', message: expect.stringContaining('`vinaya/tier:1`') })
+          )
+        } else {
+          await expect(checked).rejects.toThrow('gh: Not Found (HTTP 404)')
+        }
+      } finally {
+        restoreLabels()
+      }
+    })
+  }
 
   beforeEach(() => {
     const tmp = mkdtempSync(join(tmpdir(), 'vinaya-check-fixture-'))

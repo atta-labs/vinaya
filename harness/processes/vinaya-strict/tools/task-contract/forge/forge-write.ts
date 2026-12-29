@@ -2347,21 +2347,22 @@ export function runGhWriteOutcome(
 ): { ok: true; url: string } | { ok: false; errors: CheckError[]; cause: unknown } {
   const { finalArgs, cleanup } = resolveShippableArgs(ghArgs, bodyResult)
   try {
-    const out = execFileSync('gh', [...ghCmd, ...finalArgs], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+    const out = execFileSync('gh', [...ghCmd, ...finalArgs], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     const url = out.trim()
     recordForgeWritten({ action: ghWriteAction(ghCmd), target: url || UNKNOWN_WRITE_TARGET })
     return { ok: true, url }
   } catch (cause) {
+    const failure = cause as { stderr?: string; status?: number | null; signal?: string | null; code?: string } | null
+    const reason =
+      failure?.stderr?.trim() ||
+      failure?.code ||
+      failure?.signal ||
+      (failure?.status != null ? `exit status ${failure.status}` : 'no error detail was returned')
+    const message = `The forge write failed: ${reason}`
     return {
       ok: false,
-      cause,
-      errors: [
-        makeCheckError(
-          'forge-write',
-          `\`gh ${ghCmd.join(' ')}\` failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-          'Check `gh auth status` and network, then re-run the command.'
-        )
-      ]
+      cause: new Error(message),
+      errors: [makeCheckError('forge-write', message, 'Address the reason the forge gave, then re-run the command.')]
     }
   } finally {
     cleanup()
@@ -2376,7 +2377,6 @@ export function runGhWrite(
   quiet = false
 ): void {
   const r = runGhWriteOutcome(ghCmd, ghArgs, bodyResult)
-  // The exiting form keeps its old behaviour: a failed `gh` throws its raw error.
   if (!r.ok) throw r.cause
   if (quiet) return
   const url = r.url

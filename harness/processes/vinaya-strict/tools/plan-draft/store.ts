@@ -9,10 +9,34 @@
  */
 
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import { type PlanDraft, parsePlanDraft } from './draft'
 
 const DRAFT_FILE = 'draft.json'
+
+/** Exclusive across processes, released by SQLite even when the owner exits without closing. */
+export function takePlanLock(
+  runtimeDir: string,
+  tranche: string,
+  use: 'build' | 'correction' | 'write'
+): (() => void) | null {
+  const scope = { plan: tranche }
+  ensureRunDir(runPath(runtimeDir, scope, { area: 'task' }), runtimeDir)
+  const path = runPath(runtimeDir, scope, { area: 'task', file: `${use}-lock.sqlite` })
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
+  const database = new DatabaseSync(path)
+  try {
+    database.exec('BEGIN IMMEDIATE')
+  } catch (error) {
+    database.close()
+    // Node reports SQLite's result as errcode, while Bun uses the named SQLite code.
+    const { errcode, code } = error as { errcode?: number; code?: string }
+    if (errcode === 5 || code === 'SQLITE_BUSY') return null
+    throw error
+  }
+  return () => database.close()
+}
 
 /** The one file holding the draft of `tranche`. */
 export function draftFilePath(runtimeDir: string, tranche: string): string {

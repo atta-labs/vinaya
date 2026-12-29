@@ -74,9 +74,11 @@ type World = {
   /** What the fakes answer. */
   answers: {
     checkFindings: string[]
+    checkError: string | null
     reviewFindings: { task: number | null; question: number; resolution: string; needsPerson?: boolean }[]
     batchError: string | null
     publishError: string | null
+    writeBeforeRefusal: boolean
     plannerFails: boolean
     approveRefusal: string | null
     roundsAllowed: number
@@ -97,9 +99,11 @@ function world(over: Partial<BuildDeps> = {}): World {
   const judged: (string | undefined)[] = []
   const answers: World['answers'] = {
     checkFindings: [],
+    checkError: null,
     reviewFindings: [],
     batchError: null,
     publishError: null,
+    writeBeforeRefusal: true,
     plannerFails: false,
     approveRefusal: null,
     roundsAllowed: 3
@@ -125,7 +129,8 @@ function world(over: Partial<BuildDeps> = {}): World {
           const refusal = (...messages: string[]) =>
             ({ ok: false, message: messages[0] as string, findings: messages }) as const
           if (tool === 'plan_draft_submit') {
-            const parsed = parsePlanDraft(args)
+            const { expectedFingerprint: _expected, ...draftInput } = args
+            const parsed = parsePlanDraft(draftInput)
             if (!parsed.ok) return refusal(...parsed.errors)
             plan.draft = parsed.draft
             return { ok: true, result: { fingerprint: draftFingerprint(parsed.draft) } }
@@ -134,6 +139,7 @@ function world(over: Partial<BuildDeps> = {}): World {
           const fingerprint = draftFingerprint(draft)
           if (tool === 'plan_draft_read') return { ok: true, result: { draft, fingerprint } }
           if (tool === 'plan_draft_check') {
+            if (answers.checkError !== null) return { ok: false, message: answers.checkError }
             return answers.checkFindings.length > 0
               ? refusal(...answers.checkFindings)
               : { ok: true, result: { fingerprint, warnings: [] } }
@@ -179,9 +185,9 @@ function world(over: Partial<BuildDeps> = {}): World {
           if (tool === 'plan_publish') {
             if (!principal.has(fingerprint) && !configuration.has(fingerprint)) return refusal('not approved')
             const pending = draft.tasks.filter((t) => t.issue === null)
-            // A refused publication has written its first task and stopped.
+            // A refused publication can stop before or after writing the first task.
             if (answers.publishError !== null) {
-              const written = pending[0]
+              const written = answers.writeBeforeRefusal ? pending[0] : undefined
               if (written !== undefined) {
                 writes.push(written.number)
                 plan.draft = {
@@ -1218,7 +1224,7 @@ describe('build corrects its own plan', () => {
     expect(rounds(w)).toBe(0)
   })
 
-  it('revises nothing with the key off, for a stranger, or once publication began', async () => {
+  it('revises nothing with the key off or for a stranger', async () => {
     for (const over of [{}, { loadTrustAnchor: on, readActor: () => 'someone' }]) {
       const w = world(over)
       w.answers.reviewFindings = [finding]
@@ -1227,15 +1233,230 @@ describe('build corrects its own plan', () => {
       expect(planners(w)).toBe(1)
       rmSync(join(root, 'runtime'), { recursive: true })
     }
-    const w = turnedOn()
-    w.answers.publishError = 'the forge could not be reached'
-    await first(w)
-    w.answers.checkFindings = ['task 1: no Surface']
-    const draft = w.plan.draft as PlanDraft
-    w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\nedited` })) }
-    expect((await first(w)).message).toContain('task 1: no Surface')
-    expect(planners(w)).toBe(1)
   })
+
+  const missingLabel = 'task 1 uses label tier:1, which does not exist'
+
+  async function refusedPublication(w: World, wroteIssue = false) {
+    w.answers.publishError = 'label tier:1 was not found'
+    w.answers.writeBeforeRefusal = wroteIssue
+    expect((await first(w)).message).toContain(w.answers.publishError)
+    expect(recordOf().publishing).toBe(true)
+    w.answers.publishError = null
+    w.answers.checkFindings = [missingLabel]
+  }
+
+  it('corrects a configuration-approved plan after a publication that wrote no Issue', async () => {
+    const w = turnedOn()
+    revising(w, () => {
+      w.answers.checkFindings = []
+    })
+    await refusedPublication(w)
+    expect(w.writes).toEqual([])
+    w.calls.length = 0
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('started')
+    expect(w.calls).toEqual([
+      'dispatch revision withheld=plan_approve,plan_publish',
+      'plan_review_start',
+      'plan_approve by=configuration',
+      'plan_publish',
+      `batch ${TRANCHE} codex`
+    ])
+    expect(w.prompts[1]).toContain(missingLabel)
+    expect(w.writes).toEqual([1, 2])
+  })
+
+  it('refuses another build during publication and can correct after publication stops', async () => {
+    const w = turnedOn()
+    const startSeat = w.deps.planner
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    let pause = true
+    w.deps.planner = (...args) => {
+      const seat = startSeat(...args)
+      return {
+        ...seat,
+        call: async (tool, input) => {
+          if (tool === 'plan_publish' && pause) {
+            pause = false
+            entered.resolve()
+            await finish.promise
+          }
+          return seat.call(tool, input)
+        }
+      }
+    }
+    revising(w, () => {
+      w.answers.checkFindings = []
+    })
+    w.answers.publishError = 'label was missing'
+    w.answers.writeBeforeRefusal = false
+    const publishing = first(w)
+    await entered.promise
+    w.answers.checkFindings = [missingLabel]
+    try {
+      const competing = await first(w)
+      expect(competing.kind).toBe('refused')
+      expect(competing.message).toContain('already running')
+      expect(revisions(w)).toBe(0)
+    } finally {
+      finish.resolve()
+    }
+    expect((await publishing).kind).toBe('refused')
+    w.answers.publishError = null
+    expect((await first(w)).kind).toBe('started')
+    expect(revisions(w)).toBe(1)
+    expect(w.writes).toEqual([1, 2])
+  })
+
+  it('keeps the approval message with the key off after a publication that wrote no Issue', async () => {
+    const w = turnedOn()
+    await refusedPublication(w)
+    let reads = 0
+    w.deps.loadTrustAnchor = () => {
+      reads++
+      return null
+    }
+    w.answers.checkError = 'the check should not run'
+    w.calls.length = 0
+    const result = await first(w)
+    expect(result).toEqual({
+      kind: 'stopped',
+      message: `The plan \`${TRANCHE}\` is approved and not fully published yet. To finish, run:\n  vinaya build --approve ${recordOf().fingerprint}`
+    })
+    expect(w.calls).toEqual([])
+    expect(reads).toBe(1)
+  })
+
+  it('never revises a plan with a recorded Issue number', async () => {
+    const w = turnedOn()
+    await refusedPublication(w, true)
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(missingLabel)
+    expect(revisions(w)).toBe(0)
+    expect(w.writes).toEqual([1])
+  })
+
+  it('never revises a plan with an Issue only the code host knows about', async () => {
+    const w = turnedOn()
+    await refusedPublication(w)
+    w.deps.trancheHasIssues = () => true
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(missingLabel)
+    expect(revisions(w)).toBe(0)
+    expect(w.writes).toEqual([])
+  })
+
+  it('never revises a plan when the Issue read fails', async () => {
+    const w = turnedOn()
+    await refusedPublication(w)
+    w.deps.trancheHasIssues = () => {
+      throw new Error('Issue lookup timed out')
+    }
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('Issue lookup timed out')
+    expect(revisions(w)).toBe(0)
+  })
+
+  it('never revises a plan the Principal approved', async () => {
+    const w = world()
+    await first(w)
+    const seat = w.deps.planner(work, 'codex')
+    await seat.call('plan_approve', { tranche: TRANCHE })
+    seat.close()
+    w.deps.loadTrustAnchor = on
+    w.answers.checkFindings = [missingLabel]
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(missingLabel)
+    expect(revisions(w)).toBe(0)
+    expect(w.writes).toEqual([])
+  })
+
+  for (const protection of ['Principal approval', 'forge-only Issue', 'unreadable Issue list']) {
+    it(`never rebinds a stored draft with ${protection}`, async () => {
+      const w = turnedOn()
+      await refusedPublication(w)
+      const original = { ...(w.plan.draft as PlanDraft), reviewQuestionVersion: 'earlier-version' }
+      w.plan.draft = original
+      if (protection === 'Principal approval') {
+        const seat = w.deps.planner(work, 'codex')
+        await seat.call('plan_approve', { tranche: TRANCHE })
+        seat.close()
+      } else {
+        w.deps.trancheHasIssues = () => {
+          if (protection === 'unreadable Issue list') throw new Error('Issue lookup timed out')
+          return true
+        }
+      }
+      const result = await first(w)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain(protection === 'unreadable Issue list' ? 'Issue lookup timed out' : missingLabel)
+      expect(w.plan.draft).toBe(original)
+      expect(revisions(w)).toBe(0)
+      expect(w.writes).toEqual([])
+    })
+  }
+
+  it('never revises a plan after a check that could not run', async () => {
+    const w = turnedOn()
+    await refusedPublication(w)
+    w.answers.checkError = 'Could not read repository label tier:1: forge read timed out'
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('could not run')
+    expect(result.message).toContain(w.answers.checkError)
+    expect(result.message).not.toContain('blocking finding')
+    expect(result.message).not.toContain('Revise the stored plan')
+    expect(revisions(w)).toBe(0)
+  })
+
+  it('rechecks before resuming an interrupted correction after publication was refused', async () => {
+    const w = turnedOn()
+    revising(w, (n) => {
+      if (n === 1) return 'interrupted'
+      w.answers.checkFindings = []
+    })
+    await refusedPublication(w)
+    expect((await first(w)).message).toContain('The Planner dispatch on codex failed')
+    expect(recordOf().checkCorrections).toBe(1)
+    w.answers.checkError = 'label lookup timed out'
+    expect((await first(w)).message).toContain('label lookup timed out')
+    expect(revisions(w)).toBe(1)
+    w.answers.checkError = null
+    const resumed = await first(w)
+    expect(resumed.kind, resumed.message).toBe('started')
+    expect(revisions(w)).toBe(2)
+    expect(rounds(w)).toBe(2)
+    expect(recordOf().checkCorrections).toBe(1)
+    expect(w.writes).toEqual([1, 2])
+  })
+
+  for (const changed of [false, true]) {
+    it(`continues a clean plan after an interrupted correction ${changed ? 'changed the draft' : 'left the draft intact'}`, async () => {
+      const w = turnedOn()
+      revising(w, () => {
+        if (changed) {
+          const draft = w.plan.draft as PlanDraft
+          w.plan.draft = { ...draft, tasks: draft.tasks.map((task) => ({ ...task, labels: ['vinaya/tier:1'] })) }
+        }
+        return 'interrupted'
+      })
+      await refusedPublication(w)
+      expect((await first(w)).message).toContain('The Planner dispatch on codex failed')
+      w.answers.checkFindings = []
+      const result = await first(w)
+      expect(result.kind, result.message).toBe('started')
+      expect(revisions(w)).toBe(1)
+      expect(rounds(w)).toBe(changed ? 2 : 1)
+      expect(recordOf().revising).toBeUndefined()
+      expect(w.writes).toEqual([1, 2])
+    })
+  }
 })
 
 describe('a document with a long file name', () => {

@@ -142,6 +142,23 @@ const DRAFT = {
 }
 
 describe('the plan draft tools', () => {
+  it('binds each correction submission to the last draft the correcting seat wrote', async () => {
+    const fingerprints: (string | undefined)[] = []
+    const ops = stubOps({
+      submitPlanDraft: (_draft, expected) => {
+        fingerprints.push(expected)
+        return { ok: true, tranche: DRAFT.tranche, fingerprint: 'sha256:next', tasks: 1 }
+      }
+    })
+    const handlers = plannerToolHandlers(ops, { tranche: DRAFT.tranche, fingerprint: 'sha256:original' })
+    const submit = (input: unknown) => handlers.plan_draft_submit(input, { caller: null })
+    expect((await submit({ ...DRAFT, tranche: 'other-plan' })).ok).toBe(false)
+    expect((await handlers.plan_draft_from_issues({ tranche: DRAFT.tranche }, { caller: null })).ok).toBe(false)
+    expect((await submit({ ...DRAFT, expectedFingerprint: 'sha256:override' })).ok).toBe(true)
+    expect((await submit(DRAFT)).ok).toBe(true)
+    expect(fingerprints).toEqual(['sha256:original', 'sha256:next'])
+  })
+
   it('plan_draft_submit hands a whole draft to the store and returns its fingerprint', async () => {
     const ops = stubOps()
     const r = await call(ops, 'plan_draft_submit', DRAFT)
@@ -294,6 +311,20 @@ describe('the plan draft check and preview tools', () => {
       expect((r.result as { fingerprint: string }).fingerprint).toBe('sha256:abc')
       expect((r.result as { warnings: unknown[] }).warnings).toHaveLength(1)
     }
+  })
+
+  it('reports a check that could not run as infrastructure without findings', async () => {
+    const reason = 'Could not read repository label `vinaya/tier:1`: forge read timed out'
+    const answer = await call(
+      stubOps({
+        checkPlanDraft: async () => {
+          throw new Error(reason)
+        }
+      }),
+      'plan_draft_check',
+      { tranche: 'sample-plan' }
+    )
+    expect(answer).toEqual({ ok: false, error: { kind: 'infrastructure', message: reason } })
   })
 
   it('plan_draft_check refuses an absent draft, naming the check and the fix', async () => {

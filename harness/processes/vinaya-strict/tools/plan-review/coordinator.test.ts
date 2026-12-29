@@ -180,6 +180,40 @@ const statusOf = (h: ReturnType<typeof harness>) => {
 }
 
 describe('starting a round', () => {
+  test('serializes the final review state read and write with Principal approval', async () => {
+    const draft = makeDraft()
+    writePlanDraft(runtimeDir, draft)
+    const h = harness()
+    expect((await h.start()).ok).toBe(true)
+    const input = { tranche: draft.tranche, fingerprint: draftFingerprint(draft) }
+    const approve = () => approvePlanReview(h.deps(), input)
+    h.answer({ tasks: [] })
+    const launch = h.deps().launch as RoundLauncher
+    let reads = 0
+    const next = harness({
+      launch: async (session) => {
+        // Approval can proceed while the reviewer is running.
+        expect(approve().ok).toBe(true)
+        return launch(session)
+      },
+      readDraft: (tranche) => {
+        if (++reads === 2) {
+          // A contender in the final read/write window must retry.
+          expect(approve()).toMatchObject({
+            ok: false,
+            findings: [{ recovery: 'Retry approval once the active operation ends.' }]
+          })
+        }
+        return readPlanDraft(runtimeDir, tranche)
+      }
+    })
+    const result = await next.start()
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(reads).toBe(2)
+    expect(statusOf(next)).toMatchObject({ roundsSpent: 2, principalApproved: true })
+    expect(approve().ok).toBe(true)
+  })
+
   test('is refused when no draft is stored', async () => {
     const h = harness()
     const outcome = await h.start()

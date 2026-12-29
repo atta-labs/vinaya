@@ -29,7 +29,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
 import {
   identityOf,
   isSameProcessAlive,
@@ -48,6 +47,7 @@ import {
   type PlanDraft,
   resolveDraftEdges
 } from '@harness/workflow/tools/plan-draft/draft.js'
+import { takePlanLock } from '@harness/workflow/tools/plan-draft/store.js'
 import type { ReviewStatus, StoredFinding } from '@harness/workflow/tools/plan-review/coordinator.js'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
@@ -65,6 +65,7 @@ import {
   dispatchPlanner,
   git,
   plannerDoctrineCommand,
+  planTrancheHasIssues,
   type PlannerSeatClient,
   readForgeLogin,
   refusalText,
@@ -123,6 +124,8 @@ type BuildRecord = {
   fingerprint?: string
   /** True from just before the first publication, so a task that already holds an Issue is known to be this command's. */
   publishing?: boolean
+  /** An approved round whose draft needed correction and must be reviewed again. */
+  reviewAfterCorrection?: number
   /** The Issue of each task, once every task is published. */
   issues?: { task: number; issue: number }[]
   /** The process of the batch the command last started, and which batch answered when it was not the plan's own. */
@@ -140,6 +143,7 @@ type Revision = {
   /** The review rounds spent when the correction began: a round spent since makes the findings out of date. */
   round: number
   findings: string[]
+  source?: 'check'
 }
 
 /**
@@ -168,10 +172,7 @@ const LIVE: BuildDeps = {
   readActor: readForgeLogin,
   principals: () => resolveTrustedPrincipals(),
   loadTrustAnchor: liveTrustAnchor(),
-  trancheHasIssues: (tranche) =>
-    ghApiGet<unknown[]>(
-      `repos/{owner}/{repo}/issues?state=all&per_page=1&labels=${encodeURIComponent(trancheLabel(tranche))}`
-    ).length > 0,
+  trancheHasIssues: planTrancheHasIssues,
   loadBatch: () => import('./batch-run.js'),
   startBatch: async (tranche, agent, publishedIssues) => {
     let handle: BatchHandle | undefined
@@ -431,7 +432,7 @@ async function planDocument(deps: BuildDeps, doc: Document, tranche: string, age
  * own draft, or one a person revised without it. The review then reads the document itself, never the Planner's
  * account of it, and the fingerprint covers it.
  */
-async function bindDocument(seat: PlannerSeatClient, record: BuildRecord, text: string) {
+async function bindDocument(deps: BuildDeps, seat: PlannerSeatClient, record: BuildRecord, text: string) {
   const { tranche } = record
   const stored = await readDraft(seat, tranche)
   if (stored === null)
@@ -447,8 +448,19 @@ async function bindDocument(seat: PlannerSeatClient, record: BuildRecord, text: 
     )
   }
   if (draft.scopeDocument === text && draft.reviewQuestionVersion === PLAN_REVIEW_QUESTION_VERSION) return draft
+  const status = await readReviewStatus(seat, tranche)
+  if (status.principalApproved || hasPublishedIssues(deps, draft)) {
+    const stopped = `The plan \`${tranche}\` is already approved by the Principal or has published Issues, so its stored document and review version cannot be updated by build`
+    const checked = await checkWholePlan(seat, tranche)
+    return refuse(checked.ok ? `${stopped}.` : refusalText(stopped, checked))
+  }
   const bound = { ...draft, scopeDocument: text, reviewQuestionVersion: PLAN_REVIEW_QUESTION_VERSION }
-  await callPlanner(seat, 'plan_draft_submit', bound, `Storing the plan \`${tranche}\` with its document was refused`)
+  await callPlanner(
+    seat,
+    'plan_draft_submit',
+    { ...bound, expectedFingerprint: stored.fingerprint },
+    `Storing the plan \`${tranche}\` with its document was refused`
+  )
   return bound
 }
 
@@ -501,6 +513,34 @@ async function revisePlan(
   revision: Revision
 ): Promise<PlanDraft> {
   const { tranche } = record
+  const release = takePlanLock(deps.runtimeDir(), tranche, 'correction')
+  if (!release) return refuse(`The plan \`${tranche}\` is being corrected or published. Retry when it finishes.`)
+  try {
+    return await runCorrection(deps, seat, record, draft, text, revision)
+  } finally {
+    release()
+  }
+}
+
+async function runCorrection(
+  deps: BuildDeps,
+  seat: PlannerSeatClient,
+  record: BuildRecord,
+  draft: PlanDraft,
+  text: string,
+  revision: Revision
+): Promise<PlanDraft> {
+  const { tranche } = record
+  const current = await readDraft(seat, tranche)
+  if (current === null || current.fingerprint !== draftFingerprint(draft)) {
+    return refuse(`The stored plan \`${tranche}\` changed before correction. Run build again to check it.`)
+  }
+  const status = await readReviewStatus(seat, tranche)
+  if (status.principalApproved || hasPublishedIssues(deps, current.draft)) {
+    return refuse(
+      `The plan \`${tranche}\` gained Principal approval or published Issues before correction.\n${revision.findings.join('\n')}`
+    )
+  }
   const prompt = buildRevisionPrompt({
     doctrineCommand: deps.doctrineCommand(),
     draft,
@@ -513,12 +553,12 @@ async function revisePlan(
   writeRecord(deps, record)
   deps.out(`The Planner revises the plan \`${tranche}\` on ${record.agent}.`)
   try {
-    await dispatchPlanner(deps, record.agent, prompt)
+    await dispatchPlanner(deps, record.agent, prompt, { tranche, fingerprint: current.fingerprint })
   } finally {
     record.planning = null
     writeRecord(deps, record)
   }
-  const revised = await bindDocument(seat, record, text)
+  const revised = await bindDocument(deps, seat, record, text)
   delete record.revising
   writeRecord(deps, record)
   if (draftFingerprint(revised) === revision.from) {
@@ -560,7 +600,42 @@ const againCommand = ({ document, agent }: BuildRecord): string =>
   `vinaya build ${/\s/.test(document) ? JSON.stringify(document) : document} --agent ${agent}`
 
 /** A reviewed plan: the text the command stops with, and the approval the draft already carries. */
-type Reviewed = { waiting: string; fingerprint: string; principal: boolean; configurationRound: number | null }
+type Reviewed = {
+  waiting: string
+  fingerprint: string
+  principal: boolean
+  configurationRound: number | null
+  automaticHold?: BuildResult
+}
+
+async function readReviewStatus(seat: PlannerSeatClient, tranche: string): Promise<ReviewStatus> {
+  const reading = await callPlanner(
+    seat,
+    'plan_review_status',
+    { tranche },
+    `The review of \`${tranche}\` could not be read`
+  )
+  return reading.status as ReviewStatus
+}
+
+async function checkWholePlan(seat: PlannerSeatClient, tranche: string) {
+  const answer = await seat.call('plan_draft_check', { tranche })
+  if (!answer.ok && (answer.findings ?? []).length === 0) {
+    refuse(`The whole-plan check of \`${tranche}\` could not run: ${answer.message}`)
+  }
+  return answer
+}
+
+function hasPublishedIssues(deps: BuildDeps, draft: PlanDraft): boolean {
+  if (draft.tasks.some((task) => task.issue !== null)) return true
+  try {
+    return deps.trancheHasIssues(draft.tranche)
+  } catch (error) {
+    return refuse(
+      `Could not read the Issues of \`${draft.tranche}\` to decide whether its plan can be revised: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+}
 
 /**
  * Checks the plan as a whole and has it reviewed when no review judged it yet; refuses with every finding. With the key
@@ -576,14 +651,15 @@ async function checkAndReview(
   const { tranche } = record
   const again = `run \`${againCommand(record)}\` again; no second Planner starts.`
   const revise = `Revise the stored plan with the Planner's tools, then ${again}`
-  let draft = await bindDocument(seat, record, text)
+  let draft = await bindDocument(deps, seat, record, text)
   const blocked = (findings: readonly StoredFinding[]) =>
     `The plan review of \`${tranche}\` has blocking findings, so nothing waits for approval:\n${findings.map(findingLine).join('\n')}\n${revise}`
-  /** Refuses with `stopped` unless this run may revise the plan by itself: never one whose publication began. */
-  const mayRevise = (stopped: string): void => {
-    if (record.publishing === true) refuse(stopped)
+  /** A plan is revisable only while it has neither the Principal's approval nor an Issue. */
+  const mayRevise = (status: ReviewStatus, stopped: string): void => {
+    if (status.principalApproved || draft.tasks.some((task) => task.issue !== null)) refuse(stopped)
     const held = stopUnlessAllowed(deps, stopped)
     if (held !== null) refuse(held.message)
+    if (hasPublishedIssues(deps, draft)) refuse(stopped)
   }
   /** Whether the limit allows one more correction; a correction of a check finding spends no round of its own. */
   const withinLimit = (status: ReviewStatus): boolean =>
@@ -591,60 +667,75 @@ async function checkAndReview(
 
   let fingerprint = ''
   while (true) {
-    const reading = await callPlanner(
-      seat,
-      'plan_review_status',
-      { tranche },
-      `The review of \`${tranche}\` could not be read`
-    )
-    const status = reading.status as ReviewStatus
+    const status = await readReviewStatus(seat, tranche)
+    let check: ReturnType<typeof checkWholePlan> | undefined
+    const readCheck = () => (check ??= checkWholePlan(seat, tranche))
     const interrupted = record.revising
     if (interrupted !== undefined) {
-      if (status.roundsSpent !== interrupted.round || record.publishing === true) {
+      if (
+        status.roundsSpent !== interrupted.round ||
+        status.principalApproved ||
+        draft.tasks.some((task) => task.issue !== null)
+      ) {
         delete record.revising
         writeRecord(deps, record)
       } else if (stopUnlessAllowed(deps, '') === null) {
-        draft = await revisePlan(deps, seat, record, draft, text, interrupted)
-        continue
+        const current = await readCheck()
+        const checkDriven = interrupted.source === 'check' || record.reviewAfterCorrection === interrupted.round
+        if (checkDriven && current.ok) {
+          delete record.revising
+          if (draftFingerprint(draft) === interrupted.from) delete record.reviewAfterCorrection
+          writeRecord(deps, record)
+        } else if (!hasPublishedIssues(deps, draft)) {
+          const revision =
+            checkDriven && !current.ok
+              ? { ...interrupted, findings: (current.findings ?? []).map((finding) => `- ${finding}`) }
+              : interrupted
+          draft = await revisePlan(deps, seat, record, draft, text, revision)
+          continue
+        }
       }
     }
-    if (status.approved && (status.principalApproved || status.configurationApproved)) {
+    const alreadyApproved = status.approved && (status.principalApproved || status.configurationApproved)
+    const waiting = alreadyApproved
+      ? `The plan \`${tranche}\` is approved and not fully published yet. To finish, run:\n  vinaya build --approve ${status.fingerprint}`
+      : null
+    const automaticHold = waiting !== null && !status.principalApproved ? stopUnlessAllowed(deps, waiting) : null
+    const checked = waiting === null || (!status.principalApproved && automaticHold === null) ? await readCheck() : null
+    if (waiting !== null && checked?.ok !== false) {
       // The review and the approval may both have been given through the tools: `--approve` finds a plan by its record.
       record.fingerprint = status.fingerprint
       writeRecord(deps, record)
-      const waiting = [
-        `The plan \`${tranche}\` is approved and not fully published yet. To finish, run:`,
-        `  vinaya build --approve ${status.fingerprint}`
-      ].join('\n')
       return {
         waiting,
         fingerprint: status.fingerprint,
         principal: status.principalApproved,
-        configurationRound: status.configurationRound ?? null
+        configurationRound: status.configurationRound ?? null,
+        ...(automaticHold === null ? {} : { automaticHold })
       }
     }
-    const checked = await seat.call('plan_draft_check', { tranche })
-    if (!checked.ok) {
+    if (checked !== null && !checked.ok) {
+      const findings = checked.findings ?? []
       const stopped = refusalText(
         `The plan \`${tranche}\` has a blocking finding in its whole-plan check, so it was not reviewed. ${revise} What it found`,
         checked
       )
-      // Only a refusal that lists findings is a finding of the check: a tool server that cannot answer lists none.
-      const findings = checked.findings ?? []
-      if (findings.length === 0 || !withinLimit(status)) refuse(stopped)
-      mayRevise(stopped)
+      if (!withinLimit(status)) refuse(stopped)
+      mayRevise(status, stopped)
       deps.out(`The whole-plan check of \`${tranche}\` has ${counted(findings.length)}.`)
       record.checkCorrections = (record.checkCorrections ?? 0) + 1
+      if (status.approved) record.reviewAfterCorrection = status.roundsSpent
       draft = await revisePlan(deps, seat, record, draft, text, {
         from: draftFingerprint(draft),
         round: status.roundsSpent,
-        findings: findings.map((f) => `- ${f}`)
+        findings: findings.map((f) => `- ${f}`),
+        source: 'check'
       })
       continue
     }
-    fingerprint = String(checked.result.fingerprint)
-    if (status.approved) break
-    const judged = status.roundsSpent > 0 && !status.stale
+    fingerprint = checked === null ? status.fingerprint : String(checked.result.fingerprint)
+    if (status.approved && record.reviewAfterCorrection !== status.roundsSpent) break
+    const judged = status.roundsSpent > 0 && !status.stale && !status.approved
     const granted = status.decisions.some(
       (d) =>
         d.fingerprint === status.fingerprint && d.choice === 'allow_one_more' && d.afterRounds === status.roundsSpent
@@ -653,7 +744,7 @@ async function checkAndReview(
     if (judged && !granted) {
       const stopped = blocked(status.openFindings)
       if (status.openFindings.some((f) => f.needsPerson) || !withinLimit(status)) refuse(stopped)
-      mayRevise(stopped)
+      mayRevise(status, stopped)
       draft = await revisePlan(deps, seat, record, draft, text, {
         from: status.fingerprint,
         round: status.roundsSpent,
@@ -678,8 +769,9 @@ async function checkAndReview(
       break
     }
     // A run that may revise goes on: the next pass judges the round just stored. Any other stops with its findings.
-    mayRevise(blocked(open))
+    mayRevise(status, blocked(open))
   }
+  delete record.reviewAfterCorrection
   record.fingerprint = fingerprint
   writeRecord(deps, record)
   // Nothing is carried for a plan reviewed just now: `plan_approve` answers with an approval that is there already.
@@ -708,6 +800,26 @@ function publishedStanding(record: BuildRecord): string {
 async function buildDocument(deps: BuildDeps, path: string, agent: Agent): Promise<BuildResult> {
   const doc = readDocument(deps, path)
   const { name: tranche, full } = trancheNameOf(doc.id)
+  return withBuildLock(deps, tranche, () => buildTranche(deps, doc, agent, tranche, full))
+}
+
+async function withBuildLock<T>(deps: BuildDeps, tranche: string, run: () => Promise<T>): Promise<T> {
+  const release = takePlanLock(deps.runtimeDir(), tranche, 'build')
+  if (!release) return refuse(`A build of \`${tranche}\` is already running. Retry when it finishes.`)
+  try {
+    return await run()
+  } finally {
+    release()
+  }
+}
+
+async function buildTranche(
+  deps: BuildDeps,
+  doc: Document,
+  agent: Agent,
+  tranche: string,
+  full: string
+): Promise<BuildResult> {
   // A shortened name another document holds leaves this one no name that fits: the refusal says so.
   const limit = tranche === full ? '' : `${labelLimit(full)} Its shortened name \`${tranche}\` is taken. `
   let record = readRecord(recordPath(deps, tranche))
@@ -758,7 +870,7 @@ async function buildDocument(deps: BuildDeps, path: string, agent: Agent): Promi
     return stopUnlessAllowed(deps, publishedStanding(own)) ?? startPublished(deps, own, againCommand(own))
   }
   const reviewed = await withSeat(deps, own.agent, (seat) => checkAndReview(deps, seat, own, doc.text))
-  return stopUnlessAllowed(deps, reviewed.waiting) ?? goOn(deps, own, reviewed)
+  return reviewed.automaticHold ?? stopUnlessAllowed(deps, reviewed.waiting) ?? goOn(deps, own, reviewed)
 }
 
 const heldBack = (waiting: string, why: string): BuildResult => ({
@@ -838,12 +950,15 @@ async function publishPlan(
         `The plan \`${tranche}\` changed since the fingerprint ${fingerprint} was printed: run \`${againCommand(record)}\` again to have it checked and reviewed.`
       )
     }
-    await callPlanner(
-      seat,
-      'plan_draft_check',
-      { tranche },
-      `The plan \`${tranche}\` has a blocking finding in its whole-plan check, so nothing was published`
-    )
+    const checked = await checkWholePlan(seat, tranche)
+    if (!checked.ok) {
+      refuse(
+        refusalText(
+          `The plan \`${tranche}\` has a blocking finding in its whole-plan check, so nothing was published`,
+          checked
+        )
+      )
+    }
     record.publishing = true
     writeRecord(deps, record)
     const issues = await approveAndPublish(seat, tranche, fingerprint, `the plan \`${tranche}\``, {
@@ -876,9 +991,15 @@ async function approveBuild(deps: BuildDeps, fingerprint: string): Promise<Build
     )
   }
   refuseUnlessPrincipal(deps, 'a plan')
-  const again = `vinaya build --approve ${fingerprint}`
-  if (record.issues === undefined) await publishPlan(deps, record, fingerprint, { again, approve: true, follow: false })
-  return startPublished(deps, record, again)
+  return withBuildLock(deps, record.tranche, async () => {
+    const current = readRecord(recordPath(deps, record.tranche))
+    if (current?.fingerprint !== fingerprint)
+      return refuse('The plan changed before approval. Run build again to check it.')
+    const again = `vinaya build --approve ${fingerprint}`
+    if (current.issues === undefined)
+      await publishPlan(deps, current, fingerprint, { again, approve: true, follow: false })
+    return startPublished(deps, current, again)
+  })
 }
 
 /** Starts the batch of a published plan and records it; `again` is the command that continues a failed start. */

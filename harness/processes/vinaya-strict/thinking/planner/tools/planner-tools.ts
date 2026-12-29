@@ -212,7 +212,18 @@ const DraftFromIssuesInput = z
   })
 const DraftCheckInput = DraftReadInput
 const DraftPreviewInput = z.object({ tranche: z.string().min(1), task: issueNumber.optional() }).strict()
-const PublishInput = z.object({ tranche: z.string().min(1), tasks: z.array(issueNumber).min(1).optional() }).strict()
+const PublishInput = z
+  .object({
+    tranche: z.string().min(1),
+    tasks: z.array(issueNumber).min(1).optional(),
+    fingerprint: z.string().min(1).optional()
+  })
+  .strict()
+const DraftSubmitInput = z
+  .object({ expectedFingerprint: z.string().min(1).optional() })
+  .passthrough()
+  .transform(({ expectedFingerprint, ...draft }) => ({ draft, expectedFingerprint }))
+  .pipe(z.object({ draft: PlanDraftSchema, expectedFingerprint: z.string().optional() }))
 const ReviewStartInput = DraftReadInput
 const ReviewStatusInput = DraftReadInput
 const ReviewApproveInput = z
@@ -537,7 +548,10 @@ export const PLANNER_TOOL_INPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<str
     required: ['mode', 'body'],
     additionalProperties: false
   },
-  plan_draft_submit: DRAFT_JSON_SCHEMA,
+  plan_draft_submit: {
+    ...DRAFT_JSON_SCHEMA,
+    properties: { ...DRAFT_JSON_SCHEMA.properties, expectedFingerprint: str }
+  },
   plan_draft_from_issues: {
     type: 'object',
     properties: {
@@ -620,6 +634,7 @@ export const PLANNER_TOOL_INPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<str
     type: 'object',
     properties: {
       tranche: { ...str, description: 'The tranche slug of the stored, approved draft to publish.' },
+      fingerprint: { ...str, description: 'When present, publish only this fingerprint.' },
       tasks: {
         type: 'array',
         items: issueSchema,
@@ -909,7 +924,7 @@ export type PlannerOperations = {
   editDocumentation: (input: DocumentationEditInput) => Promise<DocumentationOutcome>
   printIssueSurface: (args: string[]) => SurfaceOutcome
   renderBrief: (input: BriefAddress) => Promise<BriefOutcome>
-  submitPlanDraft: (input: unknown) => DraftSubmitOutcome
+  submitPlanDraft: (input: unknown, expectedFingerprint?: string) => DraftSubmitOutcome
   draftPlanFromIssues: (input: { tranche?: string; issue?: number }) => DraftSubmitOutcome
   readPlanDraft: (tranche: string) => DraftReadOutcome
   checkPlanDraft: (tranche: string) => Promise<DraftCheckOutcome>
@@ -918,7 +933,7 @@ export type PlannerOperations = {
   planReviewStatus: (tranche: string) => StatusOutcome
   decidePlanReview: (input: { tranche: string; fingerprint: string; choice: DecisionChoice }) => DecideOutcome
   approvePlanReview: (input: { tranche: string; fingerprint: string; by?: 'configuration' }) => ApproveOutcome
-  publishPlan: (input: { tranche: string; tasks?: readonly number[] }) => Promise<PublishOutcome>
+  publishPlan: (input: { tranche: string; tasks?: readonly number[]; fingerprint?: string }) => Promise<PublishOutcome>
 }
 
 export const realPlannerOperations: PlannerOperations = {
@@ -928,7 +943,7 @@ export const realPlannerOperations: PlannerOperations = {
   editDocumentation: (input) => editDocumentation(input),
   printIssueSurface,
   renderBrief: (input) => renderBrief(input),
-  submitPlanDraft: (input) => submitPlanDraft(input),
+  submitPlanDraft: (input, expectedFingerprint) => submitPlanDraft(input, undefined, expectedFingerprint),
   draftPlanFromIssues: (input) => draftPlanFromIssues(input),
   readPlanDraft: (tranche) => readStoredPlanDraft(tranche),
   checkPlanDraft: (tranche) => checkStoredPlanDraft(tranche),
@@ -1004,7 +1019,8 @@ function guarded<S extends z.ZodTypeAny>(
 
 /** The handler of each Planner tool, over the library operations given. */
 export function plannerToolHandlers(
-  ops: PlannerOperations = realPlannerOperations
+  ops: PlannerOperations = realPlannerOperations,
+  correction?: { tranche: string; fingerprint: string }
 ): Record<PlannerToolName, SeatHandler<unknown>> {
   return {
     task_issue_create: guarded(CreateInput, (v) =>
@@ -1108,16 +1124,26 @@ export function plannerToolHandlers(
       }
       return succeeded({ brief: outcome.brief, waiting: outcome.waiting })
     }),
-    plan_draft_submit: guarded(PlanDraftSchema, (v) => {
-      const outcome = ops.submitPlanDraft(v)
+    plan_draft_submit: guarded(DraftSubmitInput, ({ draft, expectedFingerprint }) => {
+      if (correction && draft.tranche !== correction.tranche) {
+        return refused([
+          finding('plan-draft', 'This correction belongs to another tranche.', `Submit only ${correction.tranche}.`)
+        ])
+      }
+      const outcome = ops.submitPlanDraft(draft, correction?.fingerprint ?? expectedFingerprint)
       if (!outcome.ok) {
         return refused(
           outcome.errors.map((e) => finding('plan-draft', e, 'Correct the draft, then submit the whole draft again.'))
         )
       }
+      if (correction) correction.fingerprint = outcome.fingerprint
       return succeeded({ tranche: outcome.tranche, fingerprint: outcome.fingerprint, tasks: outcome.tasks })
     }),
     plan_draft_from_issues: guarded(DraftFromIssuesInput, (v) => {
+      if (correction)
+        return refused([
+          finding('plan-draft', 'This seat is correcting a stored draft.', 'Submit the corrected draft instead.')
+        ])
       const outcome = ops.draftPlanFromIssues(v)
       if (!outcome.ok) {
         return refused(

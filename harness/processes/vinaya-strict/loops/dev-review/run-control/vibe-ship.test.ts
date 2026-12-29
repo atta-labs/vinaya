@@ -1307,6 +1307,7 @@ describe('the body vibe ship composes passes the real whole-draft check', () => 
         } as PlanDraft,
         {
           milestoneSource: null,
+          readLabel: (name) => name === 'vinaya/vibe',
           gate: { runIssueChecks: async () => [] },
           readPeers: () => ({ ok: true, value: { peers: [], capHit: false } })
         }
@@ -1367,6 +1368,7 @@ describe('file names in the account no longer stop a ship', () => {
         } as PlanDraft,
         {
           milestoneSource: null,
+          readLabel: (name) => name === 'vinaya/vibe',
           gate: { runIssueChecks: async () => [] },
           readPeers: () => ({ ok: true, value: { peers: [], capHit: false } })
         }

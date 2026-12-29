@@ -33,7 +33,7 @@ Vinaya runs on **the Repo + the Git forge (GitHub/GitLab) + plain git worktrees*
    - branch `task/<tranche>/<n>` exists → in-flight
    - PR open → in-review · review = CHANGES_REQUESTED → changes-requested
    - PR merged → merged · `vinaya/blocked` label → blocked
-   Labels are only `tier:*`, `vinaya/blocked`, `needs:*-input` — never status.
+   The process uses `vinaya/tier:*`, `vinaya/blocked` and `vinaya/needs:*-input`. It derives status from the forge.
 2. **The Repo** = code, specs, and the doctrine tree (`vinaya-strict/`: role docs, contracts, the models, skills), plus the per-role entry points `vinaya init` installs (§11). The source of truth for **governance** — not for the plan, which is a Milestone plus labeled Issues on the forge (§5), and not for live status.
 3. **The task Issue's `vinaya:brief:v1` comment** = the **just-in-time brief** — a task's full execution context, rendered mechanically and posted once, frozen, never hand-written. The PR body carries only the Developer's report (optionally a reference copy of the brief in a collapsed `<details>` block).
 4. **Local filesystem** = orchestration-tool runtime, worktrees, dev servers. Ephemeral, never canonical.
@@ -43,7 +43,7 @@ Conversation logs / thinking are **not** artifacts — never cite them as author
 ## 4. Where the plan / the flow / governance live
 
 - **The plan (backlogs)** → a unit's `specs/`: `specs/<unit>-backlog.md` (per unit / per project) and a repo-level backlog in the root `specs/`. **Out of the flow.** The Planner *may* read it to compose a tranche but the flow never operates on it.
-- **The plan for a batch of work (a tranche)** → the forge: a Milestone plus the Issues carrying its `tranche:<slug>` label, each Issue's body declaring its own `Depends-on` / `Conflicts-with` edges. No file in the repo holds it.
+- **The plan for a batch of work (a tranche)** → the forge: a Milestone plus the Issues carrying its `vinaya/tranche:<slug>` label, each Issue's body declaring its own `Depends-on` / `Conflicts-with` edges. No file in the repo holds it.
 - **The flow + governance (the model)** → the process folder `harness/processes/vinaya-strict/`: the constitution, the role docs, the contracts, the models, the skills. Exists **once**, at the repo root only.
 - **The living state** → forge-native, never the model and never a file: active/blocked/next is derived from Issue/branch/PR state, and completed-work history, lessons, per-project operational state, and ratification items live on the forge.
 - **`roadmap.md` is retired**. Never read or write it.
