@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,7 +15,8 @@ import {
   buildTrancheName,
   liveTrustAnchor,
   plannerVendorEnv,
-  runBuild
+  runBuild,
+  shippedTaskTemplate
 } from './build.js'
 import { BatchHeldDifferentlyError } from './batch-record.js'
 import { draftFilePath, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store.js'
@@ -252,6 +254,7 @@ function world(over: Partial<BuildDeps> = {}): World {
     },
     plannerSeat: () => ({ command: 'serve', args: [], withheldTools: WITHHELD_PLANNER_TOOLS }),
     doctrineCommand: () => 'vinaya doctrine --role planner --print',
+    taskTemplate: shippedTaskTemplate,
     readActor: () => 'principal-login',
     principals: () => ['principal-login'],
     loadTrustAnchor: () => null,
@@ -1052,7 +1055,14 @@ describe('the names and the prompt', () => {
 
   it('keeps a document that holds code fences inside its own fence', () => {
     const text = 'Before\n```\ncode\n```\nafter'
-    const prompt = buildPlannerPrompt({ doctrineCommand: 'd', tranche: 't', revision: 'r', document: 'x.md', text })
+    const prompt = buildPlannerPrompt({
+      doctrineCommand: 'd',
+      tranche: 't',
+      revision: 'r',
+      document: 'x.md',
+      text,
+      template: 'form'
+    })
     expect(prompt).toContain(`\`\`\`\`text\n${text}\n\`\`\`\``)
   })
 
@@ -1903,6 +1913,269 @@ describe('build corrects its own plan', () => {
       expect(w.writes).toEqual([1, 2])
     })
   }
+})
+
+const TEMPLATE_FILE = join(import.meta.dir, '..', '..', '..', 'artifacts', 'templates', 'issue-rationale-template.md')
+const COMPLETE = 'the complete form every task body of the plan is written in'
+const REPAIR = 'lets the Planner correct'
+const BY_HAND = 'A coding agent with the Planner role can correct the stored plan'
+const REFUSED = 'task 1: no Surface'
+
+describe('the Planner gets the task form', () => {
+  const template = readFileSync(TEMPLATE_FILE, 'utf8')
+
+  it('holds the whole template, word for word, in the first prompt and in the correction prompt', async () => {
+    const w = world()
+    w.answers.checkFindings = [REFUSED]
+    await first(w)
+    await first(w)
+    expect(w.prompts).toHaveLength(2)
+    for (const prompt of w.prompts) {
+      expect(prompt).toContain(template)
+      expect(prompt).toContain(COMPLETE)
+      expect(prompt).toContain('no other file of the package is needed')
+    }
+  })
+
+  it('refuses before a Planner starts when the template cannot be read', async () => {
+    const w = world({
+      taskTemplate: () => {
+        throw new Error('ENOENT')
+      }
+    })
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('could not be read, so no Planner starts: ENOENT')
+    expect(planners(w)).toBe(0)
+    expect(existsSync(join(root, 'runtime', 'build', `${TRANCHE}.json`))).toBe(false)
+  })
+})
+
+describe('a second run corrects a refused plan', () => {
+  const on = () => ({ planning: { autoApprove: true } }) as never
+  const recordPath = () => join(root, 'runtime', 'build', `${TRANCHE}.json`)
+  const recordOf = () => JSON.parse(readFileSync(recordPath(), 'utf8'))
+  const CHANGED = `${DOCUMENT}- One more item.\n`
+  const changeDocument = () => writeFileSync(join(work, FILE), CHANGED)
+
+  /** A plan the first run left refused by its whole-plan check; `effect` is what each later Planner does. */
+  async function refused(over: Partial<BuildDeps> = {}) {
+    const w = world(over)
+    w.answers.checkFindings = [REFUSED]
+    const result = await first(w)
+    const effect: { run: () => 'fail' | undefined } = {
+      run: () => {
+        store('corrected')
+        w.answers.checkFindings = []
+        return undefined
+      }
+    }
+    /** What a Planner stores: the plan without the bound document, with `note` in each task. */
+    function store(note: string) {
+      const { scopeDocument: _dropped, ...draft } = w.plan.draft as PlanDraft
+      w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\n${note}` })) }
+    }
+    const dispatch = w.deps.dispatch
+    let started = false
+    w.deps.dispatch = async (...args) => {
+      if (!started && planners(w) === 0) return dispatch(...args)
+      started = true
+      w.calls.push('dispatch correction')
+      w.prompts.push(args[2])
+      return { failureReason: effect.run() === 'fail' ? 'timeout' : undefined } as never
+    }
+    return { w, result, effect, store }
+  }
+
+  it('with automatic approval off: one correction with the findings, and on to the review', async () => {
+    const { w, result } = await refused()
+    expect(result.message).toContain(REPAIR)
+    expect(result.message).toContain(REFUSED)
+    expect(planners(w)).toBe(1)
+    const again = await first(w)
+    expect(again.kind, again.message).toBe('stopped')
+    expect(again.message).toContain('Fingerprint:')
+    expect(planners(w)).toBe(2)
+    expect(w.prompts[1]).toContain(`- ${REFUSED}`)
+    expect(w.calls.filter((call) => call === 'plan_review_start')).toHaveLength(1)
+    expect(recordOf().checkCorrections).toBe(1)
+  })
+
+  it('stops with the findings, and one Planner, when the check still refuses', async () => {
+    const { w, effect, store } = await refused()
+    effect.run = () => {
+      store('still wrong')
+      return undefined
+    }
+    const again = await first(w)
+    expect(again.kind).toBe('refused')
+    expect(again.message).toContain(REFUSED)
+    expect(again.message).toContain(REPAIR)
+    expect(planners(w)).toBe(2)
+  })
+
+  it('corrects with the correction limit used up', async () => {
+    const { w } = await refused()
+    writeFileSync(recordPath(), JSON.stringify({ ...recordOf(), checkCorrections: 3 }))
+    w.deps.loadTrustAnchor = on
+    const again = await first(w)
+    expect(again.kind, again.message).toBe('started')
+    expect(planners(w)).toBe(2)
+    expect(recordOf().checkCorrections).toBe(4)
+  })
+
+  it('starts no correction on the first run with automatic approval off', async () => {
+    const { w, result } = await refused()
+    expect(result.kind).toBe('refused')
+    expect(planners(w)).toBe(1)
+  })
+
+  it('counts a correction once when a restart finds it interrupted', async () => {
+    const { w, effect } = await refused()
+    const fix = effect.run
+    effect.run = () => 'fail'
+    await first(w)
+    expect(recordOf().revising.source).toBe('check')
+    effect.run = fix
+    expect((await first(w)).kind).toBe('stopped')
+    expect(recordOf().checkCorrections).toBe(1)
+    expect(recordOf().revising).toBeUndefined()
+  })
+
+  it('corrects a changed document, binding its new text to the corrected plan', async () => {
+    const { w } = await refused()
+    changeDocument()
+    const again = await first(w)
+    expect(again.kind, again.message).toBe('stopped')
+    expect(planners(w)).toBe(2)
+    expect(w.prompts[1]).toContain('- One more item.')
+    expect(w.plan.draft?.scopeDocument).toBe(CHANGED)
+    expect(w.judged).toEqual([CHANGED])
+    expect(recordOf().sha256).toBe(createHash('sha256').update(CHANGED).digest('hex'))
+  })
+
+  it('leaves the old plan, text and hash when the Planner fails, and corrects again next time', async () => {
+    const { w, effect } = await refused()
+    const { sha256 } = recordOf()
+    const draft = w.plan.draft
+    const fix = effect.run
+    effect.run = () => 'fail'
+    changeDocument()
+    expect((await first(w)).message).toContain('The Planner dispatch on codex failed')
+    expect(w.plan.draft).toEqual(draft as PlanDraft)
+    expect(w.plan.draft?.scopeDocument).toBe(DOCUMENT)
+    expect(recordOf().sha256).toBe(sha256)
+    effect.run = fix
+    const again = await first(w)
+    expect(again.kind, again.message).toBe('stopped')
+    expect(planners(w)).toBe(3)
+    expect(recordOf().checkCorrections).toBe(1)
+  })
+
+  it('binds the new text on the next run when the Planner was cut off after storing the corrected plan', async () => {
+    const { w, effect } = await refused()
+    const fix = effect.run
+    effect.run = () => {
+      fix()
+      return 'fail'
+    }
+    changeDocument()
+    expect((await first(w)).kind).toBe('refused')
+    const again = await first(w)
+    expect(again.kind, again.message).toBe('stopped')
+    expect(planners(w)).toBe(2)
+    expect(w.judged).toEqual([CHANGED])
+  })
+
+  it('says a Planner that changed nothing can be asked again, and keeps the old hash', async () => {
+    const { w, effect } = await refused()
+    const { sha256 } = recordOf()
+    effect.run = () => undefined
+    changeDocument()
+    const again = await first(w)
+    expect(again.kind).toBe('refused')
+    expect(again.message).toContain('unchanged')
+    expect(again.message).toContain(REFUSED)
+    expect(again.message).toContain(REPAIR)
+    expect(recordOf().sha256).toBe(sha256)
+    expect(w.plan.draft?.scopeDocument).toBe(DOCUMENT)
+  })
+
+  for (const passes of [false, true]) {
+    it(`takes a new revision alone as ${passes ? 'a correction when the check then passes' : 'no correction while the check refuses'}`, async () => {
+      const { w, effect } = await refused()
+      const { sha256 } = recordOf()
+      writeFileSync(join(work, 'code.ts'), 'export const one = 2\n')
+      git(work, 'commit', '-am', 'moved')
+      git(work, 'push', 'origin', 'main')
+      effect.run = () => {
+        const { scopeDocument: _dropped, ...draft } = w.plan.draft as PlanDraft
+        w.plan.draft = { ...draft, revision: git(work, 'rev-parse', 'HEAD') }
+        if (passes) w.answers.checkFindings = []
+        return undefined
+      }
+      changeDocument()
+      const again = await first(w)
+      expect(again.kind, again.message).toBe(passes ? 'stopped' : 'refused')
+      expect(again.message.includes('unchanged')).toBe(!passes)
+      expect(recordOf().sha256 === sha256).toBe(!passes)
+      expect(w.judged).toEqual(passes ? [CHANGED] : [])
+    })
+  }
+
+  it('names the current tip to the Planner, and is refused on another commit', async () => {
+    const { w } = await refused()
+    writeFileSync(join(work, 'code.ts'), 'export const one = 2\n')
+    git(work, 'commit', '-am', 'moved')
+    const moved = await first(w)
+    expect(moved.kind).toBe('refused')
+    expect(moved.message).toContain('the remote default branch')
+    expect(planners(w)).toBe(1)
+    git(work, 'push', 'origin', 'main')
+    await first(w)
+    expect(planners(w)).toBe(2)
+    expect(w.prompts[1]).toContain(`with revision \`${git(work, 'rev-parse', 'HEAD')}\`, the current tip`)
+  })
+
+  for (const protection of ['a passing check', 'a review round', 'a Principal approval', 'Issues']) {
+    it(`starts no Planner on a changed document for a plan with ${protection}`, async () => {
+      const w = world()
+      w.answers.checkFindings = protection === 'a passing check' || protection === 'a review round' ? [] : [REFUSED]
+      if (protection === 'a passing check') {
+        // Refused by no check and judged by no round: the review itself could not run.
+        w.answers.reviewError = 'the reviewer did not start'
+      }
+      await first(w)
+      if (protection === 'a review round') w.answers.checkFindings = [REFUSED]
+      if (protection === 'a Principal approval') {
+        const seat = w.deps.planner(work, 'codex')
+        await seat.call('plan_approve', { tranche: TRANCHE })
+        seat.close()
+      }
+      if (protection === 'Issues') w.deps.trancheHasIssues = () => true
+      changeDocument()
+      const again = await first(w)
+      expect(again.kind).toBe('refused')
+      expect(again.message).toContain('changed since the plan')
+      expect(planners(w)).toBe(1)
+    })
+  }
+
+  it('gives the advice for a hand correction on a stop a second run cannot correct', async () => {
+    const w = world()
+    w.answers.reviewFindings = [{ task: 1, question: 2, resolution: 'name a check' }]
+    const reviewed = await first(w)
+    expect(reviewed.message).toContain('name a check')
+    expect(reviewed.message).toContain(BY_HAND)
+    expect(reviewed.message).toContain('save the document under another file name')
+    expect(reviewed.message).not.toContain(REPAIR)
+    w.answers.checkFindings = [REFUSED]
+    const checked = await first(w)
+    expect(checked.message).toContain(REFUSED)
+    expect(checked.message).toContain(BY_HAND)
+    expect(checked.message).not.toContain(REPAIR)
+    expect(planners(w)).toBe(1)
+  })
 })
 
 describe('a document with a long file name', () => {
