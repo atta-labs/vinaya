@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'yaml'
@@ -34,6 +35,12 @@ beforeAll(() => {
     300_000
   )
   if (built.status !== 0) throw new Error(`build failed:\n${built.stdout}\n${built.stderr}`)
+  // The build links the package and its Log SDK to one zod. npm gives each a copy of its own in a project that
+  // already has another zod version, so the SDK's link becomes a real copy of that folder.
+  const sdkZod = join(installed, 'node_modules', '@attalabs', 'vinaya-log-sdk', 'node_modules', 'zod')
+  const sharedZod = realpathSync(sdkZod)
+  rmSync(sdkZod)
+  cpSync(sharedZod, sdkZod, { recursive: true })
   const shipped = spawnSyncBudgeted(
     'bun',
     ['scripts/bundle-doctrine.ts', '--out', installed],
@@ -65,7 +72,13 @@ afterAll(() => {
 })
 
 describe('the Engine runner from an installed package', () => {
-  it('dry-runs from another repository: the process line with the checkout digest, then the flow v2 steps', () => {
+  it('gives the package and its Log SDK a zod each', () => {
+    const zodOf = (packageFolder: string): string =>
+      realpathSync(createRequire(join(packageFolder, 'package.json')).resolve('zod'))
+    expect(zodOf(join(installed, 'node_modules', '@attalabs', 'vinaya-log-sdk'))).not.toBe(zodOf(installed))
+  })
+
+  it('dry-runs from another repository:the process line with the checkout digest, then the flow v2 steps', () => {
     expect(dryRun.status, dryRun.stderr).toBe(0)
     const lines = dryRun.stdout.split('\n')
     const checkout = loadProcess(PROCESS_FOLDER)

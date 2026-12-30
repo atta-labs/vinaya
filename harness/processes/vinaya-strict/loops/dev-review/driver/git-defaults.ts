@@ -11,7 +11,7 @@ import { rmSync } from 'node:fs'
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { parseIssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { patchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { DevReviewLoopEventSchema } from '@harness/kernel/log/schema'
 import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 import { existsSync } from 'node:fs'
@@ -182,32 +182,6 @@ export function defaultPatchIdOf(sha: string): string | null {
 }
 
 /**
- * O6: every event this loop emits, checked against its own
- * per-discriminant shape before `meta`/`subject` exist — derived from
- * `DevReviewLoopEventSchema` (`@attalabs/process-vinaya`), the exact schema
- * `log-sink.ts` validates the FULL envelope against, minus the two fields
- * only `buildHeader` can fill in. Built once, from the schema the package
- * already exports — no second, hand-maintained field list to drift from
- * the real one.
- */
-// `z.discriminatedUnion`'s own generic constrains every option's shape to be
-// statically known to share ONE literal-typed discriminator key — a
-// constraint TypeScript cannot verify across ten independently-omitted
-// object schemas built by a `.map`, though every one of them genuinely
-// does carry `event` as a string literal at runtime (the exact same
-// `DevReviewLoopEventSchema` already relies on this to build itself). Cast
-// through the function, not the data: a discriminated union gives a
-// PER-BRANCH parse error (the failing field, not a "no branch matched"
-// aggregate) — the entire reason this exists, so `z.union`'s looser typing
-// is not an acceptable substitute here.
-export const DevReviewLoopEventInputSchema: z.ZodTypeAny = (z.discriminatedUnion as any)(
-  'event',
-  DevReviewLoopEventSchema.options.map((option) =>
-    (option as z.ZodObject<z.ZodRawShape>).omit({ meta: true, subject: true })
-  )
-)
-
-/**
  * O6: refuses an event this loop is about to emit, naming the exact field
  * that fails its own schema — checked HERE, at emit time, inside
  * `logEvents` below, so a malformed event never reaches the outbox at all;
@@ -219,9 +193,18 @@ export const DevReviewLoopEventInputSchema: z.ZodTypeAny = (z.discriminatedUnion
  * `pause{reason:'infrastructure'}` — the same treatment every other
  * unexpected failure on this path already gets, never a re-thrown
  * exception that crashes the process.
+ *
+ * The shape is the event's own option of `DevReviewLoopEventSchema`, minus
+ * `meta` and `subject`, which only `buildHeader` can fill in. Never build a
+ * schema here from the SDK's schemas with this package's `zod`: an install
+ * may give each package its own copy, and one copy does not recognize the
+ * other's classes. An unknown name goes to the whole union, which refuses it
+ * on the `event` field.
  */
 export function assertValidLoopEvent(e: DevReviewLoopEventInput): void {
-  const parsed = DevReviewLoopEventInputSchema.safeParse(e)
+  const option = DevReviewLoopEventSchema.optionsMap.get(e.event) as z.ZodObject<z.ZodRawShape> | undefined
+  const schema = option ? option.omit({ meta: true, subject: true }) : DevReviewLoopEventSchema
+  const parsed = schema.safeParse(e)
   if (parsed.success) return
   const issue = parsed.error.issues[0]
   const field = issue && issue.path.length > 0 ? issue.path.join('.') : '(root)'
