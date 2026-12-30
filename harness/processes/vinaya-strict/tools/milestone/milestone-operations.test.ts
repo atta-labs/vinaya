@@ -261,6 +261,89 @@ describe('closeMilestone', () => {
   })
 })
 
+describe('a repository with more than a hundred Milestones', () => {
+  /** 120 Milestones, oldest first: every one closed and unrelated except those `over` names. */
+  const many = (over: Record<number, { title: string; state: 'open' | 'closed' }>) =>
+    Array.from({ length: 120 }, (_, i) => ({
+      number: i + 1,
+      title: `old-${i + 1}-v1`,
+      description: '',
+      state: 'closed',
+      ...over[i + 1]
+    }))
+
+  /** One page of the Milestone list, as the code host cuts it: the first hundred unless the path names a page. */
+  const pageOf = (all: unknown[], path: string): string => {
+    const page = Number(new URLSearchParams(path.split('?')[1]).get('page') ?? '1')
+    return JSON.stringify(all.slice((page - 1) * 100, page * 100))
+  }
+
+  const answer =
+    (all: unknown[]) =>
+    (args: string[]): string => {
+      const line = joined(args)
+      if (line.includes('milestones?state=all')) return pageOf(all, args[2] as string)
+      if (line.includes('/labels/')) return '{"name":"vinaya/tranche:demo"}'
+      if (line.includes('issue list'))
+        return JSON.stringify([{ number: 11, state: 'CLOSED', milestone: { title: 'demo' } }])
+      if (line.includes('PATCH')) return JSON.stringify({ number: 120, html_url: 'https://x/120' })
+      return ''
+    }
+
+  const listReads = (calls: Call[]) =>
+    calls.map((c) => joined(c.args)).filter((l) => l.includes('milestones?state=all'))
+
+  it('closes a tranche whose open Milestone is the last one', async () => {
+    const forge = stubForge(answer(many({ 120: { title: 'demo', state: 'open' } })))
+    const out = await closeMilestone({ slug: 'demo', validateOnly: false }, forge)
+    expect(out).toEqual({ ok: true, written: true, number: 120, url: 'https://x/120' })
+    expect(listReads(forge.calls)).toEqual([
+      'gh api repos/o/r/milestones?state=all&per_page=100&page=1',
+      'gh api repos/o/r/milestones?state=all&per_page=100&page=2'
+    ])
+  })
+
+  it('adopts into a target on the second page', async () => {
+    const forge = stubForge(answer(many({ 110: { title: 'Product', state: 'open' } })))
+    const out = await adoptMilestone({ target: 'Product', slugs: ['demo'], validateOnly: false }, forge)
+    expect(out).toEqual({
+      ok: true,
+      written: true,
+      target: 'Product',
+      adopted: [{ slug: 'demo', issueCount: 1, closedMilestone: null }]
+    })
+  })
+
+  it('reads fewer than a hundred Milestones with one request', async () => {
+    const forge = stubForge(answer(many({ 7: { title: 'demo', state: 'open' } }).slice(0, 99)))
+    await closeMilestone({ slug: 'demo', validateOnly: true }, forge)
+    expect(listReads(forge.calls)).toHaveLength(1)
+  })
+
+  it('refuses, and writes nothing, when the second page cannot be read — never the end of the list', async () => {
+    const all = many({ 7: { title: 'demo', state: 'open' }, 110: { title: 'Product', state: 'open' } })
+    const failing = () =>
+      stubForge((args) => {
+        if (joined(args).includes('&page=2')) throw ghFailure('gh: Server Error (HTTP 500)')
+        return answer(all)(args)
+      })
+    const runs = [
+      (forge: MilestoneForge) => closeMilestone({ slug: 'demo', validateOnly: false }, forge),
+      (forge: MilestoneForge) => adoptMilestone({ target: 'Product', slugs: ['demo'], validateOnly: false }, forge)
+    ]
+    for (const run of runs) {
+      const forge = failing()
+      const out = await run(forge)
+      expect(out.ok).toBe(false)
+      if (!out.ok) {
+        expect(out.findings[0]?.check).toBe('forge-fetch')
+        expect(out.findings[0]?.message).toContain('HTTP 500')
+      }
+      expect(forge.calls.some((c) => /PATCH|issue edit/.test(joined(c.args)))).toBe(false)
+    }
+  })
+})
+
 describe('a Milestone number that is not digits', () => {
   it('is refused by edit and status before any forge call', async () => {
     const forge = stubForge(() => '')

@@ -223,6 +223,82 @@ describe('the Issue-rationale template, filled as written, passes the Issue gate
   })
 })
 
+describe('the Issue write resolves a tranche label among more than a hundred Milestones', () => {
+  const FORGE_WRITE = join(import.meta.dir, '..', 'tools', 'task-contract', 'forge', 'forge-write.ts')
+  const milestone = (number: number) => ({ number, title: `Sprint ${number}`, description: '', state: 'closed' })
+  const FIRST_PAGE = Array.from({ length: 100 }, (_, i) => milestone(i + 1))
+  const SECOND_PAGE = [
+    { number: 101, title: 'Product', description: '### Tranche intents\n- demo-v1: Greet.', state: 'open' }
+  ]
+
+  /**
+   * The title the write resolves the task's labels to, from a child process whose `gh` is a stand-in command: the
+   * real Milestone read runs, and only the gates after it are replaced. `secondPage` null fails that request.
+   */
+  function resolvedTitle(secondPage: unknown[] | null): { title: string | null; requests: string[] } {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-milestone-pages-'))
+    try {
+      writeFileSync(join(dir, 'page-1.json'), JSON.stringify(FIRST_PAGE))
+      if (secondPage !== null) writeFileSync(join(dir, 'page-2.json'), JSON.stringify(secondPage))
+      writeFileSync(
+        join(dir, 'gh'),
+        [
+          '#!/bin/sh',
+          'case "$*" in',
+          `  *"issue view"*milestone*) echo '{"milestone":{"title":"Elsewhere"}}' ;;`,
+          `  *milestones*"&page=1") echo "$2" >> '${dir}/requests'; cat '${dir}/page-1.json' ;;`,
+          `  *milestones*"&page=2") echo "$2" >> '${dir}/requests'; cat '${dir}/page-2.json' ;;`,
+          '  *) exit 1 ;;',
+          'esac',
+          ''
+        ].join('\n'),
+        { mode: 0o755 }
+      )
+      writeFileSync(
+        join(dir, 'write.ts'),
+        [
+          `import { collectTaskIssueErrors } from ${JSON.stringify(FORGE_WRITE)}`,
+          'let title: string | null = null',
+          'await collectTaskIssueErrors(',
+          "  'A body.', '[demo-v1] 1 — A task', ['vinaya/tranche:demo-v1'], 'retry', 7,",
+          "  { kind: 'edit', issueRef: '7' },",
+          '  {',
+          '    computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }),',
+          '    runIssueChecks: async (input) => {',
+          '      title = input.resolvedMilestoneTitle ?? null',
+          '      return []',
+          '    },',
+          '    readLiveBody: () => null',
+          '  }',
+          ')',
+          'console.log(JSON.stringify({ title }))',
+          ''
+        ].join('\n')
+      )
+      const out = execFileSync('bun', [join(dir, 'write.ts')], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ''}` },
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      const { title } = JSON.parse(out.trim().split('\n').at(-1) ?? '') as { title: string | null }
+      return { title, requests: readFileSync(join(dir, 'requests'), 'utf8').trim().split('\n') }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const PAGES = [1, 2].map((page) => `repos/{owner}/{repo}/milestones?state=all&per_page=100&page=${page}`)
+
+  it('finds the title on the second page', () => {
+    expect(resolvedTitle(SECOND_PAGE)).toEqual({ title: 'Product', requests: PAGES })
+  })
+
+  it('gives no title when the second page cannot be read, though the first one was', () => {
+    expect(resolvedTitle(null)).toEqual({ title: null, requests: PAGES })
+  })
+})
+
 describe('a task whose files are all new, in a repository that holds only documents', () => {
   const NEW_FILES = ['package.json', 'greet.ts', 'tests/greet.test.ts']
   const pinned = NEW_FILES.map((file) => `\`${file}\``).join(', ')

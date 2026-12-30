@@ -13,6 +13,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { ghApiGetAllPages } from '@harness/kernel/adapters/code-host/github/gh'
 import { detectGitRepo } from '@harness/kernel/connectors/git/detect.js'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import {
@@ -125,6 +126,8 @@ function realSh(args: string[], input?: string): string {
     encoding: 'utf8',
     input,
     env: process.env,
+    // A page of a hundred Milestones with long descriptions can pass the 1 MB default.
+    maxBuffer: 16 * 1024 * 1024,
     stdio: ['pipe', 'pipe', 'pipe']
   }).trim()
 }
@@ -220,8 +223,22 @@ async function resolveRepoFlagOrRefuse(forge: MilestoneForge, retryCommand: stri
 
 /** A failed forge READ, before any refusal has run. */
 function ghJsonOrRefuse<T>(forge: MilestoneForge, args: string[], what: string, retryCommand: string): T {
+  return readOrRefuse(() => shJson<T>(forge, args), what, retryCommand)
+}
+
+/** Every Milestone of the repository, all pages; one page that cannot be read refuses the whole read. */
+function allMilestonesOrRefuse(forge: MilestoneForge, repoFlag: string, retryCommand: string): GhMilestoneEntry[] {
+  return readOrRefuse(
+    () =>
+      ghApiGetAllPages<GhMilestoneEntry>(`repos/${repoFlag}/milestones?state=all`, (args) => forge.sh(['gh', ...args])),
+    "this repo's Milestones",
+    retryCommand
+  )
+}
+
+function readOrRefuse<T>(read: () => T, what: string, retryCommand: string): T {
   try {
-    return shJson<T>(forge, args)
+    return read()
   } catch (e) {
     refuse([
       makeCheckError(
@@ -333,12 +350,7 @@ function fetchAdoptFacts(
   target: string,
   slugs: string[]
 ): { facts: AdoptFacts; milestones: GhMilestoneEntry[] } {
-  const milestones = ghJsonOrRefuse<GhMilestoneEntry[]>(
-    forge,
-    ['gh', 'api', `repos/${repoFlag}/milestones?state=all&per_page=100`],
-    "this repo's Milestones",
-    RETRY_ADOPT
-  )
+  const milestones = allMilestonesOrRefuse(forge, repoFlag, RETRY_ADOPT)
 
   const targetMilestone = milestones.find((m) => m.title === target)
   const targetFacts: AdoptTargetFacts = {
@@ -482,12 +494,7 @@ export async function closeMilestone(
 
     // ---- resolve the target Milestone — the same legacy-or-intent-declared
     // match `resolveMilestoneAttachTarget` applies at Issue-create time. ----
-    const milestones = ghJsonOrRefuse<GhMilestoneEntry[]>(
-      forge,
-      ['gh', 'api', `repos/${repoFlag}/milestones?state=all&per_page=100`],
-      "this repo's Milestones",
-      RETRY_CLOSE
-    )
+    const milestones = allMilestonesOrRefuse(forge, repoFlag, RETRY_CLOSE)
 
     const target = resolveMilestoneAttachTarget(milestones, slug)
     if (!target) {
