@@ -88,6 +88,8 @@ import { emitCheckError } from '@harness/kernel/gates/checks/contract'
 export { FROZEN_BRIEF_V1_MARKER, contentAfterTwoLines } from './brief-validation'
 export { briefHash } from './review-input-manifest'
 export { readIssueAgentAndModel } from './forge/forge-write'
+import { identifyVendorFromModelShape, isPlainModelName } from './agent-model'
+import { readIssueAgentAndModel } from './forge/forge-write'
 
 /**
  * The coding-agent vendor `--agent` names — distinct from `agent-vendors.ts`'s
@@ -757,27 +759,64 @@ export function resolveModelFromRationale(
   return resolveClassModel(agent, agentClass) ?? undefined
 }
 
+/** Where the model of one start comes from: the command line, the Issue's `**Model:**` line, its agent-class, or the agent's own default. */
+export type ModelSource = 'command-line' | 'model-line' | 'agent-class' | 'agent-default'
+
+/** An Issue's model line no start may use. Only an edit of the Issue clears it. */
+export class ModelLineRefused extends DispatchTaskError {
+  readonly startRefusalKind = 'task_not_ready'
+}
+
 /**
- * The forge-reading wrapper around `resolveModelFromRationale` — fetches
- * this task's own Issue body only when an explicit model wasn't already
- * given (the same short-circuit `resolveModelFromRationale` itself performs,
- * kept here too so a `--model`-naming caller never pays for a `gh issue
- * view` call it doesn't need).
+ * Refuses the header's model line when it is not a plain model name, or names a model of the other agent than
+ * the header's own — the comparison the Issue write makes, repeated because the header reader does not make it.
+ */
+function refuseUnusableModelLine(issue: number, header: { agent: DispatchAgent; model?: string }): void {
+  const { agent, model } = header
+  if (model === undefined) return
+  const line = `Issue #${issue}'s \`**Model:**\` line (${JSON.stringify(model)})`
+  if (!isPlainModelName(model)) {
+    throw new ModelLineRefused(
+      `${line} names a model that is not a plain model name — correct or remove that line, then start again.`
+    )
+  }
+  const vendor = identifyVendorFromModelShape(model)
+  if (vendor !== null && vendor !== agent) {
+    throw new ModelLineRefused(
+      `${line} names a ${vendor} model for the \`${agent}\` agent — correct or remove that line, then start again.`
+    )
+  }
+}
+
+/**
+ * The model one start runs on, and where it comes from: an explicit model, which reads no Issue; else the
+ * `**Model:**` line of the Issue's header, when its `**Agent:**` line names the agent the run starts on; else the
+ * suggested agent-class through this vendor's table (`resolveModelFromRationale`); else none, so the agent's own
+ * default applies. The Issue is read once for both. `report` receives the source.
  *
- * Exported for `task-run.ts`'s own `runTask` (issue-661, O1) — the SAME
- * class-to-model resolution `task dispatch` already uses, reused rather
- * than re-derived, so the two commands can never disagree on what a task's
- * suggested agent-class resolves to.
+ * Shared by `task dispatch` and `runTask`, so the two can never disagree.
  */
 export async function resolveModelForDispatch(
   agent: DispatchAgent,
   issue: number,
   explicitModel: string | undefined,
+  report?: (source: ModelSource) => void,
   ops: DispatchTrackerOps = defaultOps
 ): Promise<string | undefined> {
-  if (explicitModel !== undefined) return explicitModel
-  const raw = parseRationaleFields(await ops.fetchIssueBody(issue)).suggestedAgentClass
-  return resolveModelFromRationale(agent, raw, undefined)
+  if (explicitModel !== undefined) {
+    report?.('command-line')
+    return explicitModel
+  }
+  const body = await ops.fetchIssueBody(issue)
+  const header = readIssueAgentAndModel(body)
+  if (header !== null) refuseUnusableModelLine(issue, header)
+  if (header?.agent === agent && header.model !== undefined) {
+    report?.('model-line')
+    return header.model
+  }
+  const model = resolveModelFromRationale(agent, parseRationaleFields(body).suggestedAgentClass, undefined)
+  report?.(model === undefined ? 'agent-default' : 'agent-class')
+  return model
 }
 
 /**
@@ -1006,8 +1045,12 @@ export function createDispatchTrackerDeps(
     postMarkedComment: ((_kind, ref, marker, body) =>
       ops.postMarkedComment(Number(ref), marker, body)) as DispatchPostComment,
     resolveDispatchAuthorization: () => resolveDispatchAuthorization(ops, principals),
-    resolveModelForDispatch: (agent: DispatchAgent, issue: number, explicitModel: string | undefined) =>
-      resolveModelForDispatch(agent, issue, explicitModel, ops),
+    resolveModelForDispatch: (
+      agent: DispatchAgent,
+      issue: number,
+      explicitModel: string | undefined,
+      report?: (source: ModelSource) => void
+    ) => resolveModelForDispatch(agent, issue, explicitModel, report, ops),
     runIssueWriteGate: (issue: number, retryCommand: string) => runIssueWriteGate(issue, retryCommand, ops, forgeReads),
     widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) =>
       widenSurface(issue, addedGlobs, retryCommand, ops, forgeReads)
@@ -1413,11 +1456,10 @@ export async function dispatchTask(
       readReviewRecord: deps.readReviewRecord,
       beforePost: agent
         ? async (issue) => {
-            // O3: an explicit `--model` always wins; absent that, resolved
-            // from this task's own Issue rationale against this vendor's
-            // own class-to-model table — `undefined` either way falls
-            // through to `dispatchRole`'s existing "no --model flag added"
-            // behavior.
+            // An explicit `--model` always wins; absent that, the Issue's own
+            // model line or agent-class (`resolveModelForDispatch`) —
+            // `undefined` falls through to `dispatchRole`'s "no --model flag
+            // added" behavior. A refused model line throws here, before the post.
             resolvedModel = await deps.resolveModelForDispatch(agent, issue, model)
           }
         : undefined
