@@ -1550,8 +1550,7 @@ export async function watchForRuling(
         fenceCancelled(resolved.epoch)
         return { kind: 'cancelled' }
       } catch (error) {
-        if (error instanceof ReplayedResolutionError)
-          return error.existing?.decision === 'cancel' ? { kind: 'cancelled' } : { kind: 'consumed' }
+        if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
         if (error instanceof StaleEscalationError || error instanceof WrongTargetResolutionError)
           return { kind: 'refused', message: error.message }
         narrate(
