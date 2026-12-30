@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { boundaryPinnedFiles, DEFAULT_COLLISION_THRESHOLD } from '../tools/task-contract/issue-validation'
 import { NO_GATE_CUTOVERS } from '../tools/task-contract/gate-cutovers'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
@@ -275,13 +276,14 @@ describe('the Issue write resolves a tranche label among more than a hundred Mil
           ''
         ].join('\n')
       )
-      const out = execFileSync('bun', [join(dir, 'write.ts')], {
+      const child = spawnSyncBudgeted('bun', [join(dir, 'write.ts')], {
         cwd: REPO_ROOT,
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ''}` },
+        env: { ...stripVinayaEnv(), PATH: `${dir}:${process.env.PATH ?? ''}` },
         stdio: ['ignore', 'pipe', 'pipe']
       })
-      const { title } = JSON.parse(out.trim().split('\n').at(-1) ?? '') as { title: string | null }
+      if (child.status !== 0) throw new Error(`the write failed: ${child.stderr}`)
+      const { title } = JSON.parse(child.stdout.trim().split('\n').at(-1) ?? '') as { title: string | null }
       return { title, requests: readFileSync(join(dir, 'requests'), 'utf8').trim().split('\n') }
     } finally {
       rmSync(dir, { recursive: true, force: true })
