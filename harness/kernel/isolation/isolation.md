@@ -481,7 +481,7 @@ The value is the path of a folder, not a secret. It comes from the environment o
 
 - every launched agent, on Claude Code and on Codex, reviewers included (`agentEnvAllowlist`, and `buildWorkerEnv` for the standalone dispatch); <!-- VINAYA:CLAIM: harness/kernel/adapters/agents/launch-env.ts contains:...TOOLCHAIN_HOME_ENV_KEYS, -->
 - the controller's commit in the task's worktree and so the project's own commit hooks, with the build and the dependency install before it, the controller's short-environment git commands and the agent-config scanner (`WORKER_ENV_ALLOWLIST_KEYS`); <!-- VINAYA:CLAIM: harness/kernel/isolation/confinement.ts contains:...TOOLCHAIN_HOME_ENV_KEYS -->
-- the ready push with its pre-push hook, the round tests and the second run of failed tests; <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/flow-v2-live.ts contains:return { ...baseline, ...toolchainHomeEnv() } -->
+- the ready push with its pre-push hook, the round tests and the second run of failed tests;
 - the Test Plan commands (`agentCommandEnv`) and the `[live]` lines with their checkout's install (`liveRunEnv`). <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/pr-report/pr-report-engine.ts contains:...toolchainHomeEnv(), --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/live-check.ts contains:...toolchainHomeEnv(callerEnv) -->
 
 **A registered check is not one of them.** The check runner's baseline, `ENV_BASELINE_KEYS`, does not hold it: a check receives `JAVA_HOME` only when its `env` entry declares it (`"env": { "JAVA_HOME": true }`). This also holds for a check a commit hook runs: the hook receives the variable, and the runner passes it on to the checks that declare it.
