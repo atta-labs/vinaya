@@ -5,6 +5,7 @@
 
 import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { DevReviewLoopEventSchema } from '@harness/kernel/log/schema'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -235,6 +236,85 @@ describe('assertValidLoopEvent (pure) — O6 (#595): a malformed emitted event i
       unexpected_field: 'x'
     } as unknown as DevReviewLoopEventInput
     expect(() => assertValidLoopEvent(malformed)).toThrow(/unexpected_field/)
+  })
+
+  it('passes a valid event of every name the schema declares', () => {
+    const at = { round: 1, head: HEAD_SHA }
+    // Only the required fields of each name, beside the ones every event shares.
+    const fields: Record<DevReviewLoopEventInput['event'], Record<string, unknown>> = {
+      loop_started: { task: TASK, policy: { max_rounds: 3, reviewers: [], models: {} } },
+      round_started: { round: 1, base_head: BASE_SHA },
+      gate_result_read: { ...at, green: true },
+      verdicts_read: { ...at, all_approve: true, blockers: 0 },
+      findings_compared: { round: 1, open: [], resolved: [], new: [], recurring: [] },
+      stop_condition_met: { round: 1, condition: 'green' },
+      paused: { round: 1, reason: 'escalation' },
+      resumed: { round: 1, by: 'principal' },
+      cancelled: { round: 1, by: 'principal' },
+      unpushed_work_resume: { round: 1, branch: 'b', detail: 'd' },
+      round_ended: {
+        ...at,
+        base_head: BASE_SHA,
+        files_changed: 1,
+        insertions: 1,
+        deletions: 0,
+        wall_ms: 1,
+        outcome: 'green'
+      },
+      journal_finalized: {
+        rounds: 1,
+        total_wall_ms: 1,
+        time_to_green_ms: null,
+        files_changed_total: 1,
+        final_head: HEAD_SHA,
+        result: 'stopped'
+      },
+      infrastructure_retry: { round: 1, failure_kind: 'pause_comment_post', attempts: 1, outcome: 'recovered' },
+      driver_heartbeat: { task: TASK, round: 1, phase: 'publish' },
+      conflict_reentry: { task: TASK, pr: 1, attempt: 1, bound: 2 },
+      sent_back: { round: 1, cause: 'red-ci' },
+      storage_push: { ...at, branch: 'b' },
+      local_checks_run: { round: 1, head: null, passed: true, wall_ms: 1 },
+      ready_push: { ...at, outcome: 'passed', selected: 1, failed: 0, rerun: false, wall_ms: 1 },
+      failed_tests_rerun: { ...at, rerun_of: BASE_SHA, failed_files: 1, affected_files: 1, full_count: 2 },
+      pr_opened: { ...at, pr: 1 },
+      ci_result_read: { ...at, pr: 1, conclusion: 'green', failing_checks: [], wait_ms: 1 },
+      phase_time: { round: 1, phase: 'ci', step: 's', wall_ms: 1 },
+      driver_exited: { task: TASK, reason: 'finished', last_decision: 'publish' },
+      tool_judged: { round: 1, tool: 't', judged_by: [] }
+    }
+    expect(Object.keys(fields).sort()).toEqual(
+      DevReviewLoopEventSchema.options.map((option) => option.shape.event.value as string).sort()
+    )
+    for (const [event, own] of Object.entries(fields)) {
+      const valid = { kind: 'dev_review_loop', payload: {}, loop_id: 'loop-1', event, ...own }
+      expect(() => assertValidLoopEvent(valid as unknown as DevReviewLoopEventInput), event).not.toThrow()
+    }
+  })
+
+  it('refuses an event with a missing field, naming the event and the field', () => {
+    const malformed = {
+      kind: 'dev_review_loop',
+      payload: {},
+      event: 'round_started',
+      loop_id: 'loop-1',
+      round: 1
+    } as unknown as DevReviewLoopEventInput
+    expect(() => assertValidLoopEvent(malformed)).toThrow(
+      'refusing to emit a "round_started" event — field `base_head` Required.'
+    )
+  })
+
+  it('refuses an unknown event name by its name, on the `event` field', () => {
+    const malformed = {
+      kind: 'dev_review_loop',
+      payload: {},
+      event: 'made_up',
+      loop_id: 'loop-1'
+    } as unknown as DevReviewLoopEventInput
+    expect(() => assertValidLoopEvent(malformed)).toThrow(
+      /^refusing to emit a "made_up" event — field `event` Invalid discriminator value\. Expected 'loop_started' \|/
+    )
   })
 })
 describe('sanitizeUncaughtErrorForPublicPause (pure) — security review, MEDIUM', () => {
