@@ -494,6 +494,25 @@ function repo(): string {
   return dir
 }
 
+/** Runs with this process's `JAVA_HOME` set to `value`, or removed, and puts the old value back. */
+async function withJavaHome<T>(value: string | undefined, run: () => Promise<T>): Promise<T> {
+  const saved = process.env.JAVA_HOME
+  if (value === undefined) delete process.env.JAVA_HOME
+  else process.env.JAVA_HOME = value
+  try {
+    return await run()
+  } finally {
+    if (saved === undefined) delete process.env.JAVA_HOME
+    else process.env.JAVA_HOME = saved
+  }
+}
+
+/** The values of `JAVA_HOME` a case runs with, and what a started command then shows. */
+const JAVA_HOME_CASES = [
+  ['set', '/invented/jdk 21', '/invented/jdk 21'],
+  ['not set', undefined, '<unset>']
+] as const
+
 const baseTools = (calls: string[]): DevToolContext =>
   ({
     publishChanges: async () => {
@@ -1433,6 +1452,17 @@ describe('runReadyGateLive', () => {
     expect(result.output).toContain(
       `mode=ready base=origin/main ref=refs/heads/task/issue-1 ${head} refs/heads/task/issue-1 ${head}`
     )
+  })
+
+  test.each(JAVA_HOME_CASES)('the hook sees the JAVA_HOME of the process when it is %s', async (_, value, shown) => {
+    const dir = repo()
+    const head = headOf(dir)
+    withHook(dir, 'echo "java=${JAVA_HOME-<unset>}"; exit 0')
+    const result = await withJavaHome(value, () =>
+      runReadyGateLive({ worktreePath: dir, branch: 'task/issue-1', head, remoteHead: head })
+    )
+    expect(result.passed).toBe(true)
+    expect(result.output).toContain(`java=${shown}`)
   })
 
   test('refuses, without running the hook, when the worktree head is not the approved head', async () => {
@@ -2510,6 +2540,8 @@ describe('runRoundTestsLive', () => {
     argvFile?: string
     /** Where `run` writes the `VINAYA_TEST_CONCURRENCY` it was started with (`<unset>` when absent). */
     concurrencyFile?: string
+    /** Where `run` writes the `JAVA_HOME` it was started with (`<unset>` when absent). */
+    javaHomeFile?: string
     /** Where `select` writes the `VINAYA_PUSH_BASE` it was started with (`<unset>` when absent). */
     baseFile?: string
     failedRecord?: boolean
@@ -2552,6 +2584,7 @@ if (process.argv[2] === 'select') {
 note('in ' + (cfg.name ?? ''))
 if (cfg.argvFile) writeFileSync(cfg.argvFile, JSON.stringify(process.argv.slice(2)))
 if (cfg.concurrencyFile) writeFileSync(cfg.concurrencyFile, process.env.VINAYA_TEST_CONCURRENCY ?? '<unset>')
+if (cfg.javaHomeFile) writeFileSync(cfg.javaHomeFile, process.env.JAVA_HOME ?? '<unset>')
 mkdirSync(dir, { recursive: true })
 if (cfg.pidFile) writeFileSync(cfg.pidFile, String(process.pid))
 if (cfg.failedRecord)
@@ -2641,6 +2674,17 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
     lock: { pollMs: 20, ...ONE_SLOT_HOST },
     installArgv: install.argv
   })
+
+  test.each(JAVA_HOME_CASES)(
+    'the round tests see the JAVA_HOME of the process when it is %s',
+    async (_, value, shown) => {
+      const javaHomeFile = join(fixtureDir('round-java-'), 'java-home')
+      const { dir, head } = repoWith({ selected: ['a.test.ts'], result: { outcome: 'passed' }, javaHomeFile })
+      const result = await withJavaHome(value, () => runRoundTestsLive({ ...common(dir), head }))
+      expect(result.outcome).toBe('passed')
+      expect(readFileSync(javaHomeFile, 'utf8')).toBe(shown)
+    }
+  )
 
   describe('small test round', () => {
     const WORDS = "a review round's smaller plan: 1 test file(s) ran, 7 left out; the required check runs every test"
@@ -3909,6 +3953,49 @@ test('hang after the first case reported its result', async () => {
         atBase: { outcome: 'passed' }
       })
     }, 60_000)
+
+    test.each(JAVA_HOME_CASES)(
+      'the second run of a failed test sees the JAVA_HOME of the process when it is %s',
+      async (_, value, shown) => {
+        const seen = join(fixtureDir('rerun-java-'), 'java-home')
+        const tests = ['stable.test.ts']
+        const { dir, head, base } = repoAtBase(tests, {
+          stableTest: `
+import { test } from 'bun:test'
+import { appendFileSync } from 'node:fs'
+test('stable', () => appendFileSync(${JSON.stringify(seen)}, (process.env.JAVA_HOME ?? '<unset>') + '\\n'))
+`
+        })
+        const gate = {
+          passed: false,
+          output: 'stable.test.ts:\n(fail) stable [0.10ms]\n',
+          selection: {
+            version: 1,
+            head,
+            selected: [join(dir, 'stable.test.ts')],
+            mode: 'full',
+            fullCount: 1,
+            native: { base, baseKind: 'merge-base', groups: [{ tests, runner: 'bun', cwd: '.' }] }
+          },
+          failed: [join(dir, 'stable.test.ts')],
+          wallMs: 1
+        } as unknown as Parameters<typeof classifyReadyFailuresLive>[0]['gate']
+        await withJavaHome(value, () =>
+          classifyReadyFailuresLive({
+            worktreePath: dir,
+            head,
+            gate,
+            deadlineAt: Date.now() + 110_000,
+            registryDir: join(dir, 'registry'),
+            installArgv: fakeInstall().argv
+          })
+        )
+        const lines = readFileSync(seen, 'utf8').split('\n').filter(Boolean)
+        expect(lines.length).toBeGreaterThan(0)
+        expect(new Set(lines)).toEqual(new Set([shown]))
+      },
+      120_000
+    )
 
     test('the ready gate rules each failing file at the exact head and the recorded selection base', async () => {
       const { dir, head, base } = repoAtBase(['stable.test.ts'])

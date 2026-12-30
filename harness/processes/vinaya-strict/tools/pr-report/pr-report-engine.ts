@@ -22,6 +22,7 @@ import { locateTestPlanSection } from '../task-contract/test-plan-section'
 import { coreCheckRegistry } from '../../checks/registry'
 import { buildCheckEnv, CHECK_EXCLUDE_ENV } from '@harness/kernel/gates/checks/runner'
 import { ScanContext } from '@harness/kernel/gates/checks/scan-context'
+import { toolchainHomeEnv } from '@harness/kernel/isolation/confinement'
 import { REGION_PREFIX_CURRENT, REGION_PREFIXES } from '../legacy-markers'
 import { loadConfig } from '../../integration/config/compose'
 import { collectBodyCheckErrors } from '../task-contract/forge/forge-write.js'
@@ -1108,9 +1109,9 @@ export function truncateAgentOutput(output: string): string {
  * never silently dropped from the block and never a bare, budget-less
  * `timeout` string.
  *
- * Spawned with `buildCheckEnv(undefined)` plus `extraEnv` — the same
- * baseline `runner.ts` gives every registered check (`PATH`/`LANG`/`HOME`/
- * proxy vars/`TMPDIR` only) — never the bare `spawnSync` default of the full
+ * Spawned with `agentCommandEnv(extraEnv)` — the baseline `runner.ts` gives
+ * every registered check (`PATH`/`LANG`/`HOME`/proxy vars/`TMPDIR`), the
+ * folders of `TOOLCHAIN_HOME_ENV_KEYS` and `extraEnv` — never the bare `spawnSync` default of the full
  * `process.env` (Principal ruling, PR `open-1` addendum). This command's
  * text came from a PR body; nothing in `VINAYA:EVIDENCE`'s trust model lets a
  * body author choose what secrets its own §9 line can read, so
@@ -1149,7 +1150,7 @@ async function runOneAgentCommand(
       encoding: 'utf8',
       timeout: timeoutMs,
       maxBuffer: maxBufferBytes,
-      env: { ...buildCheckEnv(undefined), ...extraEnv }
+      env: agentCommandEnv(extraEnv)
     })
     const output = truncateAgentOutput(`${stdout}${stderr}`.trim())
     return { command, output, exitCode: 0, timedOut: false, overflowed: false }
@@ -1250,9 +1251,9 @@ export async function lookupGreenRun(
   }
 }
 
-/** The environment a Test Plan command runs under: the registered checks' own baseline plus `extraEnv` (see `runOneAgentCommand`). */
+/** The environment a Test Plan command runs under: the registered checks' own baseline, the language folders and `extraEnv` (see `runOneAgentCommand`). */
 export function agentCommandEnv(extraEnv: Record<string, string> = {}): NodeJS.ProcessEnv {
-  return { ...buildCheckEnv(undefined), ...extraEnv }
+  return { ...buildCheckEnv(undefined), ...toolchainHomeEnv(), ...extraEnv }
 }
 
 export async function runAgentCommand(

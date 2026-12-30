@@ -18,6 +18,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 
+import { toolchainHomeEnv } from '@harness/kernel/isolation/confinement'
 import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
 import type { DeveloperToolContext } from '../actions/developer-dev-tools-context.js'
 import { forgeOutageRefusal } from '../actions/developer-dev-tools-context'
@@ -25,6 +26,18 @@ import { credentialRefusal } from '../actions/live-developer-context'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { repairPlan, repairPreservesScope } from '@harness/workflow/tools/task-contract/plan-repair'
+
+/**
+ * The variables of this process that the ready push, the round tests and the second run of failed tests hand to the
+ * project's own commands. Each run adds its own temporary folders and push settings; nothing else is taken over.
+ */
+function projectCommandBaseline(): NodeJS.ProcessEnv {
+  const baseline: NodeJS.ProcessEnv = {}
+  for (const key of ['PATH', 'LANG', 'HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'BUN_INSTALL_CACHE_DIR']) {
+    if (process.env[key] !== undefined) baseline[key] = process.env[key]
+  }
+  return { ...baseline, ...toolchainHomeEnv() }
+}
 
 export type ToolPlanRepair = {
   tool: 'repair_plan'
@@ -1140,12 +1153,8 @@ export async function runReadyGateLive(input: {
   const startedAt = Date.now()
   const runId = input.publicationUrl ? runToken : (input.runId ?? 'ready-push')
   const previousRecord = input.publicationUrl ? readLastPushResult(input.worktreePath) : null
-  const baseline: NodeJS.ProcessEnv = {}
-  for (const key of ['PATH', 'LANG', 'HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'BUN_INSTALL_CACHE_DIR']) {
-    if (process.env[key] !== undefined) baseline[key] = process.env[key]
-  }
   const env: NodeJS.ProcessEnv = {
-    ...baseline,
+    ...projectCommandBaseline(),
     TMPDIR: runTemp,
     VINAYA_TEST_TMP: join(runTemp, 'fixtures'),
     VINAYA_PROCESS_REGISTRY_DIR: join(runTemp, 'processes'),
@@ -1772,12 +1781,8 @@ async function runRoundTestsLocked(
   const { ownedRun, runToken, runTemp, registry } = await openSupervisedRun(input.registryDir)
   try {
     const startedAt = Date.now()
-    const baseline: NodeJS.ProcessEnv = {}
-    for (const key of ['PATH', 'LANG', 'HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'BUN_INSTALL_CACHE_DIR']) {
-      if (process.env[key] !== undefined) baseline[key] = process.env[key]
-    }
     const env: NodeJS.ProcessEnv = {
-      ...baseline,
+      ...projectCommandBaseline(),
       TMPDIR: runTemp,
       VINAYA_TEST_TMP: join(runTemp, 'fixtures'),
       VINAYA_PROCESS_REGISTRY_DIR: join(runTemp, 'processes'),
@@ -2124,12 +2129,8 @@ export async function classifyReadyFailuresLive(input: {
       baseCommit = read.status === 0 && /^[0-9a-f]{40,64}$/.test(commit) ? commit : null
     }
     opened = await openSupervisedRun(input.registryDir)
-    const baseline: NodeJS.ProcessEnv = {}
-    for (const key of ['PATH', 'LANG', 'HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'BUN_INSTALL_CACHE_DIR']) {
-      if (process.env[key] !== undefined) baseline[key] = process.env[key]
-    }
     const env: NodeJS.ProcessEnv = {
-      ...baseline,
+      ...projectCommandBaseline(),
       TMPDIR: opened.runTemp,
       VINAYA_TEST_TMP: join(opened.runTemp, 'fixtures'),
       VINAYA_PROCESS_REGISTRY_DIR: join(opened.runTemp, 'processes'),
