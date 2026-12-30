@@ -255,6 +255,8 @@ import { dependencyInputsDigestOf, readInstalledInputs, recordInstalledInputs } 
 import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
 import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
+import { summaryOf } from '@harness/workflow/tools/task-contract/issue-sections'
+import { shownSummary, withSummarySection } from './pull-request-summary'
 import {
   type ExplicitCommandsResult,
   explicitTestPlanCommands,
@@ -501,7 +503,8 @@ const stagedCredentialRefusal = (reason: string) => ({
  * (the worktree is marked before it pushes, and each push that lands is reported), `open_pull_request` saves the
  * title and body instead of opening, and `update_pull_request_body` replaces the saved body; both save a body with
  * an Evidence section, adding the placeholder one to a body sent without it. Once a pull request is open, every tool
- * is the version 1 one.
+ * is the version 1 one. Every body the Developer sends, before or after the pull request is open, gets the task
+ * Issue's `## Summary` when the text's checks take it.
  */
 export function withV2DevTools(
   base: DeveloperToolContext,
@@ -526,6 +529,8 @@ export function withV2DevTools(
       title: string,
       body: string
     ) => Promise<{ ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }>
+    /** The task Issue's body, whose `## Summary` the pull request body carries; a read that throws adds none. */
+    readIssueBody?: () => string
     /**
      * The trusted ready-tests policy (the default branch's `prePush.readyTests`): when it opts in, a publish on the
      * run's own open pull request is a driver-owned repair push, marked so the hook defers its selected tests to
@@ -616,6 +621,45 @@ export function withV2DevTools(
     const fence = '`'.repeat(Math.max(3, longest + 1))
     return `Head ${head} is published, but the Test Plan command \`${last?.command ?? '(unknown)'}\` ${what} when the driver ran it on that head, so no green receipt is recorded for it and the pull request's Evidence for ${head} stays refused. Its output (tail, untrusted):\n\n${fence}\n${text}\n${fence}\n\nFix the code or the command, then publish_changes again in this turn.`
   }
+  /**
+   * The one completion of a Developer's body, for every way it gets in: `text` with the Issue's `## Summary`, when the
+   * text's checks take it. `text` is null when there is none to add or it is refused; `outage` is set when the checks
+   * could not run for the code host. Never throws.
+   */
+  const completeWithSummary = async (
+    title: string,
+    body: string
+  ): Promise<{ text: string | null; outage?: string }> => {
+    try {
+      const summary = summaryOf(options.readIssueBody?.() ?? '')
+      if (summary === null) return { text: null }
+      const text = withSummarySection(body, shownSummary(summary))
+      // Judged as it will be saved or written, which is with the Evidence section.
+      const judged = addEvidenceSection(text)
+      if (credentialRefusal(title, judged) !== null) return { text: null }
+      const validated = options.validateBody ? await options.validateBody(title, judged) : { ok: true as const }
+      if (validated.ok) return { text }
+      return { text: null, ...(validated.outage === true ? { outage: validated.reason } : {}) }
+    } catch {
+      return { text: null }
+    }
+  }
+  /**
+   * Hands a body on to the open pull request's tool with the Summary. When that tool's own body check refuses the
+   * completed text, the Developer's text is handed on as sent, so they are only ever answered for their own.
+   */
+  const handOnWithSummary = async <R extends Awaited<ReturnType<DevToolContext['updatePullRequestBody']>>>(
+    title: string,
+    body: string,
+    send: (text: string) => Promise<R>
+  ): Promise<R> => {
+    const { text } = await completeWithSummary(title, body)
+    if (text === null) return send(body)
+    const result = await send(text)
+    if (result.ok || result.error.check !== 'pr-body-gate' || result.error.retryDisposition === 'after_reset')
+      return result
+    return send(body)
+  }
   return {
     ...base,
     publishChanges: async (header) => {
@@ -662,18 +706,21 @@ export function withV2DevTools(
       return failure === null ? result : { ok: true, result: { ...result.result, explicitCommands: failure } }
     },
     openPullRequest: async (title, body) => {
-      if (openPr() !== null) return base.openPullRequest(title, body)
+      if (openPr() !== null) return handOnWithSummary(title, body, (text) => base.openPullRequest(title, text))
       const credentials = credentialRefusal(title, body)
       if (credentials !== null) return stagedCredentialRefusal(credentials)
       // The saved text is the one the draft and the final pull request get, so it is completed before it is checked.
-      const text = addEvidenceSection(body)
-      const validated = options.validateBody ? await options.validateBody(title, text) : { ok: true as const }
-      if (!validated.ok && validated.outage === true)
-        return forgeOutageRefusal(
-          'pr-body',
-          `the staged pull-request body could not be checked: ${validated.reason}`,
-          'not_started'
-        )
+      let text = addEvidenceSection(body)
+      const completed = await completeWithSummary(title, text)
+      const outage = (reason: string) =>
+        forgeOutageRefusal('pr-body', `the staged pull-request body could not be checked: ${reason}`, 'not_started')
+      if (completed.outage !== undefined) return outage(completed.outage)
+      // A completed text the checks took needs no second check; a refused one leaves the Developer's own to judge.
+      const validated =
+        completed.text === null && options.validateBody
+          ? await options.validateBody(title, text)
+          : { ok: true as const }
+      if (!validated.ok && validated.outage === true) return outage(validated.reason)
       if (!validated.ok) {
         return {
           ok: false,
@@ -688,6 +735,7 @@ export function withV2DevTools(
           )
         }
       }
+      text = completed.text ?? text
       options.store.write({ title, body: text })
       return {
         ok: true,
@@ -710,11 +758,15 @@ export function withV2DevTools(
       return { ok: true, result }
     },
     updatePullRequestBody: async (body) => {
-      if (openPr() !== null) return base.updatePullRequestBody(body)
+      if (openPr() !== null)
+        return handOnWithSummary(options.store.read()?.title ?? '', body, (text) => base.updatePullRequestBody(text))
       const credentials = credentialRefusal(null, body)
       if (credentials !== null) return stagedCredentialRefusal(credentials)
       const staged = options.store.read()
-      options.store.write({ title: staged?.title ?? '', body: addEvidenceSection(body) })
+      const title = staged?.title ?? ''
+      const text = addEvidenceSection(body)
+      const completed = await completeWithSummary(title, text)
+      options.store.write({ title, body: completed.text ?? text })
       return {
         ok: true,
         result: {

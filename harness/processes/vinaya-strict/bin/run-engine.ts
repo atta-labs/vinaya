@@ -413,6 +413,7 @@ import {
   engineDeveloperOperations
 } from '../loops/dev-review/actions/engine-developer-operations'
 import { pushBranchClassified, worktreeCheckEnv } from '../loops/dev-review/driver/developer-defaults'
+import { withoutSummary } from '@harness/workflow/tools/task-contract/issue-sections.js'
 import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import {
   checkTaskDispatchReadiness,
@@ -5212,9 +5213,12 @@ export async function liveTaskInput(
     brief: () => forge.fetchFrozenBrief(args.task),
     prBody: () => {
       const pr = forge.findOpenPrForBranch(branch)
-      if (pr) return forge.prBody(pr.number)
+      // The body's `## Summary` is for the person who merges: no reviewer is handed it.
+      if (pr) return withoutSummary(forge.prBody(pr.number))
       // Version 2 opens no pull request before approval: the reviewers read the body the Developer staged.
-      return args.flow === 'v2' ? (stagedPullRequestStore(runDirectory(runtimeDir, args.task)).read()?.body ?? '') : ''
+      return args.flow === 'v2'
+        ? withoutSummary(stagedPullRequestStore(runDirectory(runtimeDir, args.task)).read()?.body ?? '')
+        : ''
     },
     diff: (base, head) => readReviewDiff(base, head, worktreePath),
     ...lookups.reviewSources
@@ -6280,6 +6284,8 @@ async function runLive(
         return { passed: res.status === 0, output: `${res.stdout}${res.stderr}` }
       },
       branch: taskInput.branch,
+      // Read at each save, one attempt: a failed read only leaves the Summary out of that text.
+      readIssueBody: () => fetchIssueStart(args.task).body ?? '',
       validateBody: async (title, body) => {
         let changedFiles: string[]
         try {
