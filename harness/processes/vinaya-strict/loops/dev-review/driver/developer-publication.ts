@@ -77,7 +77,8 @@ export function validateCommitHeader(raw: string | null, format: CommitFormat | 
       code: 'multi-line'
     }
   }
-  if (format && !commitLineMatches(format, header)) {
+  // The declared pattern only ever runs on a header within the ceiling; a longer one is refused below.
+  if (format && header.length <= COMMIT_HEADER_MAX_LENGTH && !commitLineMatches(format, header)) {
     return {
       ok: false,
       reason: `the commit header "${header}" does not match ${describeCommitFormat(format)}`,

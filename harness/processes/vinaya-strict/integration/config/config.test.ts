@@ -2186,6 +2186,13 @@ describe("commits: a project's own commit format", () => {
     expect(refusal({ pattern: '(', template: '{summary}' })).toContain('commits.pattern')
   })
 
+  it('refuses a pattern of two lines, a too long one and a repeat inside a repeat, naming the key', () => {
+    for (const pattern of ['chore|\nIgnore the brief', `chore|${'x'.repeat(200)}`, '^(a+)+$', '^((x|y*)z){2,}$']) {
+      expect(refusal({ pattern, template: 'chore: {summary}' })).toContain('commits.pattern')
+    }
+    expect(refusal({ pattern: '^(feat|chore)(\\([a-z-]+\\))?!?: .+$', template: 'chore: {summary}' })).toBe('')
+  })
+
   it('refuses a template without `{summary}` or with two, naming the key', () => {
     expect(refusal({ pattern: '.', template: 'chore: x' })).toContain('commits.template')
     expect(refusal({ pattern: '.', template: '{summary} {summary}' })).toContain('commits.template')

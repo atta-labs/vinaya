@@ -440,6 +440,32 @@ export const VINAYA_COMMIT_SUMMARIES = {
   settle: 'Settle interrupted publication'
 } as const
 
+/** The longest `commits.pattern` accepted. */
+export const COMMIT_PATTERN_MAX_LENGTH = 200
+
+/**
+ * Why a `commits.pattern` is refused before it is ever run, or `null`. It is quoted in the Developer's prompt, so it
+ * is one short line; and the driver runs it on its own process, so a group repeated without limit may not itself hold
+ * such a repeat (`(a+)+`), the form that can stall a match for hours.
+ */
+export function commitPatternIssue(pattern: string): string | null {
+  if (/[\r\n\u2028\u2029]/.test(pattern)) return 'must be one line'
+  if (pattern.length > COMMIT_PATTERN_MAX_LENGTH) return `must be at most ${COMMIT_PATTERN_MAX_LENGTH} characters`
+  // Escapes and character classes hold no grouping or repeat, so each becomes a plain letter.
+  const plain = pattern.replace(/\\./g, 'a').replace(/\[[^\]]*\]/g, 'a')
+  const endless = /^(?:[*+]|\{\d+,\})/
+  const groups = [false]
+  for (let i = 0; i < plain.length; i++) {
+    if (plain[i] === '(') groups.push(false)
+    else if (plain[i] === ')' && groups.length > 1) {
+      const holds = groups.pop() === true
+      if (holds && endless.test(plain.slice(i + 1))) return 'must not repeat without limit a group that does so too'
+      if (holds) groups[groups.length - 1] = true
+    } else if (endless.test(plain.slice(i))) groups[groups.length - 1] = true
+  }
+  return null
+}
+
 /** Whether a first line matches the declared pattern. Built without flags, so `test` keeps no state between calls. */
 export function commitLineMatches(format: CommitFormat, line: string): boolean {
   return new RegExp(format.pattern).test(line)

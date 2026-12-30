@@ -687,7 +687,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'commits.pattern',
     type: 'string',
     semantics: [
-      'A regular expression, without flags, that the first line of a commit message must match. `publish_changes` also keeps its limit of 72 characters. Refused at load when it is not a valid expression, or when a line Vinaya writes from `template` does not match it.'
+      'A regular expression, without flags, that the first line of a commit message must match. `publish_changes` also keeps its limit of 72 characters. Refused at load when it is not a valid expression, is more than one line or 200 characters, repeats without limit a group that does so too (such as `(a+)+`), or when a line Vinaya writes from `template` does not match it.'
     ],
     example: `{ "commits": { "pattern": "^(feat|fix|chore): .+", "template": "chore: {summary}" } }`
   },

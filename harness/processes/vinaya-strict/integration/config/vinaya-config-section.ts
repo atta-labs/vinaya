@@ -21,6 +21,7 @@ import { isExactGeneratedOutputPath } from '../../tools/task-contract/generated-
 import {
   commitLine,
   commitLineMatches,
+  commitPatternIssue,
   filledCommitLines,
   VINAYA_COMMIT_SUMMARIES
 } from '../../tools/task-contract/brief-validation'
@@ -785,6 +786,11 @@ function commitFormatFits(config: VinayaSectionConfig, ctx: z.RefinementCtx): vo
   let valid = true
   try {
     new RegExp(format.pattern)
+    const issue = commitPatternIssue(format.pattern)
+    if (issue !== null) {
+      refuse('pattern', issue)
+      valid = false
+    }
   } catch (err) {
     refuse('pattern', `is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`)
     valid = false

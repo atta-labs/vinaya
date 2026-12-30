@@ -1715,16 +1715,26 @@ The pre-existing poll/resume machinery remains the safety net for a genuinely id
 
 ## A project's own commit format
 
-A project whose own hook accepts another format than `Type(scope): Description` declares it in its repository's `vinaya.config.json`, under `commits`: `pattern`, a regular expression for the first line of a commit message, and `template`, one line holding `{summary}` once. The format is never guessed from another tool's file, and a `commits` in the machine-wide configuration is ignored with a warning. Without the key every place below keeps Vinaya's format and texts. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:commits: z.object({ pattern: z.string().min(1), template: z.string().min(1) }).strict().optional() -->
+A project whose own hook accepts another format than `Type(scope): Description` declares it in its repository's `vinaya.config.json`, under `commits`: `pattern`, a regular expression for the first line of a commit message, and `template`, one line holding `{summary}` once. The format is never guessed from another tool's file, and a `commits` in the machine-wide configuration is ignored with a warning. Without the key every place below keeps Vinaya's format and texts.
 
-One function judges a line against the pattern, built without flags, and one writes Vinaya's lines from the template: the summary as it is, then with a small first letter, and the first that matches and has at most 72 characters. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLineMatches( --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLine( --> Four places read the key:
+One function judges a line against the pattern, built without flags, and one writes Vinaya's lines from the template: the summary as it is, then with a small first letter, and the first that matches and has at most 72 characters. Four places read the key:
 
-- Reading the configuration refuses, naming the key, a pattern that is not a valid expression, a template without exactly one `{summary}`, and a pair with which one of Vinaya's own first lines would not match or would pass 72 characters. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:function commitFormatFits( -->
-- The `commit-msg` hook, reading the configuration of the working tree it runs in, accepts a message whose first line matches the pattern and otherwise prints the pattern and one example. Merge commits are still skipped. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/gates/bin/commit-msg.ts contains:const format = loadConfig()?.commits -->
-- `publish_changes` judges the Developer's header by the pattern, keeps the 72 characters and names the declared format in each refusal; the Developer's prompt states the pattern and the example and says they replace the default format. Both read the task worktree's file, the one the hook reads. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:commitFormat: () => readRepoCommitFormat(worktree), --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/developer-prompt.ts contains:export function commitFormatNote( -->
-- The commits Vinaya writes during a task run (regenerated outputs, edited outputs put back, a settled interrupted publication) take their first line from the template. The generated commit's trailer is unchanged. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:...ownCommitHeader('regenerate'), --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:commitLine(format, VINAYA_COMMIT_SUMMARIES.settle) -->
+- Reading the configuration refuses, naming the key, a pattern that is not a valid expression, a pattern of more than one line or of more than 200 characters, a pattern that repeats without limit a group that does so too, a template without exactly one `{summary}`, and a pair with which one of Vinaya's own first lines would not match or would pass 72 characters.
+- The `commit-msg` hook, reading the configuration of the working tree it runs in, accepts a message whose first line matches the pattern and otherwise prints the pattern and one example. Merge commits are still skipped.
+- `publish_changes` judges the Developer's header by the pattern, keeps the 72 characters and names the declared format in each refusal; the Developer's prompt states the pattern and the example and says they replace the default format. Both read the task worktree's file, the one the hook reads.
+- The commits Vinaya writes during a task run (regenerated outputs, edited outputs put back, a settled interrupted publication) take their first line from the template. The generated commit's trailer is unchanged.
 
 The titles of Issues and pull requests keep Vinaya's own format whatever the key says, because the task number and the task type are read from them.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:.object({ pattern: z.string().min(1), template: z.string().min(1) }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLineMatches( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts contains:export function commitLine( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:function commitFormatFits( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/gates/bin/commit-msg.ts contains:const format = loadConfig()?.commits -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:commitFormat: () => readRepoCommitFormat(worktree), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/developer-prompt.ts contains:export function commitFormatNote( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:...ownCommitHeader('regenerate'), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:commitLine(format, VINAYA_COMMIT_SUMMARIES.settle) -->
 
 ## Controller-generated output (Engine version 2)
 
