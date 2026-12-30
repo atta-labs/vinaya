@@ -30,6 +30,14 @@ describe('preflight', () => {
     expect(preflight('upgrade', ['--regenerate-managed', '/tmp/tree']).kind).toBe('run')
   })
 
+  it('accepts --diff on upgrade, alone and with --dry-run, and names it in the help', () => {
+    expect(preflight('upgrade', ['--diff']).kind).toBe('run')
+    expect(preflight('upgrade', ['--dry-run', '--diff']).kind).toBe('run')
+    expect(preflight('upgrade', ['--diff=1']).kind).toBe('refuse')
+    const help = preflight('upgrade', ['--help'])
+    expect(help.kind === 'help' && help.text).toContain('--diff')
+  })
+
   it('refuses a spelling the command would silently ignore', () => {
     for (const [command, args] of [
       ['eject', ['--yes', '--dry-run=true']],
@@ -84,7 +92,18 @@ describe('accepted options', () => {
       const parsed = [...source.matchAll(/'(--[a-z][a-z-]*)=?'/g)]
         .map((match) => match[1] as string)
         // An option this module hands to another program (git, or the `bun` doctor asks its version), not one it reads.
-        .filter((flag) => !['--absolute-git-dir', '--quiet', '--short', '--verify', '--version'].includes(flag))
+        .filter(
+          (flag) =>
+            ![
+              '--absolute-git-dir',
+              '--no-renames',
+              '--porcelain',
+              '--quiet',
+              '--short',
+              '--verify',
+              '--version'
+            ].includes(flag)
+        )
       expect({ module, options: [...new Set(parsed)].sort() }).toEqual({ module, options: accepted(...names) })
     }
   })

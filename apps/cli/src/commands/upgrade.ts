@@ -128,9 +128,9 @@ function realDeps(): UpgradeDeps {
   }
 }
 
-type Flags = { dryRun: boolean; yes: boolean }
+type Flags = { dryRun: boolean; yes: boolean; diff: boolean }
 function flags(args: string[]): Flags {
-  return { dryRun: args.includes('--dry-run'), yes: args.includes('--yes') }
+  return { dryRun: args.includes('--dry-run'), yes: args.includes('--yes'), diff: args.includes('--diff') }
 }
 
 // ---------------------------------------------------------------------------
@@ -212,11 +212,7 @@ export function planRingsMigration(
  * so callers normally pass the manifest through unmodified, except the one
  * caller merging in newly-retrofitted ownership via
  * `withClaudeStopHookRecorded` below. */
-function writeManifestVersion(
-  repoRoot: string,
-  manifest: ManagedManifest,
-  ringsMigration: RingsMigration | null
-): void {
+function nextConfigContent(repoRoot: string, manifest: ManagedManifest, ringsMigration: RingsMigration | null): string {
   const configAbs = join(repoRoot, CONFIG_PATH)
   const seed = JSON.parse(readFileSync(configAbs, 'utf-8'))
   const updated: ManagedManifest = { ...manifest, version: MANAGED_MANIFEST_VERSION }
@@ -227,11 +223,7 @@ function writeManifestVersion(
         ...(ringsMigration.ring2 ? { ring2_asyncAudits: ringsMigration.ring2.to } : {})
       }
     : seed.rings
-  writeFileSync(
-    configAbs,
-    `${JSON.stringify({ ...seed, ...(ringsMigration ? { rings } : {}), managed: updated }, null, 2)}\n`,
-    'utf-8'
-  )
+  return `${JSON.stringify({ ...seed, ...(ringsMigration ? { rings } : {}), managed: updated }, null, 2)}\n`
 }
 
 // ---------------------------------------------------------------------------
@@ -731,12 +723,44 @@ function withClaudeStopHookRecorded(manifest: ManagedManifest, plan: UpgradePlan
 }
 
 // ---------------------------------------------------------------------------
-// Diff rendering
+// Plan rendering — the short form and the full one are one walk over one plan, so
+// they never name different files. The full form adds each written file's
+// content and lists the files left as they are; the short one counts those.
+// Every refusal and warning is in both.
 // ---------------------------------------------------------------------------
 export function renderUpgradeDiff(plan: UpgradePlan): string {
-  const lines: string[] = []
+  return renderPlan(plan, { full: true })
+}
 
-  if (plan.versionMigration) {
+/** The short form of `renderUpgradeDiff`: one line per file; `configChanges` says whether the configuration is rewritten. */
+export function renderUpgradeSummary(plan: UpgradePlan, configChanges: boolean): string {
+  return renderPlan(plan, { full: false, configChanges })
+}
+
+function renderPlan(plan: UpgradePlan, form: { full: true } | { full: false; configChanges: boolean }): string {
+  const { full } = form
+  const lines: string[] = []
+  const content = (text: string): void => {
+    if (full) lines.push(indent(text))
+  }
+  // Files left as they are: listed by the full form, counted by the short one.
+  const untouched = new Set<string>()
+  const named = new Set<string>()
+  const leave = (path: string, line: string): void => {
+    untouched.add(path)
+    if (full) lines.push(line)
+  }
+  const change = (path: string, line: string): void => {
+    named.add(path)
+    lines.push(line)
+  }
+
+  if (!form.full && form.configChanges) {
+    const version = plan.versionMigration ? `, version ${plan.versionMigration.from} → ${plan.versionMigration.to}` : ''
+    change(CONFIG_PATH, `  ~ update     ${CONFIG_PATH} (Vinaya's ownership manifest${version})`)
+  }
+
+  if (full && plan.versionMigration) {
     lines.push('── Manifest ─────────────────────────────')
     lines.push(`  ~ migrate manifest version ${plan.versionMigration.from} → ${plan.versionMigration.to}`)
     lines.push('')
@@ -800,8 +824,8 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
     if (e.kind === 'create-file') {
       switch (e.action) {
         case 'regenerate':
-          lines.push(`  ~ regenerate ${e.op.path}`)
-          lines.push(indent(e.op.content))
+          change(e.op.path, `  ~ regenerate ${e.op.path}`)
+          content(e.op.content)
           if (e.triggerChange) {
             lines.push('')
             lines.push(
@@ -827,58 +851,78 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
           }
           break
         case 'recreate':
-          lines.push(`  + recreate   ${e.op.path} (recorded as owned but missing on disk)`)
-          lines.push(indent(e.op.content))
+          change(e.op.path, `  + recreate   ${e.op.path} (recorded as owned but missing on disk)`)
+          content(e.op.content)
           break
         case 'current':
-          lines.push(`  = current    ${e.op.path}`)
+          leave(e.op.path, `  = current    ${e.op.path}`)
           break
         case 'keep':
-          lines.push(`  = keep       ${e.op.path} (adopter-owned content; only the ownership manifest is regenerated)`)
+          leave(
+            e.op.path,
+            `  = keep       ${e.op.path} (adopter-owned content; only the ownership manifest is regenerated)`
+          )
           break
         case 'refuse-foreign':
-          lines.push(`  ✖ REFUSE    ${e.op.path} — foreign content at a vinaya path not owned by vinaya; not touched`)
+          change(
+            e.op.path,
+            `  ✖ REFUSE    ${e.op.path} — foreign content at a vinaya path not owned by vinaya; not touched`
+          )
           break
         case 'not-installed':
-          lines.push(`  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
+          leave(e.op.path, `  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
           break
       }
     } else if (e.kind === 'hook-merge') {
       if (e.classification.action === 'not-installed') {
-        lines.push(`  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
+        leave(e.op.path, `  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
       } else if (e.classification.action === 'unchanged') {
-        lines.push(`  = current    ${e.op.path}`)
+        leave(e.op.path, `  = current    ${e.op.path}`)
+      } else if (full || e.classification.action === 'refuse') {
+        change(e.op.path, renderHookMerge(e.op, e.classification))
       } else {
-        lines.push(renderHookMerge(e.op, e.classification))
+        change(
+          e.op.path,
+          e.classification.action === 'create'
+            ? `  + create ${e.op.path} (with Vinaya's hooks)`
+            : `  ~ merge  hooks into ${e.op.path} (every other setting and hook kept)`
+        )
+        // The steps the person takes for this file are not content: both forms carry them.
+        if (e.op.notice !== undefined) lines.push(`  ⓘ ${e.op.notice.split('\n').join('\n    ')}`)
       }
     } else {
       switch (e.action) {
         case 'regenerate-block':
-          lines.push(`  ~ regenerate managed block in ${e.op.path}`)
-          lines.push(indent(e.replacement ?? renderBlock(e.op)))
+          change(e.op.path, `  ~ regenerate managed block in ${e.op.path}`)
+          content(e.replacement ?? renderBlock(e.op))
           break
         case 'recreate-append':
-          lines.push(`  + restore    managed block in ${e.op.path} (your other lines untouched)`)
-          lines.push(indent(e.replacement ?? renderBlock(e.op)))
+          change(e.op.path, `  + restore    managed block in ${e.op.path} (your other lines untouched)`)
+          content(e.replacement ?? renderBlock(e.op))
           break
         case 'recreate-host':
-          lines.push(`  + recreate   ${e.op.path} (recorded as owned but missing on disk — e.g. a fresh clone)`)
-          lines.push(indent(`${e.op.hostPreamble ?? ''}${renderBlock(e.op)}`))
+          change(e.op.path, `  + recreate   ${e.op.path} (recorded as owned but missing on disk — e.g. a fresh clone)`)
+          content(`${e.op.hostPreamble ?? ''}${renderBlock(e.op)}`)
           break
         case 'current':
-          lines.push(`  = current    ${e.op.path}`)
+          leave(e.op.path, `  = current    ${e.op.path}`)
           break
         case 'not-installed':
-          lines.push(`  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
+          leave(e.op.path, `  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
           break
         case 'refuse-non-shell':
-          lines.push(`  ✖ REFUSE ${e.op.path} — the existing hook is not a shell script`)
+          change(e.op.path, `  ✖ REFUSE ${e.op.path} — the existing hook is not a shell script`)
           break
         case 'refuse-unclear':
-          lines.push(`  ✖ REFUSE ${e.op.path} — unclear Vinaya marker lines; remove the extra ones by hand`)
+          change(e.op.path, `  ✖ REFUSE ${e.op.path} — unclear Vinaya marker lines; remove the extra ones by hand`)
           break
       }
     }
+  }
+
+  if (!full) {
+    const count = [...untouched].filter((path) => !named.has(path)).length
+    if (count > 0) lines.push(`  = ${count} ${count === 1 ? 'file' : 'files'} already current, kept or not installed`)
   }
 
   return lines.join('\n')
@@ -908,7 +952,9 @@ export function applyUpgrade(plan: UpgradePlan, repoRoot: string): void {
         writeFileWithDirs(join(repoRoot, e.op.path), e.op.content, e.op.mode)
       }
     } else if (e.kind === 'hook-merge') {
-      if (e.classification.action !== 'not-installed') applyHookMerge(repoRoot, e.op, e.classification)
+      // The merge's notice is left to the next steps, which `runUpgrade` prints after the result.
+      const { notice: _notice, ...op } = e.op
+      if (e.classification.action !== 'not-installed') applyHookMerge(repoRoot, op, e.classification)
     } else {
       if (e.action === 'recreate-host') createHost(repoRoot, e.op)
       else if (e.action === 'recreate-append') appendBlock(repoRoot, e.op)
@@ -1060,6 +1106,61 @@ function plannedWrites(plan: UpgradePlan, repoRoot: string): Array<{ abs: string
   for (const f of plan.staleFiles) if (f.present) add(containedAbs(repoRoot, f.path), f.path)
   for (const s of plan.routing.strips) if (s.present) add(resolveManagedBlockPath(repoRoot, s.path), s.path)
   return [...writes].map(([abs, label]) => ({ abs, label }))
+}
+
+/**
+ * The files to commit: those this run wrote or removed that git sees as changed, each by its path. A file inside the
+ * git folder, an ignored one and a removed one git never tracked are left out. When git cannot say, every written or
+ * removed file outside the git folder is named.
+ */
+function pathsToCommit(repoRoot: string, written: readonly string[]): string[] {
+  const candidates = written.filter((path) => !path.startsWith('.git/')).sort()
+  if (candidates.length === 0) return []
+  try {
+    const out = execFileSync(
+      'git',
+      ['-C', repoRoot, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', ...candidates],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    )
+    const changed = new Set(out.split('\0').map((entry) => entry.slice(3)))
+    return candidates.filter((path) => changed.has(path))
+  } catch {
+    return candidates
+  }
+}
+
+/** A path as one shell word. */
+const shellWord = (path: string): string => (/^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`)
+
+/** What the person does after the upgrade, in order. */
+function renderUpgradeNextSteps(plan: UpgradePlan, commit: readonly string[]): string {
+  const steps: string[] = []
+  for (const e of plan.entries) {
+    if (e.kind !== 'hook-merge' || e.op.notice === undefined) continue
+    if (e.classification.action === 'create' || e.classification.action === 'merge') steps.push(e.op.notice)
+  }
+  if (commit.length > 0) {
+    steps.push(
+      [
+        'Commit these files:',
+        '',
+        `  git add ${commit.map(shellWord).join(' \\\n    ')}`,
+        '  git commit -m "Chore: Upgrade vinaya"'
+      ].join('\n')
+    )
+  }
+  steps.push('Check the installation: `vinaya doctor`')
+  return [
+    'What you do next, in order:',
+    '',
+    ...steps.map(
+      (step, i) =>
+        `${i + 1}. ${step
+          .split('\n')
+          .join('\n   ')
+          .replace(/\n +(?=\n)/g, '\n')}\n`
+    )
+  ].join('\n')
 }
 
 /** Saves the files and the hooks path, then marks the copy complete. Returns the folder it wrote. */
@@ -1255,7 +1356,7 @@ export function newFindings(before: readonly Finding[], after: readonly Finding[
 // vinaya upgrade
 // ---------------------------------------------------------------------------
 export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<number> {
-  const { dryRun, yes } = flags(args)
+  const { dryRun, yes, diff } = flags(args)
 
   const repo = await deps.detectRepo()
   if (!repo) {
@@ -1265,7 +1366,7 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
 
   // An earlier run that stopped half way is settled before anything is planned.
   const gitDir = (deps.gitDir ?? realGitDir)(repo.repoRoot)
-  const interrupted = await settleInterrupted(repo, gitDir, { dryRun, yes }, deps)
+  const interrupted = await settleInterrupted(repo, gitDir, { dryRun, yes, diff }, deps)
   if (interrupted !== null) return interrupted
 
   const read = readManifest(repo.repoRoot)
@@ -1354,6 +1455,10 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
       )
     }
     for (const e of plan.entries) {
+      if (e.kind === 'create-file' && e.action === 'refuse-foreign')
+        process.stdout.write(`Note: ${e.op.path} holds content Vinaya does not own; left as it is.\n`)
+      if (e.kind === 'hook-merge' && e.classification.action === 'refuse')
+        process.stdout.write(`Note: ${e.classification.message}.\n`)
       if (e.kind !== 'managed-block') continue
       if (e.action === 'refuse-non-shell')
         process.stdout.write(`Note: ${e.op.path} is not a shell script; left as it is.\n`)
@@ -1366,13 +1471,22 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
     return 0
   }
 
-  process.stdout.write('vinaya upgrade — the full diff of every intended change:\n\n')
+  const nextManifest = withClaudeStopHookRecorded(withoutStaleFiles(planManifest, plan), plan)
+  const configChanges =
+    nextConfigContent(repo.repoRoot, nextManifest, ringsMigration) !==
+    readFileSync(join(repo.repoRoot, CONFIG_PATH), 'utf-8')
+
+  process.stdout.write(
+    diff
+      ? 'vinaya upgrade — the full diff of every intended change:\n\n'
+      : 'vinaya upgrade — what it will change (every line of it: `vinaya upgrade --dry-run --diff`):\n\n'
+  )
   if (ringsMigration) {
-    process.stdout.write('── Rings (issue-545, O2) ─────────────────────────────\n')
+    process.stdout.write(`── Settings in ${CONFIG_PATH} ─────────────────────────────\n`)
     process.stdout.write(renderRingsMigration(ringsMigration))
     process.stdout.write('\n')
   }
-  process.stdout.write(`${renderUpgradeDiff(plan)}\n`)
+  process.stdout.write(`${diff ? renderUpgradeDiff(plan) : renderUpgradeSummary(plan, configChanges)}\n`)
 
   if (dryRun) {
     process.stdout.write('\n--dry-run: nothing was written.\n')
@@ -1399,19 +1513,16 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
     deps.readFindings ?? (async (r: RepoInfo) => (await import('./doctor.js')).readLocalFindings(r, deps))
   const before = await readFindings(repo)
   const gitDirExisted = existsSync(gitDir)
-  const savedFolder = saveBeforeWrites(
-    gitDir,
-    plannedWrites(plan, repo.repoRoot),
-    await deps.readHooksPath(repo.repoRoot)
-  )
+  const writes = plannedWrites(plan, repo.repoRoot)
+  const savedFolder = saveBeforeWrites(gitDir, writes, await deps.readHooksPath(repo.repoRoot))
 
   applyUpgrade(plan, repo.repoRoot)
   // Arm AFTER the tracked hooks are on disk — never route git at nothing.
   if (routing.arm) await deps.setHooksPath(repo.repoRoot, TRACKED_HOOK_DIR)
-  writeManifestVersion(
-    repo.repoRoot,
-    withClaudeStopHookRecorded(withoutStaleFiles(planManifest, plan), plan),
-    ringsMigration
+  writeFileSync(
+    join(repo.repoRoot, CONFIG_PATH),
+    nextConfigContent(repo.repoRoot, nextManifest, ringsMigration),
+    'utf-8'
   )
 
   const added = newFindings(before, await readFindings(repo))
@@ -1434,15 +1545,13 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
   }
   removeSaved(gitDir, gitDirExisted)
 
-  process.stdout.write('\nVinaya upgraded.\n')
-  if (ringsMigration) {
-    process.stdout.write('\nRings migrated (issue-545, O2):\n')
-    process.stdout.write(renderRingsMigration(ringsMigration))
-  }
+  process.stdout.write('\nVinaya upgraded.\n\n')
+  const written = writes.map((w) => w.label).filter((path) => path !== CONFIG_PATH || configChanges)
+  process.stdout.write(renderUpgradeNextSteps(plan, pathsToCommit(repo.repoRoot, written)))
   return 0
 }
 
-/** The human-readable "what changed" lines for a rings migration — printed both in the pre-apply diff and, verbatim, after the write actually lands. */
+/** The human-readable "what changes" lines for a rings migration — printed once, before the write. */
 function ringsMigrationNote(to: boolean): string {
   return to ? '(now means "run", not "skip")' : '(now means "skip", not "run")'
 }

@@ -2554,3 +2554,141 @@ describe('a stop on findings names the next step', () => {
     })
   }
 })
+
+describe('a document that is not committed', () => {
+  const NOTE = 'no task can read, create or change it'
+  const PINNED = `task 1: it pins the document \`${FILE}\``
+  const PINS = `**Boundary** — Pinned files: \`${FILE}\`.\n\n## Surface\n\nin: docs\nout: apps\n`
+
+  const untracked = (): void => {
+    git(work, 'rm', '--cached', '--quiet', FILE)
+    git(work, 'commit', '-m', 'drop the document')
+    git(work, 'push', 'origin', 'main')
+  }
+  const changed = (): void => writeFileSync(join(work, FILE), `${DOCUMENT}- A reader picks the format.\n`)
+  const states = [
+    ['an untracked document', untracked],
+    ['a committed document with other text', changed]
+  ] as const
+
+  /** A world whose Planner gives task 1 a pin of the document on each of its first `times` runs. */
+  function pinningWorld(times: number, over: Partial<BuildDeps> = {}): World {
+    const w = world(over)
+    const plain = w.deps.dispatch
+    let runs = 0
+    w.deps.dispatch = async (role, agent, prompt, opts) => {
+      const answer = await plain(role, agent, prompt, opts)
+      runs += 1
+      const body = runs <= times ? `${PINS}\nDraft ${runs}.` : `Draft ${runs}.`
+      const draft = w.plan.draft as PlanDraft
+      w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => (t.number === 1 ? { ...t, body } : t)) }
+      return answer
+    }
+    return w
+  }
+  const reviews = (w: World) => w.calls.filter((call) => call === 'plan_review_start').length
+
+  /** The prompts of a first plan and of its correction, the check refusing only the first plan. */
+  async function bothPrompts(path: string): Promise<string[]> {
+    const w = world({ loadTrustAnchor: autoApproveOn })
+    w.answers.checkFindings = ['task 1: no Surface']
+    const plain = w.deps.dispatch
+    let runs = 0
+    w.deps.dispatch = async (role, agent, prompt, opts) => {
+      runs += 1
+      if (runs > 1) w.answers.checkFindings = []
+      return plain(role, agent, prompt, opts)
+    }
+    await runBuild({ document: path, agent: 'codex' }, w.deps)
+    expect(w.prompts).toHaveLength(2)
+    return w.prompts
+  }
+
+  for (const [state, arrange] of states) {
+    it(`tells the Planner of ${state} on a first plan and on a correction`, async () => {
+      arrange()
+      for (const prompt of await bothPrompts(FILE)) {
+        expect(prompt).toContain(`The document \`${FILE}\` is not committed`)
+        expect(prompt).toContain(NOTE)
+      }
+    })
+
+    it(`starts no review round for a stored plan that pins ${state}`, async () => {
+      arrange()
+      const w = pinningWorld(1)
+      const result = await first(w)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain(PINNED)
+      expect(reviews(w)).toBe(0)
+      expect(w.records).toEqual([[TRANCHE, 'check_findings']])
+    })
+
+    it(`corrects a plan that pins ${state} and reviews the corrected one`, async () => {
+      arrange()
+      const w = pinningWorld(1, { loadTrustAnchor: autoApproveOn })
+      expect((await first(w)).kind).toBe('started')
+      expect(planners(w)).toBe(2)
+      expect(w.prompts[1]).toContain(PINNED)
+      expect(reviews(w)).toBe(1)
+    })
+  }
+
+  it('says nothing of a document committed with the same text', async () => {
+    for (const prompt of await bothPrompts(FILE)) expect(prompt).not.toContain(NOTE)
+  })
+
+  it('says nothing of a document outside the repository', async () => {
+    const outside = join(root, 'export-lists.md')
+    writeFileSync(outside, DOCUMENT)
+    for (const prompt of await bothPrompts(outside)) expect(prompt).not.toContain(NOTE)
+  })
+
+  it('stops at the correction limit with no review round spent', async () => {
+    untracked()
+    const w = pinningWorld(Number.POSITIVE_INFINITY, { loadTrustAnchor: autoApproveOn })
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(PINNED)
+    expect(planners(w)).toBe(1 + w.answers.roundsAllowed)
+    expect(reviews(w)).toBe(0)
+  })
+
+  it('names the branch to commit it to, and goes on to the review after that commit', async () => {
+    untracked()
+    const w = pinningWorld(1)
+    const stopped = await first(w)
+    expect(stopped.message).toContain(`committing \`${FILE}\` to the default branch \`main\` and pushing it`)
+    git(work, 'add', FILE)
+    git(work, 'commit', '-m', 'the document')
+    git(work, 'push', 'origin', 'main')
+    const again = await first(w)
+    expect(again.message).toContain('Fingerprint:')
+    expect(again.message).not.toContain(PINNED)
+    expect(planners(w)).toBe(1)
+    expect(reviews(w)).toBe(1)
+  })
+
+  it('reviews a plan that pins the document when it is committed with the same text', async () => {
+    const w = pinningWorld(1)
+    expect((await first(w)).message).toContain('Fingerprint:')
+    expect(reviews(w)).toBe(1)
+  })
+
+  it('publishes nothing when the pinned document changed after the review', async () => {
+    const w = pinningWorld(1)
+    const approve = fingerprintOf((await first(w)).message)
+    changed()
+    const result = await runBuild({ approve }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(PINNED)
+    expect(w.calls).not.toContain('plan_publish')
+    expect(w.writes).toEqual([])
+  })
+
+  it('reviews a plan that does not pin the uncommitted document', async () => {
+    untracked()
+    const w = world()
+    expect((await first(w)).message).toContain('Fingerprint:')
+    expect(reviews(w)).toBe(1)
+  })
+})

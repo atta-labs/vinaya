@@ -239,6 +239,19 @@ describe('vinaya upgrade — retrofits the Claude Code Stop hook (task 3, #397)'
     expect(await runDoctor([], doctorDeps())).toBe(0)
   })
 
+  it('prints a hook merge with the steps the person takes, before the write and again as a next step', async () => {
+    await runInit(['--yes', '--agents=skills'], initDeps())
+    writeFileSync(join(root, '.codex/hooks.json'), '{}\n')
+
+    const preview = await captureStdout(() => runUpgrade(['--dry-run'], upgradeDeps()))
+    expect(preview).toContain('merge  hooks into .codex/hooks.json')
+    expect(preview).toContain('Codex hooks for')
+
+    const [before, after] = (await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))).split('Vinaya upgraded.')
+    expect(before?.split('Codex hooks for').length).toBe(preview.split('Codex hooks for').length)
+    expect(after?.split('Codex hooks for').length).toBe(preview.split('Codex hooks for').length)
+  })
+
   it('appends to an existing Stop-hook script with foreign content — never overwrites it', async () => {
     await runInit(['--yes', '--agents=claude'], initDeps())
     revertToPreStopHookInstall()
