@@ -426,7 +426,10 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     const named = repo.namedTask
     const changed = applyBatch(repo, batch.records, 'following')
     if (batch.records.length === 0 && batch.failure === undefined) repo.recovering = false
-    if (changed.length > 0) {
+    // A task gone back off the board has no row to send as changed: only a whole snapshot takes it off a screen.
+    if (changed.some((id) => repo.picture.held?.[String(id)] !== undefined)) {
+      emit({ type: 'snapshot', repository: repo.repository.root, snapshot: snapshotOf(repo) })
+    } else if (changed.length > 0) {
       emit({ type: 'changed', repository: repo.repository.root, tasks: changed, snapshot: snapshotOf(repo) })
     } else if (gapped || named !== repo.namedTask) emitStatus(repo)
     if (repo.exhausted !== null) return

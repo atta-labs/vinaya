@@ -142,14 +142,20 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
         const lines = body.split('\n').filter((line) => line.trim() !== '')
         lastCount = lines.length
         failure = null
-        const documents = lines.map((line) => {
+        const documents: unknown[] = []
+        // A server that states no received time leaves every entry `undefined`.
+        const receivedTimes: unknown[] = []
+        for (const line of lines) {
+          let read: { record?: unknown; received_at?: unknown } | null = null
           try {
-            return (JSON.parse(line) as { record?: unknown }).record ?? null
+            read = JSON.parse(line) as { record?: unknown; received_at?: unknown } | null
           } catch {
-            return null
+            // Handed on as no document, which the source reports.
           }
-        })
-        return { documents, cursor: next }
+          documents.push(read?.record ?? null)
+          receivedTimes.push(read?.received_at)
+        }
+        return { documents, receivedTimes, cursor: next }
       } catch (err) {
         failure = err instanceof Error ? err.message : String(err)
         lastCount = 0

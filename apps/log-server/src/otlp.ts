@@ -223,6 +223,6 @@ export function isJsonContentType(header: string | null): boolean {
  * One stored OpenTelemetry record as the records route returns it. `line` is already a JSON document, so the line is
  * assembled by concatenation rather than parsed and re-serialized once per record.
  */
-export function recordLine(seq: number, kind: string, line: string): string {
-  return `{"seq":${seq},"kind":${JSON.stringify(kind)},"record":${line}}`
+export function recordLine(seq: number, kind: string, line: string, receivedAt: number): string {
+  return `{"seq":${seq},"kind":${JSON.stringify(kind)},"received_at":${receivedAt},"record":${line}}`
 }
