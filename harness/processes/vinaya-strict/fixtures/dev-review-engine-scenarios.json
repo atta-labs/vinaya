@@ -82,7 +82,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-defaults.ts",
-        "sha256": "c4cdec82dbb6546b442f1e77cc3ebc6034ddc5daf338f7858fc8dd20ef3f739b"
+        "sha256": "f7f64362b120cfda743fa3e660f5840ffe54ed3eba83d232429dae163d98e824"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/driver-helpers.ts",
