@@ -2855,7 +2855,8 @@ describe('vinaya doctor — hooks in the untracked folder: only advice that work
       rc = await runDoctor(['--json'], doctorDeps(realHooks))
     })
     const hooks = (JSON.parse(out).data.findings as Finding[]).filter(
-      (f) => f.check === 'hooks' && f.severity !== 'ok' && f.severity !== 'info'
+      // A hook that is not a shell script raises its own error beside this one.
+      (f) => f.check === 'hooks' && f.message.includes('ring 0 is installed at .git/hooks')
     )
     expect(hooks).toHaveLength(1)
     return { finding: hooks[0] as Finding, rc }
@@ -2936,6 +2937,24 @@ describe('vinaya doctor — hooks in the untracked folder: only advice that work
     expect(JSON.parse(readFileSync(join(clone, CONFIG_PATH), 'utf-8')).managed.agents).toEqual(['claude'])
   })
 
+  it('a hook that is not a shell script: says to call it from one, and then the way out works', async () => {
+    await installUntracked()
+    const hook = join(root, '.git/hooks/pre-commit')
+    const program = `#!/usr/bin/env python3\nimport os\nopen(os.environ['HOOK_LOG'], 'a').write('own\\n')\n`
+    writeFileSync(hook, program, { mode: 0o755 })
+
+    const { finding } = await hookFinding()
+    expect(finding.message).toContain('replace .git/hooks/pre-commit with a shell script that calls your program')
+
+    mkdirSync(join(root, '.vinaya/hooks'), { recursive: true })
+    renameSync(hook, join(root, '.vinaya/hooks/own-pre-commit'))
+    writeFileSync(join(root, '.vinaya/hooks/pre-commit'), '#!/bin/sh\n.vinaya/hooks/own-pre-commit\n', { mode: 0o755 })
+    await captureStdout(async () => {
+      expect(await runUpgrade(['--yes'], realUpgrade())).toBe(0)
+    })
+    expect(commitRuns(root).sort()).toEqual(['own', 'vinaya', 'vinaya'])
+  })
+
   it("keeps today's advice when the hooks hold only Vinaya's blocks, at the same severity and exit code", async () => {
     await installUntracked()
     const movable = await hookFinding()
@@ -2992,5 +3011,18 @@ describe('vinaya doctor — the code owners line', () => {
     expect(finding?.severity).toBe('warn')
     expect(finding?.message).toContain(`\`${LINE}\``)
     expect(finding?.message).toContain("your team's own choice")
+  })
+
+  it.each(['CODEOWNERS', 'docs/CODEOWNERS'])('names %s, the file GitHub reads, never a new one', async (file) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true })
+    writeFileSync(join(root, file), '*.md @docs-team\n')
+
+    const uncovered = await codeowners()
+    expect(uncovered?.severity).toBe('warn')
+    expect(uncovered?.message).toContain(`add this line to ${file} `)
+    expect(uncovered?.message).not.toContain('.github/CODEOWNERS')
+
+    writeFileSync(join(root, file), `${LINE}\n`)
+    expect((await codeowners())?.severity).toBe('info')
   })
 })

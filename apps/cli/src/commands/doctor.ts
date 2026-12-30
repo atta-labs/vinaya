@@ -828,11 +828,20 @@ async function diagnoseHookRouting(
     }
     // Without the recorded selection, `init` installs for every agent and writes that into the clone's configuration.
     const agents = [...resolveAgentVendors(manifest)].sort().join(',') || 'none'
+    // Neither way works with a hook in another language: `init` refuses it, and `upgrade` adds no block to it.
+    const notShell = refusedGitHooks(repoRoot, hookDir)
+      .filter((hook) => hook.reason === 'non-shell')
+      .map((hook) => hook.path)
+    const first =
+      notShell.length === 0
+        ? ''
+        : `Before either way, replace ${notShell.join(', ')} with a shell script that calls your program, kept ` +
+          'under another name: neither way works with a hook that is not a shell script. '
     return [
       warn(
         'hooks',
         `${clones} they are installed there. \`vinaya upgrade\` will not move them to the tracked ` +
-          `${TRACKED_HOOK_DIR} directory: ${blockedReason}. Either move your own hooks, and each hook file holding ` +
+          `${TRACKED_HOOK_DIR} directory: ${blockedReason}. ${first}Either move your own hooks, and each hook file holding ` +
           `your own lines (the whole file, not the lines alone), from .git/hooks into ${TRACKED_HOOK_DIR}/, run ` +
           '`vinaya upgrade`, and commit the files it names; or keep this layout, and in each ' +
           `fresh clone install your project's own hooks first and run \`vinaya init --agents=${agents}\` after that. ` +
@@ -1399,26 +1408,31 @@ function coversWorkflowsDir(pattern: string): boolean {
   return bare === '.github/workflows' || bare === '/.github/workflows'
 }
 
-const CODEOWNERS_ADVICE =
-  `To cover them, add this line to .github/CODEOWNERS with your own login: \`${CODEOWNERS_LINE}\`. ` +
+/** Where GitHub looks for a code owners file, in its own order: it reads the first one it finds and no other. */
+const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const
+
+// Names the file GitHub already reads: a new `.github/CODEOWNERS` would take over from one kept elsewhere.
+const codeownersAdvice = (file: string): string =>
+  `To cover them, add this line to ${file} with your own login: \`${CODEOWNERS_LINE}\`. ` +
   "Using it is your team's own choice."
 
 function diagnoseCodeowners(repoRoot: string): Finding {
-  const path = join(repoRoot, '.github', 'CODEOWNERS')
-  if (!existsSync(path)) {
+  const file = CODEOWNERS_PATHS.find((candidate) => existsSync(join(repoRoot, candidate)))
+  if (file === undefined) {
     return info(
       'codeowners',
-      `no .github/CODEOWNERS — vinaya's workflow files have no required-review protection. ${CODEOWNERS_ADVICE}`
+      `no ${CODEOWNERS_PATHS.join(', ')} — vinaya's workflow files have no required-review protection. ` +
+        codeownersAdvice(CODEOWNERS_PATHS[0])
     )
   }
   let body: string
   try {
-    body = readFileSync(path, 'utf-8')
+    body = readFileSync(join(repoRoot, file), 'utf-8')
   } catch (err) {
     // Present but unreadable (permissions, a broken symlink) — degrade to a
     // finding, same pattern diagnoseCustomChecks/diagnoseTestCi already use
     // for a bad file, never let one bad file abort the whole doctor run.
-    return warn('codeowners', `.github/CODEOWNERS exists but could not be read: ${(err as Error).message}`)
+    return warn('codeowners', `${file} exists but could not be read: ${(err as Error).message}`)
   }
   const covered = body
     .split('\n')
@@ -1426,10 +1440,11 @@ function diagnoseCodeowners(repoRoot: string): Finding {
     .filter((line) => line && !line.startsWith('#'))
     .some((line) => coversWorkflowsDir(line.split(/\s+/)[0] ?? ''))
   return covered
-    ? info('codeowners', '.github/CODEOWNERS covers .github/workflows/**.')
+    ? info('codeowners', `${file} covers .github/workflows/**.`)
     : warn(
         'codeowners',
-        `.github/CODEOWNERS exists but has no entry covering .github/workflows/** — workflow file edits can merge unreviewed. ${CODEOWNERS_ADVICE}`
+        `${file} exists but has no entry covering .github/workflows/** — workflow file edits can merge unreviewed. ` +
+          codeownersAdvice(file)
       )
 }
 
@@ -2202,5 +2217,5 @@ export async function doctorCommand(args: string[], bun: BunCheck): Promise<void
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 36, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 37, retiresVia: 'sharedCommandShell' }
 }
