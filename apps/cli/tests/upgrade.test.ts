@@ -1385,6 +1385,51 @@ describe('vinaya upgrade — the saved copy and the restore', () => {
     expect(existsSync(savedFolder())).toBe(true)
   })
 
+  async function unanswered(args: string[] = []): Promise<{ rc: number; err: string }> {
+    let rc = -1
+    const err = await captureStderr(() =>
+      captureStdout(async () => {
+        rc = await runUpgrade(args, upgradeDeps({ confirm: async () => null }))
+      })
+    )
+    return { rc, err }
+  }
+
+  it('changes no file, exits 1 and names --yes when nobody answers', async () => {
+    await staleInstall()
+    const config = text(CONFIG_PATH)
+    const { rc, err } = await unanswered()
+    expect(rc).toBe(1)
+    expect(err).toContain('Nobody answered')
+    expect(err).toContain('`--yes`')
+    expect(text(CLAUDE_POINTER_PATH)).toBe('hand-edited\n')
+    expect(text(CONFIG_PATH)).toBe(config)
+    expect(existsSync(savedFolder())).toBe(false)
+  })
+
+  it('changes no file, exits 1 and names --yes when nobody answers about an interrupted upgrade', async () => {
+    await staleInstall()
+    await interruptedUpgrade()
+    const upgraded = text(CLAUDE_POINTER_PATH)
+    const { rc, err } = await unanswered()
+    expect(rc).toBe(1)
+    expect(err).toContain('Nobody answered')
+    expect(err).toContain('`--yes`')
+    expect(text(CLAUDE_POINTER_PATH)).toBe(upgraded)
+    expect(existsSync(savedFolder())).toBe(true)
+  })
+
+  it('still exits 0 when the ordinary upgrade is declined', async () => {
+    await staleInstall()
+    let rc = -1
+    const out = await captureStdout(async () => {
+      rc = await runUpgrade([], upgradeDeps({ confirm: async () => false }))
+    })
+    expect(rc).toBe(0)
+    expect(out).toContain('Aborted. Nothing was written.')
+    expect(text(CLAUDE_POINTER_PATH)).toBe('hand-edited\n')
+  })
+
   it('restores an interrupted upgrade without a question under --yes', async () => {
     await staleInstall()
     await interruptedUpgrade()

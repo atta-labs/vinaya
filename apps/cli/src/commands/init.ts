@@ -42,7 +42,7 @@ import {
   renderInstallDiff,
   type InstallPlan
 } from '@harness/kernel/gates/ops.js'
-import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
+import { closeStdin, promptYesNoAnswer } from '@harness/kernel/effects/prompt.js'
 import {
   applyConfigProjectEntry,
   applyRegistryRow,
@@ -60,7 +60,8 @@ export type InitDeps = {
   hookDirFor: (repoRoot: string) => HookDir
   customHooksPath: (repoRoot: string) => Promise<string | null>
   setHooksPath: (repoRoot: string, dir: string) => Promise<void>
-  confirm: (question: string) => Promise<boolean>
+  /** `null` means nobody answered: the input ended without a line. */
+  confirm: (question: string) => Promise<boolean | null>
   /** Whether there is a Bun, and what to say without one. Omitted, nothing is said. */
   bun?: BunCheck | undefined
 }
@@ -74,11 +75,7 @@ function realDeps(bun?: BunCheck): InitDeps {
     hookDirFor: resolveHookDir,
     customHooksPath,
     setHooksPath: setCoreHooksPath,
-    confirm: async (q) => {
-      const yes = await promptYesNo(q, false)
-      closeStdin()
-      return yes
-    }
+    confirm: (q) => promptYesNoAnswer(q, false)
   }
 }
 
@@ -373,6 +370,12 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
 
   if (!yes) {
     const ok = await deps.confirm('Install these changes?')
+    if (ok === null) {
+      process.stderr.write(
+        '\nNobody answered the question, so nothing was written. `--yes` runs it without the question.\n'
+      )
+      return 1
+    }
     if (!ok) {
       process.stdout.write('Aborted. Nothing was written.\n')
       return 0
@@ -507,6 +510,12 @@ export async function runInitProduct(args: string[], deps: InitDeps): Promise<nu
 
   if (!yes) {
     const ok = await deps.confirm(`Scaffold governed product area '${name}'?`)
+    if (ok === null) {
+      process.stderr.write(
+        '\nNobody answered the question, so nothing was written. `--yes` runs it without the question.\n'
+      )
+      return 1
+    }
     if (!ok) {
       process.stdout.write('Aborted. Nothing was written.\n')
       return 0
@@ -525,16 +534,17 @@ export async function runInitProduct(args: string[], deps: InitDeps): Promise<nu
 }
 
 export async function initCommand(args: string[], bun: BunCheck): Promise<void> {
-  process.exit(await runInit(args, realDeps(bun)))
+  // Released once, after the last question, or the open input keeps the process alive.
+  process.exit(await runInit(args, realDeps(bun)).finally(closeStdin))
 }
 
 export async function initProductCommand(args: string[]): Promise<void> {
-  process.exit(await runInitProduct(args, realDeps()))
+  process.exit(await runInitProduct(args, realDeps()).finally(closeStdin))
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  init: { date: '2026-09-05', callsToday: 12, retiresVia: 'sharedCommandShell' },
-  'init product': { date: '2026-09-05', callsToday: 8, retiresVia: 'sharedCommandShell' }
+  init: { date: '2026-09-05', callsToday: 11, retiresVia: 'sharedCommandShell' },
+  'init product': { date: '2026-09-05', callsToday: 7, retiresVia: 'sharedCommandShell' }
 }

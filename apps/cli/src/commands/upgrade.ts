@@ -99,7 +99,7 @@ import {
   stripBlockFromContent,
   writeFileWithDirs
 } from '@harness/kernel/gates/ops.js'
-import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
+import { closeStdin, promptYesNoAnswer } from '@harness/kernel/effects/prompt.js'
 import type { Finding } from './doctor.js'
 
 export type UpgradeDeps = {
@@ -107,7 +107,8 @@ export type UpgradeDeps = {
   hookDirFor: (repoRoot: string) => HookDir
   readHooksPath: (repoRoot: string) => Promise<string | null>
   setHooksPath: (repoRoot: string, dir: string) => Promise<void>
-  confirm: (question: string) => Promise<boolean>
+  /** `null` means nobody answered: the input ended without a line. */
+  confirm: (question: string) => Promise<boolean | null>
   /** Removes the hooks path setting. Omitted, the real git setting is unset. */
   unsetHooksPath?: (repoRoot: string) => Promise<void>
   /** The repository's own git folder, where the saved copy lives. Omitted, git is asked. */
@@ -123,11 +124,7 @@ function realDeps(): UpgradeDeps {
     readHooksPath: readCoreHooksPath,
     setHooksPath: setCoreHooksPath,
     unsetHooksPath: unsetCoreHooksPath,
-    confirm: async (q) => {
-      const yes = await promptYesNo(q, false)
-      closeStdin()
-      return yes
-    }
+    confirm: (q) => promptYesNoAnswer(q, false)
   }
 }
 
@@ -1210,6 +1207,13 @@ async function settleInterrupted(
   }
   if (differing.length > 0 && !flagsIn.yes) {
     const ok = await deps.confirm('Restore the files saved before the interrupted upgrade?')
+    if (ok === null) {
+      process.stderr.write(
+        '\nNobody answered the question, so nothing was written and the saved copy is kept. ' +
+          '`--yes` runs it without the question.\n'
+      )
+      return 1
+    }
     if (!ok) {
       process.stdout.write('Aborted. Nothing was written; the saved copy is kept.\n')
       return 1
@@ -1377,6 +1381,13 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
 
   if (!yes) {
     const ok = await deps.confirm('Regenerate these vinaya-owned artifacts?')
+    if (ok === null) {
+      // Says nothing about an earlier restore in this run, which stays.
+      process.stderr.write(
+        '\nNobody answered the question, so the upgrade was not applied. `--yes` runs it without the question.\n'
+      )
+      return 1
+    }
     if (!ok) {
       process.stdout.write('Aborted. Nothing was written.\n')
       return 0
@@ -1468,11 +1479,12 @@ export async function upgradeCommand(args: string[]): Promise<void> {
     process.stdout.write(`${JSON.stringify(result)}\n`)
     process.exit(result.ok ? 0 : 1)
   }
-  process.exit(await runUpgrade(args, realDeps()))
+  // Released once, after the last of the two questions, or the open input keeps the process alive.
+  process.exit(await runUpgrade(args, realDeps()).finally(closeStdin))
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  upgrade: { date: '2026-09-08', callsToday: 32, retiresVia: 'sharedCommandShell' }
+  upgrade: { date: '2026-09-08', callsToday: 31, retiresVia: 'sharedCommandShell' }
 }

@@ -10,7 +10,8 @@
 
 let stdinBuffer = ''
 let stdinEnded = false
-const pendingResolvers: Array<(line: string) => void> = []
+// A waiter gets `null` when stdin ended and no line is left for it.
+const pendingResolvers: Array<(line: string | null) => void> = []
 let reading = false
 
 function flushLines(): void {
@@ -26,10 +27,10 @@ function flushLines(): void {
     stdinBuffer = ''
     pendingResolvers.shift()?.(line)
   }
-  // stdin ended with nothing left: resolve every remaining waiter with '' so
-  // callers fall through to their defaults instead of hanging forever.
+  // stdin ended with nothing left: resolve every remaining waiter with `null`
+  // so no caller hangs forever.
   if (stdinEnded) {
-    while (pendingResolvers.length > 0) pendingResolvers.shift()?.('')
+    while (pendingResolvers.length > 0) pendingResolvers.shift()?.(null)
   }
 }
 
@@ -54,17 +55,38 @@ export function prompt(question: string): Promise<string> {
   setupStdinReader()
   if (stdinEnded && pendingResolvers.length === 0) return Promise.resolve('')
   return new Promise((resolve) => {
-    pendingResolvers.push(resolve)
+    pendingResolvers.push((line) => resolve(line ?? ''))
     if (stdinEnded) flushLines()
   })
 }
 
-/** Yes/no prompt. Empty answer takes `defaultYes`. */
-export async function promptYesNo(question: string, defaultYes = false): Promise<boolean> {
-  const hint = defaultYes ? 'Y/n' : 'y/N'
-  const answer = await prompt(`${question} (${hint}): `)
+function yesNoQuestion(question: string, defaultYes: boolean): string {
+  return `${question} (${defaultYes ? 'Y/n' : 'y/N'}): `
+}
+
+function readYesNo(answer: string, defaultYes: boolean): boolean {
   if (answer.length === 0) return defaultYes
   return answer.toLowerCase().startsWith('y')
+}
+
+/** Yes/no prompt. Empty answer takes `defaultYes`. */
+export async function promptYesNo(question: string, defaultYes = false): Promise<boolean> {
+  return readYesNo(await prompt(yesNoQuestion(question, defaultYes)), defaultYes)
+}
+
+/**
+ * Yes/no prompt that tells "nobody answered" apart from an answer: `null` when
+ * stdin ends without a line, otherwise as `promptYesNo`. A line that already
+ * arrived with an earlier answer is still read after stdin has ended.
+ */
+export async function promptYesNoAnswer(question: string, defaultYes = false): Promise<boolean | null> {
+  process.stdout.write(yesNoQuestion(question, defaultYes))
+  setupStdinReader()
+  const line = await new Promise<string | null>((resolve) => {
+    pendingResolvers.push(resolve)
+    flushLines()
+  })
+  return line === null ? null : readYesNo(line, defaultYes)
 }
 
 /**
