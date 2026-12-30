@@ -49,6 +49,7 @@ import {
   ownRepoPrForBranch,
   withDeveloperModelsLine
 } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
+import { briefCliInvocation } from '@harness/workflow/tools/own-version'
 import { resolveParentBranch } from '@harness/workflow/loops/dev-review/driver/gate-reading'
 import { defaultReadPrView } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import { ownChangesRangeBase } from '@harness/workflow/loops/dev-review/driver/git-defaults'
@@ -462,8 +463,16 @@ describe('renderDeveloperDoctrineBlock', () => {
     expect(block).toContain('YOUR ROLE DOCTRINE')
     expect(block).toContain('THE SHORT VERSION.')
     expect(block).toContain('## Stop conditions')
-    expect(block).toContain('bun apps/cli/src/index.ts doctrine --role developer --print')
+    expect(block).toContain(' doctrine --role developer --print')
     expect(block).not.toContain('executing/developer/doctrine.md')
+  })
+
+  it('names the command form it is handed, and the published one when handed none (O1)', () => {
+    const given = renderDeveloperDoctrineBlock('doctrine', 'bun apps/cli/src/index.ts')
+    expect(given).toContain('`bun apps/cli/src/index.ts doctrine --role developer --print`')
+    const bare = renderDeveloperDoctrineBlock('doctrine')
+    expect(bare).toContain(`\`${briefCliInvocation(null, '')} doctrine --role developer --print\``)
+    expect(bare).not.toContain('apps/cli')
   })
 
   it('says a dispatched session gives no read receipt, and a missing doctrine still sends no block (O1, O3)', () => {

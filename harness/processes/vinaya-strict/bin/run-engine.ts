@@ -12,6 +12,7 @@ import { installProcess } from '@harness/kernel/dev-process-socket/contract/inst
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { governedPrePushHook, TRACKED_HOOK_DIR } from '../integration/artifacts'
 import { detectVendoredVinaya } from '../tools/self-host'
+import { briefCliInvocation } from '../tools/own-version'
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
 import { execFile, execFileSync, spawn as spawnProcess } from 'node:child_process'
@@ -5552,6 +5553,8 @@ export function liveDeveloperFacts(input: {
     input.forgeRetrySleep,
     input.resolvePublicationHead
   )
+  // Decided once for the run, from the repository it is for: the form the frozen brief names.
+  const cliInvocation = briefCliInvocation(detectVendoredVinaya(repoRoot), repoRoot)
   return async () => {
     const policy = (input.policy ?? reviewPolicyForLoop)()
     const brief = forge.fetchFrozenBrief(task)
@@ -5593,6 +5596,7 @@ export function liveDeveloperFacts(input: {
     const scratch = grantVariables(worktreePath, runDirectory(runtimeDir, task), repoRoot).SCRATCH as string
     return {
       brief,
+      cliInvocation,
       scratch,
       // The agent's commands run as this process's children: in a Linux container on a Mac this reads `linux`.
       platform: process.platform,

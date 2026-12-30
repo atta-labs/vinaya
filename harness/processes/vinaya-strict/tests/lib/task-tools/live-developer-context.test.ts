@@ -1873,7 +1873,7 @@ describe('a refused push', () => {
     expect(state.lastPushRefusal).toBe('(fail) tests/a.test.ts > breaks')
     expect(state.turnPublicationAttempted).toBe(true)
     expect(state.turnPublicationRefusal).toContain('pre-push-hook')
-    const prompt = commitAndPushPrompt(state.lastPushRefusal, 'Publish through the tools.')
+    const prompt = commitAndPushPrompt(state.lastPushRefusal, 'Publish through the tools.', 'vinaya')
     expect(prompt).toContain('(fail) tests/a.test.ts > breaks')
     expect(prompt).toContain('refused by the pre-push hook')
 
@@ -2026,10 +2026,12 @@ describe('read_pull_request', () => {
 
 describe('the unpublished-turn prompt', () => {
   test('quotes the refusal and tells the Developer to fix its cause', () => {
-    const prompt = commitAndPushPrompt('lint failed', 'Publish through the tools.')
+    const prompt = commitAndPushPrompt('lint failed', 'Publish through the tools.', 'vinaya')
     expect(prompt).toContain('lint failed')
     expect(prompt).toContain('Fix the cause of that refusal')
-    expect(commitAndPushPrompt(null, 'Publish through the tools.')).not.toContain('refused by the pre-push hook')
+    expect(commitAndPushPrompt(null, 'Publish through the tools.', 'vinaya')).not.toContain(
+      'refused by the pre-push hook'
+    )
   })
 })
 

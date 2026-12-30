@@ -1069,6 +1069,7 @@ describe('a stub run on the Engine path', () => {
 // --- the Developer's prompt and the Linux sandbox opt-in ---------------------
 
 const FACTS: DeveloperPromptFacts = {
+  cliInvocation: 'bun apps/cli/src/index.ts',
   scratch: '/scratch',
   platform: 'linux',
   brief: '# Frozen brief\nDo the one thing.\n\n**Revision:** abc',
