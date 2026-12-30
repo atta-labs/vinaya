@@ -117,6 +117,8 @@ describe('bindings read run state when their step runs', () => {
       issueNumber: 9,
       worktreePath: '/repo/.worktrees/task/issue-9',
       reviewRound: () => 2,
+      // No step has recorded a state, so the rounds are those the task's input starts with.
+      loopState: { rounds: [{ round: 1, confidence: null }] },
       publish: (at: Record<string, unknown>) => ({ task: 9, ...at }),
       bound: {
         findOpenPrForBranch: (branch: string) => (branch === 'task/issue-9' && prNumber ? { number: prNumber } : null),
@@ -130,7 +132,10 @@ describe('bindings read run state when their step runs', () => {
     prNumber = 4242
     publish({} as never)
     expect(published).toEqual([
-      { root: '/runtime', input: { task: 9, prNumber: 4242, expectedHead: 'abc123', round: 2 } }
+      {
+        root: '/runtime',
+        input: { task: 9, prNumber: 4242, expectedHead: 'abc123', round: 2, rounds: [{ round: 1, confidence: null }] }
+      }
     ])
   })
 

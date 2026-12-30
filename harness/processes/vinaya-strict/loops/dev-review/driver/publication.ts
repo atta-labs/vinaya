@@ -259,18 +259,25 @@ export function bindingOfPosted(posted: VerdictExtraction, manifest: ReviewInput
 
 /**
  * The text of the publication comment: the hidden published marker
- * (`renderPublishedMarker`) and nothing else, plus one plain sentence linking
- * the deferred-findings Issue only when this publication opened or updated one.
+ * (`renderPublishedMarker`), then one plain sentence saying the review is
+ * finished and in how many rounds, plus one linking the deferred-findings Issue
+ * only when this publication opened or updated one. A round recorded more than
+ * once (its checks were red before they were green) is taken from its last
+ * record, so the marker and the count each hold it once.
  */
 export function publicationComment(
   journal: Journal,
   expectedHead: string,
   deferredIssue?: DeferredFindingsIssueRef
 ): string {
-  const marker = renderPublishedMarker(journal, expectedHead)
-  return deferredIssue
-    ? `${marker}\n\nDeferred findings that no longer block a round are tracked in #${deferredIssue.issue}.`
-    : marker
+  const rounds = [...new Map(journal.rounds.map((record) => [record.round, record])).values()]
+  const marker = renderPublishedMarker({ rounds }, expectedHead)
+  const after = rounds.length === 0 ? '' : ` after ${rounds.length} ${rounds.length === 1 ? 'round' : 'rounds'}`
+  const finished = `The review is finished${after}, and the two verdicts are in the comments above.`
+  const deferred = deferredIssue
+    ? `\n\nDeferred findings that no longer block a round are tracked in #${deferredIssue.issue}.`
+    : ''
+  return `${marker}\n\n${finished}${deferred}`
 }
 
 /** One carried verdict: the review seat it belongs to and the comment body its approval was cast with. */
@@ -405,11 +412,12 @@ export function publishRound(root: string, input: PublishInput): void {
   }
 
   // The publication comment: one hidden marker line (`renderPublishedMarker`) —
-  // that the loop published, the head, each round's confidence — never a round
-  // table; the Vinaya Log holds each round. When this publication opened or
-  // updated a deferred-findings Issue, one plain trailing sentence links it.
-  // Neither is a `VERDICT:`/`Judged head:`/`Objectives version:` line, and the
-  // re-parses-as-a-verdict guard below runs over the full text, link included.
+  // that the loop published, the head, each round's confidence — then one visible
+  // sentence that the review is finished; never a round table, the Vinaya Log
+  // holds each round. When this publication opened or updated a deferred-findings
+  // Issue, one plain trailing sentence links it. None is a `VERDICT:`/`Judged
+  // head:`/`Objectives version:` line, and the re-parses-as-a-verdict guard below
+  // runs over the full text.
   const summary = publicationComment(input.journal, expectedHead, input.deferredIssue)
   const summaryAsCodeReview = extractCodeReviewVerdict([summary])
   const summaryAsSecurity = extractSecurityReviewVerdict([summary])
