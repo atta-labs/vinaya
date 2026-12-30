@@ -141,6 +141,11 @@ A listed server can also receive what an agent can read, including your code and
 | The Gradle wrapper | `services.gradle.org`, `github.com`, `release-assets.githubusercontent.com` |
 | A plugin from the Gradle plugin server | `plugins.gradle.org`, `plugins-artifacts.gradle.org` |
 
+On macOS with Claude Code, a new `pip` cannot check certificates the way it normally does. When `pypi.org` is listed, Vinaya sets `PIP_USE_DEPRECATED=legacy-certs` for the agent, and `pip` checks them against its own list. It does so only if both the `pip` of `python3` and the `pip` of a new virtual environment know the setting. Two cases need a change to the command:
+
+- An older `pip`, such as one in a virtual environment you made earlier, stops with `invalid choice: 'legacy-certs'`. Put `unset PIP_USE_DEPRECATED` in the same command: `unset PIP_USE_DEPRECATED; .venv/bin/pip install six`.
+- If the setting was not added because your Python makes virtual environments with an older `pip`, a newer `pip` fails with `OSStatus -26276`. Put `PIP_USE_DEPRECATED=legacy-certs` in front of the same command.
+
 For Java, three limits apply:
 
 - Maven works with Claude Code from version 3.9 on. Neither Maven nor Gradle works on Codex yet.
