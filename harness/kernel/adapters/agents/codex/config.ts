@@ -11,7 +11,10 @@ import {
   type GeneratedAgentConfig,
   type GeneratorPaths,
   type HookPolicy,
-  scratchCacheEnv
+  scratchCacheEnv,
+  addedPackageServers,
+  allowedHosts,
+  packageCacheEnv
 } from '@harness/kernel/isolation/policy'
 import { GUARD_CALLS_FILE } from '@harness/kernel/isolation/guard-reasons'
 
@@ -65,7 +68,7 @@ function profileFilesystem(writableRoots: readonly string[], refusedPlaces: read
 
 export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): GeneratedAgentConfig {
   const hookPath = join(paths.generatedDir, 'hooks', 'pre-tool-use.mjs')
-  const domainLines = grants.network_domains.map((domain) => `${quote(domain)} = "allow"`)
+  const domainLines = allowedHosts(grants, paths).map((domain) => `${quote(domain)} = "allow"`)
   const writableRoots = resolveGrantValues(grants.writable_roots, paths.variables)
   const writable = writableRoots.map(quote).join(', ')
   // A role with somewhere to write is held by a permission profile, which can refuse a place inside a writable
@@ -224,7 +227,12 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     launch,
     // `codex exec resume <id> …` continues that thread, as the CLI's own Codex dispatch resumes its Developer.
     resumeLaunch: [launch[0] as string, launch[1] as string, 'resume', RESUME_SESSION_PLACEHOLDER, ...launch.slice(2)],
-    env: { CODEX_HOME: paths.generatedDir, ...scratchCacheEnv(writableRoots, paths.variables) },
+    env: {
+      CODEX_HOME: paths.generatedDir,
+      ...scratchCacheEnv(writableRoots, paths.variables),
+      // The download folders alone: Codex reads no file before a command, so Maven and Gradle get no proxy here.
+      ...(addedPackageServers(grants, paths).length > 0 ? packageCacheEnv(writableRoots, paths.variables) : {})
+    },
     files: {
       'config.toml': configToml,
       'rules/role.rules': execpolicy,

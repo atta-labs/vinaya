@@ -46,6 +46,7 @@ import { CLAUDE_BUILTINS, loadRoleGrants, mcpRule } from '@harness/kernel/adapte
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { guardMessage } from '@harness/kernel/isolation/guard-reasons'
 import { resolveGrantValues, type GeneratedAgentConfig } from '@harness/kernel/isolation/policy'
+import { makeTrialFolder } from '@harness/kernel/isolation/trial'
 import { ORDINARY_COMMANDS, SHELL_ATTACKS } from '@harness/kernel/isolation/shell-attacks'
 import { evaluateShellGuards } from '@harness/kernel/isolation/shell-eval'
 import { createRoleLaunchers, surfaceInOf } from '@harness/workflow/executing/actions'
@@ -685,6 +686,199 @@ describe('a role that writes its scratch directory keeps npm cache there', () =>
       CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1'
     })
     expect(generateCodexConfig(reviewer, paths).env.npm_config_cache).toBeUndefined()
+  })
+})
+
+// ── A repository's own package servers ──────────────────────────────────────
+
+describe('package servers in the launches', () => {
+  const SERVERS = ['pypi.org', 'registry.npmjs.org']
+  const variables = { WORKTREE: '/wt', SCRATCH: '/scratch', BUN_INSTALL_CACHE: '/bun', GIT_COMMON_DIR: '/git' }
+  const paths = { generatedDir: '/gen', outputSchemaPath: 'x.json', outputSchema: {}, variables }
+  const hosts = (role: string, extra: object) => {
+    const grants = loadRoleGrants(grantsPath(role))
+    const claude = JSON.parse(
+      generatedFile(generateClaudeSettings(grants, { ...paths, ...extra }), 'role-settings.json')
+    )
+    const toml = generatedFile(generateCodexConfig(grants, { ...paths, ...extra }), 'config.toml')
+    const domains = toml.split('[features.network_proxy.domains]\n')[1]?.split('\n\n')[0] ?? ''
+    return {
+      claude: claude.sandbox.network.allowedDomains as string[],
+      codex: [...domains.matchAll(/^"([^"]+)" = "allow"$/gm)].map((match) => match[1])
+    }
+  }
+
+  test("the Developer's launch holds its own hosts and the listed ones, each once, on both agents", () => {
+    const own = loadRoleGrants(grantsPath('developer')).network_domains
+    const found = hosts('developer', { packageServers: SERVERS })
+    expect(found.claude).toEqual([...own, 'pypi.org'])
+    expect(found.codex).toEqual([...own, 'pypi.org'])
+  })
+
+  test("a reviewer's holds only its own", () => {
+    for (const role of ['code-reviewer', 'security-reviewer']) {
+      const grants = loadRoleGrants(grantsPath(role))
+      expect(hosts(role, { packageServers: SERVERS })).toEqual(hosts(role, {}))
+      const claude = generateClaudeSettings(grants, { ...paths, packageServers: SERVERS })
+      expect(claude).toEqual(generateClaudeSettings(grants, paths))
+      expect(generateCodexConfig(grants, { ...paths, packageServers: SERVERS })).toEqual(
+        generateCodexConfig(grants, paths)
+      )
+    }
+  })
+
+  const downloads = {
+    PIP_CACHE_DIR: '/scratch/pip-cache',
+    MAVEN_USER_HOME: '/scratch/maven-home',
+    MAVEN_OPTS: '-Dmaven.repo.local=/scratch/maven-repo',
+    GRADLE_USER_HOME: '/scratch/gradle-home'
+  }
+
+  test('with a listed server both agents point pip, Maven and Gradle into the scratch folder', () => {
+    const grants = loadRoleGrants(grantsPath('developer'))
+    const claude = generateClaudeSettings(grants, { ...paths, packageServers: ['pypi.org'] })
+    expect(claude.env).toEqual({
+      ...generateClaudeSettings(grants, paths).env,
+      ...downloads,
+      CLAUDE_ENV_FILE: '/gen/package-proxy.sh'
+    })
+    expect(generateCodexConfig(grants, { ...paths, packageServers: ['pypi.org'] }).env).toEqual({
+      ...generateCodexConfig(grants, paths).env,
+      ...downloads
+    })
+  })
+
+  test('without one, the launch files and the environment are the same as without the key', () => {
+    const grants = loadRoleGrants(grantsPath('developer'))
+    expect(generateClaudeSettings(grants, { ...paths, packageServers: [] })).toEqual(
+      generateClaudeSettings(grants, paths)
+    )
+    expect(generateCodexConfig(grants, { ...paths, packageServers: [] })).toEqual(generateCodexConfig(grants, paths))
+  })
+
+  const workspace = mkdtempSync(join(tmpdir(), "package proxy '-"))
+  const config = generateClaudeSettings(loadRoleGrants(grantsPath('developer')), {
+    ...paths,
+    generatedDir: workspace,
+    packageServers: ['repo.maven.apache.org']
+  })
+  const envFile = join(workspace, 'package-proxy.sh')
+  writeFileSync(envFile, generatedFile(config, 'package-proxy.sh'))
+
+  test('the Maven settings file names the proxy by environment names only', () => {
+    const settings = generatedFile(config, 'maven-proxy-settings.xml')
+    expect(settings.match(/<proxy>/g)).toHaveLength(1)
+    for (const [tag, name] of [
+      ['host', 'HOST'],
+      ['port', 'PORT'],
+      ['username', 'USER'],
+      ['password', 'PASSWORD']
+    ])
+      expect(settings).toContain(`<${tag}>\${env.VINAYA_PROXY_${name}}</${tag}>`)
+    expect(settings).toContain('<protocol>https</protocol>')
+  })
+
+  const PRINTED = [
+    'VINAYA_PROXY_HOST',
+    'VINAYA_PROXY_PORT',
+    'VINAYA_PROXY_USER',
+    'VINAYA_PROXY_PASSWORD',
+    'MAVEN_ARGS',
+    'GRADLE_OPTS',
+    'JAVA_TOOL_OPTIONS'
+  ]
+  for (const shell of ['sh', 'bash', 'zsh']) {
+    // Linux machines may lack `zsh`; macOS has it.
+    const present = Bun.which(shell) !== null
+    if (!present && process.platform !== 'darwin') console.warn(`package proxy file: ${shell} is missing, skipped`)
+    test.skipIf(!present && process.platform !== 'darwin')(
+      `${shell}: the file hands Maven and Gradle the proxy's parts and prints nothing`,
+      () => {
+        const read = (env: Record<string, string>) => {
+          const report = PRINTED.map((name) => `printf '%s\\n' "${name}=\${${name}-unset}"`).join('\n')
+          const script = join(workspace, `read-${shell}.sh`)
+          const marker = 'READ-DONE'
+          writeFileSync(script, `set -u\n. "$1"\nprintf '%s\\n' ${marker}\n${report}\n`)
+          const result = Bun.spawnSync([shell, script, envFile], { env: { PATH: process.env.PATH ?? '', ...env } })
+          expect(result.exitCode, result.stderr.toString()).toBe(0)
+          expect(result.stderr.toString()).toBe('')
+          const [before, after] = result.stdout.toString().split(`${marker}\n`)
+          expect(before).toBe('')
+          return Object.fromEntries(
+            (after as string)
+              .trimEnd()
+              .split('\n')
+              .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])
+          )
+        }
+        const gradle = (user: string, password: string) =>
+          `-Dhttps.proxyHost=localhost -Dhttps.proxyPort=50123 -Dhttps.proxyUser=${user} -Dhttps.proxyPassword=${password} -Djdk.http.auth.tunneling.disabledSchemes=`
+        const mavenArgs = `-gs ${join(workspace, 'maven-proxy-settings.xml')}`
+
+        expect(
+          read({
+            HTTPS_PROXY: 'http://srt.YWI%3D:s3cr3t@localhost:50123',
+            GRADLE_OPTS: '-Xmx1g',
+            JAVA_TOOL_OPTIONS: '-Djava.net.preferIPv4Stack=true'
+          })
+        ).toEqual({
+          VINAYA_PROXY_HOST: 'localhost',
+          VINAYA_PROXY_PORT: '50123',
+          VINAYA_PROXY_USER: 'srt.YWI%3D',
+          VINAYA_PROXY_PASSWORD: 's3cr3t',
+          MAVEN_ARGS: mavenArgs,
+          GRADLE_OPTS: `-Xmx1g ${gradle('srt.YWI%3D', 's3cr3t')}`,
+          JAVA_TOOL_OPTIONS: '-Djava.net.preferIPv4Stack=true'
+        })
+        expect(read({ HTTPS_PROXY: 'http://localhost:50123', JAVA_TOOL_OPTIONS: '-Xss2m' })).toEqual({
+          VINAYA_PROXY_HOST: 'localhost',
+          VINAYA_PROXY_PORT: '50123',
+          VINAYA_PROXY_USER: '',
+          VINAYA_PROXY_PASSWORD: '',
+          MAVEN_ARGS: mavenArgs,
+          GRADLE_OPTS: gradle('', ''),
+          JAVA_TOOL_OPTIONS: '-Xss2m -Djava.net.preferIPv4Stack=true'
+        })
+        expect(read({ GRADLE_OPTS: '-Xmx1g' })).toEqual({
+          ...Object.fromEntries(PRINTED.map((name) => [name, 'unset'])),
+          GRADLE_OPTS: '-Xmx1g'
+        })
+      }
+    )
+  }
+
+  test('a trial keeps its own file and gets no server', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'package-trial-')))
+    const at = (...parts: string[]) => join(base, ...parts)
+    const trialVariables = {
+      WORKTREE: at('worktree'),
+      SCRATCH: at('run', 'scratch'),
+      BUN_INSTALL_CACHE: at('bun-cache'),
+      GIT_DIR: at('git', 'worktrees', 'one'),
+      GIT_COMMON_DIR: at('git')
+    }
+    for (const dir of [...Object.values(trialVariables), at('bin')]) mkdirSync(dir, { recursive: true })
+    for (const name of ['bun', 'node']) writeFileSync(at('bin', name), 'x\n')
+    const programs = { bun: at('bin', 'bun'), node: at('bin', 'node') }
+    const trial = {
+      deniedRoots: { shell: [base], fileTools: [base] },
+      programs,
+      path: '/usr/bin:/bin',
+      folder: makeTrialFolder({
+        folder: at('run', 'trial'),
+        repository: 'owner/trial',
+        issue: { number: 1, title: 'A trial task', body: 'The frozen text.' },
+        programs,
+        scratch: trialVariables.SCRATCH
+      }),
+      scratchRoot: at('run', 'trial-scratch')
+    }
+    const grants = loadRoleGrants(grantsPath('developer'))
+    const launch = { ...paths, generatedDir: at('generated'), variables: trialVariables, trial }
+    const listed = generateClaudeSettings(grants, { ...launch, packageServers: ['pypi.org'] })
+    expect(listed).toEqual(generateClaudeSettings(grants, launch))
+    expect(listed.env.CLAUDE_ENV_FILE).toBe(join(trial.folder, 'env.sh'))
+    expect(JSON.parse(generatedFile(listed, 'role-settings.json')).sandbox.network.allowedDomains).toEqual([])
   })
 })
 

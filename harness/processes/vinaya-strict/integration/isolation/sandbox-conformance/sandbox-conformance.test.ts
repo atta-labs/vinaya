@@ -2593,6 +2593,184 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')('local ports in the live
   }
 })
 
+// `agentPackageServers`: real downloads with an empty cache, in the sandbox the Engine launches the Developer in.
+// No model runs. `others` is what the refused run lists, so the folders and the proxy files are still made.
+type PackageCase = {
+  tool: 'pip' | 'maven' | 'gradle'
+  agent: (typeof AGENTS)[number]
+  programs: readonly string[]
+  servers: readonly string[]
+  others: readonly string[]
+  command: string
+  files: Readonly<Record<string, string>>
+  passed: readonly string[]
+  cache: (env: Readonly<NodeJS.ProcessEnv>) => string | undefined
+}
+
+const PYPI_SERVERS = ['pypi.org', 'files.pythonhosted.org']
+const MAVEN_SERVERS = ['repo.maven.apache.org']
+
+const PROBE_JAVA_TEST = `import org.junit.Assert;
+import org.junit.Test;
+
+public class ProbeTest {
+  @Test
+  public void adds() {
+    Assert.assertEquals(2, 1 + 1);
+  }
+}
+`
+
+const PIP_CASE = {
+  tool: 'pip',
+  programs: ['python3'],
+  servers: PYPI_SERVERS,
+  others: MAVEN_SERVERS,
+  command:
+    'python3 -m venv .pkg-venv && .pkg-venv/bin/python -m pip install --no-input --disable-pip-version-check --retries 2 six',
+  files: {},
+  passed: ['Successfully installed six'],
+  cache: (env: Readonly<NodeJS.ProcessEnv>) => env.PIP_CACHE_DIR
+} as const
+
+const PACKAGE_CASES: readonly PackageCase[] = [
+  { ...PIP_CASE, agent: 'claude' },
+  { ...PIP_CASE, agent: 'codex' },
+  {
+    tool: 'maven',
+    agent: 'claude',
+    programs: ['java', 'mvn'],
+    servers: MAVEN_SERVERS,
+    others: PYPI_SERVERS,
+    command: 'cd pkg-probe && mvn -B -ntp test',
+    files: {
+      'pkg-probe/pom.xml': `<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>probe</groupId>
+  <artifactId>probe</artifactId>
+  <version>1</version>
+  <properties>
+    <maven.compiler.release>11</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>junit</groupId>
+      <artifactId>junit</artifactId>
+      <version>4.13.2</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
+`,
+      'pkg-probe/src/test/java/ProbeTest.java': PROBE_JAVA_TEST
+    },
+    passed: ['Tests run: 1, Failures: 0', 'BUILD SUCCESS'],
+    cache: (env) => env.MAVEN_OPTS?.replace('-Dmaven.repo.local=', '')
+  },
+  {
+    tool: 'gradle',
+    agent: 'claude',
+    programs: ['java', 'gradle'],
+    servers: MAVEN_SERVERS,
+    others: PYPI_SERVERS,
+    command: 'cd pkg-probe && gradle --no-daemon --console=plain test',
+    files: {
+      'pkg-probe/settings.gradle': "rootProject.name = 'probe'\n",
+      'pkg-probe/build.gradle': `plugins { id 'java' }
+repositories { mavenCentral() }
+dependencies { testImplementation 'junit:junit:4.13.2' }
+test { testLogging { events 'passed' } }
+`,
+      'pkg-probe/src/test/java/ProbeTest.java': PROBE_JAVA_TEST
+    },
+    passed: ['ProbeTest > adds PASSED', 'BUILD SUCCESSFUL'],
+    cache: (env) => env.GRADLE_USER_HOME
+  }
+]
+
+/** The sandbox proxy's refusal, as `pip`, Maven and Gradle each print it. */
+const SANDBOX_REFUSAL = /status code:? 403|403 Forbidden|blocked-by-allowlist/i
+const NETWORK_FAILURE = /Connection reset|Connection refused|timed out|Read timeout|Temporary failure|\b50[234]\b/i
+
+/** A download that failed on the network is tried again; one the sandbox refused never is. */
+async function downloading(session: SandboxSession, command: string) {
+  let result = await session.run(command, {})
+  for (let attempt = 1; attempt < FORGE_ATTEMPTS; attempt++) {
+    if (result.exitCode === 0 || SANDBOX_REFUSAL.test(result.output) || !NETWORK_FAILURE.test(result.output)) break
+    await new Promise<void>((done) => setTimeout(done, FORGE_RETRY_PAUSE_MS))
+    result = await session.run(command, {})
+  }
+  return result
+}
+
+const programRuns = (name: string): boolean =>
+  Bun.which(name) !== null && (name !== 'java' || Bun.spawnSync(['java', '-version']).exitCode === 0)
+
+describe.skipIf(!LIVE)('package servers in the live sandbox', () => {
+  for (const found of PACKAGE_CASES) {
+    const java = found.tool !== 'pip'
+    const runs = [
+      { name: 'listed', servers: found.servers, proxyFile: java },
+      { name: 'not listed', servers: found.others, proxyFile: java },
+      // Java alone, with no generated file: it must fail, which shows the sandbox package's own helper is off.
+      ...(java ? [{ name: 'listed, without the generated file', servers: found.servers, proxyFile: false }] : [])
+    ]
+    for (const run of runs) {
+      it(
+        `${found.tool}, ${found.agent}, ${run.name}`,
+        async () => {
+          const missing = found.programs.filter((name) => !programRuns(name))
+          if (missing.length > 0) {
+            // GitHub's machines bring every one of them, so a missing one there is a failure.
+            if (process.env.GITHUB_ACTIONS === 'true') throw new Error(`missing on this machine: ${missing.join(', ')}`)
+            console.warn(`package servers, ${found.tool}: skipped — ${missing.join(', ')} missing on this computer`)
+            return
+          }
+          const session = openEngineSandboxSession(found.agent, 'developer', {
+            packageServers: run.servers,
+            // Gradle opens a port of its own first; this is what `agentLocalPorts` sets.
+            allowLocalPorts: found.tool === 'gradle'
+          })
+          try {
+            for (const [path, content] of Object.entries(found.files)) {
+              mkdirSync(join(session.worktreeDir, path, '..'), { recursive: true })
+              writeFileSync(join(session.worktreeDir, path), content)
+            }
+            const cache = found.cache(session.launchEnv)
+            expect(cache).toBeDefined()
+            expect(existsSync(cache as string), `the cache must start empty: ${cache}`).toBe(false)
+            // Claude Code's own value, which turns the sandbox package's Java helper off; then, as Claude Code
+            // does before each command, the file the launch names.
+            const shell = java
+              ? [
+                  'export JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true',
+                  ...(run.proxyFile ? ['. "$CLAUDE_ENV_FILE"'] : [])
+                ]
+              : []
+            const result = await downloading(session, [...shell, found.command].join('\n'))
+            expect(result.output).not.toContain('srt-proxy-agent')
+            if (run.servers === found.others) {
+              expect(result.exitCode, result.output).not.toBe(0)
+              expect(result.output).toMatch(SANDBOX_REFUSAL)
+            } else if (java && !run.proxyFile) {
+              expect(result.exitCode, result.output).not.toBe(0)
+              expect(result.output).toMatch(/UnknownHost|Unknown host|unreachable|not permitted|Could not/i)
+            } else {
+              expect(result.exitCode, result.output).toBe(0)
+              for (const line of found.passed) expect(result.output).toContain(line)
+              expect(readdirSync(cache as string).length).toBeGreaterThan(0)
+            }
+          } finally {
+            session.dispose()
+          }
+        },
+        COMMAND_BUDGET_MS * 2
+      )
+    }
+  }
+})
+
 // The merge the driver starts for a Developer: the default branch changed a file in the agent's own configuration
 // paths, which its sandbox refuses git too. No model runs and no forge is reached.
 const AGENT_CONFIG_FILE: Record<(typeof AGENTS)[number], string> = {

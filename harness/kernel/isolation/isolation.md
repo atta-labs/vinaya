@@ -356,7 +356,7 @@ A launched agent gets what its role grants and what the launch gives it, not the
 
 **Sign-in.** The person's subscription login works as before for both. A sign-in that depends on a personal setting no longer works with Claude Code: a helper program that prints a key (`apiKeyHelper`), a cloud provider's credential refresh command, or an address, token or provider switch written in the `env` block of the personal settings. No such setting is copied over. The other way is the environment, and only where the launch passes it on: an attended `vinaya-dispatch` inherits the environment of the shell that starts it. The Engine and unattended dispatch pass a named list of variables that holds none of these, so such a sign-in does not work there.
 
-**Where the package manager and build tool caches of a role go.** A role the Engine launches that may write its scratch folder keeps them there: the launch sets `npm_config_cache` to its `npm-cache` folder and `TURBO_CACHE_DIR` to its `turbo-cache` folder, for both agents and for the Developer of a trial (§4f). A role that may not write its scratch folder gets no cache folder setting.
+**Where the package manager and build tool caches of a role go.** A role the Engine launches that may write its scratch folder keeps them there: the launch sets `npm_config_cache` to its `npm-cache` folder and `TURBO_CACHE_DIR` to its `turbo-cache` folder, for both agents and for the Developer of a trial (§4f). A role that may not write its scratch folder gets no cache folder setting. A launch that adds package servers also keeps what `pip`, Maven and Gradle download there (§4j).
 
 <!-- VINAYA:CLAIM: harness/kernel/isolation/policy.ts contains:TURBO_CACHE_DIR: `${scratch}/turbo-cache`, -->
 The default places are outside what a role may write. npm uses `~/.npm`. Turbo, in a linked worktree, uses the `.turbo` folder of the main checkout, and fails when it cannot create it, which stops a commit hook that runs it. No role gets either folder as a writable one: a role could then change what a later run outside the sandbox reads from the cache. A role that gets the two cache folders also gets `TURBO_TELEMETRY_DISABLED=1`, because the sandbox blocks the host Turbo sends usage data to. The cost is that a role reads nothing another run left in the main checkout's cache, so the first Turbo run of a task starts cold.
@@ -369,7 +369,7 @@ On macOS both vendors' sandboxes refuse every local port: a command can neither 
 
 **What it writes.** One key for each agent and nothing else: `allowLocalBinding: true` in the `network` block of Claude Code's generated settings, and `allow_local_binding = true` under `[features.network_proxy]` in Codex's generated `config.toml`. The role's host list is unchanged. On Claude Code a host outside it stays refused, and so does a connection that goes past the proxy to another machine. On an older Codex, such as 0.160.0, that is not so for one port, as below.
 
-**Who decides.** The runner reads the key once at each start of its process, from the default branch's configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read leaves it off. A run with it on says so in one driver-log line. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:return resolveAgentLocalPorts(load()) -->
+**Who decides.** The runner reads the key once at each start of its process, from the default branch's configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read leaves it off. A run with it on says so in one driver-log line. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:return resolveAgentLocalPorts(loadTrustAnchorConfigOrThrow()) -->
 
 **What it opens on macOS.** It opens every port of the machine, not only the test's own.
 A local proxy, a debugger, a database or a development server that has internet can then be used by the agent, and through it the agent may reach what its own list refuses. A server that listens on all addresses may be called from other machines. Turn the option on only for a machine where nothing of that kind runs, or where the owner accepts it.
@@ -418,6 +418,42 @@ An evaluation trial's own refusals (§4f) carry `tool-not-allowed` or `outside-w
 **The count.** After it has decided, the guard adds one line for the call, its tool and its reason or none, to `guard-calls.jsonl` in the launch's generated folder. It opens the file without following a link or waiting on a pipe, and drops every failure, so a count that cannot be written changes no decision. The Engine takes the file when the launch ends and before the next launch of that role starts, so what a driver that died left is counted once. It reads at most 4 MiB, takes a tool name only when the role's policy names it, skips a damaged line and records a reason the list does not hold as `other`. Then it writes one `vinaya.tool.judged` record for each tool and outcome under the check name `command-guard`, the number of calls in `vinaya.checks.ran`, with no command, path, argument or output. A launch whose count is missing has no record, never a zero. The count does not depend on how a coding agent reports a refused call, and feeds no refusal limit of the Developer. Each record sits under the agent span of the launch whose guard counted it, so the Developer and each reviewer are counted under their own launch; what a dead driver left is recorded under the launch it came from, which the Engine keeps beside the generated folders, where no role writes.
 
 **What the count does not prove.** The line is written with the agent's own rights, so the counts prove nothing against an agent that wants to hide them or to invent them. They say what a cooperating agent ran into.
+
+## 4j. Package servers — a repository adds its own
+
+A role's own host list holds one package server, the npm registry. A repository whose language has another one lists it in `vinaya.config.json`, under `agentPackageServers`, as exact host names:
+
+```json
+{ "agentPackageServers": ["pypi.org", "files.pythonhosted.org"] }
+```
+
+A wildcard, an address with a scheme, a port, a path or a user name, an IP address and a local name are each refused, with the key's name in the message. A configuration with a refused entry cannot be read, so it adds no server.
+
+| For | Hosts |
+|---|---|
+| PyPI, both needed | `pypi.org`, `files.pythonhosted.org` |
+| Maven Central | `repo.maven.apache.org` |
+| The Gradle wrapper | `services.gradle.org`, `github.com`, `release-assets.githubusercontent.com` |
+| A plugin from the Gradle plugin server | `plugins.gradle.org`, `plugins-artifacts.gradle.org` |
+
+**A listed server can also receive what an agent can read.** The sandbox checks where a request goes, not what it carries, so list only servers you trust with that.
+
+**Who gets it.** In a task run, a role that runs commands, on Claude Code and on Codex, on a first launch and a resumed one. Its host list is its own hosts, then each listed one it does not hold yet. A role that runs no commands, such as a reviewer, keeps its own list, and so does an evaluation trial, whose list stays empty. Plan reviews, the Council, evaluations and the older role dispatch do not read the key. <!-- VINAYA:CLAIM: harness/kernel/isolation/policy.ts contains:if (paths.trial !== undefined || grants.tools.claude.Bash !== 'allow') return [] -->
+
+**Who decides.** The runner reads the key once at each start of its process, from the default branch's configuration only, so a pull request cannot add a server for itself; a configuration that cannot be read adds none. A run that adds servers names them in one driver-log line. Without the key, or with an empty list, every launch file and the launch environment are what they are without it. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:return resolveAgentPackageServers(loadTrustAnchorConfigOrThrow()) -->
+
+**Where downloads go.** The home folder is not writable, so with servers listed the launch points `pip`, Maven and Gradle into the role's scratch folder, on both agents: `PIP_CACHE_DIR`, `MAVEN_USER_HOME` (the Maven wrapper's folder), `maven.repo.local` in `MAVEN_OPTS`, and `GRADLE_USER_HOME`. <!-- VINAYA:CLAIM: harness/kernel/isolation/policy.ts contains:MAVEN_OPTS: `-Dmaven.repo.local=${scratch}/maven-repo`, -->
+
+**How Maven and Gradle get the proxy.** `pip` reads the proxy variables the sandbox sets. Java does not, and the sandbox refuses a direct connection, so a listed server alone does not help Maven or Gradle. Claude Code's proxy has a new port and login for each command, and Claude Code reads the file `CLAUDE_ENV_FILE` names before each shell command. With servers listed, the launch writes two files beside the role's other generated files, outside every writable place, and names the first in that variable:
+
+- A shell file that splits `HTTPS_PROXY` with the shell's own expansion. It sets `MAVEN_ARGS=-gs <settings file>`, adds the proxy's properties to what `GRADLE_OPTS` already holds, and adds `-Djava.net.preferIPv4Stack=true` to `JAVA_TOOL_OPTIONS` when it is not there. With no proxy variable it does nothing, and it prints no value.
+- A Maven settings file with one `https` proxy whose host, port, user and password are `${env.…}` names, so no login is written to disk. Maven still reads the person's own settings in their home folder.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:CLAUDE_ENV_FILE: join(paths.generatedDir, PACKAGE_PROXY_ENV_FILE) -->
+
+**Limits.** Maven works on Claude Code from version 3.9 on, the first that reads `MAVEN_ARGS`. Neither Maven nor Gradle works on Codex yet: it has no file that runs before each command. On macOS Gradle also needs `agentLocalPorts` (§4h), because it opens a port of its own on this machine before it does anything; that key stays the owner's own decision. A package server that asks for a password is not supported.
+
+The sandbox conformance suite (§9) downloads for real with no model, each time into an empty folder: `pip` in both agents' sandboxes, and `mvn test` and `gradle test` in Claude Code's. Each passes with its servers listed and is refused by the sandbox without them. It turns off the Java helper of the sandbox program it drives, which Claude Code does not bring.
 
 ## 5. The run-directory guard — owner-only, symlink-refusing, with one exemption above the runtime root
 

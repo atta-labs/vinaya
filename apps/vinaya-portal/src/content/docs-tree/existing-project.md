@@ -18,7 +18,7 @@ You need all of these. Run each command and check that it answers.
 
 You can install Vinaya in a project in any language. A `package.json` is not needed. An npm lockfile is fine, and TypeScript is not needed.
 
-The coding agent can download packages from the npm registry. It cannot reach package servers for other languages, such as Rust, Python or Go. If your project uses one of those package servers, the task uses the tools and packages already on your computer.
+The coding agent can download packages from the npm registry. It cannot reach a package server for another language, such as Rust, Python, Go or Java, until you add it: see "If your project uses another package server" below. Without that, the task uses the tools and packages already on your computer.
 
 Installation and making a commit were tried in a Python project without a `package.json`. The commit ran the installed hooks with a stand-in for the Vinaya command. A whole task in a project without a `package.json` has not yet been tried.
 
@@ -119,6 +119,35 @@ A project whose own hook accepts only another format, such as `chore: update the
 ```
 
 `pattern` is a regular expression for the first line of a commit message. `template` is a line holding `{summary}` once, which Vinaya uses to write its own commits, so what it makes has to match the pattern and stay within 72 characters. Vinaya's hook and the coding agent then follow your format instead of `Type: Description`, and the commit that installs Vinaya is yours to write in it. Titles of Issues and pull requests keep Vinaya's format.
+
+## If your project uses another package server
+
+List each server's exact host name in `vinaya.config.json` under `agentPackageServers`. Write only the name: no wildcard, scheme, port, path or user name, no IP address and no local name. Each of those is refused.
+
+```json
+"agentPackageServers": ["pypi.org", "files.pythonhosted.org"]
+```
+
+Vinaya reads the list from your default branch, so merge it there before you start a task. The agent that writes code can then download from these servers, with Claude Code or Codex. The reviewers cannot.
+
+```callout-note
+A listed server can also receive what an agent can read, including your code. List only servers you trust with that.
+```
+
+| For | Add these hosts |
+| --- | --- |
+| Python, from PyPI (both) | `pypi.org`, `files.pythonhosted.org` |
+| Java dependencies, from Maven Central | `repo.maven.apache.org` |
+| The Gradle wrapper | `services.gradle.org`, `github.com`, `release-assets.githubusercontent.com` |
+| A plugin from the Gradle plugin server | `plugins.gradle.org`, `plugins-artifacts.gradle.org` |
+
+For Java, three limits apply:
+
+- Maven works with Claude Code from version 3.9 on. Neither Maven nor Gradle works on Codex yet.
+- On macOS, Gradle also needs `"agentLocalPorts": true`, because it opens a port of its own on your computer before it does anything. That key opens every local port of your computer to the agent, not only Gradle's: through a proxy, a database or a development server running there, the agent may reach what its list refuses. Turn it on only if you accept that.
+- A package server that asks for a password is not supported.
+
+What `pip`, Maven and Gradle download during a task stays in a folder of that task.
 
 ## The branch rule depends on your repository
 

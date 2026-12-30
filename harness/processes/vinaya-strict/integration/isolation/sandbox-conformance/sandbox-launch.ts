@@ -489,8 +489,8 @@ export function runtimeNetworkBlock(generated: { sandbox: { network: GeneratedNe
 export function openEngineSandboxSession(
   agent: Agent,
   role = 'developer',
-  options: { allowLocalPorts?: boolean } = {}
-): SandboxSession {
+  options: { allowLocalPorts?: boolean; packageServers?: readonly string[] } = {}
+): SandboxSession & { readonly launchEnv: Readonly<NodeJS.ProcessEnv> } {
   const worktreeDir = createWorktree(agent)
   const vendor = agent === 'claude' ? 'claude-code' : 'codex'
   // Short on macOS, as the Claude scratch directory is: the run's scratch directory is the launch's TMPDIR.
@@ -516,7 +516,7 @@ export function openEngineSandboxSession(
   try {
     process.env.HOME = fixtureHome
     process.env.SSH_AUTH_SOCK = agentRun.socket
-    launchers = createRoleLaunchers({ vendor, generatedRoot, variables, allowLocalPorts: options.allowLocalPorts })
+    launchers = createRoleLaunchers({ vendor, generatedRoot, variables, ...options })
   } finally {
     if (realHome === undefined) delete process.env.HOME
     else process.env.HOME = realHome
@@ -578,6 +578,7 @@ export function openEngineSandboxSession(
     const plan = sandboxProbePlanFor('claude-code', launchers[role]!, roleDir, worktreeDir, sourceEnv)
     return {
       ...base,
+      launchEnv: plan.env,
       run: (command, env) =>
         runIn(
           [process.execPath, 'x', SANDBOX_RUNTIME_PACKAGE, '--settings', settingsPath, '-c', withAbsoluteBun(command)],
@@ -597,6 +598,7 @@ export function openEngineSandboxSession(
   const sandboxArgs = plan.withWritableDirs(probeArgs)
   return {
     ...base,
+    launchEnv: plan.env,
     run: (command, env) =>
       runIn(
         [process.execPath, 'x', CODEX_PACKAGE, ...sandboxArgs, '--', 'bash', '-c', withAbsoluteBun(command)],

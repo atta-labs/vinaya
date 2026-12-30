@@ -4292,6 +4292,8 @@ export function createRoleLaunchers(options: {
   allowUnixSockets?: boolean
   /** The repository's `agentLocalPorts` opt-in: each role that runs commands may use this machine's ports. */
   allowLocalPorts?: boolean
+  /** The repository's `agentPackageServers`: each role that runs commands may reach these hosts too. */
+  packageServers?: readonly string[]
   /** Seconds each role's dev-tools calls may run; the generators never go below the shared default, which an absent value keeps. */
   devToolsTimeoutSec?: number
   /** Copy the operator's Codex subscription login into each Codex role's generated CODEX_HOME (a live run). */
@@ -4329,6 +4331,7 @@ export function createRoleLaunchers(options: {
       variables: options.variables,
       allowUnixSockets: options.allowUnixSockets,
       allowLocalPorts: options.allowLocalPorts,
+      packageServers: options.packageServers,
       openHookFolders,
       ...(options.trial === undefined ? {} : { trial: options.trial }),
       ...(options.devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec: options.devToolsTimeoutSec })

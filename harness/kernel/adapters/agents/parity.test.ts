@@ -810,6 +810,32 @@ describe('an evaluation trial', () => {
   }, 60_000)
 })
 
+describe('package servers', () => {
+  const paths = {
+    generatedDir: '/generated',
+    outputSchemaPath: '/output.schema.json',
+    outputSchema: {},
+    variables: { WORKTREE: '/repo/worktree', SCRATCH: '/run/scratch' }
+  }
+  const packageServers = ['pypi.org', 'github.com']
+  const codexHosts = (config: GeneratedAgentConfig) =>
+    [...(config.files['config.toml'] ?? '').matchAll(/^"([^"]+)" = "allow"$/gm)].map((match) => match[1])
+
+  test('each role that runs commands reaches its own hosts and the listed ones, and no other role does', () => {
+    const { trial, paths: trialPaths } = trialTree()
+    for (const contract of LAUNCHED_SHAPES) {
+      const grants = resolveRoleGrants(contract)
+      const added = contract.capabilities.run_commands === 'deny' ? [] : ['pypi.org']
+      const expected = [...grants.network_domains, ...added]
+      const claude = generateClaudeSettings(grants, { ...paths, packageServers })
+      expect(settingsOf(claude).sandbox.network.allowedDomains).toEqual(expected)
+      expect(codexHosts(generateCodexConfig(grants, { ...paths, packageServers }))).toEqual(expected)
+      const closed = generateClaudeSettings(grants, { ...trialPaths, trial, packageServers })
+      expect(settingsOf(closed).sandbox.network.allowedDomains).toEqual([])
+    }
+  })
+})
+
 describe('local ports', () => {
   const paths = {
     generatedDir: '/generated',

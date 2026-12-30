@@ -23,6 +23,7 @@ import {
   prBodyRefusalCode,
   readResumeRulingKind,
   readTrustedAgentLocalPorts,
+  readTrustedAgentPackageServers,
   recordDeveloperOutcome,
   recordGuardCounts,
   refusalReceiptOf,
@@ -2229,6 +2230,105 @@ describe('local ports', () => {
     // The checkout says on in every case; the default branch decides.
     expect(readWithDefaultBranch({})).toBe(false)
     expect(readWithDefaultBranch(null)).toBe(false)
+  })
+})
+
+describe('package servers', () => {
+  const SERVERS = ['pypi.org', 'files.pythonhosted.org']
+  const generatedDir = (options: EngineRunOptions, role: string) =>
+    join(options.runtimeDir, 'engine-runs', '7', 'generated', role)
+  const generated = (options: EngineRunOptions, role: string, file: string) =>
+    readFileSync(join(generatedDir(options, role), file), 'utf8')
+  const driverLog = (options: EngineRunOptions) => readFileSync(loopLogPathFor(null, 7, options.runtimeDir), 'utf8')
+  /** The run's launches as the runner starts them, with the developer's environment. */
+  const run = async (extra: Partial<EngineRunOptions>) => {
+    const { options } = stubRun()
+    const inner = options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    const environments: Array<Record<string, string | undefined>> = []
+    await runEngine({
+      ...options,
+      ...extra,
+      args: { ...options.args, ...extra.args },
+      spawnFn: ((command: string, args: string[], spawnOptions: { env?: Record<string, string | undefined> }) => {
+        environments.push(spawnOptions?.env ?? {})
+        return inner(command, args, spawnOptions as never)
+      }) as EngineRunOptions['spawnFn']
+    })
+    return { options, environments }
+  }
+  /** The runner's own read, from a checkout that lists a server, with a `gh` that answers for the default branch. */
+  const readWithDefaultBranch = (config: object | null): string[] => {
+    const bin = fixtureDir('engine-package-servers-gh-')
+    const content = Buffer.from(JSON.stringify(config ?? {})).toString('base64')
+    writeFileSync(join(bin, 'gh'), config === null ? '#!/bin/sh\nexit 1\n' : `#!/bin/sh\necho '${content}'\n`, {
+      mode: 0o755
+    })
+    const checkout = fixtureDir('engine-package-servers-checkout-')
+    writeFileSync(join(checkout, 'vinaya.config.json'), '{"agentPackageServers":["checkout.example.org"]}\n')
+    const set = { PATH: `${bin}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'owner/name', GITHUB_ACTIONS: 'false' }
+    const saved = Object.keys(set).map((name) => [name, process.env[name]] as const)
+    const cwd = process.cwd()
+    Object.assign(process.env, set)
+    process.chdir(checkout)
+    try {
+      return readTrustedAgentPackageServers()
+    } finally {
+      process.chdir(cwd)
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  }
+
+  test("package servers: only the default branch's list is read, and an unreadable one adds nothing", () => {
+    expect(readWithDefaultBranch({ agentPackageServers: SERVERS })).toEqual(SERVERS)
+    // The checkout lists a server in every case; the default branch decides.
+    expect(readWithDefaultBranch({})).toEqual([])
+    expect(readWithDefaultBranch(null)).toEqual([])
+  })
+
+  for (const [agent, file] of [
+    ['claude', 'role-settings.json'],
+    ['codex', 'config.toml']
+  ] as const) {
+    test(`package servers on ${agent}: the Developer's launch holds both, no reviewer's does, one line names them`, async () => {
+      const { options } = await run({ args: { agent } as EngineRunOptions['args'], packageServers: SERVERS })
+      for (const host of SERVERS) {
+        expect(generated(options, 'developer', file)).toContain(`"${host}"`)
+        for (const role of ['code-reviewer', 'security-reviewer'])
+          expect(generated(options, role, file)).not.toContain(host)
+      }
+      const lines = driverLog(options)
+        .split('\n')
+        .filter((line) => line.includes('agentPackageServers'))
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('pypi.org, files.pythonhosted.org')
+    })
+  }
+
+  test('package servers on claude: the launch names the generated file for Maven and Gradle', async () => {
+    const { options, environments } = await run({ packageServers: SERVERS })
+    const file = join(generatedDir(options, 'developer'), 'package-proxy.sh')
+    expect(environments.map((env) => env.CLAUDE_ENV_FILE).filter((value) => value !== undefined)).toContain(file)
+    expect(existsSync(file)).toBe(true)
+    for (const role of ['code-reviewer', 'security-reviewer'])
+      expect(existsSync(join(generatedDir(options, role), 'package-proxy.sh'))).toBe(false)
+  })
+
+  test('package servers: a run without the key writes what a run with an empty list writes, and no line', async () => {
+    const without = await run({})
+    const empty = await run({ packageServers: [] })
+    for (const file of ['role-settings.json', 'role-mcp.json', 'hooks/pre-tool-use.mjs']) {
+      const own = (options: EngineRunOptions) =>
+        generated(options, 'developer', file).replaceAll(options.runtimeDir, '<run>')
+      expect(own(empty.options)).toBe(own(without.options))
+    }
+    const launched = (result: typeof without) =>
+      result.environments.map((env) => JSON.stringify(env).replaceAll(result.options.runtimeDir, '<run>'))
+    expect(launched(empty)).toEqual(launched(without))
+    expect(driverLog(empty.options)).not.toContain('agentPackageServers')
+    expect(driverLog(without.options)).not.toContain('agentPackageServers')
   })
 })
 
