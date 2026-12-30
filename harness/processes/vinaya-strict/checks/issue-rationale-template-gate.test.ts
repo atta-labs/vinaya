@@ -33,6 +33,8 @@ const DOC_SOURCE = 'apps/demo/README.md'
 /** One minimal task: the value each `[KEY — guidance]` placeholder becomes. */
 const FILL: Record<string, string> = {
   TITLE: 'demo-v1 1 — The greeting names its caller',
+  SUMMARY:
+    'The greeting now says your name. It matters because a greeting should feel personal. You have nothing to do.',
   TIER: '1',
   PROJECT: 'demo',
   TYPE: 'feat',
@@ -173,6 +175,17 @@ describe('the Issue-rationale template, filled as written, passes the Issue gate
       "the fix needs a protected administrative path the Surface does not cover, or a change of the task's objectives"
     )
     expect(planner).not.toContain('the fix needs a path outside the Surface')
+  })
+
+  it('puts the Summary before the Objectives, as the first section', () => {
+    expect(filled.match(/^## .*$/gm)?.slice(0, 2)).toEqual(['## Summary', '## Objectives'])
+  })
+
+  it('the Issue write refuses a Summary of 81 words, naming the count', () => {
+    const long = fillWith({ ...FILL, SUMMARY: Array.from({ length: 81 }, () => 'word').join(' ') })
+    expect(gate(long).map((e) => e.message)).toEqual([
+      'issue-validation Summary: the `## Summary` section has 81 words, and at most 80 are allowed.'
+    ])
   })
 
   it('the single-fix form — the filled body without Sizing, Project(s) + blast radius and Dependency rationale — passes as a single-fix Issue and is refused as a tranche task', () => {

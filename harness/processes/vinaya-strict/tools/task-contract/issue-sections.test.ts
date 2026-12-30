@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { checkKnownIssueSections, ISSUE_SECTIONS, RATIONALE_FIELD_SPECS } from './issue-sections'
+import {
+  checkIssueSummary,
+  checkKnownIssueSections,
+  ISSUE_SECTIONS,
+  RATIONALE_FIELD_SPECS,
+  summaryOf,
+  withoutSummary
+} from './issue-sections'
 
 const RATIONALE = '**Boundary** — Do the thing.\n\n**Traps to avoid** — Do NOT skip the test.\n'
 
@@ -46,7 +53,7 @@ describe('checkKnownIssueSections', () => {
       expect(s.disposition === 'carried').toBe(s.briefPart !== undefined)
     }
     const staying = ISSUE_SECTIONS.filter((s) => s.disposition === 'stays-on-issue').map((s) => s.heading)
-    expect(staying).toEqual(['Origin'])
+    expect(staying).toEqual(['Summary', 'Origin'])
     for (const heading of ['Check decisions', 'Covering checks']) {
       const entry = ISSUE_SECTIONS.find((s) => s.heading === heading)
       expect(entry?.disposition).toBe('carried')
@@ -56,5 +63,69 @@ describe('checkKnownIssueSections', () => {
 
   it('lists the eight rationale fields', () => {
     expect(RATIONALE_FIELD_SPECS.length).toBe(8)
+  })
+})
+
+const withSummary = (summary: string): string =>
+  `**Tier:** 1\n\n## Summary\n\n${summary}\n\n## Objectives\n\nO1. x\n\n## Planner's rationale\n\n${RATIONALE}`
+const words = (n: number): string => Array.from({ length: n }, () => 'word').join(' ')
+
+describe('checkIssueSummary', () => {
+  it('accepts a body with a Summary as a known section', () => {
+    const body = withSummary('You can now save the list.')
+    expect(checkKnownIssueSections(body).errors).toEqual([])
+    expect(checkIssueSummary(body).errors).toEqual([])
+  })
+
+  it('passes 80 words and refuses 81 with the count', () => {
+    expect(checkIssueSummary(withSummary(words(80))).status).toBe('pass')
+    expect(checkIssueSummary(withSummary(words(81))).errors).toEqual([
+      'issue-validation Summary: the `## Summary` section has 81 words, and at most 80 are allowed.'
+    ])
+  })
+
+  it('refuses an empty Summary', () => {
+    expect(checkIssueSummary(withSummary('')).errors).toEqual([
+      'issue-validation Summary: the `## Summary` section is empty.'
+    ])
+  })
+
+  it.each([
+    ['a heading', 'Text.\n\n### Details\n\nMore.'],
+    ['a heading', 'Details\n---'],
+    ['a list', 'Text:\n\n- one\n- two'],
+    ['a list', '1. one\n2. two'],
+    ['a code block', 'Text.\n\n```\nrun\n```'],
+    ['a code block', '    run this'],
+    ['an HTML comment', 'Text. <!-- note -->']
+  ])('refuses %s by name: %j', (kind, summary) => {
+    expect(checkIssueSummary(withSummary(summary)).errors).toEqual([
+      `issue-validation Summary: the \`## Summary\` section holds ${kind}; write it as plain sentences.`
+    ])
+  })
+
+  it('accepts wrapped sentences, a line that starts with a number, and a rule before the next section', () => {
+    const summary = 'The list is kept for\n30. That is the number of days.\n\nYou do nothing.\n\n---'
+    expect(checkIssueSummary(withSummary(summary)).errors).toEqual([])
+  })
+
+  it('passes a body without the section, and leaves it whole', () => {
+    const body = `## Objectives\n\nO1. x\n\n${RATIONALE}`
+    expect(checkIssueSummary(body).status).toBe('pass')
+    expect(summaryOf(body)).toBeNull()
+    expect(withoutSummary(body)).toBe(body)
+  })
+
+  it('leaves alone the rationale section written under that heading, as it was accepted before', () => {
+    const body = `## Summary\n\n${RATIONALE}\n- a list\n`
+    expect(checkKnownIssueSections(body).status).toBe('pass')
+    expect(checkIssueSummary(body).status).toBe('pass')
+    expect(withoutSummary(body)).toBe(body)
+  })
+
+  it('reads the text and removes exactly the section, whatever the line endings', () => {
+    const body = withSummary('You can now save the list.').replace(/\n/g, '\r\n')
+    expect(summaryOf(body)).toBe('You can now save the list.')
+    expect(withoutSummary(body)).toBe(body.replace('## Summary\r\n\r\nYou can now save the list.\r\n\r\n', ''))
   })
 })

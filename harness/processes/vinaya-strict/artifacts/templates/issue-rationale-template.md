@@ -5,7 +5,7 @@ sidebar_title: "Template: Issue rationale"
 
 > Vinaya terms used below (tranche, brief, dispatch, spec, plan, gate) are defined in the [glossary](../../doctrine/glossary.md).
 
-**Copy the block below the divider into the task Issue's body and replace every `[…]` placeholder with real content.** This is the shape the Issue gate (`task_issue_create`/`task_issue_edit`) and `vinaya-check coherence`'s R1 check parse: a header block, a `## Objectives` section, all eight producer fields of the `doctrine/contracts/planner-developer.md` contract in bold-inline form (`**<Field>** — …`; the `### <Field>` heading form is equally valid, except for **Dependency rationale**, which is bold-inline only), then the judgment sections the brief render fills its surface map, Parts, Test plan and stop conditions from. The contract and `thinking/planner/reference.md` §§ "The Planner's rationale" and "Rationale grammar" remain the source of truth for what each field must *contain* — this file packages the shape; it does not lower the reasoning bar. A field filled with boilerplate is still a malformed rationale, even though it parses. A conformance test fills every placeholder below with a minimal task and runs the result through the Issue gate, so this shape and the gate cannot drift apart.
+**Copy the block below the divider into the task Issue's body and replace every `[…]` placeholder with real content.** This is the shape the Issue gate (`task_issue_create`/`task_issue_edit`) and `vinaya-check coherence`'s R1 check parse: a header block, a `## Summary` section (optional to the gate), a `## Objectives` section, all eight producer fields of the `doctrine/contracts/planner-developer.md` contract in bold-inline form (`**<Field>** — …`; the `### <Field>` heading form is equally valid, except for **Dependency rationale**, which is bold-inline only), then the judgment sections the brief render fills its surface map, Parts, Test plan and stop conditions from. The contract and `thinking/planner/reference.md` §§ "The Planner's rationale" and "Rationale grammar" remain the source of truth for what each field must *contain* — this file packages the shape; it does not lower the reasoning bar. A field filled with boilerplate is still a malformed rationale, even though it parses. A conformance test fills every placeholder below with a minimal task and runs the result through the Issue gate, so this shape and the gate cannot drift apart.
 
 **Two forms, one block.** The block below is the **full form**, the one every tranche task Issue (labeled `vinaya/tranche:<slug>`) carries: all eight rationale fields. A **single-fix Issue** — one with no `vinaya/tranche:*` label, dispatched by `vinaya task run --issue <n>` — carries the **single-fix form**: the same block with three fields deleted, because each is tranche prose that no gate checks and the brief render does not need:
 
@@ -20,7 +20,7 @@ sidebar_title: "Template: Issue rationale"
 | Stop-and-escalate | required | required |
 | Docs to keep coherent | required | required |
 
-Every other section — the header block, `## Objectives`, `## Documentation`, `## Premises`, `## Surface`, `## Parts`, `## Test plan`, `## Stop conditions`, `## Check decisions` — is the same in both forms, under the same grammar. A single-fix Issue's title takes the commit-type form `Type(scope): Description`, which the brief render reuses as the pull request's title. Facts about the code go in `## Premises`, where the gate checks them, never in prose.
+Every other section — the header block, `## Summary`, `## Objectives`, `## Documentation`, `## Premises`, `## Surface`, `## Parts`, `## Test plan`, `## Stop conditions`, `## Check decisions` — is the same in both forms, under the same grammar. A single-fix Issue's title takes the commit-type form `Type(scope): Description`, which the brief render reuses as the pull request's title. Facts about the code go in `## Premises`, where the gate checks them, never in prose.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts contains:if (agents.length > 1) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts contains:if (models.length > 1) -->
@@ -36,6 +36,10 @@ The `**Agent:**` and `**Model:**` header lines are optional and each may appear 
 **Type:** [TYPE — the commit-type word this task belongs to: build, chore, docs, feat, fix, perf, refactor, revert, style or test]
 **Agent:** [AGENT — the approved coding agent's identifier]
 **Model:** [MODEL — a model name for the chosen agent]
+
+## Summary
+
+[SUMMARY — for the person who approves the task: what changes for the person who uses the product, why it matters, and what the person must do. Plain sentences, at most 80 words, with no file or function names. It is not the contract: the objectives alone are.]
 
 ## Objectives
 
