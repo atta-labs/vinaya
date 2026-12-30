@@ -81,6 +81,8 @@ export type ArchiveDeps = {
    * tests never write a real local copy or reach a real Log server.
    */
   recorder: () => Pick<RunRecorder, 'handle' | 'drain'>
+  /** The pause before a refused Milestone close is asked again. Injected so no test waits. */
+  wait: (ms: number) => Promise<void>
 }
 
 /**
@@ -129,7 +131,8 @@ function realDeps(): ArchiveDeps {
     trancheLifecycle: async (owner, repo, slug) => (await deriveTrancheFromForge(owner, repo, slug)).lifecycle,
     principalAllowlist: () => resolveTrustedPrincipals(),
     resolveLogAddress: () => resolveProcessOtlpAddress({ readConfig: () => loadConfig(), env: () => process.env }),
-    recorder: () => runRecorder()
+    recorder: () => runRecorder(),
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   }
 }
 
@@ -843,6 +846,245 @@ export async function runArchiveTranche(args: string[], deps: ArchiveDeps): Prom
 
 type ArchiveOutcome = { exit: number; changed: boolean }
 
+/** How long a refused close waits for another run to rename the Milestone it created. */
+const CLOSE_RETRY_WAIT_MS = 5000
+
+/** The line starts `renderRetrospectiveSection` writes under its heading. */
+const RETROSPECTIVE_LINE_STARTS = [
+  '- Tasks: ',
+  '- Rounds per task: ',
+  '- Pauses by why and cause: ',
+  '- Resumes by ruling kind: ',
+  '- Refusal rate per check ',
+  '- Checks not passed: ',
+  '- Merged PRs: ',
+  '- Time from first run start to last run end: ',
+  '- Coverage: '
+]
+
+/**
+ * True when `description` holds nothing a person wrote: it is empty, or it is
+ * this tranche's own retrospective section and no line besides.
+ */
+function holdsNoOwnDescription(description: string, slug: string): boolean {
+  const lines = description.split('\n').map((line) => line.trimEnd())
+  const written = lines.filter((line) => line.length > 0)
+  if (written.length === 0) return true
+  const [heading, ...rest] = written
+  return (
+    heading === `### Retrospective: ${slug}` &&
+    rest.every((line) => RETROSPECTIVE_LINE_STARTS.some((start) => line.startsWith(start)))
+  )
+}
+
+/** The number of every Issue and pull request a Milestone holds, in any state. */
+function fetchMilestoneMembers(repoFlag: string, milestoneNumber: number): number[] {
+  const out: number[] = []
+  const params = new URLSearchParams({
+    milestone: String(milestoneNumber),
+    state: 'all',
+    per_page: String(ISSUES_PER_PAGE)
+  })
+  for (let page = 1; page <= ISSUES_MAX_PAGES; page++) {
+    params.set('page', String(page))
+    const batch = shJson<number[]>([
+      'gh',
+      'api',
+      `repos/${repoFlag}/issues?${params.toString()}`,
+      '--jq',
+      '[.[].number]'
+    ])
+    out.push(...batch)
+    if (batch.length < ISSUES_PER_PAGE) return out
+  }
+  throw new Error(
+    `fetchMilestoneMembers: milestone #${milestoneNumber} did not terminate within ${ISSUES_MAX_PAGES} pages — refusing to keep walking.`
+  )
+}
+
+/**
+ * Puts an Issue on a Milestone. The code host can answer with an error although
+ * it wrote the change, so a refused write is judged by reading the Issue again:
+ * it is sent once more when the Issue does not carry the Milestone, and only a
+ * second failure is thrown.
+ */
+function attachIssue(repoFlag: string, issue: number, milestone: number): void {
+  const path = `repos/${repoFlag}/issues/${issue}`
+  for (let attempt = 1; ; attempt++) {
+    try {
+      sh(['gh', 'api', '-X', 'PATCH', path, '--input', '-'], JSON.stringify({ milestone }))
+      return
+    } catch (error) {
+      let carried: number | undefined
+      try {
+        carried = shJson<{ milestone: { number: number } | null }>(['gh', 'api', path]).milestone?.number
+      } catch {
+        // Unreadable: not known to be written. Writing the same Milestone twice changes nothing.
+      }
+      if (carried === milestone) return
+      if (attempt === 2) throw error
+    }
+  }
+}
+
+/**
+ * Takes every other open Milestone titled with the slug out of the way of the
+ * one the tranche is archived into: one that holds nothing but this tranche's
+ * Issues and no description of its own is emptied into `target`, renamed and
+ * closed in one write. Nothing is deleted. Returns the ones left as they were.
+ */
+function clearDuplicateMilestones(
+  repoFlag: string,
+  slug: string,
+  issues: readonly LabeledIssueRef[],
+  target: number,
+  milestones: readonly Milestone[]
+): Milestone[] {
+  const own = new Set(issues.map((i) => i.number))
+  const kept: Milestone[] = []
+  for (const other of milestones) {
+    if (other.number === target || other.title !== slug || other.state === 'closed') continue
+    const members = fetchMilestoneMembers(repoFlag, other.number)
+    if (!members.every((n) => own.has(n)) || !holdsNoOwnDescription(other.description ?? '', slug)) {
+      process.stdout.write(
+        `Milestone #${other.number} is also titled '${slug}' and holds something else or a description of its own — left as it is.\n`
+      )
+      kept.push(other)
+      continue
+    }
+    for (const n of members) attachIssue(repoFlag, n, target)
+    retireMilestone(repoFlag, slug, other.number)
+  }
+  return kept
+}
+
+/** Renames and closes a duplicate. The new title holds a space, so no reader takes it for a tranche's slug. */
+function retireMilestone(repoFlag: string, slug: string, milestoneNumber: number): void {
+  const title = `${slug} duplicate ${milestoneNumber}`
+  sh(
+    ['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/milestones/${milestoneNumber}`, '--input', '-'],
+    JSON.stringify({ title, state: 'closed' })
+  )
+  process.stdout.write(`Duplicate Milestone #${milestoneNumber} renamed to '${title}' and closed.\n`)
+}
+
+type SlugMilestone =
+  | { kind: 'done'; outcome: ArchiveOutcome }
+  | { kind: 'ready'; milestone: Milestone; confirmed: boolean; created: boolean }
+
+/**
+ * The one Milestone titled with the slug that a tranche is archived into, with
+ * the duplicates cleared and every task Issue that carried no Milestone attached
+ * to it. There is no lock between two runs, so the order of steps carries the
+ * guarantee: create, then read the list, then choose.
+ */
+async function settleSlugMilestone(
+  repoFlag: string,
+  slug: string,
+  issues: LabeledIssueRef[],
+  yes: boolean,
+  deps: ArchiveDeps
+): Promise<SlugMilestone> {
+  const archivedIn = (list: readonly Milestone[]) => list.find((m) => m.title === slug && isArchivedMilestone(m, slug))
+  const alreadyArchived = (milestone: Milestone): SlugMilestone => {
+    process.stdout.write(alreadyArchivedMessage(slug, milestone.number))
+    return { kind: 'done', outcome: { exit: 0, changed: false } }
+  }
+
+  let milestones = fetchAllMilestones(repoFlag)
+  const archived = archivedIn(milestones)
+  if (archived) return alreadyArchived(archived)
+
+  const attached = issues.flatMap((i) => (i.milestone?.title === slug ? [i.milestone.number] : []))
+  for (const number of new Set(attached)) {
+    if (milestones.some((m) => m.number === number)) continue
+    milestones.push(shJson<Milestone>(['gh', 'api', `repos/${repoFlag}/milestones/${number}`]))
+  }
+  const titled = () => milestones.filter((m) => m.title === slug).sort((a, b) => a.number - b.number)
+  const unattached = issues.filter((i) => !i.milestone)
+
+  let confirmed = false
+  const duplicated = titled().filter((m) => m.state !== 'closed').length > 1
+  if (!yes && (titled().length === 0 || unattached.length > 0 || duplicated)) {
+    const existing = titled()[0]
+    const ok = await promptYesNo(
+      attached.length === 0
+        ? `Tranche '${slug}' is complete but none of its ${issues.length} task(s) carry a Milestone — ${existing ? `use Milestone #${existing.number}` : `create a Milestone titled '${slug}'`}, attach them, record the retrospective and close it?`
+        : `Tranche '${slug}' is complete — attach its remaining tasks to the Milestone titled '${slug}', clear its duplicates, record the retrospective and close it?`,
+      false
+    )
+    closeStdin()
+    if (!ok) {
+      process.stdout.write('Aborted. Nothing was changed.\n')
+      return { kind: 'done', outcome: { exit: 0, changed: false } }
+    }
+    confirmed = true
+  }
+
+  let made: number | null = null
+  if (titled().length === 0) {
+    const { milestone, mine } = createMilestone(repoFlag, slug)
+    if (mine) made = milestone.number
+    // Another run may have created one at the same moment: read the list again before attaching anything.
+    milestones = fetchAllMilestones(repoFlag)
+    if (!milestones.some((m) => m.number === milestone.number)) {
+      milestones.push({ ...milestone, title: slug, state: 'open' })
+    }
+    const finished = archivedIn(milestones)
+    if (finished) {
+      if (made !== null) retireMilestone(repoFlag, slug, made)
+      return alreadyArchived(finished)
+    }
+  }
+
+  const open = titled().filter((m) => m.state !== 'closed')
+  const firstAttached = (list: Milestone[]) =>
+    attached.map((n) => list.find((m) => m.number === n)).find((m) => m !== undefined)
+  const target = (firstAttached(open) ?? firstAttached(titled()) ?? open[0] ?? titled()[0]) as Milestone
+
+  clearDuplicateMilestones(repoFlag, slug, issues, target.number, milestones)
+  for (const issue of unattached) attachIssue(repoFlag, issue.number, target.number)
+  return { kind: 'ready', milestone: target, confirmed, created: made === target.number }
+}
+
+/**
+ * Records the retrospective and closes a Milestone titled with the slug. The
+ * code host refuses the close while another open Milestone holds the title, so
+ * a refused close records the retrospective in a write of its own, gives the
+ * other run time to rename its Milestone, clears what is left and asks once
+ * more. Returns `false` when a duplicate kept for a person still blocks it.
+ */
+async function closeSlugMilestone(
+  repoFlag: string,
+  slug: string,
+  issues: readonly LabeledIssueRef[],
+  milestone: number,
+  description: string,
+  deps: ArchiveDeps
+): Promise<boolean> {
+  const write = (patch: { description?: string; state?: 'closed' }) =>
+    sh(['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/milestones/${milestone}`, '--input', '-'], JSON.stringify(patch))
+  try {
+    write({ description, state: 'closed' })
+    return true
+  } catch {
+    write({ description })
+  }
+  await deps.wait(CLOSE_RETRY_WAIT_MS)
+  const kept = clearDuplicateMilestones(repoFlag, slug, issues, milestone, fetchAllMilestones(repoFlag))
+  try {
+    write({ state: 'closed' })
+    return true
+  } catch (error) {
+    if (kept.length === 0) throw error
+    const others = kept.map((m) => `#${m.number}`).join(', ')
+    console.error(
+      `Error: tranche '${slug}' is not archived. Its retrospective is recorded in Milestone #${milestone}, which stays open because the code host refuses to close it while Milestone ${others} is also titled '${slug}'. Rename Milestone ${others}, then run \`vinaya-archive tranche ${slug} --yes\` again.`
+    )
+    return false
+  }
+}
+
 /**
  * Everything `archive tranche` does once a tranche is known to be finished:
  * find or create the Milestone, record the retrospective, close it when
@@ -850,12 +1092,10 @@ type ArchiveOutcome = { exit: number; changed: boolean }
  * already closed and carries its retrospective changes nothing and says so.
  *
  * The target Milestone is whatever the tranche's own task Issues are attached
- * to — never a Milestone titled exactly the slug for a tranche that has one.
- * A tranche none of whose Issues carry a Milestone gets one titled with its
- * slug, its closed task Issues attached, so it can read as archived; an
- * Issue already on a Milestone is never moved, and a tranche with some Issues
- * on a Milestone keeps that Milestone and never reaches the branch that
- * creates one.
+ * to. When that is one titled with the slug, or no Issue carries a Milestone,
+ * `settleSlugMilestone` leaves one Milestone holding the tranche; an Issue on a
+ * Milestone with any other title is never moved, and such a Milestone is never
+ * renamed.
  */
 async function archiveCompleteTranche(
   ctx: { owner: string; repo: string; repoFlag: string },
@@ -869,38 +1109,14 @@ async function archiveCompleteTranche(
   let milestone: Milestone
   let confirmed = false
   let created = false
-  if (taskMilestone) {
-    milestone = shJson<Milestone>(['gh', 'api', `repos/${repoFlag}/milestones/${taskMilestone.number}`])
+  // A Milestone titled with the slug, or none yet: one of them is settled on. Any other title is only read.
+  const slugTitled = !taskMilestone || issues.some((i) => i.milestone?.title === slug)
+  if (slugTitled) {
+    const settled = await settleSlugMilestone(repoFlag, slug, issues, yes, deps)
+    if (settled.kind === 'done') return settled.outcome
+    ;({ milestone, confirmed, created } = settled)
   } else {
-    const existing = findMilestoneByTitle(repoFlag, slug)
-    if (existing && isArchivedMilestone(existing, slug)) {
-      process.stdout.write(alreadyArchivedMessage(slug, existing.number))
-      return { exit: 0, changed: false }
-    }
-    if (!yes) {
-      const ok = await promptYesNo(
-        `Tranche '${slug}' is complete but none of its ${issues.length} task(s) carry a Milestone — ${existing ? `use Milestone #${existing.number}` : `create a Milestone titled '${slug}'`}, attach them, record the retrospective and close it?`,
-        false
-      )
-      closeStdin()
-      if (!ok) {
-        process.stdout.write('Aborted. Nothing was changed.\n')
-        return { exit: 0, changed: false }
-      }
-    }
-    confirmed = true
-    if (existing) {
-      milestone = existing
-    } else {
-      created = true
-      milestone = createMilestone(repoFlag, slug)
-    }
-    for (const issue of issues) {
-      sh(
-        ['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/issues/${issue.number}`, '--input', '-'],
-        JSON.stringify({ milestone: milestone.number })
-      )
-    }
+    milestone = shJson<Milestone>(['gh', 'api', `repos/${repoFlag}/milestones/${taskMilestone.number}`])
   }
 
   if (isArchivedMilestone(milestone, slug)) {
@@ -961,12 +1177,17 @@ async function archiveCompleteTranche(
     retrospectiveForTranche(slug, taskPrs, await deps.collectLog())
   )
   const newDescription = appendRetrospectiveSection(description, slug, section)
-  const patch: { description: string; state?: 'closed' } = { description: newDescription }
-  if (verdict.close) patch.state = 'closed'
-  sh(
-    ['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/milestones/${milestone.number}`, '--input', '-'],
-    JSON.stringify(patch)
-  )
+  if (verdict.close && slugTitled) {
+    const closed = await closeSlugMilestone(repoFlag, slug, issues, milestone.number, newDescription, deps)
+    if (!closed) return { exit: 1, changed: true }
+  } else {
+    const patch: { description: string; state?: 'closed' } = { description: newDescription }
+    if (verdict.close) patch.state = 'closed'
+    sh(
+      ['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/milestones/${milestone.number}`, '--input', '-'],
+      JSON.stringify(patch)
+    )
+  }
   const madeNote = created ? ', created because none of its tasks carried one' : ''
   process.stdout.write(
     verdict.close
@@ -981,19 +1202,20 @@ function alreadyArchivedMessage(slug: string, milestoneNumber: number): string {
 }
 
 /**
- * Creates the Milestone a Milestone-less tranche is archived into. GitHub
- * refuses a second Milestone with the same title, so when two runs race (a
- * task Issue closed by hand at the moment its last sibling merges) the loser
- * finds the winner's Milestone instead of failing.
+ * Creates the Milestone a Milestone-less tranche is archived into. The code host
+ * usually refuses a second Milestone with the same title, and the loser of a race
+ * then finds the winner's (`mine: false`). It does not refuse when both requests
+ * arrive together, so the caller reads the list again after this.
  */
-function createMilestone(repoFlag: string, title: string): Milestone {
+function createMilestone(repoFlag: string, title: string): { milestone: Milestone; mine: boolean } {
   try {
-    return JSON.parse(
+    const milestone = JSON.parse(
       sh(['gh', 'api', '-X', 'POST', `repos/${repoFlag}/milestones`, '--input', '-'], JSON.stringify({ title }))
     ) as Milestone
+    return { milestone, mine: true }
   } catch (error) {
     const raced = findMilestoneByTitle(repoFlag, title)
-    if (raced) return raced
+    if (raced) return { milestone: raced, mine: false }
     throw error
   }
 }
@@ -1025,9 +1247,10 @@ export async function runArchiveTranches(args: string[], deps: ArchiveDeps): Pro
     const issues = fetchTrancheIssuesByLabel(repoFlag, trancheLabel(slug))
     if (trancheArchivalStatus(issues).kind !== 'complete') continue
     const taskMilestone = resolveTaskMilestone(issues)
-    const milestone = taskMilestone
-      ? shJson<Milestone>(['gh', 'api', `repos/${repoFlag}/milestones/${taskMilestone.number}`])
-      : findMilestoneByTitle(repoFlag, slug)
+    const milestone =
+      taskMilestone && !issues.some((i) => i.milestone?.title === slug)
+        ? shJson<Milestone>(['gh', 'api', `repos/${repoFlag}/milestones/${taskMilestone.number}`])
+        : fetchAllMilestones(repoFlag).find((m) => m.title === slug && isArchivedMilestone(m, slug))
     if (milestone && isArchivedMilestone(milestone, slug)) continue
     pending.push({ slug, issues })
   }
