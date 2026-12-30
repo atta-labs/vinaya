@@ -691,6 +691,34 @@ describe('never-clobber', () => {
     }
   })
 
+  it('keeps interpreter flags that control the project verdict', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit': '#!/bin/sh -f\nmode=$1\nset -- *\n[ "$1" "$mode" "*" ]\n'
+    })
+    expect(run('pre-commit', ['!=']).status).toBe(1)
+    expect(run('pre-commit', ['=']).status).toBe(0)
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit', ['!='])).toMatchObject({ status: 1, stdout: '' })
+    expect(run('pre-commit', ['='])).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
+  })
+
+  it('keeps Bash POSIX mode in the child', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit': '#!/bin/bash --posix\nshopt -oq posix\n'
+    })
+    expect(run('pre-commit').status).toBe(0)
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
+  })
+
+  it.skipIf(!Bun.which('dash'))('uses a direct dash interpreter for the child', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit': `#!${Bun.which('dash')}\n[ -z "\${BASH_VERSION:-}" ]\n`
+    })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
+  })
+
   function sharedHookFixture(npx: string, hooks: Record<string, string>) {
     mkdirSync(join(root, '.husky'), { recursive: true })
     mkdirSync(join(root, 'bin'))

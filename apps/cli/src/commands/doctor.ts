@@ -135,6 +135,7 @@ import {
   inspectGitHook,
   isGitHook,
   managedBlockEncoding,
+  nonShellGitHooks,
   markerLines,
   renderBlock,
   resolveManagedBlockPath
@@ -626,6 +627,15 @@ function diagnoseInstall(
       const hookState = isGitHook(op.marker, op.comment) ? inspectGitHook(op, content).state : undefined
       if (hookState === 'non-shell') {
         findings.push(error(check, `${op.path} is not a shell script.`))
+        continue
+      }
+      if (hookState === 'ambiguous') {
+        findings.push(
+          error(
+            check,
+            `${op.path} has ambiguous Vinaya block markers. Check the marker lines before running \`vinaya upgrade\`.`
+          )
+        )
         continue
       }
       const { begin, end } = markerLines(op.marker, op.comment)
@@ -2059,6 +2069,9 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
           findings.push(error('config', `vinaya.config.json is invalid — ${configRead.error}`))
         } else if (configRead.kind === 'missing' || !configRead.config.managed) {
           findings.push(error('install', 'vinaya is not initialized in this repo — run `vinaya init`.'))
+          for (const path of nonShellGitHooks(repo.repoRoot, localDeps.hookDirFor(repo.repoRoot))) {
+            findings.push(error('hooks', `${path} is not a shell script.`))
+          }
         } else {
           const manifest = configRead.config.managed
           const hookDir = hookDirFromManifest(manifest, localDeps.hookDirFor(repo.repoRoot))
@@ -2161,5 +2174,5 @@ export async function doctorCommand(args: string[], bun: BunCheck): Promise<void
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 33, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 34, retiresVia: 'sharedCommandShell' }
 }

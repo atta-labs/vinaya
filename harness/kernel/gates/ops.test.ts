@@ -70,12 +70,14 @@ describe('planInstall', () => {
     const hook = ops.find((op) => op.kind === 'managed-block')
     if (!hook) throw new Error('expected the pre-commit operation')
     const compactPreamble = '#!/usr/bin/env sh\n'
-    const tracked = { ...hook, hostPreamble: `${compactPreamble}\n` }
+    const tracked = { ...hook, path: '.vinaya/hooks/pre-commit', hostPreamble: `${compactPreamble}\n` }
     const block = `${renderBlock(tracked)}\n`
     const original = `${tracked.hostPreamble}${block}`
     expect(inspectGitHook(tracked, original)).toEqual({ state: 'current', replacement: original })
-    expect(inspectGitHook(tracked, `${compactPreamble}${block}`)).toEqual({ state: 'drift', replacement: original })
-    expect(inspectGitHook(hook, original)).toEqual({ state: 'current', replacement: original })
+    expect(inspectGitHook(tracked, `${compactPreamble}${block}`)).toMatchObject({
+      state: 'drift',
+      replacement: original
+    })
   })
 
   it('classifies fresh create/create-host on an empty repo', () => {
@@ -205,6 +207,48 @@ describe('eject round-trip', () => {
     writeFileSync(hook, `${before}\n${block}${after}`)
     applyEject(planEject(manifest, root), root)
     expect(readFileSync(hook, 'utf-8')).toBe(`${before}${after}`)
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it.each(['#!/bin/sh\n\n\n', "#!/bin/sh\ncat <<'PROJECT'\n# >>> vinaya:managed:pre-commit >>>\nPROJECT\nfalse\n"])(
+    'preserves the original legacy hook bytes for %j',
+    async (project) => {
+      const root = scratch()
+      const hook = join(root, '.husky/pre-commit')
+      const manifest = await applyInstall(planInstall(ops, root), root, noLabels)
+      const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
+      writeFileSync(hook, `${project}\n${block}`)
+      applyEject(planEject(manifest, root), root)
+      expect(readFileSync(hook, 'utf-8')).toBe(project)
+      rmSync(root, { recursive: true, force: true })
+    }
+  )
+
+  it('keeps project marker text on a first install and omits project lines from the preview', async () => {
+    const root = scratch()
+    const hook = join(root, '.husky/pre-commit')
+    mkdirSync(dirname(hook), { recursive: true })
+    const project =
+      "#!/bin/sh\ncat <<'PROJECT'\n# >>> vinaya:managed:pre-commit >>>\nprivate-project-value\n# <<< vinaya:managed:pre-commit <<<\nPROJECT\nfalse\n"
+    writeFileSync(hook, project)
+    const plan = planInstall(ops, root)
+    expect(renderInstallDiff(plan)).not.toContain('private-project-value')
+    const manifest = await applyInstall(plan, root, noLabels)
+    expect(readFileSync(hook, 'utf-8')).toContain(project.slice(project.indexOf('\n') + 1))
+    applyEject(planEject(manifest, root), root)
+    expect(readFileSync(hook, 'utf-8')).toBe(project)
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('keeps a legacy file intact when more than one complete marker pair could be managed', async () => {
+    const root = scratch()
+    const hook = join(root, '.husky/pre-commit')
+    const manifest = await applyInstall(planInstall(ops, root), root, noLabels)
+    const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
+    const original = `#!/bin/sh\ncat <<'PROJECT'\n${block}PROJECT\nfalse\n\n${block}`
+    writeFileSync(hook, original)
+    applyEject(planEject(manifest, root), root)
+    expect(readFileSync(hook, 'utf-8')).toBe(original)
     rmSync(root, { recursive: true, force: true })
   })
 

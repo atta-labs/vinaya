@@ -77,7 +77,6 @@ import {
 import {
   appendBlock,
   applyHookMerge,
-  blockStripLeavesEmpty,
   classifyHookMerge,
   containedAbs,
   createHost,
@@ -85,6 +84,7 @@ import {
   inspectGitHook,
   isGitHook,
   managedBlockEncoding,
+  managedBlockRemovesHost,
   markerLines,
   type CommentStyle,
   type CreateFileOp,
@@ -275,9 +275,16 @@ export type HookRouting = {
 function stripFor(repoRoot: string, path: string, marker: string, comment: CommentStyle): HookStrip {
   const abs = resolveManagedBlockPath(repoRoot, path)
   if (!existsSync(abs)) return { path, marker, comment, present: false, removesHost: false }
-  const stripped = stripBlockFromContent(readFileSync(abs, managedBlockEncoding(marker, comment)), marker, comment)
+  const content = readFileSync(abs, managedBlockEncoding(marker, comment))
+  const stripped = stripBlockFromContent(content, marker, comment)
   if (stripped === null) return { path, marker, comment, present: false, removesHost: false }
-  return { path, marker, comment, present: true, removesHost: blockStripLeavesEmpty(stripped) }
+  return {
+    path,
+    marker,
+    comment,
+    present: true,
+    removesHost: managedBlockRemovesHost(content, stripped, { path, marker, comment })
+  }
 }
 
 export function planHookRouting(
@@ -308,10 +315,15 @@ export function planHookRouting(
     // already excludes vinaya's own stale legacy hosts — the sweep above
     // removes exactly those, so they cannot block the arm they make way for.
     const foreign = foreignRawHooks(repoRoot)
+    for (const name of activeRawHooks(repoRoot)) {
+      if (foreign.includes(name)) continue
+      const cleanup = strips.find((s) => s.path === `.git/hooks/${name}`)
+      if (!cleanup?.removesHost) foreign.push(name)
+    }
     if (foreign.length > 0) {
       return {
         ...none,
-        strips,
+        strips: strips.filter((strip) => strip.removesHost),
         blockedReason:
           `${foreign.map((f) => `.git/hooks/${f}`).join(', ')} ` +
           `${foreign.length === 1 ? 'is an active raw hook' : 'are active raw hooks'} vinaya does not manage, and ` +
@@ -329,13 +341,10 @@ export function planHookRouting(
   for (const b of legacy) {
     const abs = resolveManagedBlockPath(repoRoot, b.path)
     if (!existsSync(abs)) continue // nothing on disk (fresh-clone shape) — nothing arming could disable
-    const stripped = stripBlockFromContent(
-      readFileSync(abs, managedBlockEncoding(b.marker, b.comment)),
-      b.marker,
-      b.comment
-    )
+    const content = readFileSync(abs, managedBlockEncoding(b.marker, b.comment))
+    const stripped = stripBlockFromContent(content, b.marker, b.comment)
     if (stripped === null) blocked.push(`${b.path} exists without vinaya's managed block`)
-    else if (!blockStripLeavesEmpty(stripped))
+    else if (!managedBlockRemovesHost(content, stripped, b))
       blocked.push(`${b.path} carries your own lines alongside the managed block`)
   }
   const legacyNames = new Set(legacy.map((b) => b.path.slice('.git/hooks/'.length)))
@@ -374,6 +383,7 @@ type BlockAction =
   | 'recreate-host'
   | 'not-installed'
   | 'refuse-non-shell'
+  | 'refuse-ambiguous'
 
 type UpgradeEntry =
   | {
@@ -557,14 +567,15 @@ export function planUpgrade(
         action = 'recreate-host'
         hasChanges = true
       } else if (isGitHook(op.marker, op.comment)) {
-        const { state, replacement } = inspectGitHook(op, readFileSync(abs, 'latin1'))
+        const { state, block } = inspectGitHook(op, readFileSync(abs, 'latin1'))
         if (state === 'non-shell') action = 'refuse-non-shell'
+        else if (state === 'ambiguous') action = 'refuse-ambiguous'
         else if (state === 'current') action = 'current'
         else {
           action = state === 'missing' ? 'recreate-append' : 'regenerate-block'
           hasChanges = true
         }
-        entries.push({ kind: 'managed-block', op, action, replacement })
+        entries.push({ kind: 'managed-block', op, action, replacement: block })
         continue
       } else {
         const content = readFileSync(abs, 'utf-8')
@@ -692,6 +703,7 @@ function withClaudeStopHookRecorded(manifest: ManagedManifest, plan: UpgradePlan
     commitMsgEntry.kind === 'managed-block' &&
     commitMsgEntry.action !== 'not-installed' &&
     commitMsgEntry.action !== 'refuse-non-shell' &&
+    commitMsgEntry.action !== 'refuse-ambiguous' &&
     !commitMsgAlreadyRecorded
   ) {
     blocks = [
@@ -829,19 +841,11 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
       switch (e.action) {
         case 'regenerate-block':
           lines.push(`  ~ regenerate managed block in ${e.op.path}`)
-          lines.push(
-            indent(
-              e.replacement === undefined ? renderBlock(e.op) : Buffer.from(e.replacement, 'latin1').toString('utf-8')
-            )
-          )
+          lines.push(indent(e.replacement ?? renderBlock(e.op)))
           break
         case 'recreate-append':
           lines.push(`  + restore    managed block in ${e.op.path} (your other lines untouched)`)
-          lines.push(
-            indent(
-              e.replacement === undefined ? renderBlock(e.op) : Buffer.from(e.replacement, 'latin1').toString('utf-8')
-            )
-          )
+          lines.push(indent(e.replacement ?? renderBlock(e.op)))
           break
         case 'recreate-host':
           lines.push(`  + recreate   ${e.op.path} (recorded as owned but missing on disk — e.g. a fresh clone)`)
@@ -855,6 +859,9 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
           break
         case 'refuse-non-shell':
           lines.push(`  ✖ REFUSE ${e.op.path} — the existing hook is not a shell script`)
+          break
+        case 'refuse-ambiguous':
+          lines.push(`  ✖ REFUSE ${e.op.path} — ambiguous Vinaya block markers`)
           break
       }
     }
@@ -913,9 +920,10 @@ export function applyUpgrade(plan: UpgradePlan, repoRoot: string): void {
     const abs = resolveManagedBlockPath(repoRoot, s.path)
     if (!existsSync(abs)) continue
     const encoding = managedBlockEncoding(s.marker, s.comment)
-    const stripped = stripBlockFromContent(readFileSync(abs, encoding), s.marker, s.comment)
+    const content = readFileSync(abs, encoding)
+    const stripped = stripBlockFromContent(content, s.marker, s.comment)
     if (stripped === null) continue
-    if (blockStripLeavesEmpty(stripped)) rmSync(abs, { force: true })
+    if (managedBlockRemovesHost(content, stripped, s)) rmSync(abs, { force: true })
     else writeFileSync(abs, encoding === 'latin1' || stripped.endsWith('\n') ? stripped : `${stripped}\n`, encoding)
   }
 }

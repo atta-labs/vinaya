@@ -300,6 +300,19 @@ describe('vinaya doctor — never mutates', () => {
     expect(snapshot(root)).toEqual(before)
   })
 
+  it('names the Python hook before the first installation', async () => {
+    mkdirSync(join(root, '.husky'), { recursive: true })
+    writeFileSync(join(root, '.husky/pre-commit'), '#!/usr/bin/env python3\nraise SystemExit(4)\n')
+    const report = await runDoctorJson()
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        check: 'hooks',
+        severity: 'error',
+        message: '.husky/pre-commit is not a shell script.'
+      })
+    )
+  })
+
   it('flags a deleted commit-msg hook without recreating it (Issue #63)', async () => {
     await runInit(['--yes'], initDeps())
     rmSync(join(root, '.husky/commit-msg'))

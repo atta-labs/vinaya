@@ -301,7 +301,7 @@ describe('vinaya upgrade', () => {
     ] as const) {
       const hook = join(root, '.husky', name)
       const [shebang, ...block] = readFileSync(hook, 'utf-8').split('\n')
-      const prefix = `${shebang}\n\nfalse\n`
+      const prefix = `${shebang}\n\ncat <<'PROJECT'\n# >>> vinaya:managed:${name} >>>\nPROJECT\n# private-project-value\nfalse\n`
       writeFileSync(hook, `${prefix}\n${block.join('\n')}${after}`)
       expected.set(hook, `${prefix}${after}`)
     }
@@ -312,6 +312,8 @@ describe('vinaya upgrade', () => {
     for (const name of ['pre-commit', 'pre-push'])
       expect(before).toContain(`.husky/${name} has an unsafe shared hook layout`)
 
+    const preview = await captureStdout(() => runUpgrade(['--dry-run'], upgradeDeps()))
+    expect(preview).not.toContain('private-project-value')
     let rc = -1
     await captureStdout(async () => {
       rc = await runUpgrade(['--yes'], upgradeDeps())
@@ -332,6 +334,22 @@ describe('vinaya upgrade', () => {
       expect(upgraded).not.toContain(`.husky/${name} has an unsafe shared hook layout`)
     }
     expect(upgraded).toContain('.husky/commit-msg is not a shell script')
+  })
+
+  it('keeps a non-shell raw hook and strips a stale block without deleting its original raw host', async () => {
+    execFileSync('git', ['init', '--quiet', root])
+    expect(await runInit(['--yes'], initDeps({ hookDirFor: () => '.vinaya/hooks' }))).toBe(0)
+    const rawCommit = join(root, '.git/hooks/pre-commit')
+    const rawPush = join(root, '.git/hooks/pre-push')
+    const commitBlock = readFileSync(join(root, '.vinaya/hooks/pre-commit'), 'utf-8').split('\n').slice(1).join('\n')
+    const pushBlock = readFileSync(join(root, '.vinaya/hooks/pre-push'), 'utf-8').split('\n').slice(1).join('\n')
+    const original = '#!/bin/sh\n\n\n'
+    const python = `#!/usr/bin/env python3\nraise SystemExit(4)\n${pushBlock}`
+    writeFileSync(rawCommit, `${original}\n${commitBlock}`, { mode: 0o755 })
+    writeFileSync(rawPush, python, { mode: 0o755 })
+    expect(await runUpgrade(['--yes'], upgradeDeps({ readHooksPath: async () => '.vinaya/hooks' }))).toBe(0)
+    expect(readFileSync(rawCommit, 'utf-8')).toBe(original)
+    expect(readFileSync(rawPush, 'utf-8')).toBe(python)
   })
 
   it('regenerates a drifted Claude Code Stop-hook script and merges the hooks back into settings.json, then doctor reports clean', async () => {

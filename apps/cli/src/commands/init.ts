@@ -336,8 +336,9 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
   }
   const allOps = buildInitOps(ctx)
   const ops = noRemote ? allOps.filter((op) => op.kind !== 'create-label') : allOps
-  const owned = new Set(readManifest(repo.repoRoot)?.files ?? [])
-  const plan = planInstall(ops, repo.repoRoot, owned)
+  const installed = readManifest(repo.repoRoot)
+  const owned = new Set(installed?.files ?? [])
+  const plan = planInstall(ops, repo.repoRoot, owned, installed?.blocks)
 
   const refusedHooks = plan.entries.flatMap((e) =>
     e.kind === 'managed-block' && e.action === 'refuse-non-shell' ? [e.op.path] : []
