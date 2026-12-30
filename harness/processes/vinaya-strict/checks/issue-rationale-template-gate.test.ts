@@ -182,6 +182,13 @@ describe('the Issue-rationale template, filled as written, passes the Issue gate
     expect(filled.match(/^## .*$/gm)?.slice(0, 2)).toEqual(['## Summary', '## Objectives'])
   })
 
+  it('the Summary placeholder asks only for steps besides the approval and the merge, and for silence when there is none', () => {
+    const line = block.split('\n').find((l) => l.startsWith('[SUMMARY')) ?? ''
+    expect(line).toContain(
+      'Name a step for the person only when the task needs one besides the approval and the merge, such as a check by hand or a setting; when there is none, say nothing about steps, because this same text stands on the plan that waits for approval and on the pull request that waits for its merge.'
+    )
+  })
+
   it('the Issue write refuses a Summary of 81 words, naming the count', () => {
     const long = fillWith({ ...FILL, SUMMARY: Array.from({ length: 81 }, () => 'word').join(' ') })
     expect(gate(long).map((e) => e.message)).toEqual([
