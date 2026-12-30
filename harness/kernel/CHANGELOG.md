@@ -1,5 +1,12 @@
 # @attalabs/harness
 
+## 0.0.15
+
+### Patch Changes
+
+- Updated dependencies [fcf9599]
+  - @attalabs/vinaya-log-sdk@0.54.0
+
 ## 0.0.14
 
 ### Patch Changes

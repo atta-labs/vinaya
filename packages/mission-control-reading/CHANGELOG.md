@@ -1,5 +1,14 @@
 # @vinaya/mission-control-reading
 
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies [fcf9599]
+  - @attalabs/vinaya-log-sdk@0.54.0
+  - @attalabs/process-vinaya@0.1.0
+  - @attalabs/harness@0.0.15
+
 ## 0.0.6
 
 ### Patch Changes

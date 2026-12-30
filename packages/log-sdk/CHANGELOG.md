@@ -1,5 +1,11 @@
 # @attalabs/vinaya-log-sdk
 
+## 0.54.0
+
+### Patch Changes
+
+- fcf9599: Records that reach the Log server late no longer show finished tasks as presumed dead.
+
 ## 0.53.2
 
 ## 0.53.1
