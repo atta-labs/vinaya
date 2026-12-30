@@ -240,13 +240,30 @@ describe('eject round-trip', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('keeps a legacy file intact when more than one complete marker pair could be managed', async () => {
+  it('strips the legacy block while keeping a complete marker pair in a here-document', async () => {
     const root = scratch()
     const hook = join(root, '.husky/pre-commit')
     const manifest = await applyInstall(planInstall(ops, root), root, noLabels)
     const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
-    const original = `#!/bin/sh\ncat <<'PROJECT'\n${block}PROJECT\nfalse\n\n${block}`
-    writeFileSync(hook, original)
+    const project = `cat <<-'PROJECT'\n${block}\tPROJECT\nfalse\n`
+    writeFileSync(hook, `#!/bin/sh\n\n${block}${project}`)
+    applyEject(planEject(manifest, root), root)
+    const original = `#!/bin/sh\n${project}`
+    expect(readFileSync(hook, 'utf-8')).toBe(original)
+    applyEject(planEject(manifest, root), root)
+    expect(readFileSync(hook, 'utf-8')).toBe(original)
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('keeps a legacy tracked host that originally held only a shebang', async () => {
+    const root = scratch()
+    const op = ops.find((entry) => entry.kind === 'managed-block')
+    if (!op) throw new Error('expected the pre-commit operation')
+    const tracked = { ...op, path: '.vinaya/hooks/pre-commit' }
+    const hook = join(root, tracked.path)
+    const manifest = await applyInstall(planInstall([tracked], root), root, noLabels)
+    const original = '#!/usr/bin/env sh\n'
+    writeFileSync(hook, `${original}\n${renderBlock(tracked)}\n`)
     applyEject(planEject(manifest, root), root)
     expect(readFileSync(hook, 'utf-8')).toBe(original)
     rmSync(root, { recursive: true, force: true })

@@ -147,7 +147,7 @@ function keepsHookHost(content: string, marker: string, comment: CommentStyle): 
   const { begin, end } = markerLines(marker, comment)
   const lines = content.split('\n')
   const bounds = gitHookBlockBounds(content, lines, begin, end)
-  if (!bounds) return false
+  if (!bounds || bounds === 'ambiguous') return false
   const first = lines[bounds.startIdx + 1]
   const header = first === HOOK_SEPARATOR ? lines[bounds.startIdx + 2] : first
   return header === KEEP_HOOK_HOST || header === SHARED_HOOK
@@ -240,7 +240,9 @@ else
     case $- in *"$vinaya_option"*) vinaya_options=$vinaya_options$vinaya_option ;; esac
   done
   if [ -n "\${BASH_VERSION:-}" ]; then
-    case $- in *p*) vinaya_options=\${vinaya_options}p ;; esac
+    for vinaya_option in E T p; do
+      case $- in *"$vinaya_option"*) vinaya_options=$vinaya_options$vinaya_option ;; esac
+    done
   fi
   vinaya_hook_file=$0
   vinaya_run_project() {
@@ -250,6 +252,7 @@ else
     fi
     if [ -n "\${BASH_VERSION:-}" ]; then
       case :$SHELLOPTS: in *:posix:*) set -- --posix "$@" ;; esac
+      case :$SHELLOPTS: in *:pipefail:*) set -- -o pipefail "$@" ;; esac
     fi
     VINAYA_PROJECT_HOOK=$$ "$vinaya_shell" "$@"
   }
@@ -278,13 +281,13 @@ export function inspectGitHook(
   if (nonShellHook(content)) return { state: 'non-shell', replacement: content }
   const { begin, end } = markerLines(op.marker, op.comment)
   const stripped = owned ? stripBlockFromContent(content, op.marker, op.comment) : null
-  if (owned && stripped === null && content.includes(`${begin}\n`) && content.includes(end)) {
+  if (owned && stripped === null && gitHookBlockBounds(content, content.split('\n'), begin, end) === 'ambiguous') {
     return { state: 'ambiguous', replacement: content }
   }
   const project = stripped ?? content
   const shared = !blockStripLeavesEmpty(project)
   const offset = shared ? hookPreambleEnd(project) : project.length
-  const keepHost = !shared && (stripped === null || !managedBlockRemovesHost(content, stripped, op))
+  const keepHost = !shared && (stripped === null || keepsHookHost(content, op.marker, op.comment))
   const blockStart = stripped === null ? -1 : content.indexOf(`${begin}\n`)
   let prefix = project.slice(0, offset)
   if (!shared && !keepHost && blockStart >= 0) {
@@ -907,7 +910,7 @@ function stripBlockFromContent(content: string, marker: string, comment: Comment
   if (isGitHook(marker, comment)) {
     if (nonShellHook(content)) return null
     const bounds = gitHookBlockBounds(content, lines, begin, end)
-    if (!bounds) return null
+    if (!bounds || bounds === 'ambiguous') return null
     const { startIdx, endIdx } = bounds
     const before = lines.slice(0, startIdx)
     const after = lines.slice(endIdx + 1)
@@ -930,12 +933,37 @@ function stripBlockFromContent(content: string, marker: string, comment: Comment
   return lines.join('\n')
 }
 
-function gitHookBlockBounds(content: string, lines: string[], begin: string, end: string) {
+function gitHookBlockBounds(
+  content: string,
+  lines: string[],
+  begin: string,
+  end: string
+): { startIdx: number; endIdx: number } | 'ambiguous' | undefined {
   const preambleEnd = hookPreambleEnd(content)
   const preambleLines = content.slice(0, preambleEnd).split('\n').length - 1
   let startIdx = -1
   const candidates: { startIdx: number; endIdx: number }[] = []
+  const documents: { delimiter: string; stripTabs: boolean }[] = []
   for (const [index, line] of lines.entries()) {
+    const document = documents[0]
+    if (document) {
+      const text = document.stripTabs ? line.replace(/^\t+/, '') : line
+      if (text === document.delimiter) documents.shift()
+      continue
+    }
+    // Skip quoted words, escaped characters, and comments while looking for
+    // redirections. Delimiter quotes and escapes are removed by the shell.
+    const tokens =
+      /<<<|<<(-?)[ \t]*((?:'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\.|[^\s'"\\<>;&|()])+)|'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\.|(?:^|[ \t;&|()])#.*$/g
+    for (const token of line.matchAll(tokens)) {
+      const word = token[2]
+      if (word === undefined) continue
+      const delimiter = word.replace(
+        /'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g,
+        (_match, single, double, escaped) => single ?? double?.replace(/\\(["$`\\])/g, '$1') ?? escaped
+      )
+      documents.push({ delimiter, stripTabs: token[1] === '-' })
+    }
     if (line === begin) startIdx = index
     if (line !== end || startIdx === -1) continue
     const bounds = { startIdx, endIdx: index }
@@ -944,9 +972,8 @@ function gitHookBlockBounds(content: string, lines: string[], begin: string, end
     candidates.push(bounds)
     startIdx = -1
   }
-  // In the old layout a second full pair could be project text. Without a
-  // generated header at the known insertion point there is no safe choice.
-  return candidates.length === 1 ? candidates[0] : undefined
+  // Multiple pairs outside here-documents still need an ownership decision.
+  return candidates.length > 1 ? 'ambiguous' : candidates[0]
 }
 
 export function managedBlockRemovesHost(content: string, stripped: string, block: ManagedBlockRecord): boolean {
@@ -957,13 +984,6 @@ export function managedBlockRemovesHost(content: string, stripped: string, block
   // Older shared hosts had a blank separator before the block. A legacy
   // preamble without that separator was generated as a standalone file.
   const { begin } = markerLines(block.marker, block.comment)
-  const trackedPreamble = '#!/usr/bin/env sh\n\n'
-  if (
-    block.path.startsWith('.vinaya/hooks/') &&
-    stripped === '#!/usr/bin/env sh\n' &&
-    content.startsWith(`${trackedPreamble}${begin}\n`)
-  )
-    return true
   return !content.includes(`\n\n${begin}\n`)
 }
 

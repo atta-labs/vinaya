@@ -301,7 +301,7 @@ describe('vinaya upgrade', () => {
     ] as const) {
       const hook = join(root, '.husky', name)
       const [shebang, ...block] = readFileSync(hook, 'utf-8').split('\n')
-      const prefix = `${shebang}\n\ncat <<'PROJECT'\n# >>> vinaya:managed:${name} >>>\nPROJECT\n# private-project-value\nfalse\n`
+      const prefix = `${shebang}\n\ncat <<'PROJECT'\n# >>> vinaya:managed:${name} >>>\n# <<< vinaya:managed:${name} <<<\nPROJECT\n# private-project-value\nfalse\n`
       writeFileSync(hook, `${prefix}\n${block.join('\n')}${after}`)
       expected.set(hook, `${prefix}${after}`)
     }

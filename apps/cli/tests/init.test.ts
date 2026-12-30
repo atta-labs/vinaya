@@ -708,6 +708,27 @@ describe('never-clobber', () => {
     expect(run('pre-commit', ['='])).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
   })
 
+  it('keeps Bash pipefail from the interpreter line for both verdicts', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit':
+        '#!/usr/bin/env -S bash -o pipefail\nif [ "$1" = refuse ]; then false | true; else ! false | true; fi\n'
+    })
+    expect(run('pre-commit', ['refuse']).status).toBe(1)
+    expect(run('pre-commit', ['pass']).status).toBe(0)
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit', ['refuse'])).toMatchObject({ status: 1, stdout: '' })
+    expect(run('pre-commit', ['pass'])).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
+  })
+
+  it('keeps Bash ERR-trap inheritance inside a project function', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit': "#!/bin/bash -E\ntrap 'exit 7' ERR\nproject() { false; true; }\nproject\n"
+    })
+    expect(run('pre-commit').status).toBe(7)
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit')).toMatchObject({ status: 7, stdout: '' })
+  })
+
   it('keeps Bash POSIX mode in the child', async () => {
     const run = sharedHookFixture('printf "Vinaya ran\\n"', {
       'pre-commit': '#!/bin/bash --posix\nshopt -oq posix\n'
