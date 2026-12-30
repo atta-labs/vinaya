@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+
 # >>> vinaya:managed:commit-msg >>>
 # Vinaya commit-message gate. Validates the message's first line against
 # this repo's Type(scope): Description convention.
