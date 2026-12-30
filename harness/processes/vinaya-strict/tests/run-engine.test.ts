@@ -2307,6 +2307,76 @@ describe('package servers', () => {
     })
   }
 
+  /** The text the run's Developer was started with, on stdin or as an argument, and the run's options. */
+  const developerStart = async (extra: Partial<EngineRunOptions>) => {
+    const { options } = stubRun()
+    const inner = options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    const starts: string[] = []
+    await runEngine({
+      ...options,
+      developerFacts: async () => FACTS,
+      ...extra,
+      args: { ...options.args, ...extra.args },
+      spawnFn: ((command: string, args: string[], spawnOptions: never) => {
+        const child = inner(command, args, spawnOptions)
+        const index = starts.push(args.join('\n')) - 1
+        const stdin = child.stdin as NonNullable<typeof child.stdin>
+        const write = stdin.write.bind(stdin)
+        stdin.write = ((chunk: string) => {
+          starts[index] += String(chunk)
+          return write(chunk)
+        }) as typeof stdin.write
+        return child
+      }) as never
+    })
+    const prompts = starts.filter((text) => text.includes('Do the one thing.'))
+    expect(prompts.length).toBeGreaterThan(0)
+    return { options, prompt: prompts[0] as string }
+  }
+
+  for (const [agent, file] of [
+    ['claude', 'role-settings.json'],
+    ['codex', 'config.toml']
+  ] as const) {
+    test(`package servers on ${agent}: the Developer's prompt names the servers its launch file holds`, async () => {
+      const { options, prompt } = await developerStart({
+        args: { agent } as EngineRunOptions['args'],
+        packageServers: SERVERS
+      })
+      for (const host of SERVERS) {
+        expect(prompt.split(host).length - 1).toBe(1)
+        expect(generated(options, 'developer', file)).toContain(`"${host}"`)
+      }
+      expect(prompt).toContain('A download from another address of the same package service is refused')
+    })
+  }
+
+  test('package servers: a trial names them in neither the prompt nor the launch file', async () => {
+    const programs = fixtureDir('trial-programs-')
+    for (const name of ['bun', 'node']) writeFileSync(join(programs, name), 'x\n')
+    // A trial works out what it may read from its task worktree and that worktree's Git folder.
+    const worktreePath = fixtureDir('trial-worktree-')
+    fixtureGit(worktreePath, 'init', '-q')
+    const { options, prompt } = await developerStart({
+      taskInput: { ...stubRun().options.taskInput, worktreePath } as TaskInput,
+      packageServers: SERVERS,
+      trial: {
+        start: {
+          deniedRoots: { shell: ['/nowhere'], fileTools: ['/nowhere'] },
+          programs: { bun: join(programs, 'bun'), node: realpathSync(Bun.which('node') as string) },
+          path: '/usr/bin:/bin'
+        },
+        repository: 'owner/repo',
+        issue: { number: 7, title: 'A trial task', body: 'Do it.', labels: [], state: 'OPEN' }
+      }
+    })
+    for (const host of SERVERS) {
+      expect(prompt).not.toContain(host)
+      expect(generated(options, 'developer', 'role-settings.json')).not.toContain(host)
+    }
+    expect(prompt).not.toContain('Package servers')
+  })
+
   test('package servers: the line says that Maven cannot work from a run folder with a space', async () => {
     const spaced = stubRun({ runtimeDir: fixtureDir('engine run ') })
     await runEngine({ ...spaced.options, packageServers: SERVERS })
