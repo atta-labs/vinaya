@@ -19,8 +19,10 @@ import {
   classifyHookMerge,
   containedAbs,
   containedManagedBlockAbs,
+  inspectGitHook,
   planEject,
   planInstall,
+  renderBlock,
   renderEjectDiff,
   renderInstallDiff
 } from './ops.js'
@@ -64,6 +66,18 @@ const ops: Op[] = [
 ]
 
 describe('planInstall', () => {
+  it('keeps the tracked standalone hook preamble without wrapping a project', () => {
+    const hook = ops.find((op) => op.kind === 'managed-block')
+    if (!hook) throw new Error('expected the pre-commit operation')
+    const compactPreamble = '#!/usr/bin/env sh\n'
+    const tracked = { ...hook, hostPreamble: `${compactPreamble}\n` }
+    const block = `${renderBlock(tracked)}\n`
+    const original = `${tracked.hostPreamble}${block}`
+    expect(inspectGitHook(tracked, original)).toEqual({ state: 'current', replacement: original })
+    expect(inspectGitHook(tracked, `${compactPreamble}${block}`)).toEqual({ state: 'drift', replacement: original })
+    expect(inspectGitHook(hook, original)).toEqual({ state: 'current', replacement: original })
+  })
+
   it('classifies fresh create/create-host on an empty repo', () => {
     const root = scratch()
     const plan = planInstall(ops, root)

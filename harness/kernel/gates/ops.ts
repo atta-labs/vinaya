@@ -255,9 +255,18 @@ export function inspectGitHook(
   const project = stripped ?? content
   const shared = !blockStripLeavesEmpty(project)
   const offset = shared ? hookPreambleEnd(project) : project.length
-  const prefix = project.slice(0, offset)
-  const newline = prefix && !prefix.endsWith('\n') ? '\n' : ''
   const keepHost = !shared && (stripped === null || keepsHookHost(content, op.marker, op.comment))
+  const { begin } = markerLines(op.marker, op.comment)
+  const blockStart = content.indexOf(`${begin}\n`)
+  let prefix = project.slice(0, offset)
+  if (!shared && !keepHost && blockStart >= 0) {
+    // A standalone hook can already have padding before the block. Keep it,
+    // including the blank line in the tracked, self-hosted preamble.
+    prefix = content.slice(0, blockStart)
+    const preamble = op.hostPreamble ?? ''
+    if (preamble.startsWith(prefix) && preamble.slice(prefix.length).trim() === '') prefix = preamble
+  }
+  const newline = prefix && !prefix.endsWith('\n') ? '\n' : ''
   const body = shared ? sharedHookBody(op) : op.body
   const block = renderBlock({
     ...op,
@@ -267,11 +276,7 @@ export function inspectGitHook(
   let state: GitHookState = 'drift'
   if (stripped === null) state = 'missing'
   else if (replacement === content) state = 'current'
-  else if (
-    shared &&
-    (!content.includes(`\n${SHARED_HOOK}\n`) ||
-      !content.startsWith(markerLines(op.marker, op.comment).begin, offset + newline.length))
-  )
+  else if (shared && (!content.includes(`\n${SHARED_HOOK}\n`) || !content.startsWith(begin, offset + newline.length)))
     state = 'legacy-shared'
   return { state, replacement }
 }
