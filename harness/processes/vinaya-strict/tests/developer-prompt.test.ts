@@ -1089,6 +1089,38 @@ describe('the shell rules a new Developer session is told', () => {
   })
 })
 
+describe('the package servers a new Developer session is told', () => {
+  const SERVERS = ['pypi.org', 'files.pythonhosted.org']
+  const listed: DeveloperPromptFacts = { ...FACTS, packageServers: [...SERVERS, 'pypi.org'] }
+
+  test('a new session is told each server once and that another address is refused', () => {
+    const first = developerPrompt('x', listed, {})
+    const sessionless = developerPrompt('x', { ...ROUND2, packageServers: SERVERS }, reviewResults)
+    for (const prompt of [first, sessionless]) {
+      for (const host of SERVERS) expect(prompt.split(host).length - 1).toBe(1)
+      expect(prompt).toContain('besides the npm registry')
+      expect(prompt).toContain('A download from another address of the same package service is refused')
+    }
+    // The shell rules keep their own length limit: the servers stand beside them.
+    expect(first).toContain(shellRulesBlock(SCRATCH, 'linux'))
+    expect(shellRulesBlock(SCRATCH, 'linux')).not.toContain('pypi.org')
+  })
+
+  test('a resumed session is not told them again', () => {
+    const resumed = developerPrompt('x', { ...ROUND2, packageServers: SERVERS }, reviewResults, {
+      resumeSessionId: SESSION
+    })
+    expect(resumed).toBe(developerPrompt('x', ROUND2, reviewResults, { resumeSessionId: SESSION }))
+  })
+
+  test('an empty list and no list leave the prompt as it is', () => {
+    const without = developerPrompt('x', FACTS, {})
+    expect(developerPrompt('x', { ...FACTS, packageServers: [] }, {})).toBe(without)
+    expect(without).toBe(loopRound1(FACTS))
+    expect(without).not.toContain('Package servers')
+  })
+})
+
 describe("a project's own commit format", () => {
   const format = { pattern: '^(feat|fix|chore): [a-z].*$', template: 'chore: {summary}' }
 
