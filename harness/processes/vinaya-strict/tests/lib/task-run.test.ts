@@ -46,10 +46,17 @@ import {
   widenSurfaceEvidenceOf,
   widenSurfaceRequestOf
 } from '../../loops/dev-review/run-control/task-run.js'
-import { recordStart } from '../../loops/dev-review/run-control/start-refusal.js'
+import { recordStart, startRefusalKind } from '../../loops/dev-review/run-control/start-refusal.js'
 import { readPauseState, writePauseState, type PauseState } from '../../loops/dev-review/driver/pause-resume.js'
 import type { TurnResultRecord } from '../../loops/dev-review/driver/turn-result.js'
-import { DispatchTaskError, prepareTask, type PrepareTaskDeps } from '../../tools/task-contract/dispatch-task.js'
+import {
+  createDispatchTrackerDeps,
+  createDispatchTrackerOps,
+  DispatchTaskError,
+  prepareTask,
+  type PrepareTaskDeps
+} from '../../tools/task-contract/dispatch-task.js'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 
 function neverCalled(name: string) {
   return (...args: unknown[]) => {
@@ -458,18 +465,81 @@ describe('runTask — O1 (issue-661): model resolution reaches the Engine', () =
 })
 
 describe("describeModelResolution (issue-661, O1) — the driver's first log line, pure", () => {
-  it('names an explicit model as the reason, even when a resolved class is also present', () => {
-    expect(describeModelResolution('claude-opus-5', 'sonnet')).toBe('model claude-opus-5 (explicit --model)')
-  })
-
-  it('names the resolved class-mapped model when no explicit model was given', () => {
-    expect(describeModelResolution(undefined, 'sonnet')).toBe("model sonnet (Issue's suggested agent-class)")
-  })
-
-  it('names the vendor default when neither an explicit model nor a resolved class exists', () => {
-    expect(describeModelResolution(undefined, undefined)).toBe(
-      'vendor default model (no --model given, no agent-class mapping for this vendor)'
+  it('names each of the four sources', () => {
+    expect(describeModelResolution('command-line', 'claude-opus-5')).toBe('model claude-opus-5 (explicit --model)')
+    expect(describeModelResolution('model-line', 'claude-sonnet-5-6')).toBe(
+      "model claude-sonnet-5-6 (the Issue's **Model:** line)"
     )
+    expect(describeModelResolution('agent-class', 'sonnet')).toBe("model sonnet (Issue's suggested agent-class)")
+    expect(describeModelResolution('agent-default', undefined)).toBe(
+      "vendor default model (the agent's own default: no --model, Model line or agent-class mapping applies)"
+    )
+  })
+})
+
+describe("runTask — the Issue's model line, through the real resolver", () => {
+  const issueBody = (...header: string[]) => [...header, '', '**Suggested agent-class** — high — hard.'].join('\n')
+
+  async function start(body: string, input: { agent: 'claude' | 'codex'; model?: string }) {
+    const tracker = createMemoryTracker({ user: 'a-principal' })
+    await tracker.createTask({ title: 'task', body, labels: ['planned'] })
+    const ops = createDispatchTrackerOps(
+      async () => tracker,
+      (issue) => `memory-${issue}`
+    )
+    const seen: { engine?: unknown; assigned: boolean; lines: string[] } = { assigned: false, lines: [] }
+    const log = spyOn(console, 'error').mockImplementation((line: unknown) => {
+      seen.lines.push(String(line))
+    })
+    try {
+      await runTask(
+        { tranche: 't', n: 1, ...input },
+        deps({
+          prepareTask: async () => ({ issue: 1, brief: '', commentUrl: '', version: 1 }),
+          developerBranchFor: () => 'task/t/1',
+          findOpenPrForBranch: () => null,
+          resolveModelForDispatch: createDispatchTrackerDeps(ops).resolveModelForDispatch,
+          assignIssue: () => {
+            seen.assigned = true
+          },
+          engine: engineStart(async (engineInput) => {
+            seen.engine = engineInput
+            return 0
+          })
+        })
+      )
+      return { ...seen, error: undefined }
+    } catch (error) {
+      return { ...seen, error }
+    } finally {
+      log.mockRestore()
+    }
+  }
+
+  const NAMED = issueBody('**Agent:** claude', '**Model:** claude-sonnet-5-6')
+
+  it('hands the Engine exactly the model the Issue names, and says so first', async () => {
+    const run = await start(NAMED, { agent: 'claude' })
+    expect(run.engine).toEqual({ task: 1, agent: 'claude', model: 'claude-sonnet-5-6', effort: 'medium' })
+    expect(run.lines[0]).toBe(
+      "vinaya task run: task 1 in tranche `t` — model claude-sonnet-5-6 (the Issue's **Model:** line)"
+    )
+  })
+
+  it.each([
+    [NAMED, { agent: 'claude', model: 'fable' }, 'model fable (explicit --model)'],
+    [issueBody(), { agent: 'claude' }, "model opus (Issue's suggested agent-class)"],
+    [NAMED, { agent: 'codex' }, 'vendor default model']
+  ] as const)('names the source of the model on the first line (case %#)', async (body, input, expected) => {
+    expect((await start(body, input)).lines[0]).toContain(`— ${expected}`)
+  })
+
+  it('stops a refused model line before the Issue is assigned or the Engine starts', async () => {
+    const run = await start(issueBody('**Agent:** claude', '**Model:** --dangerous'), { agent: 'claude' })
+    expect(String(run.error)).toContain('("--dangerous") names a model that is not a plain model name')
+    expect(startRefusalKind(run.error)).toBe('task_not_ready')
+    expect(run.engine).toBeUndefined()
+    expect(run.assigned).toBe(false)
   })
 })
 
