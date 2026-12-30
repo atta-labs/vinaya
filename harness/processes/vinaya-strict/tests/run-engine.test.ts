@@ -7436,3 +7436,128 @@ describe("the engine's security verdict and the registered secret scan", () => {
     expect(asked).toEqual(['scan'])
   })
 })
+
+describe('the Developer session of a run moved to the other agent', () => {
+  type Vendor = 'claude' | 'codex'
+  // A stub login keeps the real Codex launcher from copying an operator's credential into these runs.
+  const savedCodexHome = process.env.CODEX_HOME
+  beforeAll(() => {
+    const home = fixtureDir('moved-codex-home-')
+    writeFileSync(join(home, 'auth.json'), '{}\n')
+    process.env.CODEX_HOME = home
+  })
+  afterAll(() => {
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = savedCodexHome
+  })
+
+  const sessionOf = (agent: Vendor) => `session-of-${agent}`
+  const resumeForm = (agent: Vendor) => (agent === 'claude' ? ['-p', '--resume'] : ['exec', 'resume'])
+
+  /** One task run by several legs, each on the agent given, with every Developer launch and its prompt kept. */
+  function movedRun() {
+    const runtimeDir = fixtureDir('moved-session-')
+    const launches: Array<{ args: string[]; prompt: string }> = []
+    /** One leg: `revise` has the reviews send the Developer back, and `haltAt` pauses the run after that step. */
+    const leg = async (agent: Vendor, how: { haltAt?: string; revise?: boolean } = {}) => {
+      const { options } = stubRun({ runtimeDir, ...(how.haltAt === undefined ? {} : { haltAt: how.haltAt }) })
+      // A paused run keeps its driver lock, held here by this very process: the next leg stands for a new one.
+      clearDriverLock(runtimeDir, 7)
+      const stubbed = options.actions!
+      let revise = how.revise === true
+      const result = await runEngine({
+        ...options,
+        args: { task: 7, agent, dryRun: false },
+        actions: {
+          ...stubbed,
+          'vinaya.assess-round': async (context) => {
+            const outcome = await stubbed['vinaya.assess-round']!(context)
+            if (!revise) return outcome
+            revise = false
+            return { exitCode: 1 }
+          }
+        },
+        developerFacts: async () => FACTS,
+        spawnFn: (_command, args, spawnOptions) => {
+          const settings = args[args.indexOf('--settings') + 1]
+          const role = args.includes('--settings')
+            ? (settings ?? '').split('/').at(-2)!
+            : (spawnOptions?.env?.CODEX_HOME ?? '').split('/').at(-1)!
+          if (role !== 'developer') return stubAgent(role, AGENT_LINES[role] ?? [])
+          const id = sessionOf(agent)
+          const child = stubAgent(role, [
+            JSON.stringify({ type: 'system', session_id: id }),
+            JSON.stringify({ type: 'thread.started', thread_id: id }),
+            JSON.stringify({ type: 'result', session_id: id })
+          ])
+          const launch = { args: [...args], prompt: '' }
+          launches.push(launch)
+          const stdin = child.stdin!
+          const write = stdin.write.bind(stdin)
+          stdin.write = ((chunk: string) => {
+            launch.prompt += String(chunk)
+            return write(chunk)
+          }) as typeof stdin.write
+          return child
+        }
+      })
+      expect(result.exitCode).toBe(how.haltAt === undefined ? 0 : 2)
+    }
+    const leftBehind = () =>
+      readFileSync(loopLogPathFor(null, 7, runtimeDir), 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('Developer session is not resumed'))
+    return { launches, leg, leftBehind }
+  }
+
+  const beforeReviews = { haltAt: 'dispatch-reviewers' }
+  const afterReviews = { haltAt: 'build-revision-handoff', revise: true }
+
+  for (const [from, to] of [
+    ['claude', 'codex'],
+    ['codex', 'claude']
+  ] as const) {
+    test(`moved from ${from} to ${to} during a review, paused and resumed: a session of its own, then that one`, async () => {
+      const task = movedRun()
+      await task.leg(from, beforeReviews)
+      await task.leg(to, afterReviews)
+      expect(task.launches).toHaveLength(1)
+      await task.leg(to, afterReviews)
+      expect(task.launches).toHaveLength(2)
+      const fresh = task.launches[1]!
+      expect(fresh.args.join(' ')).not.toContain(sessionOf(from))
+      expect(fresh.args.slice(0, 3)).not.toContain(resumeForm(to)[1]!)
+      expect(isContinued(fresh.prompt)).toBe(false)
+      // One line for each leg that left the old session behind, naming both agents.
+      expect(task.leftBehind()).toHaveLength(2)
+      for (const line of task.leftBehind()) {
+        expect(line).toContain(`started by ${from}`)
+        expect(line).toContain(`continuing on ${to}`)
+      }
+
+      await task.leg(to)
+      expect(task.launches[2]!.args.slice(0, 3)).toEqual([...resumeForm(to), sessionOf(to)])
+      expect(task.leftBehind()).toHaveLength(2)
+    })
+
+    test(`a run that stays on ${from} resumes the session of its first turn after a pause`, async () => {
+      const task = movedRun()
+      await task.leg(from, beforeReviews)
+      await task.leg(from, afterReviews)
+      await task.leg(from)
+      expect(task.launches[1]!.args.slice(0, 3)).toEqual([...resumeForm(from), sessionOf(from)])
+      expect(task.leftBehind()).toEqual([])
+    })
+
+    test(`moved to ${to} and back to ${from} before a Developer turn resumes the session ${from} started`, async () => {
+      const task = movedRun()
+      await task.leg(from, beforeReviews)
+      await task.leg(to, afterReviews)
+      await task.leg(from)
+      expect(task.launches).toHaveLength(2)
+      expect(task.launches[1]!.args.slice(0, 3)).toEqual([...resumeForm(from), sessionOf(from)])
+      // Only the leg on the other agent left it behind.
+      expect(task.leftBehind()).toHaveLength(1)
+    })
+  }
+})

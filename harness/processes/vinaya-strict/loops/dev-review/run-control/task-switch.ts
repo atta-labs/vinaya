@@ -1,7 +1,7 @@
 /**
  * `vinaya task switch`: changes the agent or model the next `task run` of a task uses. A checkpoint the Engine can
- * continue stays in place: the run resumes it on the new agent with its round, findings and effects, leaving only the
- * old vendor's Developer session behind. A checkpoint that is cancelled, completed, exhausted or records no agent
+ * continue stays in place: the run resumes it on the new agent with its round, findings and effects, leaving behind
+ * only a Developer session another agent started. A checkpoint that is cancelled, completed, exhausted or records no agent
  * cannot be continued, so it is set aside, and the next run starts from the task's branch and pull request, which are
  * never touched. The checkpoint is moved, never deleted: its three sqlite files go together into a timestamped folder
  * of the task's run directory, and the record of a cancelled pause goes into the same folder, so the next run does not
@@ -253,7 +253,7 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
     }${cancelledPause ? `; cancelled pause set aside in ${folder}` : ''}`
   )
   const where = resumable
-    ? `Its checkpoint stays in place: the run continues it on ${agent}, with its round and findings, in a fresh ${agent} Developer session.`
+    ? `Its checkpoint stays in place: the run continues it on ${agent}, with its round and findings. It resumes the stored Developer session only if ${agent} started it, and otherwise starts a fresh one.`
     : folder === null
       ? 'The task had no checkpoint to set aside.'
       : present.length === 0

@@ -202,3 +202,91 @@ export function readAgentProvenance(checkpointPath: string, threadId: string): A
     db.close()
   }
 }
+
+/** The vendor session a resume of a step would continue, and the agent that started it. */
+export interface StoredSession {
+  sessionId: string
+  /** Null when nothing in the file names the agent: proof of no other agent. */
+  agent: CheckpointAgent | null
+}
+
+/** SQL for one value of a JSON blob column, null for a blob that is not JSON, so SQLite picks the rows itself. */
+const jsonAt = (column: string): string =>
+  `CASE WHEN type = 'json' AND json_valid(CAST(${column} AS TEXT)) THEN json_extract(CAST(${column} AS TEXT), ?) END`
+
+/**
+ * The session `stepId` of `threadId` would resume, pending writes included, and the agent that started it; null when
+ * none is stored. A later agent's rows hold the id too, so the owner is the first proof of it: the agent of a write
+ * that recorded it, else of the earliest checkpoint row that holds it. An id only an unnamed pending write holds is
+ * the agent's of the row that write applies to, and is recorded on the write here: the resume that follows puts the id
+ * into a row of its own agent, which must not read as the owner later.
+ */
+export function settleStoredSession(checkpointPath: string, threadId: string, stepId: string): StoredSession | null {
+  if (!existsSync(checkpointPath)) return null
+  let db: Database | undefined
+  try {
+    db = new Database(checkpointPath, { readwrite: true })
+    const has = (table: 'checkpoints' | 'writes') =>
+      db!
+        .query<{ name: string }, []>(`PRAGMA table_info(${table})`)
+        .all()
+        .some((column) => column.name === 'agent')
+    const rowAgents = has('checkpoints')
+    const writeAgents = has('writes')
+    const inRow = `$.channel_values.sessions."${stepId}"`
+    const inWrite = `$."${stepId}"`
+    const latest = db
+      .query<{ checkpoint_id: string; agent: string | null; session: unknown }, [string, string]>(
+        `SELECT checkpoint_id, ${rowAgents ? 'agent' : 'NULL AS agent'}, ${jsonAt('checkpoint')} AS session
+         FROM checkpoints WHERE thread_id = ?2 AND checkpoint_ns = '' ORDER BY checkpoint_id DESC LIMIT 1`
+      )
+      .get(inRow, threadId)
+    if (!latest) return null
+    const pending = db
+      .query<{ session: unknown }, [string, string, string]>(
+        `SELECT ${jsonAt('value')} AS session FROM writes
+         WHERE thread_id = ?2 AND checkpoint_ns = '' AND checkpoint_id = ?3 AND channel = 'sessions'
+         ORDER BY task_id, idx`
+      )
+      .all(inWrite, threadId, latest.checkpoint_id)
+    let sessionId = latest.session
+    for (const write of pending) if (typeof write.session === 'string') sessionId = write.session
+    if (typeof sessionId !== 'string') return null
+
+    if (writeAgents) {
+      const written = db
+        .query<{ agent: string }, [string, string, string]>(
+          `SELECT agent FROM writes
+           WHERE thread_id = ?1 AND checkpoint_ns = '' AND channel = 'sessions' AND agent IS NOT NULL
+             AND ${jsonAt('value').replace('?', '?2')} = ?3
+           ORDER BY checkpoint_id LIMIT 1`
+        )
+        .get(threadId, inWrite, sessionId)
+      if (written && isAgent(written.agent)) return { sessionId, agent: written.agent }
+    }
+    const holds = `checkpoints WHERE thread_id = ?1 AND checkpoint_ns = '' AND ${jsonAt('checkpoint').replace('?', '?2')} = ?3`
+    if (rowAgents) {
+      const first = db
+        .query<{ agent: string }, [string, string, string]>(
+          `SELECT agent FROM ${holds} AND agent IS NOT NULL ORDER BY checkpoint_id LIMIT 1`
+        )
+        .get(threadId, inRow, sessionId)
+      if (first && isAgent(first.agent)) return { sessionId, agent: first.agent }
+    }
+    // A row without an agent holds it: the file predates the record, so nothing names another agent.
+    const held = db
+      .query<object, [string, string, string]>(`SELECT 1 FROM ${holds} LIMIT 1`)
+      .get(threadId, inRow, sessionId)
+    if (held || !isAgent(latest.agent)) return { sessionId, agent: null }
+    if (!writeAgents) db.run('ALTER TABLE writes ADD COLUMN agent TEXT')
+    db.query(
+      `UPDATE writes SET agent = ?1
+       WHERE thread_id = ?2 AND checkpoint_ns = '' AND checkpoint_id = ?3 AND channel = 'sessions' AND agent IS NULL`
+    ).run(latest.agent, threadId, latest.checkpoint_id)
+    return { sessionId, agent: latest.agent }
+  } catch (error) {
+    throw new CheckpointCorruptError(checkpointPath, error)
+  } finally {
+    db?.close()
+  }
+}

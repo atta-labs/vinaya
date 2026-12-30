@@ -100,6 +100,7 @@ import {
 } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   readAgentProvenance,
+  settleStoredSession,
   type AgentCheckpointProvenance
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
@@ -3454,6 +3455,8 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       // own, and only the old vendor's Developer session is left behind. A checkpoint that never recorded its agent
       // cannot prove which vendor's session it holds, so it is refused.
       const inheritedSessions = new Set<string>()
+      /** The other agent the newest checkpoint was recorded on, when it was. */
+      let movedFrom: Agent | null = null
       if (choice.kind === 'resume') {
         const plan = crossAgentResumePlan(
           (options.readAgentProvenance ?? readAgentProvenance)(checkpointPath(runDir), identity.threadId),
@@ -3468,12 +3471,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
           translator.endLeg(legOutcome)
           return
         }
-        if (plan.kind === 'switch') {
-          inheritedSessions.add('develop')
-          narrate(
-            `the checkpoint was recorded on ${plan.from}; continuing it on ${args.agent}: the ${plan.from} Developer session is not resumed, and the first Developer turn starts a fresh ${args.agent} session`
-          )
-        }
+        if (plan.kind === 'switch') movedFrom = plan.from
       }
       // A checkpoint resume continues past steps it already ran, the mergeability check among them: when the pull
       // request is in conflict now, the run starts the next generation instead, as the conflict re-entry does, so the
@@ -3488,6 +3486,19 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
           `the pull request is in conflict with the default branch: starting a fresh run (${identity.runId}) instead of resuming the checkpoint`
         )
         choice = await chooseStart(saver, identity)
+      }
+      // Whose the stored Developer session is, decided on every resume and before the run writes a checkpoint row: the
+      // newest row's agent says only who ran last, and a leg with no Developer turn records this agent over another's
+      // session.
+      if (choice.kind === 'resume') {
+        const stored = settleStoredSession(checkpointPath(runDir), identity.threadId, 'develop')
+        const owner = stored === null ? null : (stored.agent ?? movedFrom)
+        if (owner !== null && owner !== args.agent) {
+          inheritedSessions.add('develop')
+          narrate(
+            `the stored Developer session was started by ${owner}; continuing on ${args.agent}: the ${owner} Developer session is not resumed, and the next Developer turn starts a fresh ${args.agent} session`
+          )
+        }
       }
       appendRunStartMarker(logPath, {
         role: 'engine-runner',

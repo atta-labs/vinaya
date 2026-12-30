@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RoleBinaryConfig, SpawnFn, SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import type { RunnableConfig } from '@langchain/core/runnables'
+import { emptyCheckpoint } from '@langchain/langgraph'
 import type { Checkpoint, CheckpointMetadata } from '@langchain/langgraph'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
@@ -14,7 +15,8 @@ import {
   mirrorExecutionRoundOnCommit,
   readAgentProvenance,
   readEffectiveResumedState,
-  readExecutionRound
+  readExecutionRound,
+  settleStoredSession
 } from './checkpoint-round'
 import { type ProcessRunOptions, resumeProcessRun, startProcessRun } from './run-process'
 import { type CheckpointCommit, CheckpointCorruptError, SqliteCheckpointer } from './sqlite-checkpointer'
@@ -428,5 +430,70 @@ describe('reading provenance from a file that is not a checkpoint file', () => {
     const path = join(scratch(), 'garbage.sqlite')
     writeFileSync(path, 'this is not a database file, not even close to one')
     expect(() => readAgentProvenance(path, 'thread')).toThrow(CheckpointCorruptError)
+  })
+})
+
+describe('the agent that started the stored Developer session', () => {
+  const at = (threadId: string, id?: string): RunnableConfig => ({
+    configurable: { thread_id: threadId, checkpoint_ns: '', ...(id === undefined ? {} : { checkpoint_id: id }) }
+  })
+  /** One write of a saver running under `agent`, as a leg on that agent makes it. */
+  async function as(path: string, agent: string | undefined, write: (saver: SqliteCheckpointer) => Promise<unknown>) {
+    const saver = new SqliteCheckpointer({ path, revision: 'r', ...(agent === undefined ? {} : { agent }) })
+    await write(saver)
+    saver.close()
+  }
+  const row = (path: string, agent: string | undefined, id: string, session: string, threadId = 'thread') =>
+    as(path, agent, (saver) =>
+      saver.put(at(threadId), { ...emptyCheckpoint(), id, channel_values: { sessions: { develop: session } } }, {
+        source: 'loop',
+        step: 0,
+        writes: {},
+        parents: {}
+      } as CheckpointMetadata)
+    )
+  const pending = (path: string, agent: string | undefined, on: string, session: string) =>
+    as(path, agent, (saver) => saver.putWrites(at('thread', on), [['sessions', { develop: session }]], 'task-1'))
+  const owner = (path: string) => settleStoredSession(path, 'thread', 'develop')
+
+  test('is the agent of the earliest row that holds the id, also when later rows of the other agent hold it', async () => {
+    const path = join(scratch(), 'moved.sqlite')
+    await row(path, 'codex', 'c1', 's1')
+    await row(path, 'claude', 'c2', 's1')
+    expect(owner(path)).toEqual({ sessionId: 's1', agent: 'codex' })
+    // Moved away and back: rows of both hold it, and the first still names its owner.
+    await row(path, 'codex', 'c3', 's1')
+    await row(path, 'claude', 'c4', 's1')
+    expect(owner(path)).toEqual({ sessionId: 's1', agent: 'codex' })
+    // The new agent's own session is its own, whatever the older rows hold.
+    await row(path, 'claude', 'c5', 's2')
+    expect(owner(path)).toEqual({ sessionId: 's2', agent: 'claude' })
+  })
+
+  test('takes no proof from a row without an agent, and reads no row of another thread', async () => {
+    const path = join(scratch(), 'unnamed.sqlite')
+    await row(path, 'codex', 'c0', 's1', 'another-thread')
+    await row(path, undefined, 'c1', 's1')
+    expect(owner(path)).toEqual({ sessionId: 's1', agent: null })
+    await row(path, 'claude', 'c2', 's1')
+    expect(owner(path)).toEqual({ sessionId: 's1', agent: 'claude' })
+    expect(settleStoredSession(path, 'no-such-thread', 'develop')).toBeNull()
+    expect(settleStoredSession(join(scratch(), 'missing.sqlite'), 'thread', 'develop')).toBeNull()
+  })
+
+  test('of an id only a pending write holds is the agent that wrote it, not that of the row it applies to', async () => {
+    const path = join(scratch(), 'pending.sqlite')
+    await row(path, 'claude', 'c1', 's1')
+    await pending(path, 'codex', 'c1', 's2')
+    expect(owner(path)).toEqual({ sessionId: 's2', agent: 'codex' })
+  })
+
+  test('of an id only an unnamed pending write holds is settled before another agent records it in a row', async () => {
+    const path = join(scratch(), 'unnamed-write.sqlite')
+    await row(path, 'codex', 'c1', 's0')
+    await pending(path, undefined, 'c1', 's1')
+    expect(owner(path)).toEqual({ sessionId: 's1', agent: 'codex' })
+    await row(path, 'claude', 'c2', 's1')
+    expect(owner(path)).toEqual({ sessionId: 's1', agent: 'codex' })
   })
 })
