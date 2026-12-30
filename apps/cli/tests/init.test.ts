@@ -674,20 +674,18 @@ describe('remoteless graceful-skip (spec D3)', () => {
 
 describe('never-clobber', () => {
   it('preserves the project hook refusal before running Vinaya', async () => {
-    mkdirSync(join(root, '.husky'))
-    mkdirSync(join(root, 'bin'))
-    writeFileSync(join(root, 'bin/npx'), '#!/bin/sh\nprintf "Vinaya ran\\n"\n', { mode: 0o755 })
-    const env = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}` }
-    for (const name of ['pre-commit', 'commit-msg', 'pre-push']) {
-      writeFileSync(join(root, '.husky', name), '#!/bin/sh\nprintf "Project ran\\n"\n[ "$1" = pass ]\n')
-    }
+    const project = '#!/bin/sh\nprintf "Project ran\\n"\n[ "$1" = pass ]\n'
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit': project,
+      'commit-msg': project,
+      'pre-push': project
+    })
     expect(await runInit(['--yes'], makeDeps())).toBe(0)
     for (const name of ['pre-commit', 'commit-msg', 'pre-push']) {
-      const hook = join(root, '.husky', name)
-      const refused = spawnSync(hook, ['refuse'], { cwd: root, env, input: '', encoding: 'utf-8' })
+      const refused = run(name, ['refuse'])
       expect(refused.status).toBe(1)
       expect(refused.stdout).toBe('Project ran\n')
-      const passed = spawnSync(hook, ['pass'], { cwd: root, env, input: '', encoding: 'utf-8' })
+      const passed = run(name, ['pass'])
       expect(passed.status).toBe(0)
       expect(passed.stdout).toBe('Project ran\nVinaya ran\n')
     }
@@ -700,7 +698,8 @@ describe('never-clobber', () => {
     for (const [name, script] of Object.entries(hooks)) {
       writeFileSync(join(root, '.husky', name), script, { mode: 0o755 })
     }
-    const env = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}` }
+    // These fixtures exercise an ordinary push even when the outer runner is doing a ready push.
+    const env = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, VINAYA_PUSH_MODE: 'default' }
     return (name: string, args: string[] = [], input = '', extraEnv = {}, shellArgs?: string[]) => {
       const hook = join(root, '.husky', name)
       return spawnSync(shellArgs ? '/bin/sh' : hook, shellArgs ? [...shellArgs, hook, ...args] : args, {
