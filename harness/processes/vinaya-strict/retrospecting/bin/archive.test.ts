@@ -146,6 +146,7 @@ function archiveDeps(overrides: Partial<ArchiveDeps> = {}): ArchiveDeps {
     resolveLogAddress: async () => ({ kind: 'address', url: 'https://collector.example' }),
     // Recording off — the case of a repository with no Log configured.
     recorder: () => ({ handle: () => undefined, drain: async () => {} }),
+    wait: async () => {},
     ...overrides
   }
 }
@@ -1663,4 +1664,384 @@ describe('vinaya archive — the merge is recorded in the Log (fake `gh` on PATH
       })
     })
   }
+})
+
+// ---------------------------------------------------------------------------
+// Two archive runs that meet, and what an earlier run left half done. The
+// stand-in code host keeps its state between calls: it accepts two Milestones
+// with one title, refuses to close one while another open one holds its title,
+// and refuses a rename only to a title another open one already holds.
+// ---------------------------------------------------------------------------
+
+type HostMilestone = FakeMilestone
+type HostIssue = { number: number; milestone: number | null; tranche: boolean }
+type HostState = {
+  milestones: HostMilestone[]
+  issues: HostIssue[]
+  nextNumber: number
+  /** How many further reads answer as the host did before the other run wrote. */
+  stale: { milestoneLists: number; issueReads: number }
+  /** A Milestone already accepted whose creation answer the next POST carries. */
+  pending: number | null
+  /** The next POST also creates the other run's Milestone, after its own. */
+  twin: boolean
+  /** Per Issue, what its next attaches meet: an error after the write, or instead of it. */
+  faults: Record<string, ('written' | 'lost')[]>
+  log: string[]
+}
+
+const HOST_SCRIPT = `
+import { readFileSync, writeFileSync } from 'node:fs'
+const [path, ...argv] = process.argv.slice(2)
+const state = JSON.parse(readFileSync(path, 'utf8'))
+const args = argv.join(' ')
+const save = () => writeFileSync(path, JSON.stringify(state))
+const answer = (value) => { save(); process.stdout.write(JSON.stringify(value)); process.exit(0) }
+const refuse = (why) => { state.log.push('refused ' + args); save(); console.error(why); process.exit(1) }
+const byNumber = (n) => state.milestones.find((m) => m.number === n)
+const taken = (title, n) => state.milestones.some((m) => m.number !== n && m.state === 'open' && m.title === title)
+const issueJson = (i, stale) => ({
+  number: i.number,
+  title: 'task ' + i.number,
+  state: 'closed',
+  milestone: stale || i.milestone === null ? null : { number: i.milestone, title: byNumber(i.milestone).title }
+})
+const create = () => {
+  const m = { number: state.nextNumber++, title: 'done-v1', state: 'open', description: null }
+  state.milestones.push(m)
+  return m
+}
+const write = argv[1] === '-X' ? argv[2] : null
+const url = write ? argv[3] : (argv[1] ?? '')
+const body = write ? JSON.parse(readFileSync(0, 'utf8')) : null
+if (write) state.log.push(write + ' ' + url.replace('repos/acme/widget/', '') + ' ' + JSON.stringify(body))
+const one = url.match(/\\/(milestones|issues)\\/(\\d+)$/)
+const query = new URLSearchParams(url.split('?')[1] ?? '')
+
+if (args.startsWith('pr list')) answer([])
+if (args.startsWith('issue list')) {
+  const n = Number(argv[argv.indexOf('--milestone') + 1])
+  answer(state.issues.filter((i) => i.milestone === n).map(() => ({ state: 'CLOSED' })))
+}
+if (url.includes('/labels?')) answer([{ name: 'vinaya/tranche:done-v1' }])
+if (write === 'POST') {
+  if (state.pending !== null) {
+    const m = byNumber(state.pending)
+    state.pending = null
+    answer(m)
+  }
+  const m = create()
+  if (state.twin) create()
+  answer(m)
+}
+if (write === 'PATCH' && one[1] === 'milestones') {
+  const m = byNumber(Number(one[2]))
+  const title = body.title ?? m.title
+  if (title !== m.title && taken(title, m.number)) refuse('title has already been taken')
+  if (body.state === 'closed' && taken(title, m.number)) refuse('title has already been taken')
+  Object.assign(m, body)
+  answer(m)
+}
+if (write === 'PATCH' && one[1] === 'issues') {
+  const issue = state.issues.find((i) => i.number === Number(one[2]))
+  const fault = state.faults[issue.number]?.shift()
+  if (fault !== 'lost') issue.milestone = body.milestone
+  if (fault) refuse('the host answered with an error')
+  answer(issueJson(issue))
+}
+if (write) refuse('unhandled write')
+if (one && one[1] === 'milestones') answer(byNumber(Number(one[2])))
+if (one) answer(issueJson(state.issues.find((i) => i.number === Number(one[2]))))
+if (url.includes('/milestones?')) {
+  if (state.stale.milestoneLists > 0) { state.stale.milestoneLists--; answer([]) }
+  answer(state.milestones)
+}
+if (query.has('milestone')) answer(state.issues.filter((i) => i.milestone === Number(query.get('milestone'))).map((i) => i.number))
+if (query.has('labels')) {
+  const stale = state.stale.issueReads > 0
+  if (stale) state.stale.issueReads--
+  answer(state.issues.filter((i) => i.tranche).map((i) => issueJson(i, stale)))
+}
+refuse('unhandled')
+`
+
+type Host = { read: () => HostState; change: (fn: (state: HostState) => void) => void }
+
+async function withHost<T>(initial: Partial<HostState>, fn: (host: Host) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-host-'))
+  const statePath = join(dir, 'state.json')
+  const state: HostState = {
+    milestones: [],
+    issues: [taskIssue(11), taskIssue(12)],
+    nextNumber: 1,
+    stale: { milestoneLists: 0, issueReads: 0 },
+    pending: null,
+    twin: false,
+    faults: {},
+    log: [],
+    ...initial
+  }
+  writeFileSync(statePath, JSON.stringify(state))
+  writeFileSync(join(dir, 'host.mjs'), HOST_SCRIPT)
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${dir}/host.mjs" "${statePath}" "$@"\n`)
+  chmodSync(join(dir, 'gh'), 0o755)
+  const originalPath = process.env.PATH
+  process.env.PATH = `${dir}:${originalPath}`
+  const read = () => JSON.parse(readFileSync(statePath, 'utf8')) as HostState
+  try {
+    return await fn({
+      read,
+      change: (apply) => {
+        const next = read()
+        apply(next)
+        writeFileSync(statePath, JSON.stringify(next))
+      }
+    })
+  } finally {
+    process.env.PATH = originalPath
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function taskIssue(number: number, milestone: number | null = null, tranche = true): HostIssue {
+  return { number, milestone, tranche }
+}
+
+function hostMilestone(number: number, extra: Partial<HostMilestone> = {}): HostMilestone {
+  return { number, title: 'done-v1', state: 'open', description: null, ...extra }
+}
+
+const run = (overrides: Partial<ArchiveDeps> = {}) =>
+  runCaptured(() => runArchiveTranche(['done-v1', '--yes'], archiveDeps(overrides)))
+
+/** One closed, retrospective-carrying Milestone titled with the slug holds both tasks; the others are retired. */
+function expectArchivedIn(state: HostState, number: number, retired: number[] = []): void {
+  const target = state.milestones.find((m) => m.number === number) as HostMilestone
+  expect(isArchivedMilestone(target, 'done-v1')).toBe(true)
+  expect(target.title).toBe('done-v1')
+  expect(state.issues.filter((i) => i.tranche).map((i) => i.milestone)).toEqual([number, number])
+  for (const n of retired) {
+    expect(state.milestones.find((m) => m.number === n)).toMatchObject({
+      title: `done-v1 duplicate ${n}`,
+      state: 'closed'
+    })
+  }
+  expect(state.log.some((line) => line.startsWith('DELETE'))).toBe(false)
+}
+
+describe('archive — two runs that meet', () => {
+  it('a run whose list shows a lower number after its creation attaches to that one and retires its own', async () => {
+    await withHost(
+      { milestones: [hostMilestone(1)], nextNumber: 2, stale: { milestoneLists: 1, issueReads: 0 } },
+      async (host) => {
+        expect((await run()).exit).toBe(0)
+        const state = host.read()
+        expectArchivedIn(state, 1, [2])
+        expect(state.log.some((line) => line.includes('{"milestone":2}'))).toBe(false)
+      }
+    )
+  })
+
+  it('a run whose own number is the lowest keeps it', async () => {
+    await withHost({ twin: true }, async (host) => {
+      expect((await run()).exit).toBe(0)
+      expectArchivedIn(host.read(), 1, [2])
+    })
+  })
+
+  it('a second whole run inside the first ends in one closed Milestone, both green', async () => {
+    await withHost({}, async (host) => {
+      let second = -1
+      const first = await run({
+        collectLog: async () => {
+          host.change((s) => {
+            s.stale = { milestoneLists: 1, issueReads: 1 }
+          })
+          second = (await run()).exit
+          return { readable: false, summaries: [] }
+        }
+      })
+      expect([first.exit, second]).toEqual([0, 0])
+      expectArchivedIn(host.read(), 1, [2])
+    })
+  })
+
+  it('a close refused while the other run still holds the title is asked again after that run renamed its own', async () => {
+    await withHost({}, async (host) => {
+      let second = -1
+      let waits = 0
+      const first = await run({
+        collectLog: async () => {
+          // The other run's creation arrives after this run read the list; its answer is delivered below.
+          host.change((s) => {
+            s.milestones.push(hostMilestone(2))
+            s.nextNumber = 3
+            s.pending = 2
+          })
+          return { readable: false, summaries: [] }
+        },
+        wait: async () => {
+          waits += 1
+          host.change((s) => {
+            s.stale = { milestoneLists: 1, issueReads: 1 }
+          })
+          second = (await run()).exit
+        }
+      })
+      expect([first.exit, second, waits]).toEqual([0, 0, 1])
+      const state = host.read()
+      expect(state.log.filter((line) => line.startsWith('refused'))).toHaveLength(1)
+      expectArchivedIn(state, 1, [2])
+    })
+  })
+
+  it('a run that created a Milestone after the other one archived the tranche retires its own', async () => {
+    await withHost({}, async (host) => {
+      expect((await run()).exit).toBe(0)
+      host.change((s) => {
+        s.stale = { milestoneLists: 1, issueReads: 1 }
+      })
+      const late = await run()
+      expect(late.exit).toBe(0)
+      expect(late.stdout).toContain('already archived')
+      expectArchivedIn(host.read(), 1, [2])
+    })
+  })
+})
+
+describe('archive — several open Milestones left by an earlier run', () => {
+  const layouts = [
+    { name: 'one empty', issues: [taskIssue(11, 2), taskIssue(12, 2)], target: 2, other: 1 },
+    { name: 'the tasks split over both', issues: [taskIssue(11, 2), taskIssue(12, 1)], target: 2, other: 1 },
+    { name: 'no task attached', issues: [taskIssue(11), taskIssue(12)], target: 1, other: 2 }
+  ]
+  for (const { name, issues, target, other } of layouts) {
+    it(`${name}: archived in one, the other renamed and closed`, async () => {
+      await withHost({ milestones: [hostMilestone(1), hostMilestone(2)], issues, nextNumber: 3 }, async (host) => {
+        expect((await run()).exit).toBe(0)
+        expectArchivedIn(host.read(), target, [other])
+      })
+    })
+
+    it(`${name}: the catch-up over all tranches does the same`, async () => {
+      await withHost({ milestones: [hostMilestone(1), hostMilestone(2)], issues, nextNumber: 3 }, async (host) => {
+        const out = await runCaptured(() => runArchiveTranches(['--yes'], archiveDeps()))
+        expect(out.exit).toBe(0)
+        expectArchivedIn(host.read(), target, [other])
+      })
+    })
+  }
+
+  it('retires one whose only description is the retrospective the program itself writes', async () => {
+    const own = renderRetrospectiveSection('done-v1', [{ number: 7, issue: 11 }])
+    await withHost(
+      {
+        milestones: [hostMilestone(1), hostMilestone(2, { description: `${own}\n` })],
+        issues: [taskIssue(11, 1), taskIssue(12, 1)],
+        nextNumber: 3
+      },
+      async (host) => {
+        expect((await run()).exit).toBe(0)
+        expectArchivedIn(host.read(), 1, [2])
+      }
+    )
+  })
+})
+
+describe('archive — a duplicate kept for a person', () => {
+  const written = renderRetrospectiveSection('done-v1', [])
+  const cases = [
+    { name: 'holds an Issue of something else', extra: [taskIssue(50, 2, false)], description: null },
+    { name: 'has a description', extra: [], description: 'Our plan for the quarter.' },
+    { name: 'has a note under the retrospective', extra: [], description: `${written}\n\nKeep this.` }
+  ]
+  for (const { name, extra, description } of cases) {
+    it(`one that ${name} stays unchanged and the run ends red with the way out`, async () => {
+      const kept = hostMilestone(2, { description })
+      await withHost(
+        {
+          milestones: [hostMilestone(1), kept],
+          issues: [taskIssue(11, 1), taskIssue(12, 1), ...extra],
+          nextNumber: 3
+        },
+        async (host) => {
+          const errors: string[] = []
+          const originalError = console.error
+          console.error = (...a: unknown[]) => void errors.push(a.join(' '))
+          let out: { exit: number; stdout: string }
+          try {
+            out = await run()
+          } finally {
+            console.error = originalError
+          }
+          expect(out.exit).toBe(1)
+          expect(out.stdout).toContain('Milestone #2 is also titled')
+          const error = errors.join('\n')
+          expect(error).toContain('Milestone #1')
+          expect(error).toContain('Rename Milestone #2, then run `vinaya-archive tranche done-v1 --yes` again')
+          const state = host.read()
+          expect(state.milestones[1]).toEqual(kept)
+          expect(state.milestones[0]?.state).toBe('open')
+          expect(hasRetrospectiveSection(state.milestones[0]?.description ?? '', 'done-v1')).toBe(true)
+          for (const issue of extra) expect(state.issues).toContainEqual(issue)
+        }
+      )
+    })
+  }
+})
+
+describe('archive — an attach the host answers with an error', () => {
+  const attaches = (state: HostState) => state.log.filter((line) => line.startsWith('PATCH issues/11 ')).length
+
+  it('one that was written goes on without a second write', async () => {
+    await withHost({ faults: { '11': ['written'] } }, async (host) => {
+      expect((await run()).exit).toBe(0)
+      expect(attaches(host.read())).toBe(1)
+      expectArchivedIn(host.read(), 1)
+    })
+  })
+
+  it('one that was not written is sent once more', async () => {
+    await withHost({ faults: { '11': ['lost'] } }, async (host) => {
+      expect((await run()).exit).toBe(0)
+      expect(attaches(host.read())).toBe(2)
+      expectArchivedIn(host.read(), 1)
+    })
+  })
+
+  it('two failures end the run red', async () => {
+    await withHost({ faults: { '11': ['lost', 'lost'] } }, async (host) => {
+      const out = await runCaptured(() => runArchiveTranches(['--yes'], archiveDeps()))
+      expect(out.exit).toBe(1)
+      const state = host.read()
+      expect(attaches(state)).toBe(2)
+      expect(state.milestones[0]?.state).toBe('open')
+    })
+  })
+})
+
+describe('archive — a tranche left half attached', () => {
+  it('attaches the rest to the Milestone titled with the slug before closing it', async () => {
+    await withHost({ milestones: [hostMilestone(3)], issues: [taskIssue(11, 3), taskIssue(12)] }, async (host) => {
+      expect((await run()).exit).toBe(0)
+      const state = host.read()
+      expectArchivedIn(state, 3)
+      const attach = state.log.findIndex((line) => line.startsWith('PATCH issues/12 '))
+      expect(attach).toBeGreaterThanOrEqual(0)
+      expect(attach).toBeLessThan(state.log.findIndex((line) => line.includes('"state":"closed"')))
+    })
+  })
+
+  it('never moves an Issue from a Milestone with another title, nor renames that one', async () => {
+    const shared = hostMilestone(9, { title: 'Shared Milestone' })
+    await withHost(
+      { milestones: [shared, hostMilestone(3)], issues: [taskIssue(11, 9), taskIssue(12, 3), taskIssue(13)] },
+      async (host) => {
+        expect((await run()).exit).toBe(0)
+        const state = host.read()
+        expect(state.issues.map((i) => i.milestone)).toEqual([9, 3, 3])
+        expect(state.milestones.find((m) => m.number === 9)).toEqual(shared)
+      }
+    )
+  })
 })
