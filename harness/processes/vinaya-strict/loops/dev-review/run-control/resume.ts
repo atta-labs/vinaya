@@ -77,6 +77,7 @@ import {
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingAuthor,
   fetchNewestRulingOrdinal,
+  fetchRulingKind,
   fetchRulings
 } from '../driver/developer-dispatch.js'
 import {
@@ -290,6 +291,8 @@ export type TaskResumeDeps = {
   fetchIssueRulings: (issue: number) => string[]
   fetchNewestIssueRulingAuthor: (issue: number) => string | null
   fetchNewestIssueRulingOrdinal: (issue: number) => number
+  /** The kind of the one Principal ruling an identity (`<pr>-<k>` or `issue-<n>-<k>`) names; `null` or a throw refuses the resume, as a `cancel` does. Absent, the forge's own (`fetchRulingKind`). */
+  fetchRulingKind?: typeof fetchRulingKind
   /**
    * O4: the single-consumption resolution write — used ONLY on the
    * no-pull-request path, where no pull-request continuation
@@ -327,6 +330,7 @@ export const defaultTaskResumeDeps: TaskResumeDeps = {
   fetchIssueRulings,
   fetchNewestIssueRulingAuthor,
   fetchNewestIssueRulingOrdinal,
+  fetchRulingKind,
   resolveEscalation,
   store: defaultResumeClaimStore,
   isPidAlive: isDriverPidAlive,
@@ -608,6 +612,40 @@ export function createTaskResumeHandler(
         )
       )
     }
+    // `issue-<n>-<ordinal>` names WHERE an Issue-read decision came from, the
+    // same form `cancelPausedTask` records for its own no-pull-request
+    // cancel — never a pull-request number the run does not have.
+    const authenticatedFrom =
+      escalationPr === null ? `issue-${issue}-${newestRulingOrdinal}` : `${escalationPr}-${newestRulingOrdinal}`
+
+    // A `cancel` ruling never authorizes a resume, and neither does a ruling whose kind cannot be read. Refused
+    // before anything is written.
+    let kind: ReturnType<typeof fetchRulingKind>
+    let unread = ''
+    try {
+      kind = (deps.fetchRulingKind ?? fetchRulingKind)(authenticatedFrom)
+    } catch (error) {
+      kind = null
+      unread = ` (${error instanceof Error ? error.message : String(error)})`
+    }
+    if (kind === null) {
+      emitOperationEvent(deps.record, issue, target, 'refused', 'infrastructure')
+      return fail(
+        taskToolError(
+          'infrastructure',
+          `task_resume: the kind of ${rulingSource}'s newest ruling (${authenticatedFrom}) cannot be read${unread}, so task ${issue} is not resumed and no decision is recorded — retry once it can be read`
+        )
+      )
+    }
+    if (kind === 'cancel') {
+      emitOperationEvent(deps.record, issue, target, 'refused', 'authority')
+      return fail(
+        taskToolError(
+          'authority',
+          `task_resume: task ${issue} was cancelled — ${rulingSource}'s newest ruling (${authenticatedFrom}) is of the kind \`cancel\`; nothing is started and no decision is recorded`
+        )
+      )
+    }
     if (spentBeforePause) {
       try {
         escalationId = reraiseSpentEscalation(root, held, escalationId, controlStoreDeps) ?? escalationId
@@ -624,11 +662,6 @@ export function createTaskResumeHandler(
     const authenticatedBy =
       (escalationPr === null ? deps.fetchNewestIssueRulingAuthor(issue) : deps.fetchNewestRulingAuthor(escalationPr)) ??
       'unknown-principal'
-    // `issue-<n>-<ordinal>` names WHERE an Issue-read decision came from, the
-    // same form `cancelPausedTask` records for its own no-pull-request
-    // cancel — never a pull-request number the run does not have.
-    const authenticatedFrom =
-      escalationPr === null ? `issue-${issue}-${newestRulingOrdinal}` : `${escalationPr}-${newestRulingOrdinal}`
 
     // Agent and model are one pair, read from one record. A switch rewrites the
     // held pause record's agent and model together and leaves the escalation

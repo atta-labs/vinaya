@@ -1166,6 +1166,8 @@ for (const agent of AGENTS) {
         clearDriverLock(observed.world.runtimeDir, TASK)
         const deps: ResumeDeps = {
           ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
           fetchPrBody: () => `Closes #${TASK}`,
           findOpenPrForBranch: () => ({ number: PR, branch: BRANCH }),
           fetchRulings: () => [],

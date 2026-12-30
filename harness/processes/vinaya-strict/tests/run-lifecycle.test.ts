@@ -125,7 +125,21 @@ import {
 } from '../bin/run-lifecycle'
 import { type SignInAgainSources, signedInAgain, signInPauseDetail } from '../loops/dev-review/driver/sign-in-refusal'
 import { unconsumedSendBackOf } from '../loops/dev-review/review-gate-input'
-import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import {
+  acquireOwnership,
+  defaultControlStoreDeps,
+  type EscalationRecord,
+  readEffects,
+  type ResolutionRecord,
+  writeEffect,
+  writeEscalation
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import {
+  fenceCancelledEffects,
+  readEscalationRecord,
+  readResolutionRecord,
+  resolveEscalation
+} from '../loops/dev-review/driver/pause-resume'
 import {
   heldPullRequestConflictsLive,
   reentryBoundDetail,
@@ -2086,6 +2100,8 @@ describe('the Engine ruling watch ends the person span an earlier process asked'
       let ordinal = 0
       const deps = {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         readPauseState: () => ({
           task: facts.task,
           round: facts.round,
@@ -2266,6 +2282,8 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
     const narrated: string[] = []
     const deps: ResumeDeps = {
       ...liveResumeDeps,
+      fetchRulingKind: () => 'continue' as const,
+      fenceCancelledEffects: () => [],
       readPauseState: () => held,
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => store.resolution,
@@ -2373,6 +2391,8 @@ describe('the ruling watch is never silent while it waits', () => {
     const stop = new AbortController()
     const deps: ResumeDeps = {
       ...liveResumeDeps,
+      fetchRulingKind: () => 'continue' as const,
+      fenceCancelledEffects: () => [],
       readPauseState: () => held,
       readEscalationRecord: () => ({ rulingOrdinal: 1 }) as EscalationRecord,
       readResolution: () => null,
@@ -2660,6 +2680,8 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     let prReads = 0
     const deps: ResumeDeps = {
       ...liveResumeDeps,
+      fetchRulingKind: () => 'continue' as const,
+      fenceCancelledEffects: () => [],
       infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
       readPauseState: () => ({ ...heldWith(detail, scene.pauseAgent), prNumber: scene.prNumber }),
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
@@ -2945,6 +2967,8 @@ describe('the leg after the ruling watch records one resume in the paused round'
     let resolution: ResolutionRecord | null = null
     const deps: ResumeDeps = {
       ...liveResumeDeps,
+      fetchRulingKind: () => 'continue' as const,
+      fenceCancelledEffects: () => [],
       readPauseState: () => held,
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => resolution,
@@ -3149,6 +3173,8 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
     const narrated: string[] = []
     const deps: ResumeDeps = {
       ...liveResumeDeps,
+      fetchRulingKind: () => 'continue' as const,
+      fenceCancelledEffects: () => [],
       readPauseState: () => pause,
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => null,
@@ -3278,6 +3304,8 @@ describe('the ruling watch and a code host that cannot be reached', () => {
     let resolution: ResolutionRecord | null = null
     const deps: ResumeDeps = {
       ...liveResumeDeps,
+      fetchRulingKind: () => 'continue' as const,
+      fenceCancelledEffects: () => [],
       readPauseState: () => pause,
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => resolution,
@@ -4187,6 +4215,8 @@ describe('the ruling watch writes the escalation record a pause raised during an
       let around = 0
       const deps: ResumeDeps = {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         infrastructureRetries: () => 0,
         readPauseState: () => held,
         readEscalationRecord: (_t, id) => {
@@ -4390,6 +4420,8 @@ describe('the ruling watch waits for the sign-in', () => {
     const claims: Array<{ by: string; from: string }> = []
     const deps: ResumeDeps = {
       ...liveResumeDeps,
+      fetchRulingKind: () => 'continue' as const,
+      fenceCancelledEffects: () => [],
       infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
       readPauseState: () => ({ ...heldFor('claude'), agent: scene.runsOn }),
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
@@ -4537,6 +4569,8 @@ async function watchAsking(
   const narrated: string[] = []
   const deps: ResumeDeps = {
     ...liveResumeDeps,
+    fetchRulingKind: () => 'continue' as const,
+    fenceCancelledEffects: () => [],
     askPersonAgain: (_task, id) => {
       asked.push({ minute: Math.floor(minutes()), id })
     },
@@ -4782,6 +4816,8 @@ describe('the live watch asks again', () => {
           {
             deps: {
               ...liveResumeDeps,
+              fetchRulingKind: () => 'continue' as const,
+              fenceCancelledEffects: () => [],
               fetchPrState: () => 'OPEN' as const,
               fetchNewestRulingOrdinal: () => 0,
               fetchNewestIssueRulingOrdinal: () => 0
@@ -5054,4 +5090,147 @@ describe('which process merges a run while the batch over every plan is there', 
       expect(everyPlanBatchHoldsRun({ ...w.run, branch: 'task/issue-41' })).toBe(false)
       expect(batchHoldsTask(w.run)).toBe(false)
     }))
+})
+
+// --- a newer ruling's kind -------------------------------------------------------------------
+
+describe('a waiting run reads the kind of a newer ruling', () => {
+  const KIND_TASK = 47
+  const KIND_PR = 470
+  const EFFECT = '1-reviewer-verdict'
+
+  /** A pause on a control store of its own, with one started effect, watched until the watch ends or ten polls. */
+  async function watchNewerRuling(options: {
+    pr: number | null
+    kindOn: (read: number) => ReturnType<NonNullable<ResumeDeps['fetchRulingKind']>> | Error
+    /** The recording call records its decision and then throws. */
+    recordingThrows?: boolean
+  }) {
+    const root = fixtureDir('ruling-kind-')
+    const store = defaultControlStoreDeps(() => join(root, 'store'))
+    const owned = acquireOwnership(store, KIND_TASK, 'fixture')
+    if (!owned.acquired) throw new Error('fixture: no epoch')
+    writeEscalation(store, KIND_TASK, owned.epoch, {
+      escalationId: 'esc-kind',
+      round: 1,
+      head: 'abc',
+      branch: `task/issue-${KIND_TASK}`,
+      pr: options.pr,
+      runId: 'run-kind',
+      pid: 1,
+      host: 'test-host',
+      agent: 'claude',
+      reason: 'escalation',
+      attemptedRecovery: 'none',
+      requestedDecision: 'resume or cancel',
+      recipient: 'principal',
+      briefHash: null,
+      objectivesVersion: null,
+      rulingOrdinal: 0,
+      policyDigest: 'digest',
+      recordedAt: new Date(0).toISOString()
+    })
+    writeEffect(store, KIND_TASK, owned.epoch, EFFECT, {
+      operation: 'pr-comment',
+      target: `pr:${KIND_PR}`,
+      inputVersion: 1,
+      payloadDigest: 'digest',
+      status: 'started',
+      recordedAt: new Date().toISOString()
+    })
+    const held: PauseState = {
+      task: KIND_TASK,
+      round: 1,
+      head: 'abc',
+      branch: `task/issue-${KIND_TASK}`,
+      prNumber: options.pr,
+      reason: 'escalation',
+      pausedAt: new Date().toISOString(),
+      agent: 'claude',
+      escalationId: 'esc-kind'
+    }
+    const claims: string[] = []
+    const read: string[] = []
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      readPauseState: () => held,
+      readEscalationRecord: (task, id) => readEscalationRecord(task, id, store),
+      readResolution: (task, id) => readResolutionRecord(task, id, store),
+      resolveEscalation: (task, id, pr, decision, by, from) => {
+        claims.push(decision)
+        const resolved = resolveEscalation(task, id, pr, decision, by, from, store)
+        if (options.recordingThrows) throw new Error('the answer was lost')
+        return resolved
+      },
+      fenceCancelledEffects: (task, epoch) => fenceCancelledEffects(task, epoch, store),
+      fetchRulingKind: (from) => {
+        read.push(from)
+        const kind = options.kindOn(read.length)
+        if (kind instanceof Error) throw kind
+        return kind
+      },
+      fetchPrState: () => 'OPEN',
+      fetchNewestRulingOrdinal: () => 1,
+      fetchNewestIssueRulingOrdinal: () => 1,
+      fetchNewestRulingAuthor: () => 'principal-1',
+      fetchNewestIssueRulingAuthor: () => 'principal-1'
+    }
+    const stop = new AbortController()
+    let sleeps = 0
+    const result = await watchForRuling(
+      root,
+      KIND_TASK,
+      {
+        deps,
+        pollMs: 1,
+        sleep: async () => {
+          sleeps += 1
+          if (sleeps > 40) stop.abort()
+        }
+      },
+      stop.signal
+    )
+    return {
+      result,
+      claims,
+      read,
+      decision: () => readResolutionRecord(KIND_TASK, 'esc-kind', store)?.decision ?? null,
+      effect: () => readEffects(store, KIND_TASK).map((e) => (e.status === 'ok' ? e.value.status : e.status))
+    }
+  }
+
+  const TARGETS = [
+    ['a task Issue', null, `issue-${KIND_TASK}-1`],
+    ['a pull request', KIND_PR, `${KIND_PR}-1`]
+  ] as const
+
+  for (const [name, pr, identity] of TARGETS) {
+    for (const recordingThrows of [false, true]) {
+      test(`a cancel on ${name} ends the watch as cancelled${recordingThrows ? ', also when the recording call threw' : ''}`, async () => {
+        const run = await watchNewerRuling({ pr, kindOn: () => 'cancel', recordingThrows })
+        expect(run.result).toEqual({ kind: 'cancelled' })
+        expect(run.claims).toEqual(['cancel'])
+        expect(run.read).toEqual([identity])
+        expect(run.decision()).toBe('cancel')
+        expect(run.effect()).toEqual(['uncertain'])
+      })
+    }
+  }
+
+  test.each(['continue', 'untyped'] as const)('a %s ruling still resumes the run', async (kind) => {
+    const run = await watchNewerRuling({ pr: KIND_PR, kindOn: () => kind })
+    expect(run.result).toEqual({ kind: 'ruled', escalationId: 'esc-kind' })
+    expect(run.decision()).toBe('resume')
+    expect(run.effect()).toEqual(['started'])
+  })
+
+  test.each([
+    ['answers nothing', null],
+    ['throws', new Error('gh: Service Unavailable')]
+  ] as const)('a kind read that %s claims nothing until a later poll reads it', async (_name, unread) => {
+    const run = await watchNewerRuling({ pr: KIND_PR, kindOn: (read) => (read < 3 ? unread : 'cancel') })
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.read).toHaveLength(3)
+    expect(run.claims).toEqual(['cancel'])
+  })
 })

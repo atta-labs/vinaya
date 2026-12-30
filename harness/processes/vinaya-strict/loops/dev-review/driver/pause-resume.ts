@@ -1761,6 +1761,27 @@ export function readResolutionRecord(
 const MAX_FENCE_REACQUIRE_ATTEMPTS = 5
 
 /**
+ * Fences the started effects of a task whose pause was recorded as cancelled, under `epoch` — the one the cancel's
+ * own `resolveEscalation` returned — or, when that call's answer was lost and only the recorded resolution is left,
+ * under an ownership epoch taken here. With no started effect nothing is written.
+ */
+export function fenceCancelledEffects(
+  task: number,
+  epoch: number | null,
+  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+): string[] {
+  if (listStartedEffectKeys(deps, task).length === 0) return []
+  if (epoch !== null) return fenceStartedEffectsAsUncertain(task, epoch, deps)
+  const acquired = acquireOwnership(deps, task, `dev-review-loop:${task}:cancel-fence`)
+  if (!acquired.acquired) {
+    throw new Error(
+      `fenceCancelledEffects: could not acquire a control-store epoch for task ${task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
+    )
+  }
+  return fenceStartedEffectsAsUncertain(task, acquired.epoch, deps)
+}
+
+/**
  * O3's "unresolved effects remain explicitly uncertain": every effect
  * record for `task` still `'started'` — a write that was recorded as
  * attempted but never confirmed — is advanced to `'uncertain'`, fenced by

@@ -1050,6 +1050,8 @@ describe('a stub run on the Engine path', () => {
       watch: {
         deps: {
           ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
           readPauseState: () => {
             throw new Error('the watch broke')
           },
@@ -1652,6 +1654,8 @@ describe('a replacement child returns to the pause its predecessor held', () => 
       const run = replacement(first.runtimeDir, agent)
       const deps: ResumeDeps = {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
         readResolution: () => resolution as never,
         resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
@@ -1708,6 +1712,8 @@ describe('a replacement child returns to the pause its predecessor held', () => 
       const run = replacement(first.runtimeDir, 'claude', {
         deps: {
           ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
           readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
           readResolution: () => resolution as never,
           resolveEscalation: (_task, escalationId, _pr, decision) => {
@@ -1746,6 +1752,8 @@ describe('a replacement child returns to the pause its predecessor held', () => 
     const watch: Watch = {
       deps: {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         readResolution: () => consumed as never,
         resolveEscalation: () => {
           throw new Error('a consumed resolution is never claimed again')
@@ -1768,6 +1776,8 @@ describe('a replacement child returns to the pause its predecessor held', () => 
     const run = replacement(first.runtimeDir, 'claude', {
       deps: {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
         readResolution: () =>
           ({
@@ -1828,7 +1838,12 @@ describe('a replacement child returns to the pause its predecessor held', () => 
         expect(existsSync(pauseStatePath(root, 7))).toBe(false)
 
         const run = replacement(root, agent, {
-          deps: { ...liveResumeDeps, readResolution: (task, id) => readResolutionRecord(task, id, store) },
+          deps: {
+            ...liveResumeDeps,
+            fetchRulingKind: () => 'continue' as const,
+            fenceCancelledEffects: () => [],
+            readResolution: (task, id) => readResolutionRecord(task, id, store)
+          },
           pollMs: 1,
           now: () => 0,
           sleep: async () => {}
@@ -1854,6 +1869,8 @@ describe('a replacement child returns to the pause its predecessor held', () => 
       const run = replacement(first.runtimeDir, agent, {
         deps: {
           ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
           infrastructureRetries: () => 0,
           readResolution: () => null,
           resolveEscalation: (task, escalationId) => {
@@ -1904,6 +1921,8 @@ describe('a replacement child returns to the pause its predecessor held', () => 
         watch: {
           deps: {
             ...liveResumeDeps,
+            fetchRulingKind: () => 'continue' as const,
+            fenceCancelledEffects: () => [],
             readEscalationRecord: (task, id) => readEscalationRecord(task, id, store),
             readResolution: (task, id) => readResolutionRecord(task, id, store),
             resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
@@ -2087,6 +2106,8 @@ describe('a failed leg names its cause', () => {
       watch: {
         deps: {
           ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
           readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
           readResolution: () => resolution as never,
           resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
@@ -4147,6 +4168,8 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
         fetchPrForBranch: () => null,
         deps: {
           ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
           readResolution: (task, id) => readResolutionRecord(task, id, store),
           resolveEscalation: (task, id, pr, decision, by, from) => {
             const result = resolveEscalation(task, id, pr, decision, by, from, store)
@@ -4202,6 +4225,8 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
       watch: {
         deps: {
           ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
           readResolution: () => null,
           resolveEscalation: () => {
             throw new Error('a closed task PR must not be resumed')
@@ -6468,7 +6493,13 @@ describe('the runner and a labelled task', () => {
       const host = { env: {}, platform: 'linux', readTaskHold: unreadable }
       const refused = /labels of Issue #7 could not be read/
       await expect(main(['--task', '7', '--agent', 'codex', '--shadow', shadow], host)).rejects.toThrow(refused)
-      const resumeDeps = { ...liveResumeDeps, fetchPrBody: () => 'Closes #7', taskFromPrBody: () => 7 }
+      const resumeDeps = {
+        ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
+        fetchPrBody: () => 'Closes #7',
+        taskFromPrBody: () => 7
+      }
       await expect(main(['--resume', '410'], { ...host, resumeDeps })).rejects.toThrow(refused)
       expect(existsSync(shadow)).toBe(false)
       expect(readdirSync(runtimeDir)).toEqual([])
@@ -6493,6 +6524,8 @@ describe('the runner and a labelled task', () => {
       let used = 0
       const resumeDeps = {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         fetchPrBody: () => 'Closes #7',
         taskFromPrBody: () => 7,
         resolveEscalation: () => {
@@ -6742,6 +6775,8 @@ describe('the end of a supervised run and its worktree', () => {
       readTaskHold: () => null,
       resumeDeps: {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         fetchPrBody: () => 'Closes #7',
         taskFromPrBody: () => 7,
         removedRunnerRefusal: () => null,
@@ -6833,6 +6868,8 @@ describe('a start by hand waits for room', () => {
       readTaskHold: () => (w.held ? { kind: 'held', setBy: 'ada', setAt: '2026-12-20T10:00:00Z' } : null),
       resumeDeps: {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         fetchPrBody: () => 'Closes #7',
         taskFromPrBody: () => 7,
         removedRunnerRefusal: () => null,
@@ -7110,6 +7147,8 @@ describe('a run starts the next investigation', () => {
       watch: {
         deps: {
           ...liveResumeDeps,
+          fetchRulingKind: () => 'continue' as const,
+          fenceCancelledEffects: () => [],
           readPauseState: () => {
             askedWhenTheWatchRead = asked
             throw new Error('the watch ends here')

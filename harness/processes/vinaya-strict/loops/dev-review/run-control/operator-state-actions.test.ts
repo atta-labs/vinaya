@@ -475,6 +475,7 @@ async function taskResumeAccepts(root: string): Promise<{ ok: boolean; message: 
       fetchRulings: () => ['RULING: resume.'],
       fetchNewestRulingAuthor: () => 'principal-1',
       fetchNewestRulingOrdinal: () => 9,
+      fetchRulingKind: () => 'continue' as const,
       store: { claim: (r: unknown) => ({ claimed: true, record: r }), update: () => {}, release: () => {} },
       isPidAlive: () => false,
       launch: async (target: unknown) => {

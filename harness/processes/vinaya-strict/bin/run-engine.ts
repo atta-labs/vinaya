@@ -3919,7 +3919,8 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         )
         if (inputRecovered) options.onInputRecovery?.()
       } else if (watched.kind === 'cancelled') {
-        // The Operator's cancel consumed the resolution and fenced the effects; the run only ends.
+        // A cancel (the Operator's, or a `cancel` ruling the watch recorded) consumed the resolution and fenced the
+        // effects; the run only ends.
         cancelledByWatch = true
         narrate('the pause was cancelled; ending')
       } else if (watched.kind === 'ended') {
