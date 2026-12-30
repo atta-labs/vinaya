@@ -53,6 +53,9 @@ No workflow re-runs the review gate when CI completes any more, and none needs t
 
 **What deliberately does not change: the gate still fails when no verdict exists.** "Nobody has reviewed this" must block a merge; reporting it as neutral would let an unreviewed pull request through, which is the thing the gate exists to prevent. The defect was never the failure — it was that a second run could not be told the news.
 
+**What the gate shows while no review exists.** With neither a verdict comment nor the review waiver label, the gate's first step fails and writes an error annotation titled "Waiting for review". It says that no review has been posted, so nothing was judged and no fault was found; that the check runs again by itself when Vinaya's reviewers post their verdicts, and the code host's own Approve button does not count; which command gets the two reviews for a change made by hand (it opens a pull request of its own from the branch); and that a person listed under `principals` can add the waiver label to merge without a review. The step only reads whether the label is there: the full gate, after the build, decides who added it.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/artifacts.ts contains:::error title=Waiting for review:: -->
+
 ## The failure it exists to prevent
 
 `init` and `upgrade` generate four workflows, each invoking the published package as `npx --yes @attalabs/vinaya@<exact-installed-version>`. In a repo whose root `workspaces` globs reach a member declaring that exact name, npm never contacts the registry. It matches on the package **name**, before any version spec is read, resolves that member's declared `bin`, and execs a file nothing has built:

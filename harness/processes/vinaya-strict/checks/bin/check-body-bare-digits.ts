@@ -108,14 +108,17 @@ function main(): void {
     process.exit(0)
   }
 
-  for (const v of result.violations) {
+  // The scan reports each number; one finding per line is enough to repair it.
+  const lines = new Map(result.violations.map((v) => [v.line, v]))
+  for (const v of lines.values()) {
     emitCheckError({
       schema: CHECK_SCHEMA_VERSION,
       check: CHECK_NAME,
       severity: 'error',
-      message: `body-bare-digits: bare digit outside a fenced block, line ${v.line}: ${v.text}`,
+      // The readable report prints only this text, so the repair is in it.
+      message: `body-bare-digits: bare digit outside a fenced block, line ${v.line}: a number in the description must stand between backticks or in a code block, because a number in running text cannot be checked by a machine. For example, write version \`1.2.3\` with the backticks around it. This applies to a web address with digits too. The line: ${v.text}`,
       agent_recovery_prompt:
-        'Move this into a fenced code block, or state it as a symbol reference instead of a narrative claim (e.g. `N`), then re-run `vinaya-check body-bare-digits`.',
+        'Put each number of this line between backticks or in a fenced code block, then re-run `vinaya-check body-bare-digits`.',
       line: v.line
     })
   }
