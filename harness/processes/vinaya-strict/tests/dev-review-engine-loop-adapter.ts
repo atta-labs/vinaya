@@ -845,6 +845,7 @@ async function drive(
   const counts: Partial<Record<Role, number>> = {}
   const traces: RunTrace[] = []
   const facts = (): DeveloperPromptFacts => ({
+    cliInvocation: 'bun apps/cli/src/index.ts',
     scratch: '/scratch',
     platform: 'linux',
     brief,

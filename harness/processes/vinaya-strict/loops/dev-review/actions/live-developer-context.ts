@@ -2535,13 +2535,17 @@ export function publishDeveloperTurn<T>(deps: PublishDeveloperTurnDeps<T>): { ki
 }
 
 /** Prompt used after a publication refusal or any other unpublished turn. */
-export function commitAndPushPrompt(lastPushRefusal: string | null, publishingInstruction: string): string {
+export function commitAndPushPrompt(
+  lastPushRefusal: string | null,
+  publishingInstruction: string,
+  cliInvocation: string
+): string {
   const refusalBlock = lastPushRefusal
     ? `\n\nYour last \`publish_changes\` for this branch was refused by the pre-push hook:\n\n${lastPushRefusal}\n\nFix the cause of that refusal before calling \`publish_changes\` again.`
     : ''
   return [
     'Your previous turn left work that is not yet on the remote.',
-    `Per your role doctrine (\`bun apps/cli/src/index.ts doctrine --role developer --print\`): ${publishingInstruction}${refusalBlock}`
+    `Per your role doctrine (\`${cliInvocation} doctrine --role developer --print\`): ${publishingInstruction}${refusalBlock}`
   ].join('\n\n')
 }
 
