@@ -15,6 +15,25 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { devToolsSocketRoot } from '../tools/dev-tools-registration.js'
 
+/**
+ * The variables that say where a language is installed. Each names a folder, not a secret, and is read from the
+ * process that runs the task. Every list of variables that a task run hands to project commands reads this one; a
+ * later language is one more name here.
+ */
+export const TOOLCHAIN_HOME_ENV_KEYS = ['JAVA_HOME'] as const
+
+/** `sourceEnv`'s own `TOOLCHAIN_HOME_ENV_KEYS` values; a name that is not set there is absent. */
+export function toolchainHomeEnv(
+  sourceEnv: Readonly<Record<string, string | undefined>> = process.env
+): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const key of TOOLCHAIN_HOME_ENV_KEYS) {
+    const value = sourceEnv[key]
+    if (value !== undefined) env[key] = value
+  }
+  return env
+}
+
 /** The same allowlist discipline `harness/kernel/gates/checks/runner.ts`'s `buildCheckEnv` already applies to a custom check's child — named here again, deliberately, rather than imported: this list is small enough that naming it twice costs less than making the isolation module depend on the check runner. `harness/kernel/isolation/isolation.md` §2 documents this precedent as the pattern this module extends to the Worker/Reviewer dispatch path. */
 export const WORKER_ENV_ALLOWLIST_KEYS = [
   'PATH',
@@ -28,7 +47,8 @@ export const WORKER_ENV_ALLOWLIST_KEYS = [
   // them. Claude Code's own Keychain lookup needs both, and without them
   // `claude -p` prints "Not logged in" even where a login exists.
   'USER',
-  'LOGNAME'
+  'LOGNAME',
+  ...TOOLCHAIN_HOME_ENV_KEYS
 ] as const
 
 /**

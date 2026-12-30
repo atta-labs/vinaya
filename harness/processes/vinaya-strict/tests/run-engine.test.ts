@@ -2340,6 +2340,51 @@ describe('package servers', () => {
   })
 })
 
+describe('the Java of the run’s process', () => {
+  /** One task run's launches: for each role, the environment its stand-in agent was started with. */
+  const launchedEnvironments = async (agent: 'claude' | 'codex', javaHome: string | undefined) => {
+    const { options } = stubRun()
+    const inner = options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    const environments = new Map<string, Record<string, string | undefined>>()
+    const saved = process.env.JAVA_HOME
+    if (javaHome === undefined) delete process.env.JAVA_HOME
+    else process.env.JAVA_HOME = javaHome
+    try {
+      await runEngine({
+        ...options,
+        args: { ...options.args, agent },
+        spawnFn: ((command: string, args: string[], spawnOptions: { env?: Record<string, string | undefined> }) => {
+          const env = spawnOptions?.env ?? {}
+          const role = /generated\/(developer|code-reviewer|security-reviewer)\b/.exec(
+            JSON.stringify([args, env.CODEX_HOME])
+          )?.[1]
+          if (role !== undefined) environments.set(role, env)
+          return inner(command, args, spawnOptions as never)
+        }) as EngineRunOptions['spawnFn']
+      })
+    } finally {
+      if (saved === undefined) delete process.env.JAVA_HOME
+      else process.env.JAVA_HOME = saved
+    }
+    return environments
+  }
+  const roles = ['code-reviewer', 'developer', 'security-reviewer']
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`JAVA_HOME on ${agent}: the Developer and the reviewers receive the run's own value, unchanged`, async () => {
+      const environments = await launchedEnvironments(agent, '/invented/jdk 21')
+      expect([...environments.keys()].sort()).toEqual(roles)
+      for (const env of environments.values()) expect(env.JAVA_HOME).toBe('/invented/jdk 21')
+    })
+
+    test(`JAVA_HOME on ${agent}: a run with none starts the Developer and the reviewers with none`, async () => {
+      const environments = await launchedEnvironments(agent, undefined)
+      expect([...environments.keys()].sort()).toEqual(roles)
+      for (const env of environments.values()) expect('JAVA_HOME' in env).toBe(false)
+    })
+  }
+})
+
 describe('the Linux sandbox opt-in', () => {
   const settingsOf = (options: EngineRunOptions, role: string) =>
     JSON.parse(

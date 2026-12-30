@@ -268,6 +268,33 @@ describe('the live check’s parts', () => {
     expect(run.output).toContain('token=none')
   })
 
+  for (const javaHome of ['/invented/jdk 21', undefined]) {
+    const title = javaHome === undefined ? 'none when it is not set' : 'the value of the process, unchanged'
+    it(`hands a [live] line JAVA_HOME: ${title}, and no forge token`, async () => {
+      const saved = { JAVA_HOME: process.env.JAVA_HOME, GH_TOKEN: process.env.GH_TOKEN }
+      process.env.GH_TOKEN = 'ghp_secret'
+      if (javaHome === undefined) delete process.env.JAVA_HOME
+      else process.env.JAVA_HOME = javaHome
+      try {
+        const env = liveRunEnv()
+        const run = await runRealLiveCommand(
+          'echo "java=${JAVA_HOME-<unset>} token=${GH_TOKEN-<unset>}"',
+          process.cwd(),
+          5_000
+        )
+        expect(env.JAVA_HOME).toBe(javaHome)
+        expect('JAVA_HOME' in env).toBe(javaHome !== undefined)
+        expect(env.GH_TOKEN).toBeUndefined()
+        expect(run.output).toContain(`java=${javaHome ?? '<unset>'} token=<unset>`)
+      } finally {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
+      }
+    })
+  }
+
   it('keeps the Principal’s tick on an unverified line while its head and command are unchanged', async () => {
     const head = 'a'.repeat(40)
     const previous = readLiveRecord(

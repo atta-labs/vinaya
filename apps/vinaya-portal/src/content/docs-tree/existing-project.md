@@ -155,6 +155,26 @@ For Java, three limits apply:
 
 What `pip`, Maven and Gradle download during a task stays in a folder of that task.
 
+## Choose the Java of a task run
+
+A task run uses the Java that `JAVA_HOME` names. Set it in the terminal that starts the task or the batch, before you start it:
+
+```bash
+export JAVA_HOME=/path/to/your/jdk
+```
+
+A run that is already going keeps the value it started with. After you change it, start the task or the batch again from that terminal.
+
+The agents, the commit with your commit hooks, the push with its pre-push hook, the tests and the Test plan commands receive that value. When `JAVA_HOME` is not set, they receive none, and each tool picks a Java its own way. Putting a version first on `PATH` may not be enough: the `mvn` that Homebrew installs takes its own newest Java when `JAVA_HOME` is missing.
+
+A check you added in `vinaya.config.json` receives only what it declares, also when a commit hook runs it. For a check that runs Java, add `JAVA_HOME` to its `env` entry:
+
+```json
+"checks": {
+  "team/java-format": { "run": "./scripts/check-format.sh", "scope": "diff", "env": { "JAVA_HOME": true } }
+}
+```
+
 ## The branch rule depends on your repository
 
 A branch rule makes GitHub refuse a merge until the checks and the review have passed. Which case is yours?
