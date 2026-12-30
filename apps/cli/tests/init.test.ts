@@ -1211,6 +1211,16 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     return new Map(WORKFLOWS.map((p) => [p, asCommandWords(readFileSync(join(root, p), 'utf-8'), VENDORED_BIN)]))
   }
 
+  it('leaves no tracked hook behind when eject removes the ones it created in this layout', async () => {
+    vendorVinaya()
+    await captureStdout(() => runInit(['--yes'], makeDeps({ hookDirFor: () => '.vinaya/hooks' })))
+    expect(existsSync(join(root, '.vinaya/hooks/pre-commit'))).toBe(true)
+    await captureStdout(() => runEject(['--yes'], ejectDeps()))
+    for (const name of ['pre-commit', 'commit-msg', 'pre-push']) {
+      expect(existsSync(join(root, '.vinaya/hooks', name))).toBe(false)
+    }
+  })
+
   /**
    * One `KEY: ${{ expression }}` env line. Assembled from `SIGIL` rather than
    * written inline so the literals here carry no `${`, which reads as a broken
