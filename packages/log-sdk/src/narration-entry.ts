@@ -9,5 +9,8 @@ export {
   type NarrationKind,
   type NarrationLine,
   pauseWords,
+  plainText,
+  type PushProgressDetail,
+  pushProgressWords,
   reasonWaitsOn
 } from './narration/wording.js'

@@ -189,6 +189,7 @@ import {
 } from '@harness/workflow/tools/pre-push-ready-policy'
 import { createTestTempRun, removeTestTempRun, sweepAbandoned } from '@harness/kernel/conformance/unit/test-temp'
 import { appendLoopLogLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import { runRecorder } from '@harness/kernel/log/run-recorder'
 import { programFile, progressObserverEntry } from '@harness/workflow/tools/programs'
 import {
   appendProgressBytes,
@@ -200,6 +201,8 @@ import {
   FINAL_DRAIN_BOUND_MS,
   isBunTestCommand,
   parseTestGroupLine,
+  progressLine,
+  type ProgressMoment,
   type ProgressRecord,
   scheduledFileNamed,
   type TestGroupStart
@@ -368,9 +371,19 @@ export function progressContextOf(runDir: string): ProgressContext | null {
   return { runDir, task, logPath: loopLogPathFor(null, task, dirname(dirname(runDir))) }
 }
 
-/** Appends one progress line, timestamped like every other loop line, to the driver log. Never throws. */
-export function progressLineWriter(context: ProgressContext): (line: string) => void {
-  return (line) => appendLoopLogLine(context.logPath, `${new Date().toISOString()}  ${line}`)
+/**
+ * Writes one progress moment of this process: its line, timestamped like every other loop line, to the driver log, then
+ * its record, with the same time, to the run's Log. Never throws.
+ */
+export function progressMomentWriter(context: ProgressContext): (moment: ProgressMoment) => void {
+  return (moment) => {
+    const at = Date.now()
+    const line = progressLine(moment)
+    if (line !== null) appendLoopLogLine(context.logPath, `${new Date(at).toISOString()}  ${line}`)
+    runRecorder()
+      .handle()
+      ?.change.pushProgress({ ...moment, when: at })
+  }
 }
 
 /**
@@ -800,6 +813,10 @@ export interface SupervisedRun {
   /** Why the run was stopped before it exited on its own, or null when it did. */
   interrupted: 'cancel' | 'deadline' | null
 }
+
+/** How a finished test run ended, for its progress end record; nothing when it was stopped before it exited. */
+const testsResult = (run: SupervisedRun): { result?: 'passed' | 'failed' } =>
+  run.interrupted !== null || run.status === null ? {} : { result: run.status === 0 ? 'passed' : 'failed' }
 
 /**
  * The wrapper every supervised command runs under, as the live leader of its process group: the program table's
@@ -1868,6 +1885,7 @@ async function runRoundTestsLocked(
     const run = await withProgress(input.progress, input.worktreePath, async (dir) => {
       const stream = `round-tests-${process.pid}`
       let timer: ReturnType<typeof setInterval> | null = null
+      let result: { result?: 'passed' | 'failed' } = {}
       if (dir !== null) {
         appendProgressRecord(dir, `${stream}.ndjson`, {
           v: 1,
@@ -1883,7 +1901,7 @@ async function runRoundTestsLocked(
         timer.unref?.()
       }
       try {
-        return await child(
+        const ran = await child(
           // Every group runs, a failing one included, so the next round re-runs only what failed or never ran.
           [
             'sh',
@@ -1896,11 +1914,13 @@ async function runRoundTestsLocked(
           ],
           'round-tests run'
         )
+        result = testsResult(ran)
+        return ran
       } finally {
         if (timer !== null) clearInterval(timer)
         if (dir !== null) {
           copyCaptureTail({ capture, dir, stream, deadline: Date.now() + FINAL_DRAIN_BOUND_MS })
-          appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream })
+          appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream, ...result })
           // The capture's own folder goes when the round ends; this copy stays until the next push or round begins.
           const copy = join(dir, `${stream}.out`)
           keptLog = existsSync(copy) ? copy : null
@@ -2746,6 +2766,7 @@ export async function runExplicitCommandsLive(input: {
         if (copy !== null)
           record(`${stream}.ndjson`, { v: 1, kind: 'tests-start', stream, total: null, label: command })
         let run: SupervisedRun
+        let result: { result?: 'passed' | 'failed' } = {}
         try {
           run = await superviseChild({
             argv: ['bash', '-c', command],
@@ -2760,8 +2781,9 @@ export async function runExplicitCommandsLive(input: {
             ...(input.startDeadline ? { startDeadline: input.startDeadline } : {}),
             ...(copy !== null ? { onOutput: (chunk: string) => appendProgressBytes(copy, `${stream}.out`, chunk) } : {})
           })
+          result = testsResult(run)
         } finally {
-          if (copy !== null) record(`${stream}.ndjson`, { v: 1, kind: 'tests-end', stream })
+          if (copy !== null) record(`${stream}.ndjson`, { v: 1, kind: 'tests-end', stream, ...result })
         }
         if (run.interrupted === 'cancel') throw new ReadyGateCancelledError()
         const output = truncateAgentOutput(`${run.stdout}${run.stderr}`.trim())
@@ -3007,7 +3029,7 @@ export function liveV2Functions(input: {
       readRequiredCiLive(request, observe, input.retryRead ? { retry: input.retryRead } : {}),
     skippedForDraft: (head, check, workflow) => awaitsRunAfterDraft(head, check, workflow),
     ...(input.drafts ? draftFunctions(input.drafts, input) : {}),
-    ...(progress ? { progressLine: progressLineWriter(progress) } : {}),
+    ...(progress ? { progressMoment: progressMomentWriter(progress) } : {}),
     ...(input.log ? { log: input.log } : {}),
     ...(input.writeEvidence ? { writeEvidence: input.writeEvidence } : {})
   }

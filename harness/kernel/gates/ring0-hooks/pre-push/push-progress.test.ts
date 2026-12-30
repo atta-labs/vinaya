@@ -6,12 +6,12 @@ import {
   appendProgressBytes,
   appendProgressRecord,
   BunProgressParser,
-  checkLine,
-  ciJobLine,
-  ciStateLine,
-  ciSummaryLine,
-  commandLine,
-  commandsStartLine,
+  checkMoment,
+  ciJobMoment,
+  ciStateMoment,
+  ciSummaryMoment,
+  commandMoment,
+  commandsStartMoment,
   isProgressLine,
   PROGRESS_LINE_PREFIXES,
   plainText,
@@ -20,18 +20,33 @@ import {
   type FileProgress,
   firstFailingTest,
   PROGRESS_SUMMARY_INTERVAL_MS,
+  progressLine,
+  type ProgressMoment,
   ProgressReader,
   type ProgressRecord,
   progressMarkerText,
   resolveProgressDir,
   TestOutputParser,
-  type TestRunMoment,
   TestRunTally,
-  testFileLine,
+  testFileMoment,
   testGroupEndLine,
   testGroupStartLine,
-  testSummaryLine
+  testSummaryMoment
 } from './push-progress'
+
+/** The driver-log line each moment builder's moment reads as. */
+const spoken =
+  <Given extends unknown[]>(moment: (...given: Given) => ProgressMoment) =>
+  (...given: Given): string =>
+    progressLine(moment(...given)) ?? ''
+const checkLine = spoken(checkMoment)
+const ciJobLine = spoken(ciJobMoment)
+const ciStateLine = spoken(ciStateMoment)
+const ciSummaryLine = spoken(ciSummaryMoment)
+const commandLine = spoken(commandMoment)
+const commandsStartLine = spoken(commandsStartMoment)
+const testFileLine = spoken(testFileMoment)
+const testSummaryLine = spoken((tally: TestRunTally) => testSummaryMoment(tally, 'round'))
 
 const FIXTURES = join(import.meta.dir, 'fixtures')
 const HEADER_THEN_LONG = readFileSync(join(FIXTURES, 'bun-output-header-then-long-test.log'), 'utf8')
@@ -142,7 +157,7 @@ describe('an unnamed failure carries its error text', () => {
   it('in the progress line of a live run', () => {
     const parser = new BunProgressParser()
     const [file] = [...parser.feed(`tests/a.test.ts:\n${output.join('\n')}\n`), ...parser.closeOpen()]
-    expect(testFileLine(file as FileProgress, '1/1')).toBe(
+    expect(testFileLine(file as FileProgress, { done: 1, total: 1 })).toBe(
       'test progress: 1/1 tests/a.test.ts ✗, 0 ms — first failing test: error: hook broke'
     )
   })
@@ -194,7 +209,7 @@ describe('names from a test run never carry control characters into the driver l
       firstFailure: `breaks${String.fromCharCode(13)}${esc}]0;title${bell}\nforged line`,
       ms: 1
     }
-    const line = testFileLine(file, '1/1')
+    const line = testFileLine(file, { done: 1, total: 1 })
     expect(line).toBe(
       'test progress: 1/1 tests/ [2Ja.test.ts ✗, 1 ms — first failing test: breaks  ]0;title  forged line'
     )
@@ -210,9 +225,9 @@ describe('the wording', () => {
   it('a known total gives each file its N/M, and the 60-second line an estimate for the files left', () => {
     const tally = new TestRunTally(4)
     tally.add(pass)
-    expect(testFileLine(pass, tally.position)).toBe('test progress: 1/4 tests/a.test.ts ✓, 1.5 s')
+    expect(testFileLine(pass, tally)).toBe('test progress: 1/4 tests/a.test.ts ✓, 1.5 s')
     tally.add(fail)
-    expect(testFileLine(fail, tally.position)).toBe(
+    expect(testFileLine(fail, tally)).toBe(
       'test progress: 2/4 tests/b.test.ts ✗, 250 ms — first failing test: it breaks'
     )
     expect(testSummaryLine(tally)).toBe(
@@ -223,7 +238,7 @@ describe('the wording', () => {
   it('no total means no N/M and no estimate', () => {
     const tally = new TestRunTally(null)
     tally.add(pass)
-    expect(testFileLine(pass, tally.position)).toBe('test progress: 1 tests/a.test.ts ✓, 1.5 s')
+    expect(testFileLine(pass, tally)).toBe('test progress: 1 tests/a.test.ts ✓, 1.5 s')
     expect(testSummaryLine(tally)).toBe('test progress: 1 files done, 0 failing, 1.5 s per file')
   })
 
@@ -232,13 +247,14 @@ describe('the wording', () => {
     tally.add(pass)
     const lines = [
       checkLine('lint', 'pass', 10),
-      testFileLine(pass, tally.position),
+      testFileLine(pass, tally),
       testFileLine({ ...pass, outcome: 'interrupted' }, null),
       testSummaryLine(tally),
       commandsStartLine(2),
       commandLine('bun test', 'pass', 10),
       ciJobLine({ name: 'build', ok: true, ms: 5 }),
       ciSummaryLine({ done: 1, total: 2, failed: 0, elapsedMs: 10 }),
+      ciStateLine({ kind: 'draft-wait', check: 'CI', pr: 3 }),
       ciStateLine({ kind: 'first-red', job: 'build' }),
       ciStateLine({ kind: 'queued-without-runner', job: 'build', minutes: 3 }),
       ciStateLine({ kind: 'infrastructure-pause', detail: 'x' }),
@@ -294,9 +310,9 @@ describe('the CI job line', () => {
 })
 
 describe('the reader', () => {
-  it('records selected Bun files while the non-native hook copies its capture', () => {
+  it('hands on every moment of selected Bun files while the non-native hook copies its capture', () => {
     const { dir } = runtimeWithProgress()
-    const moments: TestRunMoment[] = []
+    const moments: ProgressMoment[] = []
     const stream = 'tests-17'
     const reader = new ProgressReader(
       dir,
@@ -329,11 +345,20 @@ describe('the reader', () => {
       ].join('\n')
     )
     reader.scan()
+    const common = { testRun: 'selected', total: 2, when: 4_000 } as const
     expect(moments).toEqual([
-      { stream, total: 2, moment: 'started' },
-      { stream, total: 2, moment: 'progress', done: 1, failed: 0 },
-      { stream, total: 2, moment: 'file_failed', file: 'b.test.ts', done: 2, failed: 1 },
-      { stream, total: 2, moment: 'progress', done: 2, failed: 1 }
+      { ...common, moment: 'started' },
+      { ...common, moment: 'file_done', file: 'a.test.ts', result: 'passed', ms: 2, done: 1 },
+      {
+        ...common,
+        moment: 'file_done',
+        file: 'other.test.ts',
+        result: 'failed',
+        ms: 1,
+        firstFailure: 'Other',
+        done: 2
+      },
+      { ...common, moment: 'file_done', file: 'b.test.ts', result: 'failed', ms: 3, firstFailure: 'B', done: 3 }
     ])
     appendProgressRecord(dir, `${stream}.ndjson`, {
       v: 1,
@@ -343,9 +368,9 @@ describe('the reader', () => {
       at: 3_000
     })
     reader.close()
+    // Only the files the hook selected count in the run's end.
     expect(moments.at(-1)).toEqual({
-      stream,
-      total: 2,
+      ...common,
       moment: 'ended',
       result: 'failed',
       done: 2,
@@ -354,10 +379,10 @@ describe('the reader', () => {
     })
   })
 
-  it('reports structured push moments alongside the original file lines', () => {
+  it('hands on each moment with its driver-log line, and the start once', () => {
     const { dir } = runtimeWithProgress()
     const lines: string[] = []
-    const moments: TestRunMoment[] = []
+    const moments: ProgressMoment[] = []
     const reader = new ProgressReader(
       dir,
       (line) => lines.push(line),
@@ -365,7 +390,7 @@ describe('the reader', () => {
       (moment) => moments.push(moment)
     )
     const stream = 'tests-1'
-    const common = { stream, total: 2 }
+    const common = { testRun: 'selected', total: 2, when: 3_000 } as const
     const start = {
       v: 1,
       kind: 'tests-start',
@@ -394,9 +419,8 @@ describe('the reader', () => {
     reader.close()
     expect(moments).toEqual([
       { ...common, moment: 'started' },
-      { ...common, moment: 'progress', done: 1, failed: 0 },
-      { ...common, moment: 'file_failed', done: 2, failed: 1, file: 'b.test.ts' },
-      { ...common, moment: 'progress', done: 2, failed: 1 },
+      { ...common, moment: 'file_done', file: 'a.test.ts', result: 'passed', ms: 2, done: 1 },
+      { ...common, moment: 'file_done', file: 'b.test.ts', result: 'failed', ms: 3, firstFailure: 'B', done: 2 },
       { ...common, moment: 'ended', done: 2, failed: 1, result: 'failed', ms: 2_000 }
     ])
     expect(lines).toEqual([
@@ -409,7 +433,7 @@ describe('the reader', () => {
     'uses the hook result %s and counts only runner records for selected files',
     (result) => {
       const { dir } = runtimeWithProgress()
-      const moments: TestRunMoment[] = []
+      const moments: ProgressMoment[] = []
       const stream = 'tests-17'
       const reader = new ProgressReader(
         dir,
@@ -454,13 +478,51 @@ describe('the reader', () => {
         ...(result ? { result } : {})
       })
       reader.close()
+      const common = { testRun: 'selected', total: 1, when: 3_000 } as const
       expect(moments).toEqual([
-        { stream, total: 1, moment: 'started' },
-        { stream, total: 1, moment: 'progress', done: 1, failed: 0 },
-        { stream, total: 1, moment: 'ended', done: 1, failed: 0, ms: 2_000, ...(result ? { result } : {}) }
+        { ...common, moment: 'started' },
+        { ...common, moment: 'ended', done: 1, failed: 0, ms: 2_000, ...(result ? { result } : {}) }
       ])
     }
   )
+
+  it('names a failing file only a round’s runner report showed, and says which command a run belongs to', () => {
+    const { dir } = runtimeWithProgress()
+    const moments: ProgressMoment[] = []
+    const reader = new ProgressReader(
+      dir,
+      () => {},
+      () => 3_000,
+      (moment) => moments.push(moment)
+    )
+    const start = (stream: string, total: number | null, label: string) =>
+      appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-start', stream, total, label, at: 1_000 })
+    start('round-tests-4', 2, 'round tests')
+    appendProgressBytes(
+      dir,
+      'round-tests-4.out',
+      [
+        testGroupStartLine({ group: 'g', runner: 'vitest', cwd: '.', tests: ['a.test.ts', 'b.test.ts'] }),
+        testGroupEndLine({ group: 'g', executed: ['a.test.ts'], failed: ['b.test.ts'] }),
+        ''
+      ].join('\n')
+    )
+    reader.close()
+    const round = { testRun: 'round', total: 2, done: 1, failed: 1, when: 3_000 } as const
+    expect(moments).toEqual([
+      { moment: 'started', testRun: 'round', total: 2, when: 3_000 },
+      { ...round, moment: 'file_failed', file: 'b.test.ts' },
+      { ...round, moment: 'ended', ms: 2_000 }
+    ])
+    moments.length = 0
+    start('cmd-0', null, 'bun test a.test.ts')
+    reader.close()
+    const command = { testRun: 'command', command: 'bun test a.test.ts', when: 3_000 } as const
+    expect(moments).toEqual([
+      { ...command, moment: 'started' },
+      { ...command, moment: 'ended', done: 0, failed: 0, ms: 2_000 }
+    ])
+  })
 
   it('writes each closed file as it appears, and the 60-second line only while the run is open', () => {
     const { dir } = runtimeWithProgress()

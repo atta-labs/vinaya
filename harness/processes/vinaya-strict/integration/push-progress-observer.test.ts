@@ -13,20 +13,20 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ChangePushProgress } from '@attalabs/vinaya-log-sdk/writer'
+import { ATTRIBUTE_NAMES as A } from '@attalabs/vinaya-log-sdk/catalogue'
+import { createFolderSource, createReader } from '@attalabs/vinaya-log-sdk/reader'
 import {
   appendProgressBytes,
   appendProgressRecord,
   beginProgressSession,
   PROGRESS_MARKER,
-  type startProgressObserver,
-  testGroupEndLine,
-  testGroupStartLine
+  type startProgressObserver
 } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { withV2DevTools, stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
 import { progressObserverEntry } from '../tools/programs'
+import { emptyRecordMemory, translateRecord } from '../tools/record-lines'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
-import { spawnBudgetedAsync, spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 /**
  * A file this test runs or copies, never a tree it reads: the only directories it lists are its own registry and
@@ -92,93 +92,136 @@ const runDir = () => join(base, 'runtime', 'engine-runs', String(TASK))
 const logPath = () => join(base, 'runtime', 'tasks-execution', String(TASK), 'output', 'driver.log')
 const driverLog = () => (existsSync(logPath()) ? readFileSync(logPath(), 'utf8') : '')
 
-it.each([2, 9, 60])(
-  'records bounded tenths and named failures for a live push with %i failing files',
-  async (failures) => {
-    const dir = join(runDir(), 'progress')
-    mkdirSync(dir, { recursive: true })
-    const stream = 'tests-42'
-    const total = 584
-    const selected = Array.from({ length: total }, (_, i) => `tests/${i}.test.ts`)
-    appendProgressRecord(dir, `${stream}.ndjson`, {
-      v: 1,
-      kind: 'tests-start',
-      stream,
-      total,
-      label: 'selected tests',
-      selected
-    })
-    const batch = failures === 2 ? 0 : 200
-    const output = Array.from(
-      selected.slice(batch),
-      (file, i) => `${file}:\n(${i + batch < failures ? 'fail' : 'pass'}) Result [1ms]\n`
-    ).join('')
-    const report =
-      batch > 0
-        ? [
-            testGroupStartLine({ group: 'batch', runner: 'bun', cwd: '.', tests: selected.slice(0, batch) }),
-            testGroupEndLine({
-              group: 'batch',
-              executed: selected.slice(0, batch),
-              failed: selected.slice(0, failures)
-            }),
-            ''
-          ].join('\n')
-        : ''
-    appendProgressBytes(dir, `${stream}.out`, `${output}Ran ${total} tests across ${total} files.\n${report}`)
-    const groups = batch > 0 ? [selected.slice(0, batch), selected.slice(batch)] : selected.map((file) => [file])
-    for (const executed of groups) {
+/**
+ * Runs the real observer program over the progress directory, with a run id and no injected callback, until the driver
+ * log holds `until`; then `finish` writes what ends the run and the observer is stopped as the driver stops it.
+ * Returns the driver log's words and the records the run's local Log holds, each with the words a follower shows.
+ */
+async function observed(until: string, finish: () => void = () => {}) {
+  const home = join(base, 'home')
+  const cwd = join(base, 'checkout')
+  mkdirSync(home, { recursive: true })
+  mkdirSync(cwd, { recursive: true })
+  // The program's own clock runs a hundred times faster, so its 60-second lines come within a second.
+  const clock = join(base, 'fast-clock.ts')
+  writeFileSync(clock, 'const real = Date.now\nconst start = real()\nDate.now = () => start + (real() - start) * 100\n')
+  const observer = spawn(
+    process.execPath,
+    ['--preload', clock, OBSERVER, progressDir(), logPath(), String(process.pid)],
+    {
+      cwd,
+      env: { ...childEnv(), HOME: home, VINAYA_RUN_ID: 'observed-run', VINAYA_TASK: String(TASK), VINAYA_REPO: 'o/r' },
+      stdio: 'ignore'
+    }
+  )
+  const exited = new Promise<void>((resolve) => observer.on('exit', () => resolve()))
+  const budget = setTimeout(() => observer.kill('SIGKILL'), 20_000)
+  const deadline = Date.now() + 15_000
+  while (!driverLog().includes(until) && Date.now() < deadline) await Bun.sleep(25)
+  expect(driverLog()).toContain(until)
+  finish()
+  observer.kill('SIGTERM')
+  await exited
+  clearTimeout(budget)
+  const folder = join(base, 'runtime', 'logs', 'o-r')
+  const { records } = await createReader(createFolderSource({ folder, runId: 'observed-run', home }), {
+    home,
+    patience: 1,
+    firstSequence: 1
+  }).pull()
+  const recorded = records.map((record) => {
+    const line = translateRecord(emptyRecordMemory(), record).translation?.line
+    return { attributes: record.attributes, words: line?.kind === 'primary' ? line.words : '' }
+  })
+  const said = driverLog()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.slice(line.indexOf('  ') + 2))
+  return { said, recorded }
+}
+const progressDir = () => join(runDir(), 'progress')
+
+describe('the run’s local Log holds what the driver log says', () => {
+  it.each([
+    ['a push’s selected tests', 'tests-42', 'selected', 'selected tests', 'Push tests'],
+    ['a round’s tests', 'round-tests-42', 'round', 'round tests', 'Round tests'],
+    ['an explicit command’s test files', 'cmd-0', 'command', 'bun test ./tests', 'Command tests']
+  ])(
+    'every line of %s, with its start and its end',
+    async (_name, stream, testRun, label, title) => {
+      const dir = progressDir()
+      mkdirSync(dir, { recursive: true })
+      const selected = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts']
+      const total = testRun === 'command' ? null : 3
       appendProgressRecord(dir, `${stream}.ndjson`, {
         v: 1,
-        kind: 'tests-group',
+        kind: 'tests-start',
         stream,
-        executed,
-        failed: executed.filter((file) => selected.indexOf(file) < failures)
+        total,
+        label,
+        ...(testRun === 'selected' ? { selected, source: 'capture' as const } : {})
       })
-    }
-    const child = spawnBudgetedAsync(
-      [
-        process.execPath,
-        '-e',
-        `
-      import { observePushProgress } from ${JSON.stringify(OBSERVER)}
-      await observePushProgress(${JSON.stringify([dir, logPath(), String(process.pid)])},
-        (progress) => {
-          console.log(JSON.stringify(progress))
-          if (progress.moment === 'ended') setTimeout(() => process.kill(process.pid, 'SIGTERM'), 0)
-        })
-    `
-      ],
-      { env: childEnv() },
-      12_000
-    )
-    const finalFile = `test progress: ${total - batch}/584 tests/583.test.ts ✓, 1 ms`
-    try {
-      const deadline = Date.now() + 8_000
-      while (!driverLog().includes(finalFile) && Date.now() < deadline) await Bun.sleep(25)
-      expect(driverLog()).toContain(finalFile)
-    } finally {
-      appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream, result: 'failed' })
-    }
-    const result = await child
-    expect(result.status).toBe(0)
-    const events = result.stdout
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line) as ChangePushProgress)
-    const names = events.filter((e) => e.moment === 'file_failed').map((e) => e.file)
-    expect(events).toHaveLength(12 + Math.min(failures, 9))
-    expect(events[0]).toMatchObject({ moment: 'started', total })
-    expect(events.filter((e) => e.moment === 'progress').map((e) => e.done)).toEqual(
-      Array.from({ length: 10 }, (_, i) => Math.ceil((total * (i + 1)) / 10))
-    )
-    expect(names).toEqual(selected.slice(0, Math.min(failures, 9)))
-    expect(events.at(-1)).toMatchObject({ moment: 'ended', done: total, failed: failures, result: 'failed' })
-    expect(events.every((event) => event.pushId === events[0]?.pushId)).toBe(true)
-    expect(driverLog().split('\n').filter(Boolean)).toHaveLength(total - batch)
-  },
-  20_000
-)
+      appendProgressBytes(
+        dir,
+        `${stream}.out`,
+        [
+          'tests/a.test.ts:',
+          '(pass) one [2.00ms]',
+          'tests/b.test.ts:',
+          '(fail) two breaks [4.00ms]',
+          'tests/c.test.ts:',
+          ''
+        ].join('\n')
+      )
+      const { said, recorded } = await observed(' files done, ', () =>
+        appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream, result: 'failed' })
+      )
+      const of = total === null ? '' : '/3'
+      const left = total === null ? '' : ', about 3 ms left for 1 files'
+      expect([...new Set(said)]).toEqual([
+        `test progress: 1${of} tests/a.test.ts ✓, 2 ms`,
+        `test progress: 2${of} tests/b.test.ts ✗, 4 ms — first failing test: two breaks`,
+        `test progress: 2${of} files done, 1 failing, 0.0 s per file${left}`,
+        'test progress: tests/c.test.ts interrupted — outcome unknown'
+      ])
+      // The start and the end are the Log's alone; every line between them is the driver log's own.
+      expect(recorded.slice(1, -1).map((record) => record.words)).toEqual(said)
+      expect(recorded[0]?.words).toBe(total === null ? `${title} started.` : `${title} started: 3 files.`)
+      expect(recorded.at(-1)?.words).toStartWith(`${title} failed: 2 files, 1 failing in `)
+      expect(new Set(recorded.map((record) => record.attributes[A.changeTestRun]))).toEqual(new Set([testRun]))
+      expect(new Set(recorded.map((record) => record.attributes[A.changePushId])).size).toBe(1)
+    },
+    30_000
+  )
+
+  it('every lint, typecheck, check, commands-start and command line', async () => {
+    const dir = progressDir()
+    mkdirSync(dir, { recursive: true })
+    const check = (file: string, name: string, outcome: 'pass' | 'fail' | 'skip' | 'error' | 'timeout', ms: number) =>
+      appendProgressRecord(dir, file, { v: 1, kind: 'check', name, outcome, ms })
+    check('a.ndjson', 'lint', 'pass', 1_500)
+    check('a.ndjson', 'typecheck', 'fail', 61_000)
+    check('a.ndjson', 'doc-claims', 'skip', 0)
+    check('a.ndjson', 'surface', 'error', 5)
+    check('a.ndjson', 'slow', 'timeout', 5)
+    appendProgressRecord(dir, 'b.ndjson', { v: 1, kind: 'commands-start', count: 2 })
+    appendProgressRecord(dir, 'b.ndjson', { v: 1, kind: 'command', command: 'bun test a', outcome: 'pass', ms: 900 })
+    appendProgressRecord(dir, 'b.ndjson', { v: 1, kind: 'command', command: 'bun b', outcome: 'reused', ms: 0 })
+    const { said, recorded } = await observed('bun b')
+    expect(said).toEqual([
+      'push progress: check lint ✓, 1.5 s',
+      'push progress: check typecheck ✗, 1 min 01 s',
+      'push progress: check doc-claims skipped, 0 ms',
+      'push progress: check surface ✗ error, 5 ms',
+      'push progress: check slow ✗ timed out, 5 ms',
+      'ready push: running 2 explicit Test Plan commands',
+      'command progress: ✓, 900 ms: bun test a',
+      'command progress: ✓ receipt reused, 0 ms: bun b'
+    ])
+    expect(recorded.map((record) => record.words)).toEqual(said)
+  }, 30_000)
+})
+
 const git = (cwd: string, ...args: string[]) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)

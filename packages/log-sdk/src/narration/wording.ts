@@ -534,39 +534,206 @@ export function changePushedLine(result: string | null): NarrationLine {
   return line('information', 'The work was pushed.')
 }
 
-export function changePushProgressLine(d: {
-  moment: string | null
-  total: number | null
-  done: number | null
-  failed: number | null
-  file: string | null
-  result: string | null
-  ms: unknown
-}): NarrationLine {
-  const files = (count: number): string => `${count} file${count === 1 ? '' : 's'}`
+/**
+ * What one progress moment of a change says, as plain values: the fields `log.change.pushProgress` records. A field the
+ * moment does not know is absent or `null`.
+ */
+export type PushProgressDetail = {
+  moment?: string | null
+  testRun?: string | null
+  total?: number | null
+  done?: number | null
+  failed?: number | null
+  file?: string | null
+  result?: string | null
+  firstFailure?: string | null
+  ms?: number | null
+  averageMs?: number | null
+  leftMs?: number | null
+  check?: string | null
+  command?: string | null
+  commands?: number | null
+  job?: string | null
+  ciState?: string | null
+  queuedMinutes?: number | null
+  detail?: string | null
+  change?: string | null
+  running?: readonly string[] | null
+  runningCount?: number | null
+}
+
+/**
+ * A name from a test run, a check or a command as one plain line: every C0 and C1 control character (an escape
+ * sequence's introducer, a carriage return, a newline) and every line or paragraph separator becomes a space, so nothing a test or a check names can drive
+ * the terminal that shows it or split one line into two.
+ */
+export function plainText(text: string): string {
+  let out = ''
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    out += code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029 ? ' ' : char
+  }
+  return out
+}
+
+/** `850 ms`, `12.3 s`, `4 min 05 s`; `?` for a duration that is not known. */
+function spanOfTime(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '?'
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
+  const total = Math.round(ms / 1000)
+  return `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, '0')} s`
+}
+
+/** How a finished check or command reads, by its result. A result absent here reads as its own word. */
+const RESULT_MARKS: Record<string, string> = {
+  passed: '✓',
+  failed: '✗',
+  error: '✗ error',
+  timeout: '✗ timed out',
+  reused: '✓ receipt reused'
+}
+
+const resultMark = (result: string | null | undefined): string => {
+  const known = result ?? ''
+  return Object.hasOwn(RESULT_MARKS, known) ? (RESULT_MARKS[known] as string) : plainText(known)
+}
+
+const firstFailing = (d: PushProgressDetail): string =>
+  d.firstFailure
+    ? ` — first failing test: ${d.file && d.job ? `${plainText(d.file)}: ` : ''}${plainText(d.firstFailure)}`
+    : ''
+
+function testFileWords(d: PushProgressDetail): string {
+  const name = plainText(d.file ?? '')
+  if (d.result === 'interrupted') return `test progress: ${name} interrupted — outcome unknown`
+  const done = d.done ?? null
+  const at = done === null ? '' : `${done}${typeof d.total === 'number' ? `/${d.total}` : ''} `
+  return `test progress: ${at}${name} ${d.result === 'passed' ? '✓' : '✗'}, ${spanOfTime(d.ms)}${firstFailing(d)}`
+}
+
+/**
+ * A test run's periodic line: files done (of the total when known), failures so far, the average per file and, only
+ * with a known total, the estimated time left for the files left. It never names a current file.
+ */
+function testSummaryWords(d: PushProgressDetail): string {
+  const done = d.done ?? 0
+  const total = typeof d.total === 'number' ? d.total : null
+  const average = typeof d.averageMs === 'number' ? d.averageMs : null
+  const avg = average === null ? 'no file finished yet' : `${(average / 1000).toFixed(1)} s per file`
+  let left = ''
+  if (total !== null) {
+    const remaining = Math.max(0, total - done)
+    left =
+      average === null ? `, ${remaining} files left` : `, about ${spanOfTime(d.leftMs)} left for ${remaining} files`
+  }
+  return `test progress: ${done}${total === null ? '' : `/${total}`} files done, ${d.failed ?? 0} failing, ${avg}${left}`
+}
+
+/**
+ * One CI job that completed. A job that ended neither passed nor failed (`skipped`, `neutral`) is named by that
+ * conclusion, with no mark and no duration: it never reads as a pass.
+ */
+function ciJobWords(d: PushProgressDetail): string {
+  const job = plainText(d.job ?? '')
+  if (d.result !== 'passed' && d.result !== 'failed') return `CI progress: ${job} ${plainText(d.result ?? '')}`
+  const took = typeof d.ms === 'number' ? spanOfTime(d.ms) : 'duration unknown'
+  return `CI progress: ${job} ${resultMark(d.result)}, ${took}${firstFailing(d)}`
+}
+
+/** A state a CI wait reached. */
+function ciStateWords(d: PushProgressDetail): string {
+  const job = plainText(d.job ?? '')
+  const detail = plainText(d.detail ?? '')
+  switch (d.ciState) {
+    case 'draft-wait':
+      return `CI progress: waiting for ${job} on draft pull request #${plainText(d.change ?? '')}`
+    case 'queued-without-runner':
+      return `CI progress: ${job} queued ${d.queuedMinutes ?? '?'} min without a runner`
+    case 'first-red':
+      return `CI progress: first red job: ${job}`
+    case 'infrastructure-pause':
+      return `CI progress: paused for an infrastructure failure: ${detail}`
+    case 'poll-budget':
+      return `CI progress: still pending when the poll budget ran out: ${detail}`
+    case 'execution-ceiling':
+      return `CI progress: execution ceiling reached: ${detail}`
+    default:
+      return `CI progress: ${plainText(d.ciState ?? 'state recorded')}`
+  }
+}
+
+/** A CI wait's periodic line: the jobs still running are named as given, and the rest of their count is said. */
+function ciSummaryWords(d: PushProgressDetail): string {
+  const elapsed = `${spanOfTime(d.ms)} elapsed`
+  if (d.ciState === 'no-run') return `CI progress: no run has started, ${elapsed}`
+  const running = d.running ?? []
+  const more = (d.runningCount ?? running.length) - running.length
+  const still =
+    running.length === 0 ? '' : `, running: ${running.map(plainText).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+  return `CI progress: ${d.done ?? 0}/${d.total ?? 0} jobs done, ${d.failed ?? 0} failing, ${elapsed}${still}`
+}
+
+/**
+ * The words of a progress moment a live run also writes as a line of its own; `null` for a moment only the Log holds
+ * (a test run's start and end, a failing file no line named). The writer of those lines and every reader of the
+ * records take the words from here, so both read the same.
+ */
+export function pushProgressWords(d: PushProgressDetail): string | null {
+  switch (d.moment) {
+    case 'file_done':
+      return testFileWords(d)
+    case 'progress':
+      // A record with no test run named comes from a writer that recorded counts at tenths of a push, never a line.
+      return d.testRun ? testSummaryWords(d) : null
+    case 'check_done':
+      return `push progress: check ${plainText(d.check ?? '')} ${resultMark(d.result)}, ${spanOfTime(d.ms)}`
+    case 'commands_started':
+      return `ready push: running ${d.commands ?? 0} explicit Test Plan command${d.commands === 1 ? '' : 's'}`
+    case 'command_done':
+      return `command progress: ${resultMark(d.result)}, ${spanOfTime(d.ms)}: ${plainText(d.command ?? '')}`
+    case 'ci_job_done':
+      return ciJobWords(d)
+    case 'ci_state':
+      return ciStateWords(d)
+    case 'ci_progress':
+      return ciSummaryWords(d)
+    default:
+      return null
+  }
+}
+
+/** The tests a test run's start and end speak of; a record that names no run is a push's. */
+const TEST_RUN_WORDS: Record<string, string> = { round: 'Round test', command: 'Command test' }
+
+export function changePushProgressLine(d: PushProgressDetail): NarrationLine {
+  const words = pushProgressWords(d)
+  if (words !== null) return line('working', words)
+  const test = (d.testRun ? TEST_RUN_WORDS[d.testRun] : undefined) ?? 'Push test'
+  const total = d.total ?? null
+  const count = d.done ?? null
+  const files = (n: number): string => `${n} file${n === 1 ? '' : 's'}`
   switch (d.moment) {
     case 'started':
-      return line('starting', d.total === null ? 'Push tests started.' : `Push tests started: ${files(d.total)}.`)
+      return line('starting', total === null ? `${test}s started.` : `${test}s started: ${files(total)}.`)
     case 'file_failed': {
       const file = d.file?.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
-      return line('failed', file ? `Push test failed: ${file}.` : 'A push test failed.')
+      return line('failed', file ? `${test} failed: ${file}.` : `A ${test.toLowerCase()} failed.`)
     }
     case 'progress': {
-      const done = d.done === null ? '' : d.total === null ? `${files(d.done)} done` : `${d.done}/${d.total} done`
-      const counts = [done, d.failed === null ? '' : `${d.failed} failing`].filter(Boolean).join(', ')
-      return line('working', counts ? `Push tests ${counts}.` : 'Push tests running.')
+      const done = count === null ? '' : total === null ? `${files(count)} done` : `${count}/${total} done`
+      const counts = [done, typeof d.failed === 'number' ? `${d.failed} failing` : ''].filter(Boolean).join(', ')
+      return line('working', counts ? `${test}s ${counts}.` : `${test}s running.`)
     }
     case 'ended': {
       const result = d.result === 'passed' || d.result === 'failed' ? d.result : 'ended'
-      const count = d.done ?? d.total
+      const ran = count ?? total
       const took = duration(d.ms)
-      const tally = [count === null ? '' : files(count), d.failed ? `${d.failed} failing` : '']
-        .filter(Boolean)
-        .join(', ')
+      const tally = [ran === null ? '' : files(ran), d.failed ? `${d.failed} failing` : ''].filter(Boolean).join(', ')
       const summary = [tally, took === null ? '' : `in ${took}`].filter(Boolean).join(' ')
       return line(
         result === 'passed' ? 'done' : result === 'failed' ? 'failed' : 'information',
-        summary ? `Push tests ${result}: ${summary}.` : `Push tests ${result}.`
+        summary ? `${test}s ${result}: ${summary}.` : `${test}s ${result}.`
       )
     }
     default:

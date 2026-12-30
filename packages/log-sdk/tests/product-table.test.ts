@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ALL_ATTRIBUTE_NAMES, ALL_EVENT_NAMES, isSpanName } from '../src/contract/catalogue.js'
@@ -433,9 +433,23 @@ const ROWS: Row[] = [
       'vinaya.change.tests_picked',
       'vinaya.change.tests_done',
       'vinaya.change.tests_failed',
+      'vinaya.change.test_run',
       'vinaya.change.test_file',
       'vinaya.result',
-      'vinaya.change.push_ms'
+      'vinaya.change.first_failure',
+      'vinaya.change.push_ms',
+      'vinaya.change.average_ms',
+      'vinaya.change.left_ms',
+      'vinaya.checks.name',
+      'vinaya.change.command',
+      'vinaya.change.commands',
+      'vinaya.change.ci_job',
+      'vinaya.change.ci_state',
+      'vinaya.change.queued_minutes',
+      'vinaya.reason',
+      'vinaya.change.id',
+      'vinaya.change.jobs_running',
+      'vinaya.change.jobs_running_count'
     ],
     setup: run,
     call: (h) =>
@@ -445,9 +459,23 @@ const ROWS: Row[] = [
         total: 20,
         done: 20,
         failed: 1,
+        testRun: 'selected',
         file: 'tests/example.test.ts',
         result: 'failed',
-        ms: 5000
+        firstFailure: 'adds up',
+        ms: 5000,
+        averageMs: 250,
+        leftMs: 0,
+        check: 'lint',
+        command: 'bun test',
+        commands: 2,
+        job: 'build',
+        ciState: 'first-red',
+        queuedMinutes: 10,
+        detail: 'pending',
+        change: '7',
+        running: ['build'],
+        runningCount: 1
       })
   },
   {
@@ -745,6 +773,35 @@ test('the handle has exactly the functions of the table besides its own lifecycl
   const subjectFns = written.filter((n) => n.startsWith('log.') && !n.startsWith('log.settings.'))
   expect(subjectFns.sort()).toEqual([...names].sort())
   expect(written.filter((n) => !n.startsWith('log.')).sort()).toEqual(lifecycle.sort())
+})
+
+test('a CI wait’s progress counts jobs, and the specs name every progress moment and attribute', () => {
+  const t = harness()
+  t.handle.change.pushProgress({ moment: 'ci_progress', total: 6, done: 2, failed: 1, ms: 60_000 })
+  expect(t.logs.getFinishedLogRecords()[0]?.attributes).toMatchObject({
+    'vinaya.change.jobs_total': 6,
+    'vinaya.change.jobs_done': 2,
+    'vinaya.change.jobs_failed': 1
+  })
+  const specs = readFileSync(join(import.meta.dir, '..', 'specs', 'log-sdk.md'), 'utf8')
+  const row = specs.split('\n').find((line) => line.startsWith('| `log.change.pushProgress`')) ?? ''
+  const moments = [
+    'started',
+    'file_done',
+    'file_failed',
+    'progress',
+    'ended',
+    'check_done',
+    'commands_started',
+    'command_done',
+    'ci_job_done',
+    'ci_state',
+    'ci_progress'
+  ]
+  for (const moment of moments) expect(row).toContain(`\`${moment}\``)
+  const fields = ROWS.find((r) => r.row === 'log.change.pushProgress')?.fields ?? []
+  const jobs = ['vinaya.change.jobs_total', 'vinaya.change.jobs_done', 'vinaya.change.jobs_failed']
+  for (const field of [...fields, ...jobs]) expect(row).toContain(`\`${field}\``)
 })
 
 test('a merged change is linked to the run trace and takes its own time', () => {

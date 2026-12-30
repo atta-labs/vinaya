@@ -4,7 +4,7 @@ import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk
 import { createFolderSource, createReader, type OtelRecord, type ReaderUpdate } from '@attalabs/vinaya-log-sdk/reader'
 import { CUSTOM_TEXT_MAX_LENGTH } from '@attalabs/vinaya-log-sdk/custom'
 import { redact } from '@attalabs/vinaya-log-sdk/contract'
-import { isProgressLine, plainText } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
+import { isProgressLine } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
 import { lookupRole, registeredRoles } from '@harness/kernel/log/roles.js'
 import type { Role } from '@harness/kernel/log/schema.js'
 import {
@@ -17,13 +17,6 @@ import {
 import { emptyRecordMemory, rememberAgent, terminalText, translateRecord } from './record-lines.js'
 
 type RunReader = { pull: () => Promise<ReaderUpdate> }
-
-/** A push summary that the follower can defer until the next Log poll. */
-export function isTaggedPushSummary(line: DriverLogLine): boolean {
-  return (
-    line.kind === 'runner' && line.pushId !== undefined && /^test progress: \d+(?:\/\d+)? files done, /.test(line.text)
-  )
-}
 
 /**
  * Follow each matching run from the beginning, keeping its reader across polls.
@@ -135,6 +128,46 @@ function inTimeOrder(first: DriverLogLine[], second: DriverLogLine[]): DriverLog
 const word = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined)
 const timeOf = (record: OtelRecord): number => Number(BigInt(record.time) / 1_000_000n)
 
+type Runner = Extract<DriverLogLine, { kind: 'runner' }>
+
+/** Progress lines already shown, by their time in milliseconds; each stands for one copy still to come. */
+type ShownLines = Map<number, string[]>
+
+function noteShown(shown: ShownLines, at: number, words: string): void {
+  const same = shown.get(at)
+  if (same) same.push(words)
+  else shown.set(at, [words])
+}
+
+/** Takes one shown line of that time out, if one matches: a line shown once covers one copy of it, never two. */
+function takeShown(shown: ShownLines, at: number, matches: (words: string) => boolean): boolean {
+  const same = shown.get(at)
+  const index = same?.findIndex(matches) ?? -1
+  if (!same || index < 0) return false
+  same.splice(index, 1)
+  if (same.length === 0) shown.delete(at)
+  return true
+}
+
+/**
+ * Whether a driver-log progress line and a record's words are the same line. The Log redacts what it records and cuts
+ * a long text, ending it with `…`, so the driver's words are redacted the same way and a cut matches what it left out.
+ */
+function sameProgress(driver: string, recorded: string): boolean {
+  const full = redact(driver, homedir())
+  if (full === recorded) return true
+  if (recorded.length < CUSTOM_TEXT_MAX_LENGTH - 1) return false
+  const parts = recorded.split('…')
+  const last = parts.pop() ?? ''
+  let from = 0
+  for (const [index, part] of parts.entries()) {
+    const found = full.indexOf(part, from)
+    if (found < 0 || (index === 0 && found !== 0)) return false
+    from = found + part.length
+  }
+  return parts.length > 0 && full.length - last.length >= from && full.endsWith(last)
+}
+
 type Primary = Extract<DriverLogLine, { kind: 'primary' }>
 type Step = { call: string; line: Primary }
 type Detail = { at: number; call?: string; label: string; text: string; poll: number }
@@ -173,31 +206,11 @@ export function createRecordFollow(options: FollowViewOptions) {
   )
   let stepRecordsSeen = false
   let waitingSteps: { step: Step; poll: number }[] = []
-  const recordedPushes = new Set<string>()
-  const shownFailures = new Map<string, Set<string>>()
-  let waitingProgress: Extract<DriverLogLine, { kind: 'runner' }>[] = []
-
-  function rememberFallback(line: Extract<DriverLogLine, { kind: 'runner' }>): void {
-    if (!line.pushId) return
-    const file =
-      /^test progress: \d+(?:\/\d+)? (.+) ✗, (?:\?|[\d.]+ (?:ms|s|min \d+ s))(?: — first failing test: .*|$)/.exec(
-        line.text
-      )?.[1]
-    if (!file) return
-    const seen = shownFailures.get(line.pushId) ?? new Set()
-    seen.add(redact(file.replace(/^\.\//, ''), homedir()))
-    shownFailures.set(line.pushId, seen)
-  }
-
-  function alreadyShown(pushId: string, file: string | undefined): boolean {
-    if (!file) return false
-    const seen = shownFailures.get(pushId)
-    if (!seen) return false
-    const path = plainText(file)
-    if (seen.has(path)) return true
-    if (path.length < CUSTOM_TEXT_MAX_LENGTH - 1 || !path.endsWith('…')) return false
-    return [...seen].some((name) => name.length > CUSTOM_TEXT_MAX_LENGTH && name.startsWith(path.slice(0, -1)))
-  }
+  // A progress moment is a driver-log line and a record of the same time and words. Whichever is read first is shown;
+  // the other is then recognized and left out.
+  const shownDriverLines: ShownLines = new Map()
+  const shownRecords: ShownLines = new Map()
+  let waitingProgress: Runner[] = []
 
   function driverStep(line: Primary): Step | undefined {
     const call = word(line.meta.call)
@@ -283,14 +296,18 @@ export function createRecordFollow(options: FollowViewOptions) {
   }
 
   return {
-    /** `through` is the newest driver-log time already printed as narration: records at or before it are not printed again. */
+    /**
+     * `through` is the newest driver-log time already printed as narration: records at or before it are not printed
+     * again. `printedLines` is how many of `rawDetails`, from the first, were printed: a progress record is left out
+     * only when its own line is among them, whatever its time.
+     */
     render(
       update: Pick<ReaderUpdate, 'records' | 'gaps'>,
       rawDetails: readonly string[],
       now: Date,
       backlog: boolean,
       through = Number.NEGATIVE_INFINITY,
-      deferredSummaries: ReadonlySet<string> = new Set()
+      printedLines = 0
     ) {
       const lines: DriverLogLine[] = update.gaps.map((gap) => ({
         kind: 'runner',
@@ -303,35 +320,31 @@ export function createRecordFollow(options: FollowViewOptions) {
       poll += 1
       const printed: DriverLogLine[] = []
       const narrated: DriverLogLine[] = []
-      const driverProgress: Extract<DriverLogLine, { kind: 'runner' }>[] = []
-      for (const text of rawDetails) {
+      const driverProgress: Runner[] = []
+      for (const [index, text] of rawDetails.entries()) {
         const line = parseDriverLogLine(text)
         if (line.kind !== 'runner') continue
         // No record carries a refusal's words, so they are shown from the driver log, as the progress lines are.
         if (!isProgressLine(line.text) && !line.text.startsWith(REFUSAL_WORDS_PREFIX)) continue
-        if (line.at > through || deferredSummaries.has(text)) driverProgress.push(line)
-        else rememberFallback(line)
+        if (index >= printedLines) driverProgress.push(line)
+        else if (isProgressLine(line.text)) noteShown(shownDriverLines, line.at, line.text)
       }
       for (const record of update.records) {
-        const pushId = word(record.attributes[A.changePushId])
-        const pushProgress =
-          record.name === E.changePushProgress && record.attributes[A.provenance] !== 'reported' && pushId
-        if (pushProgress) {
-          recordedPushes.add(pushProgress)
-          if (
-            record.attributes[A.changePushMoment] === 'file_failed' &&
-            alreadyShown(pushProgress, word(record.attributes[A.changeTestFile]))
-          )
-            continue
-        }
         const translated = translate(record)
         if (!translated) continue
         if (translated.step) stepRecordsSeen = true
-        if (!pushProgress && timeOf(record) <= through) {
-          printed.push(translated.line)
+        const { line } = translated
+        if (record.name === E.changePushProgress && record.attributes[A.provenance] !== 'reported') {
+          if (line.kind === 'primary' && isProgressLine(line.words)) {
+            const { at, words } = line
+            if (takeShown(shownDriverLines, at, (driver) => sameProgress(driver, words))) continue
+            noteShown(shownRecords, at, words)
+          }
+        } else if (timeOf(record) <= through) {
+          printed.push(line)
           continue
         }
-        narrated.push(translated.line)
+        narrated.push(line)
         if (translated.step) steps.push(translated.step)
       }
       // Lines the driver-log view already printed still feed the stage and open actions, but print nothing.
@@ -345,20 +358,17 @@ export function createRecordFollow(options: FollowViewOptions) {
         )
       )
       lines.unshift(...attachDetails(rawDetails, steps, through))
-      // Give the Log one poll to catch up with a tagged line. When records arrive, switch to them and skip
-      // only a failing file the fallback already printed.
+      // A live progress line waits one poll for its record; with none by then it is shown from the driver log.
       const progress: DriverLogLine[] = []
-      const pendingProgress = waitingProgress
+      const waited = waitingProgress
       waitingProgress = []
-      for (const line of pendingProgress) {
-        if (line.pushId && !recordedPushes.has(line.pushId)) {
-          rememberFallback(line)
+      for (const [index, line] of [...waited, ...driverProgress].entries()) {
+        if (!isProgressLine(line.text)) progress.push(line)
+        else if (takeShown(shownRecords, line.at, (words) => sameProgress(line.text, words))) continue
+        else if (backlog || index < waited.length) {
+          noteShown(shownDriverLines, line.at, line.text)
           progress.push(line)
-        }
-      }
-      for (const line of driverProgress) {
-        if (!line.pushId) progress.push(line)
-        else if (!recordedPushes.has(line.pushId)) waitingProgress.push(line)
+        } else waitingProgress.push(line)
       }
       if (progress.length > 0) {
         const trailing = lines.filter((line) => line.kind === 'step-detail')

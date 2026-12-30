@@ -1,8 +1,9 @@
 /**
  * Live progress of the pushes, test runs and CI wait a version-2 run waits on: the one module that defines the
  * progress record, the reserved progress directory under the task's run directory, the closed-block rule for Bun's
- * test output, the runner-group lines that limit a native run's count to its scheduled files, and the wording of
- * every progress line the driver log receives.
+ * test output, the runner-group lines that limit a native run's count to its scheduled files, and the moment behind
+ * every progress line the driver log receives. A moment is what the run's Log records too, and its words come from the
+ * Log's own narration, so a line and its record always say the same.
  *
  * Progress is narration, never authority. Nothing reads a record as evidence that a check, a test or a push passed:
  * no grant, skip, success, Evidence entry or test-run receipt is derived from it. Every writer is best-effort and
@@ -18,7 +19,7 @@
  * environment or from the marker.
  *
  * **Reader** — the progress observer (`push-progress-observer.ts`), a separate process the driver starts before each
- * push or explicit-command run, which tails the directory into the driver log.
+ * push, round of tests or explicit-command run, which tails the directory into the driver log and the run's Log.
  */
 import {
   closeSync,
@@ -40,6 +41,8 @@ import {
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
+import { plainText, pushProgressWords } from '@attalabs/vinaya-log-sdk/narration'
+import type { ChangePushProgress } from '@attalabs/vinaya-log-sdk/writer'
 import { gitPath } from './pre-push-failed-tests.js'
 import {
   identityOf,
@@ -588,11 +591,6 @@ export class TestRunTally {
     return failed
   }
 
-  /** The position of the file just added: `N/M` with a known total, `N` otherwise. */
-  get position(): string {
-    return this.total !== null ? `${this.done}/${this.total}` : `${this.done}`
-  }
-
   get averageMs(): number | null {
     return this.timed === 0 ? null : this.msSum / this.timed
   }
@@ -745,42 +743,32 @@ export class TestOutputParser {
 }
 
 // ---------------------------------------------------------------------------
-// Wording: every progress line the driver log receives
+// Moments: what each progress line the driver log receives says, as the Log records it
 // ---------------------------------------------------------------------------
 
+export { plainText }
+
+/** One moment of a test run, a check, an explicit command or a CI wait. */
+export type ProgressMoment = ChangePushProgress
+
 /**
- * A name from a test run, a check or a command as one plain line: every C0 and C1 control character (an escape
- * sequence's introducer, a carriage return, a newline) becomes a space, so nothing a test or a check names can drive
- * the terminal that follows the driver log or split one record into two.
+ * The driver-log line of a moment, or `null` for one only the Log holds (a test run's start and end, a failing file no
+ * line named). Its words are the narration a reader of the record sees.
  */
-export function plainText(text: string): string {
-  let out = ''
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0
-    out += code < 0x20 || (code >= 0x7f && code <= 0x9f) ? ' ' : char
-  }
-  return out
+export function progressLine(moment: ProgressMoment): string | null {
+  return pushProgressWords(moment)
 }
 
-/** `850 ms`, `12.3 s`, `4 min 05 s`. */
-export function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '?'
-  if (ms < 1000) return `${Math.round(ms)} ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
-  const total = Math.round(ms / 1000)
-  return `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, '0')} s`
-}
-
-const CHECK_MARK: Record<CheckProgressOutcome, string> = {
-  pass: '✓',
-  fail: '✗',
+const CHECK_RESULT: Record<CheckProgressOutcome, string> = {
+  pass: 'passed',
+  fail: 'failed',
   skip: 'skipped',
-  error: '✗ error',
-  timeout: '✗ timed out'
+  error: 'error',
+  timeout: 'timeout'
 }
 
 /**
- * The fixed forms every progress line below starts with. A reader that must tell these lines from the driver's other
+ * The fixed forms every progress line starts with. A reader that must tell these lines from the driver's other
  * runner lines selects by this list, so a new form is added here and nowhere else.
  */
 export const PROGRESS_LINE_PREFIXES: readonly string[] = [
@@ -791,85 +779,99 @@ export const PROGRESS_LINE_PREFIXES: readonly string[] = [
   'CI progress: '
 ]
 
-/** Whether a driver-log line's words are one of the progress lines this module writes. */
+/** Whether a line's words are one of the progress lines. */
 export function isProgressLine(text: string): boolean {
   return PROGRESS_LINE_PREFIXES.some((prefix) => text.startsWith(prefix))
 }
 
 /** One local check finished. */
-export function checkLine(name: string, outcome: CheckProgressOutcome, ms: number): string {
-  return `push progress: check ${plainText(name)} ${CHECK_MARK[outcome] ?? plainText(outcome)}, ${formatDuration(ms)}`
+export function checkMoment(name: string, outcome: CheckProgressOutcome, ms: number): ProgressMoment {
+  return { moment: 'check_done', check: name, result: CHECK_RESULT[outcome] ?? outcome, ms: Math.round(ms) }
 }
 
+/** The files a test run has done, of its total when known. */
+export type FileCount = { done: number; total: number | null }
+
+const countOf = (at: FileCount): Pick<ProgressMoment, 'done' | 'total'> => ({
+  done: at.done,
+  ...(at.total === null ? {} : { total: at.total })
+})
+
 /** One test file closed (or the stream ended inside it). */
-export function testFileLine(file: FileProgress, position: string | null): string {
-  const name = plainText(file.file)
-  if (file.outcome === 'interrupted') return `test progress: ${name} interrupted — outcome unknown`
-  const at = position !== null ? `${position} ` : ''
-  const failure =
-    file.outcome === 'fail' && file.firstFailure ? ` — first failing test: ${plainText(file.firstFailure)}` : ''
-  return `test progress: ${at}${name} ${file.outcome === 'pass' ? '✓' : '✗'}, ${formatDuration(file.ms)}${failure}`
+export function testFileMoment(file: FileProgress, at: FileCount | null): ProgressMoment {
+  const position = at === null ? {} : countOf(at)
+  if (file.outcome === 'interrupted')
+    return { moment: 'file_done', file: file.file, result: 'interrupted', ...position }
+  return {
+    moment: 'file_done',
+    file: file.file,
+    result: file.outcome === 'pass' ? 'passed' : 'failed',
+    ms: Math.round(file.ms),
+    ...(file.outcome === 'fail' && file.firstFailure ? { firstFailure: file.firstFailure } : {}),
+    ...position
+  }
 }
 
 /**
- * The 60-second line of a test run: files done (of the total when known), failures so far, the average per file and,
- * only with a known total, the estimated time left for the files left. It never names a current file.
+ * The 60-second moment of a test run: files done (of the total when known), failures so far, the average per file and,
+ * only with a known total, the estimated time left for the files left.
  */
-export function testSummaryLine(tally: TestRunTally): string {
-  const done = tally.total !== null ? `${tally.done}/${tally.total} files done` : `${tally.done} files done`
+export function testSummaryMoment(tally: TestRunTally, testRun: TestRunKind): ProgressMoment {
   const average = tally.averageMs
-  const avg = average === null ? 'no file finished yet' : `${(average / 1000).toFixed(1)} s per file`
-  let left = ''
-  if (tally.total !== null) {
-    const remaining = Math.max(0, tally.total - tally.done)
-    left =
-      average === null
-        ? `, ${remaining} files left`
-        : `, about ${formatDuration(average * remaining)} left for ${remaining} files`
+  return {
+    moment: 'progress',
+    testRun,
+    ...countOf(tally),
+    failed: tally.failed,
+    ...(average === null ? {} : { averageMs: Math.round(average) }),
+    ...(average === null || tally.total === null
+      ? {}
+      : { leftMs: Math.round(average * Math.max(0, tally.total - tally.done)) })
   }
-  return `test progress: ${done}, ${tally.failed} failing, ${avg}${left}`
 }
 
 /** The explicit-command run starts. */
-export function commandsStartLine(count: number): string {
-  return `ready push: running ${count} explicit Test Plan command${count === 1 ? '' : 's'}`
+export function commandsStartMoment(count: number): ProgressMoment {
+  return { moment: 'commands_started', commands: count }
 }
 
-const COMMAND_MARK: Record<CommandProgressOutcome, string> = {
-  pass: '✓',
-  fail: '✗',
-  timeout: '✗ timed out',
-  reused: '✓ receipt reused'
+const COMMAND_RESULT: Record<CommandProgressOutcome, string> = {
+  pass: 'passed',
+  fail: 'failed',
+  timeout: 'timeout',
+  reused: 'reused'
 }
 
 /** One explicit command finished. */
-export function commandLine(command: string, outcome: CommandProgressOutcome, ms: number): string {
-  return `command progress: ${COMMAND_MARK[outcome] ?? plainText(outcome)}, ${formatDuration(ms)}: ${plainText(command)}`
+export function commandMoment(command: string, outcome: CommandProgressOutcome, ms: number): ProgressMoment {
+  return { moment: 'command_done', command, result: COMMAND_RESULT[outcome] ?? outcome, ms: Math.round(ms) }
 }
 
 /**
  * One CI job completed. A job that completed with a conclusion that is neither a success nor a failure (`skipped`,
- * `neutral`) is named by that conclusion, with no mark and no duration: it never reads as a pass.
+ * `neutral`) has that conclusion as its result, so it never reads as a pass.
  */
-export function ciJobLine(job: {
+export function ciJobMoment(job: {
   name: string
   ok: boolean
   ms: number | null
-  /** The job's conclusion, when known. Absent or `success` leaves the pass and fail forms unchanged. */
+  /** The job's conclusion, when known. Absent or `success` reads as a pass. */
   conclusion?: string | null
   firstFailure?: { file: string | null; test: string } | null
-}): string {
-  if (job.ok && job.conclusion && job.conclusion !== 'success')
-    return `CI progress: ${plainText(job.name)} ${plainText(job.conclusion)}`
-  const failure =
-    !job.ok && job.firstFailure
-      ? ` — first failing test: ${job.firstFailure.file ? `${plainText(job.firstFailure.file)}: ` : ''}${plainText(job.firstFailure.test)}`
-      : ''
-  return `CI progress: ${plainText(job.name)} ${job.ok ? '✓' : '✗'}, ${job.ms === null ? 'duration unknown' : formatDuration(job.ms)}${failure}`
+}): ProgressMoment {
+  const other = job.ok && job.conclusion && job.conclusion !== 'success' ? job.conclusion : null
+  const failure = job.ok ? null : job.firstFailure
+  return {
+    moment: 'ci_job_done',
+    job: job.name,
+    result: other ?? (job.ok ? 'passed' : 'failed'),
+    ...(job.ms === null ? {} : { ms: Math.round(job.ms) }),
+    ...(failure ? { firstFailure: failure.test, ...(failure.file ? { file: failure.file } : {}) } : {})
+  }
 }
 
 /** A state the strict CI read reached. */
-export function ciStateLine(
+export function ciStateMoment(
   state:
     | { kind: 'draft-wait'; check: string; pr: number }
     | { kind: 'queued-without-runner'; job: string; minutes: number }
@@ -877,45 +879,45 @@ export function ciStateLine(
     | { kind: 'infrastructure-pause'; detail: string }
     | { kind: 'poll-budget'; detail: string }
     | { kind: 'execution-ceiling'; detail: string }
-): string {
+): ProgressMoment {
+  const reached = { moment: 'ci_state', ciState: state.kind } as const
   switch (state.kind) {
     case 'draft-wait':
-      return `CI progress: waiting for ${plainText(state.check)} on draft pull request #${state.pr}`
+      return { ...reached, job: state.check, change: String(state.pr) }
     case 'queued-without-runner':
-      return `CI progress: ${plainText(state.job)} queued ${state.minutes} min without a runner`
+      return { ...reached, job: state.job, queuedMinutes: state.minutes }
     case 'first-red':
-      return `CI progress: first red job: ${plainText(state.job)}`
-    case 'infrastructure-pause':
-      return `CI progress: paused for an infrastructure failure: ${plainText(state.detail)}`
-    case 'poll-budget':
-      return `CI progress: still pending when the poll budget ran out: ${plainText(state.detail)}`
-    case 'execution-ceiling':
-      return `CI progress: execution ceiling reached: ${plainText(state.detail)}`
+      return { ...reached, job: state.job }
+    default:
+      return { ...reached, detail: state.detail }
   }
 }
 
-/** How many running jobs the CI wait's 60-second line names before it only counts them. */
+/** How many running jobs the CI wait's 60-second moment names before it only counts them. */
 const NAMED_RUNNING_JOBS = 3
 
 /**
- * The CI wait's 60-second line. It names up to three of the jobs still running and counts the rest; while the head has
- * no run yet (`noRun`) it says so in place of the job counts.
+ * The CI wait's 60-second moment. It names up to three of the jobs still running and counts them all; while the head
+ * has no run yet (`noRun`) it says so in place of the job counts.
  */
-export function ciSummaryLine(input: {
+export function ciSummaryMoment(input: {
   done: number
   total: number
   failed: number
   elapsedMs: number
   running?: readonly string[]
   noRun?: boolean
-}): string {
-  const elapsed = `${formatDuration(input.elapsedMs)} elapsed`
-  if (input.noRun) return `CI progress: no run has started, ${elapsed}`
+}): ProgressMoment {
+  const elapsed = { moment: 'ci_progress', ms: Math.round(input.elapsedMs) } as const
+  if (input.noRun) return { ...elapsed, ciState: 'no-run' }
   const running = input.running ?? []
-  const more = running.length - NAMED_RUNNING_JOBS
-  const names = running.slice(0, NAMED_RUNNING_JOBS).map(plainText).join(', ')
-  const still = running.length === 0 ? '' : `, running: ${names}${more > 0 ? ` and ${more} more` : ''}`
-  return `CI progress: ${input.done}/${input.total} jobs done, ${input.failed} failing, ${elapsed}${still}`
+  return {
+    ...elapsed,
+    done: input.done,
+    total: input.total,
+    failed: input.failed,
+    ...(running.length === 0 ? {} : { running: running.slice(0, NAMED_RUNNING_JOBS), runningCount: running.length })
+  }
 }
 
 /**
@@ -1072,38 +1074,45 @@ export async function beginProgressSession(input: {
 // The reader: the progress directory into driver-log lines
 // ---------------------------------------------------------------------------
 
+/** The files a run's end counts, by one source: those that ran and those that failed. */
+type RanFiles = { executed: Set<string>; failed: Set<string> }
+
 type StreamState = {
   parser: TestOutputParser
   tally: TestRunTally
+  run: TestRunKind
+  /** The command a command's test run belongs to, from its start record. */
+  command?: string
+  startedAt?: number
   ended: boolean
   lastSummaryAt: number
-  push?: PushTally
-  pendingGroups?: Extract<ProgressRecord, { kind: 'tests-group' }>[]
+  /** The files the hook selected, when its start record names them: only these count in the run's end. */
+  selection?: Set<string>
+  /** What the output says. */
+  shown: RanFiles
+  /** Failures only the open runner group's lines showed: its report decides, so they count only if none comes. */
+  unreportedFailures: Set<string>
+  /** What the hook's own records of its runner groups say; once there is one, they decide in place of the output. */
+  recorded?: RanFiles
+  /** Failing files a line already named. */
+  namedFailures: Set<string>
 }
 
-type PushTally = {
-  startedAt: number
-  fromCapture: boolean
-  selection: Set<string>
-  observed: Set<string>
-  reportedFailures: Set<string>
-}
+/** Which test run a progress stream belongs to. */
+export type TestRunKind = NonNullable<ProgressMoment['testRun']>
 
-type TestCounts = { total: number; done: number; failed: number }
+/** The test run a stream's name says it belongs to: the hook's, a review round's, or an explicit command's. */
+const testRunOf = (stream: string): TestRunKind =>
+  stream.startsWith('round-tests-') ? 'round' : /^tests-\d+$/.test(stream) ? 'selected' : 'command'
 
-/** Structured observations of selected push tests, alongside their driver-log narration. */
-export type TestRunMoment = { stream: string } & (
-  | { moment: 'started'; total: number }
-  | ({ moment: 'file_failed'; file: string } & TestCounts)
-  | ({ moment: 'progress' } & TestCounts)
-  | ({ moment: 'ended'; result?: 'passed' | 'failed'; ms: number } & TestCounts)
-)
+const relativeFile = (name: string): string => name.replace(/^\.\//, '')
 
 /**
- * Reads the progress directory into lines: each finished check, command and closed test file once, as it appears,
- * and a test run's 60-second line while the run is open. Files are read without following a link, from the offset
- * already read; a stream's end record reads its copy (`.out`) to the end before it ends the stream, so no closed file
- * is lost to the order of two writes.
+ * Reads the progress directory into moments: each finished check, command and closed test file once, as it appears,
+ * a test run's 60-second moment while the run is open, and the run's start and end. A moment with a driver-log line is
+ * written as that line first, then handed to `observe` with the same time; the others are only handed on. Files are
+ * read without following a link, from the offset already read; a stream's end record reads its copy (`.out`) to the end
+ * before it ends the stream, so no closed file is lost to the order of two writes.
  */
 export class ProgressReader {
   private readonly offsets = new Map<string, number>()
@@ -1112,9 +1121,9 @@ export class ProgressReader {
 
   constructor(
     private readonly dir: string,
-    private readonly write: (line: string, pushStream?: string) => void,
+    private readonly write: (line: string, at: number) => void,
     private readonly now: () => number = () => Date.now(),
-    private readonly observe?: (moment: TestRunMoment) => void
+    private readonly observe?: (moment: ProgressMoment & { when: number }) => void
   ) {}
 
   /** One pass over the directory. */
@@ -1131,13 +1140,13 @@ export class ProgressReader {
     for (const name of names) if (name.endsWith('.out')) this.readCopy(name.slice(0, -'.out'.length))
   }
 
-  /** The 60-second line of every open test run whose last line is a minute old. */
+  /** The 60-second moment of every open test run whose last one is a minute old. */
   tick(): void {
     const now = this.now()
-    for (const [stream, state] of this.streams) {
+    for (const state of this.streams.values()) {
       if (state.ended || now - state.lastSummaryAt < PROGRESS_SUMMARY_INTERVAL_MS) continue
       state.lastSummaryAt = now
-      this.emit(testSummaryLine(state.tally), state.push ? stream : undefined)
+      this.emit(testSummaryMoment(state.tally, state.run))
     }
   }
 
@@ -1147,34 +1156,33 @@ export class ProgressReader {
     for (const stream of this.streams.keys()) this.endStream(stream)
   }
 
-  private emit(line: string, pushStream?: string): void {
+  private emit(moment: ProgressMoment): void {
+    const at = this.now()
     try {
-      this.write(line, pushStream)
+      const line = progressLine(moment)
+      if (line !== null) this.write(line, at)
     } catch {
       // A line that cannot be written is dropped.
     }
-  }
-
-  private moment(moment: TestRunMoment): void {
     try {
-      this.observe?.(moment)
+      this.observe?.({ ...moment, when: at })
     } catch {
       // Progress reporting is best-effort.
     }
   }
 
-  private counts(push: PushTally): TestCounts {
-    return { total: push.selection.size, done: push.observed.size, failed: push.reportedFailures.size }
-  }
-
-  private stream(stream: string, total: number | null = null): StreamState {
+  private stream(stream: string): StreamState {
     let state = this.streams.get(stream)
     if (!state) {
       state = {
         parser: new TestOutputParser(),
-        tally: new TestRunTally(total),
+        tally: new TestRunTally(null),
+        run: testRunOf(stream),
         ended: false,
-        lastSummaryAt: this.now()
+        lastSummaryAt: this.now(),
+        shown: { executed: new Set(), failed: new Set() },
+        unreportedFailures: new Set(),
+        namedFailures: new Set()
       }
       this.streams.set(stream, state)
     }
@@ -1210,65 +1218,67 @@ export class ProgressReader {
     if (state.ended) return
     const text = this.readNew(`${stream}.out`)
     if (text === '') return
-    for (const event of state.parser.feed(text)) this.outputEvent(stream, state, event)
+    for (const event of state.parser.feed(text)) this.outputEvent(state, event)
   }
 
-  /** The capture is test output. Only paths in the hook's selection can affect the Log tally. */
-  private observeFile(stream: string, push: PushTally, name: string, failed: boolean): void {
-    const file = name.replace(/^\.\//, '')
-    if (!push.selection.has(file)) return
-    const previous = push.observed.has(file)
-    push.observed.add(file)
-    if (failed && !push.reportedFailures.has(file)) {
-      push.reportedFailures.add(file)
-      this.moment({ stream, ...this.counts(push), moment: 'file_failed', file })
-    }
-    if (!previous) this.moment({ stream, ...this.counts(push), moment: 'progress' })
+  /** A runner group's report: what it executed, and every file it names failing, one that never ran included. */
+  private report(ran: RanFiles, executed: readonly string[], failed: readonly string[]): void {
+    for (const file of executed) ran.executed.add(relativeFile(file))
+    for (const file of failed) ran.failed.add(relativeFile(file))
   }
 
-  private observeGroup(push: PushTally, record: Extract<ProgressRecord, { kind: 'tests-group' }>): void {
-    const failed = new Set(record.failed)
-    const executed = new Set(record.executed)
-    for (const file of executed) this.observeFile(record.stream, push, file, failed.has(file))
-    // A runner can fail a selected file without producing a readable execution report.
-    for (const file of failed) {
-      if (executed.has(file) || !push.selection.has(file) || push.reportedFailures.has(file)) continue
-      push.reportedFailures.add(file)
-      this.moment({ stream: record.stream, moment: 'file_failed', file, ...this.counts(push) })
-    }
-  }
-
-  private outputEvent(stream: string, state: StreamState, event: TestOutputEvent): void {
+  private outputEvent(state: StreamState, event: TestOutputEvent): void {
     if (event.kind === 'group-end') {
       state.tally.reconcile(event.end.group, event.end.executed, event.end.failed)
+      this.report(state.shown, event.end.executed, event.end.failed)
+      state.unreportedFailures.clear()
       return
     }
     const { file, group } = event
-    const pushStream = state.push ? stream : undefined
-    if (file.outcome === 'interrupted') this.emit(testFileLine(file, null), pushStream)
-    else if (state.tally.add(file, group)) {
-      // The selected Bun command has no structured group writer. Count its closed files within the hook's selection.
-      if (state.push?.fromCapture && group === null)
-        this.observeFile(stream, state.push, file.file, file.outcome === 'fail')
-      this.emit(testFileLine(file, state.tally.position), pushStream)
+    if (file.outcome !== 'interrupted') {
+      if (!state.tally.add(file, group)) return
+      const name = relativeFile(file.file)
+      state.shown.executed.add(name)
+      if (file.outcome === 'fail') {
+        state.namedFailures.add(name)
+        // Outside a group no report follows, so the output itself says what failed.
+        if (group === null) state.shown.failed.add(name)
+        else state.unreportedFailures.add(name)
+      }
     }
+    this.emit({ ...testFileMoment(file, state.tally), testRun: state.run })
   }
 
+  /** A run's end: the failing files no line named, then the end with the counts the reports support. */
   private endStream(stream: string, end?: Extract<ProgressRecord, { kind: 'tests-end' }>): void {
     const state = this.stream(stream)
     if (state.ended) return
     this.readCopy(stream)
-    for (const event of state.parser.end()) this.outputEvent(stream, state, event)
+    for (const event of state.parser.end()) this.outputEvent(state, event)
     state.ended = true
-    if (!state.push) return
-    const result = end?.result === 'passed' || end?.result === 'failed' ? end.result : undefined
+    const counted = (files: Set<string>): string[] =>
+      [...files].filter((file) => state.selection === undefined || state.selection.has(file))
+    const ran = state.recorded ?? {
+      executed: state.shown.executed,
+      failed: new Set([...state.shown.failed, ...state.unreportedFailures])
+    }
+    const failing = counted(ran.failed)
+    const total = state.selection?.size ?? state.tally.total
+    const counts = {
+      testRun: state.run,
+      ...(total === null ? {} : { total }),
+      done: counted(ran.executed).length,
+      failed: failing.length
+    }
+    for (const file of failing)
+      if (!state.namedFailures.has(file)) this.emit({ moment: 'file_failed', ...counts, file })
     const endedAt = typeof end?.at === 'number' && Number.isFinite(end.at) ? end.at : this.now()
-    this.moment({
-      stream,
+    this.emit({
       moment: 'ended',
-      ...this.counts(state.push),
-      ...(result === undefined ? {} : { result }),
-      ms: Math.max(0, endedAt - state.push.startedAt)
+      ...counts,
+      ...(end?.result === 'passed' || end?.result === 'failed' ? { result: end.result } : {}),
+      ...(state.command === undefined ? {} : { command: state.command }),
+      ...(state.startedAt === undefined ? {} : { ms: Math.max(0, endedAt - state.startedAt) })
     })
   }
 
@@ -1285,52 +1295,42 @@ export class ProgressReader {
   private record(record: ProgressRecord): void {
     switch (record.kind) {
       case 'check':
-        this.emit(checkLine(record.name, record.outcome, record.ms))
+        this.emit(checkMoment(record.name, record.outcome, record.ms))
         return
       case 'tests-start': {
         if (!isProgressStreamName(record.stream)) return
-        const state = this.stream(record.stream, record.total)
-        if (state.tally.total === null) state.tally.total = record.total
-        if (
-          this.observe &&
-          !state.push &&
-          !state.ended &&
-          record.label === 'selected tests' &&
-          /^tests-\d+$/.test(record.stream) &&
-          isStrings(record.selected)
-        ) {
-          state.push = {
-            startedAt: typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : this.now(),
-            fromCapture: record.source === 'capture',
-            selection: new Set(record.selected),
-            observed: new Set(),
-            reportedFailures: new Set()
-          }
-          this.moment({ stream: record.stream, moment: 'started', total: state.push.selection.size })
-          for (const group of state.pendingGroups ?? []) this.observeGroup(state.push, group)
-          delete state.pendingGroups
-        }
+        const state = this.stream(record.stream)
+        // A hook writes its start record again at the end, in case the first never landed: the run starts once.
+        if (state.ended) return
+        state.tally.total ??= record.total
+        if (state.startedAt !== undefined) return
+        state.startedAt = typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : this.now()
+        if (isStrings(record.selected)) state.selection = new Set(record.selected)
+        if (state.run === 'command') state.command = record.label
+        this.emit({
+          moment: 'started',
+          testRun: state.run,
+          ...(record.total === null ? {} : { total: record.total }),
+          ...(state.command === undefined ? {} : { command: state.command })
+        })
         return
       }
       case 'tests-end':
         if (isProgressStreamName(record.stream)) this.endStream(record.stream, record)
         return
       case 'tests-group': {
-        if (!this.observe || !isProgressStreamName(record.stream)) return
+        if (!isProgressStreamName(record.stream)) return
         const state = this.stream(record.stream)
         if (state.ended) return
-        if (state.push) this.observeGroup(state.push, record)
-        else {
-          state.pendingGroups ??= []
-          state.pendingGroups.push(record)
-        }
+        state.recorded ??= { executed: new Set(), failed: new Set() }
+        this.report(state.recorded, record.executed, record.failed)
         return
       }
       case 'commands-start':
-        this.emit(commandsStartLine(record.count))
+        this.emit(commandsStartMoment(record.count))
         return
       case 'command':
-        this.emit(commandLine(record.command, record.outcome, record.ms))
+        this.emit(commandMoment(record.command, record.outcome, record.ms))
         return
     }
   }

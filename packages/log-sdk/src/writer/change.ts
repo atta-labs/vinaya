@@ -8,16 +8,51 @@ type Independent = { runId?: string; when?: TimeInput }
 
 export type ChangeSaved = { branch?: string; commit?: string }
 export type ChangePushed = { result: 'passed' | 'refused'; picked?: number; failed?: number; ms?: number }
-const pushMoments = ['started', 'file_failed', 'progress', 'ended'] as const
+const pushMoments = [
+  'started',
+  'file_done',
+  'file_failed',
+  'progress',
+  'ended',
+  'check_done',
+  'commands_started',
+  'command_done',
+  'ci_job_done',
+  'ci_state',
+  'ci_progress'
+] as const
+/** One moment of a change's tests, checks, explicit commands or CI wait, with only the fields that moment knows. */
 export type ChangePushProgress = {
   moment: (typeof pushMoments)[number]
+  /** When it happened; now when absent. */
+  when?: TimeInput
   pushId?: string
+  /** Which test run a test moment belongs to: a push's selected tests, a round's tests or an explicit command's. */
+  testRun?: 'selected' | 'round' | 'command'
+  /** Files of a test run, or jobs of a CI wait. */
   total?: number
   done?: number
   failed?: number
   file?: string
-  result?: 'passed' | 'failed'
+  /** How a file, a check, a command, a CI job or a test run ended, in one word. */
+  result?: string
+  /** The name of the first failing test, or the first error's text. */
+  firstFailure?: string
+  /** How long it took; for `ci_progress`, the time since the wait began. */
   ms?: number
+  averageMs?: number
+  leftMs?: number
+  check?: string
+  command?: string
+  commands?: number
+  job?: string
+  ciState?: string
+  queuedMinutes?: number
+  detail?: string
+  /** The pull request a CI wait is on. */
+  change?: string
+  running?: readonly string[]
+  runningCount?: number
 }
 export type ChangeOpened = { change: string; commit?: string; link?: string }
 export type ChangeConflicted = { reentry?: number }
@@ -51,19 +86,42 @@ export function pushed(core: WriterCore, d: ChangePushed): void {
   })
 }
 
-/** A selected-test moment on the run, with only the counts that are known. */
+/** One progress moment on the run. A CI wait's counts are of jobs, every other moment's of test files. */
 export function pushProgress(core: WriterCore, d: ChangePushProgress): void {
   if (!pushMoments.includes(d.moment)) throw new Error('unknown push progress moment')
-  onRun(core, E.changePushProgress, {
-    [A.changePushMoment]: d.moment,
-    [A.changePushId]: d.pushId,
-    [A.changeTestsPicked]: d.total,
-    [A.changeTestsDone]: d.done,
-    [A.changeTestsFailed]: d.failed,
-    [A.changeTestFile]: d.file,
-    [A.result]: d.result,
-    [A.changePushMs]: d.ms
-  })
+  const counts =
+    d.moment === 'ci_progress'
+      ? { [A.changeJobsTotal]: d.total, [A.changeJobsDone]: d.done, [A.changeJobsFailed]: d.failed }
+      : { [A.changeTestsPicked]: d.total, [A.changeTestsDone]: d.done, [A.changeTestsFailed]: d.failed }
+  emitEvent(
+    core,
+    E.changePushProgress,
+    {
+      [A.changePushMoment]: d.moment,
+      [A.changePushId]: d.pushId,
+      [A.changeTestRun]: d.testRun,
+      ...counts,
+      [A.changeTestFile]: d.file,
+      [A.result]: d.result,
+      [A.changeFirstFailure]: d.firstFailure,
+      [A.changePushMs]: d.ms,
+      [A.changeAverageMs]: d.averageMs,
+      [A.changeLeftMs]: d.leftMs,
+      [A.checkName]: d.check,
+      [A.changeCommand]: d.command,
+      [A.changeCommands]: d.commands,
+      [A.changeCiJob]: d.job,
+      [A.changeCiState]: d.ciState,
+      [A.changeQueuedMinutes]: d.queuedMinutes,
+      [A.reason]: d.detail,
+      [A.change]: d.change,
+      [A.changeJobsRunning]: d.running === undefined ? undefined : [...d.running],
+      [A.changeJobsRunningCount]: d.runningCount,
+      [A.runId]: core.runId
+    },
+    runSpanRef(core),
+    d.when
+  )
 }
 
 /** The change is named from here on: every later record carries it as the work's change. */
