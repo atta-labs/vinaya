@@ -60,6 +60,7 @@ import { bunMissingNotice } from '@harness/workflow/loops/dev-review/run-control
 import { parseAgentsFlag, runInit, runInitProduct } from '../src/commands/init.js'
 import { runEject } from '../src/commands/eject.js'
 import type { EjectDeps } from '../src/commands/eject.js'
+import { parseVibeShipArgs } from '../src/commands/vibe-ship.js'
 import { planInstall, renderInstallDiff } from '@harness/kernel/gates/ops.js'
 import type { LabelGateway } from '@harness/kernel/gates/ops.js'
 import { PROGRAMS } from '@harness/workflow/tools/programs.js'
@@ -1780,6 +1781,9 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
       ]) {
         expect(line).toContain(phrase)
       }
+      // The quoted command is one the command line accepts as written, not only one that names it.
+      const quoted = line?.split("running '")[1]?.split("'")[0] ?? ''
+      expect(parseVibeShipArgs(quoted.split('vibe ship')[1]?.trim().split(' ') ?? [])).toEqual({ agent: 'claude' })
 
       for (const passing of [runStep(['VERDICT: APPROVE'], []), runStep([], [WAIVER_LABEL_REVIEW])]) {
         expect(passing.status).toBe(0)

@@ -927,7 +927,7 @@ ${pullRequestReadStep({ name: 'Read the pull request over REST', prNumber: '${{ 
           HAS_VERDICT=$(jq '[.[][] | (.body // "") | select((. / "\\n") | any(test("${verdictMarkerForJq}")))] | length > 0' "$RAW/pull-comments.json")
           HAS_WAIVER_LABEL=$(jq '[.labels[].name == "${WAIVER_LABEL_REVIEW}"] | any' "$RAW/pull.json")
           if [ "$HAS_VERDICT" != "true" ] && [ "$HAS_WAIVER_LABEL" != "true" ]; then
-            echo "::error title=Waiting for review::No review has been posted on pull request #$PR_NUMBER yet, so nothing was judged and no fault was found. This check runs again by itself when Vinaya's reviewers post their verdicts; GitHub's own Approve button does not count. For a change made by hand, get the two reviews by running '${shipCommand}' on your branch, which opens a pull request of its own. To merge without a review, a person listed under principals in vinaya.config.json can add the label ${WAIVER_LABEL_REVIEW}."
+            echo "::error title=Waiting for review::No review has been posted on pull request #$PR_NUMBER yet, so nothing was judged and no fault was found. This check runs again by itself when Vinaya's reviewers post their verdicts; GitHub's own Approve button does not count. For a change made by hand, get the two reviews by running '${shipCommand} --agent claude' (or --agent codex) on your branch and following the steps it prints; it opens a pull request of its own. To merge without a review, a person listed under principals in vinaya.config.json can add the label ${WAIVER_LABEL_REVIEW}."
             exit 1
           fi
       - uses: actions/checkout@v4
