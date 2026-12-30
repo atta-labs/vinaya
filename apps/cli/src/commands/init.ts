@@ -62,8 +62,16 @@ export type InitDeps = {
   setHooksPath: (repoRoot: string, dir: string) => Promise<void>
   /** `null` means nobody answered: the input ended without a line. */
   confirm: (question: string) => Promise<boolean | null>
-  /** Whether there is a Bun, and what to say without one. Omitted, nothing is said. */
+  /** Whether there is a Bun and how old, and what to say of it. Omitted, nothing is said. */
   bun?: BunCheck | undefined
+}
+
+/** What to say after an install about the Bun on this host: that there is none, or that it is too old; else null. */
+function noticeAboutBun(bun: BunCheck): string | null {
+  const path = bun.find()
+  if (path === null) return bun.missingNotice()
+  const version = bun.version?.(path) ?? null
+  return version === null ? null : (bun.oldNotice?.(version) ?? null)
 }
 
 function realDeps(bun?: BunCheck): InitDeps {
@@ -404,7 +412,8 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
 
   process.stdout.write('\nVinaya installed.\n\n')
   process.stdout.write(renderNextSteps(plan, readBranches(repo.repoRoot)))
-  if (deps.bun && deps.bun.find() === null) process.stdout.write(`${deps.bun.missingNotice()}\n`)
+  const bunNotice = deps.bun ? noticeAboutBun(deps.bun) : null
+  if (bunNotice !== null) process.stdout.write(`${bunNotice}\n`)
   return 0
 }
 
@@ -545,6 +554,6 @@ export async function initProductCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  init: { date: '2026-09-05', callsToday: 11, retiresVia: 'sharedCommandShell' },
+  init: { date: '2026-09-05', callsToday: 13, retiresVia: 'sharedCommandShell' },
   'init product': { date: '2026-09-05', callsToday: 7, retiresVia: 'sharedCommandShell' }
 }

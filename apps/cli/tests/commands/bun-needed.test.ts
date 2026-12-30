@@ -17,13 +17,16 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { delimiter, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   bunNeededSentence,
+  bunTooOldSentence,
   COMMANDS_THAT_NEED_BUN,
   type CommandThatNeedsBun,
+  isBunTooOld,
+  MINIMUM_BUN_VERSION,
   TESTED_BUN_VERSION
 } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import { findBunOnPath } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
@@ -86,8 +89,12 @@ function snapshot(): string[] {
   return found.sort()
 }
 
-const vinaya = (args: string[]) =>
-  spawnSyncBudgeted(process.execPath, [fromHere('../../src/index.ts'), ...args], { cwd: repo, encoding: 'utf8', env })
+const vinaya = (args: string[], environment: Record<string, string> = env) =>
+  spawnSyncBudgeted(process.execPath, [fromHere('../../src/index.ts'), ...args], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: environment
+  })
 
 const recordedCalls = () => (existsSync(calls) ? readFileSync(calls, 'utf8') : '')
 
@@ -157,6 +164,86 @@ describe('the forms that start nothing, on a PATH without Bun', () => {
 
   test('task continue --list is not refused', () => {
     expect(says(['task', 'continue', '--list']).status).not.toBe(3)
+  })
+})
+
+/** The release before the minimum's own: the numbers below it come from the exported minimum, never a second copy. */
+const OLD_BUN = '1.3.11'
+
+describe('a command that needs Bun, on a PATH whose bun is older than the minimum', () => {
+  let old = ''
+  let oldEnv: Record<string, string> = {}
+
+  beforeAll(() => {
+    old = join(base, 'old')
+    mkdirSync(old)
+    writeFileSync(join(old, 'bun'), `#!/bin/sh\necho ${OLD_BUN}\n`)
+    chmodSync(join(old, 'bun'), 0o755)
+    oldEnv = { ...env, PATH: [old, tools].join(delimiter) }
+  })
+
+  test('the stand-in is older than the minimum', () => {
+    expect(isBunTooOld(OLD_BUN)).toBe(true)
+    expect(isBunTooOld(MINIMUM_BUN_VERSION)).toBe(false)
+  })
+
+  for (const [command, args] of REFUSED) {
+    test(`refuses \`vinaya ${args.join(' ')}\` naming the old bun`, () => {
+      const path = join(old, 'bun')
+      // The listing cases above read the code host, so what they recorded is cleared first.
+      rmSync(calls, { force: true })
+      const before = snapshot()
+      const result = vinaya(args, oldEnv)
+      const sentence = bunTooOldSentence(command, path, OLD_BUN)
+      const expected = command === 'task run' ? `Error: the Engine runner cannot start: ${sentence}` : sentence
+      expect({ status: result.status, stderr: result.stderr.trim() }).toEqual({ status: 3, stderr: expected })
+      for (const part of [`vinaya ${command}`, OLD_BUN, path, MINIMUM_BUN_VERSION, 'bun upgrade', 'bun.sh']) {
+        expect(sentence).toContain(part)
+      }
+      expect(recordedCalls()).toBe('')
+      const after = snapshot()
+      if (command !== 'task run') {
+        expect(after).toEqual(before)
+        return
+      }
+      expect(after.filter((line) => line.startsWith('repo/'))).toEqual(
+        before.filter((line) => line.startsWith('repo/'))
+      )
+      const written = after.filter((line) => !before.includes(line) && !line.endsWith('/'))
+      for (const line of written) expect(line).toStartWith('home/.vinaya/')
+    })
+  }
+
+  const answers = (args: string[]) => {
+    const result = vinaya(args, oldEnv)
+    expect(`${result.stdout}\n${result.stderr}`).not.toContain(`needs Bun ${MINIMUM_BUN_VERSION}`)
+    return result
+  }
+
+  test('help and a usage error answer for each command', () => {
+    for (const command of COMMANDS_THAT_NEED_BUN) {
+      expect(answers([...command.split(' '), '--help']).status).toBe(0)
+      expect(answers([...command.split(' '), '--nonsense']).status).toBe(2)
+    }
+  }, 120_000)
+
+  test('batch run --all --dry-run and task continue --list are not refused', () => {
+    expect(answers(['batch', 'run', '--all', '--dry-run']).status).not.toBe(3)
+    expect(answers(['task', 'continue', '--list']).status).not.toBe(3)
+  })
+})
+
+describe('the minimum version in the documents', () => {
+  test('the README and the guide for existing projects each name it', () => {
+    const readme = readFileSync(fromHere('../../README.md'), 'utf8')
+      .split('\n')
+      .find((text) => text.includes('need Bun'))
+    expect(readme).toContain(`${MINIMUM_BUN_VERSION} or later`)
+    expect(readme).toContain('older')
+    const row = readFileSync(fromHere('../../../vinaya-portal/src/content/docs-tree/existing-project.md'), 'utf8')
+      .split('\n')
+      .find((text) => text.startsWith('| Bun '))
+    expect(row).toContain(`${MINIMUM_BUN_VERSION} or later`)
   })
 })
 

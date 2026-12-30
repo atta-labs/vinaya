@@ -22,7 +22,11 @@ import {
   findBunOnPath,
   runTaskEngine
 } from '../loops/dev-review/run-control/task-run-engine.js'
-import { TESTED_BUN_VERSION } from '../loops/dev-review/run-control/bun-needed.js'
+import {
+  bunTooOldSentence,
+  MINIMUM_BUN_VERSION,
+  TESTED_BUN_VERSION
+} from '../loops/dev-review/run-control/bun-needed.js'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 
 /** A Bun the stand-in lookup finds, so no test depends on a real Bun on the PATH. */
@@ -373,6 +377,54 @@ describe('whether the Engine runner can start', () => {
       expect(text).not.toMatch(/fall(s|ing)? back/)
       expect(text).not.toContain('--runner')
       expect(text).not.toContain('standalone')
+    }
+  })
+
+  it('names a Bun older than the minimum, with its path, its version and how to update', () => {
+    const refusal = engineStartRefusal('/runner.ts', present, bun, () => '1.3.11')
+    expect(refusal).toBe(`the Engine runner cannot start: ${bunTooOldSentence('task run', BUN, '1.3.11')}`)
+    for (const part of [BUN, '1.3.11', MINIMUM_BUN_VERSION, 'bun upgrade']) expect(refusal).toContain(part)
+  })
+
+  /** A real executable named `bun` that runs `script`, read the way the Engine reads it. */
+  const refusalOf = (script: string): string | null => {
+    const dir = mkdtempSync(join(tmpdir(), 'bun-version-'))
+    try {
+      const path = join(dir, 'bun')
+      writeFileSync(path, `#!/bin/sh\n${script}\n`)
+      chmodSync(path, 0o755)
+      return engineStartRefusal('/runner.ts', present, () => path)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('accepts the minimum and later, and a bun whose version cannot be read', () => {
+    for (const version of [MINIMUM_BUN_VERSION, '1.4.0', '1.4.4', '1.10.0', '1.5.0-canary.1', '2.0.0']) {
+      expect({ version, refusal: refusalOf(`echo ${version}`) }).toEqual({ version, refusal: null })
+    }
+    for (const script of ['exit 0', 'echo 1.2.0; exit 1', 'echo some-build', 'echo 1.3']) {
+      expect({ script, refusal: refusalOf(script) }).toEqual({ script, refusal: null })
+    }
+  })
+
+  it('refuses the versions below the minimum', () => {
+    for (const version of ['1.3.14', '1.2.14', '0.9.9', '1.3.0-canary.1']) {
+      expect(refusalOf(`echo ${version}`)).toContain(`reports version ${version}`)
+    }
+  })
+
+  it('asks again of a bun it refused, so an update is seen without a restart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bun-updated-'))
+    try {
+      const path = join(dir, 'bun')
+      writeFileSync(path, '#!/bin/sh\necho 1.3.14\n')
+      chmodSync(path, 0o755)
+      expect(engineStartRefusal('/runner.ts', present, () => path)).not.toBeNull()
+      writeFileSync(path, `#!/bin/sh\necho ${MINIMUM_BUN_VERSION}\n`)
+      expect(engineStartRefusal('/runner.ts', present, () => path)).toBeNull()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
