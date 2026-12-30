@@ -13,13 +13,14 @@ You need all of these. Run each command and check that it answers.
 | Node 22.13 or later | `node --version` |
 | Bun | `bun --version` |
 | Git | `git --version` |
-| A `package.json` at the top of the project | `ls package.json` |
 | GitHub CLI, signed in | `gh auth status` |
 | Claude Code or Codex, signed in | `claude auth status` or `codex login status` |
 
-This page is for a project that has a `package.json`. An npm lockfile is fine, and TypeScript is not needed. It does not cover projects in other languages.
+You can install Vinaya in a project in any language. A `package.json` is not needed. An npm lockfile is fine, and TypeScript is not needed.
 
-Today the coding agent can download packages only from the npm registry. It cannot download new packages for other languages, such as Rust, Python or Go.
+The coding agent can download packages from the npm registry. It cannot reach package servers for other languages, such as Rust, Python or Go. If your project uses one of those package servers, the task uses the tools and packages already on your computer.
+
+Installation and making a commit were tried in a Python project without a `package.json`. The commit ran the installed hooks with a stand-in for the Vinaya command. A whole task in a project without a `package.json` has not yet been tried.
 
 The project needs a repository on GitHub, and you need to be able to change its settings.
 
