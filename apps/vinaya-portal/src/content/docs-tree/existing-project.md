@@ -103,8 +103,21 @@ gh pr create --title "Chore: Install vinaya" --body "Installs Vinaya."
 gh pr merge --squash
 ```
 
-Every commit message is `Type: Description`, such as `Fix: Keep the total`. Merge this pull request before you add the branch rule.
+Every commit message is `Type: Description`, such as `Fix: Keep the total`, unless you declare your own format (below). Merge this pull request before you add the branch rule.
 ````
+
+## If your project has its own commit format
+
+A project whose own hook accepts only another format, such as `chore: update the lockfile`, declares it in `vinaya.config.json` under `commits`, before the first commit:
+
+```json
+"commits": {
+  "pattern": "^(feat|fix|chore|docs)(\\([a-z0-9-]+\\))?: .+",
+  "template": "chore: {summary}"
+}
+```
+
+`pattern` is a regular expression for the first line of a commit message. `template` is a line holding `{summary}` once, which Vinaya uses to write its own commits, so what it makes has to match the pattern and stay within 72 characters. Vinaya's hook and the coding agent then follow your format instead of `Type: Description`, and the commit that installs Vinaya is yours to write in it. Titles of Issues and pull requests keep Vinaya's format.
 
 ## The branch rule depends on your repository
 

@@ -54,6 +54,40 @@ function deps(overrides: Partial<DeveloperDevToolDeps> = {}): DeveloperDevToolDe
   }
 }
 
+describe("publishChanges with a project's own commit format", () => {
+  const format = { pattern: '^(feat|fix|chore): [a-z].*$', template: 'chore: {summary}' }
+  const published: string[] = []
+  const context = () =>
+    createDeveloperDevToolContext(
+      deps({
+        commitFormat: () => format,
+        commitAndPush: async (header) => {
+          published.push(header)
+          return { ok: true, result: { pushedHead: 'deadbeef' } }
+        }
+      })
+    )
+
+  it('publishes a header of the declared format', async () => {
+    expect((await context().publishChanges('chore: update the lockfile')).ok).toBe(true)
+    expect(published).toEqual(['chore: update the lockfile'])
+  })
+
+  it("refuses Vinaya's own format with the example, and a matching header of 73 characters", async () => {
+    const refused = await context().publishChanges('Chore: Update the lockfile')
+    expect(refused).toMatchObject({ ok: false, error: { check: 'commit-header', reason: 'format' } })
+    if (!refused.ok) {
+      expect(refused.error.output).toContain('chore: update the lockfile')
+      expect(JSON.stringify(refused.error)).not.toContain('Type(scope)')
+    }
+    expect(await context().publishChanges(`chore: ${'x'.repeat(66)}`)).toMatchObject({
+      ok: false,
+      error: { reason: 'too-long' }
+    })
+    expect(published).toEqual(['chore: update the lockfile'])
+  })
+})
+
 describe('publishChanges gates', () => {
   it('refuses a malformed commit header before any commit', async () => {
     let committed = false

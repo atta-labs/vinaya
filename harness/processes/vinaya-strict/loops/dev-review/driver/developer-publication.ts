@@ -23,7 +23,13 @@ import {
   beyondSurfacePaths,
   type IssueSurface
 } from '@harness/workflow/tools/task-contract/issue-validation'
-import { COMMIT_TYPE_STYLE, COMMIT_TYPES } from '@harness/workflow/tools/task-contract/brief-validation'
+import {
+  COMMIT_TYPE_STYLE,
+  COMMIT_TYPES,
+  type CommitFormat,
+  commitLineMatches,
+  describeCommitFormat
+} from '@harness/workflow/tools/task-contract/brief-validation'
 
 // --- commit-header validation (O2) ------------------------------------------
 
@@ -42,29 +48,43 @@ export type HeaderValidation = { ok: true; header: string } | { ok: false; reaso
  * the push. A missing (`null`) or empty file, a multi-line body, a
  * non-conforming first line, or an over-length line each return a specific
  * reason — the text sent back to the same Developer session.
+ *
+ * With a project's own `format`, its pattern replaces `COMMIT_TYPE_STYLE`,
+ * the ceiling stays, and every reason names the declared format.
  */
-export function validateCommitHeader(raw: string | null): HeaderValidation {
+export function validateCommitHeader(raw: string | null, format: CommitFormat | null = null): HeaderValidation {
+  const declared = format ? ` — it must follow ${describeCommitFormat(format)}` : ''
   if (raw === null) {
-    return { ok: false, reason: '`publish_changes` was called with no commit header', code: 'missing' }
+    return { ok: false, reason: `\`publish_changes\` was called with no commit header${declared}`, code: 'missing' }
   }
   const allLines = raw.split('\n')
   const header = (allLines[0] ?? '').trim()
   if (header.length === 0) {
     return {
       ok: false,
-      reason: 'the commit header is empty — pass one `Type(scope): Description` line to `publish_changes`',
+      reason: format
+        ? `the commit header is empty — pass one line to \`publish_changes\`${declared}`
+        : 'the commit header is empty — pass one `Type(scope): Description` line to `publish_changes`',
       code: 'empty'
     }
   }
   if (allLines.slice(1).some((l) => l.trim().length > 0)) {
     return {
       ok: false,
-      reason:
-        'the commit header has more than one non-empty line — pass only the single `Type(scope): Description` header line, not a body',
+      reason: format
+        ? `the commit header has more than one non-empty line — pass only the single header line, not a body${declared}`
+        : 'the commit header has more than one non-empty line — pass only the single `Type(scope): Description` header line, not a body',
       code: 'multi-line'
     }
   }
-  if (!COMMIT_TYPE_STYLE.test(header)) {
+  if (format && !commitLineMatches(format, header)) {
+    return {
+      ok: false,
+      reason: `the commit header "${header}" does not match ${describeCommitFormat(format)}`,
+      code: 'format'
+    }
+  }
+  if (!format && !COMMIT_TYPE_STYLE.test(header)) {
     return {
       ok: false,
       reason: `the commit header "${header}" does not match \`Type(scope): Description\` — Type must be one of ${COMMIT_TYPES.join(', ')}, start-case, then a colon, a space and a sentence-case description`,
@@ -74,7 +94,7 @@ export function validateCommitHeader(raw: string | null): HeaderValidation {
   if (header.length > COMMIT_HEADER_MAX_LENGTH) {
     return {
       ok: false,
-      reason: `the commit header "${header}" is ${header.length} characters — the ceiling is ${COMMIT_HEADER_MAX_LENGTH}; shorten it`,
+      reason: `the commit header "${header}" is ${header.length} characters — the ceiling is ${COMMIT_HEADER_MAX_LENGTH}; shorten it${declared}`,
       code: 'too-long'
     }
   }

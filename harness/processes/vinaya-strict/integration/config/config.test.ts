@@ -2162,3 +2162,42 @@ describe('planning.reviewModel', () => {
     expect(CONFIG_REFERENCE.some((f) => f.key === 'planning.reviewModel')).toBe(true)
   })
 })
+
+describe("commits: a project's own commit format", () => {
+  const LOWER = { pattern: '^(feat|fix|chore): [a-z].*$', template: 'chore: {summary}' }
+  const refusal = (commits: unknown): string => {
+    const result = VinayaConfigSchema.safeParse({ commits })
+    return result.success ? '' : result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n')
+  }
+
+  it('accepts a pattern and a template, and the reference has an entry for each key', () => {
+    const result = VinayaConfigSchema.safeParse({ commits: LOWER })
+    expect(result.success && result.data.commits).toEqual(LOWER)
+    for (const key of ['commits', 'commits.pattern', 'commits.template']) {
+      expect(CONFIG_REFERENCE.some((field) => field.key === key)).toBe(true)
+    }
+  })
+
+  it('accepts a pattern that allows only a small first letter in the summary', () => {
+    expect(refusal(LOWER)).toBe('')
+  })
+
+  it('refuses an invalid expression, naming the key', () => {
+    expect(refusal({ pattern: '(', template: '{summary}' })).toContain('commits.pattern')
+  })
+
+  it('refuses a template without `{summary}` or with two, naming the key', () => {
+    expect(refusal({ pattern: '.', template: 'chore: x' })).toContain('commits.template')
+    expect(refusal({ pattern: '.', template: '{summary} {summary}' })).toContain('commits.template')
+  })
+
+  it('refuses a pair whose filled line does not match, naming the key', () => {
+    expect(refusal({ pattern: '^feat: ', template: 'chore: {summary}' })).toContain('commits.pattern')
+  })
+
+  it("refuses a template that makes a line of Vinaya's longer than 72 characters, naming the key", () => {
+    const message = refusal({ pattern: '.', template: 'chore(controller-generated-outputs): {summary}' })
+    expect(message).toContain('commits.template')
+    expect(message).toContain('72')
+  })
+})

@@ -17,6 +17,7 @@ import { type Objective, objectivesVersion, objectivesOf } from './objectives'
 import { declaresNewFilesOnly, parsePremiseBlock, premiseBlockText } from './premise-check'
 import { locateTestPlanSection } from './test-plan-section'
 import { isPrincipal } from './waiver-label'
+import { COMMIT_HEADER_MAX_LENGTH } from '@harness/kernel/tools/tool-catalog'
 
 export type BriefSectionResult = { status: 'pass' | 'fail'; errors: string[] }
 
@@ -424,6 +425,55 @@ export const COMMIT_TYPES = [
 ] as const
 
 export const COMMIT_TYPE_STYLE = new RegExp(`^(${COMMIT_TYPES.join('|')})(\\([a-z0-9-]+\\))?: \\S`)
+
+/**
+ * A project's own commit format, as `commits` in `vinaya.config.json` declares it: `pattern` judges the first line of
+ * a commit message, and `template` (holding `{summary}` once) lets Vinaya write a line of its own. Titles of Issues
+ * and pull requests never follow it.
+ */
+export type CommitFormat = { pattern: string; template: string }
+
+/** The summaries of the commits Vinaya writes itself during a task run. */
+export const VINAYA_COMMIT_SUMMARIES = {
+  regenerate: 'Regenerate controller-generated outputs',
+  restore: 'Put back edited controller-generated outputs',
+  settle: 'Settle interrupted publication'
+} as const
+
+/** Whether a first line matches the declared pattern. Built without flags, so `test` keeps no state between calls. */
+export function commitLineMatches(format: CommitFormat, line: string): boolean {
+  return new RegExp(format.pattern).test(line)
+}
+
+/** The template filled with the summary as it is, then with a small first letter. */
+export function filledCommitLines(format: CommitFormat, summary: string): string[] {
+  return [summary, `${summary.charAt(0).toLowerCase()}${summary.slice(1)}`].map((s) =>
+    format.template.split('{summary}').join(s)
+  )
+}
+
+/** The first filled line that matches the pattern and fits the header limit, or `null` when neither does. */
+export function commitLine(format: CommitFormat, summary: string): string | null {
+  return (
+    filledCommitLines(format, summary).find(
+      (line) => line.length <= COMMIT_HEADER_MAX_LENGTH && commitLineMatches(format, line)
+    ) ?? null
+  )
+}
+
+/** One line that passes, made from the template. The configuration's own check guarantees Vinaya's summaries fit. */
+export function commitExample(format: CommitFormat): string {
+  for (const summary of ['Update the lockfile', ...Object.values(VINAYA_COMMIT_SUMMARIES)]) {
+    const line = commitLine(format, summary)
+    if (line !== null) return line
+  }
+  return format.template
+}
+
+/** The declared format in words, as every refusal and the Developer's prompt name it. */
+export function describeCommitFormat(format: CommitFormat): string {
+  return `this project's commit format, the pattern \`${format.pattern}\` (\`commits\` in vinaya.config.json), such as \`${commitExample(format)}\``
+}
 
 /**
  * Forge-title grammar — the two title forms this repo actually uses:
