@@ -2707,6 +2707,12 @@ async function downloading(session: SandboxSession, command: string) {
 const programRuns = (name: string): boolean =>
   Bun.which(name) !== null && (name !== 'java' || Bun.spawnSync(['java', '-version']).exitCode === 0)
 
+// The generated proxy file is read by the shell of the machine; its unit tests skip `zsh` where it is absent, which
+// only a Linux machine may be.
+it.skipIf(process.platform !== 'darwin')('macOS has the zsh that reads the generated proxy file', () => {
+  expect(Bun.which('zsh')).not.toBeNull()
+})
+
 describe.skipIf(!LIVE)('package servers in the live sandbox', () => {
   for (const found of PACKAGE_CASES) {
     const java = found.tool !== 'pip'

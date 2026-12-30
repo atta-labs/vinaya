@@ -788,63 +788,61 @@ describe('package servers in the launches', () => {
     'JAVA_TOOL_OPTIONS'
   ]
   for (const shell of ['sh', 'bash', 'zsh']) {
-    // Linux machines may lack `zsh`; macOS has it.
-    const present = Bun.which(shell) !== null
-    if (!present && process.platform !== 'darwin') console.warn(`package proxy file: ${shell} is missing, skipped`)
-    test.skipIf(!present && process.platform !== 'darwin')(
-      `${shell}: the file hands Maven and Gradle the proxy's parts and prints nothing`,
-      () => {
-        const read = (env: Record<string, string>) => {
-          const report = PRINTED.map((name) => `printf '%s\\n' "${name}=\${${name}-unset}"`).join('\n')
-          const script = join(workspace, `read-${shell}.sh`)
-          const marker = 'READ-DONE'
-          writeFileSync(script, `set -u\n. "$1"\nprintf '%s\\n' ${marker}\n${report}\n`)
-          const result = Bun.spawnSync([shell, script, envFile], { env: { PATH: process.env.PATH ?? '', ...env } })
-          expect(result.exitCode, result.stderr.toString()).toBe(0)
-          expect(result.stderr.toString()).toBe('')
-          const [before, after] = result.stdout.toString().split(`${marker}\n`)
-          expect(before).toBe('')
-          return Object.fromEntries(
-            (after as string)
-              .trimEnd()
-              .split('\n')
-              .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])
-          )
-        }
-        const gradle = (user: string, password: string) =>
-          `-Dhttps.proxyHost=localhost -Dhttps.proxyPort=50123 -Dhttps.proxyUser=${user} -Dhttps.proxyPassword=${password} -Djdk.http.auth.tunneling.disabledSchemes=`
-        const mavenArgs = `-gs ${join(workspace, 'maven-proxy-settings.xml')}`
+    // A Linux machine may lack `zsh`. That macOS has it is required beside the live sandbox tests, which may ask
+    // which system they run on; `sh` and `bash` are required everywhere.
+    const absent = shell === 'zsh' && Bun.which(shell) === null
+    if (absent) console.warn(`package proxy file: ${shell} is missing, skipped`)
+    test.skipIf(absent)(`${shell}: the file hands Maven and Gradle the proxy's parts and prints nothing`, () => {
+      const read = (env: Record<string, string>) => {
+        const report = PRINTED.map((name) => `printf '%s\\n' "${name}=\${${name}-unset}"`).join('\n')
+        const script = join(workspace, `read-${shell}.sh`)
+        const marker = 'READ-DONE'
+        writeFileSync(script, `set -u\n. "$1"\nprintf '%s\\n' ${marker}\n${report}\n`)
+        const result = Bun.spawnSync([shell, script, envFile], { env: { PATH: process.env.PATH ?? '', ...env } })
+        expect(result.exitCode, result.stderr.toString()).toBe(0)
+        expect(result.stderr.toString()).toBe('')
+        const [before, after] = result.stdout.toString().split(`${marker}\n`)
+        expect(before).toBe('')
+        return Object.fromEntries(
+          (after as string)
+            .trimEnd()
+            .split('\n')
+            .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])
+        )
+      }
+      const gradle = (user: string, password: string) =>
+        `-Dhttps.proxyHost=localhost -Dhttps.proxyPort=50123 -Dhttps.proxyUser=${user} -Dhttps.proxyPassword=${password} -Djdk.http.auth.tunneling.disabledSchemes=`
+      const mavenArgs = `-gs ${join(workspace, 'maven-proxy-settings.xml')}`
 
-        expect(
-          read({
-            HTTPS_PROXY: 'http://srt.YWI%3D:s3cr3t@localhost:50123',
-            GRADLE_OPTS: '-Xmx1g',
-            JAVA_TOOL_OPTIONS: '-Djava.net.preferIPv4Stack=true'
-          })
-        ).toEqual({
-          VINAYA_PROXY_HOST: 'localhost',
-          VINAYA_PROXY_PORT: '50123',
-          VINAYA_PROXY_USER: 'srt.YWI%3D',
-          VINAYA_PROXY_PASSWORD: 's3cr3t',
-          MAVEN_ARGS: mavenArgs,
-          GRADLE_OPTS: `-Xmx1g ${gradle('srt.YWI%3D', 's3cr3t')}`,
+      expect(
+        read({
+          HTTPS_PROXY: 'http://srt.YWI%3D:s3cr3t@localhost:50123',
+          GRADLE_OPTS: '-Xmx1g',
           JAVA_TOOL_OPTIONS: '-Djava.net.preferIPv4Stack=true'
         })
-        expect(read({ HTTPS_PROXY: 'http://localhost:50123', JAVA_TOOL_OPTIONS: '-Xss2m' })).toEqual({
-          VINAYA_PROXY_HOST: 'localhost',
-          VINAYA_PROXY_PORT: '50123',
-          VINAYA_PROXY_USER: '',
-          VINAYA_PROXY_PASSWORD: '',
-          MAVEN_ARGS: mavenArgs,
-          GRADLE_OPTS: gradle('', ''),
-          JAVA_TOOL_OPTIONS: '-Xss2m -Djava.net.preferIPv4Stack=true'
-        })
-        expect(read({ GRADLE_OPTS: '-Xmx1g' })).toEqual({
-          ...Object.fromEntries(PRINTED.map((name) => [name, 'unset'])),
-          GRADLE_OPTS: '-Xmx1g'
-        })
-      }
-    )
+      ).toEqual({
+        VINAYA_PROXY_HOST: 'localhost',
+        VINAYA_PROXY_PORT: '50123',
+        VINAYA_PROXY_USER: 'srt.YWI%3D',
+        VINAYA_PROXY_PASSWORD: 's3cr3t',
+        MAVEN_ARGS: mavenArgs,
+        GRADLE_OPTS: `-Xmx1g ${gradle('srt.YWI%3D', 's3cr3t')}`,
+        JAVA_TOOL_OPTIONS: '-Djava.net.preferIPv4Stack=true'
+      })
+      expect(read({ HTTPS_PROXY: 'http://localhost:50123', JAVA_TOOL_OPTIONS: '-Xss2m' })).toEqual({
+        VINAYA_PROXY_HOST: 'localhost',
+        VINAYA_PROXY_PORT: '50123',
+        VINAYA_PROXY_USER: '',
+        VINAYA_PROXY_PASSWORD: '',
+        MAVEN_ARGS: mavenArgs,
+        GRADLE_OPTS: gradle('', ''),
+        JAVA_TOOL_OPTIONS: '-Xss2m -Djava.net.preferIPv4Stack=true'
+      })
+      expect(read({ GRADLE_OPTS: '-Xmx1g' })).toEqual({
+        ...Object.fromEntries(PRINTED.map((name) => [name, 'unset'])),
+        GRADLE_OPTS: '-Xmx1g'
+      })
+    })
   }
 
   test('a trial keeps its own file and gets no server', () => {
