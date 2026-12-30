@@ -436,7 +436,7 @@ A wildcard, an address with a scheme, a port, a path or a user name, an IP addre
 | The Gradle wrapper | `services.gradle.org`, `github.com`, `release-assets.githubusercontent.com` |
 | A plugin from the Gradle plugin server | `plugins.gradle.org`, `plugins-artifacts.gradle.org` |
 
-**A listed server can also receive what an agent can read.** The sandbox checks where a request goes, not what it carries, so list only servers you trust with that.
+**A listed server can also receive what an agent can read.** The sandbox checks where a request goes, not what it carries, so list only servers you trust with that. That includes a password a package tool saved in your home folder, such as in `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, `~/.pypirc` or `pip.conf`: the sandbox does not deny reading those files, and Maven reads its own, so a project file the agent writes could make it send a saved password to a listed server.
 
 **Who gets it.** In a task run, a role that runs commands, on Claude Code and on Codex, on a first launch and a resumed one. Its host list is its own hosts, then each listed one it does not hold yet. A role that runs no commands, such as a reviewer, keeps its own list, and so does an evaluation trial, whose list stays empty. Plan reviews, the Council, evaluations and the older role dispatch do not read the key. <!-- VINAYA:CLAIM: harness/kernel/isolation/policy.ts contains:if (paths.trial !== undefined || grants.tools.claude.Bash !== 'allow') return [] -->
 
@@ -451,7 +451,7 @@ A wildcard, an address with a scheme, a port, a path or a user name, an IP addre
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:CLAUDE_ENV_FILE: join(paths.generatedDir, PACKAGE_PROXY_ENV_FILE) -->
 
-**Limits.** Maven works on Claude Code from version 3.9 on, the first that reads `MAVEN_ARGS`. Neither Maven nor Gradle works on Codex yet: it has no file that runs before each command. On macOS Gradle also needs `agentLocalPorts` (§4h), because it opens a port of its own on this machine before it does anything; that key stays the owner's own decision. A package server that asks for a password is not supported.
+**Limits.** Maven works on Claude Code from version 3.9 on, the first that reads `MAVEN_ARGS`. Neither Maven nor Gradle works on Codex yet: it has no file that runs before each command. On macOS Gradle also needs `agentLocalPorts` (§4h), because it opens a port of its own on this machine before it does anything; that key stays the owner's own decision. A package server that asks for a password is not supported. `mvn` splits `MAVEN_ARGS` and `MAVEN_OPTS` on spaces, so Maven does not work when the run's folder has a space in its path, as a `runtimeDir` or a home folder with one gives it; the driver-log line says so.
 
 The sandbox conformance suite (§9) downloads for real with no model, each time into an empty folder: `pip` in both agents' sandboxes, and `mvn test` and `gradle test` in Claude Code's. Each passes with its servers listed and is refused by the sandbox without them. It turns off the Java helper of the sandbox program it drives, which Claude Code does not bring.
 

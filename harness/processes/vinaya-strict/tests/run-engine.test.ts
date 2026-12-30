@@ -2307,6 +2307,14 @@ describe('package servers', () => {
     })
   }
 
+  test('package servers: the line says that Maven cannot work from a run folder with a space', async () => {
+    const spaced = stubRun({ runtimeDir: fixtureDir('engine run ') })
+    await runEngine({ ...spaced.options, packageServers: SERVERS })
+    expect(driverLog(spaced.options)).toContain('Maven will not work')
+    const plain = await run({ packageServers: SERVERS })
+    expect(driverLog(plain.options)).not.toContain('Maven will not work')
+  })
+
   test('package servers on claude: the launch names the generated file for Maven and Gradle', async () => {
     const { options, environments } = await run({ packageServers: SERVERS })
     const file = join(generatedDir(options, 'developer'), 'package-proxy.sh')

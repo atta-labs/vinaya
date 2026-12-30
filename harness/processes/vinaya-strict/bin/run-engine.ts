@@ -2658,7 +2658,11 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
     narrate("agentLocalPorts is on: a role that runs commands may use this machine's local ports")
   // A trial adds no server, so it says nothing of them.
   if (options.trial === undefined && options.packageServers !== undefined && options.packageServers.length > 0)
-    narrate(`agentPackageServers: a role that runs commands may also reach ${options.packageServers.join(', ')}`)
+    narrate(
+      `agentPackageServers: a role that runs commands may also reach ${options.packageServers.join(', ')}` +
+        // `mvn` splits `MAVEN_ARGS` and `MAVEN_OPTS`, which name folders under the run's, on spaces.
+        (/\s/.test(runDir) ? `; Maven will not work, because the run's folder holds a space: ${runDir}` : '')
+    )
   // One runner per task: a held lock ends this start before anything is dispatched.
   const lock = takeDriverLock(options.runtimeDir, args.task, {
     pid: lifecycle.pid ?? process.pid,

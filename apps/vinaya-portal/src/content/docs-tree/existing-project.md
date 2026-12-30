@@ -131,7 +131,7 @@ List each server's exact host name in `vinaya.config.json` under `agentPackageSe
 Vinaya reads the list from your default branch, so merge it there before you start a task. The agent that writes code can then download from these servers, with Claude Code or Codex. The reviewers cannot.
 
 ```callout-note
-A listed server can also receive what an agent can read, including your code. List only servers you trust with that.
+A listed server can also receive what an agent can read, including your code and any password a package tool saved in your home folder, such as in `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, `~/.pypirc` or `pip.conf`. List only servers you trust with that.
 ```
 
 | For | Add these hosts |
@@ -146,6 +146,7 @@ For Java, three limits apply:
 - Maven works with Claude Code from version 3.9 on. Neither Maven nor Gradle works on Codex yet.
 - On macOS, Gradle also needs `"agentLocalPorts": true`, because it opens a port of its own on your computer before it does anything. That key opens every local port of your computer to the agent, not only Gradle's: through a proxy, a database or a development server running there, the agent may reach what its list refuses. Turn it on only if you accept that.
 - A package server that asks for a password is not supported.
+- Maven does not work when the folder Vinaya runs a task in has a space in its path, such as a `runtimeDir` with one.
 
 What `pip`, Maven and Gradle download during a task stays in a folder of that task.
 

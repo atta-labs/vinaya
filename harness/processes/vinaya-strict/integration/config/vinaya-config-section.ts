@@ -71,11 +71,6 @@ export const VINAYA_CONFIG_FILENAME = 'vinaya.config.json'
 // like the three git-hook directories, just never `.git/`-prefixed.
 export const CANONICAL_HOOK_BLOCK_PREFIXES = ['.git/', '.husky/', '.vinaya/hooks/', '.claude/hooks/'] as const
 
-// Same no-privileged-field discipline as every check field: an adopter's own
-// custom check whose failure only their own equivalent of the Principal can
-// clear declares this exactly like `test-plan` does in the core registry — see
-// `CheckSpec.principalOwed`'s doc comment for the exclusion semantics this
-// unlocks. Placed after `ownWorkflow` in every check entry.
 // A name of at least two labels whose last one starts with a letter: so no IP address, however written, and no bare
 // local name. No scheme, port, path, user name or wildcard has a character this allows.
 const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
@@ -93,6 +88,11 @@ const PackageServerHostSchema = z.string().superRefine((host, context) => {
   })
 })
 
+// Same no-privileged-field discipline as every check field: an adopter's own
+// custom check whose failure only their own equivalent of the Principal can
+// clear declares this exactly like `test-plan` does in the core registry — see
+// `CheckSpec.principalOwed`'s doc comment for the exclusion semantics this
+// unlocks. Placed after `ownWorkflow` in every check entry.
 export const VINAYA_CHECK_ENTRY_FIELDS = {
   principalOwed: z.literal(true).optional()
 }

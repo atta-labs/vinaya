@@ -2690,7 +2690,7 @@ test { testLogging { events 'passed' } }
 ]
 
 /** The sandbox proxy's refusal, as `pip`, Maven and Gradle each print it. */
-const SANDBOX_REFUSAL = /status code:? 403|403 Forbidden|blocked-by-allowlist/i
+const SANDBOX_REFUSAL = /(?:status code|HTTP Status):? 403|403 Forbidden|blocked-by-allowlist/i
 const NETWORK_FAILURE = /Connection reset|Connection refused|timed out|Read timeout|Temporary failure|\b50[234]\b/i
 
 /** A download that failed on the network is tried again; one the sandbox refused never is. */
@@ -2707,6 +2707,17 @@ async function downloading(session: SandboxSession, command: string) {
 const programRuns = (name: string): boolean =>
   Bun.which(name) !== null && (name !== 'java' || Bun.spawnSync(['java', '-version']).exitCode === 0)
 
+it("reads each tool's wording of the sandbox proxy's refusal", () => {
+  for (const printed of [
+    'Could not transfer artifact junit:junit:pom:4.13.2 from/to central: HTTP Status: 403',
+    'Could not transfer artifact junit:junit:pom:4.13.2 from/to central: status code: 403, reason phrase: Forbidden',
+    'Received status code 403 from server: Forbidden',
+    "ProxyError('Cannot connect to proxy.', OSError('Tunnel connection failed: 403 Forbidden'))"
+  ])
+    expect(printed).toMatch(SANDBOX_REFUSAL)
+  expect('BUILD SUCCESS, Total time: 4.403 s').not.toMatch(SANDBOX_REFUSAL)
+})
+
 // The generated proxy file is read by the shell of the machine; its unit tests skip `zsh` where it is absent, which
 // only a Linux machine may be.
 it.skipIf(process.platform !== 'darwin')('macOS has the zsh that reads the generated proxy file', () => {
@@ -2716,6 +2727,11 @@ it.skipIf(process.platform !== 'darwin')('macOS has the zsh that reads the gener
 describe.skipIf(!LIVE)('package servers in the live sandbox', () => {
   for (const found of PACKAGE_CASES) {
     const java = found.tool !== 'pip'
+    const missing = LIVE ? found.programs.filter((name) => !programRuns(name)) : []
+    // GitHub's machines bring every program, so a missing one there fails; on a person's computer the case skips.
+    const skipped = missing.length > 0 && process.env.GITHUB_ACTIONS !== 'true'
+    if (skipped)
+      console.warn(`package servers, ${found.tool}: skipped — ${missing.join(', ')} missing on this computer`)
     const runs = [
       { name: 'listed', servers: found.servers, proxyFile: java },
       { name: 'not listed', servers: found.others, proxyFile: java },
@@ -2723,16 +2739,10 @@ describe.skipIf(!LIVE)('package servers in the live sandbox', () => {
       ...(java ? [{ name: 'listed, without the generated file', servers: found.servers, proxyFile: false }] : [])
     ]
     for (const run of runs) {
-      it(
+      it.skipIf(skipped)(
         `${found.tool}, ${found.agent}, ${run.name}`,
         async () => {
-          const missing = found.programs.filter((name) => !programRuns(name))
-          if (missing.length > 0) {
-            // GitHub's machines bring every one of them, so a missing one there is a failure.
-            if (process.env.GITHUB_ACTIONS === 'true') throw new Error(`missing on this machine: ${missing.join(', ')}`)
-            console.warn(`package servers, ${found.tool}: skipped — ${missing.join(', ')} missing on this computer`)
-            return
-          }
+          if (missing.length > 0) throw new Error(`missing on this machine: ${missing.join(', ')}`)
           const session = openEngineSandboxSession(found.agent, 'developer', {
             packageServers: run.servers,
             // Gradle opens a port of its own first; this is what `agentLocalPorts` sets.
