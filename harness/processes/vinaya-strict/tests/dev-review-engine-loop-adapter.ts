@@ -1040,6 +1040,8 @@ async function drive(
   // The forge a `--resume` reads: the real control store and pause record, a fake pull request and rulings.
   const resumeDeps: ResumeDeps = {
     ...liveResumeDeps,
+    fetchRulingKind: () => 'continue' as const,
+    fenceCancelledEffects: () => [],
     resolveEscalation: (...args) => {
       const resolved = resolveEscalation(...args)
       append(eventFile, { kind: 'handoff', event: 'resolved' })

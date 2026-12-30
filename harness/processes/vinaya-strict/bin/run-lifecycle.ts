@@ -80,6 +80,7 @@ import {
   fetchNewestRulingAuthor,
   fetchNewestRulingOrdinal,
   fetchPrBody,
+  fetchRulingKind,
   fetchRulingOrdinalsAround,
   fetchRulings,
   findOpenPrForBranch,
@@ -96,6 +97,7 @@ import {
   clearDriverLock,
   escalationIdFor,
   escalationPrOf,
+  fenceCancelledEffects,
   isAutomaticRecoveryPause,
   isDriverPidAlive,
   isHostRepairPause,
@@ -675,6 +677,13 @@ export interface ResumeDeps {
   fetchNewestIssueRulingOrdinal: (issue: number) => number
   fetchNewestRulingAuthor: (pr: number) => string | null
   fetchNewestIssueRulingAuthor: (issue: number) => string | null
+  /**
+   * The kind of the one Principal ruling an identity (`<pr>-<k>` or `issue-<n>-<k>`) names; `null` or a throw is a
+   * kind that cannot be read, on which nothing is claimed. Absent, the forge's own (`fetchRulingKind`).
+   */
+  fetchRulingKind?: typeof fetchRulingKind
+  /** Fences the effects of a task whose pause was recorded as cancelled; absent, `fenceCancelledEffects`. */
+  fenceCancelledEffects?: (task: number, epoch: number | null) => string[]
   /** The pull request's own state: the halted watch ends once a pause's pull request is merged or closed. */
   fetchPrState: (pr: number) => PrOpenState
   /**
@@ -713,6 +722,8 @@ export const liveResumeDeps: ResumeDeps = {
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingAuthor,
   fetchNewestIssueRulingAuthor,
+  fetchRulingKind,
+  fenceCancelledEffects,
   fetchRulingOrdinalsAround,
   fetchPrState,
   liveDriver: (root, task) => {
@@ -895,8 +906,11 @@ export type WatchResult =
   | { kind: 'ruled'; escalationId: string }
   /** The agent's usage limit reset within its bound: the watch waited for it and continues the run with no ruling. */
   | { kind: 'recovered'; escalationId: string }
-  /** The pause was cancelled. */
-  | { kind: 'cancelled' }
+  /**
+   * The pause was cancelled. `byRuling` marks the cancel this watch recorded from a `cancel` ruling: its caller
+   * records the run as cancelled, which the Operator's cancel does for itself.
+   */
+  | { kind: 'cancelled'; byRuling?: true }
   /** Another process consumed the resolution first: it owns the run now. */
   | { kind: 'consumed' }
   /** The resolution was refused; `message` says why. */
@@ -987,7 +1001,9 @@ const authenticatedFromOrdinal = (held: PauseState, task: number, ordinal: numbe
 /**
  * After a halt: waits for a ruling newer than the one the pause was raised under, for a cancel, or for the pause's
  * pull request to be merged or closed — which ends the watch with no resolution claimed, since no ruling decided
- * anything and no run continues. On a ruling it
+ * anything and no run continues. A newer ruling's kind is read first: a `cancel` ruling records the pause's decision
+ * as `cancel`, fences the started effects and ends the watch as cancelled, and a kind that cannot be read claims
+ * nothing until a later poll reads it. On any other ruling it
  * claims the pause's resolution once with `resolveEscalation` — a loss to another claimant ends the watch without a
  * second resume — and returns so the caller continues the run from its checkpoint. A read that fails is tried again
  * on the next poll; it never ends the watch. A claim whose call failed after recording its resolution is still the
@@ -1020,6 +1036,10 @@ export async function watchForRuling(
       narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
       return fallback
     }
+  }
+  const fenceCancelled = (epoch: number | null): void => {
+    const fenced = (deps.fenceCancelledEffects ?? fenceCancelledEffects)(task, epoch)
+    if (fenced.length > 0) narrate(`${fenced.length} started effect(s) of the cancelled task are fenced as uncertain`)
   }
   const isUsageLimit = isUsageLimitPauseDetail(held.detail)
   // The agent a sign-in pause waits for: that pause takes no retry budget and needs no ruling.
@@ -1354,7 +1374,7 @@ export async function watchForRuling(
   let sinceForgeReadMs = forgeWaitMs
   // What this watch last passed to a resume claim: a claim whose call failed may still have recorded it, and a
   // resolution holding the same authority is then this watch's own, not another claimant's.
-  let claimed: { authenticatedBy: string; authenticatedFrom: string } | null = null
+  let claimed: { authenticatedBy: string; authenticatedFrom: string; decision?: 'cancel' } | null = null
   const isOwnResume = (record: ResolutionRecord | null): boolean =>
     claimed !== null &&
     record?.decision === 'resume' &&
@@ -1429,7 +1449,26 @@ export async function watchForRuling(
       )
     }
     const resolution = recordPending ? null : tolerate(() => deps.readResolution(task, escalationId), null)
-    if (resolution?.decision === 'cancel') return { kind: 'cancelled' }
+    if (resolution?.decision === 'cancel') {
+      // Another process's cancel fences its own effects and reports what it fenced.
+      if (
+        claimed?.decision !== 'cancel' ||
+        resolution.authenticatedBy !== claimed.authenticatedBy ||
+        resolution.authenticatedFrom !== claimed.authenticatedFrom
+      )
+        return { kind: 'cancelled' }
+      // This watch's claim failed after recording the cancel, so its effects may not be fenced yet.
+      try {
+        fenceCancelled(null)
+        return { kind: 'cancelled', byRuling: true }
+      } catch (error) {
+        narrate(
+          `the cancelled task's effects could not be fenced: ${error instanceof Error ? error.message : String(error)}; trying again`
+        )
+        await sleep(watch.pollMs, stop)
+        continue
+      }
+    }
     if (isOwnResume(resolution))
       return { kind: claimed?.authenticatedBy === 'driver-self' ? 'recovered' : 'ruled', escalationId }
     if (resolution !== null) return { kind: 'consumed' }
@@ -1490,34 +1529,43 @@ export async function watchForRuling(
         }
       }
     } else newest = forgeRead(() => rulingOrdinalOf(deps, held, task), null)
+    if (newest !== null) baseline ??= newest
+    // The kind is read by the identity the claim records, so the kind and the number belong to one comment.
+    let ruling: { from: string; kind: NonNullable<ReturnType<typeof fetchRulingKind>> } | null = null
+    if (newest !== null && baseline !== null && newest > baseline) {
+      const from = authenticatedFromOrdinal(held, task, newest)
+      const kind = forgeRead(() => (deps.fetchRulingKind ?? fetchRulingKind)(from), null)
+      if (kind === null) narrate(`the kind of ruling ${from} cannot be read; nothing is claimed until it can`)
+      else ruling = { from, kind }
+    }
     if (rateLimited) forgeWaitMs = Math.max(RULING_FORGE_WAIT_CEILING_MS, watch.pollMs)
-    if (newest !== null) {
-      baseline ??= newest
-      if (newest > baseline) {
-        const authority = {
-          authenticatedBy: tolerate(() => rulingAuthorOf(deps, held, task), null) ?? 'unknown-principal',
-          authenticatedFrom: authenticatedFromOrdinal(held, task, newest)
-        }
-        // Set before the call: a resolution the call records stays this watch's own even when the call then throws.
-        claimed = authority
-        try {
-          deps.resolveEscalation(
-            task,
-            escalationId,
-            escalationPrOf(held),
-            'resume',
-            authority.authenticatedBy,
-            authority.authenticatedFrom
-          )
-          return { kind: 'ruled', escalationId }
-        } catch (error) {
-          if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
-          if (error instanceof StaleEscalationError || error instanceof WrongTargetResolutionError)
-            return { kind: 'refused', message: error.message }
-          narrate(
-            `claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; trying again`
-          )
-        }
+    if (ruling !== null) {
+      const authority = {
+        authenticatedBy: tolerate(() => rulingAuthorOf(deps, held, task), null) ?? 'unknown-principal',
+        authenticatedFrom: ruling.from
+      }
+      const decision = ruling.kind === 'cancel' ? 'cancel' : 'resume'
+      // Set before the call: a resolution the call records stays this watch's own even when the call then throws.
+      claimed = decision === 'cancel' ? { ...authority, decision } : authority
+      try {
+        const resolved = deps.resolveEscalation(
+          task,
+          escalationId,
+          escalationPrOf(held),
+          decision,
+          authority.authenticatedBy,
+          authority.authenticatedFrom
+        )
+        if (decision === 'resume') return { kind: 'ruled', escalationId }
+        fenceCancelled(resolved.epoch)
+        return { kind: 'cancelled', byRuling: true }
+      } catch (error) {
+        if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
+        if (error instanceof StaleEscalationError || error instanceof WrongTargetResolutionError)
+          return { kind: 'refused', message: error.message }
+        narrate(
+          `claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; trying again`
+        )
       }
     }
     await sleep(watch.pollMs, stop)
@@ -1627,6 +1675,25 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   const authenticatedFrom = bare
     ? `${pr}-${hostRepair ? 'host-repaired' : 'infrastructure-retry'}`
     : authenticatedFromOrdinal(held, task, rulingOrdinalOf(deps, held, task))
+  if (!bare) {
+    // A resume that needs a ruling goes on only past a ruling whose kind is read and is not `cancel`.
+    let kind: ReturnType<typeof fetchRulingKind>
+    let unread = ''
+    try {
+      kind = (deps.fetchRulingKind ?? fetchRulingKind)(authenticatedFrom)
+    } catch (error) {
+      kind = null
+      unread = ` (${error instanceof Error ? error.message : String(error)})`
+    }
+    if (kind === null)
+      return refuse(
+        `the kind of the newest Principal ruling on ${source} (${authenticatedFrom}) cannot be read${unread}, so task ${task} is not resumed and no decision is recorded; retry once it can be read.`
+      )
+    if (kind === 'cancel')
+      return refuse(
+        `task ${task} was cancelled: the newest Principal ruling on ${source} (${authenticatedFrom}) is of the kind \`cancel\`. Nothing is resumed and no decision is recorded.`
+      )
+  }
   try {
     deps.resolveEscalation(task, escalationId, escalationPr, 'resume', authenticatedBy, authenticatedFrom)
     return { task, agent, held, escalationId, attached: false, by: bare ? 'driver' : 'principal' }

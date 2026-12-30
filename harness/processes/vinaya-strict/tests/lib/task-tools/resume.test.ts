@@ -23,7 +23,8 @@ import {
   RESUME_STALE_CLAIM_GRACE_MS,
   type LaunchResult,
   type ResumeClaimStore,
-  type ResumeRecord
+  type ResumeRecord,
+  type TaskResumeDeps
 } from '@harness/workflow/loops/dev-review/run-control/resume.js'
 import {
   isDriverPidAlive,
@@ -205,6 +206,8 @@ function harness(
     hostPause?: () => HostPause | null
     taskHold?: (issue: number) => TaskHold | null
     waitingStart?: (root: string, issue: number) => RoomRunWait | null
+    /** The kind of the newest ruling; `continue` unless the test says otherwise. */
+    rulingKind?: TaskResumeDeps['fetchRulingKind']
   } = {}
 ) {
   const launches: Array<{ pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string }> = []
@@ -232,6 +235,7 @@ function harness(
     fetchIssueRulings: () => overrides.issueRulings ?? [],
     fetchNewestIssueRulingAuthor: () => 'principal-1',
     fetchNewestIssueRulingOrdinal: () => overrides.newestIssueRulingOrdinal ?? 0,
+    fetchRulingKind: overrides.rulingKind ?? (() => 'continue'),
     // The REAL single-consumption write, against this suite's own sandboxed
     // control store — never the machine-global one, and never a fake: O4's
     // whole claim is that a second resume is refused by that real guard.
@@ -272,6 +276,28 @@ describe('task_resume handler', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.kind).toBe('authority')
     expect(launches).toHaveLength(0)
+  })
+
+  it('refuses a pause whose newest ruling is a cancel, or of an unreadable kind, and starts nothing', async () => {
+    writePause()
+    writeEscalationFixture()
+    for (const [rulingKind, says] of [
+      [() => 'cancel' as const, 'was cancelled'],
+      [() => null, 'cannot be read'],
+      [
+        () => {
+          throw new Error('gh: Service Unavailable')
+        },
+        'cannot be read'
+      ]
+    ] as const) {
+      const { handler, launches, map } = harness({ rulingKind })
+      const result = await handler({ task: { issue: ISSUE } }, CALLER)
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.message).toContain(says)
+      expect(launches).toHaveLength(0)
+      expect(map.size).toBe(0)
+    }
   })
 
   it('refuses when no pause is recorded for the task', async () => {

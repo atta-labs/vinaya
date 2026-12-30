@@ -184,6 +184,8 @@ function fakeWatch(onSleep: (ms: number, state: WatchState) => void = () => {}) 
   const state: WatchState = { claims: [], sleeps: [], rulingReads: 0, ordinal: 0, resolution: null, claimFails: null }
   const deps: ResumeDeps = {
     ...liveResumeDeps,
+    fetchRulingKind: () => 'continue' as const,
+    fenceCancelledEffects: () => [],
     removedRunnerRefusal: () => null,
     readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
     readResolution: () => state.resolution,

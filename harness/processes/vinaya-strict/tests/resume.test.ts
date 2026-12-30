@@ -231,6 +231,8 @@ function fakeForge(over: Partial<ResumeDeps> = {}) {
   }
   const deps: ResumeDeps = {
     ...liveResumeDeps,
+    fetchRulingKind: () => 'continue' as const,
+    fenceCancelledEffects: () => [],
     // Every pause here is an Engine run's own; the cross-runner refusal is the routing suite's.
     removedRunnerRefusal: () => null,
     readEscalationRecord: () => forge.escalation,
@@ -1065,6 +1067,8 @@ describe('a run-engine --resume start ends the person span an earlier process as
       const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
       const deps: ResumeDeps = {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         removedRunnerRefusal: () => null,
         liveDriver: () => null,
         infrastructureRetries: () => 0,
@@ -1224,5 +1228,70 @@ describe('resolving an escalation while a newer claim takes the ownership number
     expect((result.thrown as Error).message).toBe(
       `resolution refused — task ${result.task}'s escalation '${result.escalationId}' already has a consumed resolution (decision: resume, by ${result.existing.authenticatedBy}, at ${result.existing.consumedAt}) — the resume already happened; replay refused`
     )
+  })
+})
+
+describe('a waiting run cancelled by a ruling', () => {
+  test('records the run as cancelled and dispatches nothing further', async () => {
+    const { deps, forge } = fakeForge({ fetchRulingKind: () => 'cancel', fenceCancelledEffects: () => [] })
+    const run = stubRun({
+      agent: 'claude',
+      watch: watching(deps, (poll) => {
+        if (poll === 1) forge.post()
+      }),
+      actions: {
+        'vinaya.prepare-sources': () => {
+          const detail = 'a required source could not be read'
+          run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
+          return { exitCode: 1, stdout: detail, refused: true }
+        }
+      }
+    })
+    const events: unknown[] = []
+    run.options.sink = { log: (event) => void events.push(event), drain: async () => {} }
+    await runEngine(run.options)
+    expect(forge.claims.map((claim) => claim.decision)).toEqual(['cancel'])
+    expect(events.filter((event) => (event as { event?: string }).event === 'cancelled')).toHaveLength(1)
+    expect(run.spawns).toEqual([])
+  })
+})
+
+describe('--resume <pr> reads the kind of the ruling it would resume on', () => {
+  const attempt = (fetchRulingKind: NonNullable<ResumeDeps['fetchRulingKind']>) => {
+    const runtimeDir = fixtureDir('resume-kind-')
+    const { forge, deps } = fakeForge({ fetchRulingKind })
+    writePauseState(runtimeDir, heldPause())
+    forge.post()
+    return { forge, claim: () => claimResume(runtimeDir, { pr: PR, agent: 'claude' }, deps) }
+  }
+
+  test('a cancel ruling is refused as cancelled, and records no decision', () => {
+    const run = attempt(() => 'cancel')
+    expect(run.claim).toThrow(`task ${TASK} was cancelled`)
+    expect(run.forge.claims).toEqual([])
+  })
+
+  test('a kind that reads as nothing or throws is refused, and records no decision', () => {
+    for (const unread of [
+      () => null,
+      () => {
+        throw new Error('gh: Service Unavailable')
+      }
+    ]) {
+      const run = attempt(unread)
+      expect(run.claim).toThrow('cannot be read')
+      expect(run.forge.claims).toEqual([])
+    }
+  })
+
+  test('a continue ruling, read by the identity the claim records, is claimed', () => {
+    const read: string[] = []
+    const run = attempt((from) => {
+      read.push(from)
+      return 'continue'
+    })
+    expect(run.claim()).toMatchObject({ by: 'principal', attached: false })
+    expect(read).toEqual([`${PR}-1`])
+    expect(run.forge.claims.map((claim) => claim.decision)).toEqual(['resume'])
   })
 })

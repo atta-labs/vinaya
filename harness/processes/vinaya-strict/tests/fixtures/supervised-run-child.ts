@@ -144,6 +144,8 @@ const resolutionPath = join(world, 'resolution.json')
 const watch: NonNullable<NonNullable<EngineRunOptions['lifecycle']>['watch']> = {
   deps: {
     ...liveResumeDeps,
+    fetchRulingKind: () => 'continue' as const,
+    fenceCancelledEffects: () => [],
     infrastructureRetries: () => 0,
     readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
     readResolution: () => (existsSync(resolutionPath) ? JSON.parse(readFileSync(resolutionPath, 'utf8')) : null),

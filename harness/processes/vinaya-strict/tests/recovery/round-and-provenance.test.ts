@@ -824,6 +824,8 @@ describe.each(['claude', 'codex'] as const)('%s automatic recovery attribution',
     }
     const deps = {
       ...liveResumeDeps,
+      fetchRulingKind: () => 'continue' as const,
+      fenceCancelledEffects: () => [],
       readPauseState: () => held,
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
       readResolution: () => null,
@@ -960,6 +962,8 @@ describe('a supervised leg killed while it waits', () => {
       let launchesAtClaim = -1
       const deps = {
         ...liveResumeDeps,
+        fetchRulingKind: () => 'continue' as const,
+        fenceCancelledEffects: () => [],
         infrastructureRetries: () => 0,
         readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
         readResolution: () => resolution as never,

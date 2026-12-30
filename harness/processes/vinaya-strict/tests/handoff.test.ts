@@ -739,6 +739,8 @@ describe('a retried pause asks nobody', () => {
         {
           deps: {
             ...liveResumeDeps,
+            fetchRulingKind: () => 'continue' as const,
+            fenceCancelledEffects: () => [],
             infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
             fetchPrState: () => 'OPEN',
             fetchNewestRulingOrdinal: () => 0
@@ -768,7 +770,13 @@ describe('a retried pause asks nobody', () => {
         world.runtimeDir,
         world.task,
         {
-          deps: { ...liveResumeDeps, fetchPrState: () => 'OPEN', fetchNewestRulingOrdinal: () => 0 },
+          deps: {
+            ...liveResumeDeps,
+            fetchRulingKind: () => 'continue' as const,
+            fenceCancelledEffects: () => [],
+            fetchPrState: () => 'OPEN',
+            fetchNewestRulingOrdinal: () => 0
+          },
           pollMs: 1,
           sleep: async () => stop.abort()
         },

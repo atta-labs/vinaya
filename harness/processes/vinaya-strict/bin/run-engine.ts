@@ -240,6 +240,7 @@ import {
 } from '@harness/kernel/log/log-sink'
 import { createVinayaLogSink } from '../integration/log/log-sink-factory'
 import { setEngineLogIdentity } from './engine-log-identity'
+import { cleanupAllStagedAgentConfigs } from '../loops/dev-review/driver/reviewer-isolation'
 import {
   abortableSleep,
   checkpointRefusalDetail,
@@ -3919,8 +3920,22 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         )
         if (inputRecovered) options.onInputRecovery?.()
       } else if (watched.kind === 'cancelled') {
-        // The Operator's cancel consumed the resolution and fenced the effects; the run only ends.
+        // A cancel (the Operator's, or a `cancel` ruling the watch recorded) consumed the resolution and fenced the
+        // effects; the run only ends.
         cancelledByWatch = true
+        // A cancel this run recorded from a ruling has no other process to end the task's run in the Log or to remove
+        // its staged agent configurations.
+        if (watched.byRuling) {
+          cleanupAllStagedAgentConfigs(options.runtimeDir, args.task)
+          log({
+            kind: 'dev_review_loop',
+            payload: {},
+            loop_id: options.loopId,
+            event: 'cancelled',
+            round: held?.round ?? 0,
+            by: 'principal'
+          })
+        }
         narrate('the pause was cancelled; ending')
       } else if (watched.kind === 'ended') {
         // A person merged or closed the pull request while the run was halted: nothing is left to continue, no
