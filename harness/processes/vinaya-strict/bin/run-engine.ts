@@ -5214,8 +5214,8 @@ export async function liveTaskInput(
     brief: () => forge.fetchFrozenBrief(args.task),
     prBody: () => {
       const pr = forge.findOpenPrForBranch(branch)
-      // The body's `## Summary` is for the person who merges: no reviewer is handed it.
-      if (pr) return withoutSummary(forge.prBody(pr.number))
+      // In version 2 the driver writes the body's `## Summary`, for the person who merges: no reviewer is handed it.
+      if (pr) return args.flow === 'v2' ? withoutSummary(forge.prBody(pr.number)) : forge.prBody(pr.number)
       // Version 2 opens no pull request before approval: the reviewers read the body the Developer staged.
       return args.flow === 'v2'
         ? withoutSummary(stagedPullRequestStore(runDirectory(runtimeDir, args.task)).read()?.body ?? '')

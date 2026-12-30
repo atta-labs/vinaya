@@ -255,7 +255,7 @@ import { dependencyInputsDigestOf, readInstalledInputs, recordInstalledInputs } 
 import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
 import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
-import { summaryOf } from '@harness/workflow/tools/task-contract/issue-sections'
+import { summaryOf, withoutSummary } from '@harness/workflow/tools/task-contract/issue-sections'
 import { shownSummary, withSummarySection } from './pull-request-summary'
 import {
   type ExplicitCommandsResult,
@@ -504,7 +504,7 @@ const stagedCredentialRefusal = (reason: string) => ({
  * title and body instead of opening, and `update_pull_request_body` replaces the saved body; both save a body with
  * an Evidence section, adding the placeholder one to a body sent without it. Once a pull request is open, every tool
  * is the version 1 one. Every body the Developer sends, before or after the pull request is open, gets the task
- * Issue's `## Summary` when the text's checks take it.
+ * Issue's `## Summary` when the text's checks take it, and no `## Summary` of the Developer's own either way.
  */
 export function withV2DevTools(
   base: DeveloperToolContext,
@@ -653,12 +653,13 @@ export function withV2DevTools(
     body: string,
     send: (text: string) => Promise<R>
   ): Promise<R> => {
-    const { text } = await completeWithSummary(title, body)
-    if (text === null) return send(body)
+    const own = withoutSummary(body)
+    const { text } = await completeWithSummary(title, own)
+    if (text === null) return send(own)
     const result = await send(text)
     if (result.ok || result.error.check !== 'pr-body-gate' || result.error.retryDisposition === 'after_reset')
       return result
-    return send(body)
+    return send(own)
   }
   return {
     ...base,
@@ -710,7 +711,8 @@ export function withV2DevTools(
       const credentials = credentialRefusal(title, body)
       if (credentials !== null) return stagedCredentialRefusal(credentials)
       // The saved text is the one the draft and the final pull request get, so it is completed before it is checked.
-      let text = addEvidenceSection(body)
+      // Only the driver writes a `## Summary`: no reviewer is handed one, so the Developer's own is never saved.
+      let text = addEvidenceSection(withoutSummary(body))
       const completed = await completeWithSummary(title, text)
       const outage = (reason: string) =>
         forgeOutageRefusal('pr-body', `the staged pull-request body could not be checked: ${reason}`, 'not_started')
@@ -764,7 +766,7 @@ export function withV2DevTools(
       if (credentials !== null) return stagedCredentialRefusal(credentials)
       const staged = options.store.read()
       const title = staged?.title ?? ''
-      const text = addEvidenceSection(body)
+      const text = addEvidenceSection(withoutSummary(body))
       const completed = await completeWithSummary(title, text)
       options.store.write({ title, body: completed.text ?? text })
       return {

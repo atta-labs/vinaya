@@ -13,7 +13,9 @@ import {
   createLivePublicationState,
   type GeneratedOutputControl
 } from '../actions/live-developer-context'
-import { addEvidenceSection } from '@harness/workflow/tools/pr-report/evidence-section'
+import { addEvidenceSection, realEvidenceBlock } from '@harness/workflow/tools/pr-report/evidence-section'
+import { REGION_PREFIXES } from '@harness/workflow/tools/legacy-markers'
+import { ScanContext } from '@harness/kernel/gates/checks/scan-context'
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic'
 import { EVIDENCE_PLACEHOLDER_TEXT } from '@harness/workflow/checks/evidence-fresh-logic'
 import { BASE, BRANCH, fakeDeps, makeWorld, type World } from '@harness/workflow/tests/live-developer-context-world'
@@ -632,6 +634,44 @@ describe('the pull request carries the plain summary of its task', () => {
   const count = (body: string) => body.split('## Summary').length - 1
 
   for (const agent of ['claude', 'codex'] as const) {
+    test(`${agent}: the Developer context’s own write of an open pull request holds the Summary once`, async () => {
+      const dir = repo()
+      const world = makeWorld({ pr: { number: 9 } })
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      const context = createLiveDeveloperContext({
+        d: fakeDeps(world),
+        task: 8,
+        branch: BRANCH,
+        repo: null,
+        worktree: '/worktree',
+        runtimeRoot: join(dir, 'run'),
+        loopLogPath: join(dir, 'driver.log'),
+        state,
+        agent,
+        round: () => 1,
+        helpers: {
+          ownChangesRangeBase: (_worktree, base) => base,
+          defaultGitWorktreeUntrackedPaths: () => [],
+          worktreeCheckEnv: () => ({})
+        }
+      })
+      const tools = withV2DevTools(context, {
+        worktreePath: dir,
+        runId: 'run-1',
+        branch: BRANCH,
+        store: stagedPullRequestStore(join(dir, 'run')),
+        findOpenPullRequest: () => ({ number: 9 }),
+        onStoragePush: () => {},
+        readIssueBody: () => issue
+      })
+      for (const body of [written, written]) {
+        expect((await tools.updatePullRequestBody(body)).ok).toBe(true)
+        expect(world.prBody).toContain(`${section}\n## Decisions`)
+        expect(count(world.prBody)).toBe(1)
+      }
+    })
+
     test(`${agent}: a saved and a written text hold the Summary once, above the Decisions`, async () => {
       const { store, tools, sent, openPr } = setUp({})
       const saved = completed(addEvidenceSection(written))
@@ -667,6 +707,31 @@ describe('the pull request carries the plain summary of its task', () => {
       expect((await tools.updatePullRequestBody(written)).ok).toBe(true)
       expect(sent).toEqual([written])
     }
+  })
+
+  test('a Summary the Developer wrote is dropped when the driver adds none', async () => {
+    const own = written.replace('## Decisions', '## Summary\n\nMy own words.\n\n## Decisions')
+    const { store, tools, sent, openPr } = setUp({ issueBody: () => '## Objectives\nO1. x\n' })
+    await tools.openPullRequest('t', own)
+    expect(store.read()?.body).toBe(addEvidenceSection(written))
+    await tools.updatePullRequestBody(own)
+    expect(store.read()?.body).toBe(addEvidenceSection(written))
+    openPr()
+    await tools.updatePullRequestBody(own)
+    await tools.openPullRequest('t', own)
+    expect(sent).toEqual([written, written])
+  })
+
+  test('a tag in the Summary leaves the Decisions scanned and the Evidence pair found', async () => {
+    const { store, tools } = setUp({
+      issueBody: () => '## Summary\n\nShows <details> and &lt;details> blocks.\n'
+    })
+    await tools.openPullRequest('t', written.replace('kept it small', 'kept 7 of them'))
+    const body = store.read()?.body ?? ''
+    expect(body).toContain('Shows `<details>` and `&lt;details>` blocks.')
+    expect(checkBareDigits(body).violations.map((v) => v.text)).toContain('- kept 7 of them')
+    expect(ScanContext.from(body, REGION_PREFIXES).rawResolutionAgrees('EVIDENCE')).toBe(true)
+    expect(realEvidenceBlock(body)).not.toBeNull()
   })
 
   test('a check that refuses only the completed text drops the section on every way in', async () => {
@@ -708,7 +773,7 @@ describe('the pull request carries the plain summary of its task', () => {
     await tools.openPullRequest('t', written.replace('Closes #1', closes))
     const body = store.read()?.body ?? ''
     expect(body).toContain(
-      'Saves `3` lists (up to `40`). `Closes #12`, `fixes owner/repo#7` and `v2`.\n&lt;!-- VINAYA:EVIDENCE:START -->\n'
+      'Saves `3` lists (up to `40`). `Closes #\u206012`, `fixes owner/repo#\u20607` and `v2`.\n`<!--` VINAYA:EVIDENCE:START -->\n'
     )
     expect(checkBareDigits(body).violations).toEqual([])
   })
