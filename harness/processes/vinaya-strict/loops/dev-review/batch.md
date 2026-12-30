@@ -81,10 +81,11 @@ recorded as Issue references so an explicit edge to a closed Issue retains
 its target when the task is re-cut. The record is published atomically so
 concurrent starts agree on which batch owns the tranche.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (existing) return existing -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (existing) return correctedRecord(existing, deps) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:already has live batch -->
 A recorded batch holds the tranche's live slot. A repeat with the same tranche,
-agent, model, effort and effective capacity returns that record unchanged.
+agent, model, effort and effective capacity returns that record unchanged, except
+that edges naming a number that is no Issue are taken again from the plan (`loop.md`).
 Different options are refused with the live batch ID.
 
 The running batch also records its process beside the batch record, in
@@ -995,7 +996,7 @@ batch writes as before.
 
 ## Restart
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (existing) return existing -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (existing) return correctedRecord(existing, deps) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:`Cannot read the batch record at ${path}: -->
 Starting `batch run` for a tranche whose batch record is live continues that
 batch. A record that does not parse refuses the start with the record's path,
@@ -1172,7 +1173,7 @@ tries again after the next tick.
 ## Status
 
 <!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:Usage: vinaya batch status <tranche> [--json] -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const gathered = await gatherBatchSnapshot(batch, deps, true) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:return { gathered: await gatherBatchSnapshot({ ...batch, tasks }, deps, true), wrong } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:claim = readDispatchClaim(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, id, true) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, true) -->
 Run `vinaya batch status <tranche>` from the checkout on the host that holds
