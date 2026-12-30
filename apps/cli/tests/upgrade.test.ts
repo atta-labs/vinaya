@@ -292,6 +292,48 @@ describe('vinaya upgrade', () => {
     expect(content).toContain('vinaya:managed:pre-push')
   })
 
+  it('repairs older shared hooks with project lines on either side and leaves Python unchanged', async () => {
+    await runInit(['--yes'], initDeps())
+    const expected = new Map<string, string>()
+    for (const [name, after] of [
+      ['pre-commit', ''],
+      ['pre-push', 'echo after\n']
+    ] as const) {
+      const hook = join(root, '.husky', name)
+      const [shebang, ...block] = readFileSync(hook, 'utf-8').split('\n')
+      const prefix = `${shebang}\n\nfalse\n`
+      writeFileSync(hook, `${prefix}\n${block.join('\n')}${after}`)
+      expected.set(hook, `${prefix}${after}`)
+    }
+    const pythonHook = join(root, '.husky/commit-msg')
+    const python = '#!/usr/bin/env python3\nraise SystemExit(7)\n'
+    writeFileSync(pythonHook, python)
+    const before = await captureStdout(() => runDoctor([], doctorDeps()))
+    for (const name of ['pre-commit', 'pre-push'])
+      expect(before).toContain(`.husky/${name} has an unsafe shared hook layout`)
+
+    let rc = -1
+    await captureStdout(async () => {
+      rc = await runUpgrade(['--yes'], upgradeDeps())
+    })
+    expect(rc).toBe(0)
+    expect(readFileSync(pythonHook, 'utf-8')).toBe(python)
+    const settled = new Map<string, string>()
+    for (const [hook, project] of expected) {
+      const content = readFileSync(hook, 'utf-8')
+      expect(content.replace(/^# >>> vinaya:managed:[^\n]+\n[\s\S]*?^# <<< vinaya:managed:[^\n]+\n/m, '')).toBe(project)
+      settled.set(hook, content)
+    }
+    await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+    for (const [hook, content] of settled) expect(readFileSync(hook, 'utf-8')).toBe(content)
+    const upgraded = await captureStdout(() => runDoctor([], doctorDeps()))
+    for (const name of ['pre-commit', 'pre-push']) {
+      expect(upgraded).toContain(`.husky/${name}'s managed block matches`)
+      expect(upgraded).not.toContain(`.husky/${name} has an unsafe shared hook layout`)
+    }
+    expect(upgraded).toContain('.husky/commit-msg is not a shell script')
+  })
+
   it('regenerates a drifted Claude Code Stop-hook script and merges the hooks back into settings.json, then doctor reports clean', async () => {
     await runInit(['--yes'], initDeps())
     writeFileSync(join(root, CLAUDE_SETTINGS_PATH), '{ "hand-edited": true }\n')

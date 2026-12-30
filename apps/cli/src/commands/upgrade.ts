@@ -82,6 +82,9 @@ import {
   containedAbs,
   createHost,
   indent,
+  inspectGitHook,
+  isGitHook,
+  managedBlockEncoding,
   markerLines,
   type CommentStyle,
   type CreateFileOp,
@@ -272,7 +275,7 @@ export type HookRouting = {
 function stripFor(repoRoot: string, path: string, marker: string, comment: CommentStyle): HookStrip {
   const abs = resolveManagedBlockPath(repoRoot, path)
   if (!existsSync(abs)) return { path, marker, comment, present: false, removesHost: false }
-  const stripped = stripBlockFromContent(readFileSync(abs, 'utf-8'), marker, comment)
+  const stripped = stripBlockFromContent(readFileSync(abs, managedBlockEncoding(marker, comment)), marker, comment)
   if (stripped === null) return { path, marker, comment, present: false, removesHost: false }
   return { path, marker, comment, present: true, removesHost: blockStripLeavesEmpty(stripped) }
 }
@@ -326,7 +329,11 @@ export function planHookRouting(
   for (const b of legacy) {
     const abs = resolveManagedBlockPath(repoRoot, b.path)
     if (!existsSync(abs)) continue // nothing on disk (fresh-clone shape) — nothing arming could disable
-    const stripped = stripBlockFromContent(readFileSync(abs, 'utf-8'), b.marker, b.comment)
+    const stripped = stripBlockFromContent(
+      readFileSync(abs, managedBlockEncoding(b.marker, b.comment)),
+      b.marker,
+      b.comment
+    )
     if (stripped === null) blocked.push(`${b.path} exists without vinaya's managed block`)
     else if (!blockStripLeavesEmpty(stripped))
       blocked.push(`${b.path} carries your own lines alongside the managed block`)
@@ -360,7 +367,13 @@ export function translateHookPaths(manifest: ManagedManifest): ManagedManifest {
 // Plan
 // ---------------------------------------------------------------------------
 type FileAction = 'current' | 'regenerate' | 'recreate' | 'refuse-foreign' | 'not-installed' | 'keep'
-type BlockAction = 'current' | 'regenerate-block' | 'recreate-append' | 'recreate-host' | 'not-installed'
+type BlockAction =
+  | 'current'
+  | 'regenerate-block'
+  | 'recreate-append'
+  | 'recreate-host'
+  | 'not-installed'
+  | 'refuse-non-shell'
 
 type UpgradeEntry =
   | {
@@ -371,7 +384,7 @@ type UpgradeEntry =
        * trigger key is changing — see `extractWorkflowTrigger`. */
       triggerChange?: { from: string; to: string }
     }
-  | { kind: 'managed-block'; op: ManagedBlockOp; action: BlockAction }
+  | { kind: 'managed-block'; op: ManagedBlockOp; action: BlockAction; replacement?: string }
   | { kind: 'hook-merge'; op: HookMergeOp; classification: HookMergeClassification | { action: 'not-installed' } }
 
 // ---------------------------------------------------------------------------
@@ -543,6 +556,16 @@ export function planUpgrade(
       } else if (!existsSync(abs)) {
         action = 'recreate-host'
         hasChanges = true
+      } else if (isGitHook(op.marker, op.comment)) {
+        const { state, replacement } = inspectGitHook(op, readFileSync(abs, 'latin1'))
+        if (state === 'non-shell') action = 'refuse-non-shell'
+        else if (state === 'current') action = 'current'
+        else {
+          action = state === 'missing' ? 'recreate-append' : 'regenerate-block'
+          hasChanges = true
+        }
+        entries.push({ kind: 'managed-block', op, action, replacement })
+        continue
       } else {
         const content = readFileSync(abs, 'utf-8')
         const { begin, end } = markerLines(op.marker, op.comment)
@@ -668,6 +691,7 @@ function withClaudeStopHookRecorded(manifest: ManagedManifest, plan: UpgradePlan
     commitMsgEntry &&
     commitMsgEntry.kind === 'managed-block' &&
     commitMsgEntry.action !== 'not-installed' &&
+    commitMsgEntry.action !== 'refuse-non-shell' &&
     !commitMsgAlreadyRecorded
   ) {
     blocks = [
@@ -805,11 +829,19 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
       switch (e.action) {
         case 'regenerate-block':
           lines.push(`  ~ regenerate managed block in ${e.op.path}`)
-          lines.push(indent(renderBlock(e.op)))
+          lines.push(
+            indent(
+              e.replacement === undefined ? renderBlock(e.op) : Buffer.from(e.replacement, 'latin1').toString('utf-8')
+            )
+          )
           break
         case 'recreate-append':
           lines.push(`  + restore    managed block in ${e.op.path} (your other lines untouched)`)
-          lines.push(indent(renderBlock(e.op)))
+          lines.push(
+            indent(
+              e.replacement === undefined ? renderBlock(e.op) : Buffer.from(e.replacement, 'latin1').toString('utf-8')
+            )
+          )
           break
         case 'recreate-host':
           lines.push(`  + recreate   ${e.op.path} (recorded as owned but missing on disk — e.g. a fresh clone)`)
@@ -820,6 +852,9 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
           break
         case 'not-installed':
           lines.push(`  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
+          break
+        case 'refuse-non-shell':
+          lines.push(`  ✖ REFUSE ${e.op.path} — the existing hook is not a shell script`)
           break
       }
     }
@@ -832,6 +867,10 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
 // Apply
 // ---------------------------------------------------------------------------
 function regenerateBlock(repoRoot: string, op: ManagedBlockOp): void {
+  if (isGitHook(op.marker, op.comment)) {
+    appendBlock(repoRoot, op)
+    return
+  }
   const abs = resolveManagedBlockPath(repoRoot, op.path)
   const content = readFileSync(abs, 'utf-8')
   const stripped = stripBlockFromContent(content, op.marker, op.comment)
@@ -873,10 +912,11 @@ export function applyUpgrade(plan: UpgradePlan, repoRoot: string): void {
     if (!s.present) continue
     const abs = resolveManagedBlockPath(repoRoot, s.path)
     if (!existsSync(abs)) continue
-    const stripped = stripBlockFromContent(readFileSync(abs, 'utf-8'), s.marker, s.comment)
+    const encoding = managedBlockEncoding(s.marker, s.comment)
+    const stripped = stripBlockFromContent(readFileSync(abs, encoding), s.marker, s.comment)
     if (stripped === null) continue
     if (blockStripLeavesEmpty(stripped)) rmSync(abs, { force: true })
-    else writeFileSync(abs, stripped.endsWith('\n') ? stripped : `${stripped}\n`, 'utf-8')
+    else writeFileSync(abs, encoding === 'latin1' || stripped.endsWith('\n') ? stripped : `${stripped}\n`, encoding)
   }
 }
 

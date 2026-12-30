@@ -86,7 +86,7 @@ describe('planInstall', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('appends a managed block to a pre-existing adopter hook instead of clobbering', () => {
+  it('plans a shared block for a pre-existing adopter hook', () => {
     const root = scratch()
     mkdirSync(join(root, '.husky'), { recursive: true })
     writeFileSync(join(root, '.husky/pre-commit'), '#!/usr/bin/env sh\nnpm test\n')
@@ -146,7 +146,7 @@ describe('eject round-trip', () => {
     const plan = planInstall(ops, root)
     const manifest = await applyInstall(plan, root, noLabels)
 
-    // block appended; adopter lines still present
+    // The shared block and the adopter lines are both present.
     const afterInstall = readFileSync(join(root, '.husky/pre-commit'), 'utf-8')
     expect(afterInstall).toContain('npm test')
     expect(afterInstall).toContain('vinaya:managed:pre-commit')
@@ -157,6 +157,40 @@ describe('eject round-trip', () => {
     expect(afterEject).toContain('npm test')
     expect(afterEject).not.toContain('vinaya:managed')
     expect(existsSync(join(root, '.husky/pre-commit'))).toBe(true)
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it.each([
+    '#!/bin/sh\ntrue\n',
+    'true\n',
+    '#!/bin/sh\n\ntrue\n',
+    '#!/bin/sh\ntrue',
+    '#!/bin/sh\n# café\ntrue\n',
+    '',
+    '#!/bin/sh'
+  ])('restores the exact project hook bytes for %j', async (script) => {
+    const root = scratch()
+    const hook = join(root, '.husky/pre-commit')
+    mkdirSync(dirname(hook), { recursive: true })
+    const bytes = Buffer.from(script, 'latin1')
+    writeFileSync(hook, bytes)
+    const manifest = await applyInstall(planInstall(ops, root), root, noLabels)
+    applyEject(planEject(manifest, root), root)
+    expect(readFileSync(hook)).toEqual(bytes)
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('removes a legacy Git hook block and its separator while preserving adjacent project lines', async () => {
+    const root = scratch()
+    const hook = join(root, '.husky/pre-commit')
+    mkdirSync(dirname(hook), { recursive: true })
+    const manifest = await applyInstall(planInstall(ops, root), root, noLabels)
+    const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
+    const before = '#!/bin/sh\n\ntrue\n\n'
+    const after = '\n# project line without a final newline'
+    writeFileSync(hook, `${before}\n${block}${after}`)
+    applyEject(planEject(manifest, root), root)
+    expect(readFileSync(hook, 'utf-8')).toBe(`${before}${after}`)
     rmSync(root, { recursive: true, force: true })
   })
 

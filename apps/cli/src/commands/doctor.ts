@@ -132,6 +132,9 @@ import { PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-wri
 import {
   type HookMergeOp,
   hookMergeLinkRefusal,
+  inspectGitHook,
+  isGitHook,
+  managedBlockEncoding,
   markerLines,
   renderBlock,
   resolveManagedBlockPath
@@ -619,9 +622,15 @@ function diagnoseInstall(
         continue
       }
 
-      const content = readFileSync(abs, 'utf-8')
+      const content = readFileSync(abs, managedBlockEncoding(op.marker, op.comment))
+      const hookState = isGitHook(op.marker, op.comment) ? inspectGitHook(op, content).state : undefined
+      if (hookState === 'non-shell') {
+        findings.push(error(check, `${op.path} is not a shell script.`))
+        continue
+      }
       const { begin, end } = markerLines(op.marker, op.comment)
-      const hasMarkers = content.includes(begin) && content.includes(end)
+      const hasMarkers =
+        hookState === undefined ? content.includes(begin) && content.includes(end) : hookState !== 'missing'
 
       if (!hasMarkers) {
         findings.push(
@@ -632,9 +641,12 @@ function diagnoseInstall(
         continue
       }
 
-      if (!owned) {
+      if (hookState === 'legacy-shared') {
+        hasDrift = true
+        findings.push(error(check, `${op.path} has an unsafe shared hook layout — run \`vinaya upgrade\`.`))
+      } else if (!owned) {
         findings.push(warn(check, `${op.path} has a vinaya-managed block that isn't recorded in the manifest.`))
-      } else if (content.includes(renderBlock(op))) {
+      } else if (hookState === 'current' || (hookState === undefined && content.includes(renderBlock(op)))) {
         findings.push(ok(check, `${op.path}'s managed block matches the installed package's generator.`))
       } else {
         hasDrift = true
