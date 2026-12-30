@@ -39,7 +39,7 @@ The `**Agent:**` and `**Model:**` header lines are optional and each may appear 
 
 ## Summary
 
-[SUMMARY — for the person who approves the task: what changes for the person who uses the product, why it matters, and what the person must do. Plain sentences, at most 80 words, with no file or function names. It is not the contract: the objectives alone are.]
+[SUMMARY — for the person who approves the task: what changes for the person who uses the product and why it matters. Name a step for the person only when the task needs one besides the approval and the merge, such as a check by hand or a setting; when there is none, say nothing about steps, because this same text stands on the plan that waits for approval and on the pull request that waits for its merge. Plain sentences, at most 80 words, with no file or function names. It is not the contract: the objectives alone are.]
 
 ## Objectives
 
