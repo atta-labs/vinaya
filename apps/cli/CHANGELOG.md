@@ -1,5 +1,14 @@
 # @attalabs/vinaya
 
+## 0.53.1
+
+### Patch Changes
+
+- 7d3eb28: A task moved to the other agent during a review no longer stops at its next Developer turn: the run resumes a Developer session only on the agent that started it.
+- c96cd09: On macOS, `pip` downloads from a listed PyPI in Claude Code also with a new `pip`.
+- 695033a: Preserve a project's Git hook refusal after `bun apps/cli/src/index.ts init` and run Vinaya once after the project hook passes. `bun apps/cli/src/index.ts upgrade` repairs shared hooks installed by earlier versions.
+- @attalabs/vinaya-log-sdk@0.53.1
+
 ## 0.53.0
 
 ### Minor Changes
