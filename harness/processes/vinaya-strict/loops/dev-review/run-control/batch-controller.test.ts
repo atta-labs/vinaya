@@ -2078,6 +2078,30 @@ describe('a refused batch start', () => {
     expect([state.calls, told.comments.length, told.asked.length]).toEqual([3, 2, 2])
   })
 
+  test('two crashes whose messages differ below the header line are two refusals', async () => {
+    const { told, extra } = telling()
+    const invalid = (field: string) => crash(`ZodError: [\n  {\n    "path": ["${field}"]\n  }\n]`)
+    let answer: Start = crashedStart(invalid('agent'))
+    const { state, controller } = heldBatch('claude', () => answer, extra)
+    await controller.tick()
+    answer = crashedStart(invalid('model'))
+    state.digest = 'digest-2'
+    await controller.tick()
+    expect([state.calls, told.comments.length, told.asked.length]).toEqual([2, 2, 2])
+    expect(told.comments[1]?.body).toContain('captured stderr: ZodError: [ { "path": ["model"] } ]\n')
+    expect(told.comments[1]?.body).not.toContain('at /repo')
+  })
+
+  test('captured output with no error line is kept whole', async () => {
+    const { told, extra } = telling()
+    const { controller } = heldBatch('claude', () => crashedStart(crash('the program gave up')), extra)
+    await controller.tick()
+    expect(told.comments[0]?.body).toContain("captured stderr: 10 | import { z } from 'zod'")
+    expect(readStartRefusal(runtimeDir, { batch: tranche, repo }, '1')?.message).toContain(
+      `captured stderr:\n${crash('the program gave up')}`
+    )
+  })
+
   test('the checkout digest differs after a tracked change is undone and after an untracked file is removed', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'digest-')))
     try {

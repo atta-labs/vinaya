@@ -635,11 +635,13 @@ and no second question.
 With no stop line, a launch's output that names an error is a program that
 crashed, and it prints lines of its source before the error. The batch keeps,
 posts and compares the text before the output, which names the task and says
-when its start ended, and then the last line that begins with `error:` or with
-an error class's name and a colon, such as `TypeError:`. It drops the source
-lines and the stack; the sorting and the batch's log still read the whole
-output. Two crashes with the same error line are one refusal. A message with no
-stop line and no error line is kept whole.
+when its start ended, and then the error: the last line that begins with
+`error:` or with an error class's name and a colon, such as `TypeError:`, and
+what the runtime prints below it up to the first stack frame or its version
+line, so a message of several lines stays whole. It drops the source lines and
+the stack; the sorting and the batch's log still read the whole output. Two
+crashes are one refusal when this kept text is the same. A message with no stop
+line and no error line is kept whole.
 
 ### Agent and model per task
 
