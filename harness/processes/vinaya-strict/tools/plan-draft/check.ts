@@ -40,7 +40,11 @@ import {
   type TaskIssueValidationDeps,
   validateRenderedBriefForIssue
 } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
-import { LABEL_NAMESPACE, trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels'
+import {
+  LABEL_NAMESPACE,
+  trancheLabel,
+  trancheSlugLengthError
+} from '@harness/workflow/tools/task-contract/forge/labels'
 import {
   classifyEdge,
   extractSection,
@@ -321,6 +325,14 @@ function labelFindings(task: DraftTask, own: string | null, exists: (name: strin
     )
   }
   return findings
+}
+
+/** A plan's name becomes a label at publication; a draft of one single Issue puts no plan label on it. */
+function planNameFindings(draft: PlanDraft): CheckError[] {
+  if (draft.singleIssue === true) return []
+  const tooLong = trancheSlugLengthError(draft.tranche)
+  if (tooLong === null) return []
+  return [makeCheckError(CHECK_DRAFT_LABEL, tooLong, 'Give the plan a shorter name, then submit the draft again.')]
 }
 
 // --- edges and cycles ------------------------------------------------------------
@@ -829,6 +841,7 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
   const { tasks } = staged.value
   const missingHead = draft.head === undefined ? null : headFinding(draft.head, deps.cwd)
   const cross = [
+    ...planNameFindings(draft),
     ...staged.value.cross,
     ...(await issueEdgeFindings(draft, edges, deps.issueCommand ?? commandIn(cwd))),
     ...(missingHead === null ? [] : [missingHead])
