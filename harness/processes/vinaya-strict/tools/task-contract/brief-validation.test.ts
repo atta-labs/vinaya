@@ -25,6 +25,7 @@ import {
   checkTestPlanExclusivity,
   checkTierField,
   checkWorktreeStep0,
+  correctedCommitMessage,
   briefMarkerFor,
   contentAfterNLines,
   contentAfterTwoLines,
@@ -720,6 +721,18 @@ describe('checkForgeTitle', () => {
   })
   it('fails a bare type with no description', () => {
     expect(checkForgeTitle('Fix: ').status).toBe('fail')
+  })
+})
+
+describe('correctedCommitMessage', () => {
+  it('raises a lower-case type and the first letter of the description', () => {
+    expect(correctedCommitMessage('chore(web): upgrade the client')).toBe('Chore(web): Upgrade the client')
+  })
+  it('tidies the spaces around the scope and the colon', () => {
+    expect(correctedCommitMessage('  fix (cli)  :Refuse it')).toBe('Fix(cli): Refuse it')
+  })
+  it('gives no correction for an unknown type', () => {
+    expect(correctedCommitMessage('upgrade(src): The client')).toBeNull()
   })
 })
 
