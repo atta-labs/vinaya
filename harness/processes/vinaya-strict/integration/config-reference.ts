@@ -675,6 +675,31 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "generatedOutputs": { "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"] } }`
   },
   {
+    key: 'commits',
+    type: 'object (optional)',
+    semantics: [
+      "A project's own commit format, for a project whose own hook accepts another than Vinaya's `Type(scope): Description`. With it, the `commit-msg` hook and `publish_changes` judge the first line of a commit message by `pattern`, the Developer's prompt states it, and the first line of every commit Vinaya writes during a task run is made from `template`. Absent, Vinaya's format applies.",
+      "Both keys are required, and only the first line is judged. Titles of Issues and pull requests keep Vinaya's format, because the task number and type are read from them. Repo-local only: a global `commits` is ignored with a warning."
+    ],
+    example: `{ "commits": { "pattern": "^(feat|fix|chore): .+", "template": "chore: {summary}" } }`
+  },
+  {
+    key: 'commits.pattern',
+    type: 'string',
+    semantics: [
+      'A regular expression, without flags, that the first line of a commit message must match. `publish_changes` also keeps its limit of 72 characters. Refused at load when it is not a valid expression, is more than one line or 200 characters, repeats without limit a group that does so too (such as `(a+)+`), or when a line Vinaya writes from `template` does not match it.'
+    ],
+    example: `{ "commits": { "pattern": "^(feat|fix|chore): .+", "template": "chore: {summary}" } }`
+  },
+  {
+    key: 'commits.template',
+    type: 'string',
+    semantics: [
+      "One line holding `{summary}` once. Vinaya fills it with its own summary, as written and then with a small first letter, and takes the first that matches `pattern`. Refused at load when `{summary}` is missing or repeated, or when a line it makes for Vinaya's own commits is longer than 72 characters."
+    ],
+    example: `{ "commits": { "pattern": "^(feat|fix|chore): .+", "template": "chore: {summary}" } }`
+  },
+  {
     key: 'dispatch',
     type: 'object (optional)',
     semantics: [

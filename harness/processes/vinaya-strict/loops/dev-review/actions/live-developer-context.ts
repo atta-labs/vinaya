@@ -104,6 +104,8 @@ import {
   type GeneratorContext,
   type GeneratedOutputsConfig
 } from '@harness/workflow/tools/task-contract/generated-output'
+import { commitLine, VINAYA_COMMIT_SUMMARIES } from '@harness/workflow/tools/task-contract/brief-validation'
+import { readRepoCommitFormat } from '@harness/workflow/integration/config/compose.js'
 
 /** What a turn's publication carries from one tool call to the next; the loop and the Engine each own one. */
 export type LivePublicationState = {
@@ -291,6 +293,12 @@ export function createGeneratedOutputControl(options: {
     return out
   }
   const declaredPaths = (): Set<string> => new Set(Object.values(trustedConfig() ?? {}).flat())
+  // The first line of the controller's own commit in a project that declares a format; absent keeps the default.
+  const ownCommitHeader = (kind: 'regenerate' | 'restore'): { header?: string } => {
+    const format = readRepoCommitFormat(options.worktree)
+    const header = format ? commitLine(format, VINAYA_COMMIT_SUMMARIES[kind]) : null
+    return header === null ? {} : { header }
+  }
   return {
     outputPaths: declaredPaths,
     restoreHooksBeforeCommit: (head) => {
@@ -325,7 +333,8 @@ export function createGeneratedOutputControl(options: {
         head,
         paths: [...paths],
         history,
-        evidence
+        evidence,
+        ...ownCommitHeader('restore')
       })
     },
     produce: (head, onStep) => {
@@ -336,6 +345,7 @@ export function createGeneratedOutputControl(options: {
         commit: head,
         config,
         history,
+        ...ownCommitHeader('regenerate'),
         ...(onStep ? { onStep } : {}),
         ...(options.scratchParent ? { scratchParent: options.scratchParent } : {}),
         // The default branch's tip as merged into the candidate: the base a generator measures its trigger against.
@@ -1106,6 +1116,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         surface: d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
       }
     },
+    commitFormat: () => readRepoCommitFormat(worktree),
     commitAndPush: async (header) => {
       const headerCredentials = findCredentialPatterns(header, 'the proposed commit header')
       if (headerCredentials.length > 0) {

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { GUARD_REASONS, type GuardReason } from '@harness/kernel/isolation/guard-reasons'
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
 import type { ReviewPolicy } from '../tools/task-contract/review-policy'
+import { type CommitFormat, commitExample } from '../tools/task-contract/brief-validation'
+import { COMMIT_HEADER_MAX_LENGTH } from '@harness/kernel/tools/tool-catalog'
 import type { StepNodeResult } from '@attalabs/vinaya-engine'
 import {
   buildDeveloperDeltaPacket,
@@ -91,6 +93,15 @@ export interface DeveloperPromptFacts {
   scratch: string
   /** The platform the agent's commands run on, as `process.platform` names it. */
   platform: string
+  /** The project's own commit format, or absent for Vinaya's. */
+  commitFormat?: CommitFormat | null
+}
+
+/** The Developer's note for a project with its own commit format; `null` without one. */
+export function commitFormatNote(format: CommitFormat | null | undefined): string | null {
+  return format
+    ? `Commit format: this project declares its own. The \`publish_changes\` header must match the pattern \`${format.pattern}\`, at most ${COMMIT_HEADER_MAX_LENGTH} characters, such as \`${commitExample(format)}\`. It replaces the default \`Type(scope): Description\` format wherever a tool or a document names it; titles of Issues and pull requests keep their format.`
+    : null
 }
 
 /**
@@ -782,6 +793,7 @@ export function developerPromptWithRulings(
             : (answerPromptText(kind, facts, results) ?? revisionPromptText(kind, facts, results)),
       facts.doctrine ? renderDeveloperDoctrineBlock(facts.doctrine) : null,
       `When your work is ready, ${publishingInstructionLine()}`,
+      commitFormatNote(facts.commitFormat),
       facts.flow === 'v2' ? flowV2Note(facts.scratch) : null,
       shellRulesBlock(facts.scratch, facts.platform),
       issueRulingsBlock(facts.issueRulings),
@@ -834,6 +846,7 @@ export function developerPromptWithRulings(
     kind !== 'open-pull-request' ? issueRulingsBlock(owedIssueRulings) : null,
     pullRequestRulingsBlock(owedList.map((entry) => entry.ruling)),
     ...(answer === null ? [pushRefusalPrompt(facts), revisionPromptText(kind, facts, results)] : [answer]),
+    commitFormatNote(facts.commitFormat),
     turnResultInstruction(facts.round),
     facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null,
     facts.flow === 'v2' ? BESIDE_NOTE_V2 : null,

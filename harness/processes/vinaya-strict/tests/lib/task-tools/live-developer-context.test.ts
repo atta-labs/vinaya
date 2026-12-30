@@ -4,6 +4,7 @@ import {
   FIXTURE_LOOP_FILE,
   makeGeneratedOutputRepo
 } from '@harness/workflow/tools/task-contract/generated-output-fixture'
+import { generatedCommitTrailer } from '@harness/workflow/tools/task-contract/generated-output'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -720,6 +721,7 @@ async function stoppedScene(hold: string) {
   const record = join(taskControlDir(runtimeRoot, 8), 'lease-push-before-rebase.json')
   const recordedAtPush: boolean[] = []
   let tip = ''
+  let afterPush = () => {}
   const deps = {
     ...fakeDeps(makeWorld()),
     readWorktreeHead: head,
@@ -743,6 +745,7 @@ async function stoppedScene(hold: string) {
         push: (input, tracePath, lease) => {
           recordedAtPush.push(existsSync(record))
           pushBranchClassified(root, input.branch, lease, { remoteUrl: remote, sha: input.sha, tracePath })
+          afterPush()
         }
       },
       branch: BRANCH,
@@ -803,6 +806,9 @@ async function stoppedScene(hold: string) {
       return tip
     },
     tip: () => tip,
+    onPush: (then: () => void) => {
+      afterPush = then
+    },
     /** The record's push trace, rewritten. */
     rewriteTrace: (change: (trace: string, rootSid: string) => string) => {
       const { trace } = JSON.parse(readFileSync(record, 'utf8')) as { trace: string }
@@ -1548,6 +1554,61 @@ describe('controller-generated output at publication', () => {
     expect(world.commits).toEqual([HEADER])
     expect(flaky.produce).toHaveBeenCalledTimes(2)
   })
+})
+
+describe("Vinaya's own first lines in a project with its own commit format", () => {
+  const format = { pattern: '^(chore|fix): [a-z].*$', template: 'chore: {summary}' }
+  const config = { 'loop-scenario-baseline': [CORPUS_REL] }
+
+  test('the regenerated-output and put-back commits match the pattern, and the trailer is still read', () => {
+    const repo = makeGeneratedOutputRepo(config)
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 2\n')
+      repo.commit('chore: change the loop')
+      repo.write('vinaya.config.json', JSON.stringify({ generatedOutputs: config, commits: format }))
+      const control = createGeneratedOutputControl({
+        worktree: repo.root,
+        runtimeRoot,
+        task: 8,
+        trustedRefs: () => ['origin/main']
+      })
+      const subject = () => repo.git('log', '-1', '--format=%s').trim()
+      expect(control.produce(repo.git('rev-parse', 'HEAD').trim())).toMatchObject({ ok: true })
+      expect(subject()).toBe('chore: regenerate controller-generated outputs')
+      expect(subject().length).toBeLessThanOrEqual(72)
+      expect(generatedCommitTrailer(repo.git('log', '-1', '--format=%B'))).toBe('loop-scenario-baseline')
+      const generated = repo.git('rev-parse', 'HEAD').trim()
+      expect([...control.verify(generated)]).toEqual([CORPUS_REL])
+
+      repo.write(CORPUS_REL, `${repo.git('show', `HEAD:${CORPUS_REL}`)} `)
+      const edited = repo.commit('fix: hand edit the baseline', CORPUS_REL)
+      expect(control.restore?.(edited)).toEqual({ ok: true, restored: [CORPUS_REL] })
+      expect(subject()).toBe('chore: put back edited controller-generated outputs')
+      expect(subject().length).toBeLessThanOrEqual(72)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('a settled interrupted publication passes its own header through the declared format', () =>
+    withStoppedLeasePush(async (scene) => {
+      scene.write('.git/info/exclude', 'vinaya.config.json\n')
+      scene.write('vinaya.config.json', JSON.stringify({ commits: format }))
+      const away = `${scene.remote}.away`
+      // The push lands, and the remote cannot be read to confirm it.
+      scene.onPush(() => renameSync(scene.remote, away))
+      scene.moveAgain()
+      const first = scene.session()
+      await first.beginTurn()
+      expect(await first.context.publishChanges('fix: share live context')).toMatchObject({
+        ok: false,
+        error: { effectState: 'uncertain' }
+      })
+      renameSync(away, scene.remote)
+      scene.onPush(() => {})
+      expect(await scene.session().beginTurn()).toEqual({ conflictFiles: null })
+      expect(scene.remoteHead()).toBe(scene.head())
+    }))
 })
 
 describe('the controller generated-output control over a real repository', () => {

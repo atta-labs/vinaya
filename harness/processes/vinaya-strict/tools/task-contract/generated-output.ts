@@ -788,8 +788,9 @@ export function generatedCommitTrailer(message: string): string | null {
   return found.length === 1 ? (found[0] as string) : null
 }
 
-export function generatedCommitMessage(id: GeneratorId): string {
-  return `${GENERATED_OUTPUT_HEADER}\n\n${GENERATED_OUTPUT_TRAILER}: ${id}\n`
+/** `header` is the first line a project with its own commit format passes in: this module imports no local code. */
+export function generatedCommitMessage(id: GeneratorId, header: string = GENERATED_OUTPUT_HEADER): string {
+  return `${header}\n\n${GENERATED_OUTPUT_TRAILER}: ${id}\n`
 }
 
 export type VerifyGeneratedOutputsInput = {
@@ -1022,6 +1023,8 @@ export type ProduceGeneratedCommitInput = {
   /** The evidence already recorded; when given, an unrecorded but fully proven tip commit is recorded before anything else. */
   recorded?: () => readonly GeneratedOutputEvidence[]
   recordEvidence: (evidence: GeneratedOutputEvidence) => void
+  /** The first line of the generated commit; absent means `GENERATED_OUTPUT_HEADER`. */
+  header?: string
 }
 
 /** Why the commit just made is not the generator's output, or `null` when it holds exactly its bytes and changes the tree. */
@@ -1212,7 +1215,7 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
         'commit',
         '--only',
         '-m',
-        generatedCommitMessage(id),
+        generatedCommitMessage(id, input.header),
         '--',
         ...changedPaths
       ])
@@ -1258,6 +1261,8 @@ export type RestoreGeneratedOutputsInput = {
   git?: (args: string[]) => string
   /** `false` puts each path back in the worktree and the index and makes no commit: the caller's next commit holds it. */
   commit?: boolean
+  /** The first line of the put-back commit; absent means `RESTORE_OUTPUTS_HEADER`. */
+  header?: string
   /**
    * The controller's own record of the generated commits it made or proved. A path under the git hook folder takes
    * its content from a commit of this record or from the base, never from a commit known only by its trailer.
@@ -1349,7 +1354,7 @@ export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): Re
         'commit',
         '--only',
         '-m',
-        RESTORE_OUTPUTS_HEADER,
+        input.header ?? RESTORE_OUTPUTS_HEADER,
         '--',
         ...restored
       ])

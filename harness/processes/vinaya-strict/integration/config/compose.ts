@@ -145,7 +145,8 @@ export const CONFIG_KEY_ORDER = [
   'missionControl',
   'council',
   'decisionRecords',
-  'generatedOutputs'
+  'generatedOutputs',
+  'commits'
 ] as const
 
 const VinayaConfigObjectSchema = z.object(
@@ -263,6 +264,7 @@ const loader = createConfigLoader({
     VINAYA_GLOBAL_ONLY_KEYS.principals,
     VINAYA_GLOBAL_ONLY_KEYS.releaseActor,
     VINAYA_GLOBAL_ONLY_KEYS.tokens,
+    VINAYA_GLOBAL_ONLY_KEYS.commits,
     { key: 'runtimeDir', present: (config) => Boolean(config.runtimeDir), warning: globalRuntimeDirIgnoredWarning }
   ],
   reportInvalid: reportInvalidConfig,
@@ -321,6 +323,14 @@ export const repoLocalConfigDir: () => string | null = loader.repoLocalConfigDir
  */
 export function readRepoCiSetup(repoRoot: string): string | null {
   return loader.readRepoConfig(repoRoot)?.ci?.setup ?? null
+}
+
+/**
+ * The `commits` format declared by the configuration of the working tree at `repoRoot` — the file its `commit-msg`
+ * hook reads — or `null`. Any read or parse failure is `null`, the same output as an undeclared key.
+ */
+export function readRepoCommitFormat(repoRoot: string): { pattern: string; template: string } | null {
+  return loader.readRepoConfig(repoRoot)?.commits ?? null
 }
 
 /**

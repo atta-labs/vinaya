@@ -212,6 +212,7 @@ export function renderNextSteps(plan: InstallPlan, branch: { current: string | n
       '  gh pr create --fill',
       '',
       'Every commit message here is `Type: Description`, such as `Fix: Correct the total`.',
+      'If your project has a commit format of its own, add it under `commits` in vinaya.config.json before you commit.',
       'Merge that pull request before you turn branch protection on.'
     ].join('\n'),
     ...protection
