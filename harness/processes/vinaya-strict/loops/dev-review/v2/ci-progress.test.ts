@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFolderSource, createReader } from '@attalabs/vinaya-log-sdk/reader'
 import { progressLine, type ProgressMoment } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
-import { emptyRecordMemory, translateRecord } from '../../../tools/record-lines'
+import { emptyRecordMemory, translateRecord } from '@harness/workflow/tools/record-lines'
 import { progressMomentWriter } from './flow-v2-live'
 
 import type { ActionContext } from '@harness/kernel/loops/runtimes/engine/run-process'
