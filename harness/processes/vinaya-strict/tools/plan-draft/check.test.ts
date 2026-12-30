@@ -223,6 +223,40 @@ describe('the draft check', () => {
     expect(reads).toEqual(['tier:1', 'vinaya/tier:1'])
   })
 
+  /** The longest plan name whose `vinaya/tranche:` label fits the code host's 50 characters. */
+  const LONGEST_NAME = 'p'.repeat(35)
+
+  const nameFindings = async (draft: PlanDraft) => {
+    const report = await checkDraft(draft, OFFLINE)
+    const all = [...report.tasks.flatMap((task) => task.findings), ...report.cross]
+    return { report, found: all.filter((finding) => finding.check === 'plan-draft-label') }
+  }
+
+  it('refuses a plan name one character too long, once for the whole plan', async () => {
+    const draft = {
+      ...draftOf(revision, [{ pins: ['src/a.ts'] }, { pins: ['src/b.ts'] }]),
+      tranche: `${LONGEST_NAME}p`
+    }
+    const { report, found } = await nameFindings(draft)
+    expect(found.map((finding) => finding.message)).toEqual([
+      expect.stringContaining('Shorten the slug by 1 character(s).')
+    ])
+    expect(found[0]?.severity).not.toBe('warning')
+    expect(report.blocking).toBe(true)
+  })
+
+  it('gives no finding about the longest plan name that fits', async () => {
+    const draft = { ...draftOf(revision, [{}]), tranche: LONGEST_NAME }
+    const { report, found } = await nameFindings(draft)
+    expect(found).toEqual([])
+    expect(report.blocking).toBe(false)
+  })
+
+  it('gives no finding about a long name on a single-Issue draft, which carries no plan label', async () => {
+    const draft: PlanDraft = { ...draftOf(revision, [{}]), tranche: `${LONGEST_NAME}p`, singleIssue: true }
+    expect((await nameFindings(draft)).found).toEqual([])
+  })
+
   it('leaves the plan’s own tranche label the repository has yet to create unread', async () => {
     const draft = draftOf(revision, [{}])
     draft.tasks = draft.tasks.map((task) => ({ ...task, labels: ['vinaya/tranche:sample-plan'] }))
