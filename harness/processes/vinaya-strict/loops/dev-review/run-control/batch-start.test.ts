@@ -123,6 +123,20 @@ test('refuses a bare number naming no task and a slug-qualified edge into anothe
   expect(() => readFileSync(batchRecordPath(runtimeDir, scope))).toThrow(/ENOENT/)
 })
 
+test('refuses a plan whose edge names a number that is no Issue, and records no batch', async () => {
+  const source = sourceFor([issue(1, rationale()), issue(2, rationale('#1', '#900'))])
+  const asked: number[][] = []
+  const readIssues = async (numbers: readonly number[]) => {
+    asked.push([...numbers])
+    return { titles: new Map([[900, 'Another plan']]), missing: [1], failure: null }
+  }
+  await expect(startBatch(input, { source, runtimeDir, repo, readIssues })).rejects.toThrow(
+    'Cannot start batch for published-plan:\n- task 2 (Issue #102): Depends-on names #1, which is no Issue. In the Dependency rationale of Issue #102, write the bare number 1 to name task 1 of this plan; then run the batch again.'
+  )
+  expect(asked).toEqual([[1, 900]])
+  expect(() => readFileSync(batchRecordPath(runtimeDir, scope))).toThrow(/ENOENT/)
+})
+
 test('refuses capacity above the configured maximum before reading the forge', async () => {
   const source = {
     async getTrancheSnapshot(): Promise<never> {

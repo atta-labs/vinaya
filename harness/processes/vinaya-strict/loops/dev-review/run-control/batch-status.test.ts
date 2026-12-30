@@ -96,6 +96,28 @@ test('a stopped task reads stopped with its reason, in the table and in JSON', a
   expect(stoppedLine).toContain(reason)
 })
 
+test('a recorded edge that names no Issue is shown beside its task, and every task is listed', async () => {
+  const w = world([task(1), task(2, { dependsOn: ['#1'] })])
+  const readForge: BatchControllerDeps['readForge'] = async (_, tasks) => {
+    if (tasks.some((t) => t.dependsOn.includes('#1'))) {
+      throw new Error('gh: Could not resolve to an Issue with the number of 1.')
+    }
+    return w.forge
+  }
+  const rows = await readBatchRows(w.batch, { ...w.deps, readForge }, () => ({ kind: 'waiting', reasons: [] }))
+  expect(rows.map(({ task, disposition }) => [task, disposition])).toEqual([
+    ['1', 'ready_to_dispatch'],
+    ['2', 'held']
+  ])
+  expect(rows[1]?.reason).toContain('task 2 (Issue #102): Depends-on names #1, which is no Issue.')
+  const offline = async () => {
+    throw new Error('error connecting to api.github.com')
+  }
+  await expect(
+    readBatchRows(w.batch, { ...w.deps, readForge: offline }, () => ({ kind: 'waiting', reasons: [] }))
+  ).rejects.toThrow('error connecting')
+})
+
 test('table and JSON describe each batch task using the same snapshot and PR checks', async () => {
   const w = world([
     task(1),

@@ -10,6 +10,7 @@ import {
   tasksExecutionRoot
 } from '@harness/kernel/run-paths'
 import type { ForgeTrancheSource } from '@harness/workflow/tools/sources/forge-adapter'
+import { numbersThatAreNoIssue } from '@harness/workflow/tools/plan-draft/check'
 import { findTrancheSlug } from '@harness/workflow/tools/task-contract/forge/labels'
 import { type BatchReadDeps, describeDisposition, gatherBatchSnapshot, type PlanTask } from './batch-controller'
 import {
@@ -213,12 +214,6 @@ function reasonOf({ disposition }: BatchDecision): string {
     default:
       return describeDisposition(disposition)
   }
-}
-
-/** The numbers the code host answered are no Issue: a mistyped edge, or the number of a pull request. */
-function numbersThatAreNoIssue(error: unknown): number[] {
-  const message = error instanceof Error ? error.message : String(error)
-  return [...message.matchAll(/Could not resolve to an Issue with the number of (\d+)/g)].map((m) => Number(m[1]))
 }
 
 /**

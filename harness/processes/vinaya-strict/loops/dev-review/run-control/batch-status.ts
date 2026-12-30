@@ -1,4 +1,5 @@
 import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
+import { numbersThatAreNoIssue } from '@harness/workflow/tools/plan-draft/check'
 import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 import {
   defaultBatchReadDeps,
@@ -24,6 +25,7 @@ import {
 } from './batch-record'
 import { createOtherLoops, createPlanReader, listOpenIssues, type Queue } from './batch-queue'
 import { resolveBatchRepo } from './batch-run'
+import { noIssueFindings } from './batch-start'
 
 export type BatchStatusRow = {
   /** The task's own plan, in the rows of the batch over every plan. */
@@ -72,9 +74,9 @@ export async function readBatchRows(
       }))
   }
 
-  const gathered = await gatherBatchSnapshot(batch, deps, true)
+  const { gathered, wrong } = await gatherPastNoIssue(batch, deps)
   const byId = new Map(batch.tasks.map((task) => [task.id, task]))
-  return decideBatch(gathered.snapshot).flatMap(({ id, disposition }): BatchStatusRow[] => {
+  const rows = decideBatch(gathered.snapshot).flatMap(({ id, disposition }): BatchStatusRow[] => {
     const task = byId.get(id)
     if (!task) return []
     const own = (task as PlanTask).plan
@@ -139,6 +141,45 @@ export async function readBatchRows(
         return [{ ...row, disposition: disposition.kind }]
     }
   })
+  return rows.map((row) => withFindings(row, wrong.get(row.issue)))
+}
+
+/**
+ * The snapshot of a recorded batch whose edges may name a number that is no Issue: such an edge is set aside for
+ * this reading, a dependency on it staying unmet, and its finding is kept by the task's Issue. Any other failed
+ * read, and every one of the batch over every plan, is thrown.
+ */
+async function gatherPastNoIssue(batch: BatchRecord, deps: Parameters<typeof gatherBatchSnapshot>[1]) {
+  const wrong = new Map<number, string[]>()
+  const planTasks = new Set(batch.tasks.map((task) => task.id))
+  let tasks = batch.tasks
+  for (;;) {
+    try {
+      return { gathered: await gatherBatchSnapshot({ ...batch, tasks }, deps, true), wrong }
+    } catch (error) {
+      if (batch.tranche === EVERY_PLAN_BATCH) throw error
+      const numbers = numbersThatAreNoIssue(error)
+      const found = noIssueFindings(tasks, numbers, planTasks)
+      if (found.length === 0) throw error
+      for (const { issue, finding } of found) wrong.set(issue, [...(wrong.get(issue) ?? []), finding])
+      const named = new Set(numbers.map((n) => `#${n}`))
+      tasks = tasks.map((task) => ({
+        ...task,
+        dependsOn: task.dependsOn.map((edge) => (named.has(edge) ? `?${edge}` : edge)),
+        conflictsWith: task.conflictsWith.filter((edge) => !named.has(edge))
+      }))
+    }
+  }
+}
+
+/** A task with a wrong edge shows its findings; one that would otherwise start or wait reads held. */
+function withFindings(row: BatchStatusRow, findings: readonly string[] | undefined): BatchStatusRow {
+  if (!findings) return row
+  const idle = ['ready_to_dispatch', 'waiting_dependency', 'waiting_conflict', 'waiting_capacity'].includes(
+    row.disposition
+  )
+  if (idle) return { ...row, disposition: 'held', reason: findings.join('; ') }
+  return { ...row, reason: [...findings, ...(row.reason ? [row.reason] : [])].join('; ') }
 }
 
 function cancelReason(cause: 'pause_resolved_as_cancel' | 'issue_closed_as_not_planned' | undefined): string {
