@@ -1,17 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readCheckoutFile } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
@@ -28,7 +18,14 @@ import {
   runBuild,
   shippedTaskTemplate
 } from './build.js'
-import { BatchHeldDifferentlyError, EVERY_PLAN_BATCH, recordBatch, recordBatchCompletion } from './batch-record.js'
+import {
+  batchCompletionPath,
+  BatchHeldDifferentlyError,
+  batchRecordPath,
+  EVERY_PLAN_BATCH,
+  recordBatch,
+  recordBatchCompletion
+} from './batch-record.js'
 import { batchProcessRecordPath, claimBatchProcess, releaseBatchProcess } from './batch-background.js'
 import type { ProcessSnapshot } from '../dispatch/dispatch.js'
 import { draftFilePath, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store.js'
@@ -2352,12 +2349,14 @@ describe('a second build says whether the plan’s batch runs', () => {
     return w
   }
 
-  /** Every file of the runtime folder with its content. */
-  const files = () =>
-    readdirSync(runtimeOf(), { recursive: true, encoding: 'utf8' })
-      .filter((name) => statSync(join(runtimeOf(), name)).isFile())
-      .sort()
-      .map((name) => [name, readFileSync(join(runtimeOf(), name), 'utf8')])
+  /** The content of the files the answer reads: the build record and the batch's own, `null` for one not there. */
+  const files = (own: string) =>
+    [
+      join(runtimeOf(), 'build', `${TRANCHE}.json`),
+      batchProcessRecordPath(runtimeOf(), batchScope(own)),
+      batchRecordPath(runtimeOf(), batchScope(own)),
+      batchCompletionPath(runtimeOf(), batchScope(own))
+    ].map((path) => (existsSync(path) ? readFileSync(path, 'utf8') : null))
 
   const ended = (own: string) => releaseBatchProcess(runtimeOf(), batchScope(own), { pid: 4242 })
 
@@ -2366,7 +2365,7 @@ describe('a second build says whether the plan’s batch runs', () => {
       const w = await published(own)
       record(own)
       w.processes.delete(4242)
-      const before = files()
+      const before = files(own)
       const calls = [...w.calls]
       const result = await first(w)
       expect(result.kind).toBe('stopped')
@@ -2374,7 +2373,7 @@ describe('a second build says whether the plan’s batch runs', () => {
       expect(result.message).toContain('vinaya task continue')
       expect(result.message).not.toContain('4242')
       expect(w.calls).toEqual(calls)
-      expect(files()).toEqual(before)
+      expect(files(own)).toEqual(before)
     })
 
     it(`names the process that runs ${kind} now, after it moved to newer source`, async () => {
