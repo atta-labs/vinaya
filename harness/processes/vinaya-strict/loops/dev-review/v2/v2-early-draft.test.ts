@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
+import { progressLine } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { recordedRoundTests, type TaskInput } from '@harness/workflow/executing/actions'
 import { MAX_FAILURE_EXCERPT_CHARS, readFailedCheckExcerpt } from '../run-control/pr-facts'
 import type { RequiredCiRead, RequiredCiView } from './ci-recovery'
@@ -704,9 +705,9 @@ describe('the draft wait says what it waits for', () => {
           return poll.read(request.head)
         },
         readCheckExcerpt: () => 'tests/lib/a.test.ts:\n(fail) a breaks [2.00ms]\n',
-        progressLine: (line: string) => {
+        progressMoment: (moment) => {
           if (options.throwing) throw new Error('the driver log is unwritable')
-          lines.push(line)
+          lines.push(progressLine(moment) ?? '')
         },
         progressEvery: (fn: () => void, ms: number) => {
           timer.ticks.push(fn)

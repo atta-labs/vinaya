@@ -545,8 +545,14 @@ describe('a discovery that outlasts its bound', () => {
   })
 
   test.each([1, 2])(
-    'push Log narration wins when the copy is discovered %i polls after driver fallback begins',
+    'a progress line prints once, and the run’s end after it, when the copy is discovered %i polls after the fallback begins',
     async (delay) => {
+      const moment = (at: number, attributes: Record<string, string | number>) => ({
+        ...stageRecord(),
+        name: 'vinaya.change.push_progress',
+        time: String(BigInt(NOW.getTime() + at) * 1_000_000n),
+        attributes: { 'vinaya.change.push_id': 'late-push', 'vinaya.change.test_run': 'selected', ...attributes }
+      })
       let polls = 0
       const runs = {
         async discover() {},
@@ -554,26 +560,27 @@ describe('a discovery that outlasts its bound', () => {
           if (polls++ < delay) return null
           return {
             records: [
-              {
-                ...stageRecord(),
-                name: 'vinaya.change.push_progress',
-                time: String(BigInt(NOW.getTime()) * 1_000_000n),
-                attributes: {
-                  'vinaya.change.push_id': 'late-push',
-                  'vinaya.change.push_moment': 'ended',
-                  'vinaya.change.tests_done': 12,
-                  'vinaya.result': 'failed'
-                }
-              }
+              moment(2000, {
+                'vinaya.change.push_moment': 'progress',
+                'vinaya.change.tests_picked': 12,
+                'vinaya.change.tests_done': 5,
+                'vinaya.change.tests_failed': 0,
+                'vinaya.change.average_ms': 1000,
+                'vinaya.change.left_ms': 7000
+              }),
+              moment(3000, {
+                'vinaya.change.push_moment': 'ended',
+                'vinaya.change.tests_done': 12,
+                'vinaya.result': 'failed'
+              })
             ],
             gaps: []
           }
         }
       }
       const output: string[] = []
-      const summary = Buffer.from(
-        `${new Date(NOW.getTime() + 2000).toISOString()} [push=late-push]  test progress: 5/12 files done, 0 failing, 1.0 s per file\n`
-      )
+      const words = 'test progress: 5/12 files done, 0 failing, 1.0 s per file, about 7.0 s left for 7 files'
+      const summary = Buffer.from(`${new Date(NOW.getTime() + 2000).toISOString()}  ${words}\n`)
       const follow = async (
         _path: string,
         deps: Partial<import('@harness/kernel/log/client/loop-log.js').FollowLoopLogDeps> = {}
@@ -586,8 +593,10 @@ describe('a discovery that outlasts its bound', () => {
       }
       const options = { colour: false, details: false, timeZone: 'UTC' }
       await followTaskSources('driver.log', '/none', 9, options, (lines) => output.push(...lines), follow, runs, 0)
-      expect(output.filter((line) => line.includes('files done'))).toHaveLength(delay - 1)
-      expect(output.at(-1)).toContain('Push tests failed: 12 files.')
+      expect(output.map((line) => line.slice(line.indexOf('Loop   ') + 7))).toEqual([
+        words,
+        'Push tests failed: 12 files.'
+      ])
     }
   )
 

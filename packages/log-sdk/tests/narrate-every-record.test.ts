@@ -177,6 +177,12 @@ test('each push progress moment reads as one plain line', () => {
   expect(text('ended', { [A.result]: 'passed', [A.changeTestsDone]: 584, [A.changePushMs]: 842_000 })).toBe(
     'Push tests passed: 584 files in 14m 2s.'
   )
+  expect(text('ended', { [A.changeTestRun]: 'round', [A.result]: 'passed' })).toBe('Round tests passed.')
+  // A test run no writer here names, an object's own inherited names included, reads as a push's.
+  for (const run of ['constructor', 'toString', '__proto__', 'other']) {
+    expect(text('file_failed', { [A.changeTestRun]: run })).toBe('A push test failed.')
+    expect(text('started', { [A.changeTestRun]: run })).toBe('Push tests started.')
+  }
 })
 
 test('every record type the Log SDK writes gives one line of its assigned kind', () => {

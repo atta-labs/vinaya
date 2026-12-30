@@ -1928,7 +1928,7 @@ export const V2_PURE_READS: ReadonlySet<string> = new Set([
   'findDraftPullRequest',
   'readHeadWorkflows',
   'skippedForDraft',
-  'progressLine',
+  'progressMoment',
   'progressEvery',
   'now',
   'wallNow',

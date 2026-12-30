@@ -1,6 +1,24 @@
 import { expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk/catalogue'
-import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { redact } from '@attalabs/vinaya-log-sdk/contract'
+import { createFolderSource, createReader, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { connect } from '@attalabs/vinaya-log-sdk/writer'
+import {
+  checkMoment,
+  ciJobMoment,
+  ciStateMoment,
+  ciSummaryMoment,
+  commandMoment,
+  commandsStartMoment,
+  progressLine,
+  type ProgressMoment,
+  testFileMoment,
+  testSummaryMoment,
+  TestRunTally
+} from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { registerVinayaLogRoles } from '../integration/log/log-roles.js'
 import { createRecordFollow } from './follow-records.js'
@@ -67,115 +85,137 @@ test('progress lines print once, in time order, beside the records, and the driv
   expect(follow.render({ records: [], gaps: [] }, [], now, false)).toEqual([])
 })
 
-test('recorded push moments replace only that push’s driver-log test progress', () => {
-  const follow = view(false)
-  const push = (moment: string, at: number, attributes: OtelRecord['attributes']) =>
-    record(E.changePushProgress, at, { [A.changePushId]: 'recorded', [A.changePushMoment]: moment, ...attributes })
-  const update = [
-    push('started', 1000, { [A.changeTestsPicked]: 2 }),
-    push('file_failed', 2000, { [A.changeTestFile]: 'a.test.ts' }),
-    push('progress', 2000, { [A.changeTestsPicked]: 2, [A.changeTestsDone]: 1, [A.changeTestsFailed]: 1 }),
-    push('ended', 3000, { [A.changeTestsDone]: 2, [A.result]: 'failed' })
-  ]
-  const raw = [
-    '2026-11-19T10:00:02Z [push=recorded]  test progress: 1/2 a.test.ts ✗, 1.0 s',
-    '2026-11-19T10:00:02Z [push=unrecorded]  test progress: 1/2 b.test.ts ✓, 1.0 s',
-    '2026-11-19T10:00:02Z  test progress: 1/3 round.test.ts ✓, 1.0 s'
-  ]
-  const backlog = follow.render({ records: update, gaps: [] }, raw, now, true)
-  expect(backlog.map((line) => line.slice(10))).toEqual([
-    '◆ Loop   Push tests started: 2 files.',
-    '✕ Loop   Push test failed: a.test.ts.',
-    '▸ Loop   Push tests 1/2 done, 1 failing.',
-    '▸ Loop   test progress: 1/3 round.test.ts ✓, 1.0 s',
-    '✕ Loop   Push tests failed: 2 files.'
-  ])
-  const next = follow.render(
-    { records: [], gaps: [] },
-    ['2026-11-19T10:00:03Z [push=recorded]  test progress: 2/2 c.test.ts ✓, 1.0 s'],
+/** One moment of every kind a progress line is written for, each a second apart. */
+const everyKind: ProgressMoment[] = (
+  [
+    checkMoment('lint', 'pass', 1_000),
+    checkMoment('typecheck', 'fail', 1_000),
+    testFileMoment({ file: 'a.test.ts', outcome: 'pass', firstFailure: null, ms: 9 }, { done: 1, total: 3 }),
+    testFileMoment({ file: 'b.test.ts', outcome: 'fail', firstFailure: 'b breaks', ms: 9 }, { done: 2, total: null }),
+    testFileMoment({ file: 'c.test.ts', outcome: 'interrupted' }, { done: 2, total: 3 }),
+    testSummaryMoment(new TestRunTally(3), 'round'),
+    commandsStartMoment(2),
+    commandMoment(`TOKEN=${'a'.repeat(40)} bun test ${homedir()}/x.test.ts`, 'timeout', 5),
+    commandMoment(`bun test ${'long/'.repeat(200)}`, 'pass', 5),
+    ciJobMoment({ name: 'build', ok: true, ms: 5 }),
+    ciJobMoment({ name: 'record', ok: true, ms: null, conclusion: 'skipped' }),
+    ciJobMoment({
+      name: 'j'.repeat(600),
+      ok: false,
+      ms: 5,
+      firstFailure: { file: 'a.test.ts', test: 't'.repeat(600) }
+    }),
+    ciStateMoment({ kind: 'draft-wait', check: 'CI', pr: 3 }),
+    ciStateMoment({ kind: 'first-red', job: 'test' }),
+    ciStateMoment({ kind: 'queued-without-runner', job: 'test', minutes: 10 }),
+    ciStateMoment({ kind: 'infrastructure-pause', detail: 'no runner' }),
+    ciStateMoment({ kind: 'poll-budget', detail: 'pending' }),
+    ciStateMoment({ kind: 'execution-ceiling', detail: 'over 20 minutes' }),
+    ciSummaryMoment({ done: 1, total: 6, failed: 0, elapsedMs: 9, running: ['a', 'b', 'c', 'd'] }),
+    ciSummaryMoment({ done: 0, total: 0, failed: 0, elapsedMs: 9, noRun: true })
+  ] satisfies ProgressMoment[]
+).map((moment, i) => ({ ...moment, when: now.getTime() + 1_000 * (i + 1) }))
+
+/** The moments as the Log SDK records them and its reader reads them back. */
+async function recordsOf(moments: readonly ProgressMoment[]): Promise<OtelRecord[]> {
+  const folder = mkdtempSync(join(tmpdir(), 'follow-progress-'))
+  try {
+    const log = connect({
+      runId: 'run-1',
+      repoRoot: folder,
+      destination: { folder },
+      vinayaHome: folder,
+      home: homedir(),
+      provenance: 'governed'
+    })
+    for (const moment of moments) log.change.pushProgress(moment)
+    const [name] = readdirSync(folder, { recursive: true })
+      .map(String)
+      .filter((file) => file.endsWith('.logs.jsonl'))
+    const source = createFolderSource({ folder: dirname(join(folder, name ?? '')), runId: 'run-1', home: homedir() })
+    return (await createReader(source, { home: homedir(), patience: 1, firstSequence: 1 }).pull()).records
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+const driverLine = (moment: ProgressMoment): string =>
+  `${new Date(Number(moment.when)).toISOString()}  ${progressLine(moment)}`
+const none = { records: [], gaps: [] }
+
+test('a line of every kind prints once from its record alone, in the driver log’s own words', async () => {
+  const records = await recordsOf(everyKind)
+  const shown = view(false).render({ records, gaps: [] }, [], now, true)
+  expect(shown).toHaveLength(everyKind.length)
+  for (const [i, moment] of everyKind.entries()) {
+    const words = redact(progressLine(moment) ?? '', homedir())
+    // Only a text over the Log's bound is cut.
+    if (words.length < 400) expect(shown[i]?.slice(10)).toBe(`▸ Loop   ${words}`)
+    else expect(shown[i]).toContain('…')
+  }
+})
+
+test('a line of every kind prints once whichever of the driver log and its record is read first', async () => {
+  const records = await recordsOf(everyKind)
+  const raw = everyKind.map(driverLine)
+  const update = { records, gaps: [] }
+  const polls: Record<string, [typeof update | typeof none, string[]][]> = {
+    together: [[update, raw]],
+    'record first': [
+      [update, []],
+      [none, []],
+      [none, raw]
+    ],
+    'driver log first': [
+      [none, raw],
+      [update, []]
+    ],
+    'record two polls late': [
+      [none, raw],
+      [none, []],
+      [none, []],
+      [update, []]
+    ]
+  }
+  for (const backlog of [true, false])
+    for (const [order, steps] of Object.entries(polls)) {
+      const follow = view(false)
+      const shown = steps.flatMap(([given, lines]) => follow.render(given, lines, now, backlog))
+      expect([order, backlog, shown.length]).toEqual([order, backlog, everyKind.length])
+      expect(follow.render(none, [], now, false)).toEqual([])
+      expect(new Set(shown).size).toBe(everyKind.length)
+    }
+  // Lines the driver-log view printed before the Log was found.
+  expect(view(false).render(update, raw, now, true, Number.POSITIVE_INFINITY, raw.length)).toEqual([])
+})
+
+test('the same words at two times are two lines, and a line with no record prints beside the recorded ones', async () => {
+  const again = { ...(everyKind[0] as ProgressMoment), when: now.getTime() + 60_000 }
+  const unrecorded = { ...(everyKind[1] as ProgressMoment), when: now.getTime() + 61_000 }
+  const moments = [everyKind[0] as ProgressMoment, again]
+  const shown = view(false).render(
+    { records: await recordsOf(moments), gaps: [] },
+    [...moments, unrecorded].map(driverLine),
     now,
-    false
+    true
   )
-  expect(next).toEqual(['10:00:02  ▸ Loop   test progress: 1/2 b.test.ts ✓, 1.0 s'])
+  expect(shown.map((line) => line.slice(0, 8))).toEqual(['10:00:01', '10:01:00', '10:01:01'])
 })
 
-test('a live push record arriving on the next poll suppresses its waiting driver-log line', () => {
-  const follow = view(false)
-  const raw = ['2026-11-19T10:00:02Z [push=live]  test progress: 1/2 a.test.ts ✓, 1.0 s']
-  expect(follow.render({ records: [], gaps: [] }, raw, now, false)).toEqual([])
-  const update = record(E.changePushProgress, 2000, {
-    [A.changePushId]: 'live',
-    [A.changePushMoment]: 'progress',
-    [A.changeTestsPicked]: 2,
-    [A.changeTestsDone]: 1,
-    [A.changeTestsFailed]: 0
-  })
-  expect(follow.render({ records: [update], gaps: [] }, [], now, false)).toEqual([
-    '10:00:02  ▸ Loop   Push tests 1/2 done, 0 failing.'
+test('a run’s start and end, which no driver-log line says, print from the Log whatever was printed before', async () => {
+  const records = await recordsOf([
+    { moment: 'started', testRun: 'round', total: 2, when: now.getTime() + 1_000 },
+    { moment: 'ended', testRun: 'round', done: 2, failed: 1, result: 'failed', when: now.getTime() + 2_000 }
+  ])
+  expect(view(false).render({ records, gaps: [] }, [], now, true, now.getTime() + 9_000)).toEqual([
+    '10:00:01  ◆ Loop   Round tests started: 2 files.',
+    '10:00:02  ✕ Loop   Round tests failed: 2 files, 1 failing.'
   ])
 })
 
-test('late Log discovery prints distinct push moments and suppresses only the duplicate failure', () => {
-  const follow = view(false)
-  const empty = { records: [], gaps: [] }
-  const failure = '2026-11-19T10:00:02Z [push=live]  test progress: 1/2 a.test.ts ✗, 1.0 s'
-  expect(follow.render(empty, [failure], now, false)).toEqual([])
-  expect(follow.render(empty, [], now, false)).toEqual(['10:00:02  ▸ Loop   test progress: 1/2 a.test.ts ✗, 1.0 s'])
-  const late = record(E.changePushProgress, 2000, {
-    [A.changePushId]: 'live',
-    [A.changePushMoment]: 'file_failed',
-    [A.changeTestFile]: 'a.test.ts'
-  })
-  const other = record(E.changePushProgress, 3000, {
-    [A.changePushId]: 'another',
-    [A.changePushMoment]: 'started'
-  })
-  const start = record(E.changePushProgress, 1000, {
-    [A.changePushId]: 'live',
-    [A.changePushMoment]: 'started',
-    [A.changeTestsPicked]: 2
-  })
-  const progress = record(E.changePushProgress, 2000, {
-    [A.changePushId]: 'live',
-    [A.changePushMoment]: 'progress',
-    [A.changeTestsPicked]: 2,
-    [A.changeTestsDone]: 1,
-    [A.changeTestsFailed]: 1
-  })
-  const end = record(E.changePushProgress, 5000, {
-    [A.changePushId]: 'live',
-    [A.changePushMoment]: 'ended',
-    [A.result]: 'failed'
-  })
-  const laterFile = '2026-11-19T10:00:04Z [push=live]  test progress: 2/2 b.test.ts ✓, 1.0 s'
-  expect(follow.render({ records: [start, late, progress, other, end], gaps: [] }, [laterFile], now, false)).toEqual([
-    '10:00:01  ◆ Loop   Push tests started: 2 files.',
-    '10:00:02  ▸ Loop   Push tests 1/2 done, 1 failing.',
-    '10:00:03  ◆ Loop   Push tests started.',
-    '10:00:05  ✕ Loop   Push tests failed.'
-  ])
-})
-
-test('driver-only fallback suppresses its matching failure but preserves an earlier distinct Log start', () => {
-  const follow = view(false)
-  const raw = ['2026-11-19T10:00:02Z [push=live]  test progress: 1/2 a.test.ts ✗, 1.0 s']
-  const late = record(E.changePushProgress, 3000, {
-    [A.changePushId]: 'live',
-    [A.changePushMoment]: 'file_failed',
-    [A.changeTestFile]: 'a.test.ts'
-  })
-  const start = record(E.changePushProgress, 1000, {
-    [A.changePushId]: 'live',
-    [A.changePushMoment]: 'started'
-  })
-  expect(follow.render({ records: [start, late], gaps: [] }, raw, now, false, now.getTime() + 2000)).toEqual([
-    '10:00:01  ◆ Loop   Push tests started.'
-  ])
-})
-
-test('a progress line at or before the driver-log time already printed is not printed again', () => {
+test('a progress line the driver-log view already printed is not printed again', () => {
   const through = Date.parse('2026-11-19T10:00:03Z')
-  const lines = view(false).render({ records: [], gaps: [] }, progressDriver, now, true, through)
+  const lines = view(false).render({ records: [], gaps: [] }, progressDriver, now, true, through, 3)
   expect(lines).toHaveLength(2)
   expect(lines.join('\n')).toContain('command progress:')
   expect(lines.join('\n')).toContain('CI progress:')

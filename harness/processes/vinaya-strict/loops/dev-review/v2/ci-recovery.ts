@@ -1,9 +1,10 @@
 import { sh } from '../driver/gate-reading'
 import {
-  ciJobLine,
-  ciStateLine,
-  ciSummaryLine,
-  firstFailingTest
+  ciJobMoment,
+  ciStateMoment,
+  ciSummaryMoment,
+  firstFailingTest,
+  type ProgressMoment
 } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 
 // The required-CI read of a version-2 run whose ready push deferred its selected tests: the strict current-head test
@@ -513,9 +514,9 @@ export function readRequiredCiLive(
 }
 
 /**
- * The CI wait's progress: turns what each strict read already saw into driver-log lines — one line per job as it
- * completes, the states the read reaches (a job queued without a runner, the first red job, a pause for an
- * infrastructure failure, the execution ceiling) and the 60-second line. It reads nothing from the forge: a failed
+ * The CI wait's progress: turns what each strict read already saw into moments, each a driver-log line and a record of
+ * the run's Log — one per job as it completes, the states the read reaches (a job queued without a runner, the first
+ * red job, a pause for an infrastructure failure, the execution ceiling) and the 60-second one. It reads nothing from the forge: a failed
  * test job's first failing file and test come only from the job-log excerpts the code-red send-back already read
  * (`excerpt`), so a failed job's line is held until the poll that saw it ends (`flush`). Every method swallows its
  * own failures, so nothing here can change a CI decision.
@@ -533,7 +534,7 @@ export interface CiProgress {
   summary: () => void
 }
 
-export function createCiProgress(write: (line: string) => void, now: () => number): CiProgress {
+export function createCiProgress(write: (moment: ProgressMoment) => void, now: () => number): CiProgress {
   const started = now()
   const emitted = new Set<number>()
   const held = new Map<number, CiJob>()
@@ -541,11 +542,11 @@ export function createCiProgress(write: (line: string) => void, now: () => numbe
   let jobs: CiJob[] = []
   let red = false
   let noRun = false
-  const emit = (line: string) => {
+  const emit = (moment: ProgressMoment) => {
     try {
-      write(line)
+      write(moment)
     } catch {
-      // A line that cannot be written is dropped.
+      // A moment that cannot be written is dropped.
     }
   }
   const safe =
@@ -564,7 +565,7 @@ export function createCiProgress(write: (line: string) => void, now: () => numbe
   }
   return {
     waiting: safe((check: string, pr: number) => {
-      emit(ciStateLine({ kind: 'draft-wait', check, pr }))
+      emit(ciStateMoment({ kind: 'draft-wait', check, pr }))
     }),
     observe: safe((view: RequiredCiView) => {
       noRun = view.run === null
@@ -576,24 +577,24 @@ export function createCiProgress(write: (line: string) => void, now: () => numbe
         if (job.status !== 'completed' || emitted.has(job.id)) continue
         emitted.add(job.id)
         if (failed(job)) held.set(job.id, job)
-        else emit(ciJobLine({ name: job.name, ok: true, ms: duration(job), conclusion: job.conclusion }))
+        else emit(ciJobMoment({ name: job.name, ok: true, ms: duration(job), conclusion: job.conclusion }))
       }
     }),
     result: safe((read: RequiredCiRead) => {
       if (read.state === 'red' && !red) {
         red = true
-        emit(ciStateLine({ kind: 'first-red', job: read.failures[0]?.job ?? 'unknown job' }))
+        emit(ciStateMoment({ kind: 'first-red', job: read.failures[0]?.job ?? 'unknown job' }))
       }
       if (read.state === 'stalled')
         emit(
           read.bound === 'queue'
-            ? ciStateLine({ kind: 'queued-without-runner', job: read.job, minutes: QUEUE_BOUND_MS / 60000 })
-            : ciStateLine({ kind: 'execution-ceiling', detail: read.detail })
+            ? ciStateMoment({ kind: 'queued-without-runner', job: read.job, minutes: QUEUE_BOUND_MS / 60000 })
+            : ciStateMoment({ kind: 'execution-ceiling', detail: read.detail })
         )
     }),
     paused: safe((detail: string, why: 'infrastructure' | 'poll-budget' = 'infrastructure') => {
       const bounded = detail.length > 300 ? `${detail.slice(0, 300)}…` : detail
-      emit(ciStateLine({ kind: why === 'poll-budget' ? 'poll-budget' : 'infrastructure-pause', detail: bounded }))
+      emit(ciStateMoment({ kind: why === 'poll-budget' ? 'poll-budget' : 'infrastructure-pause', detail: bounded }))
     }),
     excerpt: safe((check: string, text: string | null) => {
       const first = text ? firstFailingTest(text) : null
@@ -602,13 +603,18 @@ export function createCiProgress(write: (line: string) => void, now: () => numbe
     flush: safe(() => {
       for (const job of held.values())
         emit(
-          ciJobLine({ name: job.name, ok: false, ms: duration(job), firstFailure: firstFailures.get(job.name) ?? null })
+          ciJobMoment({
+            name: job.name,
+            ok: false,
+            ms: duration(job),
+            firstFailure: firstFailures.get(job.name) ?? null
+          })
         )
       held.clear()
     }),
     summary: safe(() => {
       emit(
-        ciSummaryLine({
+        ciSummaryMoment({
           done: jobs.filter((job) => job.status === 'completed').length,
           total: jobs.length,
           failed: jobs.filter(failed).length,

@@ -36,7 +36,8 @@ import {
 import type { SelectionNote } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
 import {
   ENGINE_RUNS_DIRNAME,
-  PROGRESS_SUMMARY_INTERVAL_MS
+  PROGRESS_SUMMARY_INTERVAL_MS,
+  type ProgressMoment
 } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { manifestDigest } from '@harness/workflow/executing/code-reviewer/review-result'
 import {
@@ -387,8 +388,8 @@ export interface V2Functions {
     /** Handed what the read saw, for the CI wait's progress lines; it reads nothing and decides nothing. */
     observe?: (view: RequiredCiView) => void
   ) => RequiredCiRead
-  /** One progress line for the task's driver log (the CI wait's per-job, state and 60-second lines). */
-  progressLine?: (line: string) => void
+  /** One progress moment for the task's driver log and the run's Log (the CI wait's jobs, states and 60-second line). */
+  progressMoment?: (moment: ProgressMoment) => void
   /** Calls `fn` every `ms` until the returned canceller runs: the CI wait's 60-second line. A test fakes it. */
   progressEvery?: (fn: () => void, ms: number) => () => void
   /**
@@ -2715,8 +2716,8 @@ export async function withCiProgress<T>(
   fns: V2Functions,
   wait: (progress: CiProgress | null) => Promise<T>
 ): Promise<T> {
-  if (!fns.progressLine) return wait(null)
-  const progress = createCiProgress(fns.progressLine, fns.wallNow ?? (() => Date.now()))
+  if (!fns.progressMoment) return wait(null)
+  const progress = createCiProgress(fns.progressMoment, fns.wallNow ?? (() => Date.now()))
   let stopSummary: () => void = () => {}
   try {
     stopSummary = (fns.progressEvery ?? everyInterval)(() => progress.summary(), PROGRESS_SUMMARY_INTERVAL_MS)
