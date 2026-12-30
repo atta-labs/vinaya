@@ -409,6 +409,14 @@ describe('upgrade migrates a legacy .git/hooks install', () => {
     expect(rc).toBe(0)
     expect(out).toContain('Hook location')
     expect(out).toContain(`arm       git config core.hooksPath ${TRACKED_HOOK_DIR}`)
+    // The short form, the default, still names every hook that moves or loses Vinaya's block.
+    expect(out).toContain('what it will change')
+    expect(out).toContain(`migrate   hooks to the tracked ${TRACKED_HOOK_DIR}/ directory`)
+    expect(out).toContain('strip     vinaya-managed block from .git/hooks/pre-commit')
+    // A hook inside the git folder is never named for the commit.
+    const commit = out.split('Vinaya upgraded.')[1]
+    expect(commit).toContain(`${TRACKED_HOOK_DIR}/pre-commit`)
+    expect(commit).not.toContain('.git/hooks')
 
     // Tracked copies exist; legacy vinaya-created hosts are gone.
     expect(readFileSync(join(root, TRACKED_HOOK_DIR, 'pre-commit'), 'utf-8')).toContain('vinaya:managed:pre-commit')
