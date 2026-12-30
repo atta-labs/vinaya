@@ -29,7 +29,7 @@ import { trialGrants, trialRole } from '@harness/kernel/isolation/trial'
  * read-deny of `Library/Keychains` does not close — a disclosed gap (`harness/kernel/isolation/isolation.md`, Claude's
  * own mechanism), not something these rules claim to hold. The SSH agent's authority comes from the agent
  * socket, reached through `SSH_AUTH_SOCK`; that variable never enters a role (the Engine's launch-env
- * allowlist passes only `PATH`/`HOME`/`USER`/`LOGNAME`), so the agent is the allowlist's to close, with the
+ * allowlist, `agentEnvAllowlist`, names no such variable), so the agent is the allowlist's to close, with the
  * private-key file (`.ssh`) denied here as the file-route leg.
  */
 export const CREDENTIAL_HOME_ROUTES = [

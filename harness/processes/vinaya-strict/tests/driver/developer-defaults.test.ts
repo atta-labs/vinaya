@@ -116,11 +116,14 @@ describe("the controller's commit and build run with a short environment", () =>
     }
   }
 
-  for (const [name, inline] of [
-    ['turned off in the parent GIT_CONFIG_ variables', INLINE_OFF],
-    ['with no GIT_CONFIG_ variable set', {}]
+  for (const [name, inline, javaHome] of [
+    ['turned off in the parent GIT_CONFIG_ variables', INLINE_OFF, '/invented/jdk 21'],
+    ['with no GIT_CONFIG_ variable set', {}, '/invented/jdk 21'],
+    ['turned off in the parent GIT_CONFIG_ variables', INLINE_OFF, undefined],
+    ['with no GIT_CONFIG_ variable set', {}, undefined]
   ] as const) {
-    test(`short environment: no credential reaches the hook or the build, fsmonitor ${name}`, () => {
+    const java = javaHome === undefined ? 'no JAVA_HOME' : 'the JAVA_HOME'
+    test(`short environment: no credential and ${java} of the process reach the hook or the build, fsmonitor ${name}`, () => {
       const root = mkdtempSync(join(tmpdir(), 'commit-env-'))
       const worktree = join(root, 'repo')
       const out = (file: string) => join(root, file)
@@ -151,7 +154,10 @@ describe("the controller's commit and build run with a short environment", () =>
         git('config', 'core.hooksPath', 'hooks')
         git('config', 'core.fsmonitor', out('fsmonitor'))
         const credentials = Object.fromEntries(CREDENTIALS.map((key) => [key, 'invented-value']))
-        withParentEnv({ ...credentials, ...inline, VINAYA_TASK: '8' }, () => {
+        const parent = { ...credentials, ...inline, VINAYA_TASK: '8' }
+        withParentEnv(javaHome === undefined ? parent : { ...parent, JAVA_HOME: javaHome }, () => {
+          // A host may have a JAVA_HOME of its own: the case without one removes it, and the helper puts it back.
+          if (javaHome === undefined) delete process.env.JAVA_HOME
           defaultBuildVendoredCliIfMissing(worktree)
           expect(defaultCommitWorktree(worktree, 'Chore: a commit').ok).toBe(true)
         })
@@ -162,6 +168,10 @@ describe("the controller's commit and build run with a short environment", () =>
           for (const key of CREDENTIALS) expect(names).not.toContain(key)
           expect(names).toContain('PATH')
           expect(names).toContain('VINAYA_TASK')
+          const seen = readFileSync(out(file), 'utf8')
+            .split('\n')
+            .filter((line) => line.startsWith('JAVA_HOME='))
+          expect(seen).toEqual(javaHome === undefined ? [] : [`JAVA_HOME=${javaHome}`])
         }
         expect(existsSync(out('fsmonitor-started'))).toBe(false)
         expect(git('-c', 'core.fsmonitor=false', 'log', '-1', '--format=%an <%ae>').trim()).toBe(

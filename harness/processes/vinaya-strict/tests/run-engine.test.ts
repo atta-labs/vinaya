@@ -2307,6 +2307,76 @@ describe('package servers', () => {
     })
   }
 
+  /** The text the run's Developer was started with, on stdin or as an argument, and the run's options. */
+  const developerStart = async (extra: Partial<EngineRunOptions>) => {
+    const { options } = stubRun()
+    const inner = options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    const starts: string[] = []
+    await runEngine({
+      ...options,
+      developerFacts: async () => FACTS,
+      ...extra,
+      args: { ...options.args, ...extra.args },
+      spawnFn: ((command: string, args: string[], spawnOptions: never) => {
+        const child = inner(command, args, spawnOptions)
+        const index = starts.push(args.join('\n')) - 1
+        const stdin = child.stdin as NonNullable<typeof child.stdin>
+        const write = stdin.write.bind(stdin)
+        stdin.write = ((chunk: string) => {
+          starts[index] += String(chunk)
+          return write(chunk)
+        }) as typeof stdin.write
+        return child
+      }) as never
+    })
+    const prompts = starts.filter((text) => text.includes('Do the one thing.'))
+    expect(prompts.length).toBeGreaterThan(0)
+    return { options, prompt: prompts[0] as string }
+  }
+
+  for (const [agent, file] of [
+    ['claude', 'role-settings.json'],
+    ['codex', 'config.toml']
+  ] as const) {
+    test(`package servers on ${agent}: the Developer's prompt names the servers its launch file holds`, async () => {
+      const { options, prompt } = await developerStart({
+        args: { agent } as EngineRunOptions['args'],
+        packageServers: SERVERS
+      })
+      for (const host of SERVERS) {
+        expect(prompt.split(host).length - 1).toBe(1)
+        expect(generated(options, 'developer', file)).toContain(`"${host}"`)
+      }
+      expect(prompt).toContain('A download from another address of the same package service is refused')
+    })
+  }
+
+  test('package servers: a trial names them in neither the prompt nor the launch file', async () => {
+    const programs = fixtureDir('trial-programs-')
+    for (const name of ['bun', 'node']) writeFileSync(join(programs, name), 'x\n')
+    // A trial works out what it may read from its task worktree and that worktree's Git folder.
+    const worktreePath = fixtureDir('trial-worktree-')
+    fixtureGit(worktreePath, 'init', '-q')
+    const { options, prompt } = await developerStart({
+      taskInput: { ...stubRun().options.taskInput, worktreePath } as TaskInput,
+      packageServers: SERVERS,
+      trial: {
+        start: {
+          deniedRoots: { shell: ['/nowhere'], fileTools: ['/nowhere'] },
+          programs: { bun: join(programs, 'bun'), node: realpathSync(Bun.which('node') as string) },
+          path: '/usr/bin:/bin'
+        },
+        repository: 'owner/repo',
+        issue: { number: 7, title: 'A trial task', body: 'Do it.', labels: [], state: 'OPEN' }
+      }
+    })
+    for (const host of SERVERS) {
+      expect(prompt).not.toContain(host)
+      expect(generated(options, 'developer', 'role-settings.json')).not.toContain(host)
+    }
+    expect(prompt).not.toContain('Package servers')
+  })
+
   test('package servers: the line says that Maven cannot work from a run folder with a space', async () => {
     const spaced = stubRun({ runtimeDir: fixtureDir('engine run ') })
     await runEngine({ ...spaced.options, packageServers: SERVERS })
@@ -2338,6 +2408,51 @@ describe('package servers', () => {
     expect(driverLog(empty.options)).not.toContain('agentPackageServers')
     expect(driverLog(without.options)).not.toContain('agentPackageServers')
   })
+})
+
+describe('the Java of the run’s process', () => {
+  /** One task run's launches: for each role, the environment its stand-in agent was started with. */
+  const launchedEnvironments = async (agent: 'claude' | 'codex', javaHome: string | undefined) => {
+    const { options } = stubRun()
+    const inner = options.spawnFn as NonNullable<EngineRunOptions['spawnFn']>
+    const environments = new Map<string, Record<string, string | undefined>>()
+    const saved = process.env.JAVA_HOME
+    if (javaHome === undefined) delete process.env.JAVA_HOME
+    else process.env.JAVA_HOME = javaHome
+    try {
+      await runEngine({
+        ...options,
+        args: { ...options.args, agent },
+        spawnFn: ((command: string, args: string[], spawnOptions: { env?: Record<string, string | undefined> }) => {
+          const env = spawnOptions?.env ?? {}
+          const role = /generated\/(developer|code-reviewer|security-reviewer)\b/.exec(
+            JSON.stringify([args, env.CODEX_HOME])
+          )?.[1]
+          if (role !== undefined) environments.set(role, env)
+          return inner(command, args, spawnOptions as never)
+        }) as EngineRunOptions['spawnFn']
+      })
+    } finally {
+      if (saved === undefined) delete process.env.JAVA_HOME
+      else process.env.JAVA_HOME = saved
+    }
+    return environments
+  }
+  const roles = ['code-reviewer', 'developer', 'security-reviewer']
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`JAVA_HOME on ${agent}: the Developer and the reviewers receive the run's own value, unchanged`, async () => {
+      const environments = await launchedEnvironments(agent, '/invented/jdk 21')
+      expect([...environments.keys()].sort()).toEqual(roles)
+      for (const env of environments.values()) expect(env.JAVA_HOME).toBe('/invented/jdk 21')
+    })
+
+    test(`JAVA_HOME on ${agent}: a run with none starts the Developer and the reviewers with none`, async () => {
+      const environments = await launchedEnvironments(agent, undefined)
+      expect([...environments.keys()].sort()).toEqual(roles)
+      for (const env of environments.values()) expect('JAVA_HOME' in env).toBe(false)
+    })
+  }
 })
 
 describe('the Linux sandbox opt-in', () => {

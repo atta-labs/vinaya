@@ -48,6 +48,7 @@ import {
   testRunStateKey,
   UnresolvableMergeBaseError
 } from './pr-report'
+import { agentCommandEnv } from '../pr-report-engine'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../../../../apps/cli')
@@ -435,6 +436,29 @@ describe('runAgentCommand — real subprocess, no network', () => {
       }
     }
   })
+
+  for (const javaHome of ['/invented/jdk 21', undefined]) {
+    const title = javaHome === undefined ? 'none when it is not set' : 'the value of the process, unchanged'
+    it(`runAgentCommand and agentCommandEnv pass JAVA_HOME on: ${title}, and no forge token`, async () => {
+      const saved = { JAVA_HOME: process.env.JAVA_HOME, GH_TOKEN: process.env.GH_TOKEN }
+      process.env.GH_TOKEN = 'secret-gh-token'
+      if (javaHome === undefined) delete process.env.JAVA_HOME
+      else process.env.JAVA_HOME = javaHome
+      try {
+        const env = agentCommandEnv({ PR_BODY: 'body' })
+        const result = await runAgentCommand('echo "java=${JAVA_HOME-<unset>} token=${GH_TOKEN-<unset>}"')
+        expect(env.JAVA_HOME).toBe(javaHome)
+        expect('JAVA_HOME' in env).toBe(javaHome !== undefined)
+        expect(env.GH_TOKEN).toBeUndefined()
+        expect(result.output).toBe(`java=${javaHome ?? '<unset>'} token=<unset>`)
+      } finally {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
+      }
+    })
+  }
 
   // issue-545, O5 — the budget is policy (`report.commandTimeoutMs`), and a
   // command that exceeds it is recorded with the budget it exceeded.

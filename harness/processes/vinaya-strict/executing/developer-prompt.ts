@@ -93,6 +93,8 @@ export interface DeveloperPromptFacts {
   scratch: string
   /** The platform the agent's commands run on, as `process.platform` names it. */
   platform: string
+  /** The package servers the run added to the Developer's sandbox; absent or empty when it added none. */
+  packageServers?: readonly string[]
   /** The project's own commit format, or absent for Vinaya's. */
   commitFormat?: CommitFormat | null
 }
@@ -180,6 +182,17 @@ export function shellRulesBlock(scratch: string, platform: string): string {
         ]
       : [])
   ].join('\n')
+}
+
+/**
+ * What a new Developer session is told about the package servers the project added, or null when it added none. A
+ * server that is open but unnamed goes unused: an agent asks another address of the same service and is refused.
+ */
+export function packageServersNote(servers: readonly string[] | undefined): string | null {
+  const names = [...new Set(servers ?? [])]
+  return names.length === 0
+    ? null
+    : `Package servers: besides the npm registry, your commands can download from these, which the project added: ${names.map((name) => `\`${name}\``).join(', ')}. Only these exact host names were added. A download from another address of the same package service is refused. A package tool may still be unable to use them.`
 }
 
 /**
@@ -796,6 +809,7 @@ export function developerPromptWithRulings(
       commitFormatNote(facts.commitFormat),
       facts.flow === 'v2' ? flowV2Note(facts.scratch) : null,
       shellRulesBlock(facts.scratch, facts.platform),
+      packageServersNote(facts.packageServers),
       issueRulingsBlock(facts.issueRulings),
       keptWorkNote(facts.keptWork, facts.openMergeFiles != null),
       pushRefusalPrompt(facts),

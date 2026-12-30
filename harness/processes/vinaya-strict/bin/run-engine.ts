@@ -3676,6 +3676,10 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
                         rendered,
                         {
                           ...facts,
+                          // The list the launchers are given; a trial's sandbox gets none, so it is told of none.
+                          ...(options.trial === undefined && options.packageServers !== undefined
+                            ? { packageServers: options.packageServers }
+                            : {}),
                           openMergeFiles: begun?.openMergeFiles ?? null,
                           givenRulings: readDeveloperRulings(options.runtimeDir, args.task).given
                         },

@@ -24,6 +24,7 @@ import { join } from 'node:path'
 
 import type { LiveRecordEntry, LiveRecordLine } from '@harness/workflow/tools/task-contract/live-record'
 import { buildCheckEnv } from '@harness/kernel/gates/checks/runner.js'
+import { toolchainHomeEnv } from '@harness/kernel/isolation/confinement.js'
 import { AGENT_VENDOR_NAMES, type AgentVendor } from '../dispatch/dispatch.js'
 import { sanitizeForgeLogTail } from '../run-control/pr-facts.js'
 import { clearGitReadMemo } from '../v2/git-read-memo.js'
@@ -138,7 +139,8 @@ export function passCountOf(output: string): number | null {
  * The environment a `[live]` run receives: the same fixed baseline every
  * registered check gets (`buildCheckEnv`), plus only what a vendor CLI needs
  * to find its own subscription sign-in — the account names Claude's Keychain
- * lookup reads, and each vendor's config-directory override. Never the
+ * lookup reads, and each vendor's config-directory override — and the folders
+ * that say where a language is installed (`TOOLCHAIN_HOME_ENV_KEYS`). Never the
  * driver's whole environment: the line's text and the code it runs are the
  * pull request's, so a forge token or any other secret the driver holds never
  * reaches it.
@@ -149,7 +151,7 @@ export function liveRunEnv(callerEnv: NodeJS.ProcessEnv = process.env): Record<s
     const value = callerEnv[key]
     if (value !== undefined) env[key] = value
   }
-  return env
+  return { ...env, ...toolchainHomeEnv(callerEnv) }
 }
 
 const LIVE_SIGN_IN_ENV_KEYS = ['USER', 'LOGNAME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'] as const
