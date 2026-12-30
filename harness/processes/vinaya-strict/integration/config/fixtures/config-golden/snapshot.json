@@ -17,7 +17,6 @@
     "factoryMode",
     "scopeBoundary",
     "agentLocalPorts",
-    "agentPackageServers",
     "reviewPolicy",
     "securityScan",
     "gateCutovers",
