@@ -306,7 +306,7 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
   // sandbox's proxy to Maven and Gradle. Claude Code reads the shell one before each command.
   const servers = addedPackageServers(grants, paths)
   const withServers = servers.length > 0
-  // Only a project that lists PyPI starts `python3`: on a Mac without the developer tools that opens a window.
+  // Only a project that lists PyPI starts `python3`: on a Mac without Apple's command line tools that opens a window.
   const scratch = paths.variables?.SCRATCH
   const pipAnswerPath =
     (paths.platform ?? process.platform) === 'darwin' &&
