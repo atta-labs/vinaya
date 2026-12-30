@@ -20,7 +20,8 @@ import {
   TERMINAL_CURSOR_MAX,
   terminalCutoff,
   terminalEnd,
-  terminalEntriesAfter
+  terminalEntriesAfter,
+  terminalTestCount
 } from './picture'
 import { createRecordFollow } from '../follow-records'
 import type { TerminalLine } from '../record-lines'
@@ -1278,9 +1279,7 @@ describe('the terminal lines — one translation with the shell follower', () =>
     const follower = createRecordFollow({ colour: false, details: true, timeZone: 'UTC' })
     const printed = follower
       .render({ records: events.map((e) => e.record), gaps: [] }, [], new Date(T0), false)
-      .map((text) =>
-        text.replace(/ \(started \d{2}:\d{2}:\d{2}\)$/, '').replace(/━━ (.*) · typical unavailable ━━$/, '$1')
-      )
+      .map((text) => text.replace(/ \(started \d{2}:\d{2}:\d{2}\)$/, '').replace(/ · typical unavailable ━━$/, ' ━━'))
     const terminal = task.terminal.map((l) => `${clock(l.at)}  ${VIEW_MARKS[l.mark]} ${l.seat}   ${l.words}`)
     expect(terminal).toEqual(printed)
     // Every line is numbered in record order, and steps carry their seat, their file or command, and their round.
@@ -1296,9 +1295,9 @@ describe('the terminal lines — one translation with the shell follower', () =>
     expect(failed?.detail).toBe('expected 1, got 2')
     expect(task.terminal.filter((l) => l.detail !== null)).toHaveLength(1)
     // A stage change reads as the follower's banner words, a paused stage with its reason and who must act.
-    expect(task.terminal.map((l) => l.words)).toContain('Round 1 · develop')
+    expect(task.terminal.map((l) => l.words)).toContain('━━ Round 1 · develop ━━')
     expect(task.terminal.map((l) => l.words)).toContain(
-      'Round 1 · paused for the Principal · developer_turn_blocked · the Principal must act'
+      '━━ Round 1 · paused for the Principal · developer_turn_blocked · the Principal must act ━━'
     )
     // A control character in a command is escaped as the shell view escapes it.
     expect(task.terminal.map((l) => l.words)).toContain('Running echo \\u0007bell')
@@ -3104,5 +3103,47 @@ describe('the record reading — records that arrived late', () => {
     expect(Object.keys(picture.held ?? {})).toHaveLength(reading.HELD_LATE_TASKS_KEPT)
     expect(picture.held?.['2']).toBeUndefined()
     expect(picture.held?.['3']).toBeDefined()
+  })
+})
+
+describe('the running test count — apart from the bounded terminal lines', () => {
+  const counted = async (runId: string) => only(await readRun(runId))
+
+  it('is exact when a run has more test records than the server keeps lines', async () => {
+    const { runId, log } = startRun(2601, { governed: true })
+    const files = TERMINAL_CAP + 100
+    log.change.pushProgress({ moment: 'started', testRun: 'round', pushId: 'p', total: files + 5 })
+    for (let done = 1; done <= files; done++) {
+      log.change.pushProgress({
+        moment: 'file_done',
+        testRun: 'round',
+        pushId: 'p',
+        file: `f${done}.test.ts`,
+        result: done % 500 === 0 || done === 1 ? 'failed' : 'passed',
+        done,
+        total: files + 5
+      })
+    }
+    const task = await counted(runId)
+    expect(task.terminalLeftOut).toBeGreaterThan(0)
+    expect(terminalTestCount(task)).toEqual({ done: files, total: files + 5, failed: 11 })
+  }, 30_000)
+
+  it('takes a 60-second record’s counts whole, and leaves with the run’s end or the loop run’s exit', async () => {
+    const { runId, log } = startRun(2602, { governed: true })
+    log.change.pushProgress({ moment: 'started', testRun: 'selected', pushId: 'p' })
+    log.change.pushProgress({ moment: 'progress', testRun: 'selected', pushId: 'p', done: 4, failed: 2 })
+    expect(terminalTestCount(await counted(runId))).toEqual({ done: 4, total: null, failed: 2 })
+    // A CI wait's counts are of jobs, never of test files.
+    log.change.pushProgress({ moment: 'ci_progress', done: 1, total: 6, failed: 1 })
+    expect(terminalTestCount(await counted(runId))).toEqual({ done: 4, total: null, failed: 2 })
+    log.change.pushProgress({ moment: 'ended', testRun: 'selected', pushId: 'p', done: 4, failed: 2 })
+    expect(terminalTestCount(await counted(runId))).toBeNull()
+
+    const stopped = startRun(2603, { governed: true })
+    stopped.log.change.pushProgress({ moment: 'started', testRun: 'round', pushId: 'q', total: 3 })
+    expect(terminalTestCount(await counted(stopped.runId))).toEqual({ done: 0, total: 3, failed: 0 })
+    stopped.log.run.exited({ kind: 'error', code: 1 })
+    expect((await counted(stopped.runId)).terminalTestRuns).toEqual([])
   })
 })

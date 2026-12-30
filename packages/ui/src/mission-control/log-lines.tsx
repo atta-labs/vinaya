@@ -18,6 +18,8 @@ export type LogLineItem = {
   words: ReactNode
   /** A second line under the words, such as a failed step's error. */
   detail?: ReactNode
+  /** A text colour class for the whole line, its time and who included, in place of the log's quiet ink. */
+  ink?: string
   /** The line's own tone: a background for a line that needs a person, a colour for a failure. */
   className?: string
   /** Data attributes for the line itself. */
@@ -128,14 +130,18 @@ export function LogLines({
           const parts = (
             <>
               {/* Narrow, the time and who sit on their own row above the mark and words; wide, all four on one row. */}
-              <span className={cn('col-start-2 flex min-w-0 gap-3 text-xs text-muted-foreground', oneRow.lead)}>
+              <span
+                className={cn('col-start-2 flex min-w-0 gap-3 text-xs text-muted-foreground', oneRow.lead, line.ink)}
+              >
                 <span className='whitespace-nowrap'>{line.time}</span>
                 <span className='min-w-0 truncate'>{line.who}</span>
               </span>
-              <span className='flex h-5 items-center justify-center'>{line.mark}</span>
-              <span className='min-w-0 wrap-anywhere whitespace-pre-wrap'>
+              <span className={cn('flex h-5 items-center justify-center', line.ink)}>{line.mark}</span>
+              <span className={cn('min-w-0 wrap-anywhere whitespace-pre-wrap', line.ink)}>
                 {line.words}
-                {line.detail ? <span className='block text-muted-foreground'>{line.detail}</span> : null}
+                {line.detail ? (
+                  <span className={cn('block', !line.ink && 'text-muted-foreground')}>{line.detail}</span>
+                ) : null}
               </span>
             </>
           )

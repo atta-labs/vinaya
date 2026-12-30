@@ -292,10 +292,9 @@ export function translateRecord(
       run: record.traceId,
       meta: { stage, round: String(round), ...kept }
     }
-    return {
-      memory: next,
-      translation: { line, terminal: terminalOf(line, roundNumber, stageWords({ round, stage, ...kept })) }
-    }
+    // The follower's banner, without the typical stage length it reads from its own machine's driver logs.
+    const banner = `━━ ${stageWords({ round, stage, ...kept })} ━━`
+    return { memory: next, translation: { line, terminal: terminalOf(line, roundNumber, banner) } }
   }
   if (record.name === E.stepStarted || spanNamed(record, S.step)) {
     const call = word(a[A.toolCallId])

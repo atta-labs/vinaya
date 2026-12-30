@@ -896,7 +896,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/webhooks.md", null],
       [7, 6275, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/webhooks.md in 1.3s", null],
@@ -1018,7 +1018,7 @@
       [103, 102460, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [104, 103460, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3000.", null],
       [105, 104460, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [106, 105460, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [106, 105460, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [106, 105460, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [106, 105460, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -1243,7 +1243,7 @@
       [406, 405460, "vinaya.run.stage_changed", "waiting", "Loop", 1, "Still in review (round 1) after 5m", null],
       [590, 589334, "vinaya.pause", "working", "Loop", 1, "The pause ended (person).", null],
       [592, 591334, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [592, 591334, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [592, 591334, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [595, 594334, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [597, 596334, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -1360,7 +1360,7 @@
       [681, 680635, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [681, 680635, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [683, 682635, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [684, 683635, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [684, 683635, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [684, 683635, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [684, 683635, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -2390,7 +2390,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/storage.md", null],
       [7, 6549, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/storage.md in 1.5s", null],
@@ -2535,7 +2535,7 @@
       [105, 104779, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [106, 105779, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3004.", null],
       [107, 106779, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [108, 107779, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [108, 107779, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [108, 107779, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [108, 107779, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -2753,7 +2753,7 @@
         null
       ],
       [191, 190284, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [191, 190284, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [191, 190284, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [194, 193284, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [196, 195284, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -2888,7 +2888,7 @@
       [297, 296086, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [297, 296086, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [299, 298086, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [300, 299086, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [300, 299086, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [300, 299086, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [300, 299086, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -5099,7 +5099,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/webhooks.md", null],
       [7, 6717, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/webhooks.md in 1.7s", null],
@@ -5264,7 +5264,7 @@
       [169, 168891, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [170, 169891, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3009.", null],
       [171, 170891, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [172, 171891, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [172, 171891, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [172, 171891, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [172, 171891, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -5513,7 +5513,7 @@
         null
       ],
       [293, 292703, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [293, 292703, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [293, 292703, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [296, 295703, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [298, 297703, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -5630,7 +5630,7 @@
       [415, 414887, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [415, 414887, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [417, 416887, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [418, 417887, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [418, 417887, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [418, 417887, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [418, 417887, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -5858,7 +5858,7 @@
         null
       ],
       [519, 518430, "vinaya.round.started", "round", "Loop", 3, "Round 3 started.", null],
-      [519, 518430, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · develop", null],
+      [519, 518430, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · develop ━━", null],
       [522, 521430, "vinaya.agent.started", "working", "Loop", 3, "The developer is working on round 3.", null],
       [524, 523430, "vinaya.step.started", "working", "Developer", 3, "Reading the findings of the last round", null],
       [
@@ -6022,7 +6022,7 @@
       [697, 696611, "vinaya.checks.read", "done", "Loop", 3, "Round 3: the checks passed.", null],
       [697, 696611, "vinaya.phase local checks", "done", "Loop", 3, "The local checks phase ended.", null],
       [699, 698611, "vinaya.checks ci", "done", "Loop", 3, "The ci checks passed.", null],
-      [700, 699611, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · review", null],
+      [700, 699611, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · review ━━", null],
       [700, 699611, "vinaya.agent.started", "working", "Loop", 3, "The code reviewer is reviewing round 3.", null],
       [700, 699611, "vinaya.agent.started", "working", "Loop", 3, "The security reviewer is reviewing round 3.", null],
       [
@@ -6290,7 +6290,7 @@
         null
       ],
       [809, 808450, "vinaya.round.started", "round", "Loop", 4, "Round 4 started.", null],
-      [809, 808450, "vinaya.run.stage_changed", "round", "Loop", 4, "Round 4 · develop", null],
+      [809, 808450, "vinaya.run.stage_changed", "round", "Loop", 4, "━━ Round 4 · develop ━━", null],
       [812, 811450, "vinaya.agent.started", "working", "Loop", 4, "The developer is working on round 4.", null],
       [814, 813450, "vinaya.step.started", "working", "Developer", 4, "Reading the findings of the last round", null],
       [
@@ -6407,7 +6407,7 @@
       [963, 962079, "vinaya.checks.read", "done", "Loop", 4, "Round 4: the checks passed.", null],
       [963, 962079, "vinaya.phase local checks", "done", "Loop", 4, "The local checks phase ended.", null],
       [965, 964079, "vinaya.checks ci", "done", "Loop", 4, "The ci checks passed.", null],
-      [966, 965079, "vinaya.run.stage_changed", "round", "Loop", 4, "Round 4 · review", null],
+      [966, 965079, "vinaya.run.stage_changed", "round", "Loop", 4, "━━ Round 4 · review ━━", null],
       [966, 965079, "vinaya.agent.started", "working", "Loop", 4, "The code reviewer is reviewing round 4.", null],
       [966, 965079, "vinaya.agent.started", "working", "Loop", 4, "The security reviewer is reviewing round 4.", null],
       [
@@ -6635,7 +6635,7 @@
         null
       ],
       [1085, 1084701, "vinaya.round.started", "round", "Loop", 5, "Round 5 started.", null],
-      [1085, 1084701, "vinaya.run.stage_changed", "round", "Loop", 5, "Round 5 · develop", null],
+      [1085, 1084701, "vinaya.run.stage_changed", "round", "Loop", 5, "━━ Round 5 · develop ━━", null],
       [1088, 1087701, "vinaya.agent.started", "working", "Loop", 5, "The developer is working on round 5.", null],
       [1090, 1089701, "vinaya.step.started", "working", "Developer", 5, "Reading the findings of the last round", null],
       [
@@ -6797,7 +6797,7 @@
       [1225, 1224827, "vinaya.checks.read", "done", "Loop", 5, "Round 5: the checks passed.", null],
       [1225, 1224827, "vinaya.phase local checks", "done", "Loop", 5, "The local checks phase ended.", null],
       [1227, 1226827, "vinaya.checks ci", "done", "Loop", 5, "The ci checks passed.", null],
-      [1228, 1227827, "vinaya.run.stage_changed", "round", "Loop", 5, "Round 5 · review", null],
+      [1228, 1227827, "vinaya.run.stage_changed", "round", "Loop", 5, "━━ Round 5 · review ━━", null],
       [1228, 1227827, "vinaya.agent.started", "working", "Loop", 5, "The code reviewer is reviewing round 5.", null],
       [
         1228,
@@ -8251,7 +8251,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/storage.md", null],
       [7, 6609, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/storage.md in 1.6s", null],
@@ -8319,7 +8319,7 @@
       [99, 98025, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [100, 99025, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3011.", null],
       [101, 100025, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [102, 101025, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [102, 101025, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [102, 101025, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [102, 101025, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -8505,7 +8505,7 @@
         null
       ],
       [191, 190938, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [191, 190938, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [191, 190938, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [194, 193938, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [196, 195938, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -8604,7 +8604,7 @@
       [301, 300132, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [301, 300132, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [303, 302132, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [304, 303132, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [304, 303132, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [304, 303132, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [304, 303132, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -8778,7 +8778,7 @@
         null
       ],
       [378, 377678, "vinaya.round.started", "round", "Loop", 3, "Round 3 started.", null],
-      [378, 377678, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · develop", null],
+      [378, 377678, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · develop ━━", null],
       [381, 380678, "vinaya.agent.started", "working", "Loop", 3, "The developer is working on round 3.", null],
       [383, 382678, "vinaya.step.started", "working", "Developer", 3, "Reading the findings of the last round", null],
       [
@@ -8886,7 +8886,7 @@
       [473, 472029, "vinaya.checks.read", "done", "Loop", 3, "Round 3: the checks passed.", null],
       [473, 472029, "vinaya.phase local checks", "done", "Loop", 3, "The local checks phase ended.", null],
       [475, 474029, "vinaya.checks ci", "done", "Loop", 3, "The ci checks passed.", null],
-      [476, 475029, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · review", null],
+      [476, 475029, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · review ━━", null],
       [476, 475029, "vinaya.agent.started", "working", "Loop", 3, "The code reviewer is reviewing round 3.", null],
       [476, 475029, "vinaya.agent.started", "working", "Loop", 3, "The security reviewer is reviewing round 3.", null],
       [
@@ -9604,7 +9604,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/billing.md", null],
       [7, 6566, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/billing.md in 1.6s", null],
@@ -9731,7 +9731,7 @@
       [85, 84904, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [86, 85904, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3014.", null],
       [87, 86904, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [88, 87904, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [88, 87904, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [88, 87904, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [88, 87904, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [89, 88904, "vinaya.step.started", "working", "Security review", 1, "Running git diff origin/main...HEAD", null],
@@ -9931,7 +9931,7 @@
         null
       ],
       [163, 162218, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [163, 162218, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [163, 162218, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [166, 165218, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [168, 167218, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -10849,7 +10849,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [
         5,
@@ -11037,7 +11037,7 @@
       [153, 152482, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [154, 153482, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3016.", null],
       [155, 154482, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [156, 155482, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [156, 155482, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [156, 155482, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [156, 155482, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -11255,7 +11255,7 @@
         null
       ],
       [245, 244921, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [245, 244921, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [245, 244921, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [248, 247921, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [250, 249921, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -11408,7 +11408,7 @@
       [374, 373881, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [374, 373881, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [376, 375881, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [377, 376881, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [377, 376881, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [377, 376881, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [377, 376881, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -12900,7 +12900,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/roles.md", null],
       [7, 6359, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/roles.md in 1.4s", null],
@@ -13056,7 +13056,7 @@
       [151, 150229, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [152, 151229, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3018.", null],
       [153, 152229, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [154, 153229, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [154, 153229, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [154, 153229, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [154, 153229, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -13296,7 +13296,7 @@
         null
       ],
       [243, 242464, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [243, 242464, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [243, 242464, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [246, 245464, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [248, 247464, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -13422,7 +13422,7 @@
       [344, 343637, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [344, 343637, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [346, 345637, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [347, 346637, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [347, 346637, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [347, 346637, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [347, 346637, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -13653,7 +13653,7 @@
       [647, 646637, "vinaya.run.stage_changed", "waiting", "Loop", 2, "Still in review (round 2) after 5m", null],
       [756, 755630, "vinaya.pause", "working", "Loop", 2, "The pause ended (person).", null],
       [758, 757630, "vinaya.round.started", "round", "Loop", 3, "Round 3 started.", null],
-      [758, 757630, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · develop", null],
+      [758, 757630, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · develop ━━", null],
       [761, 760630, "vinaya.agent.started", "working", "Loop", 3, "The developer is working on round 3.", null],
       [763, 762630, "vinaya.step.started", "working", "Developer", 3, "Reading the findings of the last round", null],
       [
@@ -13779,7 +13779,7 @@
       [846, 845830, "vinaya.checks.read", "done", "Loop", 3, "Round 3: the checks passed.", null],
       [846, 845830, "vinaya.phase local checks", "done", "Loop", 3, "The local checks phase ended.", null],
       [848, 847830, "vinaya.checks ci", "done", "Loop", 3, "The ci checks passed.", null],
-      [849, 848830, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · review", null],
+      [849, 848830, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · review ━━", null],
       [849, 848830, "vinaya.agent.started", "working", "Loop", 3, "The code reviewer is reviewing round 3.", null],
       [849, 848830, "vinaya.agent.started", "working", "Loop", 3, "The security reviewer is reviewing round 3.", null],
       [
@@ -15202,7 +15202,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [
         5,
@@ -15347,7 +15347,7 @@
       [107, 106370, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [108, 107370, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3021.", null],
       [109, 108370, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [110, 109370, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [110, 109370, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [110, 109370, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [110, 109370, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -15565,7 +15565,7 @@
         null
       ],
       [184, 183603, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [184, 183603, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [184, 183603, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [187, 186603, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [189, 188603, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -15761,7 +15761,7 @@
       [299, 298049, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [299, 298049, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [301, 300049, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [302, 301049, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [302, 301049, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [302, 301049, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [302, 301049, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -15989,7 +15989,7 @@
         null
       ],
       [387, 386096, "vinaya.round.started", "round", "Loop", 3, "Round 3 started.", null],
-      [387, 386096, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · develop", null],
+      [387, 386096, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · develop ━━", null],
       [390, 389096, "vinaya.agent.started", "working", "Loop", 3, "The developer is working on round 3.", null],
       [392, 391096, "vinaya.step.started", "working", "Developer", 3, "Reading the findings of the last round", null],
       [
@@ -16142,7 +16142,7 @@
       [481, 480988, "vinaya.checks.read", "done", "Loop", 3, "Round 3: the checks passed.", null],
       [481, 480988, "vinaya.phase local checks", "done", "Loop", 3, "The local checks phase ended.", null],
       [483, 482988, "vinaya.checks ci", "done", "Loop", 3, "The ci checks passed.", null],
-      [484, 483988, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · review", null],
+      [484, 483988, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · review ━━", null],
       [484, 483988, "vinaya.agent.started", "working", "Loop", 3, "The code reviewer is reviewing round 3.", null],
       [484, 483988, "vinaya.agent.started", "working", "Loop", 3, "The security reviewer is reviewing round 3.", null],
       [
@@ -18376,7 +18376,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/roles.md", null],
       [7, 6505, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/roles.md in 1.5s", null],
@@ -18498,7 +18498,7 @@
       [123, 122457, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [124, 123457, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3023.", null],
       [125, 124457, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [126, 125457, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [126, 125457, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [126, 125457, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [126, 125457, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -18729,7 +18729,7 @@
         null
       ],
       [228, 227345, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [228, 227345, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [228, 227345, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [231, 230345, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [233, 232345, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -18871,7 +18871,7 @@
       [364, 363837, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [364, 363837, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [366, 365837, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [367, 366837, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [367, 366837, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [367, 366837, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [367, 366837, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -19081,7 +19081,7 @@
         null
       ],
       [452, 451063, "vinaya.round.started", "round", "Loop", 3, "Round 3 started.", null],
-      [452, 451063, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · develop", null],
+      [452, 451063, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · develop ━━", null],
       [455, 454063, "vinaya.agent.started", "working", "Loop", 3, "The developer is working on round 3.", null],
       [457, 456063, "vinaya.step.started", "working", "Developer", 3, "Reading the findings of the last round", null],
       [
@@ -19211,7 +19211,7 @@
       [567, 566312, "vinaya.checks.read", "done", "Loop", 3, "Round 3: the checks passed.", null],
       [567, 566312, "vinaya.phase local checks", "done", "Loop", 3, "The local checks phase ended.", null],
       [569, 568312, "vinaya.checks ci", "done", "Loop", 3, "The ci checks passed.", null],
-      [570, 569312, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · review", null],
+      [570, 569312, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · review ━━", null],
       [570, 569312, "vinaya.agent.started", "working", "Loop", 3, "The code reviewer is reviewing round 3.", null],
       [570, 569312, "vinaya.agent.started", "working", "Loop", 3, "The security reviewer is reviewing round 3.", null],
       [
@@ -19452,7 +19452,7 @@
         null
       ],
       [667, 666416, "vinaya.round.started", "round", "Loop", 4, "Round 4 started.", null],
-      [667, 666416, "vinaya.run.stage_changed", "round", "Loop", 4, "Round 4 · develop", null],
+      [667, 666416, "vinaya.run.stage_changed", "round", "Loop", 4, "━━ Round 4 · develop ━━", null],
       [670, 669416, "vinaya.agent.started", "working", "Loop", 4, "The developer is working on round 4.", null],
       [672, 671416, "vinaya.step.started", "working", "Developer", 4, "Reading the findings of the last round", null],
       [
@@ -19607,7 +19607,7 @@
       [842, 841860, "vinaya.checks.read", "done", "Loop", 4, "Round 4: the checks passed.", null],
       [842, 841860, "vinaya.phase local checks", "done", "Loop", 4, "The local checks phase ended.", null],
       [844, 843860, "vinaya.checks ci", "done", "Loop", 4, "The ci checks passed.", null],
-      [845, 844860, "vinaya.run.stage_changed", "round", "Loop", 4, "Round 4 · review", null],
+      [845, 844860, "vinaya.run.stage_changed", "round", "Loop", 4, "━━ Round 4 · review ━━", null],
       [845, 844860, "vinaya.agent.started", "working", "Loop", 4, "The code reviewer is reviewing round 4.", null],
       [845, 844860, "vinaya.agent.started", "working", "Loop", 4, "The security reviewer is reviewing round 4.", null],
       [
@@ -19848,7 +19848,7 @@
         null
       ],
       [955, 954288, "vinaya.round.started", "round", "Loop", 5, "Round 5 started.", null],
-      [955, 954288, "vinaya.run.stage_changed", "round", "Loop", 5, "Round 5 · develop", null],
+      [955, 954288, "vinaya.run.stage_changed", "round", "Loop", 5, "━━ Round 5 · develop ━━", null],
       [958, 957288, "vinaya.agent.started", "working", "Loop", 5, "The developer is working on round 5.", null],
       [960, 959288, "vinaya.step.started", "working", "Developer", 5, "Reading the findings of the last round", null],
       [
@@ -19974,7 +19974,7 @@
       [1061, 1060196, "vinaya.checks.read", "done", "Loop", 5, "Round 5: the checks passed.", null],
       [1061, 1060196, "vinaya.phase local checks", "done", "Loop", 5, "The local checks phase ended.", null],
       [1063, 1062196, "vinaya.checks ci", "done", "Loop", 5, "The ci checks passed.", null],
-      [1064, 1063196, "vinaya.run.stage_changed", "round", "Loop", 5, "Round 5 · review", null],
+      [1064, 1063196, "vinaya.run.stage_changed", "round", "Loop", 5, "━━ Round 5 · review ━━", null],
       [1064, 1063196, "vinaya.agent.started", "working", "Loop", 5, "The code reviewer is reviewing round 5.", null],
       [
         1064,
@@ -21063,7 +21063,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/public-api.md", null],
       [8, 7033, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/public-api.md in 2.0s", null],
@@ -21185,7 +21185,7 @@
       [104, 103711, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [105, 104711, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3026.", null],
       [106, 105711, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [107, 106711, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [107, 106711, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [107, 106711, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [107, 106711, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -21425,7 +21425,7 @@
         null
       ],
       [189, 188566, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [189, 188566, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [189, 188566, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [192, 191566, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [194, 193566, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -21560,7 +21560,7 @@
       [292, 291672, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [292, 291672, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [294, 293672, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [295, 294672, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [295, 294672, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [295, 294672, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [295, 294672, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -23009,7 +23009,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/billing.md", null],
       [7, 6705, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/billing.md in 1.7s", null],
@@ -23158,7 +23158,7 @@
       [105, 104070, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [106, 105070, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3030.", null],
       [107, 106070, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [108, 107070, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [108, 107070, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [108, 107070, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [108, 107070, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -23398,7 +23398,7 @@
         null
       ],
       [203, 202009, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [203, 202009, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [203, 202009, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [206, 205009, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [208, 207009, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -23576,7 +23576,7 @@
       [324, 323964, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [324, 323964, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [326, 325964, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [327, 326964, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [327, 326964, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [327, 326964, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [327, 326964, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -23795,7 +23795,7 @@
         null
       ],
       [408, 407077, "vinaya.round.started", "round", "Loop", 3, "Round 3 started.", null],
-      [408, 407077, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · develop", null],
+      [408, 407077, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · develop ━━", null],
       [411, 410077, "vinaya.agent.started", "working", "Loop", 3, "The developer is working on round 3.", null],
       [413, 412077, "vinaya.step.started", "working", "Developer", 3, "Reading the findings of the last round", null],
       [
@@ -23930,7 +23930,7 @@
       [520, 519842, "vinaya.checks.read", "done", "Loop", 3, "Round 3: the checks passed.", null],
       [520, 519842, "vinaya.phase local checks", "done", "Loop", 3, "The local checks phase ended.", null],
       [522, 521842, "vinaya.checks ci", "done", "Loop", 3, "The ci checks passed.", null],
-      [523, 522842, "vinaya.run.stage_changed", "round", "Loop", 3, "Round 3 · review", null],
+      [523, 522842, "vinaya.run.stage_changed", "round", "Loop", 3, "━━ Round 3 · review ━━", null],
       [523, 522842, "vinaya.agent.started", "working", "Loop", 3, "The code reviewer is reviewing round 3.", null],
       [523, 522842, "vinaya.agent.started", "working", "Loop", 3, "The security reviewer is reviewing round 3.", null],
       [
@@ -24648,7 +24648,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [
         5,
@@ -24793,7 +24793,7 @@
       [93, 92397, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [94, 93397, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3032.", null],
       [95, 94397, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [96, 95397, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [96, 95397, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [96, 95397, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [96, 95397, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [97, 96397, "vinaya.step.started", "working", "Security review", 1, "Running git diff origin/main...HEAD", null],
@@ -25856,7 +25856,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [
         5,
@@ -26003,7 +26003,7 @@
         null
       ],
       [104, 103010, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [105, 104010, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [105, 104010, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [105, 104010, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [105, 104010, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -26223,7 +26223,7 @@
       ],
       [363, 362332, "vinaya.pause", "working", "Loop", 1, "The pause ended (run).", null],
       [365, 364332, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [365, 364332, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [365, 364332, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [368, 367332, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [370, 369332, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -26340,7 +26340,7 @@
       [466, 465575, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [466, 465575, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [468, 467575, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [469, 468575, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [469, 468575, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [469, 468575, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [469, 468575, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -27391,7 +27391,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/billing.md", null],
       [7, 6556, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/billing.md in 1.6s", null],
@@ -27540,7 +27540,7 @@
       [130, 129109, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [131, 130109, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3038.", null],
       [132, 131109, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [133, 132109, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [133, 132109, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [133, 132109, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [133, 132109, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -27789,7 +27789,7 @@
         null
       ],
       [219, 218902, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [219, 218902, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [219, 218902, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [222, 221902, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [224, 223902, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -27942,7 +27942,7 @@
       [315, 314407, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [315, 314407, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [317, 316407, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [318, 317407, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [318, 317407, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [318, 317407, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [318, 317407, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -29037,7 +29037,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/public-api.md", null],
       [7, 6706, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/public-api.md in 1.7s", null],
@@ -29211,7 +29211,7 @@
       [121, 120535, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [122, 121535, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3043.", null],
       [123, 122535, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [124, 123535, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [124, 123535, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [124, 123535, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [124, 123535, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -29460,7 +29460,7 @@
         null
       ],
       [206, 205500, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [206, 205500, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [206, 205500, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [209, 208500, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [211, 210500, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -29595,7 +29595,7 @@
       [288, 287828, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [288, 287828, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [290, 289828, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [291, 290828, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [291, 290828, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [291, 290828, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [291, 290828, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -30656,7 +30656,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [
         5,
@@ -30801,7 +30801,7 @@
       [84, 83225, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [85, 84225, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3045.", null],
       [86, 85225, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [87, 86225, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [87, 86225, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [87, 86225, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [87, 86225, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [88, 87225, "vinaya.step.started", "working", "Security review", 1, "Running git diff origin/main...HEAD", null],
@@ -31010,7 +31010,7 @@
         null
       ],
       [171, 170307, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [171, 170307, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [171, 170307, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [174, 173307, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [176, 175307, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -31127,7 +31127,7 @@
       [255, 254414, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [255, 254414, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [257, 256414, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [258, 257414, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [258, 257414, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [258, 257414, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [258, 257414, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -32193,7 +32193,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/storage.md", null],
       [7, 6560, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/storage.md in 1.6s", null],
@@ -32324,7 +32324,7 @@
       [122, 121743, "vinaya.phase local checks", "done", "Loop", 1, "The local checks phase ended.", null],
       [123, 122743, "vinaya.change.opened", "done", "Loop", 1, "Ready: pull request 3049.", null],
       [124, 123743, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [125, 124743, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [125, 124743, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [125, 124743, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [125, 124743, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -32573,7 +32573,7 @@
         null
       ],
       [204, 203786, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [204, 203786, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [204, 203786, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [207, 206786, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [209, 208786, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -32690,7 +32690,7 @@
       [311, 310565, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [311, 310565, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [313, 312565, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [314, 313565, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [314, 313565, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [314, 313565, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [314, 313565, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [
@@ -33836,7 +33836,7 @@
     ],
     "lines": [
       [0, 0, "vinaya.round.started", "round", "Loop", 1, "Round 1 started.", null],
-      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · develop", null],
+      [0, 0, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · develop ━━", null],
       [3, 3000, "vinaya.agent.started", "working", "Loop", 1, "The developer is working on round 1.", null],
       [5, 5000, "vinaya.step.started", "working", "Developer", 1, "Reading docs/specs/billing.md", null],
       [8, 7059, "execute_tool Read", "done", "Developer", 1, "Finished reading docs/specs/billing.md in 2.1s", null],
@@ -34012,7 +34012,7 @@
         null
       ],
       [133, 132115, "vinaya.checks ci", "done", "Loop", 1, "The ci checks passed.", null],
-      [134, 133115, "vinaya.run.stage_changed", "round", "Loop", 1, "Round 1 · review", null],
+      [134, 133115, "vinaya.run.stage_changed", "round", "Loop", 1, "━━ Round 1 · review ━━", null],
       [134, 133115, "vinaya.agent.started", "working", "Loop", 1, "The code reviewer is reviewing round 1.", null],
       [134, 133115, "vinaya.agent.started", "working", "Loop", 1, "The security reviewer is reviewing round 1.", null],
       [
@@ -34264,7 +34264,7 @@
       [434, 433115, "vinaya.run.stage_changed", "waiting", "Loop", 1, "Still in review (round 1) after 5m", null],
       [534, 533824, "vinaya.pause", "working", "Loop", 1, "The pause ended (person).", null],
       [536, 535824, "vinaya.round.started", "round", "Loop", 2, "Round 2 started.", null],
-      [536, 535824, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · develop", null],
+      [536, 535824, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · develop ━━", null],
       [539, 538824, "vinaya.agent.started", "working", "Loop", 2, "The developer is working on round 2.", null],
       [541, 540824, "vinaya.step.started", "working", "Developer", 2, "Reading the findings of the last round", null],
       [
@@ -34399,7 +34399,7 @@
       [647, 646047, "vinaya.checks.read", "done", "Loop", 2, "Round 2: the checks passed.", null],
       [647, 646047, "vinaya.phase local checks", "done", "Loop", 2, "The local checks phase ended.", null],
       [649, 648047, "vinaya.checks ci", "done", "Loop", 2, "The ci checks passed.", null],
-      [650, 649047, "vinaya.run.stage_changed", "round", "Loop", 2, "Round 2 · review", null],
+      [650, 649047, "vinaya.run.stage_changed", "round", "Loop", 2, "━━ Round 2 · review ━━", null],
       [650, 649047, "vinaya.agent.started", "working", "Loop", 2, "The code reviewer is reviewing round 2.", null],
       [650, 649047, "vinaya.agent.started", "working", "Loop", 2, "The security reviewer is reviewing round 2.", null],
       [

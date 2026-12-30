@@ -102,6 +102,12 @@ export function createTerminalReader(task: number, options: TerminalReaderOption
       })
     // Lines a later reading never held were handed already, or were never this session's to count.
     const leftOut = after === 0 ? answer.leftOut : 0
-    return { lines, next: Math.max(session.handed, 1), more: answer.more, leftOut }
+    return {
+      lines,
+      next: Math.max(session.handed, 1),
+      more: answer.more,
+      leftOut,
+      ...(answer.tests ? { tests: answer.tests } : {})
+    }
   }
 }

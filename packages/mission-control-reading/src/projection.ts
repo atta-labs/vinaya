@@ -10,6 +10,7 @@ import {
   terminalCutoff,
   terminalEnd,
   terminalEntriesAfter,
+  terminalTestCount,
   type TerminalEntry
 } from '@harness/workflow/tools/mission-control/picture'
 import type {
@@ -227,6 +228,7 @@ function terminalLine(line: TerminalEntry, root: string): TerminalLineView {
  * line is built field by field, its texts cut at `TEXT_MAX`, and the repository's own folder never appears in them.
  */
 export function terminalPage(task: TaskPicture, after: number, root: string): TerminalPageView {
+  const tests = terminalTestCount(task)
   const lines: TerminalLineView[] = []
   for (const line of terminalEntriesAfter(task, after)) {
     lines.push(terminalLine(line, root))
@@ -240,6 +242,7 @@ export function terminalPage(task: TaskPicture, after: number, root: string): Te
     next,
     more: next < terminalEnd(task),
     leftOut: Math.max(0, cutoff - after),
+    ...(tests === null ? {} : { tests }),
     ...(task.terminalRevision === undefined ? {} : { revision: task.terminalRevision })
   }
 }
