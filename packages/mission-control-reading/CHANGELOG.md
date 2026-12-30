@@ -1,5 +1,13 @@
 # @vinaya/mission-control-reading
 
+## 0.0.4
+
+### Patch Changes
+
+- @attalabs/process-vinaya@0.1.0
+  - @attalabs/vinaya-log-sdk@0.53.0
+  - @attalabs/harness@0.0.12
+
 ## 0.0.3
 
 ### Patch Changes

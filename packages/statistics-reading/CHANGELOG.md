@@ -1,5 +1,14 @@
 # @vinaya/statistics-reading
 
+## 0.0.4
+
+### Patch Changes
+
+- @attalabs/vinaya-log-sdk@0.53.0
+  - @attalabs/harness@0.0.12
+  - @vinaya/statistics@0.0.1
+  - @vinaya/ui@0.0.7
+
 ## 0.0.3
 
 ### Patch Changes

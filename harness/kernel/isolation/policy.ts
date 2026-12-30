@@ -36,6 +36,11 @@ export interface GeneratorPaths {
    * connect to them. It holds in an evaluation trial as in a normal launch.
    */
   allowLocalPorts?: boolean
+  /**
+   * The repository's `agentPackageServers`, as read from the default branch: a role that runs commands may reach
+   * these hosts too. A trial gets none.
+   */
+  packageServers?: readonly string[]
   /** Seconds one dev-tools call may run; the generators never go below `DEV_TOOLS_TOOL_TIMEOUT_SEC`, which an absent value keeps. */
   devToolsTimeoutSec?: number
   /** The tracked hook folders the task's Surface covers, which are therefore left writable. */
@@ -51,6 +56,22 @@ export function resolveGrantValues(values: string[], variables: Record<string, s
       .filter((value) => value !== '${GIT_DIR}' || variables.GIT_DIR !== undefined)
       .map((value) => value.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name: string) => variables[name] ?? `\${${name}}`))
   )
+}
+
+/**
+ * The package servers one launch adds to its role's own hosts. "A shell of its own" is the role contract's
+ * `run_commands`, which Claude's Bash decision states for either agent. An evaluation trial adds none: its host
+ * list stays empty.
+ */
+export function addedPackageServers(grants: RoleGrants, paths: GeneratorPaths): string[] {
+  if (paths.trial !== undefined || grants.tools.claude.Bash !== 'allow') return []
+  return [...new Set(paths.packageServers ?? [])]
+}
+
+/** The hosts one launch may reach, for both agents: the role's own, then each added server it does not hold yet. */
+export function allowedHosts(grants: RoleGrants, paths: GeneratorPaths): string[] {
+  const added = addedPackageServers(grants, paths).filter((host) => !grants.network_domains.includes(host))
+  return [...grants.network_domains, ...added]
 }
 
 /** The folders, relative to a worktree, that hold the tracked hooks Vinaya installs. */
@@ -611,5 +632,24 @@ export function scratchCacheEnv(
     npm_config_cache: `${scratch}/npm-cache`,
     TURBO_CACHE_DIR: `${scratch}/turbo-cache`,
     TURBO_TELEMETRY_DISABLED: '1'
+  }
+}
+
+/**
+ * The launch environment that keeps what `pip`, Maven and Gradle download inside the role's writable scratch
+ * directory: their own places are under the home folder, which no role may write. Given only to a launch that adds
+ * package servers. `MAVEN_USER_HOME` is the Maven wrapper's folder; `maven.repo.local` is Maven's repository.
+ */
+export function packageCacheEnv(
+  writableRoots: readonly string[],
+  variables: Readonly<Record<string, string>> | undefined
+): Record<string, string> {
+  const scratch = variables?.SCRATCH
+  if (scratch === undefined || !writableRoots.includes(scratch)) return {}
+  return {
+    PIP_CACHE_DIR: `${scratch}/pip-cache`,
+    MAVEN_USER_HOME: `${scratch}/maven-home`,
+    MAVEN_OPTS: `-Dmaven.repo.local=${scratch}/maven-repo`,
+    GRADLE_USER_HOME: `${scratch}/gradle-home`
   }
 }

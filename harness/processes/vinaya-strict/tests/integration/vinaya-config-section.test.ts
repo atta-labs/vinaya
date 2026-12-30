@@ -30,6 +30,7 @@ const VINAYA_KEYS = [
   'factoryMode',
   'scopeBoundary',
   'agentLocalPorts',
+  'agentPackageServers',
   'reviewPolicy',
   'securityScan',
   'gateCutovers',

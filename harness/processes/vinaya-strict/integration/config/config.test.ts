@@ -32,6 +32,7 @@ import {
   resolveAgentVendors,
   resolveFactoryMode,
   resolveAgentLocalPorts,
+  resolveAgentPackageServers,
   resolveScopeBoundary,
   resolveReviewPolicy,
   resolveReviewRoundLimit,
@@ -130,6 +131,41 @@ describe('config', () => {
     expect(resolveScopeBoundary({ scopeBoundary: 'refuse' })).toBe('refuse')
     expect(resolveScopeBoundary({})).toBe('refuse')
     expect(resolveScopeBoundary(null)).toBe('refuse')
+  })
+
+  it('accepts exact host names under agentPackageServers and resolves each once, in lower case', () => {
+    const agentPackageServers = ['pypi.org', 'files.pythonhosted.org']
+    expect(VinayaConfigSchema.safeParse({ agentPackageServers }).success).toBe(true)
+    expect(resolveAgentPackageServers({ agentPackageServers })).toEqual(agentPackageServers)
+    expect(resolveAgentPackageServers({ agentPackageServers: ['PyPI.org', 'pypi.org'] })).toEqual(['pypi.org'])
+    expect(resolveAgentPackageServers({})).toEqual([])
+    expect(resolveAgentPackageServers(null)).toEqual([])
+  })
+
+  it('refuses under agentPackageServers, naming the key, everything that is not an exact host name', () => {
+    const refused = [
+      '*.example.org',
+      'https://example.org',
+      'https:example.org',
+      'example.org:443',
+      'example.org/x',
+      'u@example.org',
+      '10.0.0.1',
+      '::1',
+      '0x7f.0.0.1',
+      'localhost',
+      'printer.local',
+      'db.internal',
+      'example.org.',
+      ''
+    ]
+    for (const host of refused) {
+      const parsed = VinayaConfigSchema.safeParse({ agentPackageServers: [host] })
+      expect(parsed.success, `"${host}" must be refused`).toBe(false)
+      expect(parsed.error?.issues[0]?.message, host).toStartWith('agentPackageServers:')
+    }
+    expect(VinayaConfigSchema.safeParse({ agentPackageServers: 'pypi.org' }).success).toBe(false)
+    expect(CONFIG_REFERENCE.some((field) => field.key === 'agentPackageServers')).toBe(true)
   })
 
   it('accepts agentLocalPorts true or false, refuses any other value, and defaults to off', () => {

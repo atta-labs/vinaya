@@ -1,5 +1,16 @@
 # @attalabs/vinaya
 
+## 0.53.0
+
+### Minor Changes
+
+- 3150b3f: A project declares its own commit format under `commits` in `vinaya.config.json`, and Vinaya judges and writes commit messages by it.
+- e044365: A project lists its own package servers under `agentPackageServers` in `vinaya.config.json`, and agents that run commands can download from them.
+
+### Patch Changes
+
+- @attalabs/vinaya-log-sdk@0.53.0
+
 ## 0.52.0
 
 ### Minor Changes

@@ -100,6 +100,7 @@ import {
 } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   readAgentProvenance,
+  settleStoredSession,
   type AgentCheckpointProvenance
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
@@ -372,6 +373,7 @@ import {
   loadTrustAnchorConfigStrict,
   readRepoCommitFormat,
   resolveAgentLocalPorts,
+  resolveAgentPackageServers,
   resolveRoundTests,
   resolveScopeBoundary,
   type VinayaConfig
@@ -2275,6 +2277,8 @@ export interface EngineRunOptions {
   allowUnixSockets?: boolean
   /** The `agentLocalPorts` opt-in as read from the default branch: a role that runs commands may use local ports. */
   allowLocalPorts?: boolean
+  /** The `agentPackageServers` hosts as read from the default branch: a role that runs commands may reach them too. */
+  packageServers?: readonly string[]
   /** The code revision recorded on every checkpoint; defaults to the HEAD of `repoRoot`, the checkout the runner runs from. */
   revision?: string
   /** What the runner does around the run; every member defaults to the live behaviour. */
@@ -2653,6 +2657,13 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
   narrate(`engine runner: task ${args.task}, flow ${options.process.flowKey}`)
   if (options.allowLocalPorts === true)
     narrate("agentLocalPorts is on: a role that runs commands may use this machine's local ports")
+  // A trial adds no server, so it says nothing of them.
+  if (options.trial === undefined && options.packageServers !== undefined && options.packageServers.length > 0)
+    narrate(
+      `agentPackageServers: a role that runs commands may also reach ${options.packageServers.join(', ')}` +
+        // `mvn` splits `MAVEN_ARGS` and `MAVEN_OPTS`, which name folders under the run's, on spaces.
+        (/\s/.test(runDir) ? `; Maven will not work, because the run's folder holds a space: ${runDir}` : '')
+    )
   // One runner per task: a held lock ends this start before anything is dispatched.
   const lock = takeDriverLock(options.runtimeDir, args.task, {
     pid: lifecycle.pid ?? process.pid,
@@ -3002,6 +3013,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
         effort: runEffort,
         allowUnixSockets: options.allowUnixSockets === true,
         allowLocalPorts: options.allowLocalPorts === true,
+        ...(options.packageServers === undefined ? {} : { packageServers: options.packageServers }),
         ...(devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec }),
         stageCodexLogin: true,
         timeouts: roleTimeouts(lifecycle.dispatchConfig),
@@ -3443,6 +3455,8 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       // own, and only the old vendor's Developer session is left behind. A checkpoint that never recorded its agent
       // cannot prove which vendor's session it holds, so it is refused.
       const inheritedSessions = new Set<string>()
+      /** The other agent the newest checkpoint was recorded on, when it was. */
+      let movedFrom: Agent | null = null
       if (choice.kind === 'resume') {
         const plan = crossAgentResumePlan(
           (options.readAgentProvenance ?? readAgentProvenance)(checkpointPath(runDir), identity.threadId),
@@ -3457,12 +3471,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
           translator.endLeg(legOutcome)
           return
         }
-        if (plan.kind === 'switch') {
-          inheritedSessions.add('develop')
-          narrate(
-            `the checkpoint was recorded on ${plan.from}; continuing it on ${args.agent}: the ${plan.from} Developer session is not resumed, and the first Developer turn starts a fresh ${args.agent} session`
-          )
-        }
+        if (plan.kind === 'switch') movedFrom = plan.from
       }
       // A checkpoint resume continues past steps it already ran, the mergeability check among them: when the pull
       // request is in conflict now, the run starts the next generation instead, as the conflict re-entry does, so the
@@ -3477,6 +3486,19 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
           `the pull request is in conflict with the default branch: starting a fresh run (${identity.runId}) instead of resuming the checkpoint`
         )
         choice = await chooseStart(saver, identity)
+      }
+      // Whose the stored Developer session is, decided on every resume and before the run writes a checkpoint row: the
+      // newest row's agent says only who ran last, and a leg with no Developer turn records this agent over another's
+      // session.
+      if (choice.kind === 'resume') {
+        const stored = settleStoredSession(checkpointPath(runDir), identity.threadId, 'develop')
+        const owner = stored === null ? null : (stored.agent ?? movedFrom)
+        if (owner !== null && owner !== args.agent) {
+          inheritedSessions.add('develop')
+          narrate(
+            `the stored Developer session was started by ${owner}; continuing on ${args.agent}: the ${owner} Developer session is not resumed, and the next Developer turn starts a fresh ${args.agent} session`
+          )
+        }
       }
       appendRunStartMarker(logPath, {
         role: 'engine-runner',
@@ -4091,6 +4113,18 @@ export function readTrustedAgentLocalPorts(): boolean {
     return resolveAgentLocalPorts(loadTrustAnchorConfigOrThrow())
   } catch {
     return false
+  }
+}
+
+/**
+ * The `agentPackageServers` hosts from the default branch's configuration — never the checkout's, so a pull request
+ * cannot add a server for itself. A configuration that cannot be read adds none.
+ */
+export function readTrustedAgentPackageServers(): string[] {
+  try {
+    return resolveAgentPackageServers(loadTrustAnchorConfigOrThrow())
+  } catch {
+    return []
   }
 }
 
@@ -6286,6 +6320,7 @@ async function runLive(
     developerFacts: async () => ({ ...(await baseFacts()), flow: loaded.flowKey }),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
     allowLocalPorts: readTrustedAgentLocalPorts(),
+    packageServers: readTrustedAgentPackageServers(),
     sweepTasks: liveSweepTasks,
     lifecycle: {
       ...(opts.source ? { source: opts.source } : {}),
@@ -6523,6 +6558,7 @@ async function runShadowLive(
     }),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
     allowLocalPorts: readTrustedAgentLocalPorts(),
+    packageServers: readTrustedAgentPackageServers(),
     lifecycle: { dispatchConfig: loadConfig()?.dispatch },
     devToolsContext: shadowContext.context,
     beginDeveloperTurn: shadowContext.beginTurn,
