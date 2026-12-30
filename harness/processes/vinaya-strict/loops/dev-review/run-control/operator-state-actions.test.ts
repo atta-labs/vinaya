@@ -18,6 +18,7 @@ import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-
 import {
   deriveLoopState,
   NEXT_ACTION_BY_PAUSE_DISPOSITION,
+  nextActionFor,
   NEXT_ACTION_BY_STATE_KIND,
   type TaskLoopState
 } from './task-status'
@@ -31,7 +32,8 @@ import {
   INFRASTRUCTURE_RETRY_BOUND,
   type PauseDisposition,
   type PauseRulingDeps,
-  resolvePauseDisposition
+  resolvePauseDisposition,
+  pauseRuledCancel
 } from './start'
 import type { CallerContext } from '@harness/workflow/integration/server'
 
@@ -875,12 +877,20 @@ describe("the Operator's doctrine and the Operator's tools agree, state for stat
       expect(resolvePauseDisposition(TASK, root, none)).toBe('awaiting_ruling')
       // A ruling newer than the pause's own → ruled.
       const fresh: PauseRulingDeps = {
+        fetchRulingKind: () => 'continue' as const,
         fetchRulings: () => ['RULING: resume.'],
         fetchNewestRulingOrdinal: () => 1,
         fetchIssueRulings: () => [],
         fetchNewestIssueRulingOrdinal: () => 0
       }
       expect(resolvePauseDisposition(TASK, root, fresh)).toBe('ruled')
+      // A newer `cancel` is told apart, so no row says a start continues it; an unread kind is not taken for one.
+      expect(pauseRuledCancel(TASK, root, fresh)).toBe(false)
+      expect(pauseRuledCancel(TASK, root, { ...fresh, fetchRulingKind: () => 'cancel' })).toBe(true)
+      expect(pauseRuledCancel(TASK, root, { ...fresh, fetchRulingKind: () => null })).toBe(false)
+      expect(nextActionFor({ state: { kind: 'paused' }, pauseDisposition: 'ruled', ruledCancel: true } as never)).toBe(
+        'cancel'
+      )
     })
 
     it('never upgrades a stale ruling no newer than the one the pause was raised under', () => {

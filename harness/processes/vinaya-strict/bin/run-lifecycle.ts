@@ -906,8 +906,11 @@ export type WatchResult =
   | { kind: 'ruled'; escalationId: string }
   /** The agent's usage limit reset within its bound: the watch waited for it and continues the run with no ruling. */
   | { kind: 'recovered'; escalationId: string }
-  /** The pause was cancelled. */
-  | { kind: 'cancelled' }
+  /**
+   * The pause was cancelled. `byRuling` marks the cancel this watch recorded from a `cancel` ruling: its caller
+   * records the run as cancelled, which the Operator's cancel does for itself.
+   */
+  | { kind: 'cancelled'; byRuling?: true }
   /** Another process consumed the resolution first: it owns the run now. */
   | { kind: 'consumed' }
   /** The resolution was refused; `message` says why. */
@@ -1371,7 +1374,7 @@ export async function watchForRuling(
   let sinceForgeReadMs = forgeWaitMs
   // What this watch last passed to a resume claim: a claim whose call failed may still have recorded it, and a
   // resolution holding the same authority is then this watch's own, not another claimant's.
-  let claimed: { authenticatedBy: string; authenticatedFrom: string } | null = null
+  let claimed: { authenticatedBy: string; authenticatedFrom: string; decision?: 'cancel' } | null = null
   const isOwnResume = (record: ResolutionRecord | null): boolean =>
     claimed !== null &&
     record?.decision === 'resume' &&
@@ -1447,10 +1450,17 @@ export async function watchForRuling(
     }
     const resolution = recordPending ? null : tolerate(() => deps.readResolution(task, escalationId), null)
     if (resolution?.decision === 'cancel') {
-      // A claim whose call failed may have recorded this cancel without the effects being fenced yet.
+      // Another process's cancel fences its own effects and reports what it fenced.
+      if (
+        claimed?.decision !== 'cancel' ||
+        resolution.authenticatedBy !== claimed.authenticatedBy ||
+        resolution.authenticatedFrom !== claimed.authenticatedFrom
+      )
+        return { kind: 'cancelled' }
+      // This watch's claim failed after recording the cancel, so its effects may not be fenced yet.
       try {
         fenceCancelled(null)
-        return { kind: 'cancelled' }
+        return { kind: 'cancelled', byRuling: true }
       } catch (error) {
         narrate(
           `the cancelled task's effects could not be fenced: ${error instanceof Error ? error.message : String(error)}; trying again`
@@ -1536,7 +1546,7 @@ export async function watchForRuling(
       }
       const decision = ruling.kind === 'cancel' ? 'cancel' : 'resume'
       // Set before the call: a resolution the call records stays this watch's own even when the call then throws.
-      claimed = authority
+      claimed = decision === 'cancel' ? { ...authority, decision } : authority
       try {
         const resolved = deps.resolveEscalation(
           task,
@@ -1548,7 +1558,7 @@ export async function watchForRuling(
         )
         if (decision === 'resume') return { kind: 'ruled', escalationId }
         fenceCancelled(resolved.epoch)
-        return { kind: 'cancelled' }
+        return { kind: 'cancelled', byRuling: true }
       } catch (error) {
         if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
         if (error instanceof StaleEscalationError || error instanceof WrongTargetResolutionError)

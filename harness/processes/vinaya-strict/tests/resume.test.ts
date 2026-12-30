@@ -1231,6 +1231,31 @@ describe('resolving an escalation while a newer claim takes the ownership number
   })
 })
 
+describe('a waiting run cancelled by a ruling', () => {
+  test('records the run as cancelled and dispatches nothing further', async () => {
+    const { deps, forge } = fakeForge({ fetchRulingKind: () => 'cancel', fenceCancelledEffects: () => [] })
+    const run = stubRun({
+      agent: 'claude',
+      watch: watching(deps, (poll) => {
+        if (poll === 1) forge.post()
+      }),
+      actions: {
+        'vinaya.prepare-sources': () => {
+          const detail = 'a required source could not be read'
+          run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
+          return { exitCode: 1, stdout: detail, refused: true }
+        }
+      }
+    })
+    const events: unknown[] = []
+    run.options.sink = { log: (event) => void events.push(event), drain: async () => {} }
+    await runEngine(run.options)
+    expect(forge.claims.map((claim) => claim.decision)).toEqual(['cancel'])
+    expect(events.filter((event) => (event as { event?: string }).event === 'cancelled')).toHaveLength(1)
+    expect(run.spawns).toEqual([])
+  })
+})
+
 describe('--resume <pr> reads the kind of the ruling it would resume on', () => {
   const attempt = (fetchRulingKind: NonNullable<ResumeDeps['fetchRulingKind']>) => {
     const runtimeDir = fixtureDir('resume-kind-')

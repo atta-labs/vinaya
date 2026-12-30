@@ -94,6 +94,7 @@ import {
   claimLaunchIsAlive,
   readStartClaims,
   resolvePauseDisposition,
+  pauseRuledCancel,
   type PauseDisposition,
   type StartRecord
 } from './start.js'
@@ -1243,6 +1244,8 @@ export type TaskStatusRow = {
    * is not paused.
    */
   pauseDisposition: PauseDisposition | null
+  /** Set on a `ruled` pause whose newest ruling is of the kind `cancel`: no start continues it. */
+  ruledCancel?: true
   /** The runner the task's run belongs to: the Engine, unless its record names the removed runner; absent, the Engine. */
   runner?: RecordedRunner
   /** For an Engine run, its run directory, checkpoint and driver lock, read by path; null for a run of the removed runner. */
@@ -1297,7 +1300,11 @@ export function runWaitNote(row: Pick<TaskStatusRow, 'state' | 'engine'>): strin
   return wait && (wait.reason === 'room' || row.state.kind === 'running') ? `, ${describeRunWait(wait)}` : ''
 }
 
-function renderStateText(state: TaskLoopState, disposition: PauseDisposition | null = null): string {
+function renderStateText(
+  state: TaskLoopState,
+  disposition: PauseDisposition | null = null,
+  ruledCancel = false
+): string {
   switch (state.kind) {
     case 'running':
       return `running (pid ${state.pid})`
@@ -1311,6 +1318,7 @@ function renderStateText(state: TaskLoopState, disposition: PauseDisposition | n
       if (usageLimit !== null) return `paused — ${usageLimit}`
       const base = `paused (${state.reason})`
       if (disposition === 'awaiting_ruling') return `${base} — needs ruling`
+      if (ruledCancel) return `${base} — ruled cancel, cancel ends it`
       if (disposition === 'ruled') return `${base} — ruled, start continues it`
       return base
     }
@@ -1438,6 +1446,8 @@ function driverIsLive(state: TaskLoopState): boolean {
  * the run will finish on.
  */
 export function nextActionFor(row: TaskStatusRow): TaskNextAction {
+  // A posted `cancel` is a decision taken: neither a start nor a merge reverses it.
+  if (row.ruledCancel) return 'cancel'
   const fromState = NEXT_ACTION_BY_STATE_KIND[row.state.kind]
   const action =
     fromState === 'by_pause_disposition'
@@ -1578,7 +1588,7 @@ function prCells(row: TaskStatusRow): string[] {
  * the note ends with the process a person ends to stop the wait.
  */
 function stateCell(row: TaskStatusRow): string {
-  const state = renderStateText(row.state, row.pauseDisposition)
+  const state = renderStateText(row.state, row.pauseDisposition, row.ruledCancel)
   const rest = `${engineRunNote(row.engine)}${removedRunnerNote(row)}`
   if (row.engine?.wait?.reason !== 'room') return cellSafe(`${state}${runWaitNote(row)}${rest}`)
   const wait = cellSafe(describeRunWait(row.engine.wait), ROOM_WAIT_DISPLAY_MAX)
@@ -2077,6 +2087,9 @@ function buildRow(
       // that reads `paused` (whether derived so or recovered from a killed
       // pause above), and already computed, never read twice.
       pauseDisposition: state.kind === 'paused' ? disposition : null,
+      ...(state.kind === 'paused' && disposition === 'ruled' && pauseRuledCancel(ref.issue, root)
+        ? { ruledCancel: true as const }
+        : {}),
       ...runnerReading
     }
   }

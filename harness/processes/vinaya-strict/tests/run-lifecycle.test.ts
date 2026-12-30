@@ -5103,6 +5103,8 @@ describe('a waiting run reads the kind of a newer ruling', () => {
   async function watchNewerRuling(options: {
     pr: number | null
     kindOn: (read: number) => ReturnType<NonNullable<ResumeDeps['fetchRulingKind']>> | Error
+    /** Another process records its cancel before the watch looks. */
+    cancelledElsewhere?: boolean
     /** The recording call records its decision and then throws. */
     recordingThrows?: boolean
   }) {
@@ -5149,6 +5151,8 @@ describe('a waiting run reads the kind of a newer ruling', () => {
       agent: 'claude',
       escalationId: 'esc-kind'
     }
+    if (options.cancelledElsewhere)
+      resolveEscalation(KIND_TASK, 'esc-kind', options.pr, 'cancel', 'principal-1', `${options.pr}-1`, store)
     const claims: string[] = []
     const read: string[] = []
     const deps: ResumeDeps = {
@@ -5208,7 +5212,7 @@ describe('a waiting run reads the kind of a newer ruling', () => {
     for (const recordingThrows of [false, true]) {
       test(`a cancel on ${name} ends the watch as cancelled${recordingThrows ? ', also when the recording call threw' : ''}`, async () => {
         const run = await watchNewerRuling({ pr, kindOn: () => 'cancel', recordingThrows })
-        expect(run.result).toEqual({ kind: 'cancelled' })
+        expect(run.result).toEqual({ kind: 'cancelled', byRuling: true })
         expect(run.claims).toEqual(['cancel'])
         expect(run.read).toEqual([identity])
         expect(run.decision()).toBe('cancel')
@@ -5216,6 +5220,13 @@ describe('a waiting run reads the kind of a newer ruling', () => {
       })
     }
   }
+
+  test('a cancel another process recorded is left for that process to fence', async () => {
+    const run = await watchNewerRuling({ pr: KIND_PR, kindOn: () => 'cancel', cancelledElsewhere: true })
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.claims).toEqual([])
+    expect(run.effect()).toEqual(['started'])
+  })
 
   test.each(['continue', 'untyped'] as const)('a %s ruling still resumes the run', async (kind) => {
     const run = await watchNewerRuling({ pr: KIND_PR, kindOn: () => kind })
@@ -5229,7 +5240,7 @@ describe('a waiting run reads the kind of a newer ruling', () => {
     ['throws', new Error('gh: Service Unavailable')]
   ] as const)('a kind read that %s claims nothing until a later poll reads it', async (_name, unread) => {
     const run = await watchNewerRuling({ pr: KIND_PR, kindOn: (read) => (read < 3 ? unread : 'cancel') })
-    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.result).toEqual({ kind: 'cancelled', byRuling: true })
     expect(run.read).toHaveLength(3)
     expect(run.claims).toEqual(['cancel'])
   })

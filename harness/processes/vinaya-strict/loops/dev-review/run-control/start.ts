@@ -161,6 +161,7 @@ import {
   fetchIssueRulings,
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingOrdinal,
+  fetchRulingKind,
   fetchRulings,
   findOpenPrForBranch
 } from '../driver/developer-dispatch.js'
@@ -912,13 +913,16 @@ export type PauseRulingDeps = {
   fetchNewestRulingOrdinal: (pr: number) => number
   fetchIssueRulings: (issue: number) => string[]
   fetchNewestIssueRulingOrdinal: (issue: number) => number
+  /** The kind of the ruling an identity names; absent, the forge's own (`fetchRulingKind`). */
+  fetchRulingKind?: typeof fetchRulingKind
 }
 
 export const defaultPauseRulingDeps: PauseRulingDeps = {
   fetchRulings,
   fetchNewestRulingOrdinal,
   fetchIssueRulings,
-  fetchNewestIssueRulingOrdinal
+  fetchNewestIssueRulingOrdinal,
+  fetchRulingKind
 }
 
 /**
@@ -987,6 +991,26 @@ export function resolvePauseDisposition(
     return assessPostedRuling(issue, root, deps)?.authenticated ? 'ruled' : 'awaiting_ruling'
   } catch {
     return 'awaiting_ruling'
+  }
+}
+
+/**
+ * Whether the newest ruling on a `ruled` pause is of the kind `cancel`, so that no start continues it. A read that
+ * fails answers false: `task_resume` reads the kind again and refuses what it cannot read.
+ */
+export function pauseRuledCancel(
+  issue: number,
+  root: string = runtimeDirForThisRepo(),
+  deps: PauseRulingDeps = defaultPauseRulingDeps
+): boolean {
+  try {
+    const assessed = assessPostedRuling(issue, root, deps)
+    if (!assessed?.authenticated) return false
+    const { pr, nextOrdinal } = assessed.placement
+    const newest = pr === null ? `issue-${issue}-${nextOrdinal - 1}` : `${pr}-${nextOrdinal - 1}`
+    return (deps.fetchRulingKind ?? fetchRulingKind)(newest) === 'cancel'
+  } catch {
+    return false
   }
 }
 
