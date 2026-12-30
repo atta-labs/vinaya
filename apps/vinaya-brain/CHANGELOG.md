@@ -1,5 +1,15 @@
 # @vinaya/studio
 
+## 0.0.7
+
+### Patch Changes
+
+- @attalabs/vinaya-log-sdk@0.53.0
+  - @vinaya/mission-control-reading@0.0.4
+  - @vinaya/statistics-reading@0.0.4
+  - @vinaya/statistics@0.0.1
+  - @vinaya/ui@0.0.7
+
 ## 0.0.6
 
 ### Patch Changes

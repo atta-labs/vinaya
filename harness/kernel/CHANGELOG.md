@@ -1,5 +1,11 @@
 # @attalabs/harness
 
+## 0.0.12
+
+### Patch Changes
+
+- @attalabs/vinaya-log-sdk@0.53.0
+
 ## 0.0.11
 
 ### Patch Changes
