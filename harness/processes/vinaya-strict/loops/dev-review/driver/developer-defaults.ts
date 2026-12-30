@@ -391,17 +391,19 @@ export const FAILING_LINE =
 /** A line naming one failing test or check, the lines the Developer must never lose to the detail lines around them. */
 export const FAILING_TEST_LINE = /\(fail\)|✗|✘|\bnot ok\b/i
 
+/** A line of source code a step printed as context: a line number and a bar, behind `>` when the line is marked. */
+const NUMBERED_SOURCE_LINE = /^\s*(?:>\s*)?\d+\s*[|│]/
+
 /**
  * A push's output as untrusted text for the Developer: the failing test and
  * check names first, then the other failure and selection lines, else the
  * output's tail, each line sanitized like any public detail and the whole
- * bounded in lines. Detail lines only fill what the names leave free.
+ * bounded in lines. Detail lines only fill what the names leave free. Numbered
+ * source lines are left out, except among a failing check's findings.
  */
 export function boundedPushOutput(output: string, mode: 'failing' | 'tail'): string {
   const raw = output.split('\n').filter((line) => line.trim().length > 0)
   const lines = raw.map((line) => line.trim())
-  const tail = () => lines.slice(-PUSH_REFUSAL_MAX_LINES).map((line) => sanitizePublicPauseDetail(line))
-  if (mode !== 'failing') return tail().join('\n')
   // The hook prints a failing check as `✗ <name>: fail (…)` and its findings as
   // indented lines right after it; a finding is kept whatever its words.
   const findingsOf = new Map<number, number[]>()
@@ -415,21 +417,33 @@ export function boundedPushOutput(output: string, mode: 'failing' | 'tail'): str
       findingIndexes.add(i)
     }
   })
-  const indexes = lines.map((_, i) => i).filter((i) => !findingIndexes.has(i))
+  const kept = lines.map((_, i) => i).filter((i) => findingIndexes.has(i) || !NUMBERED_SOURCE_LINE.test(raw[i] ?? ''))
+  const tail = () => kept.slice(-PUSH_REFUSAL_MAX_LINES).map((i) => sanitizePublicPauseDetail(lines[i] ?? ''))
+  if (mode !== 'failing') return tail().join('\n')
+  const indexes = kept.filter((i) => !findingIndexes.has(i))
   const names = indexes.filter((i) => FAILING_TEST_LINE.test(lines[i] ?? '')).slice(0, PUSH_REFUSAL_MAX_LINES)
   const details = indexes.filter((i) => !FAILING_TEST_LINE.test(lines[i] ?? '') && FAILING_LINE.test(lines[i] ?? ''))
   const allNames = indexes.filter((i) => FAILING_TEST_LINE.test(lines[i] ?? ''))
   if (allNames.length + details.length === 0) return tail().join('\n')
   const out: Array<{ index: number; finding: boolean }> = []
   let free = PUSH_REFUSAL_MAX_LINES - names.length
-  const grouped: Array<{ index: number; finding: boolean }[]> = names.map((n) => [{ index: n, finding: false }])
-  for (const group of grouped) {
-    for (const finding of findingsOf.get(group[0]?.index ?? -1) ?? []) {
-      if (free <= 0) break
-      group.push({ index: finding, finding: true })
-      free--
+  // A stopped check's only line below it says why: it takes its place before other checks' findings fill the bound.
+  const reserved = new Set<number>()
+  for (const name of names) {
+    const first = findingsOf.get(name)?.[0]
+    if (first === undefined || free <= 0 || HOOK_CHECK_FAILURE_LINE.exec(lines[name] ?? '')?.[2] !== 'timeout') continue
+    reserved.add(first)
+    free--
+  }
+  for (const name of names) {
+    out.push({ index: name, finding: false })
+    for (const finding of findingsOf.get(name) ?? []) {
+      if (!reserved.has(finding)) {
+        if (free <= 0) continue
+        free--
+      }
+      out.push({ index: finding, finding: true })
     }
-    out.push(...group)
   }
   for (const detail of details) {
     if (free <= 0) break

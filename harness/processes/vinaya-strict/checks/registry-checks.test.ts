@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { checkG1, checkG2, checkG3, checkG4, checkG5, checkG6, checkG7, findUnshippedHookRefs } from './registry-checks'
+import { coreCheckRegistry, installVinayaCheckRegistry } from './registry'
 import type { GateRow } from '../tools/registry-parse'
+import { PRIOR_TRANCHE_CONFIRM_WAIT_MS } from '../tools/prior-tranche-archival'
 
 function makeRow(overrides: Partial<GateRow> = {}): GateRow {
   return {
@@ -499,4 +501,14 @@ describe('checkG7', () => {
     const result = checkG7({ ...base, exemptions: { 'gate.ts': 'why' } })
     expect(result.findings[0]?.reason).toContain('does reach a log producer')
   })
+})
+
+describe('the limit of a check that asks whether an earlier tranche is archived', () => {
+  for (const name of ['dispatch-readiness', 'first-push-dispatch']) {
+    it(`${name} holds the first reading, the confirmation wait and the second reading`, () => {
+      installVinayaCheckRegistry()
+      const limit = coreCheckRegistry().find((spec) => spec.name === name)?.timeoutMs
+      expect(limit).toBeGreaterThanOrEqual(PRIOR_TRANCHE_CONFIRM_WAIT_MS + 2 * 15_000)
+    })
+  }
 })

@@ -4,6 +4,7 @@ import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cliPackageRoot } from '../../../../apps/cli/src/lib/package-root.js'
 import { DOCTRINE_REPO_PATHS } from '../tools/doctrine/doctrine-map'
+import { PRIOR_TRANCHE_CHECK_TIMEOUT_MS } from '../tools/prior-tranche-archival'
 import { GENERATED_OUTPUT_REPLAY_BUDGET_MS } from '../tools/task-contract/generated-output'
 import type { CheckSpec } from '@harness/kernel/gates/checks/contract'
 
@@ -276,7 +277,7 @@ const REGISTRY: ReadonlyArray<readonly [CheckSpec, CoreCheckRing]> = [
       name: 'dispatch-readiness',
       run: bin('check-dispatch-readiness'),
       scope: 'full',
-      timeoutMs: 30_000,
+      timeoutMs: PRIOR_TRANCHE_CHECK_TIMEOUT_MS,
       // Identical `resolveToken()` three-tier fallback to `coherence` above
       // — same reasoning, same declaration. PREMISE_FILE is a
       // local-file path, not a forge credential — optional, absent by
@@ -662,7 +663,7 @@ const REGISTRY: ReadonlyArray<readonly [CheckSpec, CoreCheckRing]> = [
       name: 'first-push-dispatch',
       run: bin('check-first-push-dispatch'),
       scope: 'full',
-      timeoutMs: 30_000,
+      timeoutMs: PRIOR_TRANCHE_CHECK_TIMEOUT_MS,
       // BRANCH/VINAYA_REPO fall back to git; GITHUB_TOKEN/GH_TOKEN read as
       // `process.env.GITHUB_TOKEN || process.env.GH_TOKEN || ''` inside
       // `classifyReadiness` — absence degrades to an empty token, which
