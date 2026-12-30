@@ -391,8 +391,11 @@ export const FAILING_LINE =
 /** A line naming one failing test or check, the lines the Developer must never lose to the detail lines around them. */
 export const FAILING_TEST_LINE = /\(fail\)|✗|✘|\bnot ok\b/i
 
-/** A line of source code a step printed as context: a line number and a bar, behind `>` when the line is marked. */
-const NUMBERED_SOURCE_LINE = /^\s*(?:>\s*)?\d+\s*[|│]/
+/**
+ * A line of source code a step printed as context: a line number and a bar, behind `>` when the line is marked.
+ * A diff prints two numbers, old and new, on a line both sides share.
+ */
+const NUMBERED_SOURCE_LINE = /^\s*(?:>\s*)?(?:\d+\s+)?\d+\s*[|│]/
 
 /**
  * A push's output as untrusted text for the Developer: the failing test and

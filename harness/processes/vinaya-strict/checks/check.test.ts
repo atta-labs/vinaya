@@ -3,7 +3,6 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { coreCheckRegistry, installVinayaCheckRegistry } from './registry'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'apps', 'cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
@@ -29,18 +28,11 @@ describe('a check stopped at its time limit', () => {
       join(repoDir, 'vinaya.config.json'),
       JSON.stringify({ checks: { 'team/slow': { run: './slow.sh', scope: 'full', timeoutMs: 500 } } })
     )
-    installVinayaCheckRegistry()
-    const env = {
-      ...process.env,
-      HOME: homeDir,
-      VINAYA_CHECK_EXCLUDE: coreCheckRegistry()
-        .map((spec) => spec.name)
-        .join(',')
-    }
     const run = async (...flags: string[]) => {
-      const proc = Bun.spawn(['bun', CHECK, '--all', '--local', ...flags], {
+      // Named, so no other check runs.
+      const proc = Bun.spawn(['bun', CHECK, 'team/slow', '--local', ...flags], {
         cwd: repoDir,
-        env,
+        env: { ...process.env, HOME: homeDir },
         stdout: 'pipe',
         stderr: 'pipe'
       })

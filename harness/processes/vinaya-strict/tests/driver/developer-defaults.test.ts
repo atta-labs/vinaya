@@ -471,6 +471,10 @@ describe('boundedPushOutput and source lines a step printed as context', () => {
     '  > 12 │ const refusal = new Error("ECONNRESET")',
     "    13 │ it('reports the error of a refusal', () => {",
     '14 |   throw new Error("refusal")',
+    // Biome's diff: two numbers on a shared line, one on a line it removes or adds.
+    '    10 10 │   expect(result).toEqual(refusal)',
+    "    11    │ - const·error·=··'refusal'",
+    "       11 │ + const·error·=·'refusal'",
     '✗ alpha: fail (12ms)',
     '    error: the plan is not archived',
     '    12 | a finding that quotes a line',
