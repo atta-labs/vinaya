@@ -8,8 +8,6 @@ import { join, relative } from 'node:path'
 import { isolatedConfigFixture, spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
 import { CLAUDE_POINTER_PATH, CONFIG_PATH } from '@harness/workflow/integration/artifacts.js'
 
-const CLI = join(import.meta.dir, '..', 'src', 'index.ts')
-
 let home: string
 let root: string
 let env: NodeJS.ProcessEnv
@@ -31,7 +29,14 @@ afterEach(() => {
 
 /** Runs the command with `input` piped in and then closed; an empty `input` is a closed input. */
 function vinaya(args: string[], input = '') {
-  return spawnSyncBudgeted('bun', [CLI, ...args], { cwd: root, env, input, encoding: 'utf8' })
+  // The path is written in the call: there, test selection reads which entrypoint this file starts. As a top-level
+  // constant it would also class the file, which walks only its own temporary folder, as a repository scanner.
+  return spawnSyncBudgeted('bun', [join(import.meta.dir, '..', 'src', 'index.ts'), ...args], {
+    cwd: root,
+    env,
+    input,
+    encoding: 'utf8'
+  })
 }
 
 /** Every file of the working tree and the hooks path setting. */
