@@ -144,10 +144,9 @@ const HUSKY_HELPER = /^\s*(?:\.|source)\s+.*\/_\/husky\.sh["']?\s*(?:#.*)?$/
 
 function keepsHookHost(content: string, marker: string, comment: CommentStyle): boolean {
   if (!isGitHook(marker, comment)) return false
-  const { begin, end } = markerLines(marker, comment)
   const lines = content.split('\n')
-  const bounds = gitHookBlockBounds(content, lines, begin, end)
-  if (!bounds || bounds === 'ambiguous') return false
+  const bounds = gitHookBlockBounds(content, marker, comment)
+  if (!bounds || bounds === 'unclear') return false
   const first = lines[bounds.startIdx + 1]
   const header = first === HOOK_SEPARATOR ? lines[bounds.startIdx + 2] : first
   return header === KEEP_HOOK_HOST || header === SHARED_HOOK
@@ -172,14 +171,6 @@ export function nonShellHook(content: string): boolean {
   if (!content.startsWith('#!')) return false
   const shebang = content.split('\n', 1)[0] ?? ''
   return !SHELL_SHEBANG.test(shebang)
-}
-
-export function nonShellGitHooks(repoRoot: string, hookDir: string): string[] {
-  return ['pre-commit', 'commit-msg', 'pre-push'].flatMap((name) => {
-    const path = `${hookDir}/${name}`
-    const target = resolveManagedBlockPath(repoRoot, path)
-    return existsSync(target) && nonShellHook(readFileSync(target, 'latin1')) ? [path] : []
-  })
 }
 
 function sharedHookBody(op: ManagedBlockOp, project: string): string {
@@ -219,9 +210,15 @@ VINAYA_STEP_INPUT
     vinaya_run_step "$@" </dev/null
   fi`
     : op.body
+  // The child of a shared hook gets the parent's whole option state as text, and runs it before the first line of
+  // the project. It then holds no variable of Vinaya, whatever `allexport` passed into its environment.
   return `${SHARED_HOOK}
 if [ "\${VINAYA_PROJECT_HOOK:-}" = "$PPID" ]; then
-  unset VINAYA_PROJECT_HOOK
+  vinaya_restore=\${VINAYA_PROJECT_OPTIONS:-}
+  unset VINAYA_PROJECT_HOOK VINAYA_PROJECT_OPTIONS VINAYA_HOOK_INPUT
+  unset vinaya_shell vinaya_start vinaya_hook_file vinaya_project_status vinaya_has_input
+  eval "unset vinaya_restore
+$vinaya_restore"
 elif [ -n "\${VINAYA_PROJECT_HOOK:-}" ]; then
   echo "Vinaya: this hook was started in an unexpected way" >&2
   exit 1
@@ -235,26 +232,24 @@ else
   else
     vinaya_shell=${shellWord(fallback)}
   fi
-  vinaya_options=
-  for vinaya_option in a b C e f h m u v x; do
-    case $- in *"$vinaya_option"*) vinaya_options=$vinaya_options$vinaya_option ;; esac
-  done
+  # \`$( )\` switches errexit off in bash, so the option state says it on a line of its own.
+  vinaya_restore=$(set +o)
+  case $- in *e*) vinaya_restore="$vinaya_restore
+set -e" ;; esac
+  vinaya_start=
   if [ -n "\${BASH_VERSION:-}" ]; then
-    for vinaya_option in E T p; do
-      case $- in *"$vinaya_option"*) vinaya_options=$vinaya_options$vinaya_option ;; esac
-    done
+    vinaya_restore="$(shopt -p | grep -v -E ' (login_shell|restricted_shell)$')
+$vinaya_restore"
+    if shopt -q login_shell; then vinaya_start=l; fi
+    case $- in *p*) vinaya_start=\${vinaya_start}p ;; esac
+  elif [ -n "\${ZSH_VERSION:-}" ]; then
+    case $- in *f*) vinaya_start=f ;; esac
+    case $- in *l*) vinaya_start=\${vinaya_start}l ;; esac
   fi
   vinaya_hook_file=$0
   vinaya_run_project() {
-    set -- "$vinaya_hook_file" "$@"
-    if [ -n "$vinaya_options" ]; then
-      set -- "-$vinaya_options" "$@"
-    fi
-    if [ -n "\${BASH_VERSION:-}" ]; then
-      case :$SHELLOPTS: in *:posix:*) set -- --posix "$@" ;; esac
-      case :$SHELLOPTS: in *:pipefail:*) set -- -o pipefail "$@" ;; esac
-    fi
-    VINAYA_PROJECT_HOOK=$$ "$vinaya_shell" "$@"
+    VINAYA_PROJECT_OPTIONS=$vinaya_restore VINAYA_PROJECT_HOOK=$$ \\
+      "$vinaya_shell" \${vinaya_start:+"-$vinaya_start"} "$vinaya_hook_file" "$@"
   }
   vinaya_project_status=0
 ${input}
@@ -266,24 +261,23 @@ ${step}
 fi`
 }
 
-type GitHookState = 'non-shell' | 'ambiguous' | 'missing' | 'current' | 'legacy-shared' | 'drift'
+type GitHookState = 'non-shell' | 'unclear' | 'missing' | 'current' | 'legacy-shared' | 'drift'
 
 /** Compare the whole hook with its canonical layout, keeping the project's bytes in place. */
 export function inspectGitHook(
   op: ManagedBlockOp,
-  content: string,
-  owned = true
+  content: string
 ): {
   state: GitHookState
   replacement: string
   block?: string
 } {
   if (nonShellHook(content)) return { state: 'non-shell', replacement: content }
-  const { begin, end } = markerLines(op.marker, op.comment)
-  const stripped = owned ? stripBlockFromContent(content, op.marker, op.comment) : null
-  if (owned && stripped === null && gitHookBlockBounds(content, content.split('\n'), begin, end) === 'ambiguous') {
-    return { state: 'ambiguous', replacement: content }
+  const { begin } = markerLines(op.marker, op.comment)
+  if (gitHookBlockBounds(content, op.marker, op.comment) === 'unclear') {
+    return { state: 'unclear', replacement: content }
   }
+  const stripped = stripBlockFromContent(content, op.marker, op.comment)
   const project = stripped ?? content
   const shared = !blockStripLeavesEmpty(project)
   const offset = shared ? hookPreambleEnd(project) : project.length
@@ -310,6 +304,21 @@ export function inspectGitHook(
   else if (shared && (!content.includes(`\n${SHARED_HOOK}\n`) || !content.startsWith(begin, offset + newline.length)))
     state = 'legacy-shared'
   return state === 'current' ? { state, replacement } : { state, replacement, block }
+}
+
+/** The git hooks in `hookDir` that no command changes, each with the reason. */
+export function refusedGitHooks(
+  repoRoot: string,
+  hookDir: string
+): { path: string; reason: 'non-shell' | 'unclear' }[] {
+  return ['pre-commit', 'commit-msg', 'pre-push'].flatMap((name): ReturnType<typeof refusedGitHooks> => {
+    const path = `${hookDir}/${name}`
+    const target = resolveManagedBlockPath(repoRoot, path)
+    if (!existsSync(target)) return []
+    const content = readFileSync(target, 'latin1')
+    if (nonShellHook(content)) return [{ path, reason: 'non-shell' as const }]
+    return gitHookBlockBounds(content, name, 'hash') === 'unclear' ? [{ path, reason: 'unclear' as const }] : []
+  })
 }
 
 function abs(repoRoot: string, relPath: string): string {
@@ -478,7 +487,7 @@ function fileContains(repoRoot: string, relPath: string, needle: string): boolea
 // ---------------------------------------------------------------------------
 
 export type FileAction = 'create' | 'skip-owned' | 'refuse-foreign'
-export type BlockAction = 'create-host' | 'append' | 'skip-present' | 'refuse-non-shell'
+export type BlockAction = 'create-host' | 'append' | 'skip-present' | 'refuse-non-shell' | 'refuse-unclear'
 
 /** A hook-merge op classified against the file on disk: the merged bytes to write, or why it is refused. */
 export type HookMergeClassification =
@@ -535,7 +544,7 @@ function describeHooks(op: HookMergeOp): string {
 
 export type PlanEntry =
   | { kind: 'create-file'; op: CreateFileOp; action: FileAction }
-  | { kind: 'managed-block'; op: ManagedBlockOp; action: BlockAction; replacement?: string; owned?: boolean }
+  | { kind: 'managed-block'; op: ManagedBlockOp; action: BlockAction; replacement?: string }
   | { kind: 'create-label'; op: CreateLabelOp }
   | { kind: 'print'; op: PrintOp }
   | { kind: 'hook-merge'; op: HookMergeOp; classification: HookMergeClassification }
@@ -551,12 +560,7 @@ export type InstallPlan = {
  * already owns (from an existing manifest) — on a fresh repo it is empty, so
  * any pre-existing file at a vinaya path is foreign and refused.
  */
-export function planInstall(
-  ops: Op[],
-  repoRoot: string,
-  ownedFiles: Set<string> = new Set(),
-  ownedBlocks: readonly ManagedBlockRecord[] = []
-): InstallPlan {
+export function planInstall(ops: Op[], repoRoot: string, ownedFiles: Set<string> = new Set()): InstallPlan {
   const entries: PlanEntry[] = []
   let hasRefusals = false
 
@@ -578,18 +582,15 @@ export function planInstall(
         const { begin } = markerLines(op.marker, op.comment)
         const target = resolveManagedBlockPath(repoRoot, op.path)
         if (isGitHook(op.marker, op.comment) && existsSync(target)) {
-          const content = readFileSync(target, 'latin1')
-          const owned = ownedBlocks.some(
-            (b) => b.path === op.path && b.marker === op.marker && b.comment === op.comment
-          )
-          const { state, block } = inspectGitHook(op, content, owned)
-          if (state === 'non-shell') {
-            entries.push({ kind: 'managed-block', op, action: 'refuse-non-shell' })
+          const { state, block } = inspectGitHook(op, readFileSync(target, 'latin1'))
+          if (state === 'non-shell' || state === 'unclear') {
+            const action = state === 'non-shell' ? 'refuse-non-shell' : 'refuse-unclear'
+            entries.push({ kind: 'managed-block', op, action })
             hasRefusals = true
-          } else if (state === 'missing' || state === 'legacy-shared') {
-            entries.push({ kind: 'managed-block', op, action: 'append', replacement: block, owned })
-          } else {
+          } else if (state === 'current') {
             entries.push({ kind: 'managed-block', op, action: 'skip-present' })
+          } else {
+            entries.push({ kind: 'managed-block', op, action: 'append', replacement: block })
           }
           break
         }
@@ -658,8 +659,10 @@ export function renderInstallDiff(plan: InstallPlan): string {
             lines.push(`  = keep   ${e.op.path} (vinaya block already present)`)
           } else if (e.action === 'refuse-non-shell') {
             lines.push(`  ✖ REFUSE ${e.op.path} — the existing hook is not a shell script`)
+          } else if (e.action === 'refuse-unclear') {
+            lines.push(`  ✖ REFUSE ${e.op.path} — unclear Vinaya marker lines`)
           } else if (e.action === 'append' && e.replacement !== undefined) {
-            lines.push(`  ~ add managed block to ${e.op.path} (project lines kept)`)
+            lines.push(`  ~ write the managed block in ${e.op.path} (project lines kept)`)
             lines.push(indent(e.replacement))
           } else if (e.action === 'append') {
             lines.push(`  ~ append managed block to ${e.op.path} (existing content untouched)`)
@@ -731,11 +734,11 @@ function writeFileWithDirs(target: string, content: string, mode?: number): void
   if (mode !== undefined) chmodSync(target, mode)
 }
 
-function appendBlock(repoRoot: string, op: ManagedBlockOp, owned = true): void {
+function appendBlock(repoRoot: string, op: ManagedBlockOp): void {
   const target = resolveManagedBlockPath(repoRoot, op.path)
   if (isGitHook(op.marker, op.comment)) {
-    const { state, replacement } = inspectGitHook(op, readFileSync(target, 'latin1'), owned)
-    if (state === 'non-shell' || state === 'ambiguous') return
+    const { state, replacement } = inspectGitHook(op, readFileSync(target, 'latin1'))
+    if (state === 'non-shell' || state === 'unclear') return
     writeFileSync(target, replacement, 'latin1')
     if (op.mode !== undefined) chmodSync(target, op.mode)
     return
@@ -770,8 +773,11 @@ export async function applyInstall(
   labels: LabelGateway,
   onFilesRecorded?: (m: ManagedManifest) => void
 ): Promise<ManagedManifest> {
-  const refusedHook = plan.entries.find((e) => e.kind === 'managed-block' && e.action === 'refuse-non-shell')
-  if (refusedHook?.kind === 'managed-block') throw new Error(`${refusedHook.op.path} is not a shell script`)
+  for (const e of plan.entries) {
+    if (e.kind !== 'managed-block') continue
+    if (e.action === 'refuse-non-shell') throw new Error(`${e.op.path} is not a shell script`)
+    if (e.action === 'refuse-unclear') throw new Error(`${e.op.path} has unclear Vinaya marker lines`)
+  }
   const files: string[] = []
   const blocks: ManagedBlockRecord[] = []
   const createdLabels: string[] = []
@@ -789,7 +795,7 @@ export async function applyInstall(
         }
         break
       case 'managed-block':
-        if (e.action === 'append') appendBlock(repoRoot, e.op, e.owned)
+        if (e.action === 'append') appendBlock(repoRoot, e.op)
         else if (e.action === 'create-host') createHost(repoRoot, e.op)
         // Record the block even when already present (idempotent re-install):
         // it is ours, so eject must know to strip it.
@@ -892,6 +898,8 @@ export type EjectPlan = {
    *  worktree. A corrupt/hostile manifest; their presence makes the whole eject
    *  refuse (never a partial destructive run) */
   escapes: string[]
+  /** recorded git hooks whose marker lines do not show one block; their presence refuses the whole eject too */
+  unclear: string[]
 }
 
 /** Does removing this managed block leave a file vinaya effectively created? */
@@ -909,8 +917,8 @@ function stripBlockFromContent(content: string, marker: string, comment: Comment
   const lines = content.split('\n')
   if (isGitHook(marker, comment)) {
     if (nonShellHook(content)) return null
-    const bounds = gitHookBlockBounds(content, lines, begin, end)
-    if (!bounds || bounds === 'ambiguous') return null
+    const bounds = gitHookBlockBounds(content, marker, comment)
+    if (!bounds || bounds === 'unclear') return null
     const { startIdx, endIdx } = bounds
     const before = lines.slice(0, startIdx)
     const after = lines.slice(endIdx + 1)
@@ -933,47 +941,35 @@ function stripBlockFromContent(content: string, marker: string, comment: Comment
   return lines.join('\n')
 }
 
+/** The line each generated git hook block has held in every version, by hook name. */
+const GATE_LINES: Record<string, string> = {
+  'pre-commit': '# Vinaya commit-time gate. ',
+  'pre-push': '# Vinaya pre-push gate. ',
+  'commit-msg': '# Vinaya commit-message gate. '
+}
+
+/**
+ * Vinaya's block in a git hook, found by whole lines only: no project line is read as shell. `undefined` when no
+ * line holds marker text; `unclear` for anything but one exact marker pair around the hook's own gate line.
+ */
 function gitHookBlockBounds(
   content: string,
-  lines: string[],
-  begin: string,
-  end: string
-): { startIdx: number; endIdx: number } | 'ambiguous' | undefined {
-  const preambleEnd = hookPreambleEnd(content)
-  const preambleLines = content.slice(0, preambleEnd).split('\n').length - 1
-  let startIdx = -1
-  const candidates: { startIdx: number; endIdx: number }[] = []
-  const documents: { delimiter: string; stripTabs: boolean }[] = []
-  for (const [index, line] of lines.entries()) {
-    const document = documents[0]
-    if (document) {
-      const text = document.stripTabs ? line.replace(/^\t+/, '') : line
-      if (text === document.delimiter) documents.shift()
-      continue
-    }
-    // Skip quoted words, escaped characters, and comments while looking for
-    // redirections. Delimiter quotes and escapes are removed by the shell.
-    const tokens =
-      /<<<|<<(-?)[ \t]*((?:'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\.|[^\s'"\\<>;&|()])+)|'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\.|(?:^|[ \t;&|()])#.*$/g
-    for (const token of line.matchAll(tokens)) {
-      const word = token[2]
-      if (word === undefined) continue
-      const delimiter = word.replace(
-        /'([^']*)'|"((?:\\.|[^"\\])*)"|\\./g,
-        (match, single, double) => single ?? double?.replace(/\\(["$`\\])/g, '$1') ?? match.slice(1)
-      )
-      documents.push({ delimiter, stripTabs: token[1] === '-' })
-    }
-    if (line === begin) startIdx = index
-    if (line !== end || startIdx === -1) continue
-    const bounds = { startIdx, endIdx: index }
-    const first = lines[startIdx + 1] === HOOK_SEPARATOR ? lines[startIdx + 2] : lines[startIdx + 1]
-    if (startIdx === preambleLines && (first === SHARED_HOOK || first === KEEP_HOOK_HOST)) return bounds
-    candidates.push(bounds)
-    startIdx = -1
-  }
-  // Multiple pairs outside here-documents still need an ownership decision.
-  return candidates.length > 1 ? 'ambiguous' : candidates[0]
+  marker: string,
+  comment: CommentStyle
+): { startIdx: number; endIdx: number } | 'unclear' | undefined {
+  const { begin, end } = markerLines(marker, comment)
+  const lines = content.split('\n')
+  const holding = (text: string) => lines.flatMap((line, index) => (line.includes(text) ? [index] : []))
+  const begins = holding(begin)
+  const ends = holding(end)
+  if (begins.length === 0 && ends.length === 0) return undefined
+  const [startIdx] = begins
+  const [endIdx] = ends
+  if (begins.length !== 1 || ends.length !== 1 || startIdx === undefined || endIdx === undefined) return 'unclear'
+  if (startIdx >= endIdx || lines[startIdx] !== begin || lines[endIdx] !== end) return 'unclear'
+  const gate = GATE_LINES[marker]
+  const gated = gate !== undefined && lines.slice(startIdx + 1, endIdx).some((line) => line.startsWith(gate))
+  return gated ? { startIdx, endIdx } : 'unclear'
 }
 
 export function managedBlockRemovesHost(content: string, stripped: string, block: ManagedBlockRecord): boolean {
@@ -995,6 +991,7 @@ export function managedBlockRemovesHost(content: string, stripped: string, block
 export function planEject(manifest: ManagedManifest, repoRoot: string, hookFiles?: EjectHookFiles): EjectPlan {
   const actions: EjectAction[] = []
   const escapes: string[] = []
+  const unclear: string[] = []
   const hookPaths = new Set(hookFiles?.paths ?? [])
   const removing = new Set<string>()
   const recorded = new Set(manifest.files)
@@ -1017,6 +1014,12 @@ export function planEject(manifest: ManagedManifest, repoRoot: string, hookFiles
       continue
     }
     const content = readFileSync(p, managedBlockEncoding(b.marker, b.comment))
+    if (isGitHook(b.marker, b.comment) && !nonShellHook(content)) {
+      if (gitHookBlockBounds(content, b.marker, b.comment) === 'unclear') {
+        unclear.push(b.path)
+        continue
+      }
+    }
     const stripped = stripBlockFromContent(content, b.marker, b.comment)
     const removesHost = stripped !== null && managedBlockRemovesHost(content, stripped, b)
     if (removesHost) removing.add(p)
@@ -1073,7 +1076,7 @@ export function planEject(manifest: ManagedManifest, repoRoot: string, hookFiles
     actions.unshift(...hookActions)
   }
 
-  return { actions, escapes, ...(hookFiles ? { hookFiles } : {}) }
+  return { actions, escapes, unclear, ...(hookFiles ? { hookFiles } : {}) }
 }
 
 type HookFileState =
@@ -1182,7 +1185,7 @@ function removeEmptyParents(dir: string, repoRoot: string): void {
 
 /**
  * Apply the inverse plan. Labels are only reported (returned), never deleted.
- * Callers MUST refuse when `plan.escapes` is non-empty before calling this; as
+ * Callers MUST refuse when `plan.escapes` or `plan.unclear` is non-empty before calling this; as
  * a second guard, every fs mutation re-checks containment and skips any path
  * its containment function rejects, regardless of what the manifest claims.
  *

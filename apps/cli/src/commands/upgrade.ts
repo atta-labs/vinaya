@@ -383,7 +383,7 @@ type BlockAction =
   | 'recreate-host'
   | 'not-installed'
   | 'refuse-non-shell'
-  | 'refuse-ambiguous'
+  | 'refuse-unclear'
 
 type UpgradeEntry =
   | {
@@ -560,16 +560,22 @@ export function planUpgrade(
       const isRetrofitStopHookBlock = op.path === CLAUDE_STOP_HOOK_SCRIPT_PATH && op.marker === CLAUDE_STOP_HOOK_MARKER
       const isRetrofitCommitMsgBlock = op.marker === 'commit-msg'
       const owned = ownedBlocks.has(blockKey(op.path, op.marker)) || isRetrofitStopHookBlock || isRetrofitCommitMsgBlock
+      // A git hook's block is recognised in the file itself, recorded or not.
+      const hook =
+        isGitHook(op.marker, op.comment) && existsSync(abs)
+          ? inspectGitHook(op, readFileSync(abs, 'latin1'))
+          : undefined
+      const found = hook !== undefined && hook.state !== 'missing' && hook.state !== 'non-shell'
       let action: BlockAction
-      if (!owned) {
+      if (!owned && !found) {
         action = 'not-installed'
       } else if (!existsSync(abs)) {
         action = 'recreate-host'
         hasChanges = true
-      } else if (isGitHook(op.marker, op.comment)) {
-        const { state, block } = inspectGitHook(op, readFileSync(abs, 'latin1'))
+      } else if (hook) {
+        const { state, block } = hook
         if (state === 'non-shell') action = 'refuse-non-shell'
-        else if (state === 'ambiguous') action = 'refuse-ambiguous'
+        else if (state === 'unclear') action = 'refuse-unclear'
         else if (state === 'current') action = 'current'
         else {
           action = state === 'missing' ? 'recreate-append' : 'regenerate-block'
@@ -703,13 +709,21 @@ function withClaudeStopHookRecorded(manifest: ManagedManifest, plan: UpgradePlan
     commitMsgEntry.kind === 'managed-block' &&
     commitMsgEntry.action !== 'not-installed' &&
     commitMsgEntry.action !== 'refuse-non-shell' &&
-    commitMsgEntry.action !== 'refuse-ambiguous' &&
+    commitMsgEntry.action !== 'refuse-unclear' &&
     !commitMsgAlreadyRecorded
   ) {
     blocks = [
       ...blocks,
       { path: commitMsgEntry.op.path, marker: commitMsgEntry.op.marker, comment: commitMsgEntry.op.comment }
     ]
+  }
+
+  // A git hook block found unrecorded and written again is now owned, so `eject` removes it.
+  for (const e of plan.entries) {
+    if (e.kind !== 'managed-block' || e.action !== 'regenerate-block') continue
+    if (!isGitHook(e.op.marker, e.op.comment)) continue
+    if (blocks.some((b) => b.path === e.op.path && b.marker === e.op.marker)) continue
+    blocks = [...blocks, { path: e.op.path, marker: e.op.marker, comment: e.op.comment }]
   }
 
   if (files === manifest.files && blocks === manifest.blocks) return manifest
@@ -860,8 +874,8 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
         case 'refuse-non-shell':
           lines.push(`  ✖ REFUSE ${e.op.path} — the existing hook is not a shell script`)
           break
-        case 'refuse-ambiguous':
-          lines.push(`  ✖ REFUSE ${e.op.path} — ambiguous Vinaya block markers`)
+        case 'refuse-unclear':
+          lines.push(`  ✖ REFUSE ${e.op.path} — unclear Vinaya marker lines; remove the extra ones by hand`)
           break
       }
     }
@@ -1331,6 +1345,15 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
           : `Note: hooks stay at .git/hooks — migration to ${TRACKED_HOOK_DIR} skipped: ${routing.blockedReason}.\n` +
               '(git never tracks .git/hooks, so fresh clones have no ring-0 hooks; `vinaya doctor` keeps reporting this.)\n'
       )
+    }
+    for (const e of plan.entries) {
+      if (e.kind !== 'managed-block') continue
+      if (e.action === 'refuse-non-shell')
+        process.stdout.write(`Note: ${e.op.path} is not a shell script; left as it is.\n`)
+      if (e.action === 'refuse-unclear')
+        process.stdout.write(
+          `Note: ${e.op.path} has unclear Vinaya marker lines; left as it is — remove the extra marker lines by hand.\n`
+        )
     }
     process.stdout.write('vinaya upgrade — already current. Nothing to do.\n')
     return 0

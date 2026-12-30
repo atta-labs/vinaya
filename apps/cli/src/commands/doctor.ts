@@ -135,7 +135,7 @@ import {
   inspectGitHook,
   isGitHook,
   managedBlockEncoding,
-  nonShellGitHooks,
+  refusedGitHooks,
   markerLines,
   renderBlock,
   resolveManagedBlockPath
@@ -546,6 +546,10 @@ function labelForPath(path: string): string {
 // SAME op list `vinaya init` builds (lib/artifacts.ts), classified against
 // disk + the manifest instead of applied.
 // ---------------------------------------------------------------------------
+function unclearHookMessage(path: string): string {
+  return `${path} has unclear Vinaya marker lines — remove the extra marker lines by hand.`
+}
+
 function diagnoseInstall(
   repoRoot: string,
   ctx: InitContext,
@@ -629,13 +633,8 @@ function diagnoseInstall(
         findings.push(error(check, `${op.path} is not a shell script.`))
         continue
       }
-      if (hookState === 'ambiguous') {
-        findings.push(
-          error(
-            check,
-            `${op.path} has ambiguous Vinaya block markers. Check the marker lines before running \`vinaya upgrade\`.`
-          )
-        )
+      if (hookState === 'unclear') {
+        findings.push(error(check, unclearHookMessage(op.path)))
         continue
       }
       const { begin, end } = markerLines(op.marker, op.comment)
@@ -2069,8 +2068,10 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
           findings.push(error('config', `vinaya.config.json is invalid — ${configRead.error}`))
         } else if (configRead.kind === 'missing' || !configRead.config.managed) {
           findings.push(error('install', 'vinaya is not initialized in this repo — run `vinaya init`.'))
-          for (const path of nonShellGitHooks(repo.repoRoot, localDeps.hookDirFor(repo.repoRoot))) {
-            findings.push(error('hooks', `${path} is not a shell script.`))
+          for (const { path, reason } of refusedGitHooks(repo.repoRoot, localDeps.hookDirFor(repo.repoRoot))) {
+            findings.push(
+              error('hooks', reason === 'unclear' ? unclearHookMessage(path) : `${path} is not a shell script.`)
+            )
           }
         } else {
           const manifest = configRead.config.managed

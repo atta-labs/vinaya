@@ -697,17 +697,6 @@ describe('never-clobber', () => {
     }
   })
 
-  it('keeps interpreter flags that control the project verdict', async () => {
-    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
-      'pre-commit': '#!/bin/sh -f\nmode=$1\nset -- *\n[ "$1" "$mode" "*" ]\n'
-    })
-    expect(run('pre-commit', ['!=']).status).toBe(1)
-    expect(run('pre-commit', ['=']).status).toBe(0)
-    expect(await runInit(['--yes'], makeDeps())).toBe(0)
-    expect(run('pre-commit', ['!='])).toMatchObject({ status: 1, stdout: '' })
-    expect(run('pre-commit', ['='])).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
-  })
-
   it('keeps Bash pipefail from the interpreter line for both verdicts', async () => {
     const run = sharedHookFixture('printf "Vinaya ran\\n"', {
       'pre-commit':
@@ -729,15 +718,6 @@ describe('never-clobber', () => {
     expect(run('pre-commit')).toMatchObject({ status: 7, stdout: '' })
   })
 
-  it('keeps Bash POSIX mode in the child', async () => {
-    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
-      'pre-commit': '#!/bin/bash --posix\nshopt -oq posix\n'
-    })
-    expect(run('pre-commit').status).toBe(0)
-    expect(await runInit(['--yes'], makeDeps())).toBe(0)
-    expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
-  })
-
   it.skipIf(!Bun.which('dash'))('uses a direct dash interpreter for the child', async () => {
     const run = sharedHookFixture('printf "Vinaya ran\\n"', {
       'pre-commit': `#!${Bun.which('dash')}\n[ -z "\${BASH_VERSION:-}" ]\n`
@@ -745,6 +725,69 @@ describe('never-clobber', () => {
     expect(await runInit(['--yes'], makeDeps())).toBe(0)
     expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
   })
+
+  // Where `sh` is a shell without `pipefail` (an older dash), its interpreter line cannot run at all.
+  const shHasPipefail = spawnSync('/bin/sh', ['-o', 'pipefail', '-c', ':']).status === 0
+
+  it.each(['#!/usr/bin/env -S bash --posix -o pipefail', ...(shHasPipefail ? ['#!/bin/sh -o pipefail'] : [])])(
+    shHasPipefail
+      ? 'keeps the refusal of a failing pipeline under %s'
+      : 'keeps the refusal of a failing pipeline under %s (sh here has no pipefail, so its case is left out)',
+    async (shebang) => {
+      const run = sharedHookFixture('printf "Vinaya ran\\n"', { 'pre-commit': `${shebang}\nfalse | true\n` })
+      expect(run('pre-commit').status).toBe(1)
+      expect(await runInit(['--yes'], makeDeps())).toBe(0)
+      expect(run('pre-commit')).toMatchObject({ status: 1, stdout: '' })
+    }
+  )
+
+  const optionLines = [
+    '#!/bin/sh -e',
+    '#!/bin/sh -u',
+    '#!/bin/sh -f',
+    '#!/bin/bash -e',
+    '#!/bin/bash -u',
+    '#!/bin/bash -f',
+    '#!/bin/bash -E',
+    '#!/usr/bin/env -S bash -O extglob',
+    '#!/usr/bin/env -S bash -l',
+    ...(Bun.which('dash') ? ['-e', '-u', '-f'].map((flag) => `#!${Bun.which('dash')} ${flag}`) : []),
+    ...['zsh', 'ksh'].flatMap((shell) => (Bun.which(shell) ? [`#!${Bun.which(shell)} -f`] : []))
+  ]
+
+  it.each(optionLines)('gives the project the same option state with and without Vinaya under %s', async (shebang) => {
+    const report = 'set +o\nif [ -n "${BASH_VERSION:-}" ]; then shopt; fi\nenv | grep -i \'^vinaya_\' || :\n'
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', { 'pre-commit': `${shebang}\n${report}` })
+    // A login shell's system profile rewrites PATH; this profile puts the stand-in first again.
+    writeFileSync(join(root, '.bash_profile'), `PATH='${join(root, 'bin')}':$PATH\n`)
+    const env = { HOME: root }
+    const without = run('pre-commit', [], '', env)
+    expect(without.status).toBe(0)
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    const shared = run('pre-commit', [], '', env)
+    expect(shared.stderr).toBe(without.stderr)
+    expect(shared).toMatchObject({ status: 0, stdout: `${without.stdout}Vinaya ran\n` })
+  })
+
+  it.each(['current', 'earlier'])(
+    'runs the project and Vinaya once each after a second init without the manifest, from the %s shape',
+    async (shape) => {
+      const run = sharedHookFixture('printf "Vinaya\\n"', { 'pre-commit': '#!/bin/sh\nprintf "project\\n"\n' })
+      const hook = join(root, '.husky/pre-commit')
+      const original = readFileSync(hook, 'utf-8')
+      expect(await runInit(['--yes'], makeDeps())).toBe(0)
+      if (shape === 'earlier') {
+        rmSync(hook)
+        expect(await runInit(['--yes'], makeDeps())).toBe(0)
+        const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
+        writeFileSync(hook, `${original}\n${block}`, { mode: 0o755 })
+      }
+      rmSync(join(root, 'vinaya.config.json'))
+      expect(await runInit(['--yes'], makeDeps())).toBe(0)
+      expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'project\nVinaya\n' })
+      expect(readFileSync(hook, 'utf-8').split('# >>> vinaya:managed:pre-commit >>>')).toHaveLength(2)
+    }
+  )
 
   function sharedHookFixture(npx: string, hooks: Record<string, string>) {
     mkdirSync(join(root, '.husky'), { recursive: true })

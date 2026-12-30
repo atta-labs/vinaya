@@ -56,7 +56,7 @@ const ops: Op[] = [
     kind: 'managed-block',
     path: '.husky/pre-commit',
     marker: 'pre-commit',
-    body: 'vinaya check --all --diff-only',
+    body: '# Vinaya commit-time gate. Runs the checks.\nvinaya check --all --diff-only',
     comment: 'hash',
     hostPreamble: '#!/usr/bin/env sh\n',
     mode: 0o755,
@@ -210,7 +210,7 @@ describe('eject round-trip', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it.each(['#!/bin/sh\n\n\n', "#!/bin/sh\ncat <<'PROJECT'\n# >>> vinaya:managed:pre-commit >>>\nPROJECT\nfalse\n"])(
+  it.each(['#!/bin/sh\n\n\n', '#!/bin/sh\nx=$((1<<2))\n'])(
     'preserves the original legacy hook bytes for %j',
     async (project) => {
       const root = scratch()
@@ -224,37 +224,38 @@ describe('eject round-trip', () => {
     }
   )
 
-  it('keeps project marker text on a first install and omits project lines from the preview', async () => {
+  const begin = '# >>> vinaya:managed:pre-commit >>>'
+  const end = '# <<< vinaya:managed:pre-commit <<<'
+  const whole = `${begin}\n# Vinaya commit-time gate. Runs the checks.\ntrue\n${end}\n`
+
+  it.each([
+    ['project marker text around no gate line', `#!/bin/sh\ncat <<'P'\n${begin}\nprivate-project-value\n${end}\nP\n`],
+    ['two blocks', `#!/bin/sh\n${whole}false\n${whole}`],
+    ['a begin marker without its end', `#!/bin/sh\n${begin}\nfalse\n`],
+    ['an end marker before its begin', `#!/bin/sh\n${end}\n# Vinaya commit-time gate. \n${begin}\n`],
+    ['project marker text beside a real block', `#!/bin/sh\necho '${begin}'\n${whole}`],
+    ['an edited marker line', `#!/bin/sh\n  ${whole}`],
+    ['the gate line of another hook', `#!/bin/sh\n${whole.replace('commit-time', 'pre-push')}`]
+  ])('neither installs into nor ejects from a hook with %s', async (_label, content) => {
     const root = scratch()
     const hook = join(root, '.husky/pre-commit')
     mkdirSync(dirname(hook), { recursive: true })
-    const project =
-      "#!/bin/sh\ncat <<'PROJECT'\n# >>> vinaya:managed:pre-commit >>>\nprivate-project-value\n# <<< vinaya:managed:pre-commit <<<\nPROJECT\nfalse\n"
-    writeFileSync(hook, project)
+    writeFileSync(hook, content)
     const plan = planInstall(ops, root)
+    expect(plan.hasRefusals).toBe(true)
+    expect(renderInstallDiff(plan)).toContain('REFUSE .husky/pre-commit')
     expect(renderInstallDiff(plan)).not.toContain('private-project-value')
-    const manifest = await applyInstall(plan, root, noLabels)
-    expect(readFileSync(hook, 'utf-8')).toContain(project.slice(project.indexOf('\n') + 1))
-    applyEject(planEject(manifest, root), root)
-    expect(readFileSync(hook, 'utf-8')).toBe(project)
-    rmSync(root, { recursive: true, force: true })
-  })
-
-  it.each([
-    ["<<-'PROJECT'", '\tPROJECT'],
-    ['<<PR\\OJECT', 'PROJECT']
-  ])('strips the legacy block while keeping a marker pair in a %s here-document', async (redirect, delimiter) => {
-    const root = scratch()
-    const hook = join(root, '.husky/pre-commit')
-    const manifest = await applyInstall(planInstall(ops, root), root, noLabels)
-    const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
-    const project = `cat ${redirect}\n${block}${delimiter}\nfalse\n`
-    writeFileSync(hook, `#!/bin/sh\n\n${block}${project}`)
-    applyEject(planEject(manifest, root), root)
-    const original = `#!/bin/sh\n${project}`
-    expect(readFileSync(hook, 'utf-8')).toBe(original)
-    applyEject(planEject(manifest, root), root)
-    expect(readFileSync(hook, 'utf-8')).toBe(original)
+    await expect(applyInstall(plan, root, noLabels)).rejects.toThrow('.husky/pre-commit')
+    const manifest: ManagedManifest = {
+      version: 1,
+      files: [],
+      blocks: [{ path: '.husky/pre-commit', marker: 'pre-commit', comment: 'hash' }],
+      labels: []
+    }
+    const ejectPlan = planEject(manifest, root)
+    expect(ejectPlan.unclear).toEqual(['.husky/pre-commit'])
+    applyEject(ejectPlan, root)
+    expect(readFileSync(hook, 'utf-8')).toBe(content)
     rmSync(root, { recursive: true, force: true })
   })
 
@@ -291,6 +292,7 @@ describe('planEject on a corrupt/missing manifest is caller-guarded', () => {
     const plan = planEject(empty, scratch())
     expect(plan.actions).toEqual([])
     expect(plan.escapes).toEqual([])
+    expect(plan.unclear).toEqual([])
   })
 })
 
@@ -322,7 +324,10 @@ describe('path-traversal containment (a whole file eject deletes stays inside th
     const outside = join(parent, 'OUTSIDE.txt')
     writeFileSync(outside, 'do not delete me')
     // Hand-craft an action list with an escaping delete (belt-and-suspenders).
-    applyEject({ actions: [{ kind: 'delete-file', path: '../OUTSIDE.txt', present: true }], escapes: [] }, root)
+    applyEject(
+      { actions: [{ kind: 'delete-file', path: '../OUTSIDE.txt', present: true }], escapes: [], unclear: [] },
+      root
+    )
     expect(existsSync(outside)).toBe(true)
     rmSync(parent, { recursive: true, force: true })
   })

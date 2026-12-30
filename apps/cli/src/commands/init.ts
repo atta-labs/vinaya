@@ -141,8 +141,9 @@ export function renderInstallSummary(plan: InstallPlan): string {
       if (e.action === 'skip-present') kept += 1
       else if (e.action === 'refuse-non-shell')
         refused.push(`  ✖ REFUSE ${e.op.path} — the existing hook is not a shell script`)
+      else if (e.action === 'refuse-unclear') refused.push(`  ✖ REFUSE ${e.op.path} — unclear Vinaya marker lines`)
       else if (e.action === 'append' && e.replacement !== undefined)
-        changed.push(`  ~ add managed block to ${e.op.path} (project lines kept)`)
+        changed.push(`  ~ write the managed block in ${e.op.path} (project lines kept)`)
       else if (e.action === 'append')
         changed.push(`  ~ append managed block to ${e.op.path} (existing content untouched)`)
       else written.push(e.op.path)
@@ -339,14 +340,18 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
   const ops = noRemote ? allOps.filter((op) => op.kind !== 'create-label') : allOps
   const installed = readManifest(repo.repoRoot)
   const owned = new Set(installed?.files ?? [])
-  const plan = planInstall(ops, repo.repoRoot, owned, installed?.blocks)
+  const plan = planInstall(ops, repo.repoRoot, owned)
 
-  const refusedHooks = plan.entries.flatMap((e) =>
-    e.kind === 'managed-block' && e.action === 'refuse-non-shell' ? [e.op.path] : []
-  )
+  const refusedHooks = plan.entries.flatMap((e) => {
+    if (e.kind !== 'managed-block') return []
+    if (e.action === 'refuse-non-shell') return [`${e.op.path} is not a shell script.`]
+    if (e.action === 'refuse-unclear')
+      return [`${e.op.path} has unclear Vinaya marker lines — remove the extra marker lines by hand.`]
+    return []
+  })
   if (refusedHooks.length > 0) {
-    for (const path of refusedHooks) {
-      process.stderr.write(`vinaya init: ${path} is not a shell script.\n`)
+    for (const refusal of refusedHooks) {
+      process.stderr.write(`vinaya init: ${refusal}\n`)
     }
     process.stderr.write('Nothing was written.\n')
     return 1
