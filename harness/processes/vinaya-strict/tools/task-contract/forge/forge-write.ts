@@ -39,6 +39,7 @@ import {
   type ForgeRunner,
   ghRunner
 } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { ghApiGetAllPages } from '@harness/kernel/adapters/code-host/github/gh'
 import { resolveAliasedPath } from '@harness/kernel/imports/alias-table.js'
 import { checkQuotedCommandsExist } from '../named-commands'
 import { checkConditionWordsNeedPremise, checkProsePathsExist } from '../prose-facts'
@@ -2640,8 +2641,8 @@ export function readIssueMilestoneFromForge(
 }
 
 /**
- * The repository's Milestone list, fetched with piped standard error —
- * `null` on any fetch or parse failure. Piped deliberately, rather than
+ * The repository's Milestone list, every page, fetched with piped standard error —
+ * `null` on any fetch or parse failure of any page. Piped deliberately, rather than
  * reusing `findMilestoneAttachTargetForSlug`: that helper's underlying `gh
  * api` call inherits the real `gh` stderr straight through to THIS process's
  * own stderr (Node's `execFileSync` default), bypassing the caller's
@@ -2657,16 +2658,19 @@ function fetchForgeMilestoneList(): Array<{
   state: 'open' | 'closed'
 }> | null {
   try {
-    const out = execFileSync('gh', ['api', 'repos/{owner}/{repo}/milestones?state=all&per_page=100'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    return JSON.parse(out) as Array<{
+    return ghApiGetAllPages<{
       number: number
       title: string
       description: string | null
       state: 'open' | 'closed'
-    }>
+    }>('repos/{owner}/{repo}/milestones?state=all', (args) =>
+      execFileSync('gh', args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        // A page of a hundred Milestones with long descriptions can pass the 1 MB default.
+        maxBuffer: 16 * 1024 * 1024
+      })
+    )
   } catch {
     return null
   }

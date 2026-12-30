@@ -23,10 +23,21 @@
 
 import { mock } from 'bun:test'
 
+// A second instance of the real module, which a suite's `mock.module` of `gh` does not replace: the sync page walk
+// below is the real one, so only the single page request is stubbed. The path is a variable because of its query.
+const realGhPath = '../../../../kernel/adapters/code-host/github/gh?real-for-mock'
+const { ghApiGetAllPages: walkAllPages } = (await import(
+  realGhPath
+)) as typeof import('@harness/kernel/adapters/code-host/github/gh')
+
 export function createGhMock() {
   const gh = {
     ghApiGet: mock(),
     ghApiGetAsync: mock(),
+    // Each page is one `ghApiGet` call with the page's path, unless the caller reaches `gh` through its own command.
+    ghApiGetAllPages: mock((path: string, runGh?: (args: string[]) => string) =>
+      walkAllPages(path, runGh ?? ((args) => JSON.stringify(gh.ghApiGet(args[1] as string))))
+    ),
     ghApiGetAllPagesAsync: mock(),
     ghApiPost: mock(),
     ghApiDelete: mock(),

@@ -15,6 +15,7 @@ const {
   ghLabelIssueCountsAsync
 } = await import('@harness/kernel/adapters/code-host/github/gh')
 const {
+  findMilestoneAttachTargetForSlug,
   findMilestoneForSlug,
   hasExplicitMilestoneFlag,
   hasTrancheIntentsSection,
@@ -440,8 +441,8 @@ describe('listActiveTrancheSlugs', () => {
     mockGh([], [])
     mocked(ghIssueListByLabel).mockReturnValue([])
     listActiveTrancheSlugs(OWNER, REPO)
-    expect(ghApiGet).toHaveBeenCalledWith(`repos/${OWNER}/${REPO}/milestones?state=all&per_page=100`)
-    expect(ghApiGet).toHaveBeenCalledWith(`repos/${OWNER}/${REPO}/labels?per_page=100`)
+    expect(ghApiGet).toHaveBeenCalledWith(`repos/${OWNER}/${REPO}/milestones?state=all&per_page=100&page=1`)
+    expect(ghApiGet).toHaveBeenCalledWith(`repos/${OWNER}/${REPO}/labels?per_page=100&page=1`)
   })
 
   it('returns an empty list when nothing is open or active (the real, current fixture)', () => {
@@ -555,6 +556,72 @@ describe('listArchivedTrancheSlugs', () => {
     mockGh([{ title: 'Vinaya milestone model — Test Plan proof', description: 'The goal.', state: 'closed' }], [])
 
     expect(listArchivedTrancheSlugs(OWNER, REPO)).toEqual([])
+  })
+})
+
+describe('the sync readers in a repository with more than a hundred Milestones and labels', () => {
+  const INTENTS = 'Goal.\n\n### Tranche intents\n- declared-v1: Declared far down.'
+  /** 120 Milestones, oldest first; the only ones that matter are on the second page. */
+  const MANY = Array.from({ length: 120 }, (_, i) => ({
+    number: i + 1,
+    title: `Sprint ${i + 1}`,
+    description: '',
+    state: 'closed'
+  }))
+  MANY[104] = { number: 105, title: 'open-v1', description: 'Still going.', state: 'open' }
+  MANY[109] = { number: 110, title: 'Product', description: INTENTS, state: 'open' }
+  MANY[114] = { number: 115, title: 'shipped-v1', description: 'Done.', state: 'closed' }
+
+  /** The code host's cut: a hundred a page, the first one when the path names none. */
+  function mockStandIn(milestones: unknown[], labelNames: string[]) {
+    mocked(ghApiGet).mockClear()
+    mocked(ghApiGet).mockImplementation((path: string) => {
+      const page = Number(new URLSearchParams(path.split('?')[1]).get('page') ?? '1')
+      const all = path.includes('/labels') ? labelNames.map((name) => ({ name })) : milestones
+      return all.slice((page - 1) * 100, page * 100)
+    })
+  }
+
+  it('finds the facts of a tranche whose Milestone, or intent line, is only on the second page', () => {
+    mockStandIn(MANY, [])
+    mocked(ghIssueListByLabel).mockReturnValue([issue('OPEN')])
+
+    expect(findMilestoneForSlug(OWNER, REPO, 'open-v1')).toEqual({ goal: 'Still going.', lifecycle: 'active' })
+    expect(findMilestoneForSlug(OWNER, REPO, 'declared-v1')).toEqual({
+      goal: 'Declared far down.',
+      lifecycle: 'active'
+    })
+  })
+
+  it('attaches a new Issue to a Milestone that is only on the second page', () => {
+    mockStandIn(MANY, [])
+
+    expect(findMilestoneAttachTargetForSlug(OWNER, REPO, 'declared-v1')).toEqual({ number: 110, title: 'Product' })
+    expect(findMilestoneAttachTargetForSlug(OWNER, REPO, 'open-v1')).toEqual({ number: 105, title: 'open-v1' })
+  })
+
+  it('lists active and archived tranches whose Milestones are only on the second page', () => {
+    mockStandIn(MANY, [])
+    mocked(ghIssueListByLabel).mockReturnValue([])
+
+    expect(listActiveTrancheSlugs(OWNER, REPO)).toEqual([{ slug: 'open-v1', goal: 'Still going.' }])
+    expect(listArchivedTrancheSlugs(OWNER, REPO)).toEqual([{ slug: 'shipped-v1', goal: 'Done.' }])
+  })
+
+  it('lists a tranche whose label is only on the second page of labels', () => {
+    const labels = [...Array.from({ length: 100 }, (_, i) => `label-${i}`), 'vinaya/tranche:late-label-v1']
+    mockStandIn([], labels)
+    mocked(ghIssueListByLabel).mockReturnValue([issue('OPEN')])
+    expect(listActiveTrancheSlugs(OWNER, REPO)).toEqual([{ slug: 'late-label-v1', goal: '' }])
+
+    mocked(ghIssueListByLabel).mockReturnValue([issue('CLOSED')])
+    expect(listArchivedTrancheSlugs(OWNER, REPO)).toEqual([{ slug: 'late-label-v1', goal: '' }])
+  })
+
+  it('reads fewer than a hundred Milestones with one request', () => {
+    mockStandIn(MANY.slice(0, 99), [])
+    findMilestoneAttachTargetForSlug(OWNER, REPO, 'declared-v1')
+    expect(ghApiGet).toHaveBeenCalledTimes(1)
   })
 })
 

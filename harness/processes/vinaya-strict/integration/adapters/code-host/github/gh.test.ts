@@ -46,15 +46,20 @@ mock.module('node:child_process', () => {
   return {
     ...realChildProcess,
     execFile,
-    execFileSync: (bin: string, ...rest: unknown[]) =>
-      bin === 'gh' ? '[]' : (realExecFileSync as (...a: unknown[]) => unknown)(bin, ...rest)
+    execFileSync: (bin: string, ...rest: unknown[]) => {
+      if (bin !== 'gh') return (realExecFileSync as (...a: unknown[]) => unknown)(bin, ...rest)
+      const args = rest[0] as string[]
+      forge.requested.push(args)
+      const page = Number(new URLSearchParams((args[1] ?? '').split('?')[1] ?? '').get('page') ?? '1')
+      return JSON.stringify(forge.respond(page, args))
+    }
   }
 })
 
 const freshGhPath = '../../../../../../kernel/adapters/code-host/github/gh?fresh-after-mock'
 const freshGh = (await import(freshGhPath)) as typeof import('@harness/kernel/adapters/code-host/github/gh')
 mock.module('@harness/kernel/adapters/code-host/github/gh', () => ({ ...freshGh }))
-const { ghApiGetAllPagesAsync, ghLabelIssueCountsAsync } = freshGh
+const { ghApiGetAllPages, ghApiGetAllPagesAsync, ghLabelIssueCountsAsync } = freshGh
 
 const items = (n: number, offset = 0): { id: number }[] => Array.from({ length: n }, (_, i) => ({ id: offset + i }))
 
@@ -174,6 +179,41 @@ describe('ghApiGetAllPagesAsync', () => {
     await ghApiGetAllPagesAsync('repos/o/r/milestones?state=all')
 
     expect(forge.requested[0]).not.toContain('-q')
+  })
+})
+
+describe('ghApiGetAllPages', () => {
+  const path = 'repos/o/r/milestones?state=all'
+
+  it('makes one request when the first page is short', () => {
+    forge.respond = () => items(99)
+
+    expect(ghApiGetAllPages(path)).toHaveLength(99)
+    expect(forge.requested).toEqual([['api', `${path}&per_page=100&page=1`]])
+  })
+
+  it('walks pages until a short one, in the order the code host gives them', () => {
+    forge.respond = (page) => (page === 1 ? items(100) : items(20, 100))
+
+    expect(ghApiGetAllPages<{ id: number }>(path)).toEqual(items(120))
+    expect(requestedPages()).toEqual([1, 2])
+  })
+
+  it('fails the whole read when the second page cannot be read', () => {
+    forge.respond = (page) => {
+      if (page === 2) throw new Error('gh: Server Error (HTTP 500)')
+      return items(100)
+    }
+
+    expect(() => ghApiGetAllPages(path)).toThrow('HTTP 500')
+    expect(requestedPages()).toEqual([1, 2])
+  })
+
+  it('refuses to walk forever when every page comes back full', () => {
+    forge.respond = () => items(100)
+
+    expect(() => ghApiGetAllPages(path)).toThrow(/did not terminate within/)
+    expect(forge.requested).toHaveLength(100)
   })
 })
 

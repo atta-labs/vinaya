@@ -1,6 +1,6 @@
 import {
   type GhIssue,
-  ghApiGet,
+  ghApiGetAllPages,
   ghApiGetAllPagesAsync,
   ghIssueListByLabel,
   ghIssueListByLabelAsync,
@@ -340,7 +340,7 @@ function goalFromMilestones(milestones: GhMilestone[], slug: string): string {
  * way either side of a `?.`.
  */
 export function findMilestoneForSlug(owner: string, repo: string, slug: string): MilestoneFacts | null {
-  const milestones = ghApiGet<GhMilestone[]>(`repos/${owner}/${repo}/milestones?state=all&per_page=100`)
+  const milestones = ghApiGetAllPages<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all`)
   const legacy = matchesLegacyMilestone(milestones, slug)
   const issues = ghIssueListByLabel(owner, repo, trancheLabel(slug))
   if (legacy) return resolveLegacyFacts(legacy, issues)
@@ -392,7 +392,7 @@ export function findMilestoneAttachTargetForSlug(
   repo: string,
   slug: string
 ): MilestoneAttachTarget | null {
-  const milestones = ghApiGet<GhMilestone[]>(`repos/${owner}/${repo}/milestones?state=all&per_page=100`)
+  const milestones = ghApiGetAllPages<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all`)
   return resolveMilestoneAttachTarget(milestones, slug)
 }
 
@@ -473,8 +473,8 @@ function trancheSlugsFromLabels(labels: GhLabel[]): string[] {
  * closed legacy tranche must not resurrect it as active.
  */
 export function listActiveTrancheSlugs(owner: string, repo: string): ActiveTrancheRef[] {
-  const milestones = ghApiGet<GhMilestone[]>(`repos/${owner}/${repo}/milestones?state=all&per_page=100`)
-  const labels = ghApiGet<GhLabel[]>(`repos/${owner}/${repo}/labels?per_page=100`)
+  const milestones = ghApiGetAllPages<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all`)
+  const labels = ghApiGetAllPages<GhLabel>(`repos/${owner}/${repo}/labels`)
   const slugs = new Set<string>([...slugShapedTitles(milestones), ...trancheSlugsFromLabels(labels)])
 
   const active: ActiveTrancheRef[] = []
@@ -499,8 +499,8 @@ export function listActiveTrancheSlugs(owner: string, repo: string): ActiveTranc
  * identically here.
  */
 export function listArchivedTrancheSlugs(owner: string, repo: string): ActiveTrancheRef[] {
-  const milestones = ghApiGet<GhMilestone[]>(`repos/${owner}/${repo}/milestones?state=all&per_page=100`)
-  const labels = ghApiGet<GhLabel[]>(`repos/${owner}/${repo}/labels?per_page=100`)
+  const milestones = ghApiGetAllPages<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all`)
+  const labels = ghApiGetAllPages<GhLabel>(`repos/${owner}/${repo}/labels`)
   const slugs = new Set<string>([...slugShapedTitles(milestones), ...trancheSlugsFromLabels(labels)])
 
   const archived: ActiveTrancheRef[] = []
@@ -525,9 +525,8 @@ export function listArchivedTrancheSlugs(owner: string, repo: string): ActiveTra
  * trips.
  *
  * Three calls are paid once regardless of tranche count: the Milestone list,
- * the label list (both paginated through `ghApiGetAllPagesAsync`, unlike the
- * three single-purpose sync readers above, which stay on the un-paginated
- * `ghApiGet` they always used), and every tranche label's open and total
+ * the label list (both every page, through `ghApiGetAllPagesAsync`, as the
+ * sync readers above read them through `ghApiGetAllPages`), and every tranche label's open and total
  * Issue counts from one GraphQL query (`ghLabelIssueCountsAsync`). Each
  * slug's lifecycle comes from those counts, legacy slugs included — see
  * `resolveLegacyFacts`'s doc comment for why a legacy slug's label still

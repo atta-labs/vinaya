@@ -16,8 +16,19 @@ const systemEnv = {
   PATH: [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':')
 }
 
+/**
+ * Output one read may take where `execFileSync`'s 1 MB default is too small:
+ * a hundred long bodies or descriptions can pass it.
+ */
+const LARGE_READ_MAX_BYTES = 16 * 1024 * 1024
+
 function run(args: string[]): string {
   return execFileSync('gh', args, { encoding: 'utf8', env: systemEnv })
+}
+
+/** `run()` for one page of a list. */
+function runPage(args: string[]): string {
+  return execFileSync('gh', args, { encoding: 'utf8', env: systemEnv, maxBuffer: LARGE_READ_MAX_BYTES })
 }
 
 /**
@@ -34,7 +45,7 @@ async function runAsync(args: string[]): Promise<string> {
   const { stdout } = await execFileAsync('gh', args, {
     encoding: 'utf8',
     env: systemEnv,
-    maxBuffer: 16 * 1024 * 1024
+    maxBuffer: LARGE_READ_MAX_BYTES
   })
   return stdout
 }
@@ -95,21 +106,51 @@ const MAX_PAGES = 100
  * constraint at all.
  */
 export async function ghApiGetAllPagesAsync<T>(pathWithoutPage: string, opts?: { jq?: string }): Promise<T[]> {
-  const [base = pathWithoutPage, query = ''] = pathWithoutPage.split('?')
-  const params = new URLSearchParams(query)
-  params.set('per_page', String(MAX_PER_PAGE))
-
+  const pathOfPage = pagePaths(pathWithoutPage)
   const all: T[] = []
   for (let page = 1; page <= MAX_PAGES; page++) {
-    params.set('page', String(page))
-    const args = ['api', `${base}?${params.toString()}`]
+    const args = ['api', pathOfPage(page)]
     if (opts?.jq) args.push('-q', opts.jq)
     const batch = JSON.parse(await runAsync(args)) as T[]
     all.push(...batch)
     if (batch.length < MAX_PER_PAGE) return all
   }
-  throw new Error(
-    `ghApiGetAllPagesAsync: "${pathWithoutPage}" did not terminate within ${MAX_PAGES} pages (${MAX_PAGES * MAX_PER_PAGE} items) — refusing to keep walking.`
+  throw neverEnded('ghApiGetAllPagesAsync', pathWithoutPage)
+}
+
+/**
+ * Sync twin of `ghApiGetAllPagesAsync`, for readers whose callers are
+ * synchronous: the same page size, short-page stop, ceiling and error. A page
+ * that cannot be read throws, so a partial list is never returned.
+ *
+ * `runGh` takes the argv after `gh` and returns its standard output, for a
+ * caller that reaches `gh` through its own command.
+ */
+export function ghApiGetAllPages<T>(pathWithoutPage: string, runGh: (args: string[]) => string = runPage): T[] {
+  const pathOfPage = pagePaths(pathWithoutPage)
+  const all: T[] = []
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const batch = JSON.parse(runGh(['api', pathOfPage(page)])) as T[]
+    all.push(...batch)
+    if (batch.length < MAX_PER_PAGE) return all
+  }
+  throw neverEnded('ghApiGetAllPages', pathWithoutPage)
+}
+
+/** The request path of each page: the caller's query, with `per_page` and `page` set. */
+function pagePaths(pathWithoutPage: string): (page: number) => string {
+  const [base = pathWithoutPage, query = ''] = pathWithoutPage.split('?')
+  const params = new URLSearchParams(query)
+  params.set('per_page', String(MAX_PER_PAGE))
+  return (page) => {
+    params.set('page', String(page))
+    return `${base}?${params.toString()}`
+  }
+}
+
+function neverEnded(reader: string, pathWithoutPage: string): Error {
+  return new Error(
+    `${reader}: "${pathWithoutPage}" did not terminate within ${MAX_PAGES} pages (${MAX_PAGES * MAX_PER_PAGE} items) — refusing to keep walking.`
   )
 }
 
