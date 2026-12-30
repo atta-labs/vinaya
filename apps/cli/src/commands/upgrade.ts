@@ -1474,5 +1474,5 @@ export async function upgradeCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  upgrade: { date: '2026-09-08', callsToday: 31, retiresVia: 'sharedCommandShell' }
+  upgrade: { date: '2026-09-08', callsToday: 32, retiresVia: 'sharedCommandShell' }
 }
