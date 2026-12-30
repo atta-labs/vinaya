@@ -1,7 +1,17 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readCheckoutFile } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
@@ -18,7 +28,9 @@ import {
   runBuild,
   shippedTaskTemplate
 } from './build.js'
-import { BatchHeldDifferentlyError } from './batch-record.js'
+import { BatchHeldDifferentlyError, EVERY_PLAN_BATCH, recordBatch, recordBatchCompletion } from './batch-record.js'
+import { batchProcessRecordPath, claimBatchProcess, releaseBatchProcess } from './batch-background.js'
+import type { ProcessSnapshot } from '../dispatch/dispatch.js'
 import { draftFilePath, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store.js'
 import { refusalFindings, WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 import { findingsRefusal } from '@harness/workflow/thinking/planner/tools/planner-tools.js'
@@ -101,6 +113,22 @@ type World = {
   handed: (number[] | undefined)[]
   /** The scope document each review round judged. */
   judged: (string | undefined)[]
+  /** This computer's process table, as the readers of a batch see it. */
+  processes: Map<number, ProcessSnapshot>
+}
+
+const REPO = { owner: 'owner', repo: 'repo' }
+const batchScope = (batch: string) => ({ batch, repo: REPO })
+const runtimeOf = () => join(root, 'runtime')
+
+/** A batch process records itself in its real file; `parent` makes it the move of that live process onto new source. */
+function recordProcess(processes: Map<number, ProcessSnapshot>, batch: string, pid: number, parent = 1): void {
+  processes.set(pid, { ppid: parent, startedAt: `start-${pid}`, command: 'vinaya batch run' })
+  claimBatchProcess(runtimeOf(), batchScope(batch), randomUUID(), null, {
+    pid,
+    ppid: parent,
+    snapshot: (of) => processes.get(of) ?? null
+  })
 }
 
 /** The coordinator's message for a review lost for `reason`. */
@@ -130,6 +158,7 @@ function world(over: Partial<BuildDeps> = {}): World {
   }
   const writes: number[] = []
   const handed: World['handed'] = []
+  const processes: World['processes'] = new Map()
   const configuration = new Map<string, number>()
   // One round's result, applying to the exact draft it judged.
   let round: { fingerprint: string; approved: boolean } | null = null
@@ -273,9 +302,17 @@ function world(over: Partial<BuildDeps> = {}): World {
       calls.push(`batch ${tranche} ${agent}`)
       handed.push(publishedIssues)
       if (answers.batchError !== null) throw new Error(answers.batchError)
+      recordProcess(processes, tranche, 4242)
       return { pid: 4242, logFile: '/logs/batch.log', started: true }
     },
     loadBatch: async () => {},
+    batchReaders: async () => ({
+      repo: REPO,
+      snapshot: (pid) => processes.get(pid) ?? null,
+      startTime: () => null,
+      isPidAlive: (pid) => processes.has(pid),
+      startedAfterRecord: () => false
+    }),
     processIdentity: () => ({ pid: 1, startTime: 'now' }),
     isAlive: () => false,
     now: () => Date.now(),
@@ -285,7 +322,7 @@ function world(over: Partial<BuildDeps> = {}): World {
     out: () => {},
     ...over
   }
-  return { deps, plan, calls, seats, prompts, answers, judged, writes, handed, records }
+  return { deps, plan, calls, seats, prompts, answers, judged, writes, handed, records, processes }
 }
 
 const first = (w: World, agent: 'claude' | 'codex' = 'codex') => runBuild({ document: FILE, agent }, w.deps)
@@ -2257,8 +2294,11 @@ describe('a plan published while the batch over every plan runs', () => {
   }
 
   it('names, for every plan, the batch that answered, its agent and a status command that answers', async () => {
-    const w = world({
-      startBatch: async () => ({ pid: 777, logFile: '/logs/all.log', started: false, everyPlan: { agent: 'claude' } })
+    const w: World = world({
+      startBatch: async () => {
+        recordProcess(w.processes, EVERY_PLAN_BATCH, 777)
+        return { pid: 777, logFile: '/logs/all.log', started: false, everyPlan: { agent: 'claude' } }
+      }
     })
     const { after, later, kind } = await approved(w)
     expect(kind).toBe('started')
@@ -2280,6 +2320,134 @@ describe('a plan published while the batch over every plan runs', () => {
       expect(message).toContain(`vinaya batch status ${TRANCHE}`)
       expect(message).not.toContain('every plan')
     }
+  })
+})
+
+describe('a second build says whether the plan’s batch runs', () => {
+  const tasks = [{ id: '1', issue: 101, dependsOn: [], conflictsWith: [] }]
+  const record = (batch: string) =>
+    recordBatch(runtimeOf(), REPO, { tranche: batch, agent: 'codex', capacity: 1 }, tasks)
+  const complete = (batch: string) => recordBatchCompletion(runtimeOf(), REPO, record(batch), [])
+
+  /** The batches a plan can be taken by: its own, and the one over every plan. `own` is the name of that batch. */
+  const takers = [
+    { kind: 'the plan’s own batch', own: TRANCHE, status: `vinaya batch status ${TRANCHE}` },
+    { kind: 'the batch over every plan', own: EVERY_PLAN_BATCH, status: 'vinaya batch status --all' }
+  ]
+
+  /** A published plan whose build kept process 4242 of the batch `own`, which recorded itself. */
+  async function published(own: string): Promise<World> {
+    const w: World = world(
+      own === EVERY_PLAN_BATCH
+        ? {
+            startBatch: async () => {
+              w.calls.push('batch every plan')
+              recordProcess(w.processes, own, 4242)
+              return { pid: 4242, logFile: null, started: true, everyPlan: { agent: 'claude' } }
+            }
+          }
+        : {}
+    )
+    await runBuild({ approve: fingerprintOf((await first(w)).message) }, w.deps)
+    return w
+  }
+
+  /** Every file of the runtime folder with its content. */
+  const files = () =>
+    readdirSync(runtimeOf(), { recursive: true, encoding: 'utf8' })
+      .filter((name) => statSync(join(runtimeOf(), name)).isFile())
+      .sort()
+      .map((name) => [name, readFileSync(join(runtimeOf(), name), 'utf8')])
+
+  const ended = (own: string) => releaseBatchProcess(runtimeOf(), batchScope(own), { pid: 4242 })
+
+  for (const { kind, own, status } of takers) {
+    it(`says ${kind} was cut off, names the command that starts it, and starts nothing`, async () => {
+      const w = await published(own)
+      record(own)
+      w.processes.delete(4242)
+      const before = files()
+      const calls = [...w.calls]
+      const result = await first(w)
+      expect(result.kind).toBe('stopped')
+      expect(result.message).toContain('no longer runs')
+      expect(result.message).toContain('vinaya task continue')
+      expect(result.message).not.toContain('4242')
+      expect(w.calls).toEqual(calls)
+      expect(files()).toEqual(before)
+    })
+
+    it(`names the process that runs ${kind} now, after it moved to newer source`, async () => {
+      const w = await published(own)
+      recordProcess(w.processes, own, 5000, 4242)
+      const { message } = await first(w)
+      expect(message).toContain('as process 5000.')
+      expect(message).not.toContain('4242')
+      expect(message).toContain(status)
+    })
+
+    it(`says no batch process runs when ${kind} ended and was neither completed nor cut off`, async () => {
+      const w = await published(own)
+      record(own)
+      ended(own)
+      const { message } = await first(w)
+      expect(message).toContain('No batch process runs now.')
+      expect(message).toContain(status)
+      expect(message).not.toContain('4242')
+      expect(message).not.toContain('task continue')
+    })
+
+    it(`does not tell to continue ${kind} when it was cut off and has no readable record`, async () => {
+      const w = await published(own)
+      w.processes.delete(4242)
+      const { message } = await first(w)
+      expect(message).toContain(status)
+      expect(message).not.toContain('task continue')
+      expect(message).not.toContain('No batch process runs')
+      expect(message).not.toContain('4242')
+    })
+
+    it(`answers without a process number when the files of ${kind} cannot be read`, async () => {
+      const w = await published(own)
+      writeFileSync(batchProcessRecordPath(runtimeOf(), batchScope(own)), 'not a record')
+      const result = await first(w)
+      expect(result.kind).toBe('stopped')
+      expect(result.message).toContain(status)
+      expect(result.message).not.toContain('4242')
+      expect(result.message).not.toContain('No batch process runs')
+    })
+  }
+
+  it('says the plan’s own batch has completed when it left no process record', async () => {
+    const w = await published(TRANCHE)
+    complete(TRANCHE)
+    ended(TRANCHE)
+    const { message } = await first(w)
+    expect(message).toContain('Its batch has completed.')
+    expect(message).not.toContain('4242')
+  })
+
+  it('never calls the plan completed because the batch over every plan did', async () => {
+    const w = await published(EVERY_PLAN_BATCH)
+    complete(EVERY_PLAN_BATCH)
+    ended(EVERY_PLAN_BATCH)
+    const { message } = await first(w)
+    expect(message).not.toContain('has completed')
+    expect(message).toContain('No batch process runs now.')
+  })
+
+  it('answers without a process number when the repository cannot be told', async () => {
+    const w = await published(TRANCHE)
+    const result = await runBuild(
+      { document: FILE, agent: 'codex' },
+      {
+        ...w.deps,
+        batchReaders: async () => {
+          throw new Error('no repository')
+        }
+      }
+    )
+    expect(result.message).toContain('Its batch was started on codex. To see where it stands, run:')
   })
 })
 

@@ -33,7 +33,8 @@
  * is a finding of the whole-plan check.
  *
  * A document is planned once. What a second first invocation does is decided from the build record and the stored
- * draft: it continues the step that stopped, an interrupted revision included, or prints where the plan stands. No
+ * draft: it continues the step that stopped, an interrupted revision included, or prints where the plan stands, with
+ * what the batch's own files say of it now. No
  * Planner plans the document again while a draft exists. One exception corrects without planning anew: a stored plan
  * the whole-plan check refuses, with no review round, approval or Issue, is corrected by one Planner from the findings
  * and the document as it reads now, whatever the key and the correction limit say.
@@ -81,8 +82,9 @@ import { objectivesOf } from '@harness/workflow/tools/task-contract/objectives.j
 import { resolveDoctrineRoot, templatePath } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 import { describeUsageLimitPause, engineUsageLimitWaitMs, usageLimitPauseDetail } from '../driver/round-assess.js'
-import type { BatchHandle } from './batch-background.js'
-import { BatchHeldDifferentlyError } from './batch-record.js'
+import { type BatchHandle, identityIsLive, readLiveBatchProcess } from './batch-background.js'
+import { BatchHeldDifferentlyError, EVERY_PLAN_BATCH, readBatchCompletion, readBatchRecord } from './batch-record.js'
+import { type CutOffDeps, findCutOffBatches } from './cut-off-work.js'
 import {
   approveAndPublish,
   callPlanner,
@@ -141,6 +143,8 @@ export type BuildDeps = {
   startBatch: (tranche: string, agent: Agent, publishedIssues?: number[], model?: string) => Promise<BatchHandle>
   /** Loads the code `startBatch` runs, so a run that moves its checkout never loads part of itself from the new commit. */
   loadBatch: () => Promise<unknown>
+  /** What reads this computer's batch processes: the repository they are filed under and the live process table. */
+  batchReaders: () => Promise<Omit<CutOffDeps, 'runtimeDir'>>
   /** This process's identity, recorded while its Planner runs. */
   processIdentity: () => ProcessIdentity | null
   isAlive: (identity: ProcessIdentity) => boolean
@@ -268,6 +272,12 @@ const LIVE: BuildDeps = {
     )
     if (handle === undefined) throw new Error('the background start reported no process')
     return handle
+  },
+  batchReaders: async () => {
+    const { defaultCutOffWorkDeps } = await import('./task-status.js')
+    const { repo, ...readers } = defaultCutOffWorkDeps(runtimeDirForThisRepo())
+    if (repo === null) throw new Error('this checkout names no repository')
+    return { ...readers, repo }
   },
   processIdentity: () => identityOf(process.pid),
   isAlive: isSameProcessAlive,
@@ -1231,21 +1241,74 @@ async function checkAndReview(
   return { waiting, fingerprint, principal: false, configurationRound: null }
 }
 
-/** Where a published plan stands. */
-function publishedStanding(record: BuildRecord): string {
-  const issues = (record.issues ?? []).map((i) => `#${i.issue}`).join(', ')
-  const published = `The plan \`${record.tranche}\` is published: ${issues}.`
-  if (record.batch === undefined) {
+const publishedPlan = (record: BuildRecord): string =>
+  `The plan \`${record.tranche}\` is published: ${(record.issues ?? []).map((i) => `#${i.issue}`).join(', ')}.`
+
+/** Where a published plan with no recorded batch stands. */
+function unstartedStanding(record: BuildRecord): string {
+  return [
+    `${publishedPlan(record)} Its batch has not started. To start it, run:`,
+    `  vinaya build --approve ${record.fingerprint}`
+  ].join('\n')
+}
+
+/** What this computer's records say now of the batch that took a plan. `unread`: they cannot say. */
+type BatchState = { kind: 'running'; pid: number } | { kind: 'cut_off' | 'completed' | 'not_running' | 'unread' }
+
+/**
+ * Reads the batch `name` from its own files, and changes none. The process the build recorded is never judged: a batch
+ * that moved onto newer source runs as another one, and another program can hold that number later. The batch over
+ * every plan serves many plans, so its completion says nothing of one plan and is not read.
+ */
+async function readBatchState(deps: BuildDeps, name: string): Promise<BatchState> {
+  try {
+    const readers = { ...(await deps.batchReaders()), runtimeDir: deps.runtimeDir() }
+    const { runtimeDir, snapshot } = readers
+    const scope = { batch: name, repo: readers.repo }
+    const live = readLiveBatchProcess(runtimeDir, scope, readers)
+    if (live !== null) {
+      return { kind: 'running', pid: identityIsLive(live.current, snapshot) ? live.current.pid : live.first.pid }
+    }
+    const cut = findCutOffBatches(readers).find((batch) => batch.tranche === name)
+    if (cut !== undefined) {
+      // `vinaya task continue` starts no batch whose own record is missing or cannot be read.
+      return { kind: cut.kind === 'cut_off' && cut.record !== null ? 'cut_off' : 'unread' }
+    }
+    if (name !== EVERY_PLAN_BATCH) {
+      // A batch that ended in order left no process record, so the search above says nothing of its completion.
+      const batch = readBatchRecord(runtimeDir, scope, true)
+      if (batch !== null && readBatchCompletion(runtimeDir, scope, true)?.batchId === batch.id) {
+        return { kind: 'completed' }
+      }
+    }
+    return { kind: 'not_running' }
+  } catch {
+    return { kind: 'unread' }
+  }
+}
+
+/** Where a published plan stands. It only reports: a batch that no longer runs may have been stopped on purpose. */
+async function publishedStanding(deps: BuildDeps, record: BuildRecord): Promise<string> {
+  if (record.batch === undefined) return unstartedStanding(record)
+  const { everyPlan } = record.batch
+  const published = publishedPlan(record)
+  const state = await readBatchState(deps, everyPlan ? EVERY_PLAN_BATCH : record.tranche)
+  if (state.kind === 'completed') return `${published} Its batch has completed.`
+  const batch = everyPlan ? `The batch over every plan, which takes its tasks on ${everyPlan.agent},` : 'Its batch'
+  if (state.kind === 'cut_off') {
     return [
-      `${published} Its batch has not started. To start it, run:`,
-      `  vinaya build --approve ${record.fingerprint}`
+      `${published} ${batch} no longer runs: its process was cut off. To start it again, run:`,
+      '  vinaya task continue'
     ].join('\n')
   }
-  const { everyPlan, pid } = record.batch
+  const taken = everyPlan
+    ? `The batch over every plan takes its tasks, on ${everyPlan.agent}`
+    : `Its batch was started on ${record.agent}`
+  let standing = `${taken}.`
+  if (state.kind === 'running') standing = `${taken}${everyPlan ? ',' : ''} as process ${state.pid}.`
+  if (state.kind === 'not_running') standing = `${taken}. No batch process runs now.`
   return [
-    everyPlan
-      ? `${published} The batch over every plan takes its tasks, on ${everyPlan.agent}, as process ${pid}. To see where it stands, run:`
-      : `${published} Its batch was started on ${record.agent} as process ${pid}. To see where it stands, run:`,
+    `${published} ${standing} To see where it stands, run:`,
     `  vinaya batch status ${everyPlan ? '--all' : record.tranche}`
   ].join('\n')
 }
@@ -1343,8 +1406,8 @@ async function buildTranche(
     deps.out(`The plan \`${tranche}\` was made with ${own.agent}, and its batch runs on ${own.agent}.`)
   if (own.issues !== undefined) {
     // A batch recorded as started is only reported: no step is left, so the configuration is not read.
-    if (own.batch !== undefined) return { kind: 'stopped', message: publishedStanding(own) }
-    return stopUnlessAllowed(deps, publishedStanding(own)) ?? startPublished(deps, attempt, own, againCommand(own))
+    if (own.batch !== undefined) return { kind: 'stopped', message: await publishedStanding(deps, own) }
+    return stopUnlessAllowed(deps, unstartedStanding(own)) ?? startPublished(deps, attempt, own, againCommand(own))
   }
   const reviewed = await withSeat(deps, own.agent, async (seat) => {
     // Only a plan an earlier run left behind: the first run of a document corrects as the key alone allows.
