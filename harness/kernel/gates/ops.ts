@@ -959,8 +959,8 @@ function gitHookBlockBounds(
       const word = token[2]
       if (word === undefined) continue
       const delimiter = word.replace(
-        /'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g,
-        (_match, single, double, escaped) => single ?? double?.replace(/\\(["$`\\])/g, '$1') ?? escaped
+        /'([^']*)'|"((?:\\.|[^"\\])*)"|\\./g,
+        (match, single, double) => single ?? double?.replace(/\\(["$`\\])/g, '$1') ?? match.slice(1)
       )
       documents.push({ delimiter, stripTabs: token[1] === '-' })
     }

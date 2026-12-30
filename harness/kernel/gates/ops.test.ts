@@ -240,12 +240,15 @@ describe('eject round-trip', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('strips the legacy block while keeping a complete marker pair in a here-document', async () => {
+  it.each([
+    ["<<-'PROJECT'", '\tPROJECT'],
+    ['<<PR\\OJECT', 'PROJECT']
+  ])('strips the legacy block while keeping a marker pair in a %s here-document', async (redirect, delimiter) => {
     const root = scratch()
     const hook = join(root, '.husky/pre-commit')
     const manifest = await applyInstall(planInstall(ops, root), root, noLabels)
     const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
-    const project = `cat <<-'PROJECT'\n${block}\tPROJECT\nfalse\n`
+    const project = `cat ${redirect}\n${block}${delimiter}\nfalse\n`
     writeFileSync(hook, `#!/bin/sh\n\n${block}${project}`)
     applyEject(planEject(manifest, root), root)
     const original = `#!/bin/sh\n${project}`
