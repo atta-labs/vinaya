@@ -1,5 +1,4 @@
 #!/usr/bin/env sh
-
 # >>> vinaya:managed:pre-commit >>>
 # Ring 0: format + lint your staged files, applying every safe fix, then
 # type-check only the packages your staged diff actually touches (O9) —

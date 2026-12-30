@@ -1,5 +1,4 @@
 #!/usr/bin/env sh
-
 # >>> vinaya:managed:pre-push >>>
 # Live progress for a version-2 driver behind this push: "on" only when the
 # helper resolves the run's reserved progress directory itself (a live
