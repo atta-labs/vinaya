@@ -880,6 +880,184 @@ describe('package servers in the launches', () => {
   })
 })
 
+// ── `pip` on macOS ──────────────────────────────────────────────────────────
+
+describe("the launch's shell file and a new pip on macOS", () => {
+  type Python = { own?: 'accepts' | 'refuses'; bundled?: string | null }
+
+  // A launch whose folders have a space and a quote in their path, and a `python3` that answers as `pip` does.
+  function pipLaunch(python: Python | null = {}) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "pip certs '-")))
+    const [generatedDir, scratch, bin] = ['generated dir', 'scratch dir', 'bin'].map((name) => join(root, name))
+    for (const dir of [generatedDir, scratch, bin]) mkdirSync(dir as string)
+    const calls = join(root, 'calls')
+    writeFileSync(calls, '')
+    if (python !== null) {
+      const { own = 'accepts', bundled = '25.0.1' } = python
+      const ownAnswer =
+        own === 'accepts'
+          ? `[ "\${PIP_USE_DEPRECATED-}" = legacy-certs ] || exit 9\n    echo 'pip 26.0'`
+          : `echo "invalid choice: 'legacy-certs'" >&2\n    exit 2`
+      const bundledAnswer =
+        bundled === null
+          ? `echo "ModuleNotFoundError: No module named 'ensurepip'" >&2\n    exit 1`
+          : `echo '${bundled}'`
+      writeFileSync(
+        join(bin as string, 'python3'),
+        `#!/bin/sh
+case "$1 $2" in
+  '-m pip')
+    echo own >>"$CALLS"
+    ${ownAnswer}
+    ;;
+  '-c '*'ensurepip.version()'*)
+    echo bundled >>"$CALLS"
+    ${bundledAnswer}
+    ;;
+  *) exit 64 ;;
+esac
+`,
+        { mode: 0o755 }
+      )
+    }
+    const config = generateClaudeSettings(loadRoleGrants(grantsPath('developer')), {
+      generatedDir: generatedDir as string,
+      outputSchemaPath: 'x.json',
+      outputSchema: {},
+      variables: { WORKTREE: '/wt', SCRATCH: scratch as string },
+      packageServers: ['pypi.org'],
+      platform: 'darwin'
+    })
+    const envFile = join(generatedDir as string, 'package-proxy.sh')
+    writeFileSync(envFile, generatedFile(config, 'package-proxy.sh'))
+    const answer = join(scratch as string, 'pip-legacy-certs')
+
+    // Sources the file `times` times and returns the value a program started afterwards sees.
+    const read = (shell: string, flags: string[], env: Record<string, string> = {}, times = 1) => {
+      const script = join(root, 'read.sh')
+      writeFileSync(
+        script,
+        `set -u\n${'. "$1"\n'.repeat(times)}printf 'READ-DONE\\n'\n/bin/sh -c 'echo "\${PIP_USE_DEPRECATED-unset}"'\n`
+      )
+      const result = Bun.spawnSync([Bun.which(shell) as string, ...flags, script, envFile], {
+        env: { PATH: bin as string, CALLS: calls, ...env }
+      })
+      expect(result.exitCode, result.stderr.toString()).toBe(0)
+      expect(result.stderr.toString()).toBe('')
+      const [before, after] = result.stdout.toString().split('READ-DONE\n')
+      expect(before).toBe('')
+      return (after as string).trimEnd()
+    }
+    const asked = () => readFileSync(calls, 'utf8').split('\n').filter(Boolean)
+    return { read, asked, answer }
+  }
+
+  const PYTHONS: readonly { name: string; python: Python | null; value: string; asked: string[] }[] = [
+    { name: 'both pips know the setting', python: {}, value: 'legacy-certs', asked: ['own', 'bundled'] },
+    { name: 'a bundled 24.2', python: { bundled: '24.2' }, value: 'legacy-certs', asked: ['own', 'bundled'] },
+    { name: 'a bundled 24.10', python: { bundled: '24.10' }, value: 'legacy-certs', asked: ['own', 'bundled'] },
+    { name: 'an own pip that refuses it', python: { own: 'refuses' }, value: 'unset', asked: ['own'] },
+    { name: 'a bundled 24.1', python: { bundled: '24.1' }, value: 'unset', asked: ['own', 'bundled'] },
+    { name: 'a bundled 9.3', python: { bundled: '9.3' }, value: 'unset', asked: ['own', 'bundled'] },
+    { name: 'no ensurepip', python: { bundled: null }, value: 'unset', asked: ['own', 'bundled'] },
+    { name: 'no python3', python: null, value: 'unset', asked: [] }
+  ]
+
+  for (const shell of ['sh', 'bash', 'zsh']) {
+    const absent = shell === 'zsh' && Bun.which(shell) === null
+    if (absent) console.warn(`pip part of the proxy file: ${shell} is missing, skipped`)
+    for (const flags of [[], ['-e']]) {
+      const named = [shell, ...flags].join(' ')
+
+      for (const { name, python, value, asked } of PYTHONS)
+        test.skipIf(absent)(`${named}: ${name} gives ${value}`, () => {
+          const launch = pipLaunch(python)
+          expect(launch.read(shell, flags)).toBe(value)
+          expect(launch.asked()).toEqual(asked)
+        })
+
+      test.skipIf(absent)(`${named}: read again, the file asks nothing and gives the same answer`, () => {
+        for (const [python, value] of [
+          [{}, 'legacy-certs'],
+          [{ bundled: '24.1' }, 'unset']
+        ] as const) {
+          const launch = pipLaunch(python)
+          expect(launch.read(shell, flags, {}, 2)).toBe(value)
+          expect(launch.read(shell, flags)).toBe(value)
+          expect(launch.asked()).toEqual(['own', 'bundled'])
+        }
+      })
+
+      test.skipIf(absent)(`${named}: a value that is already set stays, and nothing is asked`, () => {
+        for (const value of ['legacy-resolver', '']) {
+          const launch = pipLaunch()
+          expect(launch.read(shell, flags, { PIP_USE_DEPRECATED: value })).toBe(value)
+          expect(launch.asked()).toEqual([])
+        }
+      })
+
+      test.skipIf(absent)(`${named}: an empty answer file is no answer, and the questions are asked`, () => {
+        const launch = pipLaunch()
+        writeFileSync(launch.answer, '')
+        expect(launch.read(shell, flags)).toBe('legacy-certs')
+        expect(launch.asked()).toEqual(['own', 'bundled'])
+      })
+
+      test.skipIf(absent)(`${named}: an answer file that cannot be read or written stops nothing`, () => {
+        const folder = pipLaunch()
+        mkdirSync(folder.answer)
+        expect(folder.read(shell, flags)).toBe('legacy-certs')
+
+        const closed = pipLaunch()
+        writeFileSync(closed.answer, 'no\n', { mode: 0o000 })
+        // A superuser reads and writes the file whatever its mode says.
+        if (process.getuid?.() !== 0) expect(closed.read(shell, flags)).toBe('legacy-certs')
+      })
+    }
+  }
+
+  const grants = loadRoleGrants(grantsPath('developer'))
+  const paths = {
+    generatedDir: '/gen',
+    outputSchemaPath: 'x.json',
+    outputSchema: {},
+    variables: { WORKTREE: '/wt', SCRATCH: '/scratch', BUN_INSTALL_CACHE: '/bun', GIT_COMMON_DIR: '/git' }
+  }
+  const PYPI = ['pypi.org', 'files.pythonhosted.org']
+
+  test('only macOS with PyPI listed and a writable scratch folder gets the part for pip', () => {
+    const file = (extra: object) =>
+      generatedFile(generateClaudeSettings(grants, { ...paths, ...extra }), 'package-proxy.sh')
+    expect(file({ packageServers: PYPI, platform: 'darwin' })).toContain('PIP_USE_DEPRECATED=legacy-certs')
+
+    const linux = file({ packageServers: PYPI, platform: 'linux' })
+    expect(linux).not.toContain('PIP_USE_DEPRECATED')
+    expect(linux).not.toContain('python3')
+    expect(file({ packageServers: ['repo.maven.apache.org'], platform: 'darwin' })).toBe(linux)
+    expect(file({ packageServers: PYPI, platform: 'darwin', variables: { WORKTREE: '/wt' } })).toBe(linux)
+  })
+
+  test('the launch environment and Codex name the setting nowhere', () => {
+    const on = (platform: NodeJS.Platform) => ({ ...paths, packageServers: PYPI, platform })
+    expect(generateClaudeSettings(grants, on('darwin')).env).toEqual(generateClaudeSettings(grants, on('linux')).env)
+    const codex = generateCodexConfig(grants, on('darwin'))
+    expect(codex).toEqual(generateCodexConfig(grants, on('linux')))
+    expect(JSON.stringify(codex)).not.toContain('PIP_USE_DEPRECATED')
+  })
+
+  test("no launch opens Claude Code's sandbox to the macOS certificate service", () => {
+    for (const role of ROLES)
+      for (const platform of ['darwin', 'linux'] as const) {
+        const claude = generateClaudeSettings(loadRoleGrants(grantsPath(role)), {
+          ...paths,
+          packageServers: PYPI,
+          platform
+        })
+        expect(generatedFile(claude, 'role-settings.json')).not.toContain('enableWeakerNetworkIsolation')
+      }
+  })
+})
+
 // ── Moved from the kernel test of a read-only reviewer ──────────────────────
 
 // A reviewer's shell is read-only twice over: by its sandbox (no writable path) and by its rules (reading

@@ -446,14 +446,30 @@ A wildcard, an address with a scheme, a port, a path or a user name, an IP addre
 
 **How Maven and Gradle get the proxy.** `pip` reads the proxy variables the sandbox sets. Java does not, and the sandbox refuses a direct connection, so a listed server alone does not help Maven or Gradle. Claude Code's proxy has a new port and login for each command, and Claude Code reads the file `CLAUDE_ENV_FILE` names before each shell command. With servers listed, the launch writes two files beside the role's other generated files, outside every writable place, and names the first in that variable:
 
-- A shell file that splits `HTTPS_PROXY` with the shell's own expansion. It sets `MAVEN_ARGS=-gs <settings file>`, adds the proxy's properties to what `GRADLE_OPTS` already holds, and adds `-Djava.net.preferIPv4Stack=true` to `JAVA_TOOL_OPTIONS` when it is not there. With no proxy variable it does nothing, and it prints no value.
+- A shell file that splits `HTTPS_PROXY` with the shell's own expansion. It sets `MAVEN_ARGS=-gs <settings file>`, adds the proxy's properties to what `GRADLE_OPTS` already holds, and adds `-Djava.net.preferIPv4Stack=true` to `JAVA_TOOL_OPTIONS` when it is not there. With no proxy variable this part does nothing, and the file prints no value. On macOS it can also hold a part for `pip`, below.
 - A Maven settings file with one `https` proxy whose host, port, user and password are `${env.…}` names, so no login is written to disk. Maven still reads the person's own settings in their home folder.
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:CLAUDE_ENV_FILE: join(paths.generatedDir, PACKAGE_PROXY_ENV_FILE) -->
 
 **Limits.** Maven works on Claude Code from version 3.9 on, the first that reads `MAVEN_ARGS`. Neither Maven nor Gradle works on Codex yet: it has no file that runs before each command. On macOS Gradle also needs `agentLocalPorts` (§4h), because it opens a port of its own on this machine before it does anything; that key stays the owner's own decision. A package server that asks for a password is not supported. `mvn` splits `MAVEN_ARGS` and `MAVEN_OPTS` on spaces, so Maven does not work when the run's folder has a space in its path, as a `runtimeDir` or a home folder with one gives it; the driver-log line says so.
 
-The sandbox conformance suite (§9) downloads for real with no model, each time into an empty folder: `pip` in both agents' sandboxes, and `mvn test` and `gradle test` in Claude Code's. Each passes with its servers listed and is refused by the sandbox without them. It turns off the Java helper of the sandbox program it drives, which Claude Code does not bring.
+**`pip` on macOS, in Claude Code.** A new `pip` checks certificates through macOS itself, also for a connection through a proxy. Claude Code's sandbox refuses that macOS service, so each download ends with `OSStatus -26276`, although the server is listed. With `PIP_USE_DEPRECATED=legacy-certs`, `pip` checks certificates against the list it brings instead. Certificates are still checked. A certificate that only macOS trusts, such as one added to the Keychain, is not in that list. Claude Code's switch that opens the macOS service (`enableWeakerNetworkIsolation`) is not used, because it loosens the sandbox. Codex's sandbox lets `pip` check through macOS, so its launch is unchanged.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:export PIP_USE_DEPRECATED=legacy-certs -->
+
+With `pypi.org` listed, the shell file of a launch on macOS sets that variable. A `pip` that does not know the setting stops on it (`invalid choice: 'legacy-certs'`), so the file asks first:
+
+1. Does the `pip` of `python3` accept the setting?
+2. Is the `pip` that this Python puts into a new virtual environment (`ensurepip.version()`) 24.2 or later?
+
+It asks each at most once in a run and keeps the answer in the role's scratch folder. Commands that run at the same time, before the first answer is kept, can each ask. The variable stays away when either answer is no, when the Python has no `ensurepip`, when there is no `python3`, without `pypi.org` in the list, without a writable scratch folder, and on other systems. Downloads then go as they would without it. A value of `PIP_USE_DEPRECATED` that is already set stays as it is.
+
+**The limit: the answers cover two `pip`s only.**
+
+- A virtual environment that exists already, or a `pip` of another Python, can be older than 24.2 and refuse the setting. Run it with `unset PIP_USE_DEPRECATED` in the same command, such as `unset PIP_USE_DEPRECATED; .venv/bin/pip install six`.
+- When the setting stays away because the bundled `pip` is too old, a newer `pip` still fails with `OSStatus -26276`, also in an environment where it was upgraded. Put `PIP_USE_DEPRECATED=legacy-certs` in front of the same command.
+
+The sandbox conformance suite (§9) downloads for real with no model, each time into an empty folder: `pip` in both agents' sandboxes, and `mvn test` and `gradle test` in Claude Code's. Each passes with its servers listed and is refused by the sandbox without them. In Claude Code's cases the launch's shell file is loaded before the command. For Java the suite turns off the Java helper of the sandbox program it drives, which Claude Code does not bring.
 
 ## 5. The run-directory guard — owner-only, symlink-refusing, with one exemption above the runtime root
 

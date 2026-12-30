@@ -104,13 +104,63 @@ const MAVEN_PROXY_SETTINGS = `<?xml version="1.0" encoding="UTF-8"?>
 </settings>
 `
 
+const shellQuoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`
+
 /**
- * The shell file that splits `HTTPS_PROXY`, whose port and login change with each command, and hands the parts to
- * Maven and Gradle as they stand. It uses only the shell's own expansion, so it reads the same in `sh`, `bash` and
- * `zsh`, starts no program and prints nothing. With no proxy variable it does nothing.
+ * The part of the shell file that lets a new `pip` download on macOS. Such a `pip` checks certificates through
+ * macOS itself, which Claude Code's sandbox refuses; with `legacy-certs` it checks them against the list it brings.
+ * A `pip` that does not know the setting stops on it, so the file first asks the `pip` of `python3`, then which
+ * `pip` that Python puts into a new virtual environment (known from 24.2 on), and keeps `yes` or `no` in
+ * `answerPath`. Anything else read there is no answer, and the questions are asked again.
  */
-function packageProxyEnvScript(mavenSettingsPath: string): string {
-  const settings = `'${mavenSettingsPath.replaceAll("'", "'\\''")}'`
+function pipCertsScript(answerPath: string): string {
+  const answer = shellQuoted(answerPath)
+  return `if [ -z "\${PIP_USE_DEPRECATED+set}" ]; then
+  vinaya_pip=
+  if [ -f ${answer} ] && [ -r ${answer} ]; then
+    read -r vinaya_pip 2>/dev/null <${answer} || :
+  fi
+  case $vinaya_pip in
+    yes | no) ;;
+    *)
+      if command -v python3 >/dev/null 2>&1; then
+        vinaya_pip=no
+        if PIP_USE_DEPRECATED=legacy-certs python3 -m pip --version >/dev/null 2>&1 </dev/null &&
+          vinaya_bundled=$(python3 -c 'import ensurepip; print(ensurepip.version())' 2>/dev/null </dev/null); then
+          vinaya_major=\${vinaya_bundled%%.*}
+          vinaya_minor=\${vinaya_bundled#*.}
+          vinaya_minor=\${vinaya_minor%%.*}
+          case $vinaya_major.$vinaya_minor in
+            *[!0-9.]* | .* | *.) ;;
+            *)
+              if [ "$vinaya_major" -gt 24 ] || { [ "$vinaya_major" -eq 24 ] && [ "$vinaya_minor" -ge 2 ]; }; then
+                vinaya_pip=yes
+              fi
+              ;;
+          esac
+        fi
+        unset vinaya_bundled vinaya_major vinaya_minor
+        { printf '%s\\n' "$vinaya_pip" >|${answer}; } 2>/dev/null || :
+      fi
+      ;;
+  esac
+  if [ "$vinaya_pip" = yes ]; then
+    export PIP_USE_DEPRECATED=legacy-certs
+  fi
+  unset vinaya_pip
+fi
+`
+}
+
+/**
+ * The shell file Claude Code reads before each command. It splits `HTTPS_PROXY`, whose port and login change with
+ * each command, and hands the parts to Maven and Gradle as they stand; with no proxy variable that part does
+ * nothing. With `pipAnswerPath` it also carries the part for `pip`, which starts `python3`; the rest starts no
+ * program. It reads the same in `sh`, `bash` and `zsh` and prints nothing.
+ */
+function packageProxyEnvScript(mavenSettingsPath: string, pipAnswerPath: string | undefined): string {
+  const settings = shellQuoted(mavenSettingsPath)
+  const pip = pipAnswerPath === undefined ? '' : pipCertsScript(pipAnswerPath)
   return `if [ -n "\${HTTPS_PROXY:-}" ]; then
   vinaya_proxy=\${HTTPS_PROXY#*://}
   vinaya_proxy=\${vinaya_proxy%%/*}
@@ -138,7 +188,7 @@ function packageProxyEnvScript(mavenSettingsPath: string): string {
     *) export JAVA_TOOL_OPTIONS="\${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djava.net.preferIPv4Stack=true" ;;
   esac
 fi
-`
+${pip}`
 }
 
 export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorPaths): GeneratedAgentConfig {
@@ -254,7 +304,17 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
   }
   // Java reads no proxy variable, so a launch with added package servers also carries the two files that hand the
   // sandbox's proxy to Maven and Gradle. Claude Code reads the shell one before each command.
-  const withServers = addedPackageServers(grants, paths).length > 0
+  const servers = addedPackageServers(grants, paths)
+  const withServers = servers.length > 0
+  // Only a project that lists PyPI starts `python3`: on a Mac without Apple's command line tools that opens a window.
+  const scratch = paths.variables?.SCRATCH
+  const pipAnswerPath =
+    (paths.platform ?? process.platform) === 'darwin' &&
+    servers.includes('pypi.org') &&
+    scratch !== undefined &&
+    writableRoots.includes(scratch)
+      ? join(scratch, 'pip-legacy-certs')
+      : undefined
   const launch = [
     'claude',
     '-p',
@@ -315,7 +375,10 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
       ...(withServers
         ? {
             [MAVEN_SETTINGS_FILE]: MAVEN_PROXY_SETTINGS,
-            [PACKAGE_PROXY_ENV_FILE]: packageProxyEnvScript(join(paths.generatedDir, MAVEN_SETTINGS_FILE))
+            [PACKAGE_PROXY_ENV_FILE]: packageProxyEnvScript(
+              join(paths.generatedDir, MAVEN_SETTINGS_FILE),
+              pipAnswerPath
+            )
           }
         : {})
     },

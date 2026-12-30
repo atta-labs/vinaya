@@ -41,6 +41,8 @@ export interface GeneratorPaths {
    * these hosts too. A trial gets none.
    */
   packageServers?: readonly string[]
+  /** The system the launch runs on, where a generated file differs by system; this machine's when absent. */
+  platform?: NodeJS.Platform
   /** Seconds one dev-tools call may run; the generators never go below `DEV_TOOLS_TOOL_TIMEOUT_SEC`, which an absent value keeps. */
   devToolsTimeoutSec?: number
   /** The tracked hook folders the task's Surface covers, which are therefore left writable. */
