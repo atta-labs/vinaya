@@ -1,5 +1,12 @@
 import { initialLoopState } from '@harness/workflow/tools/dev-review-policy/types'
 import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createFolderSource, createReader } from '@attalabs/vinaya-log-sdk/reader'
+import { progressLine, type ProgressMoment } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
+import { emptyRecordMemory, translateRecord } from '@harness/workflow/tools/record-lines'
+import { progressMomentWriter } from './flow-v2-live'
 
 import type { ActionContext } from '@harness/kernel/loops/runtimes/engine/run-process'
 import type { TaskInput } from '@harness/workflow/executing/actions'
@@ -143,7 +150,7 @@ describe('the CI wait’s lines', () => {
         now += ms
       },
       progress: createCiProgress(
-        (line) => lines.push(line),
+        (moment) => lines.push(progressLine(moment) ?? ''),
         () => now
       )
     }
@@ -269,7 +276,12 @@ describe('the required-CI wait with progress on', () => {
 
   async function wait(
     polls: CiJob[][],
-    options: { lines?: boolean; throwingLines?: boolean; failingRuns?: { name: string; id: number }[] } = {}
+    options: {
+      lines?: boolean
+      throwingLines?: boolean
+      failingRuns?: { name: string; id: number }[]
+      moment?: (moment: ProgressMoment) => void
+    } = {}
   ): Promise<{ result: { exitCode: number; stdout: string }; run: Run; forgeCalls: string[] }> {
     const run: Run = { lines: [], ticks: [], cancelled: 0, excerptReads: [], pauses: [] }
     const forgeCalls: string[] = []
@@ -295,9 +307,10 @@ describe('the required-CI wait with progress on', () => {
       ...(options.lines === false
         ? {}
         : {
-            progressLine: (line: string) => {
+            progressMoment: (moment: ProgressMoment) => {
               if (options.throwingLines) throw new Error('the driver log is unwritable')
-              run.lines.push(line)
+              run.lines.push(progressLine(moment) ?? '')
+              options.moment?.(moment)
             },
             progressEvery: (fn: () => void) => {
               run.ticks.push(fn)
@@ -390,6 +403,64 @@ describe('the required-CI wait with progress on', () => {
     ])
     expect(run.lines.at(-1)).toStartWith('CI progress: still pending when the poll budget ran out: ')
     expect(run.lines.some((line) => line.includes('infrastructure'))).toBe(false)
+  })
+
+  test('every job, wait state and 60-second line is in the run’s local Log, word for word as the driver log has it', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'ci-progress-log-'))
+    const saved = new Map(['VINAYA_RUNTIME_DIR', 'VINAYA_REPO'].map((key) => [key, process.env[key]]))
+    process.env.VINAYA_RUNTIME_DIR = join(base, 'runtime')
+    process.env.VINAYA_REPO = 'o/r'
+    try {
+      const logPath = join(base, 'driver.log')
+      const moment = progressMomentWriter({ runDir: join(base, 'run'), task: 7, logPath })
+      const skipped = job(6, 'Record test reads (Linux)', { status: 'completed', conclusion: 'skipped' })
+      const tooLong = job(4, 'Test (cli 2)', { status: 'in_progress', started_at: iso(-7_200_000), runner_id: 4 })
+      const failingRuns = [{ name: 'Test (cli 1)', id: 3 }]
+      const waits = [
+        await wait([[build, skipped, pending, queued]], { moment }),
+        await wait([[build, failedTests]], { moment, failingRuns }),
+        await wait([[build, { ...failedSandbox, steps: [] }]], { moment }),
+        await wait([[build, pending]], { moment }),
+        await wait([[build, tooLong]], { moment })
+      ]
+      waits[0]?.run.ticks[0]?.()
+      const said = readFileSync(logPath, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => line.slice(line.indexOf('  ') + 2))
+      const kinds = [
+        'Build, lint & typecheck ✓, 1 min 35 s',
+        'Record test reads (Linux) skipped',
+        'Test (cli 1) ✗, 2 min 00 s — first failing test: tests/lib/a.test.ts: a breaks',
+        'first red job: Test (cli 1)',
+        `Test (cli 3) queued ${QUEUE_BOUND_MS / 60000} min without a runner`,
+        'paused for an infrastructure failure: ',
+        'still pending when the poll budget ran out: ',
+        'execution ceiling reached: ',
+        '2/4 jobs done, 0 failing, 0 ms elapsed, running: Test (cli 2)'
+      ]
+      const missing = kinds.filter((kind) => !said.some((line) => line.startsWith(`CI progress: ${kind}`)))
+      expect({ missing, said }).toEqual({ missing: [], said })
+
+      const folder = join(base, 'runtime', 'logs', 'o-r')
+      const runId = readdirSync(folder)[0]?.split('~')[0] ?? ''
+      const home = homedir()
+      const { records } = await createReader(createFolderSource({ folder, runId, home }), {
+        home,
+        patience: 1,
+        firstSequence: 1
+      }).pull()
+      const recorded = records.flatMap((record) => {
+        const line = translateRecord(emptyRecordMemory(), record).translation?.line
+        return line?.kind === 'primary' ? [line.words] : []
+      })
+      expect(recorded).toEqual(said)
+    } finally {
+      for (const [key, value] of saved)
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 
   test('the decision, its record and the forge calls are the same with progress off, on and throwing', async () => {

@@ -349,6 +349,10 @@ function partOf(record: NarratableRecord, base: string): string | null {
   return textOf(record.name.slice(base.length + 1))
 }
 
+function numberOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
 function countOf(value: unknown): number {
   return Array.isArray(value) ? value.length : 0
 }
@@ -447,16 +451,33 @@ function moreLines(
       return changeSavedLine(textOf(a[A.branch]))
     case E.changePushed:
       return changePushedLine(textOf(a[A.result]))
-    case E.changePushProgress:
+    case E.changePushProgress: {
+      const jobs = a[A.changePushMoment] === 'ci_progress'
+      const running = a[A.changeJobsRunning]
       return changePushProgressLine({
         moment: textOf(a[A.changePushMoment]),
-        total: wholeOf(a[A.changeTestsPicked]),
-        done: wholeOf(a[A.changeTestsDone]),
-        failed: wholeOf(a[A.changeTestsFailed]),
+        testRun: textOf(a[A.changeTestRun]),
+        total: wholeOf(a[jobs ? A.changeJobsTotal : A.changeTestsPicked]),
+        done: wholeOf(a[jobs ? A.changeJobsDone : A.changeTestsDone]),
+        failed: wholeOf(a[jobs ? A.changeJobsFailed : A.changeTestsFailed]),
         file: textOf(a[A.changeTestFile]),
         result: textOf(a[A.result]),
-        ms: a[A.changePushMs]
+        firstFailure: textOf(a[A.changeFirstFailure]),
+        ms: numberOf(a[A.changePushMs]),
+        averageMs: numberOf(a[A.changeAverageMs]),
+        leftMs: numberOf(a[A.changeLeftMs]),
+        check: textOf(a[A.checkName]),
+        command: textOf(a[A.changeCommand]),
+        commands: wholeOf(a[A.changeCommands]),
+        job: textOf(a[A.changeCiJob]),
+        ciState: textOf(a[A.changeCiState]),
+        queuedMinutes: numberOf(a[A.changeQueuedMinutes]),
+        detail: textOf(a[A.reason]),
+        change: textOf(a[A.change]),
+        running: Array.isArray(running) ? running.filter((name) => typeof name === 'string') : null,
+        runningCount: wholeOf(a[A.changeJobsRunningCount])
       })
+    }
     case E.changeOpened:
       return changeOpenedLine(changeOf(a))
     case E.changeRecovered:

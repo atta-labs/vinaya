@@ -81,6 +81,55 @@ test('merged, reverted, incident and closed link to the handle run unless a run 
   expect(records[4]?.attributes[A.runId]).toBe('other-run')
 })
 
+test('check, command and CI moments keep their own fields and time, and a CI wait counts jobs, not files', () => {
+  const { handle, logs, errors } = harness()
+  const moments: ChangePushProgress[] = [
+    { moment: 'file_done', testRun: 'round', file: 'a.test.ts', result: 'interrupted', firstFailure: 'x', done: 1 },
+    { moment: 'progress', testRun: 'command', done: 1, failed: 0, averageMs: 12, leftMs: 24 },
+    { moment: 'check_done', check: 'lint', result: 'skipped', ms: 3 },
+    { moment: 'commands_started', commands: 2 },
+    { moment: 'command_done', command: 'y'.repeat(600), result: 'reused', ms: 0 },
+    { moment: 'ci_job_done', job: 'build', result: 'neutral' },
+    { moment: 'ci_state', ciState: 'queued-without-runner', job: 'build', queuedMinutes: 10 },
+    { moment: 'ci_state', ciState: 'draft-wait', job: 'CI', change: '7' },
+    { moment: 'ci_state', ciState: 'poll-budget', detail: 'pending' },
+    { moment: 'ci_progress', total: 6, done: 1, failed: 0, ms: 60_000, running: ['a', 'b', 'c'], runningCount: 5 }
+  ]
+  for (const moment of moments) handle.change.pushProgress({ ...moment, when: new Date(3_000) })
+  expect(errors).toEqual([])
+  const records = logs.getFinishedLogRecords()
+  expect(records).toHaveLength(moments.length)
+  for (const record of records) {
+    expect(record.hrTime).toEqual([3, 0])
+    expect(
+      checkRecordContract({
+        kind: 'event',
+        name: E.changePushProgress,
+        attributes: record.attributes as OtelRecord['attributes'],
+        resource: {}
+      })
+    ).toBeNull()
+  }
+  const of = (i: number) => records[i]?.attributes ?? {}
+  expect(of(0)).toMatchObject({ [A.changeTestRun]: 'round', [A.result]: 'interrupted', [A.changeFirstFailure]: 'x' })
+  expect(of(1)).toMatchObject({ [A.changeAverageMs]: 12, [A.changeLeftMs]: 24 })
+  expect(of(2)).toMatchObject({ [A.checkName]: 'lint', [A.result]: 'skipped', [A.changePushMs]: 3 })
+  expect(of(3)[A.changeCommands]).toBe(2)
+  expect(of(4)[A.changeCommand]).toBe(`${'y'.repeat(CUSTOM_TEXT_MAX_LENGTH - 1)}…`)
+  expect(of(5)).toMatchObject({ [A.changeCiJob]: 'build', [A.result]: 'neutral' })
+  expect(of(6)).toMatchObject({ [A.changeCiState]: 'queued-without-runner', [A.changeQueuedMinutes]: 10 })
+  expect(of(7)[A.change]).toBe('7')
+  expect(of(8)[A.reason]).toBe('pending')
+  expect(of(9)).toMatchObject({
+    [A.changeJobsTotal]: 6,
+    [A.changeJobsDone]: 1,
+    [A.changeJobsFailed]: 0,
+    [A.changeJobsRunning]: ['a', 'b', 'c'],
+    [A.changeJobsRunningCount]: 5
+  })
+  expect(of(9)[A.changeTestsDone]).toBeUndefined()
+})
+
 test('push test progress attaches bounded, contract-checked moments to the run', () => {
   const { handle, logs, errors } = harness()
   const moments: ChangePushProgress[] = [

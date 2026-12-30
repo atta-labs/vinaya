@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /**
  * The progress observer (`vinaya-push-progress-observer`): a separate process the version-2 driver starts before
- * each push or explicit-command run, since the driver's own pushes run inside the broker's synchronous effect poster
- * and no timer of the driver's can run during them. It tails the reserved progress directory into the task's driver
- * log as ordinary loop lines (`push-progress.ts`'s `ProgressReader`), writes each test run's 60-second line, and
- * exits on TERM after a last read, or by itself once the driver that started it is gone.
+ * each push, round of tests or explicit-command run, since the driver's own pushes run inside the broker's synchronous
+ * effect poster and no timer of the driver's can run during them. It tails the reserved progress directory into the
+ * task's driver log as ordinary loop lines (`push-progress.ts`'s `ProgressReader`), writes each test run's 60-second
+ * line, records every one of those moments in the run's Log, and exits on TERM after a last read, or by itself once the
+ * driver that started it is gone.
  *
  * Arguments: `<progress dir> <driver log path> <driver pid>`, all from the driver that spawned it. It only reads the
- * directory and appends narration to the driver log and selected-test moments to the run's Log.
+ * directory and appends narration to the driver log and to the run's Log.
  */
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { ChangePushProgress } from '@attalabs/vinaya-log-sdk/writer'
-import type { TestRunMoment } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
 
 /** How often the directory is read. */
 const POLL_MS = 200
@@ -21,31 +21,9 @@ const POLL_MS = 200
 /** A safety net: an observer never outlives this, whatever happened to its driver. */
 const MAX_LIFETIME_MS = 3 * 60 * 60 * 1000
 
-const PROGRESS_STEPS = 10
-const FAILED_FILE_LIMIT = 9
-
 type RecordProgress = (progress: ChangePushProgress) => void
 
-/** Keep the start, end, up to ten milestones and the first nine failing paths. The end counts every failure. */
-function selectMoments(pushId: string, record: RecordProgress): RecordProgress {
-  let step = 0
-  let namedFailures = 0
-  return (event) => {
-    if (event.moment === 'progress') {
-      if (!event.total || event.total < 1) return
-      const next = Math.min(PROGRESS_STEPS, Math.floor(((event.done ?? 0) * PROGRESS_STEPS) / event.total))
-      if (next <= step) return
-      step = next
-    }
-    if (event.moment === 'file_failed') {
-      if (namedFailures >= FAILED_FILE_LIMIT) return
-      namedFailures += 1
-    }
-    record({ ...event, pushId })
-  }
-}
-
-export async function observePushProgress(argv: readonly string[], recordProgress?: RecordProgress): Promise<void> {
+export async function observePushProgress(argv: readonly string[]): Promise<void> {
   const [dir, logPath, parentArg] = argv
   const parent = Number(parentArg)
   if (!dir || !logPath || !Number.isInteger(parent) || parent <= 0) return
@@ -69,8 +47,7 @@ export async function observePushProgress(argv: readonly string[], recordProgres
 
   // The observer inherits the Engine's run id and local-copy settings. Without a run id it only narrates.
   let openRecorder: (() => RecordProgress | undefined) | undefined
-  if (recordProgress) openRecorder = () => recordProgress
-  else if (process.env.VINAYA_RUN_ID) {
+  if (process.env.VINAYA_RUN_ID) {
     try {
       const { runRecorder } = await import('@harness/kernel/log/run-recorder.js')
       openRecorder = () => runRecorder().handle()?.change.pushProgress
@@ -79,31 +56,31 @@ export async function observePushProgress(argv: readonly string[], recordProgres
     }
   }
   const pushId = randomUUID()
-  let selectedStream: string | undefined
   let record: RecordProgress | undefined
-  const observe = ({ stream, ...event }: TestRunMoment): void => {
-    if (event.moment === 'started' && selectedStream === undefined) {
-      selectedStream = stream
-      const write = openRecorder?.()
-      if (write) record = selectMoments(pushId, write)
-    }
-    if (stream === selectedStream) record?.(event)
+  let unrecorded: ChangePushProgress[] = []
+  // Each pass writes its driver-log lines first and its records after, so opening the Log never holds a line back.
+  function recordPass(): void {
+    const moments = unrecorded
+    unrecorded = []
+    if (moments.length === 0) return
+    record ??= openRecorder?.()
+    if (record === undefined) openRecorder = undefined
+    for (const moment of moments) record?.({ ...moment, pushId })
   }
   const reader = new ProgressReader(
     dir,
-    (line, pushStream) => {
-      // The driver log keeps its text. The timestamp's metadata identifies the push for the follow view.
-      const meta = record && pushStream === selectedStream ? ` [push=${pushId}]` : ''
-      appendLoopLogLine(logPath, `${new Date().toISOString()}${meta}  ${line}`)
-    },
+    (line, at) => appendLoopLogLine(logPath, `${new Date(at).toISOString()}  ${line}`),
     Date.now,
-    openRecorder ? observe : undefined
+    (moment) => {
+      if (openRecorder !== undefined) unrecorded.push(moment)
+    }
   )
   const started = Date.now()
 
   function finish(): void {
     try {
       reader.close()
+      recordPass()
     } catch {
       // The last read is best-effort.
     }
@@ -124,6 +101,7 @@ export async function observePushProgress(argv: readonly string[], recordProgres
     try {
       reader.scan()
       reader.tick()
+      recordPass()
     } catch {
       // A read that fails is retried on the next poll.
     }

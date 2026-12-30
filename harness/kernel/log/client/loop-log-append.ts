@@ -1,8 +1,8 @@
 import { closeSync, constants as fsConstants, fstatSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-// Kept apart from `loop-log.ts` so the round-test progress observer appends driver-log lines without loading
-// the redaction, and with it the Log SDK, at start-up.
+// Kept apart from `loop-log.ts` so the progress observer appends driver-log lines without loading the redaction at
+// start-up.
 
 /** Matches `dispatch.ts`'s own `openOutputTee` cap — past this, further lines are silently dropped rather than growing the file unbounded. Narration, not evidence: losing the tail of a very long run is an acceptable cost for never blocking or crashing the driver over disk growth. */
 export const LOOP_LOG_MAX_BYTES = 8 * 1024 * 1024
