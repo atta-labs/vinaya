@@ -980,9 +980,11 @@
             ],
             "Ordered": ["type Ordered = { ready: OtelRecord[]; gaps: ReadGap[]; duplicates: number; };"],
             "OtelRecord": [
-              "type OtelRecord = { kind: RecordKind; traceId: string; spanId: string; /** The parent span's id; `null` for a root span and for every event. */ parentSpanId: string | null; name: string; /** A span's start; `null` for an event. */ startTime: string | null; /** A span's end, or an event's time. */ time: string; attributes: Attributes; resource: Attributes; /** The writer's sequence number; `null` when the record carries none. */ seq: number | null; writerId: string | null; /** An event's identity as its writer stamped it; `null` when it states none. */ eventId: string | null; provenance: RecordProvenance; /** The name of the source the record came from. */ source: string; };"
+              "type OtelRecord = { kind: RecordKind; traceId: string; spanId: string; /** The parent span's id; `null` for a root span and for every event. */ parentSpanId: string | null; name: string; /** A span's start; `null` for an event. */ startTime: string | null; /** A span's end, or an event's time. */ time: string; attributes: Attributes; resource: Attributes; /** The writer's sequence number; `null` when the record carries none. */ seq: number | null; writerId: string | null; /** An event's identity as its writer stamped it; `null` when it states none. */ eventId: string | null; provenance: RecordProvenance; /** The name of the source the record came from. */ source: string; /** * When the server that holds the record received it, beside the record's own `time`; absent when the source * states no readable received time. It is not part of the record's identity. */ receivedTime?: string; };"
             ],
-            "OtlpPage": ["type OtlpPage = { documents: readonly unknown[]; cursor?: string | undefined; };"],
+            "OtlpPage": [
+              "type OtlpPage = { documents: readonly unknown[]; cursor?: string | undefined; /** * When a server received each document, in milliseconds since the epoch, at the document's own index. Left out, * or holding anything but a positive whole number at an index, that document's records carry no received time. */ receivedTimes?: readonly unknown[] | undefined; };"
+            ],
             "OtlpSourceOptions": [
               "type OtlpSourceOptions = { name: string; supply: OtlpSupplier; /** * Whether another tool wrote what the supplier hands. Defaults to `true`: * a record's own claim of `governed` is trusted only from a source the * caller says is the Log's own. */ foreign?: boolean; home?: string; };"
             ],
@@ -1957,9 +1959,11 @@
             "LineResult": ["type LineResult = { records: OtelRecord[]; problem: LineProblem | null; };"],
             "Ordered": ["type Ordered = { ready: OtelRecord[]; gaps: ReadGap[]; duplicates: number; };"],
             "OtelRecord": [
-              "type OtelRecord = { kind: RecordKind; traceId: string; spanId: string; /** The parent span's id; `null` for a root span and for every event. */ parentSpanId: string | null; name: string; /** A span's start; `null` for an event. */ startTime: string | null; /** A span's end, or an event's time. */ time: string; attributes: Attributes; resource: Attributes; /** The writer's sequence number; `null` when the record carries none. */ seq: number | null; writerId: string | null; /** An event's identity as its writer stamped it; `null` when it states none. */ eventId: string | null; provenance: RecordProvenance; /** The name of the source the record came from. */ source: string; };"
+              "type OtelRecord = { kind: RecordKind; traceId: string; spanId: string; /** The parent span's id; `null` for a root span and for every event. */ parentSpanId: string | null; name: string; /** A span's start; `null` for an event. */ startTime: string | null; /** A span's end, or an event's time. */ time: string; attributes: Attributes; resource: Attributes; /** The writer's sequence number; `null` when the record carries none. */ seq: number | null; writerId: string | null; /** An event's identity as its writer stamped it; `null` when it states none. */ eventId: string | null; provenance: RecordProvenance; /** The name of the source the record came from. */ source: string; /** * When the server that holds the record received it, beside the record's own `time`; absent when the source * states no readable received time. It is not part of the record's identity. */ receivedTime?: string; };"
             ],
-            "OtlpPage": ["type OtlpPage = { documents: readonly unknown[]; cursor?: string | undefined; };"],
+            "OtlpPage": [
+              "type OtlpPage = { documents: readonly unknown[]; cursor?: string | undefined; /** * When a server received each document, in milliseconds since the epoch, at the document's own index. Left out, * or holding anything but a positive whole number at an index, that document's records carry no received time. */ receivedTimes?: readonly unknown[] | undefined; };"
+            ],
             "OtlpSourceOptions": [
               "type OtlpSourceOptions = { name: string; supply: OtlpSupplier; /** * Whether another tool wrote what the supplier hands. Defaults to `true`: * a record's own claim of `governed` is trusted only from a source the * caller says is the Log's own. */ foreign?: boolean; home?: string; };"
             ],
