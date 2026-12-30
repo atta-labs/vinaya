@@ -2897,6 +2897,50 @@ describe('vinaya init product', () => {
   })
 })
 
+describe('a question nobody answers', () => {
+  async function run(command: () => Promise<number>): Promise<{ rc: number; err: string }> {
+    const original = process.stderr.write.bind(process.stderr)
+    let err = ''
+    process.stderr.write = ((chunk: string) => {
+      err += chunk
+      return true
+    }) as typeof process.stderr.write
+    let rc = -1
+    try {
+      await captureStdout(async () => {
+        rc = await command()
+      })
+    } finally {
+      process.stderr.write = original
+    }
+    return { rc, err }
+  }
+
+  const commands: Array<[string, boolean, (answer: boolean | null) => Promise<number>]> = [
+    ['init', false, (answer) => runInit([], makeDeps({ confirm: async () => answer }))],
+    ['init product', true, (answer) => runInitProduct(['mobile'], makeDeps({ confirm: async () => answer }))],
+    ['eject', true, (answer) => runEject([], ejectDeps({ confirm: async () => answer }))]
+  ]
+
+  for (const [name, needsInstall, command] of commands) {
+    it(`${name} changes no file, exits 1 and names --yes; a declined one still exits 0`, async () => {
+      if (needsInstall) await captureStdout(() => runInit(['--yes'], makeDeps()))
+      const before = snapshot(root)
+
+      const unanswered = await run(() => command(null))
+      expect(unanswered.rc).toBe(1)
+      expect(unanswered.err).toContain('Nobody answered')
+      expect(unanswered.err).toContain('`--yes`')
+      expect(snapshot(root)).toEqual(before)
+
+      const declined = await run(() => command(false))
+      expect(declined.rc).toBe(0)
+      expect(declined.err).not.toContain('Nobody answered')
+      expect(snapshot(root)).toEqual(before)
+    })
+  }
+})
+
 describe('eject path-traversal safety (security finding 1)', () => {
   it('refuses a hostile manifest (`..` path) and deletes nothing outside the repo', async () => {
     // OUTSIDE.txt lives one dir above the repo root; a hostile manifest tries to reach it.

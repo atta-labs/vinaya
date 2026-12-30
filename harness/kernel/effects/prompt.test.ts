@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'bun:test'
-import { __resetStdinForTest, closeStdin, promptYesNo } from './prompt.js'
+import { __resetStdinForTest, closeStdin, promptYesNo, promptYesNoAnswer } from './prompt.js'
 
 // `prompt.ts` drives a shared, module-level stdin buffer directly off the
 // real `process.stdin` — there is no per-call injection seam, only
@@ -67,6 +67,40 @@ describe('promptYesNo', () => {
     // `stdinEnded` is now true module-wide; `prompt()`'s early-return branch
     // must fire here without registering a new wait.
     expect(await promptYesNo('Q2?', false)).toBe(false)
+  })
+})
+
+describe('promptYesNoAnswer', () => {
+  it('gives null, unanswered, when the input ends without a line', async () => {
+    const pending = promptYesNoAnswer('Continue?')
+    endStdin()
+    expect(await pending).toBeNull()
+    expect(await promptYesNoAnswer('Again?')).toBeNull()
+  })
+
+  it('gives no on an empty line and on "n"', async () => {
+    const empty = promptYesNoAnswer('Continue?')
+    feedLine('')
+    expect(await empty).toBe(false)
+    const no = promptYesNoAnswer('Continue?')
+    feedLine('n')
+    expect(await no).toBe(false)
+  })
+
+  it('gives yes on a "y" with no line end', async () => {
+    const pending = promptYesNoAnswer('Continue?')
+    process.stdin.emit('data', 'y')
+    endStdin()
+    expect(await pending).toBe(true)
+  })
+
+  it('reads a second line that arrived with the first, after the input has ended', async () => {
+    const first = promptYesNoAnswer('Q1?')
+    process.stdin.emit('data', 'y\ny')
+    expect(await first).toBe(true)
+    endStdin()
+    expect(await promptYesNoAnswer('Q2?')).toBe(true)
+    expect(await promptYesNoAnswer('Q3?')).toBeNull()
   })
 })
 

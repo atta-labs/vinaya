@@ -31,13 +31,14 @@ import {
   unsetCoreHooksPath
 } from '@harness/kernel/connectors/git/detect.js'
 import { applyEject, planEject, renderEjectDiff } from '@harness/kernel/gates/ops.js'
-import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
+import { closeStdin, promptYesNoAnswer } from '@harness/kernel/effects/prompt.js'
 
 export type EjectDeps = {
   detectRepo: () => Promise<RepoInfo | null>
   readHooksPath: (repoRoot: string) => Promise<string | null>
   unsetHooksPath: (repoRoot: string) => Promise<void>
-  confirm: (question: string) => Promise<boolean>
+  /** `null` means nobody answered: the input ended without a line. */
+  confirm: (question: string) => Promise<boolean | null>
 }
 
 function realDeps(): EjectDeps {
@@ -45,11 +46,7 @@ function realDeps(): EjectDeps {
     detectRepo: detectGitRepo,
     readHooksPath: readCoreHooksPath,
     unsetHooksPath: unsetCoreHooksPath,
-    confirm: async (q) => {
-      const yes = await promptYesNo(q, false)
-      closeStdin()
-      return yes
-    }
+    confirm: (q) => promptYesNoAnswer(q, false)
   }
 }
 
@@ -165,6 +162,12 @@ export async function runEject(args: string[], deps: EjectDeps): Promise<number>
 
   if (!parsed.yes) {
     const ok = await deps.confirm('Remove these vinaya-installed artifacts?')
+    if (ok === null) {
+      process.stderr.write(
+        '\nNobody answered the question, so nothing was removed. `--yes` runs it without the question.\n'
+      )
+      return 1
+    }
     if (!ok) {
       process.stdout.write('Aborted. Nothing was removed.\n')
       return 0
@@ -183,12 +186,13 @@ export async function runEject(args: string[], deps: EjectDeps): Promise<number>
 }
 
 export async function ejectCommand(args: string[]): Promise<void> {
-  const code = await runEject(args, realDeps())
+  // Released once, after the last question, or the open input keeps the process alive.
+  const code = await runEject(args, realDeps()).finally(closeStdin)
   process.exit(code)
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  eject: { date: '2026-09-05', callsToday: 6, retiresVia: 'sharedCommandShell' }
+  eject: { date: '2026-09-05', callsToday: 5, retiresVia: 'sharedCommandShell' }
 }

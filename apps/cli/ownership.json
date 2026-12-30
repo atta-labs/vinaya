@@ -132,6 +132,7 @@
       "tests/surface-index.test.ts",
       "tests/surface-spec-exports.test.ts",
       "tests/tracked-hooks.test.ts",
+      "tests/unanswered-question.test.ts",
       "tests/upgrade.test.ts",
       "tests/verify-published-lifecycle-coverage.test.ts",
       "tests/vibe-ship-args.test.ts"
