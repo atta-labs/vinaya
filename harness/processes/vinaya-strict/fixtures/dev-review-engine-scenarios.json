@@ -14,7 +14,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-publication.ts",
-        "sha256": "04744ce41d6d8d5736086d4102cfe6f26ceb9649447e2aa0ab7c41b26d405ec2"
+        "sha256": "217b12704bf77aace15d2789be046df148b3be86a1df7ec8b4923e40845582cf"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/driver-lifecycle.ts",
