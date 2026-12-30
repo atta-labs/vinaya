@@ -784,7 +784,7 @@ test('a CI wait’s progress counts jobs, and the specs name every progress mome
     'vinaya.change.jobs_failed': 1
   })
   const specs = readFileSync(join(import.meta.dir, '..', 'specs', 'log-sdk.md'), 'utf8')
-  const row = specs.split('\n').find((line) => line.startsWith('| `log.change.pushProgress`')) ?? ''
+  const section = specs.split('**Progress moments.**')[1]?.split('\n**')[0] ?? ''
   const moments = [
     'started',
     'file_done',
@@ -798,10 +798,10 @@ test('a CI wait’s progress counts jobs, and the specs name every progress mome
     'ci_state',
     'ci_progress'
   ]
-  for (const moment of moments) expect(row).toContain(`\`${moment}\``)
+  for (const moment of moments) expect(section).toContain(`\n| \`${moment}\` |`)
   const fields = ROWS.find((r) => r.row === 'log.change.pushProgress')?.fields ?? []
   const jobs = ['vinaya.change.jobs_total', 'vinaya.change.jobs_done', 'vinaya.change.jobs_failed']
-  for (const field of [...fields, ...jobs]) expect(row).toContain(`\`${field}\``)
+  for (const field of [...fields, ...jobs]) expect(section).toContain(`\`${field}\``)
 })
 
 test('a merged change is linked to the run trace and takes its own time', () => {
