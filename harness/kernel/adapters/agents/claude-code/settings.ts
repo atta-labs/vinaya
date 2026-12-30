@@ -12,7 +12,10 @@ import {
   type GeneratedAgentConfig,
   type GeneratorPaths,
   type HookPolicy,
-  scratchCacheEnv
+  scratchCacheEnv,
+  addedPackageServers,
+  allowedHosts,
+  packageCacheEnv
 } from '@harness/kernel/isolation/policy'
 import { GUARD_CALLS_FILE } from '@harness/kernel/isolation/guard-reasons'
 import { trialGrants, trialRole } from '@harness/kernel/isolation/trial'
@@ -79,6 +82,65 @@ export function credentialReadRules(denyRead: readonly string[]): string[] {
   return denyRead.flatMap((path) => [`Read(/${path})`, `Read(/${path}/**)`])
 }
 
+/** The generated shell file `CLAUDE_ENV_FILE` names in a launch with added package servers. */
+export const PACKAGE_PROXY_ENV_FILE = 'package-proxy.sh'
+/** The generated Maven settings file that shell file hands to Maven. */
+export const MAVEN_SETTINGS_FILE = 'maven-proxy-settings.xml'
+
+// Maven fills each name from the environment when it reads the file, so no address or login is ever written here.
+const MAVEN_PROXY_SETTINGS = `<?xml version="1.0" encoding="UTF-8"?>
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <proxies>
+    <proxy>
+      <id>vinaya-sandbox</id>
+      <active>true</active>
+      <protocol>https</protocol>
+      <host>\${env.VINAYA_PROXY_HOST}</host>
+      <port>\${env.VINAYA_PROXY_PORT}</port>
+      <username>\${env.VINAYA_PROXY_USER}</username>
+      <password>\${env.VINAYA_PROXY_PASSWORD}</password>
+    </proxy>
+  </proxies>
+</settings>
+`
+
+/**
+ * The shell file that splits `HTTPS_PROXY`, whose port and login change with each command, and hands the parts to
+ * Maven and Gradle as they stand. It uses only the shell's own expansion, so it reads the same in `sh`, `bash` and
+ * `zsh`, starts no program and prints nothing. With no proxy variable it does nothing.
+ */
+function packageProxyEnvScript(mavenSettingsPath: string): string {
+  const settings = `'${mavenSettingsPath.replaceAll("'", "'\\''")}'`
+  return `if [ -n "\${HTTPS_PROXY:-}" ]; then
+  vinaya_proxy=\${HTTPS_PROXY#*://}
+  vinaya_proxy=\${vinaya_proxy%%/*}
+  VINAYA_PROXY_USER=
+  VINAYA_PROXY_PASSWORD=
+  case $vinaya_proxy in
+    *@*)
+      vinaya_login=\${vinaya_proxy%@*}
+      vinaya_proxy=\${vinaya_proxy##*@}
+      VINAYA_PROXY_USER=\${vinaya_login%%:*}
+      case $vinaya_login in
+        *:*) VINAYA_PROXY_PASSWORD=\${vinaya_login#*:} ;;
+      esac
+      unset vinaya_login
+      ;;
+  esac
+  VINAYA_PROXY_HOST=\${vinaya_proxy%:*}
+  VINAYA_PROXY_PORT=\${vinaya_proxy##*:}
+  unset vinaya_proxy
+  export VINAYA_PROXY_HOST VINAYA_PROXY_PORT VINAYA_PROXY_USER VINAYA_PROXY_PASSWORD
+  export MAVEN_ARGS="-gs "${settings}"\${MAVEN_ARGS:+ $MAVEN_ARGS}"
+  export GRADLE_OPTS="\${GRADLE_OPTS:+$GRADLE_OPTS }-Dhttps.proxyHost=$VINAYA_PROXY_HOST -Dhttps.proxyPort=$VINAYA_PROXY_PORT -Dhttps.proxyUser=$VINAYA_PROXY_USER -Dhttps.proxyPassword=$VINAYA_PROXY_PASSWORD -Djdk.http.auth.tunneling.disabledSchemes="
+  case "\${JAVA_TOOL_OPTIONS:-}" in
+    *-Djava.net.preferIPv4Stack=true*) ;;
+    *) export JAVA_TOOL_OPTIONS="\${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djava.net.preferIPv4Stack=true" ;;
+  esac
+fi
+`
+}
+
 export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorPaths): GeneratedAgentConfig {
   // An evaluation trial starts from less: the same generator then writes the narrower launch.
   const grants = paths.trial === undefined ? roleGrants : trialGrants(roleGrants)
@@ -143,7 +205,7 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
       autoAllowBashIfSandboxed: false,
       allowUnsandboxedCommands: false,
       network: {
-        allowedDomains: grants.network_domains,
+        allowedDomains: allowedHosts(grants, paths),
         strictAllowlist: true,
         ...(localPorts ? { allowLocalBinding: true } : {}),
         // The host opt-in turns off only the sandbox's Unix-socket seccomp filter.
@@ -190,6 +252,9 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
             }
           }
   }
+  // Java reads no proxy variable, so a launch with added package servers also carries the two files that hand the
+  // sandbox's proxy to Maven and Gradle. Claude Code reads the shell one before each command.
+  const withServers = addedPackageServers(grants, paths).length > 0
   const launch = [
     'claude',
     '-p',
@@ -234,13 +299,25 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
       CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       ...scratchCacheEnv(writableRoots, paths.variables),
+      ...(withServers
+        ? {
+            ...packageCacheEnv(writableRoots, paths.variables),
+            CLAUDE_ENV_FILE: join(paths.generatedDir, PACKAGE_PROXY_ENV_FILE)
+          }
+        : {}),
       ...trial?.env
     },
     files: {
       'role-settings.json': JSON.stringify(settings, null, 2) + '\n',
       'role-mcp.json': JSON.stringify(mcp, null, 2) + '\n',
       'hooks/pre-tool-use.mjs': preToolUseScript(hookPolicy),
-      'effective-capabilities.json': JSON.stringify(normalizedCapabilities(grants, 'claude'), null, 2) + '\n'
+      'effective-capabilities.json': JSON.stringify(normalizedCapabilities(grants, 'claude'), null, 2) + '\n',
+      ...(withServers
+        ? {
+            [MAVEN_SETTINGS_FILE]: MAVEN_PROXY_SETTINGS,
+            [PACKAGE_PROXY_ENV_FILE]: packageProxyEnvScript(join(paths.generatedDir, MAVEN_SETTINGS_FILE))
+          }
+        : {})
     },
     executableFiles: ['hooks/pre-tool-use.mjs']
   }

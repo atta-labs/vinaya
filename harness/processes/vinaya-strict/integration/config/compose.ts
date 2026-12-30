@@ -68,6 +68,7 @@ import {
   resolveRoundTests as sectionResolveRoundTests,
   resolveReviewPolicy as sectionResolveReviewPolicy,
   resolveAgentLocalPorts as sectionResolveAgentLocalPorts,
+  resolveAgentPackageServers as sectionResolveAgentPackageServers,
   resolveScopeBoundary as sectionResolveScopeBoundary,
   resolveSecurityScanCommand as sectionResolveSecurityScanCommand,
   type TokensCollectDeclaration,
@@ -131,6 +132,7 @@ export const CONFIG_KEY_ORDER = [
   'factoryMode',
   'scopeBoundary',
   'agentLocalPorts',
+  'agentPackageServers',
   'reviewPolicy',
   'securityScan',
   'gateCutovers',
@@ -408,6 +410,7 @@ export function loadTaskRunner(override?: string): TaskRunner {
 export const resolveFactoryMode: (config: VinayaConfig | null) => boolean = sectionResolveFactoryMode
 export const resolvePlanAutoApprove: (config: VinayaConfig | null) => boolean = sectionResolvePlanAutoApprove
 export const resolveAgentLocalPorts: (config: VinayaConfig | null) => boolean = sectionResolveAgentLocalPorts
+export const resolveAgentPackageServers: (config: VinayaConfig | null) => string[] = sectionResolveAgentPackageServers
 export const resolveScopeBoundary: (config: VinayaConfig | null) => 'refuse' | 'record' = sectionResolveScopeBoundary
 export const resolveReleaseActor: (config: VinayaConfig | null) => string = sectionResolveReleaseActor
 export const resolveReviewPolicy: (config: VinayaConfig | null) => ReviewPolicy = sectionResolveReviewPolicy

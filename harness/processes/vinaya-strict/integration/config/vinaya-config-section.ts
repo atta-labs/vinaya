@@ -71,6 +71,23 @@ export const VINAYA_CONFIG_FILENAME = 'vinaya.config.json'
 // like the three git-hook directories, just never `.git/`-prefixed.
 export const CANONICAL_HOOK_BLOCK_PREFIXES = ['.git/', '.husky/', '.vinaya/hooks/', '.claude/hooks/'] as const
 
+// A name of at least two labels whose last one starts with a letter: so no IP address, however written, and no bare
+// local name. No scheme, port, path, user name or wildcard has a character this allows.
+const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+const EXACT_HOST = new RegExp(`^(?:${HOST_LABEL}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`, 'i')
+/** The endings that name this machine or its local network. */
+const LOCAL_HOST_SUFFIXES = ['.local', '.localhost', '.localdomain', '.internal', '.lan', '.home.arpa']
+
+/** One entry of `agentPackageServers`: the exact host name of a package server. */
+const PackageServerHostSchema = z.string().superRefine((host, context) => {
+  const named = host.toLowerCase()
+  if (host.length <= 253 && EXACT_HOST.test(host) && !LOCAL_HOST_SUFFIXES.some((end) => named.endsWith(end))) return
+  context.addIssue({
+    code: z.ZodIssueCode.custom,
+    message: `agentPackageServers: ${JSON.stringify(host)} is not an exact host name. Write only the name, such as "pypi.org": no wildcard, scheme, port, path or user name, no IP address and no local name.`
+  })
+})
+
 // Same no-privileged-field discipline as every check field: an adopter's own
 // custom check whose failure only their own equivalent of the Principal can
 // clear declares this exactly like `test-plan` does in the core registry — see
@@ -494,6 +511,9 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // Whether a role that runs commands may listen on this machine's ports and connect to them. Absent means off.
   // It widens what an agent reaches, so it is read only through `loadTrustAnchorConfig` (the default branch).
   agentLocalPorts: z.boolean().optional(),
+  // Package servers a role that runs commands may reach beside its own hosts, as exact host names. It widens what
+  // an agent reaches, so it is read only through `loadTrustAnchorConfig` (the default branch).
+  agentPackageServers: z.array(PackageServerHostSchema).optional(),
   // Which severities block is repository policy — two separate thresholds,
   // one per review role's own ordered
   // severity scale (`@attalabs/process-vinaya`'s `CODE_REVIEW_SEVERITY_ORDER`/
@@ -869,6 +889,14 @@ export function resolveFactoryMode(config: VinayaSectionConfig | null): boolean 
 /** The scope-boundary mode: `record` only when the key says so, `refuse` when the key or the configuration is absent. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`. */
 export function resolveScopeBoundary(config: VinayaSectionConfig | null): 'refuse' | 'record' {
   return config?.scopeBoundary === 'record' ? 'record' : 'refuse'
+}
+
+/**
+ * The package servers a repository adds, in lower case and each once; none when the key or the configuration is
+ * absent. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`.
+ */
+export function resolveAgentPackageServers(config: VinayaSectionConfig | null): string[] {
+  return [...new Set((config?.agentPackageServers ?? []).map((host) => host.toLowerCase()))]
 }
 
 /** Whether agents may use local ports: on only for `true`. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`. */

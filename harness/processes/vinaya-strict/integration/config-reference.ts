@@ -1104,6 +1104,18 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "agentLocalPorts": true }`
   },
   {
+    key: 'agentPackageServers',
+    type: 'string[] (optional)',
+    semantics: [
+      "The project's own package servers. To add one, write its exact host name in this list: no wildcard, scheme, port, path or user name, no IP address and no local name, each of which is refused. In a task run, a role that runs commands may then reach these hosts beside its own, on Claude Code and on Codex. Absent means none. Read from the default branch's configuration only, so a pull request cannot add a server for itself; a configuration that cannot be read adds none.",
+      'PyPI needs `pypi.org` and `files.pythonhosted.org`, both. Maven Central needs `repo.maven.apache.org`. The Gradle wrapper needs `services.gradle.org`, `github.com` and `release-assets.githubusercontent.com`. A plugin from the Gradle plugin server needs `plugins.gradle.org` and `plugins-artifacts.gradle.org`.',
+      "With servers listed, `pip`, Maven and Gradle keep their downloads in the role's scratch folder. Maven works on Claude Code from version 3.9 on, and not when the run's folder has a space in its path. Neither Maven nor Gradle works on Codex yet. On macOS Gradle also needs `agentLocalPorts`, because it opens a port of its own on this machine before it does anything.",
+      'A listed server can also receive what an agent can read, including a password a package tool saved in your home folder, such as in `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, `~/.pypirc` or `pip.conf`, so list only servers you trust with that.',
+      'Reviewers, evaluation trials, plan reviews, the Council and the older role dispatch never get the list.'
+    ],
+    example: `{ "agentPackageServers": ["pypi.org", "files.pythonhosted.org"] }`
+  },
+  {
     key: 'runtimeDir',
     type: 'string (optional)',
     semantics: [
