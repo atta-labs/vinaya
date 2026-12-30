@@ -2395,9 +2395,12 @@ ${GATE_TRIGGER_NOTE}`
 // GitHub login belongs in every adopter's committed CODEOWNERS file would
 // repeat that mistake in a more visible, harder-to-miss place. The
 // adopter's own login(s) are theirs to choose.
+/** The CODEOWNERS line that covers Vinaya's workflow files; the login is the team's to fill in. */
+export const CODEOWNERS_LINE = '/.github/workflows/** @your-github-login'
+
 const CODEOWNERS_NOTE = `Recommended: require review on vinaya's own workflow files.
 
-  echo '/.github/workflows/** @your-github-login' >> .github/CODEOWNERS
+  echo '${CODEOWNERS_LINE}' >> .github/CODEOWNERS
 
 Then add this key to the JSON in the branch-protection command above, inside
 "required_pull_request_reviews" (with a comma between it and the key already there):

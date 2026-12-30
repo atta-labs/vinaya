@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -40,6 +41,14 @@ import {
 } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { runInit } from '../src/commands/init.js'
+import type { UpgradeDeps } from '../src/commands/upgrade.js'
+import { runUpgrade } from '../src/commands/upgrade.js'
+import {
+  customHooksPath,
+  readCoreHooksPath,
+  resolveHookDir,
+  setCoreHooksPath
+} from '@harness/kernel/connectors/git/detect.js'
 import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
 import { LEGACY_PACKAGES_FILE } from '@harness/workflow/tools/legacy-paths'
 import {
@@ -2779,5 +2788,209 @@ describe('readLocalFindings', () => {
       expect(next).toBeGreaterThanOrEqual(0)
       at = next + 1
     }
+  })
+})
+
+describe('vinaya doctor — hooks in the untracked folder: only advice that works', () => {
+  const OWN_LINE = 'echo own >> "$HOOK_LOG"'
+  let tools: string
+  let hookLog: string
+
+  beforeEach(() => {
+    tools = mkdtempSync(join(tmpdir(), 'vinaya-doctor-tools-'))
+    hookLog = join(tools, 'ran.log')
+    // The managed blocks run the published CLI through `npx`; this stand-in records that they ran.
+    writeFileSync(join(tools, 'npx'), '#!/bin/sh\necho vinaya >> "$HOOK_LOG"\n', { mode: 0o755 })
+    gitRepo(root)
+    git(root, ['add', 'README.md'])
+    git(root, ['commit', '-q', '-m', 'Chore: initial commit'])
+  })
+
+  afterEach(() => {
+    rmSync(tools, { recursive: true, force: true })
+  })
+
+  function gitRepo(dir: string): void {
+    git(dir, ['init', '-q', '-b', 'main'])
+    git(dir, ['config', 'user.email', 'test@example.com'])
+    git(dir, ['config', 'user.name', 'Test'])
+  }
+
+  /** The real hook-folder and hooks-path reads, against `dir`. */
+  const realInit = (dir: string): InitDeps =>
+    initDeps({
+      detectRepo: async () => ({ repoRoot: dir, owner: 'acme', repo: 'widget' }),
+      hookDirFor: resolveHookDir,
+      customHooksPath,
+      setHooksPath: setCoreHooksPath
+    })
+
+  const realUpgrade = (): UpgradeDeps => ({
+    detectRepo: async () => ({ repoRoot: root, owner: 'acme', repo: 'widget' }),
+    hookDirFor: resolveHookDir,
+    readHooksPath: readCoreHooksPath,
+    setHooksPath: setCoreHooksPath,
+    confirm: async () => true
+  })
+
+  const realHooks = { hookDirFor: resolveHookDir, readHooksPath: readCoreHooksPath }
+
+  async function installUntracked(args: string[] = []): Promise<void> {
+    await captureStdout(() => runInit(['--yes', ...args], initDeps({ hookDirFor: () => '.git/hooks' })))
+  }
+
+  function writeOwnHook(dir: string, name = 'pre-commit'): void {
+    writeFileSync(join(dir, '.git/hooks', name), `#!/usr/bin/env sh\n${OWN_LINE}\n`, { mode: 0o755 })
+  }
+
+  /** The project's own pre-commit hook first, then a real init, which adds Vinaya's block beside it. */
+  async function installBesideOwnHook(args: string[] = []): Promise<void> {
+    writeOwnHook(root)
+    await captureStdout(() => runInit(['--yes', ...args], realInit(root)))
+  }
+
+  async function hookFinding(): Promise<{ finding: Finding; rc: number }> {
+    let rc = -1
+    const out = await captureStdout(async () => {
+      rc = await runDoctor(['--json'], doctorDeps(realHooks))
+    })
+    const hooks = (JSON.parse(out).data.findings as Finding[]).filter(
+      (f) => f.check === 'hooks' && f.severity !== 'ok' && f.severity !== 'info'
+    )
+    expect(hooks).toHaveLength(1)
+    return { finding: hooks[0] as Finding, rc }
+  }
+
+  /** What one real commit in `dir` runs from its pre-commit hook. */
+  function commitRuns(dir: string): string[] {
+    rmSync(hookLog, { force: true })
+    writeFileSync(join(dir, 'change.txt'), `${Math.random()}\n`)
+    git(dir, ['add', 'change.txt'])
+    execFileSync('git', ['commit', '-q', '-m', 'Chore: change'], {
+      cwd: dir,
+      stdio: 'pipe',
+      env: { ...process.env, PATH: `${tools}:${process.env.PATH}`, HOOK_LOG: hookLog }
+    })
+    return readFileSync(hookLog, 'utf-8').trim().split('\n')
+  }
+
+  it("gives upgrade's own reason and the way out when upgrade would refuse the move", async () => {
+    await installBesideOwnHook(['--agents=claude'])
+
+    const { finding, rc } = await hookFinding()
+    expect(finding.severity).toBe('warn')
+    expect(rc).toBe(1)
+    expect(finding.message).toContain('have no hooks until')
+    expect(finding.message).not.toContain('Run `vinaya upgrade` to migrate')
+    expect(finding.message).toContain('into .vinaya/hooks/')
+    expect(finding.message).toContain('`vinaya init --agents=claude`')
+
+    const upgrade = await captureStdout(() => runUpgrade(['--yes'], realUpgrade()))
+    const reason = '.git/hooks/pre-commit carries your own lines alongside the managed block'
+    expect(upgrade).toContain(`skipped: ${reason}`)
+    expect(finding.message).toContain(reason)
+    expect(existsSync(join(root, '.vinaya/hooks/pre-commit'))).toBe(false)
+  })
+
+  it('way out: the hook with the own line moved into the tracked folder, then upgrade migrates and the line still runs', async () => {
+    await installBesideOwnHook()
+    const { finding } = await hookFinding()
+    expect(finding.message).toContain('into .vinaya/hooks/')
+
+    expect(finding.message).toContain('the whole file')
+
+    const raw = join(root, '.git/hooks/pre-commit')
+    mkdirSync(join(root, '.vinaya/hooks'), { recursive: true })
+    renameSync(raw, join(root, '.vinaya/hooks/pre-commit'))
+
+    await captureStdout(async () => {
+      expect(await runUpgrade(['--yes'], realUpgrade())).toBe(0)
+    })
+
+    expect(await readCoreHooksPath(root)).toBe('.vinaya/hooks')
+    expect(existsSync(raw)).toBe(false)
+    // `pre-commit` and `commit-msg` each run Vinaya once.
+    expect(commitRuns(root).sort()).toEqual(['own', 'vinaya', 'vinaya'])
+  })
+
+  it("way out: in a fresh clone the project's own hook first, then the printed init, and both run", async () => {
+    await installBesideOwnHook(['--agents=claude'])
+    const { finding } = await hookFinding()
+    const printed = /`vinaya init (--agents=[\w,-]+)`/.exec(finding.message)?.[1]
+    expect(printed).toBe('--agents=claude')
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-q', '-m', 'Chore: install Vinaya', '--no-verify'])
+
+    const clone = join(tools, 'clone')
+    git(root, ['clone', '-q', root, clone])
+    git(clone, ['config', 'user.email', 'test@example.com'])
+    git(clone, ['config', 'user.name', 'Test'])
+    writeOwnHook(clone)
+
+    await captureStdout(async () => {
+      expect(await runInit(['--yes', printed as string], realInit(clone))).toBe(0)
+    })
+
+    expect(await readCoreHooksPath(clone)).toBeNull()
+    expect(commitRuns(clone).sort()).toEqual(['own', 'vinaya', 'vinaya'])
+    expect(JSON.parse(readFileSync(join(clone, CONFIG_PATH), 'utf-8')).managed.agents).toEqual(['claude'])
+  })
+
+  it("keeps today's advice when the hooks hold only Vinaya's blocks, at the same severity and exit code", async () => {
+    await installUntracked()
+    const movable = await hookFinding()
+    expect(movable.finding.message).toBe(
+      "this repo's ring 0 is installed at .git/hooks, which git does not track — teammates, fresh clones " +
+        'and their worktrees have no hooks until they run `vinaya init` or `vinaya upgrade`. ' +
+        'Run `vinaya upgrade` to migrate hooks to the tracked .vinaya/hooks directory.'
+    )
+
+    writeOwnHook(root, 'post-checkout')
+    const refused = await hookFinding()
+    expect([movable.finding.severity, movable.rc]).toEqual(['warn', 1])
+    expect([refused.finding.severity, refused.rc]).toEqual(['warn', 1])
+  })
+
+  it('upgrade is not undone when its own write changes the reason doctor gives', async () => {
+    await installUntracked()
+    // An install from before the commit-msg hook was recorded, beside a commit-msg hook of the project's own:
+    // upgrade appends Vinaya's block to it, so the reason goes from "a raw hook" to "your own lines".
+    const config = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
+    config.managed.blocks = config.managed.blocks.filter((b: { marker: string }) => b.marker !== 'commit-msg')
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(config, null, 2)}\n`)
+    writeOwnHook(root, 'commit-msg')
+
+    await captureStdout(async () => {
+      expect(await runUpgrade(['--yes'], realUpgrade())).toBe(0)
+    })
+    expect(readFileSync(join(root, '.git/hooks/commit-msg'), 'utf-8')).toContain('vinaya:managed:commit-msg')
+  })
+})
+
+describe('vinaya doctor — the code owners line', () => {
+  const LINE = '/.github/workflows/** @your-github-login'
+
+  async function codeowners(): Promise<Finding | undefined> {
+    return (await runDoctorJson()).findings.find((f) => f.check === 'codeowners')
+  }
+
+  it('with no CODEOWNERS file, prints the line init prints and calls it the team choice', async () => {
+    const printed = await captureStdout(() => runInit(['--dry-run', '--diff'], initDeps()))
+    expect(printed).toContain(`echo '${LINE}' >> .github/CODEOWNERS`)
+
+    const finding = await codeowners()
+    expect(finding?.severity).toBe('info')
+    expect(finding?.message).toContain(`\`${LINE}\``)
+    expect(finding?.message).toContain("your team's own choice")
+  })
+
+  it('with a CODEOWNERS file that leaves out the workflow folder, prints the same line', async () => {
+    mkdirSync(join(root, '.github'), { recursive: true })
+    writeFileSync(join(root, '.github', 'CODEOWNERS'), '*.md @docs-team\n')
+
+    const finding = await codeowners()
+    expect(finding?.severity).toBe('warn')
+    expect(finding?.message).toContain(`\`${LINE}\``)
+    expect(finding?.message).toContain("your team's own choice")
   })
 })

@@ -43,6 +43,7 @@ import {
 import {
   buildInitOps,
   CHECKS_FOLDER_PLACEHOLDER_PATH,
+  CODEOWNERS_LINE,
   CLAUDE_POINTER_PATH,
   CONFIG_PATH,
   DOCTRINE_POINTER_PATH,
@@ -141,6 +142,7 @@ import {
   resolveManagedBlockPath
 } from '@harness/kernel/gates/ops.js'
 import { packageRoot } from '../lib/package-root.js'
+import { planHookRouting, UNTRACKED_HOOKS_WARNING } from './upgrade.js'
 import { probeClaudeSandboxOnHost } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import { realConfinementPlatformDeps } from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
 import {
@@ -766,7 +768,8 @@ function diagnoseHookMerge(repoRoot: string, op: HookMergeOp): { findings: Findi
 async function diagnoseHookRouting(
   repoRoot: string,
   hookDir: HookDir,
-  readHooksPath: (repoRoot: string) => Promise<string | null>
+  readHooksPath: (repoRoot: string) => Promise<string | null>,
+  manifest: ManagedManifest
 ): Promise<Finding[]> {
   if (hookDir === TRACKED_HOOK_DIR) {
     const value = await readHooksPath(repoRoot)
@@ -808,14 +811,33 @@ async function diagnoseHookRouting(
   if (hookDir === '.git/hooks') {
     // Same predicate dispatch refuses on: a legacy install whose hooks are
     // missing or not executable is inert here, not merely untracked.
-    const gate = localGateControl(repoRoot, hookDir, await readHooksPath(repoRoot))
+    const value = await readHooksPath(repoRoot)
+    const gate = localGateControl(repoRoot, hookDir, value)
     if (!gate.active) return [error('hooks', `${gate.detail} ${gate.remedy}`)]
+    const clones = `${UNTRACKED_HOOKS_WARNING} — teammates, fresh clones and their worktrees have no hooks until`
+    // The question `upgrade` itself asks before it moves the hooks, so the advice cannot name a move it refuses.
+    const { blockedReason } = planHookRouting(repoRoot, manifest, hookDir, value)
+    if (blockedReason === null) {
+      return [
+        warn(
+          'hooks',
+          `${clones} they run \`vinaya init\` or \`vinaya upgrade\`. ` +
+            `Run \`vinaya upgrade\` to migrate hooks to the tracked ${TRACKED_HOOK_DIR} directory.`
+        )
+      ]
+    }
+    // Without the recorded selection, `init` installs for every agent and writes that into the clone's configuration.
+    const agents = [...resolveAgentVendors(manifest)].sort().join(',') || 'none'
     return [
       warn(
         'hooks',
-        `this repo's ring 0 is installed at .git/hooks, which git does not track — teammates, fresh clones ` +
-          'and their worktrees have no hooks until they run `vinaya init` or `vinaya upgrade`. ' +
-          `Run \`vinaya upgrade\` to migrate hooks to the tracked ${TRACKED_HOOK_DIR} directory.`
+        `${clones} they are installed there. \`vinaya upgrade\` will not move them to the tracked ` +
+          `${TRACKED_HOOK_DIR} directory: ${blockedReason}. Either move your own hooks, and each hook file holding ` +
+          `your own lines (the whole file, not the lines alone), from .git/hooks into ${TRACKED_HOOK_DIR}/, run ` +
+          '`vinaya upgrade`, and commit the files it names; or keep this layout, and in each ' +
+          `fresh clone install your project's own hooks first and run \`vinaya init --agents=${agents}\` after that. ` +
+          `The order matters: in a clone with no active hook, init points git at ${TRACKED_HOOK_DIR}/, and hooks ` +
+          'installed in .git/hooks later never run.'
       )
     ]
   }
@@ -1359,8 +1381,9 @@ async function diagnoseGateTrigger(deps: DoctorDeps, repo: RepoInfo, config: Vin
 // class of mistake `principals`' hardcoded default already made once
 // (review-gate.ts's own module comment) would be worse here, since a wrong
 // login written into a committed, GitHub-visible file is harder to miss and
-// undo than an internal fallback. This only reports whether the ADOPTER'S
-// own coverage line exists, never suggests or writes one.
+// undo than an internal fallback. This reports whether the ADOPTER'S own
+// coverage line exists and prints the line `init` prints, with its placeholder
+// for the login; it never writes one.
 // ---------------------------------------------------------------------------
 /**
  * True only when `pattern` IS the workflows directory itself (however the
@@ -1376,12 +1399,16 @@ function coversWorkflowsDir(pattern: string): boolean {
   return bare === '.github/workflows' || bare === '/.github/workflows'
 }
 
+const CODEOWNERS_ADVICE =
+  `To cover them, add this line to .github/CODEOWNERS with your own login: \`${CODEOWNERS_LINE}\`. ` +
+  "Using it is your team's own choice."
+
 function diagnoseCodeowners(repoRoot: string): Finding {
   const path = join(repoRoot, '.github', 'CODEOWNERS')
   if (!existsSync(path)) {
     return info(
       'codeowners',
-      "no .github/CODEOWNERS — vinaya's workflow files have no required-review protection; see `vinaya init`'s printed recommendation."
+      `no .github/CODEOWNERS — vinaya's workflow files have no required-review protection. ${CODEOWNERS_ADVICE}`
     )
   }
   let body: string
@@ -1402,7 +1429,7 @@ function diagnoseCodeowners(repoRoot: string): Finding {
     ? info('codeowners', '.github/CODEOWNERS covers .github/workflows/**.')
     : warn(
         'codeowners',
-        '.github/CODEOWNERS exists but has no entry covering .github/workflows/** — workflow file edits can merge unreviewed.'
+        `.github/CODEOWNERS exists but has no entry covering .github/workflows/** — workflow file edits can merge unreviewed. ${CODEOWNERS_ADVICE}`
       )
 }
 
@@ -2091,7 +2118,7 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
           const install = diagnoseInstall(repo.repoRoot, ctx, manifest)
           findings.push(...install.findings)
           hasDrift = install.hasDrift
-          findings.push(...(await diagnoseHookRouting(repo.repoRoot, hookDir, localDeps.readHooksPath)))
+          findings.push(...(await diagnoseHookRouting(repo.repoRoot, hookDir, localDeps.readHooksPath, manifest)))
           findings.push(...diagnoseCustomChecks(repo.repoRoot, configRead.config))
           findings.push(...diagnoseDocOwnersHealth(repo.repoRoot))
           findings.push(diagnosePrincipals(configRead.config))

@@ -1333,7 +1333,13 @@ async function settleInterrupted(
   return null
 }
 
-const findingKey = (f: Finding): string => `${f.check}\u0000${f.severity}\u0000${f.message}`
+/** How doctor's warning about hooks in `.git/hooks` begins. What follows it depends on the files there. */
+export const UNTRACKED_HOOKS_WARNING = "this repo's ring 0 is installed at .git/hooks, which git does not track"
+
+// The untracked-hooks warning is one finding whatever it goes on to say: an upgrade that writes a block into a hook
+// of the project's own changes the reason it gives, and that is not a finding the upgrade added.
+const findingKey = (f: Finding): string =>
+  `${f.check}\u0000${f.severity}\u0000${f.message.startsWith(UNTRACKED_HOOKS_WARNING) ? UNTRACKED_HOOKS_WARNING : f.message}`
 
 /** The warnings and errors present after the writes beyond those present before, counting repeats. */
 export function newFindings(before: readonly Finding[], after: readonly Finding[]): Finding[] {
