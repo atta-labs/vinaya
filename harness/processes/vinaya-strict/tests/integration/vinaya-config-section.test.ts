@@ -37,7 +37,8 @@ const VINAYA_KEYS = [
   'prePush',
   'report',
   'decisionRecords',
-  'generatedOutputs'
+  'generatedOutputs',
+  'commits'
 ]
 
 describe("Vinaya's configuration section", () => {
@@ -82,8 +83,8 @@ describe("Vinaya's configuration section", () => {
     expect(isDefaultedAgentVendorPath('.gemini/commands/vinaya.toml', { agents: [] })).toBe(false)
   })
 
-  test('the machine-wide file may not set roles, principals, the release actor or tokens', () => {
-    expect(Object.keys(VINAYA_GLOBAL_ONLY_KEYS)).toEqual(['roles', 'principals', 'releaseActor', 'tokens'])
+  test('the machine-wide file may not set roles, principals, the release actor, tokens or commits', () => {
+    expect(Object.keys(VINAYA_GLOBAL_ONLY_KEYS)).toEqual(['roles', 'principals', 'releaseActor', 'tokens', 'commits'])
     expect(VINAYA_GLOBAL_ONLY_KEYS.principals.present({ principals: ['a'] })).toBe(true)
     expect(VINAYA_GLOBAL_ONLY_KEYS.principals.warning('/g.json')).toContain(
       '"principals" in the global config is ignored'

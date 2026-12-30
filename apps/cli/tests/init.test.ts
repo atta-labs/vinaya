@@ -459,6 +459,12 @@ describe('vinaya init', () => {
     }
   })
 
+  it('names `commits` in the closing notes for a project with a commit format of its own', async () => {
+    const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    const steps = out.slice(out.indexOf('What you do next, in order:'))
+    expect(steps).toContain('add it under `commits` in vinaya.config.json')
+  })
+
   it('names every file it writes, and stages each by its path, never a whole folder', async () => {
     const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
     expect(out).toContain(`  + ${CLAUDE_COMMAND_PATH}`)

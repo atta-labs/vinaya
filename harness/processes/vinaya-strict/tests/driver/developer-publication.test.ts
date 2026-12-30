@@ -115,6 +115,33 @@ describe('validateCommitHeader (O2)', () => {
   })
 })
 
+describe("validateCommitHeader with a project's own format", () => {
+  const format = { pattern: '^(feat|fix|chore): [a-z].*$', template: 'chore: {summary}' }
+
+  it('accepts a header that matches the pattern', () => {
+    expect(validateCommitHeader('chore: update the lockfile', format).ok).toBe(true)
+  })
+
+  it("refuses Vinaya's own format, naming the pattern and the example", () => {
+    const r = validateCommitHeader('Chore: Update the lockfile', format)
+    expect(r).toMatchObject({ ok: false, code: 'format' })
+    if (!r.ok) {
+      expect(r.reason).toContain(format.pattern)
+      expect(r.reason).toContain('chore: update the lockfile')
+    }
+  })
+
+  it('keeps the 72 characters, and every refusal names the declared format', () => {
+    const long = `chore: ${'x'.repeat(66)}`
+    expect(long.length).toBe(73)
+    expect(validateCommitHeader(long, format)).toMatchObject({ ok: false, code: 'too-long' })
+    for (const raw of [null, '', 'chore: a\nbody', long]) {
+      const r = validateCommitHeader(raw, format)
+      expect(r.ok ? '' : r.reason).toContain(format.pattern)
+    }
+  })
+})
+
 describe('checkPublicationPreconditions (O7)', () => {
   const ok = {
     worktreeBranch: 'task/t/1',

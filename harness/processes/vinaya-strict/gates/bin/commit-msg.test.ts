@@ -124,6 +124,18 @@ describe('vinaya commit-msg (Issue #63)', () => {
       return { stderr, code: Number(process.exitCode) }
     }
 
+    it('judges by the declared pattern, and refuses with the pattern and the filled-in template', () => {
+      writeFileSync(
+        join(repo, 'vinaya.config.json'),
+        JSON.stringify({ commits: { pattern: '^(feat|fix|chore): [a-z].*$', template: 'chore: {summary}' } })
+      )
+      expect(run('chore: update the lockfile\n')).toEqual({ stderr: '', code: 0 })
+      const refused = run('Chore: Update the lockfile\n')
+      expect(refused.code).toBe(1)
+      expect(refused.stderr).toContain('^(feat|fix|chore): [a-z].*$')
+      expect(refused.stderr).toContain('Example: chore: update the lockfile')
+    })
+
     it('accepts conventional messages with and without a merge in progress; refuses a merge message without one', () => {
       const merge = "Merge commit 'abc1234' into task/issue-1\n"
       expect(run('Fix(cli): Do the thing\n').code).toBe(0)

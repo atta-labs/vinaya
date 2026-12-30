@@ -1088,3 +1088,23 @@ describe('the shell rules a new Developer session is told', () => {
     for (const prompt of [first, sessionless, resumed]) expect(prompt).not.toContain('TMPDIR')
   })
 })
+
+describe("a project's own commit format", () => {
+  const format = { pattern: '^(feat|fix|chore): [a-z].*$', template: 'chore: {summary}' }
+
+  test('the first and a later turn state the pattern and the example', () => {
+    for (const prompt of [
+      developerPrompt('x', { ...FACTS, commitFormat: format }, {}),
+      developerPrompt('x', { ...ROUND2, commitFormat: format }, reviewResults, { resumeSessionId: SESSION })
+    ]) {
+      expect(prompt).toContain(format.pattern)
+      expect(prompt).toContain('chore: update the lockfile')
+      expect(prompt).toContain('replaces the default')
+    }
+  })
+
+  test('without the key the prompt is unchanged', () => {
+    expect(developerPrompt('x', { ...FACTS, commitFormat: null }, {})).toBe(developerPrompt('x', FACTS, {}))
+    expect(developerPrompt('x', FACTS, {})).not.toContain('Commit format:')
+  })
+})

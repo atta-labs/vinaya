@@ -53,7 +53,12 @@ import {
   assembleAndRenderBriefForIssue,
   fastForwardToRemoteIfSafe
 } from '../tools/task-contract/brief-assembly'
-import { briefMarkerFor, resolveNewestFrozenBrief } from '../tools/task-contract/brief-validation'
+import {
+  briefMarkerFor,
+  commitLine,
+  resolveNewestFrozenBrief,
+  VINAYA_COMMIT_SUMMARIES
+} from '../tools/task-contract/brief-validation'
 import { boundaryPinnedFiles } from '../tools/task-contract/issue-validation'
 import { readUnchangedRenames } from '../tools/task-contract/plan-repair'
 import {
@@ -365,6 +370,7 @@ import {
   loadConfig,
   loadTrustAnchorConfigOrThrow,
   loadTrustAnchorConfigStrict,
+  readRepoCommitFormat,
   resolveAgentLocalPorts,
   resolveRoundTests,
   resolveScopeBoundary,
@@ -4416,7 +4422,11 @@ export function engineLiveDevToolsContext(input: {
       round: input.round,
       helpers
     })
-    const result = await recovery.publishChanges('Fix(engine): Settle interrupted publication')
+    // The header passes the same judgement as a Developer's, so a project with its own format gets its own line.
+    const format = readRepoCommitFormat(input.worktreePath)
+    const result = await recovery.publishChanges(
+      (format && commitLine(format, VINAYA_COMMIT_SUMMARIES.settle)) || 'Fix(engine): Settle interrupted publication'
+    )
     if (!result.ok) throw new Error(`could not settle the interrupted publication of ${head}: ${result.error.output}`)
   }
   const buildTurnContext = (): DeveloperToolContext => {
@@ -5529,6 +5539,7 @@ export function liveDeveloperFacts(input: {
       scratch,
       // The agent's commands run as this process's children: in a Linux container on a Mac this reads `linux`.
       platform: process.platform,
+      commitFormat: readRepoCommitFormat(worktreePath),
       deliveredBriefHash,
       objectives: forge.resolveIssueObjectives(task),
       rulings,

@@ -31,7 +31,8 @@
     "missionControl",
     "council",
     "decisionRecords",
-    "generatedOutputs"
+    "generatedOutputs",
+    "commits"
   ],
   "files": {
     "vinaya.config.json": {

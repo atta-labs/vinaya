@@ -26,6 +26,7 @@ import {
   type PublicationCheckInput,
   validateCommitHeader
 } from '../driver/developer-publication.js'
+import { type CommitFormat, describeCommitFormat } from '@harness/workflow/tools/task-contract/brief-validation'
 import { isGitHubOutageText } from '../driver/round-assess.js'
 import {
   devToolError,
@@ -59,6 +60,8 @@ export type DeveloperDevToolDeps = {
   readPublicationCheckInput: () => PublicationCheckInput | Promise<PublicationCheckInput>
   /** Commit the worktree under the already-validated header and push; the protected-path and pre-push gates live inside this closure (the loop's real commit/push). */
   commitAndPush: (header: string) => Promise<DevToolResult<{ pushedHead: string; note?: string }>>
+  /** The project's own commit format, read at each publication; absent or `null` keeps Vinaya's format. */
+  commitFormat?: () => CommitFormat | null
   /** The driver's PR-body gate — validates a body before it is written to the forge. Async-tolerant: the loop's real gate runs `vinaya pr create`'s body checks. */
   validatePrBody: (body: string, title?: string) => BodyValidation | Promise<BodyValidation>
   /** Open the task's PR with an already-validated title/body. */
@@ -181,12 +184,15 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): Devel
     publishChanges: (header) =>
       publication('publish_changes', () =>
         gate('publish_changes', async () => {
-          const validated = validateCommitHeader(header)
+          const format = deps.commitFormat?.() ?? null
+          const validated = validateCommitHeader(header, format)
           if (!validated.ok) {
             return refuse(
               'commit-header',
               validated.reason,
-              'Rewrite the header as a single `Type(scope): Description` line.',
+              format
+                ? `Rewrite the header as a single line that follows ${describeCommitFormat(format)}.`
+                : 'Rewrite the header as a single `Type(scope): Description` line.',
               validated.code
             )
           }

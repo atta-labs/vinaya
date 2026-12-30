@@ -19,6 +19,14 @@ import { normalizeSpecPath } from '../../tools/reader-resolvable-prose'
 import { DOCTRINE_TREE } from '../../tools/doctrine/doctrine-map'
 import { isExactGeneratedOutputPath } from '../../tools/task-contract/generated-output'
 import {
+  commitLine,
+  commitLineMatches,
+  commitPatternIssue,
+  filledCommitLines,
+  VINAYA_COMMIT_SUMMARIES
+} from '../../tools/task-contract/brief-validation'
+import { COMMIT_HEADER_MAX_LENGTH } from '@harness/kernel/tools/tool-catalog.js'
+import {
   fetchFailureReason,
   GIT_IDENTITY_TIMEOUT_MS,
   isMissingFileError,
@@ -709,6 +717,13 @@ export const VINAYA_CONFIG_FRAGMENT = {
       'loop-scenario-baseline': z.array(GeneratedOutputPathSchema).min(1).optional()
     })
     .strict()
+    .optional(),
+  // A project's own commit format: the `commit-msg` hook, `publish_changes`, the Developer's prompt and Vinaya's
+  // own commits read it. Titles of Issues and pull requests keep Vinaya's format. The pair is checked together in
+  // `commitFormatFits`, below.
+  commits: z
+    .object({ pattern: z.string().min(1), template: z.string().min(1) })
+    .strict()
     .optional()
 }
 
@@ -759,6 +774,48 @@ function roundTestsNeedReadyTests(config: VinayaSectionConfig, ctx: z.Refinement
   })
 }
 
+/**
+ * `commits` must hold a valid expression, a one-line template with `{summary}` once, and a pair with which every one
+ * of Vinaya's own first lines matches and fits, so a run never meets a line that does not.
+ */
+function commitFormatFits(config: VinayaSectionConfig, ctx: z.RefinementCtx): void {
+  const format = config.commits
+  if (!format) return
+  const refuse = (key: 'pattern' | 'template', message: string): void =>
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['commits', key], message: `commits.${key} ${message}` })
+  let valid = true
+  try {
+    new RegExp(format.pattern)
+    const issue = commitPatternIssue(format.pattern)
+    if (issue !== null) {
+      refuse('pattern', issue)
+      valid = false
+    }
+  } catch (err) {
+    refuse('pattern', `is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`)
+    valid = false
+  }
+  if (format.template.split('{summary}').length !== 2 || /[\r\n]/.test(format.template)) {
+    refuse('template', 'must be one line that holds `{summary}` once')
+    valid = false
+  }
+  if (!valid) return
+  for (const summary of Object.values(VINAYA_COMMIT_SUMMARIES)) {
+    if (commitLine(format, summary) !== null) continue
+    const lines = filledCommitLines(format, summary)
+    const matching = lines.find((line) => commitLineMatches(format, line))
+    if (matching === undefined) {
+      refuse('pattern', `does not match "${lines[0]}", a line Vinaya writes from commits.template`)
+    } else {
+      refuse(
+        'template',
+        `makes "${matching}", a line Vinaya writes, ${matching.length} characters long; the limit is ${COMMIT_HEADER_MAX_LENGTH}`
+      )
+    }
+    return
+  }
+}
+
 // ── Keys the machine-wide file may not set ──────────────────────────────────
 
 /** Same reasoning as `globalChecksIgnoredWarning` — a trust decision must come from the reviewed, committed repo file, never a machine-wide personal config. */
@@ -779,6 +836,11 @@ export function globalReleaseActorIgnoredWarning(path: string): string {
 /** Same reasoning as `globalChecksIgnoredWarning` — `tokens.collect` decides what command runs on this turn, and that decision must come from the reviewed, committed repo file, never a machine-wide personal config. */
 export function globalTokensCollectIgnoredWarning(path: string): string {
   return `${path}: "tokens" in the global config is ignored — tokens.collect may only be declared from a repo-local vinaya.config.json.`
+}
+
+/** A commit format belongs to one project, so it is declared in that repository's file. */
+export function globalCommitsIgnoredWarning(path: string): string {
+  return `${path}: "commits" in the global config is ignored — a commit format may only be declared from a repo-local vinaya.config.json.`
 }
 
 // ── Resolvers ───────────────────────────────────────────────────────────────
@@ -1400,14 +1462,15 @@ export const VINAYA_GLOBAL_ONLY_KEYS = {
     present: (config) => Boolean(config.releaseActor),
     warning: globalReleaseActorIgnoredWarning
   },
-  tokens: { key: 'tokens', present: (config) => Boolean(config.tokens), warning: globalTokensCollectIgnoredWarning }
+  tokens: { key: 'tokens', present: (config) => Boolean(config.tokens), warning: globalTokensCollectIgnoredWarning },
+  commits: { key: 'commits', present: (config) => Boolean(config.commits), warning: globalCommitsIgnoredWarning }
 } satisfies Record<string, GlobalOnlyKey<VinayaSectionConfig>>
 
 /** Vinaya's process configuration section. */
 export const VINAYA_CONFIG_SECTION = {
   keys: Object.keys(VINAYA_CONFIG_FRAGMENT) as (keyof typeof VINAYA_CONFIG_FRAGMENT)[],
   fragment: VINAYA_CONFIG_FRAGMENT,
-  refinements: [decisionRecordsOutsideDoctrine, roundTestsNeedReadyTests],
+  refinements: [decisionRecordsOutsideDoctrine, roundTestsNeedReadyTests, commitFormatFits],
   globalOnlyKeys: Object.values(VINAYA_GLOBAL_ONLY_KEYS),
   resolvers: {
     resolveReleaseActor,
