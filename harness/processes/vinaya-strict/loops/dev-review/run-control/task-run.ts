@@ -90,6 +90,7 @@ import {
   resolveDispatchAuthorization as realResolveDispatchAuthorization,
   resolveModelForDispatch as realResolveModelForDispatch,
   runIssueWriteGate as realRunIssueWriteGate,
+  type ModelSource,
   type PrepareTaskResult
 } from '@harness/workflow/tools/task-contract/dispatch-task.js'
 
@@ -148,10 +149,9 @@ export function isAlreadyDispatchedError(err: unknown): boolean {
 /**
  * `model` — O1 (issue-661): an explicit model the operator names on the
  * command line. Wins over everything else; when absent, `runTask` resolves
- * the Issue's own "Suggested agent-class" rationale through
- * `resolveModelForDispatch` (the SAME class-to-model table `task dispatch`
- * already uses), and falls back to the vendor's own default when neither
- * yields one.
+ * the Issue's `**Model:**` line, then its agent-class, through
+ * `resolveModelForDispatch` (the SAME resolution `task dispatch` uses), and
+ * falls back to the vendor's own default when neither yields one.
  */
 export type RunTaskInput = ({ tranche: string; n: number } | { issue: number }) & {
   agent: AgentVendor
@@ -242,16 +242,16 @@ export type RunTaskDeps = {
    */
   stopHaltedDriver?: (task: number, escalationId: string) => boolean
   /**
-   * O1: the SAME class-to-model resolution `task dispatch` already uses
-   * (`dispatch-task.ts`'s `resolveModelForDispatch`) — an explicit model
-   * wins outright (never re-derived), absent that the Issue's own
-   * "Suggested agent-class" rationale resolves through this vendor's
-   * class-to-model table, `undefined` when neither yields one.
+   * The SAME model resolution `task dispatch` uses (`dispatch-task.ts`'s
+   * `resolveModelForDispatch`): the explicit model, else the Issue's
+   * `**Model:**` line, else its agent-class, else `undefined`. `report`
+   * receives which of these it was.
    */
   resolveModelForDispatch: (
     agent: AgentVendor,
     issue: number,
-    explicitModel: string | undefined
+    explicitModel: string | undefined,
+    report?: (source: ModelSource) => void
   ) => string | undefined | Promise<string | undefined>
   /**
    * Assigns the task's Issue to the authenticated identity when it has no
@@ -479,16 +479,14 @@ export function taskLabelFor(input: RunTaskInput): string {
 }
 
 /**
- * O1 — the driver's first log line: which model this run resolved, and why
- * (Traps to avoid: an operator's stray env var must never silently win, so
- * this names the precedence that actually applied). Pure, so the three
- * shapes (explicit, class-mapped, absent) are fixture-tested with no
- * `console` capture.
+ * The driver's first log line: which model this run resolved, and where it comes from. The source is the
+ * resolver's own report, never read off the model's name.
  */
-export function describeModelResolution(explicitModel: string | undefined, resolvedModel: string | undefined): string {
-  if (explicitModel !== undefined) return `model ${explicitModel} (explicit --model)`
-  if (resolvedModel !== undefined) return `model ${resolvedModel} (Issue's suggested agent-class)`
-  return 'vendor default model (no --model given, no agent-class mapping for this vendor)'
+export function describeModelResolution(source: ModelSource, model: string | undefined): string {
+  if (source === 'command-line') return `model ${model} (explicit --model)`
+  if (source === 'model-line') return `model ${model} (the Issue's **Model:** line)`
+  if (source === 'agent-class') return `model ${model} (Issue's suggested agent-class)`
+  return "vendor default model (the agent's own default: no --model, Model line or agent-class mapping applies)"
 }
 
 /**
@@ -584,8 +582,16 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // O1: resolved once, right after the Issue number is known and before
   // anything else — logged as the very first line THIS invocation prints,
   // ahead of any line the Engine writes of its own.
-  const resolvedModel = await deps.resolveModelForDispatch(agent, issue, explicitModel)
-  console.error(`vinaya task run: ${taskLabel} — ${describeModelResolution(explicitModel, resolvedModel)}`)
+  // A refused model line throws here, before the Issue is assigned or the Engine started.
+  let reported: ModelSource | undefined
+  const resolvedModel = await deps.resolveModelForDispatch(agent, issue, explicitModel, (source) => {
+    reported = source
+  })
+  // A resolver that reports no source returns a name or nothing: the command line's, the class's, or none.
+  const modelSource =
+    reported ??
+    (explicitModel !== undefined ? 'command-line' : resolvedModel !== undefined ? 'agent-class' : 'agent-default')
+  console.error(`vinaya task run: ${taskLabel} — ${describeModelResolution(modelSource, resolvedModel)}`)
   const branch = deps.developerBranchFor(issue)
 
   // This check-then-act read has a real, accepted race window — two

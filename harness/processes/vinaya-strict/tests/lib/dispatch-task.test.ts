@@ -2431,3 +2431,78 @@ describe("a start's reads of its own Issue over a dropped connection", () => {
     }
   })
 })
+
+describe('a single start runs on the model its Issue names', () => {
+  const CLASS_HIGH = '**Suggested agent-class** — high — hard.'
+  const issueBody = (...header: string[]) => [...header, '', CLASS_HIGH].join('\n')
+  const NAMED = issueBody('**Agent:** claude', '**Model:** claude-sonnet-5-6')
+
+  async function resolver(body: string) {
+    const tracker = createMemoryTracker({ user: 'a-principal' })
+    await tracker.createTask({ title: 'task', body, labels: ['planned'] })
+    const ops = createDispatchTrackerOps(
+      async () => tracker,
+      (issue) => `memory-${issue}`
+    )
+    return createDispatchTrackerDeps(ops).resolveModelForDispatch
+  }
+
+  async function resolve(body: string, agent: 'claude' | 'codex', explicit?: string) {
+    let source: string | undefined
+    const model = await (await resolver(body))(agent, 1, explicit, (reported) => {
+      source = reported
+    })
+    return { model, source }
+  }
+
+  it("gives the Issue's model to a start on the agent it names, over the class", async () => {
+    expect(await resolve(NAMED, 'claude')).toEqual({ model: 'claude-sonnet-5-6', source: 'model-line' })
+  })
+
+  it('gives a codex start no Claude model', async () => {
+    expect(await resolve(NAMED, 'codex')).toEqual({ model: undefined, source: 'agent-default' })
+  })
+
+  it('gives a claude start no Codex model: the class picks', async () => {
+    const body = issueBody('**Agent:** codex', '**Model:** gpt-5.5')
+    expect(await resolve(body, 'claude')).toEqual({ model: 'opus', source: 'agent-class' })
+  })
+
+  it('keeps a model on the command line', async () => {
+    expect(await resolve(NAMED, 'claude', 'fable')).toEqual({ model: 'fable', source: 'command-line' })
+  })
+
+  it("picks the class's model, as before, when the Issue has no model line", async () => {
+    for (const body of [issueBody('**Agent:** claude'), issueBody()]) {
+      expect(await resolve(body, 'claude')).toEqual({ model: 'opus', source: 'agent-class' })
+    }
+  })
+
+  it.each([
+    ['begins with a dash', issueBody('**Agent:** claude', '**Model:** --dangerous'), 'claude'],
+    ['begins with a dash on the other agent', issueBody('**Agent:** codex', '**Model:** -m'), 'claude'],
+    ['holds a space', issueBody('**Agent:** claude', '**Model:** claude sonnet'), 'claude'],
+    ["names a Claude model for codex's header", issueBody('**Agent:** codex', '**Model:** claude-opus-5'), 'codex'],
+    ['names a Claude model for another start', issueBody('**Agent:** codex', '**Model:** sonnet'), 'claude']
+  ] as const)('refuses a model line that %s, naming the line', async (_name, body, agent) => {
+    await expect(resolve(body, agent)).rejects.toThrow(/Issue #1's `\*\*Model:\*\*` line \(".+"\) names a/)
+  })
+
+  it('posts no brief and starts no agent when a dispatch meets a refused model line', async () => {
+    let posted = false
+    await expect(
+      dispatchTask(
+        { tranche: 'plan-brief-v1', n: 1, agent: 'claude' },
+        postingDeps({
+          assembleAndRenderBrief: async () => ({ ok: true, brief: BRIEF_TEXT, issue: 1 }),
+          resolveModelForDispatch: await resolver(issueBody('**Agent:** claude', '**Model:** --dangerous')),
+          postMarkedComment: () => {
+            posted = true
+            return 'unused'
+          }
+        })
+      )
+    ).rejects.toThrow('("--dangerous") names a model that is not a plain model name')
+    expect(posted).toBe(false)
+  })
+})
