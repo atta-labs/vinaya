@@ -1292,7 +1292,8 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     // task 4 added is deleted outright (task-files-v1 6, O1/O2): telemetry
     // delivers live to a configured server destination now, so there is no
     // artifact left to export.
-    expect(occurrences(files, `${PUBLISHED_RUN} `)).toBe(14)
+    // One more is no job's own run: the command the waiting review gate tells a person to use.
+    expect(occurrences(files, `${PUBLISHED_RUN} `)).toBe(15)
     // …and none of them unpinned. An unpinned `npx` is NOT "latest". Where
     // the generated checks workflow carries an install step — only when the
     // adopter declares `ci.setup` — a repo carrying `@attalabs/vinaya` as a
@@ -1333,7 +1334,8 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     // workflow's evidence-fresh job writes its own and runs the check) plus
     // one hook — the "Export task-log artifact" step task-log-v1 task 4 added is
     // deleted outright (task-files-v1 6, O1/O2).
-    expect(specs).toHaveLength(15)
+    // One more is the command the waiting review gate tells a person to use.
+    expect(specs).toHaveLength(16)
     expect([...new Set(specs)]).toEqual([OWN_VERSION])
   })
 
@@ -1732,7 +1734,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     expect(occurrences(new Map([[REVIEW_WORKFLOW_PATH, review]]), 'name: vinaya review gate')).toBe(1)
   })
 
-  it('a pull request made by hand is told the command before the gate fails, and nothing else of the step moves', async () => {
+  it('the waiting gate says nothing was judged and what to do, and fails in the same cases as before', async () => {
     for (const vendored of [false, true]) {
       rmSync(root, { recursive: true, force: true })
       mkdirSync(root, { recursive: true })
@@ -1746,8 +1748,44 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
       const step = job?.steps.find((s) => s.name === 'Require a verdict or waiver before building')
       const run = step?.run ?? ''
 
-      expect(run).toContain("gets its two reviews with 'vinaya vibe ship'")
-      expect(run.indexOf('vinaya vibe ship')).toBeLessThan(run.indexOf('exit 1'))
+      const runStep = (comments: string[], labels: string[]) => {
+        const raw = join(root, 'runner-temp', 'vinaya-forge-snapshot', 'raw')
+        mkdirSync(raw, { recursive: true })
+        writeFileSync(join(raw, 'pull-comments.json'), JSON.stringify([comments.map((body) => ({ body }))]))
+        writeFileSync(join(raw, 'pull.json'), JSON.stringify({ labels: labels.map((name) => ({ name })) }))
+        // The shell flags the runner gives a `run:` step that names no shell.
+        return spawnSync('bash', ['-e', '-c', run], {
+          encoding: 'utf-8',
+          env: { ...process.env, RUNNER_TEMP: join(root, 'runner-temp'), PR_NUMBER: '7' }
+        })
+      }
+      const annotations = (output: string) => output.split('\n').filter((line) => line.startsWith('::error'))
+
+      const waiting = runStep(['Looks good to me.'], ['bug'])
+      expect(waiting.status).toBe(1)
+      const lines = annotations(`${waiting.stdout}\n${waiting.stderr}`)
+      expect(lines).toHaveLength(1)
+      const [line] = lines
+      expect(line).toStartWith('::error title=Waiting for review::')
+      const command = vendored ? 'bun apps/cli/src/index.ts vibe ship' : `${PUBLISHED_RUN} vibe ship`
+      for (const phrase of [
+        'No review has been posted on pull request #7 yet',
+        'nothing was judged and no fault was found',
+        "runs again by itself when Vinaya's reviewers post their verdicts",
+        "GitHub's own Approve button does not count",
+        command,
+        'a pull request of its own',
+        'a person listed under principals',
+        WAIVER_LABEL_REVIEW
+      ]) {
+        expect(line).toContain(phrase)
+      }
+
+      for (const passing of [runStep(['VERDICT: APPROVE'], []), runStep([], [WAIVER_LABEL_REVIEW])]) {
+        expect(passing.status).toBe(0)
+        expect(annotations(`${passing.stdout}\n${passing.stderr}`)).toEqual([])
+      }
+
       expect(run).toContain('if [ "$HAS_VERDICT" != "true" ] && [ "$HAS_WAIVER_LABEL" != "true" ]; then')
       expect(step?.if).toBeUndefined()
       expect(review.on).toEqual({

@@ -62,6 +62,52 @@ async function runCheck(
   return { exitCode, stderr }
 }
 
+describe('check-body-bare-digits (bin) — what the refusal tells the author', () => {
+  async function findings(body: string): Promise<{ exitCode: number; stderr: string; messages: string[] }> {
+    const ghDir = fakeGh('task/some-tranche/1', 'someone')
+    const { exitCode, stderr } = await runCheck({ PR_BODY: body, PR_NUMBER: undefined }, ghDir)
+    const messages = stderr
+      .split('\n')
+      .filter((line) => line.startsWith('{'))
+      .map((line) => (JSON.parse(line) as { message: string }).message)
+    return { exitCode, stderr, messages }
+  }
+
+  it('says what to do with a bare version number, why, and quotes the line', async () => {
+    const { exitCode, messages } = await findings('## Summary\n\nUpgrade to version 2.0.1 today.\n')
+    expect(exitCode).toBe(1)
+    expect(messages).toHaveLength(1)
+    const [message] = messages
+    expect(message).toStartWith('body-bare-digits: bare digit outside a fenced block, line 3:')
+    expect(message).toContain('must stand between backticks or in a code block')
+    expect(message).toContain('`1.2.3`')
+    expect(message).toContain('a number in running text cannot be checked by a machine')
+    expect(message).toContain('Upgrade to version 2.0.1 today.')
+  })
+
+  it('reports a line once, however many numbers it holds', async () => {
+    const one = await findings('## Summary\n\nRan 3 of 4 suites in 5 minutes.\n')
+    expect(one.messages).toHaveLength(1)
+    const two = await findings('## Summary\n\nRan 3 of 4 suites in 5 minutes.\nThen 6 of 7 in 8 more.\n')
+    expect(two.exitCode).toBe(1)
+    expect(two.messages).toHaveLength(2)
+    expect(two.messages[0]).toContain('line 3:')
+    expect(two.messages[1]).toContain('line 4:')
+  })
+
+  it('names a web address with digits as a case too', async () => {
+    const { exitCode, messages } = await findings('## Summary\n\nSee https://example.com/releases/42 first.\n')
+    expect(exitCode).toBe(1)
+    expect(messages[0]).toContain('web address')
+  })
+
+  it('passes and prints nothing when the same number stands between backticks', async () => {
+    const { exitCode, stderr } = await findings('## Summary\n\nUpgrade to version `2.0.1` today.\n')
+    expect(exitCode).toBe(0)
+    expect(stderr).toBe('')
+  })
+})
+
 describe('check-body-bare-digits (bin) — Changesets release-PR exemption', () => {
   it('refuses bare digits on an ordinary branch — the check still works normally', async () => {
     const ghDir = fakeGh('task/some-tranche/1', 'github-actions[bot]')
