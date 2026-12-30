@@ -2727,14 +2727,16 @@ it.skipIf(process.platform !== 'darwin')('macOS has the zsh that reads the gener
 describe.skipIf(!LIVE)('package servers in the live sandbox', () => {
   for (const found of PACKAGE_CASES) {
     const java = found.tool !== 'pip'
+    // Claude Code reads the file its launch names before each command; Codex has no such file.
+    const readsProxyFile = found.agent === 'claude'
     const missing = LIVE ? found.programs.filter((name) => !programRuns(name)) : []
     // GitHub's machines bring every program, so a missing one there fails; on a person's computer the case skips.
     const skipped = missing.length > 0 && process.env.GITHUB_ACTIONS !== 'true'
     if (skipped)
       console.warn(`package servers, ${found.tool}: skipped — ${missing.join(', ')} missing on this computer`)
     const runs = [
-      { name: 'listed', servers: found.servers, proxyFile: java },
-      { name: 'not listed', servers: found.others, proxyFile: java },
+      { name: 'listed', servers: found.servers, proxyFile: readsProxyFile },
+      { name: 'not listed', servers: found.others, proxyFile: readsProxyFile },
       // Java alone, with no generated file: it must fail, which shows the sandbox package's own helper is off.
       ...(java ? [{ name: 'listed, without the generated file', servers: found.servers, proxyFile: false }] : [])
     ]
@@ -2756,14 +2758,12 @@ describe.skipIf(!LIVE)('package servers in the live sandbox', () => {
             const cache = found.cache(session.launchEnv)
             expect(cache).toBeDefined()
             expect(existsSync(cache as string), `the cache must start empty: ${cache}`).toBe(false)
-            // Claude Code's own value, which turns the sandbox package's Java helper off; then, as Claude Code
-            // does before each command, the file the launch names.
-            const shell = java
-              ? [
-                  'export JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true',
-                  ...(run.proxyFile ? ['. "$CLAUDE_ENV_FILE"'] : [])
-                ]
-              : []
+            // For Java, Claude Code's own value, which turns the sandbox package's Java helper off; then, as Claude
+            // Code does before each command, the file the launch names.
+            const shell = [
+              ...(java ? ['export JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true'] : []),
+              ...(run.proxyFile ? ['. "$CLAUDE_ENV_FILE"'] : [])
+            ]
             const result = await downloading(session, [...shell, found.command].join('\n'))
             expect(result.output).not.toContain('srt-proxy-agent')
             if (run.servers === found.others) {
