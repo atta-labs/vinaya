@@ -366,6 +366,11 @@ export type TaskPicture = {
   terminalStage: TerminalStage | null
   /** Most recent emitted threshold for each warning, independent of feed retention. */
   silenceWarnings?: { amber?: number; dead?: number }
+  /**
+   * Set while no start of the task has been read and every record read of it arrived late: `session` when all of
+   * them are an agent session's own, else `work`. Absent once a start or a record that was not late is read.
+   */
+  lateOnly?: 'session' | 'work'
 }
 
 /** The append cursor and source record of a terminal line, with a stable identity for a clock line. */
@@ -477,7 +482,9 @@ export type Picture = {
    * merged or closed record, the other only an agent session's own records: a row of either would have no title, no
    * rounds and no pull request. A task joins `tasks` with all of it once a record that is not of its kind arrives. One
    * held with an end leaves an hour after it like any merged or closed task; of the session kind the newest
-   * `HELD_SESSION_TASKS_KEPT` are kept. Absent while none is held; never part of what the page receives.
+   * `HELD_SESSION_TASKS_KEPT` are kept. A task read only from records that arrived late, with no start and only its
+   * silence to give it a state, is held too; the newest `HELD_LATE_TASKS_KEPT` of those are kept. Absent while none is
+   * held; never part of what the page receives.
    */
   held?: Record<string, TaskPicture>
 }

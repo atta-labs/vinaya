@@ -355,3 +355,39 @@ describe("today's routes answer exactly as before beside the OpenTelemetry recor
     expect(counts).toEqual({ events: 2, rejected: 1, records: fixture.exports.length, refused: 1 })
   })
 })
+
+describe('the records route states when each record was received', () => {
+  const stubTime = async (repo: string) =>
+    runInDurableObject(stubFor(repo), (_instance: RepoLog, state) =>
+      state.storage.sql
+        .exec<{ seq: number; received_at: number }>('SELECT seq, received_at FROM otlp_records ORDER BY seq')
+        .toArray()
+        .map((row) => [row.seq, row.received_at])
+    )
+
+  it('gives each line the time of the request that stored it, kept through a resend and a run filter', async () => {
+    const repo = freshRepo()
+    const before = Date.now()
+    await postAll(repo)
+    const after = Date.now()
+    const { lines, response } = await readRecords(repo)
+    for (const line of lines) {
+      expect(Object.keys(line)).toEqual(['seq', 'kind', 'received_at', 'record'])
+      expect(line.received_at).toBeGreaterThanOrEqual(before)
+      expect(line.received_at).toBeLessThanOrEqual(after)
+    }
+    expect(lines.map((line) => [line.seq, line.received_at])).toEqual(await stubTime(repo))
+    expect(lines.map((line) => recordOf(line))).toEqual((fixture.exports as Export[]).map(capturedRecord))
+    expect(response.headers.get('vinaya-log-next-after')).toBe(String(lines.length))
+    expect(response.headers.get('vinaya-log-last-seq')).toBe(String(lines.length))
+
+    // A record stored long ago, as one stored before the route returned the time, keeps and states its own.
+    await runInDurableObject(stubFor(repo), (_instance: RepoLog, state) => {
+      state.storage.sql.exec('UPDATE otlp_records SET received_at = 1000')
+    })
+    await postAll(repo)
+    const again = await readRecords(repo, `?run=${encodeURIComponent(fixture.runId)}`)
+    expect(again.lines.map((line) => line.received_at)).toEqual(lines.map(() => 1000))
+    expect(again.lines.map((line) => line.record)).toEqual(lines.map((line) => line.record))
+  })
+})

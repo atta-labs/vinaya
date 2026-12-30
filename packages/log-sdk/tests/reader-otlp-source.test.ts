@@ -109,3 +109,31 @@ test('a source is foreign by default and its records are reported, whatever they
     (await createReader(createOtlpSource({ name: 'own', supply, foreign: false })).pull()).records[0]?.provenance
   ).toBe('governed')
 })
+
+test('a stated received time travels with its record, also one held behind a missing number', async () => {
+  const pages: OtlpPage[] = [
+    { documents: [logDocument(1), logDocument(3)], receivedTimes: [5_000, 7_000], cursor: '2' },
+    { documents: [logDocument(2)], receivedTimes: [9_000], cursor: '3' }
+  ]
+  const reader = createReader(
+    createOtlpSource({ name: 'tool', supply: async () => pages.shift() ?? { documents: [] } })
+  )
+  const times = async () => (await reader.pull()).records.map((r) => [r.seq, r.receivedTime])
+  expect(await times()).toEqual([[1, '5000000000']])
+  expect(await times()).toEqual([
+    [2, '9000000000'],
+    [3, '7000000000']
+  ])
+})
+
+test('without a received time, or with one that is no readable time, a record carries none', async () => {
+  const read = async (receivedTimes?: unknown[]) => {
+    const page: OtlpPage = { documents: [logDocument(0)], ...(receivedTimes ? { receivedTimes } : {}) }
+    return (await createReader(createOtlpSource({ name: 'tool', supply: async () => page })).pull()).records
+  }
+  const plain = await read()
+  expect(plain[0]).not.toHaveProperty('receivedTime')
+  for (const value of [undefined, null, '5000', 0, -1, 1.5, Number.NaN, {}]) {
+    expect(await read([value])).toStrictEqual(plain)
+  }
+})

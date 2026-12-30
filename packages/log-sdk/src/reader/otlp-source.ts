@@ -3,7 +3,15 @@ import type { OtelRecord } from './records.js'
 import type { RecordSource, SourceProblem } from './source.js'
 
 /** What a caller's supplier hands back: OTLP JSON documents (parsed, or as JSON text) after a cursor, and the cursor to read on from. */
-export type OtlpPage = { documents: readonly unknown[]; cursor?: string | undefined }
+export type OtlpPage = {
+  documents: readonly unknown[]
+  cursor?: string | undefined
+  /**
+   * When a server received each document, in milliseconds since the epoch, at the document's own index. Left out,
+   * or holding anything but a positive whole number at an index, that document's records carry no received time.
+   */
+  receivedTimes?: readonly unknown[] | undefined
+}
 
 /** The caller's way to reach an OpenTelemetry source: a file, a query interface or a server of any tool. */
 export type OtlpSupplier = (cursor: string | undefined) => Promise<OtlpPage>
@@ -18,6 +26,12 @@ export type OtlpSourceOptions = {
    */
   foreign?: boolean
   home?: string
+}
+
+/** A supplier's received time as decimal nanoseconds; `null` for a value that is no readable time. */
+function receivedNanos(value: unknown): string | null {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) return null
+  return (BigInt(value) * 1_000_000n).toString()
 }
 
 /**
@@ -62,7 +76,8 @@ export function createOtlpSource(options: OtlpSourceOptions): RecordSource {
           })
           return
         }
-        records.push(...found)
+        const receivedTime = receivedNanos(page.receivedTimes?.[index])
+        records.push(...(receivedTime === null ? found : found.map((record) => ({ ...record, receivedTime }))))
       })
       return { records, problems, position: page.cursor ?? position }
     }

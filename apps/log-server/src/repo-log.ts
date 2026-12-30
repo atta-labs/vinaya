@@ -371,23 +371,25 @@ export class RepoLog extends DurableObject<Env> {
     const run = url.searchParams.get('run')
     if (run === '') return jsonError(400, 'run must be a run id when present')
 
-    type Row = { seq: number; kind: string; line: string }
+    type Row = { seq: number; kind: string; received_at: number; line: string }
     const rows = (
       run === null
         ? this.sql.exec<Row>(
-            'SELECT seq, kind, line FROM otlp_records WHERE seq > ? ORDER BY seq LIMIT ?',
+            'SELECT seq, kind, received_at, line FROM otlp_records WHERE seq > ? ORDER BY seq LIMIT ?',
             after,
             limit
           )
         : this.sql.exec<Row>(
-            'SELECT seq, kind, line FROM otlp_records WHERE trace_id = ? AND seq > ? ORDER BY seq LIMIT ?',
+            'SELECT seq, kind, received_at, line FROM otlp_records WHERE trace_id = ? AND seq > ? ORDER BY seq LIMIT ?',
             runTraceId(run),
             after,
             limit
           )
     ).toArray()
 
-    const body = rows.map((row) => `${recordLine(Number(row.seq), row.kind, row.line)}\n`).join('')
+    const body = rows
+      .map((row) => `${recordLine(Number(row.seq), row.kind, row.line, Number(row.received_at))}\n`)
+      .join('')
     const last = rows[rows.length - 1]
     const nextAfter = last === undefined ? after : Number(last.seq)
 

@@ -11,7 +11,8 @@
  *
  * It reads only the Log. A task enters the picture with a record of a run that
  * names its task; one known only from its end, or only from an agent session's
- * own records, is held off the board (`Picture.held`).
+ * own records, is held off the board (`Picture.held`), as is one known only
+ * from records that arrived late and that only silence would put in a state.
  */
 
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, spanName } from '@attalabs/vinaya-log-sdk/catalogue'
@@ -792,6 +793,9 @@ export const LEFT_RUNS_KEPT = 500
 /** The most tasks known only from an agent session's own records it holds off the board, the longest silent dropped first. */
 export const HELD_SESSION_TASKS_KEPT = 100
 
+/** The most tasks known only from records that arrived late it holds off the board, the longest silent dropped first. */
+export const HELD_LATE_TASKS_KEPT = 500
+
 /** Every run of a task on the board, and the latest `LEFT_RUNS_KEPT` runs of tasks that left it. */
 function boundedLoops(loops: Picture['loops'], tasks: readonly { task: number }[]): Picture['loops'] {
   const onBoard = new Set(tasks.map((t) => t.task))
@@ -939,7 +943,35 @@ function taskOfRecord(picture: Picture, record: OtelRecord): number | null {
     }
     return Number(match[2])
   }
-  return picture.loops[record.traceId] ?? null
+  return picture.loops[record.traceId] ?? lateHeldTaskOfRun(picture.held, record.traceId)
+}
+
+/** The task held for its late records that was read on this run: such a task is in no `loops` entry. */
+function lateHeldTaskOfRun(held: Picture['held'], traceId: string): number | null {
+  if (held === undefined || traceId === '') return null
+  return Object.values(held).find((t) => t.lateOnly !== undefined && t.loopIds.includes(traceId))?.task ?? null
+}
+
+/**
+ * Whether the server received the record more than `deadMs` after it was made. A record with no readable time of
+ * its own, or none of its receipt, is not late.
+ */
+function arrivedLate(record: OtelRecord, deadMs: number): boolean {
+  const made = nanosToMs(record.time)
+  const received = nanosToMs(record.receivedTime ?? null)
+  return made !== null && received !== null && received - made > deadMs
+}
+
+/** Whether nothing but its silence puts the task in a state at `now`: with no silence allowed it reads presumed dead. */
+function silenceDecides(task: TaskPicture, now: number | null): boolean {
+  return standingOf(task, now, { quietMs: 0, deadMs: 0 }).state === 'presumed_dead'
+}
+
+/** What `lateOnly` is after this record; `before` is the task as it stood, absent for one not yet read. */
+function lateOnlyAfter(before: TaskPicture | undefined, record: OtelRecord, deadMs: number): TaskPicture['lateOnly'] {
+  if (record.name === E.runStarted || !arrivedLate(record, deadMs)) return undefined
+  if (before !== undefined && before.lateOnly === undefined) return undefined
+  return before?.lateOnly === 'work' || !isSessionRecord(record) ? 'work' : 'session'
 }
 
 /** Whether the record belongs to vibe work: its run's flow, or the workflow its session was marked with. */
@@ -1891,16 +1923,19 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   // A run whose task already left the picture stays gone: its later records (the exit written just after the merge, a
   // span delivered late, its own start read after its end) never bring the task back without its end. A new run of
   // the task, on its own trace, starts it again.
-  if (known === undefined && record.traceId !== '' && read.loops[record.traceId] === id) {
+  const held = known === undefined ? read.held?.[String(id)] : undefined
+  if (known === undefined && held === undefined && record.traceId !== '' && read.loops[record.traceId] === id) {
     return read
   }
   // Two kinds of task add no row, since it would have no title, no rounds and no pull request: one the picture holds
   // only a merged or closed record of, and one it holds only an agent session's own records of. Each is held off the
   // board, all of it read, until a record that is not of its kind arrives.
-  const held = known === undefined ? read.held?.[String(id)] : undefined
   const heldEnded = held === undefined ? null : held.signals.change !== null
   const endRecord = record.name === E.changeMerged || record.name === E.changeClosed
-  const holds = known === undefined && (endRecord ? heldEnded !== false : isSessionRecord(record) && heldEnded !== true)
+  // A task held for late work records is not one known only from its session.
+  const heldSessionOnly = held === undefined || (heldEnded === false && held.lateOnly !== 'work')
+  const holds = known === undefined && (endRecord ? heldEnded !== false : isSessionRecord(record) && heldSessionOnly)
+  const lateOnly = lateOnlyAfter(known ?? held, record, read.silence?.deadMs ?? DEFAULT_SILENCE.deadMs)
   let task = known ?? held ?? newTask(id, event.receivedAt)
   // A run started on another trace begins the task over. A vibe task's review and session runs are traces of one task,
   // so a start of either joins what the other recorded (its pull request, its merge) and never begins it over.
@@ -1919,6 +1954,8 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   const swept = isSweptSessionEnd(record)
   const wasReady = isReady(task)
   if (!swept) task = withReadyRound(readOtelRecord(task, record, event))
+  const { lateOnly: _before, ...unmarked } = task
+  task = { ...unmarked, ...(lateOnly === undefined ? {} : { lateOnly }) }
   task = { ...task, lastSign: Math.max(task.lastSign, event.receivedAt) }
   if (!swept) {
     task = withReadyTime(task, wasReady, record, event)
@@ -1930,7 +1967,14 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   const settled = settle(task, read.now, read.silence, read.timeZone)
   const left = hasLeft(settled, read.now)
   const others = withoutHeld(read.held, id)
-  if (holds && !left) return { ...read, held: boundedHeld({ ...others, [String(id)]: settled }) }
+  // A third kind is held whether or not it was on the board: only late records and no start, with nothing but its
+  // silence to put it in a state. A task that leaves the board for it gives up its runs, so it can come back.
+  const waitsOnSilence = settled.lateOnly !== undefined && silenceDecides(settled, read.now)
+  if ((holds || waitsOnSilence) && !left) {
+    const tasks = known === undefined ? read.tasks : read.tasks.filter((t) => t.task !== id)
+    const loops = known === undefined ? read.loops : withoutLoops(read.loops, settled.loopIds)
+    return { ...read, tasks, loops, held: boundedHeld({ ...others, [String(id)]: settled }) }
+  }
   // The record's run belongs to the task; a task that was held also keeps the runs its held end was read on.
   const loops = withLoops(read.loops, held === undefined ? [record.traceId] : task.loopIds, id)
   const rest = read.tasks.filter((t) => t.task !== id)
@@ -1951,13 +1995,30 @@ function withoutHeld(held: Picture['held'], id: number): Picture['held'] {
   return Object.keys(rest).length > 0 ? rest : undefined
 }
 
-/** The held tasks, those known only from session records kept to the newest `HELD_SESSION_TASKS_KEPT` by last sign. */
+/**
+ * The held tasks without an end kept to the newest by last sign: `HELD_SESSION_TASKS_KEPT` of those known only from
+ * session records and, apart from them, `HELD_LATE_TASKS_KEPT` of those held for late work records.
+ */
 function boundedHeld(held: Record<string, TaskPicture>): Record<string, TaskPicture> {
-  const sessions = Object.entries(held).filter(([, task]) => task.signals.change === null)
-  if (sessions.length <= HELD_SESSION_TASKS_KEPT) return held
-  sessions.sort(([, a], [, b]) => a.lastSign - b.lastSign)
-  const dropped = new Set(sessions.slice(0, sessions.length - HELD_SESSION_TASKS_KEPT).map(([key]) => key))
+  const dropped = new Set<string>()
+  const open = Object.entries(held).filter(([, task]) => task.signals.change === null)
+  for (const [late, kept] of [
+    [false, HELD_SESSION_TASKS_KEPT],
+    [true, HELD_LATE_TASKS_KEPT]
+  ] as const) {
+    const kind = open.filter(([, task]) => (task.lateOnly === 'work') === late)
+    if (kind.length <= kept) continue
+    kind.sort(([, a], [, b]) => a.lastSign - b.lastSign)
+    for (const [key] of kind.slice(0, kind.length - kept)) dropped.add(key)
+  }
+  if (dropped.size === 0) return held
   return Object.fromEntries(Object.entries(held).filter(([key]) => !dropped.has(key)))
+}
+
+/** The loops map without the runs given; the same map when it holds none of them. */
+function withoutLoops(loops: Picture['loops'], traces: readonly string[]): Picture['loops'] {
+  if (!traces.some((trace) => trace in loops)) return loops
+  return Object.fromEntries(Object.entries(loops).filter(([trace]) => !traces.includes(trace)))
 }
 
 /** The loops map with each of the runs given belonging to the task; the same map when it already says so. */

@@ -59,7 +59,7 @@ function sequenceOf(document: string): number {
 }
 
 /** A records route over `documents`: the route's own answer shape, a record's position its place in the list. */
-function recordsRoute(documents: string[]) {
+function recordsRoute(documents: string[], receivedAt?: (record: string) => number) {
   const asked: number[] = []
   const fetchImpl: ServerFeedOptions['fetchImpl'] = async (url) => {
     const query = new URL(url).searchParams
@@ -74,7 +74,13 @@ function recordsRoute(documents: string[]) {
       ok: true,
       status: 200,
       headers: { get: (name) => headers[name] ?? null },
-      text: async () => page.map((record) => `{"record":${record}}\n`).join('')
+      text: async () =>
+        page
+          .map((record) => {
+            const received = receivedAt ? `"received_at":${receivedAt(record)},` : ''
+            return `{${received}"record":${record}}\n`
+          })
+          .join('')
     }
   }
   return { asked, fetchImpl }
@@ -90,10 +96,16 @@ const REPOSITORY: BrainRepository = {
 /** A service with no timers of its own, over a records route. */
 function serviceOver(
   documents: string[],
-  options: { stretch?: number; align?: number; keepLeft?: number; clock?: () => number } = {}
+  options: {
+    stretch?: number
+    align?: number
+    keepLeft?: number
+    clock?: () => number
+    receivedAt?: (record: string) => number
+  } = {}
 ) {
-  const route = recordsRoute(documents)
-  const { keepLeft, clock, ...feed } = options
+  const { keepLeft, clock, receivedAt, ...feed } = options
+  const route = recordsRoute(documents, receivedAt)
   const service = createPictureService({
     repositories: [REPOSITORY],
     ...(clock ? { clock } : {}),
@@ -175,5 +187,64 @@ describe('the tasks that left the board', () => {
     await service.start()
     expect(snapshot().picture.tasks).toEqual([])
     expect(snapshot()).not.toHaveProperty('left')
+  })
+})
+
+describe('records that reach the Log server late', () => {
+  const work = (log: LogHandle) => {
+    log.agent.sent({ seat: 'developer', round: 1 })
+    log.agent.returned({ outcome: 'done' })
+  }
+  const TIME = /([tT]imeUnixNano":")(\d+)/g
+  const madeAt = (document: string) => Math.max(...[...document.matchAll(TIME)].map((m) => Number(m[2]) / 1e6))
+  const anHourEarlier = (document: string) =>
+    document.replace(TIME, (_, key, nanos) => `${key}${BigInt(nanos) - BigInt(HOUR) * 1_000_000n}`)
+
+  /** Two finished tasks' records with no start, made an hour ago, and one running task's records. */
+  async function stretch() {
+    const finished = [...(await runOf(71, work)), ...(await runOf(72, work))]
+      .filter((document) => !document.includes('vinaya.run.started'))
+      .map(anHourEarlier)
+    const running = await runOf(73, work)
+    return [...finished, ...running]
+  }
+  const shown = async (receivedAt?: (record: string) => number) => {
+    const { service, snapshot } = serviceOver(await stretch(), receivedAt ? { receivedAt } : {})
+    await service.start()
+    return snapshot()
+      .picture.tasks.map((task) => [task.task, task.state])
+      .sort()
+  }
+
+  test('open no task: only the running one is on the board', async () => {
+    const now = Date.now()
+    expect(await shown((record) => Math.round(Math.max(madeAt(record), now - 60_000)))).toEqual([[73, 'running']])
+  })
+
+  test('that take a shown task off again send a whole snapshot', async () => {
+    const documents = (
+      await runOf(74, (log) => {
+        log.run.stopRuleMet({ rule: 'round_limit' })
+        log.round.started({ number: 2 })
+      })
+    ).filter((document) => !document.includes('vinaya.run.started'))
+    const growing = documents.slice(0, -1)
+    const { service, snapshot } = serviceOver(growing, { receivedAt: (record) => Math.round(madeAt(record)) + HOUR })
+    await service.start()
+    expect(snapshot().picture.tasks.map((task) => task.state)).toEqual(['stopped_itself'])
+    const events: string[] = []
+    service.subscribe((event) => events.push(event.type))
+    growing.push(...documents.slice(-1))
+    await service.poll()
+    expect(events).toContain('snapshot')
+    expect(snapshot().picture.tasks).toEqual([])
+  })
+
+  test('are read as before from a server that states no received time', async () => {
+    expect(await shown()).toEqual([
+      [71, 'presumed_dead'],
+      [72, 'presumed_dead'],
+      [73, 'running']
+    ])
   })
 })

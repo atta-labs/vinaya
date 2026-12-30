@@ -1499,6 +1499,7 @@ describe('the reading is bundlable', () => {
 describe('the records are the only reading', () => {
   it('the earlier event lines are not read: no line reading is exported and no stored-line type is imported', () => {
     expect(Object.keys(reading).sort()).toEqual([
+      'HELD_LATE_TASKS_KEPT',
       'HELD_SESSION_TASKS_KEPT',
       'LEFT_RUNS_KEPT',
       'permittedNarratable',
@@ -2951,5 +2952,157 @@ describe('the record reading — the end of a vibe review', () => {
       ...delivered(older).map((e) => ({ ...e, position: e.position + 1e7 }))
     ]
     expect(shown(read(after))).toEqual(stopped('what was under review changed'))
+  })
+})
+
+describe('the record reading — records that arrived late', () => {
+  const LATE = PRESUMED_DEAD_AFTER_MS + 1
+  const AFTER = T0 + PRESUMED_DEAD_AFTER_MS + MIN
+
+  /** The events as a server hands them: each received `delay` ms after it was made; with no `delay`, none stated. */
+  const received = (events: RecordEvent[], delay?: number): RecordEvent[] =>
+    delay === undefined
+      ? events
+      : events.map((event) => ({
+          ...event,
+          record: { ...event.record, receivedTime: String(BigInt(event.record.time) + BigInt(delay) * 1_000_000n) }
+        }))
+  const isStart = (event: RecordEvent) => event.record.name === E.runStarted
+  const after = (events: RecordEvent[], by: number) => events.map((e) => ({ ...e, position: e.position + by }))
+
+  /** A review and a round sent back, and whatever `more` writes, as the run's records: the start apart from the rest. */
+  async function stretch(task: number, more: (log: LogHandle) => void = () => {}) {
+    const { runId, log } = startRun(task)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    turn(log, 'code-reviewer', 1)
+    log.review.verdicts({
+      seats: [{ seat: 'code-reviewer', verdict: 'changes_requested' }],
+      blockingCount: 1,
+      findings: []
+    })
+    log.round.ended({ outcome: 'changes_requested' })
+    more(log)
+    const events = await recordsOf(runId)
+    return { start: events.filter(isStart), rest: events.filter((e) => !isStart(e)) }
+  }
+
+  it('keeps a task known only from late records off the board, when read and after its silence', async () => {
+    const { rest } = await stretch(601)
+    let picture = tick(emptyPicture(), T0).picture
+    for (const event of received(rest, LATE)) {
+      picture = reduceRecord(picture, event)
+      expect(picture.tasks).toEqual([])
+    }
+    expect(picture.loops).toEqual({})
+    const silent = tick(picture, AFTER)
+    expect(silent.picture.tasks).toEqual([])
+    expect(silent.changed).toEqual([])
+    expect(Object.keys(silent.picture.held ?? {})).toEqual(['601'])
+  })
+
+  it('reads a record received exactly the presumed-dead time after it was made as on time', async () => {
+    const { rest } = await stretch(602)
+    const picture = reduceAllRecords(emptyPicture(), received(rest, PRESUMED_DEAD_AFTER_MS))
+    expect(only(picture).lateOnly).toBeUndefined()
+  })
+
+  it('brings a held task on with everything read of it, at an on-time record or its start, however late', async () => {
+    const { start, rest } = await stretch(603)
+    const last = rest.at(-1) as RecordEvent
+    const earlier = rest.slice(0, -1)
+    const held = reduceAllRecords(tick(emptyPicture(), T0).picture, received(earlier, LATE))
+    expect(held.tasks).toEqual([])
+    const whole = only(reduceAllRecords(emptyPicture(), rest))
+
+    const onTime = only(reduceAllRecords(held, received([last], 0)))
+    expect(onTime.rounds).toEqual(whole.rounds)
+    expect(onTime.feed.map((line) => line.id)).toEqual(whole.feed.map((line) => line.id))
+
+    const started = reduceAllRecords(held, after(received(start, LATE), 1000))
+    expect(only(started).title).toBe('Task 603')
+    expect(only(started).rounds).toHaveLength(1)
+    expect(started.held).toBeUndefined()
+    expect(only(tick(started, AFTER).picture).state).toBe('presumed_dead')
+  })
+
+  it('reads a record that names no task into the held task its run belongs to', async () => {
+    const { rest } = await stretch(604)
+    const last = rest.at(-1) as RecordEvent
+    const held = reduceAllRecords(emptyPicture(), received(rest.slice(0, -1), LATE))
+    const { [A.workRef]: _ref, ...attributes } = last.record.attributes
+    const bare = { ...last, record: { ...last.record, attributes } }
+    expect(only(reduceAllRecords(held, received([bare], 0))).task).toBe(604)
+  })
+
+  it('brings a held task on when a late record gives it a state of its own', async () => {
+    const cases: [number, (log: LogHandle) => void, string][] = [
+      [611, (log) => log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' }), 'needs_you'],
+      [612, (log) => log.person.asked({ kind: 'strategy', key: 'q', why: 'escalation', startTime: T0 }), 'needs_you'],
+      [613, (log) => log.run.stopRuleMet({ rule: 'round_limit' }), 'stopped_itself'],
+      [614, (log) => log.run.exited({ kind: 'error', code: 1 }), 'needs_a_look'],
+      [
+        615,
+        (log) => {
+          passed(log)
+          log.run.ended({ outcome: 'ready' })
+        },
+        'ready_to_merge'
+      ],
+      [616, (log) => log.change.merged(), 'merged']
+    ]
+    for (const [task, more, state] of cases) {
+      const { rest } = await stretch(task, more)
+      const picture = reduceAllRecords(emptyPicture(), received(rest, LATE))
+      expect(only(picture)).toMatchObject({ task, state })
+      expect(only(picture).rounds).toHaveLength(1)
+      expect(picture.held).toBeUndefined()
+    }
+  })
+
+  it('takes a task off again when a late record ends its state, and brings it back on a later one', async () => {
+    const { runId, log } = startRun(620)
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'round_limit' })
+    log.round.started({ number: 2 })
+    turn(log, 'developer', 2)
+    const events = (await recordsOf(runId)).filter((e) => !isStart(e))
+    const [first, stop, ...rest] = events as [RecordEvent, RecordEvent, ...RecordEvent[]]
+    let picture = reduceAllRecords(emptyPicture(), received([first, stop], LATE))
+    expect(only(picture).state).toBe('stopped_itself')
+    picture = reduceAllRecords(picture, received(rest.slice(0, -1), LATE))
+    expect(picture.tasks).toEqual([])
+    expect(picture.loops).toEqual({})
+    picture = reduceAllRecords(picture, received(rest.slice(-1), 0))
+    expect(only(picture).rounds.map((r) => r.n)).toEqual([1, 2])
+  })
+
+  it('shows as before a task read from its start, one with an on-time record, and one with no received time', async () => {
+    const { start, rest } = await stretch(630)
+    for (const events of [
+      [...received(start, LATE), ...received(rest, LATE)],
+      [...received(rest.slice(0, 1), 0), ...received(rest.slice(1), LATE)],
+      rest
+    ]) {
+      const silent = tick(reduceAllRecords(emptyPicture(), events), AFTER)
+      expect(only(silent.picture).state).toBe('presumed_dead')
+    }
+  })
+
+  it('keeps a bounded number of tasks held for late records, the longest silent dropped first', async () => {
+    const { rest } = await stretch(640)
+    const [event] = received(rest, LATE) as [RecordEvent]
+    let picture = emptyPicture()
+    for (let i = 1; i <= reading.HELD_LATE_TASKS_KEPT + 2; i++) {
+      const record = {
+        ...event.record,
+        traceId: `late-trace-${i}`,
+        attributes: { ...event.record.attributes, [A.workRef]: String(i) }
+      }
+      picture = reduceRecord(picture, { position: i, receivedAt: T0 + i, record })
+    }
+    expect(Object.keys(picture.held ?? {})).toHaveLength(reading.HELD_LATE_TASKS_KEPT)
+    expect(picture.held?.['2']).toBeUndefined()
+    expect(picture.held?.['3']).toBeDefined()
   })
 })

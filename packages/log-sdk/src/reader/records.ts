@@ -32,6 +32,11 @@ export type OtelRecord = {
   provenance: RecordProvenance
   /** The name of the source the record came from. */
   source: string
+  /**
+   * When the server that holds the record received it, beside the record's own `time`; absent when the source
+   * states no readable received time. It is not part of the record's identity.
+   */
+  receivedTime?: string
 }
 
 /** The names of the events that start a span, whose span arrives later. */
