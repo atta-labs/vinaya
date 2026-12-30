@@ -142,6 +142,14 @@ export async function runEject(args: string[], deps: EjectDeps): Promise<number>
     return 1
   }
 
+  if (plan.unclear.length > 0) {
+    for (const p of plan.unclear) {
+      console.error(`Error: ${p} has unclear Vinaya marker lines — remove the extra marker lines by hand.`)
+    }
+    console.error('Nothing was removed.')
+    return 1
+  }
+
   process.stdout.write('vinaya eject — the full diff of every removal:\n\n')
   process.stdout.write(`${renderEjectDiff(plan)}\n`)
   if (unarm) {

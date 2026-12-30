@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -679,7 +679,305 @@ describe('remoteless graceful-skip (spec D3)', () => {
 })
 
 describe('never-clobber', () => {
-  it('appends to a pre-existing hook and REFUSES a foreign workflow + root AGENTS.md', async () => {
+  it('preserves the project hook refusal before running Vinaya', async () => {
+    const project = '#!/bin/sh\nprintf "Project ran\\n"\n[ "$1" = pass ]\n'
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit': project,
+      'commit-msg': project,
+      'pre-push': project
+    })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    for (const name of ['pre-commit', 'commit-msg', 'pre-push']) {
+      const refused = run(name, ['refuse'])
+      expect(refused.status).toBe(1)
+      expect(refused.stdout).toBe('Project ran\n')
+      const passed = run(name, ['pass'])
+      expect(passed.status).toBe(0)
+      expect(passed.stdout).toBe('Project ran\nVinaya ran\n')
+    }
+  })
+
+  it('keeps Bash pipefail from the interpreter line for both verdicts', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit':
+        '#!/usr/bin/env -S bash -o pipefail\nif [ "$1" = refuse ]; then false | true; else ! false | true; fi\n'
+    })
+    expect(run('pre-commit', ['refuse']).status).toBe(1)
+    expect(run('pre-commit', ['pass']).status).toBe(0)
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit', ['refuse'])).toMatchObject({ status: 1, stdout: '' })
+    expect(run('pre-commit', ['pass'])).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
+  })
+
+  it('keeps Bash ERR-trap inheritance inside a project function', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit': "#!/bin/bash -E\ntrap 'exit 7' ERR\nproject() { false; true; }\nproject\n"
+    })
+    expect(run('pre-commit').status).toBe(7)
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit')).toMatchObject({ status: 7, stdout: '' })
+  })
+
+  it.skipIf(!Bun.which('dash'))('uses a direct dash interpreter for the child', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', {
+      'pre-commit': `#!${Bun.which('dash')}\n[ -z "\${BASH_VERSION:-}" ]\n`
+    })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
+  })
+
+  // Asked of a real script: Linux hands `-o pipefail` to `sh` as one argument, which not every `sh` accepts.
+  const shHasPipefail = (() => {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-sh-pipefail-'))
+    const script = join(dir, 'probe')
+    writeFileSync(script, '#!/bin/sh -o pipefail\nfalse | true\n', { mode: 0o755 })
+    const { status } = spawnSync(script)
+    rmSync(dir, { recursive: true, force: true })
+    return status === 1
+  })()
+
+  it.each(['#!/usr/bin/env -S bash --posix -o pipefail', ...(shHasPipefail ? ['#!/bin/sh -o pipefail'] : [])])(
+    shHasPipefail
+      ? 'keeps the refusal of a failing pipeline under %s'
+      : 'keeps the refusal of a failing pipeline under %s (sh here has no pipefail, so its case is left out)',
+    async (shebang) => {
+      const run = sharedHookFixture('printf "Vinaya ran\\n"', { 'pre-commit': `${shebang}\nfalse | true\n` })
+      expect(run('pre-commit').status).toBe(1)
+      expect(await runInit(['--yes'], makeDeps())).toBe(0)
+      expect(run('pre-commit')).toMatchObject({ status: 1, stdout: '' })
+    }
+  )
+
+  // Bash counts the interpreter line as the one command `-t` allows, so no later line runs and none can refuse.
+  it('gives the same verdict for a hook whose interpreter line says to run one command', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', { 'pre-commit': '#!/bin/bash -t\nfalse\n' })
+    expect(run('pre-commit')).toMatchObject({ status: 0, stdout: '' })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit')).toMatchObject({ status: 0, stdout: '' })
+  })
+
+  it.each(['set -e', 'export CHECKS="$HOME/checks"', '[ -n "${SKIP:-}" ] && exit 0'])(
+    "runs Vinaya once when %s stands before husky's helper line",
+    async (before) => {
+      const run = sharedHookFixture('printf "Vinaya\\n"', {
+        'pre-commit': `#!/bin/sh\n${before}\n. "$(dirname -- "$0")/_/husky.sh"\nprintf "project\\n"\n`
+      })
+      mkdirSync(join(root, '.husky/_'))
+      writeFileSync(
+        join(root, '.husky/_/husky.sh'),
+        'if [ "${husky_skip_init:-}" != 1 ]; then\n  export husky_skip_init=1\n  sh -e "$0" "$@"\n  exit $?\nfi\n'
+      )
+      expect(await runInit(['--yes'], makeDeps())).toBe(0)
+      expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'project\nVinaya\n' })
+    }
+  )
+
+  const optionLines = [
+    '#!/bin/sh -e',
+    '#!/bin/sh -u',
+    '#!/bin/sh -f',
+    '#!/bin/bash -e',
+    '#!/bin/bash -u',
+    '#!/bin/bash -f',
+    '#!/bin/bash -E',
+    '#!/usr/bin/env -S bash -O extglob',
+    '#!/usr/bin/env -S bash -l',
+    ...(Bun.which('dash') ? ['-e', '-u', '-f'].map((flag) => `#!${Bun.which('dash')} ${flag}`) : []),
+    ...['zsh', 'ksh'].flatMap((shell) => (Bun.which(shell) ? [`#!${Bun.which(shell)} -f`] : []))
+  ]
+
+  it.each(optionLines)('gives the project the same option state with and without Vinaya under %s', async (shebang) => {
+    const report = 'set +o\nif [ -n "${BASH_VERSION:-}" ]; then shopt; fi\nenv | grep -i \'^vinaya_\' || :\n'
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', { 'pre-commit': `${shebang}\n${report}` })
+    // A login shell's system profile rewrites PATH; this profile puts the stand-in first again.
+    writeFileSync(join(root, '.bash_profile'), `PATH='${join(root, 'bin')}':$PATH\n`)
+    const env = { HOME: root }
+    const without = run('pre-commit', [], '', env)
+    expect(without.status).toBe(0)
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    const shared = run('pre-commit', [], '', env)
+    expect(shared.stderr).toBe(without.stderr)
+    expect(shared).toMatchObject({ status: 0, stdout: `${without.stdout}Vinaya ran\n` })
+  })
+
+  it.each(['current', 'earlier'])(
+    'runs the project and Vinaya once each after a second init without the manifest, from the %s shape',
+    async (shape) => {
+      const run = sharedHookFixture('printf "Vinaya\\n"', { 'pre-commit': '#!/bin/sh\nprintf "project\\n"\n' })
+      const hook = join(root, '.husky/pre-commit')
+      const original = readFileSync(hook, 'utf-8')
+      expect(await runInit(['--yes'], makeDeps())).toBe(0)
+      if (shape === 'earlier') {
+        rmSync(hook)
+        expect(await runInit(['--yes'], makeDeps())).toBe(0)
+        const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
+        writeFileSync(hook, `${original}\n${block}`, { mode: 0o755 })
+      }
+      rmSync(join(root, 'vinaya.config.json'))
+      expect(await runInit(['--yes'], makeDeps())).toBe(0)
+      expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'project\nVinaya\n' })
+      expect(readFileSync(hook, 'utf-8').split('# >>> vinaya:managed:pre-commit >>>')).toHaveLength(2)
+    }
+  )
+
+  function sharedHookFixture(npx: string, hooks: Record<string, string>) {
+    mkdirSync(join(root, '.husky'), { recursive: true })
+    mkdirSync(join(root, 'bin'))
+    writeFileSync(join(root, 'bin/npx'), `#!/bin/sh\n${npx}\n`, { mode: 0o755 })
+    for (const [name, script] of Object.entries(hooks)) {
+      writeFileSync(join(root, '.husky', name), script, { mode: 0o755 })
+    }
+    // These fixtures exercise an ordinary push even when the outer runner is doing a ready push.
+    const env = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, VINAYA_PUSH_MODE: 'default' }
+    return (name: string, args: string[] = [], input = '', extraEnv = {}, shellArgs?: string[]) => {
+      const hook = join(root, '.husky', name)
+      return spawnSync(shellArgs ? '/bin/sh' : hook, shellArgs ? [...shellArgs, hook, ...args] : args, {
+        cwd: root,
+        env: { ...env, ...extraEnv },
+        input,
+        encoding: 'utf-8'
+      })
+    }
+  }
+
+  it.each(['exec true', 'exit 0'])('runs Vinaya once after a project hook ending in %s', async (last) => {
+    const project = `#!/bin/sh\nprintf 'project\\n'\n${last}\n`
+    const run = sharedHookFixture('printf "Vinaya\\n"\nexit 7', {
+      'pre-commit': project,
+      'commit-msg': project,
+      'pre-push': project
+    })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    for (const name of ['pre-commit', 'commit-msg', 'pre-push']) {
+      const result = run(name, ['origin', 'other argument'])
+      expect(result.status).not.toBe(0)
+      expect(result.stdout).toBe('project\nVinaya\n')
+    }
+  })
+
+  it('preserves errexit when Husky relaunches the hook and runs each step once on success', async () => {
+    const run = sharedHookFixture('printf "Vinaya\\n"\nexit 7', {
+      'pre-commit':
+        '#!/bin/sh\n. "$(dirname -- "$0")/_/husky.sh"\nprintf "project\\n"\n[ "$1" = pass ]\nprintf "last\\n"\n'
+    })
+    mkdirSync(join(root, '.husky/_'))
+    writeFileSync(
+      join(root, '.husky/_/husky.sh'),
+      'if [ "${husky_skip_init:-}" != 1 ]; then\n  export husky_skip_init=1\n  sh -e "$0" "$@"\n  exit $?\nfi\n'
+    )
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    const refused = run('pre-commit', ['refuse'], '', {}, ['-e'])
+    expect(refused.status).toBe(1)
+    expect(refused.stdout).toBe('project\n')
+    const passed = run('pre-commit', ['pass'])
+    expect(passed.status).not.toBe(0)
+    expect(passed.stdout).toBe('project\nlast\nVinaya\n')
+  })
+
+  it('runs the commit message gate after the project rewrites the message', async () => {
+    const run = sharedHookFixture('for arg do if [ -f "$arg" ]; then cat "$arg"; fi; done', {
+      'commit-msg': '#!/bin/sh\nprintf "rewritten\\n" > "$1"\nexit 0'
+    })
+    const message = join(root, 'commit message')
+    writeFileSync(message, 'old\n')
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    const result = run('commit-msg', [message])
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBe('rewritten\n')
+  })
+
+  it('feeds the pre-push arguments and ref input to both steps', async () => {
+    const run = sharedHookFixture('printf "refs=<%s>\\n" "$VINAYA_PUSH_REFS"', {
+      'pre-push': '#!/bin/sh\nprintf "arg=<%s>\\n" "$@"\ncat\nprintf "project done\\n"\n'
+    })
+    const args = ['my origin', 'a remote with spaces']
+    const inputs = ['', '\n', 'one line\n', 'dollar $HOME\nbackquote `echo unexpected`\nbackslash \\\n\nlast\n\n']
+    const before = inputs.map((input) => run('pre-push', args, input))
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    for (const [index, input] of inputs.entries()) {
+      const result = run('pre-push', args, input)
+      expect(result.status).toBe(0)
+      expect(result.stdout).toBe(`${before[index]?.stdout}refs=<${input.replace(/\n+$/, '')}>\n`)
+    }
+  })
+
+  it('runs Bash with extglob enabled by the project and rejects a mismatched child marker', async () => {
+    const run = sharedHookFixture('printf "Vinaya\\n"\nexit 7', {
+      'pre-commit':
+        '#!/bin/bash\nshopt -s extglob\ncase "$1" in\n  @(origin|upstream)) printf "project\\n" ;;\n  *) exit 3 ;;\nesac\n'
+    })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    const passed = run('pre-commit', ['origin'])
+    expect(passed.status).not.toBe(0)
+    expect(passed.stdout).toBe('project\nVinaya\n')
+    const refused = run('pre-commit', ['other'])
+    expect(refused.status).toBe(3)
+    expect(refused.stdout).toBe('')
+    const wrongParent = run('pre-commit', ['origin'], '', { VINAYA_PROJECT_HOOK: 'not-the-parent' })
+    expect(wrongParent.status).toBe(1)
+    expect(wrongParent.stdout).toBe('')
+    expect(wrongParent.stderr).toContain('started in an unexpected way')
+  })
+
+  it.skipIf(!Bun.which('zsh'))('reruns the original hook file under zsh', async () => {
+    const run = sharedHookFixture('printf "Vinaya\\n"', {
+      'pre-commit': '#!/usr/bin/env zsh\nprintf "%s\\n" "${0:t}" "$1"\nexec true\n'
+    })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    const result = run('pre-commit', ['two words'])
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBe('pre-commit\ntwo words\nVinaya\n')
+  })
+
+  it('runs the other repository’s project and Vinaya hooks on a nested commit', async () => {
+    const nested = join(root, 'nested')
+    execFileSync('git', ['init', '--quiet', nested])
+    const run = sharedHookFixture('printf "Vinaya %s\\n" "${PWD##*/}"', {
+      'pre-commit':
+        '#!/bin/sh\ngit -C nested -c user.name=Fixture -c user.email=test@example.invalid commit --quiet --allow-empty -m fixture\n'
+    })
+    const nestedHook = join(nested, '.git/hooks/pre-commit')
+    writeFileSync(nestedHook, '#!/bin/sh\nprintf "nested project\\n"\n', { mode: 0o755 })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(
+      await runInit(
+        ['--yes'],
+        makeDeps({
+          detectRepo: async () => ({ repoRoot: nested, owner: 'acme', repo: 'nested' }),
+          hookDirFor: () => '.git/hooks'
+        })
+      )
+    ).toBe(0)
+    const result = run('pre-commit')
+    expect(result.status).toBe(0)
+    expect(result.stderr).toContain('nested project\nVinaya nested\n')
+    expect(result.stdout).toBe(`Vinaya ${root.split('/').at(-1)}\n`)
+  })
+
+  it('refuses a Python git hook before writing anything', async () => {
+    mkdirSync(join(root, '.husky'))
+    const hook = join(root, '.husky/pre-commit')
+    const python = '#!/usr/bin/env python3\nraise SystemExit(4)\n'
+    writeFileSync(hook, python, { mode: 0o755 })
+    const before = readdirSync(root, { recursive: true }).sort()
+    const original = process.stderr.write.bind(process.stderr)
+    let stderr = ''
+    process.stderr.write = ((chunk: string) => {
+      stderr += chunk
+      return true
+    }) as typeof process.stderr.write
+    try {
+      expect(await runInit(['--yes'], makeDeps())).toBe(1)
+    } finally {
+      process.stderr.write = original
+    }
+    expect(stderr).toContain('.husky/pre-commit')
+    expect(readdirSync(root, { recursive: true }).sort()).toEqual(before)
+    expect(readFileSync(hook, 'utf-8')).toBe(python)
+    expect(createdLabels).toEqual([])
+  })
+
+  it('shares a pre-existing hook and REFUSES a foreign workflow + root AGENTS.md', async () => {
     mkdirSync(join(root, '.husky'), { recursive: true })
     writeFileSync(join(root, '.husky/pre-commit'), '#!/usr/bin/env sh\nnpm run lint\n')
     mkdirSync(join(root, '.github/workflows'), { recursive: true })
@@ -690,7 +988,7 @@ describe('never-clobber', () => {
 
     const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
 
-    // hook: adopter line kept, managed block appended
+    // Hook: adopter line and managed block both present.
     const hook = readFileSync(join(root, '.husky/pre-commit'), 'utf-8')
     expect(hook).toContain('npm run lint')
     expect(hook).toContain('vinaya:managed:pre-commit')
@@ -912,6 +1210,16 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
   function generated(): Map<string, string> {
     return new Map(WORKFLOWS.map((p) => [p, asCommandWords(readFileSync(join(root, p), 'utf-8'), VENDORED_BIN)]))
   }
+
+  it('leaves no tracked hook behind when eject removes the ones it created in this layout', async () => {
+    vendorVinaya()
+    await captureStdout(() => runInit(['--yes'], makeDeps({ hookDirFor: () => '.vinaya/hooks' })))
+    expect(existsSync(join(root, '.vinaya/hooks/pre-commit'))).toBe(true)
+    await captureStdout(() => runEject(['--yes'], ejectDeps()))
+    for (const name of ['pre-commit', 'commit-msg', 'pre-push']) {
+      expect(existsSync(join(root, '.vinaya/hooks', name))).toBe(false)
+    }
+  })
 
   /**
    * One `KEY: ${{ expression }}` env line. Assembled from `SIGIL` rather than

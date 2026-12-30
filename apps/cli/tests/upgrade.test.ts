@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
 import type { DoctorDeps, Finding } from '../src/commands/doctor.js'
 import { runDoctor } from '../src/commands/doctor.js'
@@ -290,6 +291,194 @@ describe('vinaya upgrade', () => {
     const content = readFileSync(join(root, '.husky/pre-push'), 'utf-8')
     expect(content).toContain('echo not-vinaya-anymore') // adopter line survives
     expect(content).toContain('vinaya:managed:pre-push')
+  })
+
+  it('repairs an earlier hook with a shift in it, keeps its refusal, and ejects every Vinaya line', async () => {
+    await runInit(['--yes'], initDeps())
+    const hook = join(root, '.husky/pre-commit')
+    const [shebang, ...block] = readFileSync(hook, 'utf-8').split('\n')
+    const project = `${shebang}\nx=$((1<<2))\n[ "$x" = "$1" ]\n`
+    writeFileSync(hook, `${project}\n${block.join('\n')}`, { mode: 0o755 })
+    mkdirSync(join(root, 'bin'))
+    writeFileSync(join(root, 'bin/npx'), '#!/bin/sh\nprintf "Vinaya\\n"\n', { mode: 0o755 })
+    const run = (arg: string) =>
+      spawnSyncBudgeted(hook, [arg], {
+        cwd: root,
+        env: { ...stripVinayaEnv(), PATH: `${join(root, 'bin')}:${process.env.PATH}` },
+        encoding: 'utf-8'
+      })
+    expect(run('refuse').status).toBe(0)
+
+    const before = await captureStdout(() => runDoctor([], doctorDeps()))
+    expect(before).toContain('.husky/pre-commit has an unsafe shared hook layout')
+    await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+    expect(run('refuse')).toMatchObject({ status: 1, stdout: '' })
+    expect(run('4')).toMatchObject({ status: 0, stdout: 'Vinaya\n' })
+
+    await captureStdout(() =>
+      runEject(['--yes'], {
+        detectRepo: async () => ({ repoRoot: root, owner: 'acme', repo: 'widget' }),
+        readHooksPath: async () => null,
+        unsetHooksPath: async () => {},
+        confirm: async () => true
+      })
+    )
+    expect(readFileSync(hook, 'utf-8')).toBe(project)
+  })
+
+  it('writes the current shape over an unrecorded earlier block and records it', async () => {
+    await runInit(['--yes'], initDeps())
+    const hook = join(root, '.husky/pre-commit')
+    const [shebang, ...block] = readFileSync(hook, 'utf-8').split('\n')
+    writeFileSync(hook, `${shebang}\nfalse\n\n${block.join('\n')}`)
+    const configPath = join(root, CONFIG_PATH)
+    const config = JSON.parse(readFileSync(configPath, 'utf-8'))
+    const recorded = (b: { path: string }) => b.path === '.husky/pre-commit'
+    config.managed.blocks = config.managed.blocks.filter((b: { path: string }) => !recorded(b))
+    writeFileSync(configPath, JSON.stringify(config))
+
+    await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+
+    expect(readFileSync(hook, 'utf-8')).toContain('# Vinaya: run the project hook in a child shell')
+    expect(JSON.parse(readFileSync(configPath, 'utf-8')).managed.blocks.some(recorded)).toBe(true)
+  })
+
+  const beginMarker = '# >>> vinaya:managed:pre-commit >>>'
+
+  it.each(['two blocks', 'a begin marker without its end'])(
+    'leaves a hook with %s byte for byte as it was in all four commands, and names it',
+    async (shape) => {
+      await runInit(['--yes'], initDeps())
+      const hook = join(root, '.husky/pre-commit')
+      const installed = readFileSync(hook, 'utf-8')
+      const unclear =
+        shape === 'two blocks'
+          ? `${installed}false\n${installed.slice(installed.indexOf(beginMarker))}`
+          : `#!/bin/sh\n${beginMarker}\nfalse\n`
+      writeFileSync(hook, unclear)
+      let errors = ''
+      const stderrWrite = process.stderr.write.bind(process.stderr)
+      const consoleError = console.error
+      process.stderr.write = ((chunk: string) => {
+        errors += chunk
+        return true
+      }) as typeof process.stderr.write
+      console.error = (...args: unknown[]) => {
+        errors += `${args.join(' ')}\n`
+      }
+      try {
+        expect(await runInit(['--yes'], initDeps())).toBe(1)
+        expect(errors).toContain('.husky/pre-commit has unclear Vinaya marker lines')
+
+        const upgraded = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+        expect(upgraded).toContain('.husky/pre-commit has unclear Vinaya marker lines')
+
+        const diagnosed = await captureStdout(() => runDoctor([], doctorDeps()))
+        expect(diagnosed).toContain('.husky/pre-commit has unclear Vinaya marker lines')
+        expect(diagnosed).toContain('remove the extra marker lines by hand')
+
+        errors = ''
+        const others = readFileSync(join(root, '.husky/pre-push'), 'utf-8')
+        expect(
+          await runEject(['--yes'], {
+            detectRepo: async () => ({ repoRoot: root, owner: 'acme', repo: 'widget' }),
+            readHooksPath: async () => null,
+            unsetHooksPath: async () => {},
+            confirm: async () => true
+          })
+        ).toBe(1)
+        expect(errors).toContain('.husky/pre-commit has unclear Vinaya marker lines')
+        expect(readFileSync(join(root, '.husky/pre-push'), 'utf-8')).toBe(others)
+      } finally {
+        process.stderr.write = stderrWrite
+        console.error = consoleError
+      }
+      expect(readFileSync(hook, 'utf-8')).toBe(unclear)
+    }
+  )
+
+  it('repairs older shared hooks with project lines on either side and leaves Python unchanged', async () => {
+    await runInit(['--yes'], initDeps())
+    const expected = new Map<string, string>()
+    for (const [name, after] of [
+      ['pre-commit', ''],
+      ['pre-push', 'echo after\n']
+    ] as const) {
+      const hook = join(root, '.husky', name)
+      const [shebang, ...block] = readFileSync(hook, 'utf-8').split('\n')
+      const prefix = `${shebang}\n\nx=$((1<<2))\n# private-project-value\nfalse\n`
+      writeFileSync(hook, `${prefix}\n${block.join('\n')}${after}`)
+      expected.set(hook, `${prefix}${after}`)
+    }
+    const pythonHook = join(root, '.husky/commit-msg')
+    const python = '#!/usr/bin/env python3\nraise SystemExit(7)\n'
+    writeFileSync(pythonHook, python)
+    const before = await captureStdout(() => runDoctor([], doctorDeps()))
+    for (const name of ['pre-commit', 'pre-push'])
+      expect(before).toContain(`.husky/${name} has an unsafe shared hook layout`)
+
+    const preview = await captureStdout(() => runUpgrade(['--dry-run'], upgradeDeps()))
+    expect(preview).not.toContain('private-project-value')
+    let rc = -1
+    await captureStdout(async () => {
+      rc = await runUpgrade(['--yes'], upgradeDeps())
+    })
+    expect(rc).toBe(0)
+    expect(readFileSync(pythonHook, 'utf-8')).toBe(python)
+    const settled = new Map<string, string>()
+    for (const [hook, project] of expected) {
+      const content = readFileSync(hook, 'utf-8')
+      expect(content.replace(/^# >>> vinaya:managed:[^\n]+\n[\s\S]*?^# <<< vinaya:managed:[^\n]+\n/m, '')).toBe(project)
+      settled.set(hook, content)
+    }
+    await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+    for (const [hook, content] of settled) expect(readFileSync(hook, 'utf-8')).toBe(content)
+    const upgraded = await captureStdout(() => runDoctor([], doctorDeps()))
+    for (const name of ['pre-commit', 'pre-push']) {
+      expect(upgraded).toContain(`.husky/${name}'s managed block matches`)
+      expect(upgraded).not.toContain(`.husky/${name} has an unsafe shared hook layout`)
+    }
+    expect(upgraded).toContain('.husky/commit-msg is not a shell script')
+  })
+
+  it('does not migrate away from a raw hook that is not a shell script', async () => {
+    execFileSync('git', ['init', '--quiet', root])
+    const deps = { hookDirFor: () => '.git/hooks' as const }
+    expect(await runInit(['--yes'], initDeps(deps))).toBe(0)
+    const raw = join(root, '.git/hooks/pre-commit')
+    const block = readFileSync(raw, 'utf-8').split('\n').slice(1).join('\n')
+    const python = `#!/usr/bin/env python3\n${block}`
+    writeFileSync(raw, python, { mode: 0o755 })
+    let armed = false
+    await captureStdout(() =>
+      runUpgrade(
+        ['--yes'],
+        upgradeDeps({
+          ...deps,
+          setHooksPath: async () => {
+            armed = true
+          }
+        })
+      )
+    )
+    expect(armed).toBe(false)
+    expect(readFileSync(raw, 'utf-8')).toBe(python)
+  })
+
+  it('keeps a non-shell raw hook and strips a stale block without deleting its original raw host', async () => {
+    execFileSync('git', ['init', '--quiet', root])
+    expect(await runInit(['--yes'], initDeps({ hookDirFor: () => '.vinaya/hooks' }))).toBe(0)
+    const rawCommit = join(root, '.git/hooks/pre-commit')
+    const rawPush = join(root, '.git/hooks/pre-push')
+    const commitBlock = readFileSync(join(root, '.vinaya/hooks/pre-commit'), 'utf-8').split('\n').slice(1).join('\n')
+    const pushBlock = readFileSync(join(root, '.vinaya/hooks/pre-push'), 'utf-8').split('\n').slice(1).join('\n')
+    const original = '#!/bin/sh\n\n\n'
+    const python = `#!/usr/bin/env python3\nraise SystemExit(4)\n${pushBlock}`
+    writeFileSync(rawCommit, `${original}\n${commitBlock}`, { mode: 0o755 })
+    writeFileSync(rawPush, python, { mode: 0o755 })
+    expect(await runUpgrade(['--yes'], upgradeDeps({ readHooksPath: async () => '.vinaya/hooks' }))).toBe(0)
+    expect(readFileSync(rawCommit, 'utf-8')).toBe(original)
+    expect(readFileSync(rawPush, 'utf-8')).toBe(python)
   })
 
   it('regenerates a drifted Claude Code Stop-hook script and merges the hooks back into settings.json, then doctor reports clean', async () => {

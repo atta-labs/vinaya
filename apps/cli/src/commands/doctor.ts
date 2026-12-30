@@ -132,6 +132,10 @@ import { PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-wri
 import {
   type HookMergeOp,
   hookMergeLinkRefusal,
+  inspectGitHook,
+  isGitHook,
+  managedBlockEncoding,
+  refusedGitHooks,
   markerLines,
   renderBlock,
   resolveManagedBlockPath
@@ -542,6 +546,10 @@ function labelForPath(path: string): string {
 // SAME op list `vinaya init` builds (lib/artifacts.ts), classified against
 // disk + the manifest instead of applied.
 // ---------------------------------------------------------------------------
+function unclearHookMessage(path: string): string {
+  return `${path} has unclear Vinaya marker lines — remove the extra marker lines by hand.`
+}
+
 function diagnoseInstall(
   repoRoot: string,
   ctx: InitContext,
@@ -619,9 +627,19 @@ function diagnoseInstall(
         continue
       }
 
-      const content = readFileSync(abs, 'utf-8')
+      const content = readFileSync(abs, managedBlockEncoding(op.marker, op.comment))
+      const hookState = isGitHook(op.marker, op.comment) ? inspectGitHook(op, content).state : undefined
+      if (hookState === 'non-shell') {
+        findings.push(error(check, `${op.path} is not a shell script.`))
+        continue
+      }
+      if (hookState === 'unclear') {
+        findings.push(error(check, unclearHookMessage(op.path)))
+        continue
+      }
       const { begin, end } = markerLines(op.marker, op.comment)
-      const hasMarkers = content.includes(begin) && content.includes(end)
+      const hasMarkers =
+        hookState === undefined ? content.includes(begin) && content.includes(end) : hookState !== 'missing'
 
       if (!hasMarkers) {
         findings.push(
@@ -632,9 +650,12 @@ function diagnoseInstall(
         continue
       }
 
-      if (!owned) {
+      if (hookState === 'legacy-shared') {
+        hasDrift = true
+        findings.push(error(check, `${op.path} has an unsafe shared hook layout — run \`vinaya upgrade\`.`))
+      } else if (!owned) {
         findings.push(warn(check, `${op.path} has a vinaya-managed block that isn't recorded in the manifest.`))
-      } else if (content.includes(renderBlock(op))) {
+      } else if (hookState === 'current' || (hookState === undefined && content.includes(renderBlock(op)))) {
         findings.push(ok(check, `${op.path}'s managed block matches the installed package's generator.`))
       } else {
         hasDrift = true
@@ -2047,6 +2068,11 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
           findings.push(error('config', `vinaya.config.json is invalid — ${configRead.error}`))
         } else if (configRead.kind === 'missing' || !configRead.config.managed) {
           findings.push(error('install', 'vinaya is not initialized in this repo — run `vinaya init`.'))
+          for (const { path, reason } of refusedGitHooks(repo.repoRoot, localDeps.hookDirFor(repo.repoRoot))) {
+            findings.push(
+              error('hooks', reason === 'unclear' ? unclearHookMessage(path) : `${path} is not a shell script.`)
+            )
+          }
         } else {
           const manifest = configRead.config.managed
           const hookDir = hookDirFromManifest(manifest, localDeps.hookDirFor(repo.repoRoot))
@@ -2149,5 +2175,5 @@ export async function doctorCommand(args: string[], bun: BunCheck): Promise<void
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 30, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 34, retiresVia: 'sharedCommandShell' }
 }

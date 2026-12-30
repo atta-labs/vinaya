@@ -77,12 +77,16 @@ import {
 import {
   appendBlock,
   applyHookMerge,
-  blockStripLeavesEmpty,
   classifyHookMerge,
   containedAbs,
   createHost,
   indent,
+  inspectGitHook,
+  isGitHook,
+  managedBlockEncoding,
+  managedBlockRemovesHost,
   markerLines,
+  nonShellHook,
   type CommentStyle,
   type CreateFileOp,
   type HookMergeClassification,
@@ -272,9 +276,17 @@ export type HookRouting = {
 function stripFor(repoRoot: string, path: string, marker: string, comment: CommentStyle): HookStrip {
   const abs = resolveManagedBlockPath(repoRoot, path)
   if (!existsSync(abs)) return { path, marker, comment, present: false, removesHost: false }
-  const stripped = stripBlockFromContent(readFileSync(abs, 'utf-8'), marker, comment)
+  const content = readFileSync(abs, managedBlockEncoding(marker, comment))
+  // `upgrade` leaves a hook that is not a shell script unchanged; `eject` is what takes a block out of one.
+  const stripped = nonShellHook(content) ? null : stripBlockFromContent(content, marker, comment)
   if (stripped === null) return { path, marker, comment, present: false, removesHost: false }
-  return { path, marker, comment, present: true, removesHost: blockStripLeavesEmpty(stripped) }
+  return {
+    path,
+    marker,
+    comment,
+    present: true,
+    removesHost: managedBlockRemovesHost(content, stripped, { path, marker, comment })
+  }
 }
 
 export function planHookRouting(
@@ -305,10 +317,15 @@ export function planHookRouting(
     // already excludes vinaya's own stale legacy hosts — the sweep above
     // removes exactly those, so they cannot block the arm they make way for.
     const foreign = foreignRawHooks(repoRoot)
+    for (const name of activeRawHooks(repoRoot)) {
+      if (foreign.includes(name)) continue
+      const cleanup = strips.find((s) => s.path === `.git/hooks/${name}`)
+      if (!cleanup?.removesHost) foreign.push(name)
+    }
     if (foreign.length > 0) {
       return {
         ...none,
-        strips,
+        strips: strips.filter((strip) => strip.removesHost),
         blockedReason:
           `${foreign.map((f) => `.git/hooks/${f}`).join(', ')} ` +
           `${foreign.length === 1 ? 'is an active raw hook' : 'are active raw hooks'} vinaya does not manage, and ` +
@@ -326,9 +343,11 @@ export function planHookRouting(
   for (const b of legacy) {
     const abs = resolveManagedBlockPath(repoRoot, b.path)
     if (!existsSync(abs)) continue // nothing on disk (fresh-clone shape) — nothing arming could disable
-    const stripped = stripBlockFromContent(readFileSync(abs, 'utf-8'), b.marker, b.comment)
+    const content = readFileSync(abs, managedBlockEncoding(b.marker, b.comment))
+    // A hook that is not a shell script stays as it is, so routing away from it would disable it.
+    const stripped = nonShellHook(content) ? null : stripBlockFromContent(content, b.marker, b.comment)
     if (stripped === null) blocked.push(`${b.path} exists without vinaya's managed block`)
-    else if (!blockStripLeavesEmpty(stripped))
+    else if (!managedBlockRemovesHost(content, stripped, b))
       blocked.push(`${b.path} carries your own lines alongside the managed block`)
   }
   const legacyNames = new Set(legacy.map((b) => b.path.slice('.git/hooks/'.length)))
@@ -360,7 +379,14 @@ export function translateHookPaths(manifest: ManagedManifest): ManagedManifest {
 // Plan
 // ---------------------------------------------------------------------------
 type FileAction = 'current' | 'regenerate' | 'recreate' | 'refuse-foreign' | 'not-installed' | 'keep'
-type BlockAction = 'current' | 'regenerate-block' | 'recreate-append' | 'recreate-host' | 'not-installed'
+type BlockAction =
+  | 'current'
+  | 'regenerate-block'
+  | 'recreate-append'
+  | 'recreate-host'
+  | 'not-installed'
+  | 'refuse-non-shell'
+  | 'refuse-unclear'
 
 type UpgradeEntry =
   | {
@@ -371,7 +397,7 @@ type UpgradeEntry =
        * trigger key is changing — see `extractWorkflowTrigger`. */
       triggerChange?: { from: string; to: string }
     }
-  | { kind: 'managed-block'; op: ManagedBlockOp; action: BlockAction }
+  | { kind: 'managed-block'; op: ManagedBlockOp; action: BlockAction; replacement?: string }
   | { kind: 'hook-merge'; op: HookMergeOp; classification: HookMergeClassification | { action: 'not-installed' } }
 
 // ---------------------------------------------------------------------------
@@ -537,12 +563,29 @@ export function planUpgrade(
       const isRetrofitStopHookBlock = op.path === CLAUDE_STOP_HOOK_SCRIPT_PATH && op.marker === CLAUDE_STOP_HOOK_MARKER
       const isRetrofitCommitMsgBlock = op.marker === 'commit-msg'
       const owned = ownedBlocks.has(blockKey(op.path, op.marker)) || isRetrofitStopHookBlock || isRetrofitCommitMsgBlock
+      // A git hook's block is recognised in the file itself, recorded or not.
+      const hook =
+        isGitHook(op.marker, op.comment) && existsSync(abs)
+          ? inspectGitHook(op, readFileSync(abs, 'latin1'))
+          : undefined
+      const found = hook !== undefined && hook.state !== 'missing' && hook.state !== 'non-shell'
       let action: BlockAction
-      if (!owned) {
+      if (!owned && !found) {
         action = 'not-installed'
       } else if (!existsSync(abs)) {
         action = 'recreate-host'
         hasChanges = true
+      } else if (hook) {
+        const { state, block } = hook
+        if (state === 'non-shell') action = 'refuse-non-shell'
+        else if (state === 'unclear') action = 'refuse-unclear'
+        else if (state === 'current') action = 'current'
+        else {
+          action = state === 'missing' ? 'recreate-append' : 'regenerate-block'
+          hasChanges = true
+        }
+        entries.push({ kind: 'managed-block', op, action, replacement: block })
+        continue
       } else {
         const content = readFileSync(abs, 'utf-8')
         const { begin, end } = markerLines(op.marker, op.comment)
@@ -668,12 +711,22 @@ function withClaudeStopHookRecorded(manifest: ManagedManifest, plan: UpgradePlan
     commitMsgEntry &&
     commitMsgEntry.kind === 'managed-block' &&
     commitMsgEntry.action !== 'not-installed' &&
+    commitMsgEntry.action !== 'refuse-non-shell' &&
+    commitMsgEntry.action !== 'refuse-unclear' &&
     !commitMsgAlreadyRecorded
   ) {
     blocks = [
       ...blocks,
       { path: commitMsgEntry.op.path, marker: commitMsgEntry.op.marker, comment: commitMsgEntry.op.comment }
     ]
+  }
+
+  // A git hook block found unrecorded and written again is now owned, so `eject` removes it.
+  for (const e of plan.entries) {
+    if (e.kind !== 'managed-block' || e.action !== 'regenerate-block') continue
+    if (!isGitHook(e.op.marker, e.op.comment)) continue
+    if (blocks.some((b) => b.path === e.op.path && b.marker === e.op.marker)) continue
+    blocks = [...blocks, { path: e.op.path, marker: e.op.marker, comment: e.op.comment }]
   }
 
   if (files === manifest.files && blocks === manifest.blocks) return manifest
@@ -805,11 +858,11 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
       switch (e.action) {
         case 'regenerate-block':
           lines.push(`  ~ regenerate managed block in ${e.op.path}`)
-          lines.push(indent(renderBlock(e.op)))
+          lines.push(indent(e.replacement ?? renderBlock(e.op)))
           break
         case 'recreate-append':
           lines.push(`  + restore    managed block in ${e.op.path} (your other lines untouched)`)
-          lines.push(indent(renderBlock(e.op)))
+          lines.push(indent(e.replacement ?? renderBlock(e.op)))
           break
         case 'recreate-host':
           lines.push(`  + recreate   ${e.op.path} (recorded as owned but missing on disk — e.g. a fresh clone)`)
@@ -820,6 +873,12 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
           break
         case 'not-installed':
           lines.push(`  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
+          break
+        case 'refuse-non-shell':
+          lines.push(`  ✖ REFUSE ${e.op.path} — the existing hook is not a shell script`)
+          break
+        case 'refuse-unclear':
+          lines.push(`  ✖ REFUSE ${e.op.path} — unclear Vinaya marker lines; remove the extra ones by hand`)
           break
       }
     }
@@ -832,6 +891,10 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
 // Apply
 // ---------------------------------------------------------------------------
 function regenerateBlock(repoRoot: string, op: ManagedBlockOp): void {
+  if (isGitHook(op.marker, op.comment)) {
+    appendBlock(repoRoot, op)
+    return
+  }
   const abs = resolveManagedBlockPath(repoRoot, op.path)
   const content = readFileSync(abs, 'utf-8')
   const stripped = stripBlockFromContent(content, op.marker, op.comment)
@@ -873,10 +936,12 @@ export function applyUpgrade(plan: UpgradePlan, repoRoot: string): void {
     if (!s.present) continue
     const abs = resolveManagedBlockPath(repoRoot, s.path)
     if (!existsSync(abs)) continue
-    const stripped = stripBlockFromContent(readFileSync(abs, 'utf-8'), s.marker, s.comment)
+    const encoding = managedBlockEncoding(s.marker, s.comment)
+    const content = readFileSync(abs, encoding)
+    const stripped = stripBlockFromContent(content, s.marker, s.comment)
     if (stripped === null) continue
-    if (blockStripLeavesEmpty(stripped)) rmSync(abs, { force: true })
-    else writeFileSync(abs, stripped.endsWith('\n') ? stripped : `${stripped}\n`, 'utf-8')
+    if (managedBlockRemovesHost(content, stripped, s)) rmSync(abs, { force: true })
+    else writeFileSync(abs, encoding === 'latin1' || stripped.endsWith('\n') ? stripped : `${stripped}\n`, encoding)
   }
 }
 
@@ -1284,6 +1349,15 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
               '(git never tracks .git/hooks, so fresh clones have no ring-0 hooks; `vinaya doctor` keeps reporting this.)\n'
       )
     }
+    for (const e of plan.entries) {
+      if (e.kind !== 'managed-block') continue
+      if (e.action === 'refuse-non-shell')
+        process.stdout.write(`Note: ${e.op.path} is not a shell script; left as it is.\n`)
+      if (e.action === 'refuse-unclear')
+        process.stdout.write(
+          `Note: ${e.op.path} has unclear Vinaya marker lines; left as it is — remove the extra marker lines by hand.\n`
+        )
+    }
     process.stdout.write('vinaya upgrade — already current. Nothing to do.\n')
     return 0
   }
@@ -1400,5 +1474,5 @@ export async function upgradeCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  upgrade: { date: '2026-09-08', callsToday: 28, retiresVia: 'sharedCommandShell' }
+  upgrade: { date: '2026-09-08', callsToday: 32, retiresVia: 'sharedCommandShell' }
 }
