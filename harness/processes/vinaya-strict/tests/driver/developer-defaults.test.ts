@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
 import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { createBroker } from '@harness/kernel/tools/host/broker'
+import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { vinayaBrokerPolicies } from '@harness/workflow/integration/policies/vinaya-policies'
 import {
   boundedPushOutput,
@@ -525,12 +526,14 @@ describe('readPushHookStop reads what stopped the push', () => {
       const result = Bun.spawnSync(['bun', join(import.meta.dir, '../../checks/check.ts'), '--all', '--local'], {
         cwd: repo,
         env: {
-          ...process.env,
+          ...stripVinayaEnv(),
           HOME: home,
           VINAYA_CHECK_EXCLUDE: coreCheckRegistry()
             .map((spec) => spec.name)
             .join(',')
-        }
+        },
+        timeout: 60_000,
+        killSignal: 'SIGKILL'
       })
       return `${result.stdout.toString()}${result.stderr.toString()}${stopLine('checks')}\n`
     } finally {
