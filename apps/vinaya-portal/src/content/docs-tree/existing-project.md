@@ -11,7 +11,7 @@ You need all of these. Run each command and check that it answers.
 | Need | Check |
 | --- | --- |
 | Node 22.13 or later | `node --version` |
-| Bun | `bun --version` |
+| Bun 1.4.0 or later | `bun --version` |
 | Git | `git --version` |
 | GitHub CLI, signed in | `gh auth status` |
 | Claude Code or Codex, signed in | `claude auth status` or `codex login status` |

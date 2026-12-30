@@ -61,15 +61,24 @@ export async function loadGateTrigger() {
  * modules load here, when such a command runs.
  */
 export async function loadBunCheck() {
-  const { findBunOnPath } = await import('../loops/dev-review/run-control/task-run-engine.js')
-  const { bunMissingNotice, bunNeededSentence } = await import('../loops/dev-review/run-control/bun-needed.js')
+  const { findBunOnPath, oldBunRefusal, readBunVersion } = await import(
+    '../loops/dev-review/run-control/task-run-engine.js'
+  )
+  const { bunMissingNotice, bunNeededSentence, bunTooOldNotice, isBunTooOld } = await import(
+    '../loops/dev-review/run-control/bun-needed.js'
+  )
   return {
     find: (): string | null => findBunOnPath(),
-    // A method, not a property, so the command line can type it by a plain command name.
+    // Methods, not properties, so the command line can type them by a plain command name.
     needed(command: Parameters<typeof bunNeededSentence>[0]): string {
       return bunNeededSentence(command)
     },
-    missingNotice: (): string => bunMissingNotice()
+    missingNotice: (): string => bunMissingNotice(),
+    oldRefusal(command: Parameters<typeof bunNeededSentence>[0], path: string): string | null {
+      return oldBunRefusal(command, path)
+    },
+    version: (path: string): string | null => readBunVersion(path),
+    oldNotice: (version: string): string | null => (isBunTooOld(version) ? bunTooOldNotice(version) : null)
   }
 }
 

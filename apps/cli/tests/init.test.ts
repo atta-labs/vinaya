@@ -56,7 +56,11 @@ import type { VendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { loadBunCheck } from '@harness/workflow/integration/cli-services.js'
-import { bunMissingNotice } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
+import {
+  bunMissingNotice,
+  bunTooOldNotice,
+  MINIMUM_BUN_VERSION
+} from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import { parseAgentsFlag, runInit, runInitProduct } from '../src/commands/init.js'
 import { runEject } from '../src/commands/eject.js'
 import type { EjectDeps } from '../src/commands/eject.js'
@@ -602,6 +606,27 @@ describe('a missing Bun after an install', () => {
     expect(present).not.toContain('Bun is not on the PATH')
     const dry = await captureStdout(() => runInit(['--dry-run'], makeDeps({ bun: { ...bunCheck, find: () => null } })))
     expect(dry).not.toContain('Bun is not on the PATH')
+  })
+})
+
+describe('an old Bun after an install', () => {
+  it('prints the notice for a Bun older than the minimum, and exits as it does with a good one', async () => {
+    const withVersion = (version: string) =>
+      makeDeps({ bun: { ...bunCheck, find: () => '/somewhere/bun', version: () => version } })
+    let good = -1
+    const present = await captureStdout(async () => {
+      good = await runInit(['--yes'], withVersion(MINIMUM_BUN_VERSION))
+    })
+    expect(present).not.toContain('Bun on the PATH')
+    rmSync(root, { recursive: true, force: true })
+    mkdirSync(root, { recursive: true })
+    let old = -1
+    const stale = await captureStdout(async () => {
+      old = await runInit(['--yes'], withVersion('1.3.11'))
+    })
+    expect(stale).toContain('Vinaya installed')
+    expect(stale).toContain(`${bunTooOldNotice('1.3.11')}\n`)
+    expect(old).toBe(good)
   })
 })
 

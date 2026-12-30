@@ -32,7 +32,12 @@ import {
 } from '../src/commands/doctor.js'
 import type { VinayaConfig } from '@harness/workflow/integration/config/compose.js'
 import { loadBunCheck } from '@harness/workflow/integration/cli-services.js'
-import { bunMissingNotice, COMMANDS_THAT_NEED_BUN } from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
+import {
+  bunMissingNotice,
+  bunTooOldNotice,
+  COMMANDS_THAT_NEED_BUN,
+  MINIMUM_BUN_VERSION
+} from '@harness/workflow/loops/dev-review/run-control/bun-needed.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { runInit } from '../src/commands/init.js'
 import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
@@ -195,6 +200,26 @@ describe('vinaya doctor — the Bun on the PATH', () => {
     expect(bunLine(missing.findings)).toEqual([{ check: 'environment', severity: 'info', message: bunMissingNotice() }])
     expect(missing.healthy).toBe(found.healthy)
     for (const command of COMMANDS_THAT_NEED_BUN) expect(bunMissingNotice()).toContain(`\`vinaya ${command}\``)
+  })
+
+  it('warns of a Bun older than the minimum, naming the version, the minimum and the commands', async () => {
+    const bunOldNotice = bunCheck.oldNotice
+    const old = await runDoctorJson({ bunVersion: () => '1.3.11', bunOldNotice })
+    const [warning, ...rest] = old.findings.filter((f) => f.check === 'environment' && /^Bun on/.test(f.message))
+    expect(rest).toEqual([])
+    expect(warning).toEqual({ check: 'environment', severity: 'warn', message: bunTooOldNotice('1.3.11') })
+    for (const part of ['1.3.11', MINIMUM_BUN_VERSION]) expect(warning?.message).toContain(part)
+    for (const command of COMMANDS_THAT_NEED_BUN) expect(warning?.message).toContain(`\`vinaya ${command}\``)
+    expect(bunLine(old.findings)).toEqual([])
+    expect(old.healthy).toBe(false)
+
+    const printed = await captureStdout(() => runDoctor([], doctorDeps({ bunVersion: () => '1.3.11', bunOldNotice })))
+    expect(printed).not.toContain('Healthy — no findings.')
+
+    const good = await runDoctorJson({ bunVersion: () => MINIMUM_BUN_VERSION, bunOldNotice })
+    expect(bunLine(good.findings)).toEqual([
+      { check: 'environment', severity: 'info', message: `bun: ${MINIMUM_BUN_VERSION}` }
+    ])
   })
 
   it('reads the version from the program on the PATH, not from the runtime it runs on', () => {

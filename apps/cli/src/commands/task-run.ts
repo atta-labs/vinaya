@@ -284,9 +284,14 @@ function flowOrExit(parsed: ParsedFlags): { flow?: string } {
  * answers: the missing program or Bun, and what to install.
  */
 export function engineStartRefusalForStart(
-  engine: { script?: string; exists?: (path: string) => boolean; findBun?: () => string | null } = {}
+  engine: {
+    script?: string
+    exists?: (path: string) => boolean
+    findBun?: () => string | null
+    bunVersion?: (bun: string) => string | null
+  } = {}
 ): string | null {
-  return engineStartRefusal(engine.script, engine.exists, engine.findBun)
+  return engineStartRefusal(engine.script, engine.exists, engine.findBun, engine.bunVersion)
 }
 
 /** What the command starts a run with, and records the start with; a test hands in its own. */

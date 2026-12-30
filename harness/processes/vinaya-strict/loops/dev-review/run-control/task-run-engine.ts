@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import type { AgentVendor } from '../dispatch/dispatch.js'
-import { bunNeededSentence } from './bun-needed.js'
+import { bunNeededSentence, bunTooOldSentence, type CommandThatNeedsBun, isBunTooOld } from './bun-needed.js'
 import { isDriverPidAlive, readDriverLock } from '../driver/pause-resume.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
@@ -164,6 +164,46 @@ export type EngineRunnerDeps = {
   spawn: (argv: string[], options: { stdio: 'inherit' }) => Promise<number>
   /** The path of a `bun` executable on the PATH, or null when there is none. */
   findBun?: () => string | null
+  /** The version that `bun` reports, or null when it cannot be read. */
+  bunVersion?: (bun: string) => string | null
+}
+
+/** How long `bun --version` may take before its version counts as one that cannot be read. */
+const BUN_VERSION_DEADLINE_MS = 5_000
+
+/** What `<bun> --version` answers now; null when it fails, takes too long or says nothing. */
+export function readBunVersion(bun: string): string | null {
+  const asked = spawnSync(bun, ['--version'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: BUN_VERSION_DEADLINE_MS,
+    killSignal: 'SIGKILL'
+  })
+  return (asked.status === 0 && asked.stdout.trim()) || null
+}
+
+const acceptedBuns = new Map<string, string | null>()
+
+/**
+ * The same answer, asked once per process for a `bun` that is accepted. A version that is too old is asked again, so a
+ * process that stays up does not go on refusing a Bun that has since been updated.
+ */
+function bunVersionOnce(bun: string): string | null {
+  const known = acceptedBuns.get(bun)
+  if (known !== undefined) return known
+  const version = readBunVersion(bun)
+  if (version === null || !isBunTooOld(version)) acceptedBuns.set(bun, version)
+  return version
+}
+
+/** The sentence `command` refuses with when this `bun` is older than the minimum; null when it is accepted. */
+export function oldBunRefusal(
+  command: CommandThatNeedsBun,
+  bun: string,
+  bunVersion: (bun: string) => string | null = bunVersionOnce
+): string | null {
+  const version = bunVersion(bun)
+  return version !== null && isBunTooOld(version) ? bunTooOldSentence(command, bun, version) : null
 }
 
 /**
@@ -188,21 +228,21 @@ export function findBunOnPath(path: string | undefined = process.env.PATH): stri
 
 /**
  * Whether the Engine runner can start: null when it can, otherwise the one refusal text `task run` and `runTask`
- * both print. It cannot when the runner's file is absent, or when Bun, which runs it, is not on the PATH; the text
- * names that cause and what to install. The Engine is the only runner, so no other is offered.
+ * both print. It cannot when the runner's file is absent, or when Bun, which runs it, is not on the PATH or is older
+ * than the minimum; the text names that cause and what to do. The Engine is the only runner, so no other is offered.
  */
 export function engineStartRefusal(
   script: string = engineRunnerScriptPath(),
   exists: (path: string) => boolean = existsSync,
-  findBun: () => string | null = () => findBunOnPath()
+  findBun: () => string | null = () => findBunOnPath(),
+  bunVersion?: (bun: string) => string | null
 ): string | null {
   if (!exists(script)) {
     return `the Engine runner cannot start: its program ${script} is absent. Nothing was started; reinstall the @attalabs/vinaya package so its Engine program is there, or in a checkout of this repository restore that file.`
   }
-  if (findBun() === null) {
-    return `the Engine runner cannot start: ${bunNeededSentence('task run')}`
-  }
-  return null
+  const bun = findBun()
+  const cause = bun === null ? bunNeededSentence('task run') : oldBunRefusal('task run', bun, bunVersion)
+  return cause === null ? null : `the Engine runner cannot start: ${cause}`
 }
 
 export const defaultEngineRunnerDeps: Required<EngineRunnerDeps> = {
@@ -216,7 +256,8 @@ export const defaultEngineRunnerDeps: Required<EngineRunnerDeps> = {
         resolveExit(code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1))
       })
     }),
-  findBun: () => findBunOnPath()
+  findBun: () => findBunOnPath(),
+  bunVersion: bunVersionOnce
 }
 
 /** The Vinaya process folder, relative to the root of a checkout of this repository. */

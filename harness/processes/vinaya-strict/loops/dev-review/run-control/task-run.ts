@@ -638,7 +638,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // An Engine that cannot start refuses the run here, before the Issue is assigned or a runner recorded, naming the
   // cause and what to install; no other runner is offered.
   const engine = { ...defaultEngineRunnerDeps, ...deps.engine }
-  const refusal = engineStartRefusal(engine.scriptPath(), engine.exists, engine.findBun)
+  const refusal = engineStartRefusal(engine.scriptPath(), engine.exists, engine.findBun, engine.bunVersion)
   if (refusal !== null) throw new RunTaskRefusedError(refusal, 'program_missing')
   // Every start path reaches this one call: the foreground command, the
   // detached child a `--background` start launches, and the Operator's

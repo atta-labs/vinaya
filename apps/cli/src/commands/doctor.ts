@@ -8,7 +8,7 @@
 // precisely because a doctor that "fixes" silently destroys the support
 // story; `vinaya upgrade` is the only sanctioned path back to a clean state.
 
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import type { CheckSpec } from '@harness/kernel/gates/checks/contract.js'
@@ -162,6 +162,8 @@ export type DoctorDeps = {
   bunVersion: () => string | null
   /** What to say when there is no Bun. Omitted, nothing is said: only `realDeps` reads the real host. */
   bunMissingNotice?: (() => string) | undefined
+  /** What to say of a version older than the minimum, or null when it is accepted. Omitted, every version is. */
+  bunOldNotice?: ((version: string) => string | null) | undefined
   packageVersion: () => string
   meteringCapability: () => MeteringCapability
   /** Where this machine's log events go, and which variables its credential is named by — see `LogDestinationTarget`. */
@@ -432,13 +434,7 @@ export async function readLogServerDigestReal(url: string): Promise<LogServerDig
 function readPathBunVersion(check: BunCheck): string | null {
   const bun = check.find()
   if (bun === null) return null
-  const asked = spawnSync(bun, ['--version'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: 10_000
-  })
-  const version = asked.status === 0 ? asked.stdout.trim() : ''
-  return version === '' ? `found at ${bun}, but it did not report a version` : version
+  return check.version?.(bun) ?? `found at ${bun}, but it did not report a version`
 }
 
 /** How long doctor waits for one GitHub read before it reports the answer as not read. */
@@ -456,6 +452,7 @@ export function realDeps(check?: BunCheck): DoctorDeps {
     nodeVersion: () => process.version,
     bunVersion: () => (check ? readPathBunVersion(check) : null),
     bunMissingNotice: check ? () => check.missingNotice() : undefined,
+    bunOldNotice: check ? (version) => check.oldNotice?.(version) ?? null : undefined,
     packageVersion: readVersion,
     meteringCapability: () => resolveMeteringCapability(hardenedMeteringDeps()),
     resolveLogDestination: resolveLogDestinationForDoctor,
@@ -1271,10 +1268,13 @@ async function diagnoseEnvironment(deps: DoctorDeps, hasDrift: boolean): Promise
     auth.authenticated ? info('environment', `gh: authenticated (${detail})`) : warn('environment', `gh: ${detail}`)
   )
   findings.push(info('environment', `node: ${deps.nodeVersion()}`))
-  // `info` either way: a pipeline may run doctor on Node alone, so a missing Bun never makes it unhealthy.
+  // A missing Bun is `info`: a pipeline may run doctor on Node alone, so it never makes it unhealthy. A Bun older
+  // than the minimum is a warning: it is there to be used, and the commands that need it will refuse it.
   const bun = deps.bunVersion()
+  const oldBun = bun === null ? null : (deps.bunOldNotice?.(bun) ?? null)
   const bunLine = bun === null ? deps.bunMissingNotice?.() : `bun: ${bun}`
-  if (bunLine) findings.push(info('environment', bunLine))
+  if (oldBun) findings.push(warn('environment', oldBun))
+  else if (bunLine) findings.push(info('environment', bunLine))
 
   const version = deps.packageVersion()
   findings.push(
