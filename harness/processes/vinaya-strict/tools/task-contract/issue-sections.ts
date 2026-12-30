@@ -1,3 +1,4 @@
+import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import { stripCode } from '@harness/kernel/gates/checks/anchored-region'
 
 /**
@@ -23,6 +24,7 @@ export type IssueSection = {
 }
 
 export const ISSUE_SECTIONS: readonly IssueSection[] = [
+  { heading: 'Summary', disposition: 'stays-on-issue' },
   { heading: 'Objectives', disposition: 'carried', briefPart: '## Objectives' },
   { heading: 'Documentation', disposition: 'carried', briefPart: '## Documentation' },
   { heading: 'Premises', disposition: 'carried', briefPart: '## Premises' },
@@ -138,5 +140,89 @@ export function checkKnownIssueSections(body: string): { status: 'pass' | 'fail'
       (s) =>
         `issue-validation unknown section: the Issue carries a \`## ${s.heading}\` section that is not a known Issue section, so the brief cannot carry it and the Developer would work without its content. Known sections: ${known}, and the section that holds the Planner's rationale fields under any heading. Write content the Developer needs in a rationale field, or in an in-repository source listed under \`## Documentation\`.`
     )
+  return { status: errors.length > 0 ? 'fail' : 'pass', errors }
+}
+
+/** The most words, counted as the text between spaces, a `## Summary` may hold. */
+export const SUMMARY_WORD_LIMIT = 80
+
+type SummarySection = { start: number; end: number; text: string }
+
+/**
+ * The body's `## Summary` sections, each from its heading to the next
+ * level-two heading outside code. The text is read as written, code blocks
+ * included. A section of that name that holds a rationale field is the
+ * Planner's rationale under that heading, not a summary.
+ */
+function summarySections(body: string): SummarySection[] {
+  const headings = [...maskCode(body).matchAll(LEVEL_TWO_HEADING_RE)]
+  return headings.flatMap((m, i) => {
+    if (normalize(m[1]!) !== 'summary') return []
+    const start = m.index ?? 0
+    const end = headings[i + 1]?.index ?? body.length
+    const text = body.slice(start + m[0].length, end)
+    const readable = stripCode(text)
+    return FIELD_IN_SECTION_RES.some((re) => re.test(readable)) ? [] : [{ start, end, text }]
+  })
+}
+
+/** The text of the body's `## Summary`, or `null` when it has none or an empty one. */
+export function summaryOf(body: string): string | null {
+  return summarySections(body)[0]?.text.trim() || null
+}
+
+/** The body without its `## Summary`, heading and text: what a brief is rendered from. */
+export function withoutSummary(body: string): string {
+  return summarySections(body).reduceRight((rest, s) => rest.slice(0, s.start) + rest.slice(s.end), body)
+}
+
+const CODE_FENCE_RE = /^\s{0,3}(?:```|~~~)/
+const INDENTED_CODE_RE = /^(?: {4}|\t)\s*\S/
+const HASH_HEADING_RE = /^\s{0,3}#{1,6}(?:\s|$)/
+const UNDERLINE_HEADING_RE = /^\s{0,3}(?:=+|-+)\s*$/
+const BULLET_RE = /^\s*[-*+](?:\s|$)/
+const NUMBERED_RE = /^\s{0,3}(\d{1,9})[.)]\s/
+
+/** What in a Summary is not a plain sentence, each kind named once. */
+function notPlain(text: string): string[] {
+  const found = new Set<string>()
+  if (text.includes('<!--')) found.add('an HTML comment')
+  let afterBlank = true
+  for (const line of text.split(/\r?\n/)) {
+    const numbered = NUMBERED_RE.exec(line)
+    if (CODE_FENCE_RE.test(line) || (afterBlank && !found.has('a list') && INDENTED_CODE_RE.test(line))) {
+      found.add('a code block')
+    } else if (HASH_HEADING_RE.test(line) || (!afterBlank && UNDERLINE_HEADING_RE.test(line))) {
+      found.add('a heading')
+    } else if (BULLET_RE.test(line) || (numbered && (afterBlank || numbered[1] === '1'))) {
+      // A wrapped sentence whose line happens to start with a number is not a list.
+      found.add('a list')
+    }
+    afterBlank = line.trim() === ''
+  }
+  return [...found]
+}
+
+/**
+ * Refuses a `## Summary` the person who approves the task cannot read at a
+ * glance: empty, longer than `SUMMARY_WORD_LIMIT` words, or not plain
+ * sentences. A body without the section passes.
+ */
+export function checkIssueSummary(body: string): { status: 'pass' | 'fail'; errors: string[] } {
+  const errors = summarySections(body).flatMap(({ text }) => {
+    const words = text.split(/\s+/).filter((w) => w !== '').length
+    if (words === 0) return ['issue-validation Summary: the `## Summary` section is empty.']
+    const long =
+      words > SUMMARY_WORD_LIMIT
+        ? [
+            `issue-validation Summary: the \`## Summary\` section has ${words} words, and at most ${SUMMARY_WORD_LIMIT} are allowed.`
+          ]
+        : []
+    // Blank lines under the heading are dropped, so the first line keeps its own indent.
+    const shape = notPlain(text.replace(/^(?:[ \t]*\r?\n)+/, '')).map(
+      (kind) => `issue-validation Summary: the \`## Summary\` section holds ${kind}; write it as plain sentences.`
+    )
+    return [...long, ...shape]
+  })
   return { status: errors.length > 0 ? 'fail' : 'pass', errors }
 }

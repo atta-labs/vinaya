@@ -46,6 +46,7 @@ import {
 import { fetchForgeFacts } from './forge/fetch-forge-facts'
 import { readOpenIssuesByLabel, type OpenIssuesRead } from './forge/fetch-open-issues'
 import { isGitHubConnectionFailure } from '../../loops/dev-review/driver/round-assess'
+import { withoutSummary } from './issue-sections'
 import { objectivesOf } from './objectives'
 import { trancheLabel } from './forge/labels'
 import { projectsFromBody, TITLE_PATTERN } from './forge/list-tasks'
@@ -1264,9 +1265,12 @@ export async function assembleAndRenderBrief(
     return { ok: false, missing: [refusal ?? ''] }
   }
   const originalBody = bodyOverride ?? openIssueMatch.body
-  const issueBody = opts?.beforeIssueRender
-    ? await opts.beforeIssueRender(task.issue, originalBody, openIssueMatch.labels)
-    : originalBody
+  // The Summary is for the person who approves the task: nothing rendered from here on reads it.
+  const issueBody = withoutSummary(
+    opts?.beforeIssueRender
+      ? await opts.beforeIssueRender(task.issue, originalBody, openIssueMatch.labels)
+      : originalBody
+  )
   const issueRationalePass = checkIssueRationale(issueBody).status !== 'fail'
 
   // O3 — the Issue's own premises, re-asserted against the default branch
@@ -1603,9 +1607,9 @@ export async function assembleAndRenderBriefForIssue(
   if (!override && found.state !== 'OPEN') {
     return { ok: false, missing: [`Issue #${issueNumber} is not open (state: ${found.state}) — not renderable.`] }
   }
-  const issueBody = opts?.beforeIssueRender
-    ? await opts.beforeIssueRender(issueNumber, found.body, found.labels)
-    : found.body
+  const issueBody = withoutSummary(
+    opts?.beforeIssueRender ? await opts.beforeIssueRender(issueNumber, found.body, found.labels) : found.body
+  )
   // A tranche-less Issue is a single fix and owes the single-fix rationale; a
   // `trancheDraft` render carries its tranche label and owes all eight fields.
   // A light vibe record (the vibe label, no tranche label) owes only its Boundary.

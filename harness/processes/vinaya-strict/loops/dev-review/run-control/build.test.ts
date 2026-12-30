@@ -767,6 +767,22 @@ describe('the message that asks for approval', () => {
     })
   })
 
+  it('waits for approval showing a task’s Summary under its title, and a task without one as before', async () => {
+    const w = world()
+    planning(w, [`## Summary\n\nYou can now save a list as a file.\nYou do nothing.\n\n${WRITE}`, OFFER])
+    const { message } = await first(w)
+    expect(message).toContain(
+      [
+        '  1. Feat(app): Write the file',
+        '     You can now save a list as a file.',
+        '     You do nothing.',
+        '     Objectives:'
+      ].join('\n')
+    )
+    expect(message).toContain(['  2. Feat(app): Offer the export (after 1)', '     Objectives:'].join('\n'))
+    expect(message).not.toContain('## Summary')
+  })
+
   it('waits for approval with a task whose text does not parse named as not readable', async () => {
     const w = world()
     planning(w, ['## Objectives\n\nA sentence with no number.\n', OFFER])

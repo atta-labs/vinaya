@@ -9,7 +9,13 @@ import {
   NOTHING_TO_INSTALL_STEP0
 } from './brief-validation'
 import { NEW_FILES_ONLY_PREMISE } from './premise-check'
-import { ISSUE_SECTIONS, RATIONALE_FIELD_SPECS } from './issue-sections'
+import {
+  checkIssueSummary,
+  checkKnownIssueSections,
+  ISSUE_SECTIONS,
+  RATIONALE_FIELD_SPECS,
+  withoutSummary
+} from './issue-sections'
 import {
   checkDecisionsText,
   checkIssueRationale,
@@ -1664,6 +1670,24 @@ describe('renderBrief — every carried Issue section reaches the brief (the sha
     for (const f of RATIONALE_FIELD_SPECS) {
       expect(brief.includes(marker(names[f.key]!))).toBe(f.readByBrief)
     }
+  })
+})
+
+describe('renderBrief — an Issue with a Summary', () => {
+  it('is accepted, and the brief rendered from it holds neither the heading nor its text', () => {
+    const body = ISSUE_BODY.replace(
+      "## Planner's rationale",
+      "## Summary\n\nThe quokkaword now greets you.\n\n## Planner's rationale"
+    )
+    expect(checkKnownIssueSections(body).errors).toEqual([])
+    expect(checkIssueSummary(body).errors).toEqual([])
+    const read = withoutSummary(body)
+    expect(read).toBe(ISSUE_BODY)
+    const result = renderBrief(baseFacts({ rationale: parseRationaleFields(read) }), TEMPLATE)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).not.toContain('## Summary')
+    expect(result.brief).not.toContain('quokkaword')
   })
 })
 

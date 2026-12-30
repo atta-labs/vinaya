@@ -76,6 +76,7 @@ import {
   trancheSlugLengthError
 } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { boundaryPinnedFiles, parseIssueSurface } from '@harness/workflow/tools/task-contract/issue-validation.js'
+import { summaryOf } from '@harness/workflow/tools/task-contract/issue-sections.js'
 import { objectivesOf } from '@harness/workflow/tools/task-contract/objectives.js'
 import { resolveDoctrineRoot, templatePath } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
@@ -941,12 +942,14 @@ async function repairRefusedPlan(
   })
 }
 
-/** What a task promises and where it may write, read from its text as the checks read them. */
+/** The task's Summary if it has one, what it promises and where it may write, read from its text as the checks read them. */
 function promiseLines(body: string): string[] {
   const unread = 'could not be read from the text of this task.'
+  const summary = summaryOf(body)
   const objectives = objectivesOf(body)
   const surface = parseIssueSurface(body)
   return [
+    ...(summary === null ? [] : summary.split(/\r?\n/).map((line) => (line === '' ? '' : `     ${line.trim()}`))),
     ...(objectives.ok
       ? ['     Objectives:', ...objectives.objectives.map((o) => `       ${o.id}. ${o.text}`)]
       : [`     Objectives: ${unread}`]),

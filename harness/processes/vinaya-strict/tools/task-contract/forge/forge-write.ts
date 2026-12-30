@@ -100,7 +100,7 @@ import {
   type TaskFileFacts,
   TEST_FILE_ARG_RE
 } from '../issue-validation'
-import { checkKnownIssueSections } from '../issue-sections'
+import { checkIssueSummary, checkKnownIssueSections } from '../issue-sections'
 import { checkTestPlanProof } from '../test-plan-proof'
 import {
   checkAutonomyClause,
@@ -1957,6 +1957,8 @@ const ISSUE_CONTENT_RECOVERY = {
   agentAndModel: 'Correct the named header line or omit the optional selection, then re-run `{cmd}`.',
   knownIssueSections:
     'Delete the section named above from the Issue body, or rename it to a known section — content the Developer needs belongs in a rationale field, or in an in-repository source listed under `## Documentation`. Then re-run `{cmd}`.',
+  issueSummary:
+    'Rewrite the `## Summary` section as plain sentences within the word limit, or delete the section — it is optional. Then re-run `{cmd}`.',
   generatedArtifacts:
     'Add the named directory glob to `in:` and regenerate the named file with `vinaya upgrade`, then re-run `{cmd}`.',
   blastRadius:
@@ -2119,6 +2121,7 @@ const LIGHT_ISSUE_CONTENT_KINDS: ReadonlySet<keyof typeof ISSUE_CONTENT_RECOVERY
   'agentAndModel',
   'noBriefContent',
   'knownIssueSections',
+  'issueSummary',
   'surfaceGlobsResolve',
   'edgeIdsWholeNumbers',
   'selfEdge',
@@ -2190,6 +2193,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [checkIssueAgentAndModel(input.body), 'agentAndModel'],
     [checkNoBriefContent(input.body).errors, 'noBriefContent'],
     [checkKnownIssueSections(input.body).errors, 'knownIssueSections'],
+    [checkIssueSummary(input.body).errors, 'issueSummary'],
     [checkRationaleNamesDocs(input.body, input.trackedFiles).errors, 'rationaleNamesDocs'],
     [checkDataSources(input.body, input.trackedFiles ?? []).errors, 'dataSources'],
     [checkSurfaceGlobsResolve(input.body, input.resolvesToFile).errors, 'surfaceGlobsResolve'],
