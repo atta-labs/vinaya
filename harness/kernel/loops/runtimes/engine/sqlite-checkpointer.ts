@@ -308,9 +308,13 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
         channel TEXT NOT NULL,
         type TEXT NOT NULL,
         value BLOB NOT NULL,
+        agent TEXT,
         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
       );
     `)
+    // A pending write names the agent that made it: the checkpoint row it is stored against may be another agent's.
+    const writeColumns = this.allRows<{ name: string }>('PRAGMA table_info(writes)').map((column) => column.name)
+    if (!writeColumns.includes('agent')) this.db.exec('ALTER TABLE writes ADD COLUMN agent TEXT')
     // A file written before the versions were recorded gains their columns; its own rows record neither.
     const columns = new Set(
       this.allRows<{ name: string }>('PRAGMA table_info(checkpoints)').map((column) => column.name)
@@ -637,13 +641,13 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
     // A regular write already stored for its slot is kept; a special write replaces its own.
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO writes
-       (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+       (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value, agent)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const replace = this.db.prepare(
       `INSERT OR REPLACE INTO writes
-       (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+       (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value, agent)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     // One step's writes are stored together or not at all.
     this.db.exec('BEGIN')
@@ -652,7 +656,7 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
         const [type, serialized] = this.serde.dumpsTyped(value)
         const special = SPECIAL_WRITE_SLOTS[channel]
         const statement = special === undefined ? insert : replace
-        statement.run(threadId, ns, checkpointId, taskId, special ?? index, channel, type, serialized)
+        statement.run(threadId, ns, checkpointId, taskId, special ?? index, channel, type, serialized, this.agent)
       })
       this.db.exec('COMMIT')
     } catch (error) {
