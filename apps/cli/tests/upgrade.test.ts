@@ -1,10 +1,11 @@
 import { installVinayaCheckRegistry } from '@harness/workflow/checks/registry'
 installVinayaCheckRegistry()
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
 import type { DoctorDeps, Finding } from '../src/commands/doctor.js'
 import { runDoctor } from '../src/commands/doctor.js'
@@ -301,9 +302,9 @@ describe('vinaya upgrade', () => {
     mkdirSync(join(root, 'bin'))
     writeFileSync(join(root, 'bin/npx'), '#!/bin/sh\nprintf "Vinaya\\n"\n', { mode: 0o755 })
     const run = (arg: string) =>
-      spawnSync(hook, [arg], {
+      spawnSyncBudgeted(hook, [arg], {
         cwd: root,
-        env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}` },
+        env: { ...stripVinayaEnv(), PATH: `${join(root, 'bin')}:${process.env.PATH}` },
         encoding: 'utf-8'
       })
     expect(run('refuse').status).toBe(0)
