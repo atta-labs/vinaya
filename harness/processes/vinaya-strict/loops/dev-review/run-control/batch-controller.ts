@@ -144,6 +144,8 @@ import { findRecordedControllerRun } from './task-run-background'
 import { readCapturedStderr } from './detached-launch'
 import { processStartedAfterRecord } from './process-start'
 import type { TaskToolCallResult } from './handlers'
+import { numbersThatAreNoIssue } from '@harness/workflow/tools/plan-draft/check'
+import { escapeDiagnostic, noIssueFindings } from './batch-start'
 
 /**
  * The batch controller's tick and the process that repeats it.
@@ -2406,6 +2408,15 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         for (const outcome of dispatched) {
           log(describeDispatch(outcome))
         }
+        // A recorded edge naming a number that is no Issue fails every read: waiting would never end. The batch
+        // over every plan sets such an edge aside itself.
+        const wrong = everyPlan
+          ? []
+          : noIssueFindings(batch.tasks, numbersThatAreNoIssue(readFailed), new Set(batch.tasks.map(({ id }) => id)))
+        if (wrong.length > 0) {
+          for (const { finding } of wrong) log(escapeDiagnostic(finding))
+          return BATCH_EXIT.failed
+        }
         if (isGitHubRateLimitError(new Error(readFailed))) {
           // A batch has no Principal to hand a rate limit to: wait out the reset, read again, never exit or pause.
           let reset: number | null = null
@@ -2831,7 +2842,7 @@ export type ForgeCommands = {
   listBranches: (prefix: string) => string
 }
 
-const defaultForgeCommands: ForgeCommands = {
+export const defaultForgeCommands: ForgeCommands = {
   gh,
   listBranches: (prefix) =>
     execFileSync('git', ['ls-remote', '--heads', 'origin', `${prefix}*`], {

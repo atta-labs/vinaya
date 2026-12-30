@@ -3449,3 +3449,41 @@ describe('the batch over every plan', () => {
     expect(world.calls.snapshots.length).toBe(before.snapshots)
   })
 })
+
+test('a running batch whose read fails for another reason reads again and then goes on', async () => {
+  const folder = mkdtempSync(join(realpathSync(tmpdir()), 'vinaya-batch-reread-'))
+  try {
+    const target = { owner: 'acme', repo: 'widgets' }
+    const batch = recordBatch(folder, target, { tranche: 'published-plan', agent: 'codex', capacity: 1 }, [
+      { id: '1', issue: 101, dependsOn: ['#7'], conflictsWith: [] }
+    ])
+    const stop = new AbortController()
+    const lines: string[] = []
+    let reads = 0
+    const controller = createBatchController(batch, {
+      runtimeDir: folder,
+      repo: target,
+      readForge: async (_, tasks) => {
+        if (++reads === 1) throw new Error('error connecting to api.github.com')
+        stop.abort()
+        return new Map(tasks.map((task) => [task.id, { pullRequest: 'none' as const, remoteBranch: false }]))
+      },
+      readOutsideMerged: async () => false,
+      readRun: () => ({ recorded: false, driverLive: false, publishedRound: null, pause: null }),
+      launchedProcessAlive: () => false,
+      engineRunInFlight: () => false,
+      startHandler: async () => {
+        throw new Error('the task waits for its dependency')
+      },
+      sleep: async () => {},
+      intervalMs: 10,
+      log: (line) => lines.push(line)
+    })
+    await controller.run(stop.signal)
+    expect(reads).toBe(2)
+    expect(lines).toContain('code host read failed: error connecting to api.github.com')
+    expect(lines.join('\n')).not.toContain('no Issue')
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})

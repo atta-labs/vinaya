@@ -1,6 +1,6 @@
 import type { ForgeTrancheSource } from '@harness/workflow/tools/sources/forge-adapter'
 import type { BatchScope } from '@harness/kernel/run-paths'
-import { cycleFindings } from '@harness/workflow/tools/plan-draft/check'
+import { cycleFindings, type IssueReading } from '@harness/workflow/tools/plan-draft/check'
 import { deriveTranche } from '@harness/workflow/tools/task-contract/derive-tranche'
 import {
   AmbiguousBareEdgeError,
@@ -24,6 +24,7 @@ import {
   readBatchCompletion,
   readBatchRecord,
   recordBatch,
+  recordBatchTasks,
   setAsideBatch
 } from './batch-record'
 
@@ -42,6 +43,8 @@ type BatchStartDeps = {
   /** The Issues `vinaya build` has just published: the start waits until the list holds every one of them. */
   publishedIssues?: readonly number[] | undefined
   pause?: (ms: number) => Promise<void>
+  /** Asks the code host which numbers named `#<n>` are Issues. Absent: no edge is asked about. */
+  readIssues?: ((numbers: readonly number[]) => Promise<IssueReading>) | undefined
   onCreated?: (record: BatchRecord) => void
   /** Called once when a start set a completed batch aside and recorded a fresh one. */
   onCompletedBatchSetAside?: (set: {
@@ -156,6 +159,87 @@ export function validatePlan(tranche: string, snapshot: TrancheSnapshot) {
   return { findings, planned, noOpenTask: openTasks.length === 0 }
 }
 
+/** The numbers the tasks name as `#<n>` that are not among the known Issues. */
+function namedOutside(tasks: readonly BatchTask[], known: ReadonlySet<number>): number[] {
+  const numbers = tasks.flatMap((task) =>
+    [...task.dependsOn, ...task.conflictsWith].flatMap((edge) => {
+      const n = /^#(\d+)$/.exec(edge)?.[1]
+      return n === undefined || known.has(Number(n)) ? [] : [Number(n)]
+    })
+  )
+  return [...new Set(numbers)]
+}
+
+/**
+ * One finding for each edge of these tasks that names one of the numbers that are no Issue, with the task's Issue
+ * and the way to correct it. `planTasks` holds the plan's task numbers.
+ */
+export function noIssueFindings(
+  tasks: readonly BatchTask[],
+  numbers: readonly number[],
+  planTasks: ReadonlySet<string>
+): { issue: number; finding: string }[] {
+  return tasks.flatMap(({ id, issue, dependsOn, conflictsWith }) =>
+    (
+      [
+        ['Depends-on', dependsOn],
+        ['Conflicts-with', conflictsWith]
+      ] as const
+    ).flatMap(([field, edges]) =>
+      numbers
+        .filter((n) => edges.includes(`#${n}`))
+        .map((n) => {
+          const correction = planTasks.has(String(n))
+            ? `write the bare number ${n} to name task ${n} of this plan`
+            : 'write the number of an existing Issue, or remove the edge'
+          return {
+            issue,
+            finding: `task ${id} (Issue #${issue}): ${field} names #${n}, which is no Issue. In the Dependency rationale of Issue #${issue}, ${correction}; then run the batch again.`
+          }
+        })
+    )
+  )
+}
+
+const refusal = (what: string, tranche: string, findings: readonly string[]): Error =>
+  new Error(
+    `Cannot ${what} batch for ${escapeDiagnostic(tranche)}:\n${findings.map((finding) => `- ${escapeDiagnostic(finding)}`).join('\n')}`
+  )
+
+/**
+ * A recorded batch keeps the edges it first read. While one names a number that is no Issue, take the edges again
+ * from the plan's Issues, and only the edges; refuse while the plan still names such a number. A read of the numbers
+ * that fails for another reason leaves the record as it is: the running batch reads again.
+ */
+async function correctedRecord(record: BatchRecord, deps: BatchStartDeps): Promise<BatchRecord> {
+  const { readIssues } = deps
+  if (!readIssues) return record
+  const known = new Set(record.tasks.map((task) => task.issue))
+  const numbers = namedOutside(record.tasks, known)
+  if (numbers.length === 0) return record
+  const { missing } = await readIssues(numbers)
+  if (missing.length === 0) return record
+
+  const { snapshot } = await readPlan(record.tranche, deps)
+  const { findings, planned } = validatePlan(record.tranche, snapshot)
+  const now = new Map(planned.map((task) => [task.issue, task]))
+  const tasks = record.tasks.map((task) => {
+    const read = now.get(task.issue)
+    if (read) return { ...task, dependsOn: read.dependsOn, conflictsWith: read.conflictsWith }
+    // A task whose Issue is no longer open has no edge to take again: it only loses the wrong ones.
+    const kept = (edges: string[]) => edges.filter((edge) => !missing.some((n) => edge === `#${n}`))
+    return { ...task, dependsOn: kept(task.dependsOn), conflictsWith: kept(task.conflictsWith) }
+  })
+  const again = namedOutside(tasks, known)
+  const stillMissing = again.length === 0 ? [] : (await readIssues(again)).missing
+  const planTasks = new Set(snapshot.tranche.tasks.map((task) => task.id))
+  const all = [...noIssueFindings(tasks, stillMissing, planTasks).map(({ finding }) => finding), ...findings]
+  if (all.length > 0) throw refusal('continue', record.tranche, all)
+  const corrected = { ...record, tasks }
+  recordBatchTasks(deps.runtimeDir, corrected)
+  return corrected
+}
+
 /** The published Issues the snapshot does not hold, open or closed. */
 function unlisted(snapshot: TrancheSnapshot, published: readonly number[]): number[] {
   const listed = new Set([...snapshot.openIssues.keys(), ...snapshot.tranche.tasks.map((task) => task.issue)])
@@ -197,21 +281,25 @@ export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): 
   const completed = held && completion && completion.batchId === held.id ? held : null
   if (!completed) {
     const existing = existingBatch(deps.runtimeDir, deps.repo, identity, capacityError)
-    if (existing) return existing
+    if (existing) return correctedRecord(existing, deps)
   }
   if (capacityError) throw new Error(capacityError)
 
   const { snapshot, missing } = await readPlan(input.tranche, deps)
   const { findings, planned, noOpenTask } = validatePlan(input.tranche, snapshot)
   findings.unshift(...missing.map((issue) => `Issue #${issue}: published, but not found in the code host's list`))
+  const listed = new Set(snapshot.tranche.tasks.flatMap((task) => (task.issue === null ? [] : [task.issue])))
+  const numbers = namedOutside(planned, listed)
+  if (deps.readIssues && numbers.length > 0) {
+    const reading = await deps.readIssues(numbers)
+    const planTasks = new Set(snapshot.tranche.tasks.map((task) => task.id))
+    findings.push(...noIssueFindings(planned, reading.missing, planTasks).map(({ finding }) => finding))
+    if (reading.failure !== null) findings.push(`the read of the Issues named by number failed: ${reading.failure}`)
+  }
   // A completed batch with no open task is not a failure: the controller ends it as completed.
   if (noOpenTask && completed && findings.length === 0) return completed
   if (noOpenTask) findings.push(`tranche ${input.tranche} has no open task Issues`)
-  if (findings.length > 0) {
-    throw new Error(
-      `Cannot start batch for ${escapeDiagnostic(input.tranche)}:\n${findings.map((finding) => `- ${escapeDiagnostic(finding)}`).join('\n')}`
-    )
-  }
+  if (findings.length > 0) throw refusal('start', input.tranche, findings)
   if (!completed) return recordBatch(deps.runtimeDir, deps.repo, identity, planned, deps.onCreated)
 
   const { folder } = setAsideBatch(deps.runtimeDir, scope, completed.id)

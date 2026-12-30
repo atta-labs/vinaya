@@ -144,12 +144,44 @@ const draftOf = (revision: string, tasks: Bodies, scope: PlanDraft['scope'] = []
   scope
 })
 
+/**
+ * A stand-in for `gh`, command by command: `issue view` answers for a pull request's number as for an Issue's, and
+ * only the question for the Issue itself says a number cannot be resolved. `issues` absent: every number is one.
+ */
+function codeHost(issues?: Record<number, string>, pullRequests: number[] = []) {
+  const asked: string[][] = []
+  const run = (args: string[]): string => {
+    if (args[0] === 'repo') return JSON.stringify({ nameWithOwner: 'o/r', url: 'https://github.com/o/r' })
+    if (args[0] === 'issue' && args[1] === 'view') {
+      const n = Number(args[2])
+      if (pullRequests.includes(n)) return JSON.stringify({ state: 'MERGED' })
+      return JSON.stringify({ state: 'OPEN' })
+    }
+    asked.push(args)
+    const query = args.find((a) => a.startsWith('query=')) ?? ''
+    const repository: Record<string, { title: string } | null> = {}
+    const missing: number[] = []
+    for (const [, field = '', number] of query.matchAll(/(i\d+): issue\(number: (\d+)\)/g)) {
+      const n = Number(number)
+      const title = issues ? issues[n] : `Issue ${n}`
+      repository[field] = title === undefined ? null : { title }
+      if (title === undefined) missing.push(n)
+    }
+    const stdout = JSON.stringify({ data: { repository } })
+    if (missing.length === 0) return stdout
+    const stderr = missing.map((n) => `gh: Could not resolve to an Issue with the number of ${n}.`).join('\n')
+    throw Object.assign(new Error(`Command failed: gh api graphql\n${stderr}`), { stdout, stderr })
+  }
+  return { run, asked }
+}
+
 /** The write gate's groups that need live forge state, replaced by nothing published. */
 const OFFLINE: DraftCheckDeps = {
   milestoneSource: null,
   readLabel: () => true,
   gate: { runIssueChecks: async () => [] },
-  readPeers: () => ({ ok: true, value: { peers: [], capHit: false } })
+  readPeers: () => ({ ok: true, value: { peers: [], capHit: false } }),
+  issueCommand: codeHost().run
 }
 
 const checksOf = (xs: readonly { check: string }[]) => xs.map((x) => x.check)
@@ -277,6 +309,71 @@ describe('the draft check', () => {
     if (github === undefined) delete process.env.GITHUB_REPOSITORY
     else process.env.GITHUB_REPOSITORY = github
     rmSync(root, { recursive: true, force: true })
+  })
+
+  const edgesOf = (report: { cross: { check: string; message: string; agent_recovery_prompt: string }[] }) =>
+    report.cross.filter((e) => e.check === 'plan-draft-edges')
+
+  it('refuses a `#<n>` that is a pull request or nothing at all, in both fields', async () => {
+    const draft = draftOf(revision, [
+      { depends: '#999', conflicts: '#1', pins: ['src/a.ts'] },
+      { depends: '#1', conflicts: '#999', pins: ['src/d.ts'] },
+      { depends: '#50', pins: ['src/e.ts'] }
+    ])
+    const host = codeHost({ 50: 'A published Issue' }, [1])
+    expect(host.run(['issue', 'view', '1'])).toContain('MERGED')
+    const report = await checkDraft(draft, { ...OFFLINE, issueCommand: host.run })
+
+    const findings = edgesOf(report)
+    expect(findings.map((e) => e.message)).toEqual([
+      'task 1 names #999 in `Depends-on`, and the repository has no Issue #999.',
+      'task 1 names #1 in `Conflicts-with`, and the repository has no Issue #1.',
+      'task 2 names #1 in `Depends-on`, and the repository has no Issue #1.',
+      'task 2 names #999 in `Conflicts-with`, and the repository has no Issue #999.'
+    ])
+    expect(findings.map((e) => e.agent_recovery_prompt.includes('bare number'))).toEqual([false, true, true, false])
+    expect(findings[1]?.agent_recovery_prompt).toContain('Write the bare number `1`')
+    expect(report.blocking).toBe(true)
+    expect(host.asked).toHaveLength(1)
+  })
+
+  it('asks the code host nothing for a draft with no `#<n>` edge, or only edges to its own published tasks', async () => {
+    const host = codeHost({})
+    await checkDraft(draftOf(revision, [{ pins: ['src/a.ts'] }, { depends: '1', pins: ['src/d.ts'] }]), {
+      ...OFFLINE,
+      issueCommand: host.run
+    })
+    const own = draftOf(revision, [{ pins: ['src/a.ts'] }, { depends: '#73', pins: ['src/d.ts'] }])
+    own.tasks = own.tasks.map((task) => (task.number === 1 ? { ...task, issue: 73 } : task))
+    const report = await checkDraft(own, { ...OFFLINE, issueCommand: host.run })
+    expect(edgesOf(report)).toEqual([])
+    expect(host.asked).toEqual([])
+  })
+
+  it('warns, without blocking, when `#<n>` is another Issue and the draft holds a task of that number', async () => {
+    const draft = draftOf(revision, [{ conflicts: '#2', pins: ['src/a.ts'] }, { pins: ['src/d.ts'] }])
+    const report = await checkDraft(draft, { ...OFFLINE, issueCommand: codeHost({ 2: 'An old fix' }).run })
+    const [warning, ...rest] = edgesOf(report)
+    expect(rest).toEqual([])
+    expect(warning).toMatchObject({ severity: 'warning' })
+    expect(warning?.message).toContain('in `Conflicts-with`: that is Issue #2, "An old fix"')
+    expect(warning?.message).toContain('the bare number `2`')
+    expect(report.blocking).toBe(false)
+  })
+
+  it('says the read failed, never that a number is no Issue, when the code host cannot be reached', async () => {
+    const draft = draftOf(revision, [{ depends: '#999', pins: ['src/a.ts'] }])
+    const report = await checkDraft(draft, {
+      ...OFFLINE,
+      issueCommand: () => {
+        throw new Error('error connecting to api.github.com')
+      }
+    })
+    expect(edgesOf(report).map((e) => e.message)).toEqual([
+      expect.stringMatching(/the read of #999 from the code host failed.*error connecting to api\.github\.com/)
+    ])
+    expect(edgesOf(report)[0]?.message).not.toContain('no Issue')
+    expect(report.blocking).toBe(true)
   })
 
   it('reports a missing conflict, a dangling edge, a cycle and an unproduced deferred fact in one draft of three tasks', async () => {

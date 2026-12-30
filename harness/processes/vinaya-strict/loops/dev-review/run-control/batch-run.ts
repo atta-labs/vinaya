@@ -22,6 +22,7 @@ import { syncDirectory } from '@harness/kernel/connectors/checkpoint/control-sto
 import { processLocalCopyPlace } from '@harness/kernel/log/log-sink'
 import { isSafeRepoSegment, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { loadConfigChecked } from '@harness/workflow/integration/config/compose'
+import { readIssueTitles } from '@harness/workflow/tools/plan-draft/check'
 import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 import { DISPATCH_EFFORT_LEVELS, DISPATCH_EFFORT_REFUSAL } from '../dispatch/dispatch'
 import {
@@ -34,6 +35,7 @@ import {
   type BatchSourceDeps,
   createDefaultBatchController,
   defaultBatchReadDeps,
+  defaultForgeCommands,
   type EveryPlanDeps,
   runBatchProcess
 } from './batch-controller'
@@ -478,6 +480,7 @@ export async function runBatch(
           {
             publishedIssues,
             source: createForgeSource(checkout.repo),
+            readIssues: (numbers) => readIssueTitles(numbers, defaultForgeCommands.gh, checkout.repo),
             ...checkout,
             maxCapacity,
             onCompletedBatchSetAside: ({ completedBatchId, folder, openTasks, batchId }) =>

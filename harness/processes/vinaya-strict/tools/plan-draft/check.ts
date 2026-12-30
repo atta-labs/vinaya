@@ -99,6 +99,8 @@ export type DraftCheckDeps = {
   readPeers?: (allTrackedFiles: string[], retryCommand: string) => FetchCollisionPeersResult
   /** Whether a label exists in this repository. Throws if the read fails. */
   readLabel?: (name: string) => boolean
+  /** The `gh` command the Issues named `#<n>` are read with; throws as `gh` fails. Defaults to `gh` in `cwd`. */
+  issueCommand?: (args: string[]) => string
   /** Where a task's Milestone comes from; `null` reads none, so the bare task-number edge check has no Milestone to read. Defaults to the label-driven lookup publication uses. */
   milestoneSource?: MilestoneSource | null
   /** The checkout the revision is read from; defaults to the working directory. */
@@ -107,19 +109,171 @@ export type DraftCheckDeps = {
 
 const blocks = (e: CheckError): boolean => e.severity !== 'warning'
 
+type Gh = (args: string[]) => string
+
+const commandIn =
+  (cwd: string): Gh =>
+  (args) =>
+    execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
+
+/** The repository of the checkout `gh` runs in, with the host it is on. */
+function repositoryTarget(gh: Gh): { repo: string; host: string } {
+  const view = JSON.parse(gh(['repo', 'view', '--json', 'nameWithOwner,url'])) as { nameWithOwner: string; url: string }
+  return { repo: view.nameWithOwner, host: new URL(view.url).hostname }
+}
+
+const failureText = (error: unknown): string => {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr
+  if (typeof stderr === 'string' && stderr.trim() !== '') return stderr.trim()
+  return error instanceof Error ? error.message : String(error)
+}
+
+// --- numbers that are no Issue ------------------------------------------------------
+
+/**
+ * The numbers the code host answered are no Issue: a mistyped edge, or the number of a pull request. The one reader
+ * of that answer. Any other failure names none.
+ */
+export function numbersThatAreNoIssue(error: unknown): number[] {
+  const message = error instanceof Error ? error.message : String(error)
+  const named = [...message.matchAll(/Could not resolve to an Issue with the number of (\d+)/g)]
+  return [...new Set(named.map((m) => Number(m[1])))]
+}
+
+/** The largest number the code host's query takes; a larger one is no Issue of any repository. */
+const LARGEST_NUMBER = 2_147_483_647
+
+export type IssueReading = {
+  /** The title of each asked number that is an Issue. */
+  titles: Map<number, string>
+  /** The asked numbers the code host answered are no Issue. */
+  missing: number[]
+  /** Why the other asked numbers got no answer; `null` when every number has one. */
+  failure: string | null
+}
+
+/**
+ * Ask the code host, in one request, for the Issue of each number. It asks for the Issue itself: `gh issue view`
+ * answers for a pull request too and cannot tell the two apart.
+ */
+export async function readIssueTitles(
+  numbers: readonly number[],
+  gh: (args: string[]) => string | Promise<string>,
+  target: { owner: string; repo: string; host?: string }
+): Promise<IssueReading> {
+  const titles = new Map<number, string>()
+  const asked = numbers.filter((n) => n > 0 && n <= LARGEST_NUMBER)
+  const tooLarge = numbers.filter((n) => !asked.includes(n))
+  if (asked.length === 0) return { titles, missing: tooLarge, failure: null }
+  const fields = asked.map((n, i) => `i${i}: issue(number: ${n}) { title }`).join(' ')
+  let output = ''
+  let failed: unknown = null
+  try {
+    output = await gh([
+      'api',
+      'graphql',
+      ...(target.host ? ['--hostname', target.host] : []),
+      '-f',
+      `query=query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { ${fields} } }`,
+      '-f',
+      `owner=${target.owner}`,
+      '-f',
+      `repo=${target.repo}`
+    ])
+  } catch (error) {
+    // `gh` fails on any error in the answer and still prints it: the other numbers' Issues are in it.
+    failed = error
+    const stdout = (error as { stdout?: unknown }).stdout
+    output = typeof stdout === 'string' ? stdout : ''
+  }
+  try {
+    const parsed = JSON.parse(output) as { data?: { repository?: Record<string, { title?: string } | null> } }
+    asked.forEach((n, i) => {
+      const title = parsed.data?.repository?.[`i${i}`]?.title
+      if (title !== undefined) titles.set(n, title)
+    })
+  } catch {
+    // No readable answer: every number not named below stays unread.
+  }
+  const named = numbersThatAreNoIssue(failed ?? output).filter((n) => asked.includes(n))
+  const unread = asked.filter((n) => !titles.has(n) && !named.includes(n))
+  const failure = unread.length === 0 ? null : failed === null ? 'the answer held no Issue' : failureText(failed)
+  return { titles, missing: [...tooLarge, ...named], failure }
+}
+
+/**
+ * The `#<n>` edges of the draft checked against the repository: a number that is no Issue is refused, and an Issue
+ * that is no task of the draft while the draft holds a task of that number is a warning. The draft's own published
+ * tasks are Issues already and are not asked for. A draft with no other `#<n>` edge asks nothing.
+ */
+async function issueEdgeFindings(draft: PlanDraft, edges: readonly DraftEdges[], gh: Gh): Promise<CheckError[]> {
+  const planTasks = [...draft.tasks, ...(draft.closedTasks ?? [])]
+  const own = new Set(planTasks.flatMap((t) => (t.issue === null ? [] : [t.issue])))
+  const held = new Set(planTasks.map((t) => t.number))
+  const named = edges.flatMap((e) =>
+    (
+      [
+        ['Depends-on', e.dependsOnIssues],
+        ['Conflicts-with', e.conflictsWithIssues]
+      ] as const
+    ).flatMap(([field, issues]) =>
+      [...new Set(issues)].filter((n) => !own.has(n)).map((n) => ({ task: e.task, field, n }))
+    )
+  )
+  if (named.length === 0) return []
+  const numbers = [...new Set(named.map(({ n }) => n))].sort((a, b) => a - b)
+  let reading: IssueReading
+  try {
+    const { repo, host } = repositoryTarget(gh)
+    const [owner = '', name = ''] = repo.split('/')
+    reading = await readIssueTitles(numbers, gh, { owner, repo: name, host })
+  } catch (error) {
+    reading = { titles: new Map(), missing: [], failure: failureText(error) }
+  }
+  const out: CheckError[] = []
+  for (const { task, field, n } of named) {
+    const title = reading.titles.get(n)
+    if (reading.missing.includes(n)) {
+      out.push(
+        makeCheckError(
+          CHECK_DRAFT_EDGES,
+          `${label(task)} names #${n} in \`${field}\`, and the repository has no Issue #${n}.`,
+          held.has(n)
+            ? `Write the bare number \`${n}\` in \`${field}\` to name task ${n} of the draft; then submit the draft again.`
+            : `Write the number of an existing Issue in \`${field}\`, or remove the edge; then submit the draft again.`
+        )
+      )
+    } else if (title !== undefined && held.has(n)) {
+      out.push(
+        makeCheckError(
+          CHECK_DRAFT_EDGES,
+          `${label(task)} names #${n} in \`${field}\`: that is Issue #${n}, "${title}", not task ${n} of the draft, which the bare number \`${n}\` names.`,
+          `If you mean task ${n} of the draft, write the bare number \`${n}\`; if you mean the Issue, no action is required.`,
+          'warning'
+        )
+      )
+    }
+  }
+  const unread = numbers.filter((n) => !reading.titles.has(n) && !reading.missing.includes(n))
+  if (unread.length > 0) {
+    out.push(
+      makeCheckError(
+        CHECK_DRAFT_EDGES,
+        `the read of ${unread.map((n) => `#${n}`).join(', ')} from the code host failed, so whether each is an Issue is not known: ${reading.failure}`,
+        'Make sure the code host can be read, then submit the draft again.'
+      )
+    )
+  }
+  return out
+}
+
 /** Resolve the repository in the publishing checkout. The staged clone only carries origin. */
 function repositoryLabelReader(cwd: string): (name: string) => boolean {
-  const gh = (args: string[]) => execFileSync('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const gh = commandIn(cwd)
   let target: { repo: string; host: string } | undefined
   let canListLabels = false
   return (name) => {
-    if (target === undefined) {
-      const repo = JSON.parse(gh(['repo', 'view', '--json', 'nameWithOwner,url'])) as {
-        nameWithOwner: string
-        url: string
-      }
-      target = { repo: repo.nameWithOwner, host: new URL(repo.url).hostname }
-    }
+    target ??= repositoryTarget(gh)
     const { repo, host } = target
     const exists = labelExists(repo, name, (args) => gh([...args, '--hostname', host]))
     if (!exists && !canListLabels) {
@@ -674,7 +828,11 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
   }
   const { tasks } = staged.value
   const missingHead = draft.head === undefined ? null : headFinding(draft.head, deps.cwd)
-  const cross = missingHead === null ? staged.value.cross : [...staged.value.cross, missingHead]
+  const cross = [
+    ...staged.value.cross,
+    ...(await issueEdgeFindings(draft, edges, deps.issueCommand ?? commandIn(cwd))),
+    ...(missingHead === null ? [] : [missingHead])
+  ]
   const blocking = [...tasks.flatMap((t) => t.findings), ...cross, ...coverage].some(blocks)
   return { fingerprint, tasks, cross, coverage, blocking }
 }

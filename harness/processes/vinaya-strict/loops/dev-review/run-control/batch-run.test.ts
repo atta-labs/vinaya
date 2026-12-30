@@ -32,6 +32,7 @@ import {
   type ForgeTaskReading,
   type PreparedHandover,
   createBatchController,
+  createForgeReaders,
   runBatchProcess
 } from './batch-controller'
 import type { BatchRunReading } from './batch-eligibility'
@@ -44,6 +45,9 @@ import {
 } from './batch-background'
 import { START_MARK_ENV, startAlreadyRecorded } from './start-refusal'
 import { recordBatch } from './batch-record'
+import { startBatch } from './batch-start'
+import { readIssueTitles } from '@harness/workflow/tools/plan-draft/check'
+import { checkedTrancheSnapshot } from '@harness/workflow/tools/task-contract/forge/derive-from-forge'
 import { OPEN_ISSUE_LIMIT, type QueueDeps } from './batch-queue'
 import { defaultBatchSource, replacementCommand, runQueueDryRun } from './batch-run'
 import type { PlanTask } from './batch-controller'
@@ -1038,7 +1042,10 @@ describe('a batch run: the record of a start', () => {
 const records = []
 try {
   await runBatch({ tranche: 'published-plan', agent: 'codex' }, {
-    startBatch: async () => { throw new Error('the task has no review record') },
+    startBatch: async (_input, deps) => {
+      // The real run hands the start its reader of the Issues named by number.
+      throw new Error(typeof deps.readIssues === 'function' ? 'the task has no review record' : 'no reader')
+    },
     recordStart: (subject, refusal) => records.push([subject, refusal])
   })
 } catch {}
@@ -1305,4 +1312,136 @@ process.exit(0)
     expect(out.ownPlan?.argv).toContain('own-plan')
     expect(out.ownPlan?.error).toBeUndefined()
   }, 60_000)
+})
+
+describe('a recorded batch with an edge that names no Issue', () => {
+  const rationale = (dependsOn: string) =>
+    [
+      '**Boundary** — source files',
+      '**Sizing** — small change',
+      '**Project(s) + blast radius** — this project',
+      `**Dependency rationale** — \`Depends-on: ${dependsOn}\` \`Conflicts-with: —\``,
+      '**Traps to avoid** — check the shared interface',
+      '**Suggested agent-class** — standard',
+      '**Stop-and-escalate** — if the interface moved',
+      '**Docs to keep coherent** — command reference'
+    ].join('\n\n')
+
+  /** A plan of two Issues and a `gh` that answers the batch's own requests; number 1 is no Issue. */
+  function world() {
+    const edge = { second: '#1' }
+    const seen = { reads: 0, lines: [] as string[], started: [] as string[] }
+    const gh = async (args: string[]) => {
+      if (args[0] === 'issue') return JSON.stringify({ state: 'MERGED' })
+      seen.reads++
+      const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+      const repository: Record<string, unknown> = {}
+      for (const [, field = ''] of query.matchAll(/(p\d+): pullRequests/g)) repository[field] = { nodes: [] }
+      const missing: string[] = []
+      for (const [, field = '', number] of query.matchAll(/(i\d+): issue\(number: (\d+)\)/g)) {
+        const known = number === '101' || number === '102'
+        repository[field] = known ? { state: 'OPEN', title: 'Planned work', labels: { nodes: [] } } : null
+        if (!known) missing.push(`gh: Could not resolve to an Issue with the number of ${number}.`)
+      }
+      const stdout = JSON.stringify({ data: { repository } })
+      if (missing.length === 0) return stdout
+      throw Object.assign(new Error(`Command failed: gh api graphql\n${missing.join('\n')}`), { stdout })
+    }
+    const source = {
+      async getTrancheSnapshot(slug: string) {
+        const issues = [rationale('—'), rationale(edge.second)].map((body, i) => ({
+          number: 101 + i,
+          title: `[published-plan] ${i + 1} — Planned work`,
+          body,
+          state: 'OPEN' as const,
+          labels: [],
+          milestone: null
+        }))
+        return { ...checkedTrancheSnapshot(slug, issues), milestoneTranchesByIssue: new Map() }
+      }
+    }
+    const start = () =>
+      startBatch(
+        { tranche: 'published-plan', agent: 'codex', model: 'a-model', capacity: 2 },
+        { source, runtimeDir, repo, maxCapacity: 2, readIssues: (numbers) => readIssueTitles(numbers, gh, repo) }
+      )
+    const record = () =>
+      recordBatch(runtimeDir, repo, { tranche: 'published-plan', agent: 'codex', model: 'a-model', capacity: 2 }, [
+        { id: '1', issue: 101, dependsOn: [], conflictsWith: [] },
+        { id: '2', issue: 102, dependsOn: ['#1'], conflictsWith: [] }
+      ])
+    const run = (batch: ReturnType<typeof record>) => {
+      const stop = new AbortController()
+      let sleeps = 0
+      const controller = createBatchController(batch, {
+        runtimeDir,
+        repo,
+        ...createForgeReaders(repo, { gh, listBranches: () => '' }),
+        readRun: () => ({ recorded: false, driverLive: false, publishedRound: null, pause: null }),
+        launchedProcessAlive: () => false,
+        engineRunInFlight: () => false,
+        startHandler: async (input) => {
+          const started = input as { tranche: string; id: string }
+          seen.started.push(started.id)
+          stop.abort()
+          return {
+            ok: true,
+            result: {
+              requestId: started.id,
+              run: started,
+              started: true,
+              startedAt: batch.createdAt,
+              mode: 'attended'
+            }
+          }
+        },
+        sleep: async () => {
+          if (++sleeps > 20) stop.abort()
+        },
+        intervalMs: 10,
+        log: (line) => seen.lines.push(line)
+      })
+      return runBatchProcess(controller, stop.signal)
+    }
+    return { edge, seen, start, record, run }
+  }
+
+  const finding = 'task 2 (Issue #102): Depends-on names #1, which is no Issue.'
+
+  test('the start ends with the finding after a counted number of reads', async () => {
+    const w = world()
+    w.record()
+    await expect(w.start()).rejects.toThrow(finding)
+    // The record's numbers, then the Issue's edges again.
+    expect(w.seen.reads).toBe(2)
+  })
+
+  test('a running batch ends with the finding and a failing exit code after one read', async () => {
+    const w = world()
+    expect(await w.run(w.record())).toBe(1)
+    expect(w.seen.lines).toEqual([expect.stringContaining(finding)])
+    expect(w.seen.reads).toBe(1)
+    expect(w.seen.started).toEqual([])
+  })
+
+  test('after the Issue is corrected the same start takes the edge, keeps the record and starts the first task', async () => {
+    const w = world()
+    const first = w.record()
+    await expect(w.start()).rejects.toThrow(finding)
+    w.edge.second = '1'
+    const corrected = await w.start()
+    expect(corrected).toEqual({
+      ...first,
+      tasks: [
+        { id: '1', issue: 101, dependsOn: [], conflictsWith: [] },
+        { id: '2', issue: 102, dependsOn: ['#101'], conflictsWith: [] }
+      ]
+    })
+    // The record on disk holds the corrected edge: the next start reads it and asks for nothing.
+    const reads = w.seen.reads
+    expect(await w.start()).toEqual(corrected)
+    expect(w.seen.reads).toBe(reads)
+    await w.run(corrected)
+    expect(w.seen.started).toEqual(['1'])
+  })
 })
