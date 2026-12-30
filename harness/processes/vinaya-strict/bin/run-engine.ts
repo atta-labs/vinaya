@@ -5460,10 +5460,10 @@ export async function liveTaskInput(
     },
     remoteHead: () => remoteHeadOf(forge, branch),
     readUnpushedWork: () => readUnpushedWorkDetail(worktreePath),
-    publish: ({ manifest, ...at }) => ({
+    publish: ({ manifest, rounds, ...at }) => ({
       task: args.task,
       ...at,
-      journal: forge.fetchLoopHistory(at.prNumber),
+      journal: { rounds },
       policy: policyNow(),
       // The round's snapshot; a held verdict published with no recorded dispatch is bound to the head it judged.
       manifest: manifest ?? manifestAt(at.expectedHead)

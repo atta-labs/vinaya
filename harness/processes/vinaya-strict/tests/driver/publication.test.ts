@@ -31,6 +31,7 @@ import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict
 } from '@harness/workflow/tools/task-contract/verdict-extraction'
+import { parseSummaryConfidenceRows } from '@harness/workflow/tools/dev-review-policy/render-summary'
 import { checkReviewGate } from '@harness/workflow/tools/review-gate'
 import type { VerdictExtraction } from '@harness/workflow/tools/task-contract/verdict-extraction'
 import {
@@ -242,22 +243,46 @@ describe('publicationComment — the loop posts no round table (O1, O2)', () => 
     ]
   }
 
-  it('is the hidden marker line alone when nothing was deferred — no table, no counts, no outcome', () => {
-    expect(publicationComment(journal, 'abc1234')).toBe(
-      '<!-- vinaya:loop:published head=abc1234 confidence=1:-,2:90 -->'
+  const MARKER = '<!-- vinaya:loop:published head=abc1234 confidence=1:-,2:90 -->'
+  const AFTER_TWO = 'The review is finished after 2 rounds, and the two verdicts are in the comments above.'
+
+  it('is the marker line, then one sentence with the number of rounds — no table, no counts, no outcome', () => {
+    expect(publicationComment(journal, 'abc1234')).toBe(`${MARKER}\n\n${AFTER_TWO}`)
+  })
+
+  it('counts one round in the singular', () => {
+    expect(publicationComment({ rounds: journal.rounds.slice(0, 1) }, 'abc1234')).toBe(
+      '<!-- vinaya:loop:published head=abc1234 confidence=1:- -->\n\nThe review is finished after 1 round, and the two verdicts are in the comments above.'
     )
   })
 
-  it('adds one sentence linking the deferred-findings Issue, and nothing else, when one was opened or updated', () => {
+  it('leaves the number out when no round is recorded', () => {
+    expect(publicationComment({ rounds: [] }, 'abc1234')).toBe(
+      '<!-- vinaya:loop:published head=abc1234 confidence= -->\n\nThe review is finished, and the two verdicts are in the comments above.'
+    )
+  })
+
+  it('takes a round recorded more than once from its last record, and counts it once', () => {
+    const first = { ...journal.rounds[1]!, confidence: { value: 40 } }
+    expect(publicationComment({ rounds: [journal.rounds[0]!, first, journal.rounds[1]!] }, 'abc1234')).toBe(
+      `${MARKER}\n\n${AFTER_TWO}`
+    )
+  })
+
+  it('adds one sentence linking the deferred-findings Issue after it, when one was opened or updated', () => {
     expect(publicationComment(journal, 'abc1234', { issue: 77 } as never)).toBe(
-      '<!-- vinaya:loop:published head=abc1234 confidence=1:-,2:90 -->\n\nDeferred findings that no longer block a round are tracked in #77.'
+      `${MARKER}\n\n${AFTER_TWO}\n\nDeferred findings that no longer block a round are tracked in #77.`
     )
   })
 
-  it('never re-parses as a verdict through either gate extractor, link included', () => {
+  it('is read as no verdict by both gate readers, and its marker reads back as written', () => {
     const body = publicationComment(journal, 'abc1234', { issue: 77 } as never)
     expect(extractCodeReviewVerdict([body]).danglingNote).not.toBeNull()
     expect(extractSecurityReviewVerdict([body]).danglingNote).not.toBeNull()
+    expect(parseSummaryConfidenceRows(body)).toEqual([
+      { round: 1, percent: null, asked: false },
+      { round: 2, percent: 90, asked: true }
+    ])
   })
 })
 

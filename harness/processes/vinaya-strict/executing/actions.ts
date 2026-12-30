@@ -458,6 +458,8 @@ export interface PublishTarget {
   prNumber: number
   expectedHead: string
   round: number
+  /** The rounds the run's recorded loop state holds; the pull request's own comments do not carry them. */
+  rounds: LoopState['rounds']
   /** The manifest snapshot the round's reviewers were dispatched against; absent when no dispatch is recorded. */
   manifest?: ReviewInputManifest
 }
@@ -4036,6 +4038,8 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       const expectedHead = readHead(task.worktreePath)
       if (expectedHead === null) throw new Error(`harness.publish could not read the head of ${task.worktreePath}`)
       const results = context?.results ?? {}
+      // Every round the run recorded, from its own loop state: no round comment on the pull request holds them.
+      const rounds = () => carriedLoopState(results, task.loopState).rounds
       // Carried approvals are posted only where the pull request does not hold them, each as cast and addressed to
       // the head it judged: none is relabeled as a review of the repaired head. The gate binds them to it by the
       // pull request's own patch.
@@ -4057,7 +4061,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
           .map((seat) => ({ seat, body: baseline[seat]! }))
         if (missing.length > 0)
           (task.bound?.publishCarriedVerdicts ?? publishCarriedVerdicts)(task.runtimeDir, {
-            task: task.publish({ prNumber: pr.number, expectedHead, round: task.reviewRound() }).task,
+            task: task.publish({ prNumber: pr.number, expectedHead, round: task.reviewRound(), rounds: rounds() }).task,
             prNumber: pr.number,
             judgedHead: carried.judgedHead,
             verdicts: missing
@@ -4099,6 +4103,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
           prNumber: pr.number,
           expectedHead,
           round: task.reviewRound(),
+          rounds: rounds(),
           ...(manifest === undefined ? {} : { manifest })
         }),
         ...(deferredIssue === undefined ? {} : { deferredIssue })

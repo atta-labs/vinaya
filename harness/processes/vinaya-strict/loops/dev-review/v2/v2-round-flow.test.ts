@@ -18,6 +18,8 @@ import {
 } from '@harness/workflow/executing/developer/developer-turn-result'
 import { BESIDE_NOTE_V2 } from '@harness/workflow/executing/developer-prompt'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
+import { publicationComment } from '../driver/publication'
+import type { Journal } from '@harness/workflow/tools/dev-review-policy/types'
 import { writeRunLifecycleEvent } from '../driver/driver-lifecycle'
 import { heldVerdictPath } from '../driver/reviewer-dispatch'
 import { reviewerCandidateDir } from '../driver/reviewer-isolation'
@@ -102,6 +104,54 @@ for (const agent of AGENTS) {
       expect(observed.world.prOpenAtReview.every((open) => open === false)).toBe(true)
       const events = loopEvents(observed.events)
       expect(events.indexOf('ready_push')).toBeLessThan(events.indexOf('pr_opened'))
+    })
+  })
+}
+
+for (const agent of AGENTS) {
+  describe(`the publication comment of a real run (${agent})`, () => {
+    const commentOf = (published: Record<string, unknown>) =>
+      publicationComment(published.journal as Journal, published.expectedHead as string)
+
+    test('a task approved in its second round publishes both rounds and the stated confidence', async () => {
+      const observed = await runV2(agent, {
+        developer: (attempt, world) =>
+          attempt === 2
+            ? {
+                output: confident(70, ['R1-CR-1']),
+                act: () => {
+                  world.commitFiles({ 'fix.ts': 'export const fix = 1\n' }, true)
+                  world.remoteAfterTurn.push(world.remote)
+                }
+              }
+            : undefined,
+        reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.published).toHaveLength(1)
+      // No round comment was ever posted on the pull request: the rounds come from the run's own record.
+      expect(observed.markers).toEqual([])
+      const [published] = observed.published
+      expect(commentOf(published!)).toBe(
+        `<!-- vinaya:loop:published head=${published!.expectedHead} confidence=1:-,2:70 -->\n\nThe review is finished after 2 rounds, and the two verdicts are in the comments above.`
+      )
+    })
+
+    test('a check red then green within the first round gives one entry and counts one round', async () => {
+      const observed = await runV2(agent, {
+        gates: [
+          { code: 1, output: 'checks failed' },
+          { code: 0, output: 'checks passed' }
+        ]
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.published).toHaveLength(1)
+      const [published] = observed.published
+      expect((published!.journal as Journal).rounds.map((r) => r.round)).toEqual([1, 1])
+      expect(commentOf(published!)).toBe(
+        `<!-- vinaya:loop:published head=${published!.expectedHead} confidence=1:- -->\n\nThe review is finished after 1 round, and the two verdicts are in the comments above.`
+      )
     })
   })
 }
