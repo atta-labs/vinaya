@@ -1,5 +1,35 @@
 # @attalabs/vinaya
 
+## 0.52.0
+
+### Minor Changes
+
+- e0f02b7: A new project gets `planning.autoApprove` on: `vinaya init` writes it into the `vinaya.config.json` it creates and says so, and `vinaya build <document>` then corrects, approves, publishes and starts a reviewed plan for a login on the `principals` list. An existing project keeps what its configuration says, and turns it on by adding the key.
+- c5375f3: Proposals and decisions are seen from every machine: `vinaya council`, `vinaya findings` and the Brain read the proposal files and the statistics store joined by id. An investigation and a decision write their Log record and keep it at once, and the new `vinaya council send` writes the records that are missing. A finding with no proposal reads `new`, or `not looked at` on the screens.
+
+### Patch Changes
+
+- 0bfbb11: The Findings screen of `vinaya brain` now shows whether each finding was judged real or noise, its state and the tasks linked to it. An opened finding also shows its history, oldest first. The screen only reads: you still judge a finding with `vinaya findings`.
+- 1f5c0a3: The driver log now says what a round waits for on its draft pull request: an opening line, a line for each finished job and a line every 60 seconds. The 60-second line names up to three jobs still running, or says that no run has started.
+- 6df623d: A task with the agent class `fast` that names no model now runs on Sonnet instead of Haiku in Claude Code, and so do the reviewers of a vibe review of such a task.
+- 242ad27: `vinaya findings` now shows whether each finding was judged real or noise, and its state: open, planned, merged and too early to tell, fixed, came back, quiet or dismissed. A finding is called fixed only when enough later work ran without showing it. `--json` also carries the linked tasks and the history.
+- 771f792: `vinaya init` and `vinaya doctor` now tell the owner of a public repository which GitHub Actions policy the review gate needs before it can start. A red review gate also says how a pull request made by hand gets its two reviews: `vinaya vibe ship`.
+- 7185957: The text `vinaya init` prints about the branch rule now says that, without the rule, Vinaya's merge step waits until everything reported on the pull request has finished and passed, and that GitHub still lets anyone with write access merge a red pull request.
+- 20cde82: You can now judge a finding with `vinaya findings judge`, link a task to it with `vinaya findings plan`, dismiss it with `vinaya findings dismiss` and open it again with `vinaya findings reopen`. Each is stored under your Git user name.
+- 4d58815: A first read of a long Log keeps its progress when it is stopped. The read stores what it has read as it goes, and the next one goes on from there.
+- 2ee4347: Mission Control no longer asks for you while the loop waits for a recorded usage-limit reset. Other open questions stay visible.
+- d8877b8: A plan review lost to a citation of an empty file no longer stops a build. `vinaya build` repeats a lost review once, and its messages name a next step that works.
+- e1d6d63: `/vinaya <role>` in Claude Code takes a request after the role.
+- 6ce0467: After a ruling that does not widen a task, the Developer can ask for a file outside it. Once a publication is refused for that path, the request pauses the run with the question instead of telling the Developer to publish.
+- e744c58: Every command to post a ruling that a person is told to run now carries `--kind <kind>`, so it works as printed. A pause comment on a task Issue or a pull request that needs a ruling names that command and says what `continue` and `widen-surface` do.
+- dd638a0: A security review now works in a repository that registers no secret scan, and its record says so: the scan is demanded only where the default branch's configuration registers an `atta-labs/secret-scan` check.
+- cd980a6: A ship by hand says when its pull request conflicts with the default branch and what to do about it, instead of waiting for a secret scan that cannot start.
+- 11d4f0e: A task now goes on by itself after a push of a rebased branch was stopped during its checks, for example by a restart of the computer: the branch goes back to its commit before the rebase, and the next publication starts over.
+- c13ed83: Vibe ship describes how the Issue was drafted and approved and drops the claim that someone watched the work. A branch that renames or adds a project can ship under a project that owns the changed paths in both registries.
+- 47b1a0a: A vibe task's page no longer shows a round limit, stated confidence, engine or loop rules, which such a task never records.
+- 57e0864: `vinaya build` and `vinaya batch run` now warn before paid work when the review gate cannot start on a public repository, and name the command that shows the repair.
+- @attalabs/vinaya-log-sdk@0.52.0
+
 ## 0.51.0
 
 ### Minor Changes
