@@ -1088,7 +1088,7 @@ describe('vinaya upgrade — rings migration end-to-end', () => {
     const out = await captureStdout(async () => {
       await runUpgrade(['--yes'], upgradeDeps())
     })
-    expect(out).not.toContain('Rings migrated')
+    expect(out).not.toContain('rings.')
 
     const after = JSON.parse(readFileSync(configAbs, 'utf-8'))
     expect(after.rings).toEqual({ ring1_forgeWriteInterception: true, ring2_asyncAudits: false })
@@ -1368,7 +1368,7 @@ describe('vinaya upgrade — the saved copy and the restore', () => {
     expect(questions[0]).toContain('interrupted upgrade')
     expect(out).toContain('interrupted')
     expect(out).toContain(CLAUDE_POINTER_PATH)
-    expect(out.indexOf('interrupted')).toBeLessThan(out.indexOf('the full diff'))
+    expect(out.indexOf('interrupted')).toBeLessThan(out.indexOf('what it will change'))
     expect(existsSync(savedFolder())).toBe(false)
   })
 
@@ -1555,5 +1555,170 @@ describe('regenerateManagedFiles — the review-loop controller’s deterministi
 
   it('names the flag the driver passes', () => {
     expect(REGENERATE_MANAGED_FLAG).toBe('--regenerate-managed')
+  })
+})
+
+describe('vinaya upgrade — the short form, --diff and the next steps', () => {
+  const HOOK = '.husky/pre-commit'
+  const text = (path: string) => readFileSync(join(root, path), 'utf-8')
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' })
+  const gitInit = () => {
+    execFileSync('git', ['init', '--quiet', root])
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+  }
+  const linesNaming = (out: string, path: string) => out.split('\n').filter((line) => line.includes(path)).length
+
+  // One stale workflow and one stale hook block; returns the content the upgrade will write into each.
+  async function drift(): Promise<{ workflow: string; hook: string }> {
+    const fresh = { workflow: text(CHECKS_WORKFLOW_PATH), hook: text(HOOK) }
+    writeFileSync(join(root, CHECKS_WORKFLOW_PATH), 'name: hand-edited\n')
+    writeFileSync(join(root, HOOK), fresh.hook.replace(/(vinaya:managed:pre-commit[^\n]*\n)/, '$1echo stale-line\n'))
+    return fresh
+  }
+  async function staleInstall(): Promise<{ workflow: string; hook: string }> {
+    await runInit(['--yes'], initDeps())
+    return drift()
+  }
+
+  const newLines = (fresh: { workflow: string; hook: string }) =>
+    [fresh.workflow, fresh.hook]
+      .flatMap((content) => content.split('\n'))
+      .map((line) => line.trim())
+      // A rewritten hook block is printed without its host's interpreter line, which the upgrade does not write.
+      .filter((line) => line.length >= 12 && !line.startsWith('#!'))
+
+  it.each([
+    ['--yes', ['--yes'], true],
+    ['--dry-run', ['--dry-run'], true],
+    ['a declined question', [], false]
+  ] as const)('under %s lists each file once, counts the rest and prints no content', async (_name, args, answer) => {
+    const fresh = await staleInstall()
+    const full = await captureStdout(() => runUpgrade(['--dry-run', '--diff'], upgradeDeps()))
+    const left = new Set(
+      [...full.matchAll(/^ {2}(?:= current|= keep|· skip) +(\S+)/gm)]
+        .map((match) => match[1])
+        .filter((path) => path !== CONFIG_PATH)
+    )
+
+    const out = await captureStdout(() => runUpgrade([...args], upgradeDeps({ confirm: async () => answer })))
+    const before = out.split('Vinaya upgraded.')[0] as string
+    expect(linesNaming(before, CHECKS_WORKFLOW_PATH)).toBe(1)
+    expect(linesNaming(before, HOOK)).toBe(1)
+    // The configuration's manifest is not changed by these two, so it is one of the files left as they are.
+    expect(before).toContain(`= ${left.size + 1} files already current, kept or not installed`)
+    expect(before).not.toContain('= current')
+    const printed = new Set(before.split('\n').map((line) => line.trim()))
+    expect(newLines(fresh).filter((line) => printed.has(line))).toEqual([])
+    expect(before).toContain('`vinaya upgrade --dry-run --diff`')
+  })
+
+  it.each([[['--diff']], [['--diff', '--dry-run']], [['--diff', '--yes']]])(
+    '%p prints every new line of the regenerated files',
+    async (args) => {
+      const fresh = await staleInstall()
+      const out = await captureStdout(() => runUpgrade(args, upgradeDeps()))
+      const printed = new Set(out.split('\n').map((line) => line.trim()))
+      expect(out).toContain('the full diff of every intended change')
+      expect(newLines(fresh).filter((line) => !printed.has(line))).toEqual([])
+    }
+  )
+
+  it('prints a refused hook, a trigger change, an unarmed hook folder and a changed setting, the setting once', async () => {
+    gitInit()
+    const tracked = () => '.vinaya/hooks' as const
+    await runInit(['--yes'], initDeps({ hookDirFor: tracked }))
+    writeFileSync(join(root, '.git/hooks/post-checkout'), '#!/bin/sh\necho theirs\n', { mode: 0o755 })
+    writeFileSync(join(root, '.vinaya/hooks/commit-msg'), '#!/usr/bin/env python3\nraise SystemExit(7)\n')
+    writeFileSync(join(root, REVIEW_WORKFLOW_PATH), 'name: old\non:\n  pull_request:\n    types: [opened]\n')
+    const cfg = JSON.parse(text(CONFIG_PATH))
+    cfg.rings = { ring1_forgeWriteInterception: false, ring2_asyncAudits: true }
+    cfg.managed.version = 2
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(cfg, null, 2)}\n`)
+
+    const out = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps({ hookDirFor: tracked })))
+
+    expect(out).toContain('REFUSE .vinaya/hooks/commit-msg — the existing hook is not a shell script')
+    expect(out).toContain(`TRIGGER CHANGE: ${REVIEW_WORKFLOW_PATH}`)
+    expect(out).toContain('temporarily add a ruleset bypass actor')
+    expect(out).toContain('NOT armed core.hooksPath left unset — .git/hooks/post-checkout is an active raw hook')
+    expect(out.split('rings.ring1_forgeWriteInterception: false → true')).toHaveLength(2)
+    expect(out).toContain(`Settings in ${CONFIG_PATH}`)
+    expect(linesNaming(out.split('Vinaya upgraded.')[0] as string, 'version 2 → 3')).toBe(1)
+    expect(out).not.toContain('issue-545')
+  })
+
+  it('names a refusal when there is nothing else to change', async () => {
+    await runInit(['--yes'], initDeps())
+    const cfg = JSON.parse(text(CONFIG_PATH))
+    cfg.managed.files = cfg.managed.files.filter((f: string) => f !== DOCTRINE_POINTER_PATH)
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(cfg, null, 2)}\n`)
+    writeFileSync(join(root, DOCTRINE_POINTER_PATH), '# my own notes\n')
+
+    const out = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+
+    expect(out).toContain('already current')
+    expect(out).toContain(`Note: ${DOCTRINE_POINTER_PATH} holds content Vinaya does not own`)
+  })
+
+  it('after a write names each written and removed file for the commit, then doctor', async () => {
+    gitInit()
+    await runInit(['--yes'], initDeps())
+    mkdirSync(join(root, '.github/workflows'), { recursive: true })
+    writeFileSync(join(root, TASK_LOG_COLLECTOR_WORKFLOW_PATH), '# collector\n')
+    const untracked = '.agents/skills/vinaya-retired-fixture-role/SKILL.md'
+    mkdirSync(join(root, '.agents/skills/vinaya-retired-fixture-role'), { recursive: true })
+    const cfg = JSON.parse(text(CONFIG_PATH))
+    cfg.managed.files.push(TASK_LOG_COLLECTOR_WORKFLOW_PATH, untracked)
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(cfg, null, 2)}\n`)
+    git('add', '-A')
+    git('commit', '--quiet', '--no-verify', '-m', 'Chore: install')
+    writeFileSync(join(root, untracked), 'never committed\n')
+    await drift()
+    // Committed stale, so writing the current content back is a change to commit.
+    git('commit', '--quiet', '--no-verify', '-am', 'Chore: drift')
+
+    const out = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+
+    const next = out.split('Vinaya upgraded.')[1] as string
+    const added = (next.match(/git add ([\s\S]*?)\n +git commit/)?.[1] ?? '').split(/[\s\\]+/).filter(Boolean)
+    expect(added).toEqual([CHECKS_WORKFLOW_PATH, HOOK, TASK_LOG_COLLECTOR_WORKFLOW_PATH, CONFIG_PATH].sort())
+    expect(next).toContain('`vinaya doctor`')
+    // The command it names is one git accepts, and it stages everything the run changed.
+    git('add', ...added)
+    expect(
+      git('status', '--porcelain')
+        .trim()
+        .split('\n')
+        .every((line) => /^[AMD] /.test(line))
+    ).toBe(true)
+  })
+
+  it.each([
+    ['a dry run', ['--dry-run'], upgradeDeps],
+    ['a declined question', [], () => upgradeDeps({ confirm: async () => false })],
+    [
+      'an undone upgrade',
+      ['--yes'],
+      () => {
+        let reads = 0
+        return upgradeDeps({
+          readFindings: async () => (reads++ === 0 ? [] : [{ check: 'x', severity: 'error', message: 'new' }])
+        })
+      }
+    ]
+  ] as const)('prints no next steps after %s', async (_name, args, deps) => {
+    await staleInstall()
+    const original = process.stderr.write.bind(process.stderr)
+    process.stderr.write = (() => true) as typeof process.stderr.write
+    let out = ''
+    try {
+      out = await captureStdout(() => runUpgrade([...args], deps()))
+    } finally {
+      process.stderr.write = original
+    }
+    expect(out).toContain('what it will change')
+    expect(out).not.toContain('What you do next')
+    expect(out).not.toContain('git add')
   })
 })

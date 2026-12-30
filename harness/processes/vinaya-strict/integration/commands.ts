@@ -613,7 +613,8 @@ export const COMMANDS: readonly Command[] = [
     needs: [],
     description: 'Regenerate hooks, workflow, and config to the current contract version (diff-and-confirm)',
     flags: [
-      { flag: '--dry-run', description: 'Print the full diff without regenerating anything' },
+      { flag: '--dry-run', description: 'Print what would change without regenerating anything' },
+      { flag: '--diff', description: 'Print every changed line, not only the list of files' },
       { flag: '--yes', description: 'Skip the confirmation prompt' }
     ],
     details: [
