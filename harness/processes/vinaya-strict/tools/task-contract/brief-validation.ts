@@ -427,6 +427,20 @@ export const COMMIT_TYPES = [
 export const COMMIT_TYPE_STYLE = new RegExp(`^(${COMMIT_TYPES.join('|')})(\\([a-z0-9-]+\\))?: \\S`)
 
 /**
+ * The line in `COMMIT_TYPE_STYLE`'s form — type and description start-case, scope lower-case, one space after the
+ * colon — or `null` when that does not make it pass.
+ */
+export function correctedCommitMessage(line: string): string | null {
+  const parts = /^\s*([A-Za-z]+)\s*(\([^)]*\))?\s*:\s*(\S.*)$/.exec(line)
+  if (!parts) return null
+  const [, type = '', scope = '', description = ''] = parts
+  const known = COMMIT_TYPES.find((name) => name.toLowerCase() === type.toLowerCase())
+  if (!known) return null
+  const corrected = `${known}${scope.replace(/\s+/g, '').toLowerCase()}: ${description.charAt(0).toUpperCase()}${description.slice(1)}`
+  return COMMIT_TYPE_STYLE.test(corrected) ? corrected : null
+}
+
+/**
  * A project's own commit format, as `commits` in `vinaya.config.json` declares it: `pattern` judges the first line of
  * a commit message, and `template` (holding `{summary}` once) lets Vinaya write a line of its own. Titles of Issues
  * and pull requests never follow it.

@@ -64,6 +64,11 @@ import { ghApiGet, ghApiGetAllPagesAsync } from '@harness/kernel/adapters/code-h
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import {
+  COMMIT_TYPE_STYLE,
+  COMMIT_TYPES,
+  correctedCommitMessage
+} from '@harness/workflow/tools/task-contract/brief-validation.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { projectFieldFromBody, unwrapValue } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
@@ -752,7 +757,11 @@ export function readShortRecord(task: DraftTask | undefined): ShortRecord {
     problems.push(`${objectives.length} outcome sentences (one to ${MAX_LIGHT_OBJECTIVES} are needed)`)
   }
   if (problems.length > 0) refuse(`The Planner's short record is incomplete: ${problems.join('; ')}.`)
-  return { title: task.title.trim(), summary: summary.join(' '), objectives }
+  // The Planner may follow the project's commit messages; a title keeps Vinaya's form. A title no correction
+  // reaches stays as written, for the whole-draft check to refuse.
+  const written = task.title.trim()
+  const title = COMMIT_TYPE_STYLE.test(written) ? written : (correctedCommitMessage(written) ?? written)
+  return { title, summary: summary.join(' '), objectives }
 }
 
 /**
@@ -968,7 +977,7 @@ function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: rea
     '',
     `Write the short record of the finished branch \`${fit.branch}\`, from its diff against the default branch \`${fit.defaultBranch}\` below.`,
     `- Submit it with \`plan_draft_submit\` as a one-task draft marked \`singleIssue: true\`, stored under the name \`${draft}\`, with revision \`${fit.remoteSha}\` and head \`${fit.head}\` (the \`head\` field of the draft, the branch's head commit), and the \`${label('vibe')}\` label on its task.`,
-    "- The task's title is `Type(scope): Description`, which names its type. Its body holds only a few lines on what changed and why, then one to three outcome sentences, each on its own line as `O1. …`, `O2. …`, `O3. …`, one per behavior the diff changes.",
+    `- The task's title is \`Type(scope): Description\`, which names its type: one of ${COMMIT_TYPES.join(', ')}, with its capital first letter. The title keeps this form even when the project's commit messages have another one. Its body holds only a few lines on what changed and why, then one to three outcome sentences, each on its own line as \`O1. …\`, \`O2. …\`, \`O3. …\`, one per behavior the diff changes.`,
     '- Write no Project, Surface, Boundary, Test plan or other section: the command fills them in from the diff, stores the finished draft and runs the whole-draft check.',
     '- Stop once the draft is submitted. You hold no approval or publish tool: the Principal approves and publishes by running the command again.',
     '',

@@ -19,6 +19,7 @@ import { issueJudgedPartsHash } from '@harness/workflow/tools/plan-review/record
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
 import { boundaryAccount, checkProjectsRegistered } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import { checkForgeTitle, COMMIT_TYPES } from '@harness/workflow/tools/task-contract/brief-validation.js'
 import { readProjectPaths, validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { projectFieldFromBody } from '@harness/workflow/tools/task-contract/forge/list-tasks.js'
 import { buildInitOps } from '@harness/workflow/integration/artifacts.js'
@@ -804,6 +805,73 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
       expect(existsSync(join(w.work, 'src', 'trial.ts'))).toBe(true)
     })
   }
+
+  /** The stand-in Planner stores this title in place of its own. */
+  function plannerWrites(w: World, title: string): void {
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = async (role, agent, prompt, opts) => {
+      const handle = await dispatch(role, agent, prompt, opts)
+      const stored = w.drafts.get(vibeDraftName('feature/shine'))
+      if (stored) stored.draft.tasks[0]!.title = title
+      return handle
+    }
+  }
+
+  it("puts a lower-case title into Vinaya's form, on the stored draft, the shown text and the published Issue", async () => {
+    const w = world()
+    plannerWrites(w, 'chore(src): Upgrade the client')
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(result.message).toContain('Title: Chore(src): Upgrade the client')
+    expect(w.drafts.get(vibeDraftName('feature/shine'))?.draft.tasks[0]?.title).toBe('Chore(src): Upgrade the client')
+    const approved = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(approved.kind, approved.message).toBe('opened')
+    expect(w.issues.get(ISSUE)?.title).toBe('Chore(src): Upgrade the client')
+  })
+
+  it("keeps a title that already has Vinaya's form letter for letter", async () => {
+    const w = world()
+    plannerWrites(w, 'Fix(src): keep the small letter')
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(w.drafts.get(vibeDraftName('feature/shine'))?.draft.tasks[0]?.title).toBe('Fix(src): keep the small letter')
+  })
+
+  it('leaves a title of an unknown type for the whole-draft check to refuse', async () => {
+    const w = world()
+    plannerWrites(w, 'upgrade(src): The client')
+    // This stand-in check judges the stored title with the real rule.
+    const planner = w.deps.planner
+    w.deps.planner = (cwd) => {
+      const seat = planner(cwd)
+      return {
+        ...seat,
+        call: async (tool, args) => {
+          if (tool !== 'plan_draft_check') return seat.call(tool, args)
+          const title = w.drafts.get(String(args.tranche))?.draft.tasks[0]?.title ?? ''
+          const judged = checkForgeTitle(title)
+          return judged.status === 'pass' ? seat.call(tool, args) : { ok: false, message: judged.errors.join('\n') }
+        }
+      }
+    }
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(checkForgeTitle('upgrade(src): The client').errors[0] as string)
+  })
+
+  it("tells the Planner the allowed types and that the title keeps Vinaya's form", async () => {
+    const w = world()
+    const prompts: string[] = []
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = (role, vendor, prompt, opts) => {
+      prompts.push(prompt)
+      return dispatch(role, vendor, prompt, opts)
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const line = prompts[0]?.split('\n').find((l) => l.startsWith("- The task's title is ")) ?? ''
+    for (const type of COMMIT_TYPES) expect(line).toContain(type)
+    expect(line).toContain("even when the project's commit messages have another one")
+  })
 
   it('refuses a short record that is incomplete, storing no composed draft', async () => {
     const w = world()
