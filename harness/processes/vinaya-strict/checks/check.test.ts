@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'apps', 'cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
+const CHECK = join(dirname(fileURLToPath(import.meta.url)), 'check.ts')
 
 let repoDir: string | undefined
 let homeDir: string | undefined
@@ -15,6 +16,44 @@ afterEach(() => {
   if (homeDir) rmSync(homeDir, { recursive: true, force: true })
   repoDir = undefined
   homeDir = undefined
+})
+
+describe('a check stopped at its time limit', () => {
+  it('prints its line, then that it gave no answer in time, and leaves the machine output as it was', async () => {
+    repoDir = mkdtempSync(join(tmpdir(), 'vinaya-check-repo-'))
+    homeDir = mkdtempSync(join(tmpdir(), 'vinaya-check-home-'))
+    writeFileSync(join(repoDir, 'slow.sh'), '#!/bin/sh\nexec sleep 30\n')
+    chmodSync(join(repoDir, 'slow.sh'), 0o755)
+    writeFileSync(
+      join(repoDir, 'vinaya.config.json'),
+      JSON.stringify({ checks: { 'team/slow': { run: './slow.sh', scope: 'full', timeoutMs: 500 } } })
+    )
+    const run = async (...flags: string[]) => {
+      // Named, so no other check runs.
+      const proc = Bun.spawn(['bun', CHECK, 'team/slow', '--local', ...flags], {
+        cwd: repoDir,
+        env: { ...process.env, HOME: homeDir },
+        stdout: 'pipe',
+        stderr: 'pipe'
+      })
+      const stdout = await new Response(proc.stdout).text()
+      return { stdout, code: await proc.exited }
+    }
+
+    const human = await run()
+    const lines = human.stdout.split('\n')
+    const at = lines.findIndex((line) => /^✗ team\/slow: timeout \(\d+ms\)$/.test(line))
+    expect(at).toBeGreaterThanOrEqual(0)
+    expect(lines[at + 1]).toBe('    this check gave no answer within 0.5 seconds; this says nothing about the change')
+    expect(human.code).toBe(1)
+
+    const json = await run('--json')
+    expect(json.stdout).not.toContain('gave no answer')
+    const { data } = JSON.parse(json.stdout) as { data: { checks: { name: string }[] } }
+    const slow = data.checks.find((c) => c.name === 'team/slow')
+    expect(slow).toMatchObject({ name: 'team/slow', status: 'timeout', exitCode: null, errors: [] })
+    expect(json.code).toBe(1)
+  }, 30000)
 })
 
 describe('vinaya check — global-config checks stripping (Part 3, non-plan path)', () => {

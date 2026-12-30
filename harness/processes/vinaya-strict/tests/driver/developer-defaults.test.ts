@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
 import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { createBroker } from '@harness/kernel/tools/host/broker'
+import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { vinayaBrokerPolicies } from '@harness/workflow/integration/policies/vinaya-policies'
 import {
   boundedPushOutput,
@@ -14,6 +15,7 @@ import {
   defaultCommitWorktree,
   pullRequestAddressFromCreateOutput,
   pullRequestAddressOfOutcome,
+  pushHookRefusalIsOutage,
   readPushHookStop
 } from '@harness/workflow/loops/dev-review/driver/developer-defaults.js'
 import { installVinayaCheckRegistry, coreCheckRegistry } from '../../checks/registry'
@@ -465,6 +467,39 @@ describe('the command that opens a draft', () => {
   })
 })
 
+describe('boundedPushOutput and source lines a step printed as context', () => {
+  const hook = [
+    '  > 12 │ const refusal = new Error("ECONNRESET")',
+    "    13 │ it('reports the error of a refusal', () => {",
+    '14 |   throw new Error("refusal")',
+    // Biome's diff: two numbers on a shared line, one on a line it removes or adds.
+    '    10 10 │   expect(result).toEqual(refusal)',
+    "    11    │ - const·error·=··'refusal'",
+    "       11 │ + const·error·=·'refusal'",
+    '✗ alpha: fail (12ms)',
+    '    error: the plan is not archived',
+    '    12 | a finding that quotes a line',
+    '(fail) suite > a refusal is an error',
+    'error: expect(received).toEqual(expected)'
+  ].join('\n')
+
+  test('leaves numbered source lines out and keeps failing test names and a failing check findings', () => {
+    expect(boundedPushOutput(hook, 'failing').split('\n')).toEqual([
+      '✗ alpha: fail (12ms)',
+      '    error: the plan is not archived',
+      '    12 | a finding that quotes a line',
+      '(fail) suite > a refusal is an error',
+      'error: expect(received).toEqual(expected)'
+    ])
+  })
+
+  test('leaves them out of the end of an output too', () => {
+    const output = '  > 12 │ const refusal = 1\n14 |   error\nsomething is wrong'
+    expect(boundedPushOutput(output, 'tail')).toBe('something is wrong')
+    expect(boundedPushOutput('12 |  x\nnothing named', 'failing')).toBe('nothing named')
+  })
+})
+
 describe('readPushHookStop reads what stopped the push', () => {
   const stopLine = (part: string) =>
     `vinaya pre-push: the ${part} step stopped this push — its findings are printed above; with none above it did not start, so install the dependencies and try again`
@@ -491,12 +526,14 @@ describe('readPushHookStop reads what stopped the push', () => {
       const result = Bun.spawnSync(['bun', join(import.meta.dir, '../../checks/check.ts'), '--all', '--local'], {
         cwd: repo,
         env: {
-          ...process.env,
+          ...stripVinayaEnv(),
           HOME: home,
           VINAYA_CHECK_EXCLUDE: coreCheckRegistry()
             .map((spec) => spec.name)
             .join(',')
-        }
+        },
+        timeout: 60_000,
+        killSignal: 'SIGKILL'
       })
       return `${result.stdout.toString()}${result.stderr.toString()}${stopLine('checks')}\n`
     } finally {
@@ -512,6 +549,33 @@ describe('readPushHookStop reads what stopped the push', () => {
       expect(output).toContain(mark)
     expect(readPushHookStop(output)).toEqual({ part: 'checks', failed: ['team/broken'], timedOut: ['team/slow'] })
   }, 120_000)
+
+  test('the refusal for a check that ran out of time holds why, and both readers of its line answer as before', () => {
+    const output = checksStop()
+    const sentence = 'this check gave no answer within 0.5 seconds; this says nothing about the change'
+    expect(boundedPushOutput(output, 'failing')).toContain('timeout (')
+    expect(boundedPushOutput(output, 'failing')).toContain(`\n    ${sentence}`)
+    const without = output.replace(`    ${sentence}\n`, '')
+    expect(without).not.toBe(output)
+    expect(readPushHookStop(output)).toEqual(readPushHookStop(without))
+    expect(pushHookRefusalIsOutage(output)).toBe(pushHookRefusalIsOutage(without))
+    expect(pushHookRefusalIsOutage(output)).toBe(false)
+  }, 120_000)
+
+  test("the sentence below a stopped check keeps its place when an earlier check's findings fill the bound", () => {
+    const hook = [
+      '✗ alpha: fail (12ms)',
+      ...Array.from({ length: 60 }, (_, i) => `    error: finding ${i}`),
+      '✗ slow: timeout (60000ms)',
+      '    this check gave no answer within 60 seconds; this says nothing about the change'
+    ].join('\n')
+    const lines = boundedPushOutput(hook, 'failing').split('\n')
+    expect(lines).toHaveLength(40)
+    expect(lines.slice(-2)).toEqual([
+      '✗ slow: timeout (60000ms)',
+      '    this check gave no answer within 60 seconds; this says nothing about the change'
+    ])
+  })
 
   for (const part of ['lint', 'typecheck', 'tests', 'test selection']) {
     test(`the ${part} step is named, with no check`, () => {

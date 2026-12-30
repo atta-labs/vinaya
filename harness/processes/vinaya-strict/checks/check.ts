@@ -44,6 +44,14 @@ function changedFiles(): string[] | null {
   return out === null ? null : out.split('\0').filter(Boolean)
 }
 
+/** The time limit of a check that declares none. */
+const DEFAULT_CHECK_TIMEOUT_MS = 30_000
+
+/** What the summary says below a check stopped at its time limit, which leaves no finding of its own. */
+function noAnswerSentence(limitMs: number): string {
+  return `this check gave no answer within ${limitMs / 1000} seconds; this says nothing about the change`
+}
+
 function parseParallel(args: string[]): number | undefined {
   for (const a of args) {
     const m = a.match(/^--parallel(?:=(\d+))?$/)
@@ -448,7 +456,7 @@ export async function checkCommand(args: string[]): Promise<void> {
           parallel: requestedParallel ?? defaultParallelism(),
           diffOnly,
           changedFiles: changed,
-          defaultTimeoutMs: 30_000,
+          defaultTimeoutMs: DEFAULT_CHECK_TIMEOUT_MS,
           localOnly,
           skipFull,
           excludeChecks,
@@ -473,6 +481,10 @@ export async function checkCommand(args: string[]): Promise<void> {
       const statusText = o.skipReason ? `${o.status} (${o.skipReason})` : o.status
       const advisoryMark = advisoryNames.has(o.name) ? ' — advisory' : ''
       process.stdout.write(`${symbol} ${o.name}: ${statusText} (${Math.round(o.durationMs)}ms)${advisoryMark}\n`)
+      if (o.status === 'timeout') {
+        const limitMs = specsToRun.find((s) => s.name === o.name)?.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS
+        process.stdout.write(`    ${noAnswerSentence(limitMs)}\n`)
+      }
       for (const e of o.errors) process.stdout.write(`    ${e.severity}: ${printable(e.message)}\n`)
     }
   }

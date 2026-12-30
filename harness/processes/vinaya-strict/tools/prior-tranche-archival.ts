@@ -42,6 +42,16 @@ export type PriorTrancheArchivalDeps = {
 /** How long the resolution waits before it reads the active tranches once more to confirm a blocker. */
 export const PRIOR_TRANCHE_CONFIRM_WAIT_MS = 15_000
 
+/** The time one reading of the active tranches is allowed. */
+export const PRIOR_TRANCHE_READ_ALLOWANCE_MS = 15_000
+
+/**
+ * The time limit of a check that asks whether an earlier tranche is archived: both readings, the wait between
+ * them, and as long again as one reading for the check's other work. A shorter limit stops the check before it
+ * can print the blocker.
+ */
+export const PRIOR_TRANCHE_CHECK_TIMEOUT_MS = PRIOR_TRANCHE_CONFIRM_WAIT_MS + 3 * PRIOR_TRANCHE_READ_ALLOWANCE_MS
+
 /**
  * The default read: the async Milestone index, which decides which tranches
  * are active from one query for every tranche label's Issue counts, lists the
