@@ -1,5 +1,7 @@
 # @attalabs/vinaya-log-sdk
 
+## 0.53.2
+
 ## 0.53.1
 
 ## 0.53.0

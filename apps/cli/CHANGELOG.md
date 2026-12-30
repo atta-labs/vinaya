@@ -1,5 +1,14 @@
 # @attalabs/vinaya
 
+## 0.53.2
+
+### Patch Changes
+
+- 38d41d9: The Developer is told which package servers the project added under `agentPackageServers`.
+- 99cde1d: The agents, commit hooks and tests of a task run use the Java that `JAVA_HOME` names.
+- 666df52: `vinaya vibe ship` now works in a project whose commit messages are lower-case: a title the Planner writes as `chore(web): …` is put into Vinaya's form, `Chore(web): …`, instead of stopping the ship.
+- @attalabs/vinaya-log-sdk@0.53.2
+
 ## 0.53.1
 
 ### Patch Changes
