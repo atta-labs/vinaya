@@ -103,21 +103,21 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 
 **Progress moments.** A `vinaya.change.push_progress` record names its moment in `vinaya.change.push_moment` and carries only the fields that moment knows.
 
-| Moment | Fields | How many |
-| -- | -- | -- |
-| `started` | The number of files (`vinaya.change.tests_picked`), when known | One per test run |
-| `file_done` | The file (`vinaya.change.test_file`), `vinaya.result` (`passed`, `failed` or `interrupted`), its time (`vinaya.change.push_ms`), its first failing test (`vinaya.change.first_failure`), the files done (`vinaya.change.tests_done`) and in total | One per finished or interrupted file |
-| `progress` | The files done, in total and failing (`vinaya.change.tests_failed`), the average time per file (`vinaya.change.average_ms`) and, when the total is known, the time left (`vinaya.change.left_ms`) | One a minute while a test run is open |
-| `file_failed` | A failing file only a runner's report named, with the run's counts | One per such file |
-| `ended` | The files done, in total and failing, the result when known, and the elapsed time | One per test run |
-| `check_done` | The check (`vinaya.checks.name`), its result and its time | One per check |
-| `commands_started` | The number of commands (`vinaya.change.commands`) | One per run of the commands |
-| `command_done` | The command (`vinaya.change.command`), its result (`passed`, `failed`, `timeout` or `reused`) and its time | One per command |
-| `ci_job_done` | The job (`vinaya.change.ci_job`), its result (its own conclusion, such as `skipped`, when it neither passed nor failed), its time, and its first failing test and file when known | One per finished job |
-| `ci_state` | The state (`vinaya.change.ci_state`: `draft-wait`, `queued-without-runner`, `first-red`, `infrastructure-pause`, `poll-budget` or `execution-ceiling`) and what it is about: the job, the minutes queued (`vinaya.change.queued_minutes`), the pull request (`vinaya.change.id`) or the detail (`vinaya.reason`) | One each time a state is reached |
-| `ci_progress` | The jobs done, in total and failing (`vinaya.change.jobs_done`, `vinaya.change.jobs_total`, `vinaya.change.jobs_failed`), the time elapsed, up to three running jobs (`vinaya.change.jobs_running`) and how many run (`vinaya.change.jobs_running_count`); while no run has started, only the time and the state `no-run` | One a minute while a CI wait is open |
+| About | Moment | Fields | How many |
+| -- | -- | -- | -- |
+| Tests | `started` | The number of files (`vinaya.change.tests_picked`), when known | One per test run |
+| Tests | `file_done` | The file (`vinaya.change.test_file`), `vinaya.result` (`passed`, `failed` or `interrupted`), its time (`vinaya.change.push_ms`), its first failing test (`vinaya.change.first_failure`), the files done (`vinaya.change.tests_done`) and in total | One per finished file the runner's output names, and one for a file the output stopped in |
+| Tests | `progress` | The files done, in total and failing (`vinaya.change.tests_failed`), the average time per file (`vinaya.change.average_ms`) and, when the total is known, the time left (`vinaya.change.left_ms`) | One a minute while a test run is open |
+| Tests | `file_failed` | A failing file only a runner's report named, with the run's counts | One per such file |
+| Tests | `ended` | The files done, in total and failing, the result when known, and the elapsed time | One per test run |
+| Checks | `check_done` | The check (`vinaya.checks.name`), its result and its time | One per check |
+| Commands | `commands_started` | The number of commands (`vinaya.change.commands`) | One per run of the commands |
+| Commands | `command_done` | The command (`vinaya.change.command`), its result (`passed`, `failed`, `timeout` or `reused`) and its time | One per command |
+| CI wait | `ci_job_done` | The job (`vinaya.change.ci_job`), its result (its own conclusion, such as `skipped`, when it neither passed nor failed), its time, and its first failing test and file when known | One per finished job |
+| CI wait | `ci_state` | The state (`vinaya.change.ci_state`: `draft-wait`, `queued-without-runner`, `first-red`, `infrastructure-pause`, `poll-budget` or `execution-ceiling`) and what it is about: the job, the minutes queued (`vinaya.change.queued_minutes`), the pull request (`vinaya.change.id`) or the detail (`vinaya.reason`) | One each time a state is reached |
+| CI wait | `ci_progress` | The jobs done, in total and failing (`vinaya.change.jobs_done`, `vinaya.change.jobs_total`, `vinaya.change.jobs_failed`), the time elapsed, up to three running jobs (`vinaya.change.jobs_running`) and how many run (`vinaya.change.jobs_running_count`); while no run has started, only the time and the state `no-run` | One a minute while a CI wait is open |
 
-A test moment names its run in `vinaya.change.test_run`: `selected` for a push's selected tests, `round` for a round's tests, `command` for an explicit command's test files, whose start and end carry the command too. The moments of one push, round of tests or command run share a `vinaya.change.push_id`; a CI wait's have none. There is no fixed cap on the number of records. Each text is cut at the SDK's 500 characters.
+A test moment names its run in `vinaya.change.test_run`: `selected` for a push's selected tests, `round` for a round's tests, `command` for an explicit command's test files, whose start and end carry the command too. The moments of one push, round of tests or command run share a `vinaya.change.push_id`; a CI wait's have none. There is no fixed cap on the number of records. A passing file that only a runner's report names has no record of its own: it counts in the files done. Each text is cut at the SDK's 500 characters.
 
 **Judgements, proposals and decisions.** These three events are about a finding, not about a run. They are written as a command's own record is: under the run id of the handle that writes them, in the local copy, and sent to the same `/v1/logs` endpoint. A reader takes them as part of no run. Each of the three functions returns the event id of the record it wrote (`vinaya.event.id`), or `undefined` when it wrote none: recording is off, a needed part is missing, the record is too large, or the local copy could not be written. Nothing in them names the coding agent that ran a task.
 

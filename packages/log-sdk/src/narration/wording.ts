@@ -709,7 +709,8 @@ const TEST_RUN_WORDS: Record<string, string> = { round: 'Round test', command: '
 export function changePushProgressLine(d: PushProgressDetail): NarrationLine {
   const words = pushProgressWords(d)
   if (words !== null) return line('working', words)
-  const test = (d.testRun ? TEST_RUN_WORDS[d.testRun] : undefined) ?? 'Push test'
+  const run = d.testRun ?? ''
+  const test = Object.hasOwn(TEST_RUN_WORDS, run) ? (TEST_RUN_WORDS[run] as string) : 'Push test'
   const total = d.total ?? null
   const count = d.done ?? null
   const files = (n: number): string => `${n} file${n === 1 ? '' : 's'}`
