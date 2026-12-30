@@ -2467,8 +2467,6 @@ export function buildInitOps(ctx: InitContext): Op[] {
     group: 'CI workflows'
   })
 
-  // Keep the blank line carried by the repository's tracked self-hosted hooks.
-  const hookPreamble = ctx.selfHost && ctx.hookDir === TRACKED_HOOK_DIR ? `${HOOK_PREAMBLE}\n` : HOOK_PREAMBLE
   // Git hooks (marker-delimited managed blocks; never clobber).
   ops.push({
     kind: 'managed-block',
@@ -2476,7 +2474,7 @@ export function buildInitOps(ctx: InitContext): Op[] {
     marker: 'pre-commit',
     body: preCommitBody(ctx.selfHost),
     comment: 'hash',
-    hostPreamble: hookPreamble,
+    hostPreamble: HOOK_PREAMBLE,
     mode: hookMode,
     group: 'Git hooks'
   })
@@ -2486,7 +2484,7 @@ export function buildInitOps(ctx: InitContext): Op[] {
     marker: 'pre-push',
     body: prePushBody(ctx.selfHost),
     comment: 'hash',
-    hostPreamble: hookPreamble,
+    hostPreamble: HOOK_PREAMBLE,
     mode: hookMode,
     group: 'Git hooks'
   })
@@ -2496,7 +2494,7 @@ export function buildInitOps(ctx: InitContext): Op[] {
     marker: 'commit-msg',
     body: commitMsgBody(ctx.selfHost),
     comment: 'hash',
-    hostPreamble: hookPreamble,
+    hostPreamble: HOOK_PREAMBLE,
     mode: hookMode,
     group: 'Git hooks'
   })

@@ -86,6 +86,7 @@ import {
   managedBlockEncoding,
   managedBlockRemovesHost,
   markerLines,
+  nonShellHook,
   type CommentStyle,
   type CreateFileOp,
   type HookMergeClassification,
@@ -276,7 +277,8 @@ function stripFor(repoRoot: string, path: string, marker: string, comment: Comme
   const abs = resolveManagedBlockPath(repoRoot, path)
   if (!existsSync(abs)) return { path, marker, comment, present: false, removesHost: false }
   const content = readFileSync(abs, managedBlockEncoding(marker, comment))
-  const stripped = stripBlockFromContent(content, marker, comment)
+  // `upgrade` leaves a hook that is not a shell script unchanged; `eject` is what takes a block out of one.
+  const stripped = nonShellHook(content) ? null : stripBlockFromContent(content, marker, comment)
   if (stripped === null) return { path, marker, comment, present: false, removesHost: false }
   return {
     path,
@@ -342,7 +344,8 @@ export function planHookRouting(
     const abs = resolveManagedBlockPath(repoRoot, b.path)
     if (!existsSync(abs)) continue // nothing on disk (fresh-clone shape) — nothing arming could disable
     const content = readFileSync(abs, managedBlockEncoding(b.marker, b.comment))
-    const stripped = stripBlockFromContent(content, b.marker, b.comment)
+    // A hook that is not a shell script stays as it is, so routing away from it would disable it.
+    const stripped = nonShellHook(content) ? null : stripBlockFromContent(content, b.marker, b.comment)
     if (stripped === null) blocked.push(`${b.path} exists without vinaya's managed block`)
     else if (!managedBlockRemovesHost(content, stripped, b))
       blocked.push(`${b.path} carries your own lines alongside the managed block`)

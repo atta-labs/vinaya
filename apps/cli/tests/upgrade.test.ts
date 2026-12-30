@@ -441,6 +441,30 @@ describe('vinaya upgrade', () => {
     expect(upgraded).toContain('.husky/commit-msg is not a shell script')
   })
 
+  it('does not migrate away from a raw hook that is not a shell script', async () => {
+    execFileSync('git', ['init', '--quiet', root])
+    const deps = { hookDirFor: () => '.git/hooks' as const }
+    expect(await runInit(['--yes'], initDeps(deps))).toBe(0)
+    const raw = join(root, '.git/hooks/pre-commit')
+    const block = readFileSync(raw, 'utf-8').split('\n').slice(1).join('\n')
+    const python = `#!/usr/bin/env python3\n${block}`
+    writeFileSync(raw, python, { mode: 0o755 })
+    let armed = false
+    await captureStdout(() =>
+      runUpgrade(
+        ['--yes'],
+        upgradeDeps({
+          ...deps,
+          setHooksPath: async () => {
+            armed = true
+          }
+        })
+      )
+    )
+    expect(armed).toBe(false)
+    expect(readFileSync(raw, 'utf-8')).toBe(python)
+  })
+
   it('keeps a non-shell raw hook and strips a stale block without deleting its original raw host', async () => {
     execFileSync('git', ['init', '--quiet', root])
     expect(await runInit(['--yes'], initDeps({ hookDirFor: () => '.vinaya/hooks' }))).toBe(0)

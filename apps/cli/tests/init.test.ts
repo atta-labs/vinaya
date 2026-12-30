@@ -726,8 +726,15 @@ describe('never-clobber', () => {
     expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'Vinaya ran\n' })
   })
 
-  // Where `sh` is a shell without `pipefail` (an older dash), its interpreter line cannot run at all.
-  const shHasPipefail = spawnSync('/bin/sh', ['-o', 'pipefail', '-c', ':']).status === 0
+  // Asked of a real script: Linux hands `-o pipefail` to `sh` as one argument, which not every `sh` accepts.
+  const shHasPipefail = (() => {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-sh-pipefail-'))
+    const script = join(dir, 'probe')
+    writeFileSync(script, '#!/bin/sh -o pipefail\nfalse | true\n', { mode: 0o755 })
+    const { status } = spawnSync(script)
+    rmSync(dir, { recursive: true, force: true })
+    return status === 1
+  })()
 
   it.each(['#!/usr/bin/env -S bash --posix -o pipefail', ...(shHasPipefail ? ['#!/bin/sh -o pipefail'] : [])])(
     shHasPipefail
@@ -738,6 +745,30 @@ describe('never-clobber', () => {
       expect(run('pre-commit').status).toBe(1)
       expect(await runInit(['--yes'], makeDeps())).toBe(0)
       expect(run('pre-commit')).toMatchObject({ status: 1, stdout: '' })
+    }
+  )
+
+  // Bash counts the interpreter line as the one command `-t` allows, so no later line runs and none can refuse.
+  it('gives the same verdict for a hook whose interpreter line says to run one command', async () => {
+    const run = sharedHookFixture('printf "Vinaya ran\\n"', { 'pre-commit': '#!/bin/bash -t\nfalse\n' })
+    expect(run('pre-commit')).toMatchObject({ status: 0, stdout: '' })
+    expect(await runInit(['--yes'], makeDeps())).toBe(0)
+    expect(run('pre-commit')).toMatchObject({ status: 0, stdout: '' })
+  })
+
+  it.each(['set -e', 'export CHECKS="$HOME/checks"', '[ -n "${SKIP:-}" ] && exit 0'])(
+    "runs Vinaya once when %s stands before husky's helper line",
+    async (before) => {
+      const run = sharedHookFixture('printf "Vinaya\\n"', {
+        'pre-commit': `#!/bin/sh\n${before}\n. "$(dirname -- "$0")/_/husky.sh"\nprintf "project\\n"\n`
+      })
+      mkdirSync(join(root, '.husky/_'))
+      writeFileSync(
+        join(root, '.husky/_/husky.sh'),
+        'if [ "${husky_skip_init:-}" != 1 ]; then\n  export husky_skip_init=1\n  sh -e "$0" "$@"\n  exit $?\nfi\n'
+      )
+      expect(await runInit(['--yes'], makeDeps())).toBe(0)
+      expect(run('pre-commit')).toMatchObject({ status: 0, stdout: 'project\nVinaya\n' })
     }
   )
 

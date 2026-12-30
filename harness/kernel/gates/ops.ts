@@ -142,6 +142,13 @@ const HOOK_SEPARATOR = '# Vinaya: added separator newline'
 const KEEP_HOOK_HOST = '# Vinaya: keep the pre-existing hook file'
 const HUSKY_HELPER = /^\s*(?:\.|source)\s+.*\/_\/husky\.sh["']?\s*(?:#.*)?$/
 
+// The lines Vinaya's part may move past to stand after husky's helper line: each is a whole simple command, so no
+// `if`, loop, function or here-document can be left open around the part.
+const WORDS = String.raw`(?:[^\\'"\x60(){}<>;&|#\n]|\$\{[A-Za-z_]\w*\}|'[^'\n]*'|"[^"\\\x60\n]*")*`
+const BEFORE_HUSKY_HELPER = new RegExp(
+  String.raw`^\s*(?:(?:set|export|unset|umask)\b${WORDS}|\[ ${WORDS}\]\s*(?:&&|\|\|)\s*exit(?:\s+\d+)?)?\s*(?:#.*)?\s*$`
+)
+
 function keepsHookHost(content: string, marker: string, comment: CommentStyle): boolean {
   if (!isGitHook(marker, comment)) return false
   const lines = content.split('\n')
@@ -157,14 +164,15 @@ function hookPreambleEnd(project: string): number {
   let offset = lines[0]?.startsWith('#!') ? lines[0].length : 0
   for (const line of lines.slice(offset === 0 ? 0 : 1)) {
     if (HUSKY_HELPER.test(line)) return offset + line.length
-    if (line.trim() !== '' && !line.trimStart().startsWith('#')) break
+    if (!BEFORE_HUSKY_HELPER.test(line)) break
     offset += line.length
   }
   const firstBreak = project.indexOf('\n')
   return project.startsWith('#!') ? (firstBreak === -1 ? project.length : firstBreak + 1) : 0
 }
 
-const SHELL_SHEBANG = /^#![ \t]*(?:\S*\/env(?:[ \t]+-S)?[ \t]+)?((?:[^\s/]*\/)*(?:sh|bash|dash|zsh|ksh))(?:\s|$)/
+const SHELL_SHEBANG =
+  /^#![ \t]*(?:\S*\/env(?:[ \t]+-S)?[ \t]+)?((?:[^\s/]*\/)*(?:sh|bash|dash|ash|zsh|ksh|mksh))(?:\s|$)/
 
 export function nonShellHook(content: string): boolean {
   if (content.includes('\0')) return true
@@ -177,9 +185,9 @@ function sharedHookBody(op: ManagedBlockOp, project: string): string {
   const push = op.marker === 'pre-push'
   const interpreter = SHELL_SHEBANG.exec(project.split('\n', 1)[0] ?? '')?.[1]
   const shellWord = (shell: string) => `'${shell.replaceAll("'", "'\\''")}'`
-  const fallback = interpreter && /(?:^|\/)(?:sh|dash)$/.test(interpreter) ? interpreter : 'sh'
+  const fallback = interpreter && /(?:^|\/)(?:sh|dash|ash)$/.test(interpreter) ? interpreter : 'sh'
   const zsh = interpreter && /(?:^|\/)zsh$/.test(interpreter) ? interpreter : 'zsh'
-  const ksh = interpreter && /(?:^|\/)ksh$/.test(interpreter) ? interpreter : 'ksh'
+  const ksh = interpreter && /(?:^|\/)m?ksh$/.test(interpreter) ? interpreter : 'ksh'
   // Git terminates every ref record with a newline. The sentinel preserves
   // trailing empty lines in command substitution. The here-doc adds back the
   // one newline removed from the saved input.
@@ -285,11 +293,9 @@ export function inspectGitHook(
   const blockStart = stripped === null ? -1 : content.indexOf(`${begin}\n`)
   let prefix = project.slice(0, offset)
   if (!shared && !keepHost && blockStart >= 0) {
-    // A standalone hook can already have padding before the block. Keep it,
-    // including the blank line in the tracked, self-hosted preamble.
+    // A standalone hook can already have padding before the block, as the
+    // tracked, self-hosted hooks do. Keep it.
     prefix = content.slice(0, blockStart)
-    const preamble = op.hostPreamble ?? ''
-    if (preamble.startsWith(prefix) && preamble.slice(prefix.length).trim() === '') prefix = preamble
   }
   const newline = prefix && !prefix.endsWith('\n') ? '\n' : ''
   const body = shared ? sharedHookBody(op, project) : op.body
@@ -916,7 +922,6 @@ function stripBlockFromContent(content: string, marker: string, comment: Comment
   const { begin, end } = markerLines(marker, comment)
   const lines = content.split('\n')
   if (isGitHook(marker, comment)) {
-    if (nonShellHook(content)) return null
     const bounds = gitHookBlockBounds(content, marker, comment)
     if (!bounds || bounds === 'unclear') return null
     const { startIdx, endIdx } = bounds
@@ -1014,11 +1019,10 @@ export function planEject(manifest: ManagedManifest, repoRoot: string, hookFiles
       continue
     }
     const content = readFileSync(p, managedBlockEncoding(b.marker, b.comment))
-    if (isGitHook(b.marker, b.comment) && !nonShellHook(content)) {
-      if (gitHookBlockBounds(content, b.marker, b.comment) === 'unclear') {
-        unclear.push(b.path)
-        continue
-      }
+    // Whatever the interpreter: an earlier version appended its block to any hook it found.
+    if (isGitHook(b.marker, b.comment) && gitHookBlockBounds(content, b.marker, b.comment) === 'unclear') {
+      unclear.push(b.path)
+      continue
     }
     const stripped = stripBlockFromContent(content, b.marker, b.comment)
     const removesHost = stripped !== null && managedBlockRemovesHost(content, stripped, b)

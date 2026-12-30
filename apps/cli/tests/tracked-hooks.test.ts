@@ -213,7 +213,7 @@ describe('hook-dir resolution', () => {
     const hooks = join(root, '.git/hooks')
     writeFileSync(
       join(hooks, 'pre-commit'),
-      '#!/usr/bin/env sh\n# >>> vinaya:managed:pre-commit >>>\necho vinaya\n# <<< vinaya:managed:pre-commit <<<\n',
+      '#!/usr/bin/env sh\n# >>> vinaya:managed:pre-commit >>>\n# Vinaya commit-time gate. \necho vinaya\n# <<< vinaya:managed:pre-commit <<<\n',
       { mode: 0o755 }
     )
     writeFileSync(join(hooks, 'post-checkout'), '#!/bin/sh\necho theirs\n', { mode: 0o755 })

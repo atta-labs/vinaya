@@ -66,18 +66,15 @@ const ops: Op[] = [
 ]
 
 describe('planInstall', () => {
-  it('keeps the tracked standalone hook preamble without wrapping a project', () => {
+  it('keeps the blank line a tracked standalone hook has before its block', () => {
     const hook = ops.find((op) => op.kind === 'managed-block')
     if (!hook) throw new Error('expected the pre-commit operation')
     const compactPreamble = '#!/usr/bin/env sh\n'
-    const tracked = { ...hook, path: '.vinaya/hooks/pre-commit', hostPreamble: `${compactPreamble}\n` }
-    const block = `${renderBlock(tracked)}\n`
-    const original = `${tracked.hostPreamble}${block}`
-    expect(inspectGitHook(tracked, original)).toEqual({ state: 'current', replacement: original })
-    expect(inspectGitHook(tracked, `${compactPreamble}${block}`)).toMatchObject({
-      state: 'drift',
-      replacement: original
-    })
+    const tracked = { ...hook, path: '.vinaya/hooks/pre-commit' }
+    for (const preamble of [compactPreamble, `${compactPreamble}\n`]) {
+      const original = `${preamble}${renderBlock(tracked)}\n`
+      expect(inspectGitHook(tracked, original)).toEqual({ state: 'current', replacement: original })
+    }
   })
 
   it('classifies fresh create/create-host on an empty repo', () => {
@@ -272,6 +269,23 @@ describe('eject round-trip', () => {
     expect(readFileSync(hook, 'utf-8')).toBe(original)
     rmSync(root, { recursive: true, force: true })
   })
+
+  it.each(['#!/usr/bin/env python3', '#!/bin/ash', '#!/bin/fish'])(
+    "takes an earlier version's appended block out of a %s hook on eject",
+    async (shebang) => {
+      const root = scratch()
+      const hook = join(root, '.husky/pre-commit')
+      const manifest = await applyInstall(planInstall(ops, root), root, noLabels)
+      const block = readFileSync(hook, 'utf-8').split('\n').slice(1).join('\n')
+      const project = `${shebang}\nprint("project")\n`
+      writeFileSync(hook, `${project}\n${block}`)
+      const plan = planEject(manifest, root)
+      expect(renderEjectDiff(plan)).toContain('strip managed block from .husky/pre-commit')
+      applyEject(plan, root)
+      expect(readFileSync(hook, 'utf-8')).toBe(project)
+      rmSync(root, { recursive: true, force: true })
+    }
+  )
 
   it('deletes a vinaya-CREATED hook host entirely on eject', async () => {
     const root = scratch()
