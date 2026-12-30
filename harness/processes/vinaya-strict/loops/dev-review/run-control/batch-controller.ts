@@ -462,6 +462,28 @@ export function runnerStopLine(output: string): string | undefined {
   return lines.at(-1)
 }
 
+/** A line that names an error: it begins with `error:`, or with an error class's name and a colon. */
+const ERROR_LINE = /^(?:error|(?:[A-Z][\w$]*)?(?:Error|Exception)(?: \[[A-Z0-9_]+\])?):/
+
+/**
+ * What the batch keeps of a refusal: the runner's stop line when there is one; else, for a launch's captured output
+ * that names an error, what came before the output and the last such line, which is the crash; else the whole message.
+ */
+function keptRefusal(message: string): string {
+  const stop = runnerStopLine(message)
+  if (stop !== undefined) return stop
+  const at = message.indexOf(CAPTURED_OUTPUT)
+  if (at < 0) return message
+  const from = at + CAPTURED_OUTPUT.length
+  const error = message
+    .slice(from)
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => ERROR_LINE.test(line))
+    .at(-1)
+  return error === undefined ? message : `${message.slice(0, from)}\n${error}`
+}
+
 /** A digest of a checkout's changes, untracked files included: what `git status --porcelain --untracked-files=all` prints there. */
 export function readCheckoutDigest(cwd: string): string {
   const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {
@@ -1704,9 +1726,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         }
       })
     }
-    const kept = runnerStopLine(message) ?? message
-    // The sort reads the launch's whole output; only what is kept, posted and compared shrinks to the runner's stop line.
-    await keepStartRefusal(task, classifyStartRefusal(source, category, message), kept)
+    // The sort reads the launch's whole output; only what is kept, posted and compared shrinks to the line that says why.
+    await keepStartRefusal(task, classifyStartRefusal(source, category, message), keptRefusal(message))
     return { task: task.id, outcome: 'refused', message }
   }
 

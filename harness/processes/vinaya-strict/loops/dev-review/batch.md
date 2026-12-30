@@ -629,7 +629,17 @@ and compares with the next one; the sorting above still reads the launch's whole
 output. A start on an Engine source checkout that is not clean ends on that line
 before the run holds the task's driver reservation, so the comment names the file
 that is not clean, and a later refusal for the same file adds no second comment
-and no second question. An output with no such line is kept whole.
+and no second question.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:await keepStartRefusal(task, classifyStartRefusal(source, category, message), keptRefusal(message)) -->
+With no stop line, a launch's output that names an error is a program that
+crashed, and it prints lines of its source before the error. The batch keeps,
+posts and compares the text before the output, which names the task and says
+when its start ended, and then the last line that begins with `error:` or with
+an error class's name and a colon, such as `TypeError:`. It drops the source
+lines and the stack; the sorting and the batch's log still read the whole
+output. Two crashes with the same error line are one refusal. A message with no
+stop line and no error line is kept whole.
 
 ### Agent and model per task
 

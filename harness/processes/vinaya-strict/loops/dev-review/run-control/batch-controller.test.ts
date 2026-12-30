@@ -2013,6 +2013,71 @@ describe('a refused batch start', () => {
     expect(told.comments[0]?.body).toContain('captured stderr: write gate refused')
   })
 
+  /** What a runtime prints for a program that crashed at its start: source lines, then the error, then the stack. */
+  const crash = (error: string, line = 12) =>
+    [
+      `${line - 2} | import { z } from 'zod'`,
+      `${line - 1} | const shape = z.object({})`,
+      `${line} | export const parsed = shape.parse(null)`,
+      '                        ^',
+      error,
+      `      at /repo/harness/x.ts:${line}:29`,
+      '',
+      'Bun v1.3.0 (macOS arm64)'
+    ].join('\n')
+
+  /** A start that exited before it was alive, as the start handler words it. */
+  const crashedStart = (stderr: string) =>
+    refused(
+      'infrastructure',
+      `task_start: ${tranche}/1 did not confirm alive: process exited before its driver confirmed alive (code 1, signal null) — captured stderr:\n${stderr}`
+    )
+
+  test('a program that crashed at its start is told by the task and the error line, with no source line', async () => {
+    const { told, extra } = telling()
+    const { controller } = heldBatch(
+      'claude',
+      () => crashedStart(crash('error: first\nTypeError: z.object is not a function')),
+      extra
+    )
+    const first = await controller.tick()
+    // The dispatch outcome, which the batch logs, still holds the whole captured text.
+    expect((first.dispatched[0] as { message?: string }).message).toContain('import { z }')
+    const { decisions } = await controller.tick()
+    const disposition = decisions[0]?.disposition as { detail?: string }
+    for (const reason of [disposition.detail ?? '', told.comments[0]?.body ?? '']) {
+      expect(reason).toContain(`task_start: ${tranche}/1 did not confirm alive`)
+      expect(reason).toContain('captured stderr: TypeError: z.object is not a function')
+      expect(reason).not.toContain('import { z }')
+      expect(reason).not.toContain('error: first')
+      expect(reason).not.toContain('at /repo')
+    }
+  })
+
+  test('the runner stop line still wins over an error line', async () => {
+    const { told, extra } = telling()
+    const { controller } = heldBatch('claude', () => crashedStart(`${STOP}\n${crash('error: later')}`), extra)
+    await controller.tick()
+    expect(told.comments[0]?.body).toContain(`The batch could not start this task: ${STOP}\n`)
+    expect(told.comments[0]?.body).not.toContain('error: later')
+  })
+
+  test('the same crash twice is one refusal, and another error is another', async () => {
+    const { told, extra } = telling()
+    let answer: Start = crashedStart(crash('error: boom'))
+    const { state, controller } = heldBatch('claude', () => answer, extra)
+    await controller.tick()
+    // The same crash from a source that moved, and so with other source lines.
+    answer = crashedStart(crash('error: boom', 40))
+    state.digest = 'digest-2'
+    await controller.tick()
+    expect([state.calls, told.comments.length, told.asked.length]).toEqual([2, 1, 1])
+    answer = crashedStart(crash('error: bang', 40))
+    state.digest = 'digest-3'
+    await controller.tick()
+    expect([state.calls, told.comments.length, told.asked.length]).toEqual([3, 2, 2])
+  })
+
   test('the checkout digest differs after a tracked change is undone and after an untracked file is removed', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'digest-')))
     try {
