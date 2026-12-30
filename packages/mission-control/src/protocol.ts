@@ -534,6 +534,9 @@ export type TerminalLineView = {
   detail: string | null
 }
 
+/** A test run still going: its files done, of its total when known, and how many of them failed. */
+export type TerminalTestCountView = { done: number; total: number | null; failed: number }
+
 /**
  * One page of a task's terminal: the lines after the cursor, oldest first; `next`, the cursor to ask from next;
  * `more`, whether lines after this page are already held; and `leftOut`, how many lines after the cursor were dropped
@@ -544,6 +547,8 @@ export type TerminalPageView = {
   next: number
   more: boolean
   leftOut: number
+  /** The count of the test run going now, whatever lines the page holds; absent when none is. */
+  tests?: TerminalTestCountView
   /** Changes when the server corrects the provisional terminal suffix. */
   revision?: number
 }
@@ -566,6 +571,10 @@ function isTerminalLine(v: unknown): v is TerminalLineView {
   )
 }
 
+function isTestCount(v: unknown): v is TerminalTestCountView {
+  return isRecord(v) && isCount(v.done) && (v.total === null || isCount(v.total)) && isCount(v.failed)
+}
+
 /** Reads one terminal page; `null` for anything that is not exactly one, with every line bounded and in order. */
 export function parseTerminalPage(text: string): TerminalPageView | null {
   let raw: unknown
@@ -578,6 +587,7 @@ export function parseTerminalPage(text: string): TerminalPageView | null {
   if (!raw.lines.every(isTerminalLine) || !isInt(raw.next) || raw.next < 0) return null
   if (typeof raw.more !== 'boolean' || !isInt(raw.leftOut) || raw.leftOut < 0) return null
   if (raw.revision !== undefined && !isUnsignedSafeInteger(raw.revision)) return null
+  if (raw.tests !== undefined && !isTestCount(raw.tests)) return null
   const lines = raw.lines as TerminalLineView[]
   if (lines.some((line, i) => i > 0 && line.n <= (lines[i - 1] as TerminalLineView).n)) return null
   return {
@@ -585,6 +595,9 @@ export function parseTerminalPage(text: string): TerminalPageView | null {
     next: raw.next,
     more: raw.more,
     leftOut: raw.leftOut,
+    ...(raw.tests === undefined
+      ? {}
+      : { tests: { done: raw.tests.done, total: raw.tests.total, failed: raw.tests.failed } }),
     ...(raw.revision === undefined ? {} : { revision: raw.revision })
   }
 }

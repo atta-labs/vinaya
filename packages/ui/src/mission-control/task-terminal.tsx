@@ -21,18 +21,19 @@ import {
   StatePanel,
   type StatePanelState,
   Text,
-  Toggle,
-  toneClasses
+  Toggle
 } from '../components'
 import { clockText, countText, UNKNOWN_WORD } from '../lib/format'
 import { cn } from '../lib/utils'
-import { ArrowUp, Check, ChevronRight, Diamond, type LucideIcon, TriangleAlert, X } from 'lucide-react'
+import { ArrowUp, Check, CircleDashed, Diamond, type LucideIcon, Play, X } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   currentSeatTitle,
+  seatTitle,
   STEP_RECORD_NAME,
   TERMINAL_SEATS,
   type TerminalLineView,
+  type TerminalTestCountView,
   type TerminalMarkName
 } from '@vinaya/mission-control'
 import type { TerminalFetch } from '@vinaya/mission-control'
@@ -42,15 +43,52 @@ export const TERMINAL_POLL_MS = 2_000
 const DRAWER_LINE_LIMIT = 200
 
 /** The shell follower's five marks as line icons, each with its name for hover and assistive technology. */
-const WARNING_TEXT = toneClasses.warning
+const MARKS: Record<TerminalMarkName, { Icon: LucideIcon; name: string; fill?: string }> = {
+  working: { Icon: Play, name: 'working', fill: 'fill-current' },
+  done: { Icon: Check, name: 'done' },
+  failed: { Icon: X, name: 'failed' },
+  waiting: { Icon: CircleDashed, name: 'waiting' },
+  round: { Icon: Diamond, name: 'round', fill: 'fill-current' }
+}
 
-/** Each mark's icon, its name, its colour, and the colour of the words beside it. */
-const MARKS: Record<TerminalMarkName, { Icon: LucideIcon; name: string; ink: string; words: string }> = {
-  working: { Icon: ChevronRight, name: 'working', ink: 'text-muted-foreground', words: '' },
-  done: { Icon: Check, name: 'done', ink: 'text-success', words: '' },
-  failed: { Icon: X, name: 'failed', ink: 'text-destructive', words: 'text-destructive' },
-  waiting: { Icon: TriangleAlert, name: 'waiting', ink: WARNING_TEXT, words: WARNING_TEXT },
-  round: { Icon: Diamond, name: 'round', ink: 'text-muted-foreground', words: 'text-muted-foreground' }
+/** The loop's grey, also worn by a line whose seat no record names. */
+const LOOP_INK = 'text-muted-foreground'
+
+/**
+ * Each seat's own colour, as the shell follower gives each its own: a series colour of the theme, mixed toward the
+ * text colour so words in it stay readable in both schemes.
+ */
+const SEAT_INKS: Readonly<Record<string, string>> = {
+  developer: 'text-[color-mix(in_oklch,var(--chart-1)_65%,var(--foreground))]',
+  'code-reviewer': 'text-[color-mix(in_oklch,var(--chart-2)_65%,var(--foreground))]',
+  security: 'text-[color-mix(in_oklch,var(--chart-3)_65%,var(--foreground))]',
+  planner: 'text-[color-mix(in_oklch,var(--chart-4)_65%,var(--foreground))]',
+  principal: 'text-[color-mix(in_oklch,var(--chart-5)_65%,var(--foreground))]',
+  'plan-reviewer': 'text-[color-mix(in_oklch,color-mix(in_oklch,var(--chart-1),var(--chart-4))_65%,var(--foreground))]',
+  archivist: 'text-[color-mix(in_oklch,color-mix(in_oklch,var(--chart-2),var(--chart-4))_65%,var(--foreground))]',
+  architect: 'text-[color-mix(in_oklch,color-mix(in_oklch,var(--chart-3),var(--chart-5))_65%,var(--foreground))]'
+}
+
+const INK_BY_TITLE: ReadonlyMap<string, string> = new Map(
+  Object.entries(SEAT_INKS).map(([seat, ink]) => [seatTitle(seat), ink])
+)
+
+function seatInk(title: string): string {
+  return INK_BY_TITLE.get(currentSeatTitle(title)) ?? LOOP_INK
+}
+
+/** The running test run's files done and failures, above the lines so it is read without scrolling. */
+function TestCount({ tests, sticky }: { tests: TerminalTestCountView; sticky: boolean }) {
+  const done =
+    tests.total === null
+      ? `${countText(tests.done)} file${tests.done === 1 ? '' : 's'}`
+      : `${countText(tests.done)} of ${countText(tests.total)} files`
+  return (
+    <Text size='sm' family='mono' className={cn(sticky && 'sticky top-0 z-10 bg-background')} data-test-count>
+      Tests running: {done} done ·{' '}
+      <span className={tests.failed > 0 ? 'text-destructive' : undefined}>{countText(tests.failed)} failing</span>
+    </Text>
+  )
 }
 
 export type TerminalReading = 'loading' | 'open' | 'not-found' | 'failed'
@@ -86,6 +124,8 @@ export type TerminalViewProps = TerminalPresentation & {
   reading: TerminalReading
   placement?: TerminalPlacement
   received?: number
+  /** The test run going now, as the server counted it; absent or `null` when none is. */
+  tests?: TerminalTestCountView | null
 }
 
 /** What the terminal says about its own reading; nothing while it is read and holds lines. */
@@ -160,6 +200,7 @@ export function TerminalView({
   reading,
   placement = 'page',
   received = lines.length,
+  tests = null,
   embedded = false,
   flow = false,
   fill = false,
@@ -343,6 +384,7 @@ export function TerminalView({
           className='min-w-40 flex-1'
         />
       </div>
+      {tests === null ? null : <TestCount tests={tests} sticky={flow} />}
       {leftOut > 0 ? (
         <Text tone='muted' size='xs' family='mono' data-left-out>
           {countText(leftOut)} older line{leftOut === 1 ? ' is' : 's are'} not shown.
@@ -374,6 +416,7 @@ export function TerminalView({
             const mark = MARKS[line.mark]
             return {
               key: String(line.n),
+              ink: seatInk(line.seat),
               attributes: { 'data-terminal-line': String(line.n), 'data-mark': line.mark },
               time: <span data-cell='time'>{clockText(line.at, timeZone)}</span>,
               who: (
@@ -388,15 +431,11 @@ export function TerminalView({
                 </>
               ),
               mark: (
-                <span title={mark.name} className={cn('flex', mark.ink)} data-cell='mark'>
-                  <mark.Icon className='size-4' aria-label={mark.name} role='img' />
+                <span title={mark.name} className='flex' data-cell='mark'>
+                  <mark.Icon className={cn('size-4', mark.fill)} aria-label={mark.name} role='img' />
                 </span>
               ),
-              words: (
-                <span className={mark.words} data-cell='words'>
-                  {line.words}
-                </span>
-              ),
+              words: <span data-cell='words'>{line.words}</span>,
               detail:
                 line.detail === null ? undefined : (
                   <>
@@ -475,6 +514,7 @@ function LiveTerminal({
   const [{ lines, received }, setHistory] = useState({ lines: [] as TerminalLineView[], received: 0 })
   const [leftOut, setLeftOut] = useState(0)
   const [reading, setReading] = useState<TerminalReading>('loading')
+  const [tests, setTests] = useState<TerminalTestCountView | null>(null)
 
   useEffect(() => {
     const fetchPage = read
@@ -489,6 +529,7 @@ function LiveTerminal({
       } else {
         after = page.next
         setReading('open')
+        setTests(page.tests ?? null)
         if (page.leftOut > 0) setLeftOut((held) => held + page.leftOut)
         if (page.lines.length > 0) {
           setHistory((held) => {
@@ -522,6 +563,7 @@ function LiveTerminal({
       reading={reading}
       placement={placement}
       received={received}
+      tests={tests}
       embedded={embedded}
       flow={flow}
       fill={fill}

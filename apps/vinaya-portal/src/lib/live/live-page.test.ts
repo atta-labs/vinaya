@@ -330,6 +330,21 @@ describe('createTerminalReader', () => {
     await abandoned
   })
 
+  it('hands on the running test count the server answered, and none once it answers none', async () => {
+    const tests = { done: 3, total: 9, failed: 1 }
+    let running = true
+    const read = createTerminalReader(7, {
+      rest: async () => {},
+      fetchImpl: async () => {
+        const page = { lines: [], next: 0, more: false, leftOut: 0, reading: 'a', ...(running ? { tests } : {}) }
+        return { ok: true, text: async () => JSON.stringify(page) }
+      }
+    })
+    expect(await read(0)).toHaveProperty('tests', tests)
+    running = false
+    expect(await read(0)).not.toHaveProperty('tests')
+  })
+
   it('rests between reads that bring nothing more, and after a failure', async () => {
     const { state, readOn } = route({ a: ['one', 'two', 'three'] })
     const { next } = await readOn(0)

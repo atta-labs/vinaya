@@ -277,6 +277,15 @@ describe('projection', () => {
     expect(parseTerminalPage(JSON.stringify(last))).toEqual(last)
   })
 
+  test('a terminal page carries the running test count, and none for a task that is not running', () => {
+    const terminalTestRuns = [{ key: 'run', trace: 'trace', done: 3, total: 9, failed: 1 }]
+    const page = terminalPage(internalTask({ terminalTestRuns, state: 'running' }), 0, SENTINELS.path)
+    expect(page.tests).toEqual({ done: 3, total: 9, failed: 1 })
+    expect(parseTerminalPage(JSON.stringify(page))).toEqual(page)
+    const dead = internalTask({ terminalTestRuns, state: 'presumed_dead' })
+    expect(terminalPage(dead, 0, SENTINELS.path).tests).toBeUndefined()
+  })
+
   test('a task keeps the fields the board and detail need', () => {
     const view = taskView(internalTask())
     expect(view).toMatchObject({ task: 7, state: 'running', pr: 12, prUrl: PR_URL, model: 'opus', whoActs: 'the loop' })

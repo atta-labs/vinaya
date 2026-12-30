@@ -548,3 +548,102 @@ describe('the live terminal page', () => {
     }
   })
 })
+
+describe('seat colours and the running test count', () => {
+  const view = (lines: TerminalLineView[], tests: TerminalPageView['tests'] | null = null) =>
+    new JSDOM(
+      renderToStaticMarkup(
+        createElement(TerminalView, { repository: 'acme/widgets', task: 7, reading: 'open', leftOut: 0, lines, tests })
+      )
+    ).window.document
+  /** The colour classes of a line's parts: its time and who, its mark and its words. */
+  const inksOf = (row: Element) =>
+    ['time', 'mark', 'words'].map((name) => {
+      let el = row.querySelector(`[data-cell="${name}"]`) as Element | null
+      while (el && el !== row && !/(^| )text-(\[color-mix|muted-foreground)/.test(el.getAttribute('class') ?? ''))
+        el = el.parentElement
+      return (el?.getAttribute('class') ?? '').split(' ').find((c) => /^text-(\[color-mix|muted-foreground)/.test(c))
+    })
+
+  it('paint each whole line in its seat’s own colour and the loop’s lines grey', () => {
+    const seats = ['Developer', 'Code review', 'Security review', 'Plan review', 'Principal', 'Planner', 'Loop']
+    const rows = linesOf(
+      view([...seats, 'Security', 'Agent'].map((seat, i) => line(i + 1, { seat, mark: 'failed' })))
+    ).reverse()
+    const inks = rows.map((row) => {
+      const [time, mark, words] = inksOf(row)
+      expect([mark, words]).toEqual([time, time])
+      return time as string
+    })
+    expect(new Set(inks.slice(0, 7)).size).toBe(7)
+    expect(inks[6]).toBe('text-muted-foreground')
+    // A seat's earlier title keeps its colour, and a seat no record names is grey.
+    expect(inks.slice(7)).toEqual([inks[2] as string, 'text-muted-foreground'])
+  })
+
+  it('say the files done of the total and the number failing above the lines', () => {
+    const count = (tests: TerminalPageView['tests'] | null) =>
+      view([line(1)], tests).querySelector('[data-test-count]')?.textContent ?? null
+    expect(count({ done: 12, total: 40, failed: 1 })).toBe('Tests running: 12 of 40 files done · 1 failing')
+    expect(count({ done: 1, total: null, failed: 0 })).toBe('Tests running: 1 file done · 0 failing')
+    expect(count(null)).toBeNull()
+    const doc = view([line(1)], { done: 1, total: 2, failed: 0 })
+    expect(doc.querySelector('[data-terminal-lines] [data-test-count]')).toBeNull()
+  })
+
+  it('refuse a page whose count is not whole numbers, and keep one that is', () => {
+    const tests = { done: 3, total: null, failed: 1 }
+    expect(parseTerminalPage(JSON.stringify(page([line(1)], { tests })))?.tests).toEqual(tests)
+    expect(parseTerminalPage(JSON.stringify(page([line(1)], { tests: { ...tests, done: -1 } })))).toBeNull()
+  })
+
+  it('keep the served count in a drawer that holds fewer lines than the run has, and drop it when the run ends', async () => {
+    const lines = Array.from({ length: 205 }, (_, i) => line(i + 1, { seat: 'Loop' }))
+    // The second answer waits to be released, so the first one's count is read before it goes.
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let answers = 0
+    const read: TerminalFetch = async () => {
+      answers += 1
+      if (answers === 1) return page(lines, { tests: { done: 205, total: 300, failed: 7 } })
+      await held
+      return page([], { next: 205 })
+    }
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const before = { window: globalThis.window, document: globalThis.document }
+    Object.assign(globalThis, {
+      window: dom.window,
+      document: dom.window.document,
+      IS_REACT_ACT_ENVIRONMENT: true
+    })
+    const container = dom.window.document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    try {
+      await act(async () =>
+        root.render(
+          createElement(TaskTerminal, {
+            repository: 'acme/widgets',
+            task: 7,
+            placement: 'drawer',
+            read,
+            pollMs: 20
+          })
+        )
+      )
+      expect(linesOf(container)).toHaveLength(200)
+      expect(container.querySelector('[data-test-count]')?.textContent).toBe(
+        'Tests running: 205 of 300 files done · 7 failing'
+      )
+      await act(async () => {
+        release()
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      })
+      expect(container.querySelector('[data-test-count]')).toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      Object.assign(globalThis, before)
+    }
+  })
+})

@@ -47,7 +47,8 @@ import {
   type TaskPicture,
   type TaskState,
   TERMINAL_CAP,
-  TERMINAL_CURSOR_MAX
+  TERMINAL_CURSOR_MAX,
+  type TerminalTestRun
 } from './picture'
 
 type Fields = Record<string, unknown>
@@ -1863,6 +1864,38 @@ function addStory(task: TaskPicture, record: OtelRecord, event: RecordEvent): Ta
   return { ...task, feed: storyWith(task.feed, entry, narratable, asked) }
 }
 
+/** The moments of a test run that carry its count. */
+const TEST_RUN_MOMENTS: ReadonlySet<unknown> = new Set(['started', 'file_done', 'file_failed', 'progress', 'ended'])
+
+/**
+ * The test runs still going after `record`. A run's start, 60-second and end records carry its counts whole; a
+ * finished file carries the files done, and adds one failure when it failed. A run leaves at its own end record, with
+ * its loop run's exit or cancellation, and at a new start or the change's merge or close.
+ */
+function testRunsAfter(task: TaskPicture, record: OtelRecord): TerminalTestRun[] {
+  const runs = task.terminalTestRuns ?? []
+  const a = record.attributes
+  if (a[A.provenance] === 'reported') return runs
+  if (record.name === E.runStarted || task.signals.change !== null) return []
+  if (record.name === E.cancelled || record.name === E.exited) return runs.filter((run) => run.trace !== record.traceId)
+  const moment = a[A.changePushMoment]
+  const kind = text(a[A.changeTestRun])
+  if (record.name !== E.changePushProgress || kind === null || !TEST_RUN_MOMENTS.has(moment)) return runs
+  const key = `${record.traceId}/${text(a[A.changePushId]) ?? ''}/${kind}`
+  const others = runs.filter((run) => run.key !== key)
+  if (moment === 'ended') return others
+  const before = moment === 'started' ? undefined : runs.find((run) => run.key === key)
+  const failedFile = moment === 'file_done' && a[A.result] === 'failed' ? 1 : 0
+  const run: TerminalTestRun = {
+    key,
+    trace: record.traceId,
+    done: whole(a[A.changeTestsDone]) ?? before?.done ?? 0,
+    total: whole(a[A.changeTestsPicked]) ?? before?.total ?? null,
+    failed: whole(a[A.changeTestsFailed]) ?? (before?.failed ?? 0) + failedFile
+  }
+  return [...others, run]
+}
+
 /**
  * The task with the record's terminal line, if the record has one: the shell follower's own translation
  * (`translateRecord`), its step's file or command included. The line goes on the task's terminal, never into its
@@ -1878,7 +1911,7 @@ function addTerminal(task: TaskPicture, { record, position, receivedAt }: Record
   const startsStage = stage !== null && round !== null && round > 0
   const endsStage =
     follow?.kind === 'reset' || (follow?.kind === 'primary' && follow.endsStage) || task.signals.change !== null
-  let next = { ...task, terminalMemory: memory }
+  let next: TaskPicture = { ...task, terminalMemory: memory, terminalTestRuns: testRunsAfter(task, record) }
   if (startsStage || endsStage) {
     const recorded = nanosToMs(record.time)
     const at = recorded === null ? receivedAt : recorded

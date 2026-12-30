@@ -155,6 +155,13 @@ test('a line of every kind prints once from its record alone, in the driver logâ
   }
 })
 
+test('the follower and the web translation give the same progress words for every kind', async () => {
+  const records = await recordsOf(everyKind)
+  const shown = view(false).render({ records, gaps: [] }, [], now, true)
+  const web = records.map((read) => translateRecord(emptyRecordMemory(), read).translation?.terminal)
+  expect(web.map((line) => `â–¸ ${line?.seat}   ${line?.words}`)).toEqual(shown.map((line) => line.slice(10)))
+})
+
 test('a line of every kind prints once whichever of the driver log and its record is read first', async () => {
   const records = await recordsOf(everyKind)
   const raw = everyKind.map(driverLine)

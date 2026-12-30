@@ -364,6 +364,8 @@ export type TaskPicture = {
   terminalMemory: RecordMemory
   /** The open stage and the last five-minute step added to the terminal. */
   terminalStage: TerminalStage | null
+  /** The test runs still going, the one heard from last at the end. Counted apart from the lines, which are bounded. */
+  terminalTestRuns?: TerminalTestRun[]
   /** Most recent emitted threshold for each warning, independent of feed retention. */
   silenceWarnings?: { amber?: number; dead?: number }
   /**
@@ -371,6 +373,15 @@ export type TaskPicture = {
    * them are an agent session's own, else `work`. Absent once a start or a record that was not late is read.
    */
   lateOnly?: 'session' | 'work'
+}
+
+/** A test run still going, as its records count it: `key` names the run, `trace` the loop run it belongs to. */
+export type TerminalTestRun = { key: string; trace: string; done: number; total: number | null; failed: number }
+
+/** The count of the test run heard from last; `null` when none is going, or the task itself is not running. */
+export function terminalTestCount(task: TaskPicture): Pick<TerminalTestRun, 'done' | 'total' | 'failed'> | null {
+  const run = task.state === 'running' ? task.terminalTestRuns?.at(-1) : undefined
+  return run === undefined ? null : { done: run.done, total: run.total, failed: run.failed }
 }
 
 /** The append cursor and source record of a terminal line, with a stable identity for a clock line. */
