@@ -83,6 +83,11 @@ export interface DeveloperPromptFacts {
    * list; absent when the caller does not name it.
    */
   pullRequest?: number | null
+  /**
+   * How the repository this run is for invokes Vinaya (`briefCliInvocation`, the form its frozen brief names), in
+   * every doctrine command the Developer is given. Never read from where the running program lies.
+   */
+  cliInvocation: string
   /** What a resumed session is told about where it is. */
   resume: { task: number; branch: string; worktree: string; remoteHead: string | null }
   /** The previous round's held review verdicts, rendered (reviewer, then security). */
@@ -343,7 +348,7 @@ function quotableRefusal(facts: DeveloperPromptFacts): string | null {
 /** The standalone loop's commit-and-push prompt, naming the refusal the last publication met; null when there is none. */
 function pushRefusalPrompt(facts: DeveloperPromptFacts): string | null {
   const refusal = quotableRefusal(facts)
-  return refusal ? commitAndPushPrompt(refusal, publishingInstructionLine()) : null
+  return refusal ? commitAndPushPrompt(refusal, publishingInstructionLine(), facts.cliInvocation) : null
 }
 
 /** What a turn is told while the driver's merge of the default branch is open; null when none is. */
@@ -638,7 +643,7 @@ function answerPromptText(
   issueRulings: readonly string[] = facts.issueRulings
 ): string | null {
   const sendBack = latestSendBack(results)
-  const doctrineLine = `Per your role doctrine (\`bun apps/cli/src/index.ts doctrine --role developer --print\`): ${publishingInstructionLine()}`
+  const doctrineLine = `Per your role doctrine (\`${facts.cliInvocation} doctrine --role developer --print\`): ${publishingInstructionLine()}`
   switch (kind) {
     case 'correction':
       return turnResultCorrectionPrompt(sendBack?.failures ?? [], {
@@ -657,7 +662,7 @@ function answerPromptText(
         facts.flow === 'v2' ? flowV2Note(facts.scratch) : null
       ])
     case 'unpushed':
-      return commitAndPushPrompt(quotableRefusal(facts), publishingInstructionLine())
+      return commitAndPushPrompt(quotableRefusal(facts), publishingInstructionLine(), facts.cliInvocation)
     case 'ask-confidence':
       return 'The driver holds no accepted `completed` turn result for this round, so it has no confidence to read. Change and publish nothing; report your turn result for the work already on this branch.'
     default:
@@ -730,7 +735,7 @@ function revisionPromptText(
     handoff.length > 0
       ? `Finding ids in this handoff — cite the ones you address in your turn result's \`addressedFindingIds\`:\n${handoff.map((f) => `- ${f.id}: ${f.description}`).join('\n')}`
       : '',
-    `Address the findings above per your role doctrine (\`bun apps/cli/src/index.ts doctrine --role developer --print\`), then ${publishingInstructionLine()} Publish the fix as a new commit on this SAME branch — do not open a new pull request.`
+    `Address the findings above per your role doctrine (\`${facts.cliInvocation} doctrine --role developer --print\`), then ${publishingInstructionLine()} Publish the fix as a new commit on this SAME branch — do not open a new pull request.`
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -804,7 +809,7 @@ export function developerPromptWithRulings(
           : results.develop === undefined && (kind === 'ci-red' || kind === 'principal-send-back')
             ? (latestSendBack(results)?.detail ?? null)
             : (answerPromptText(kind, facts, results) ?? revisionPromptText(kind, facts, results)),
-      facts.doctrine ? renderDeveloperDoctrineBlock(facts.doctrine) : null,
+      facts.doctrine ? renderDeveloperDoctrineBlock(facts.doctrine, facts.cliInvocation) : null,
       `When your work is ready, ${publishingInstructionLine()}`,
       commitFormatNote(facts.commitFormat),
       facts.flow === 'v2' ? flowV2Note(facts.scratch) : null,

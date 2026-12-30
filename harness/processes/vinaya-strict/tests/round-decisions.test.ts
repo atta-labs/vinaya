@@ -445,6 +445,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   const assumptionFields: boolean[] = []
   const contestFields: boolean[] = []
   const facts = (): DeveloperPromptFacts => ({
+    cliInvocation: 'bun apps/cli/src/index.ts',
     scratch: '/scratch',
     platform: 'linux',
     brief,

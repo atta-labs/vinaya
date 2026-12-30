@@ -34,6 +34,7 @@ const note = (event: string, extra: Record<string, unknown> = {}): void =>
 const flagged = (name: string): boolean => existsSync(join(world, name))
 
 const FACTS: DeveloperPromptFacts = {
+  cliInvocation: 'bun apps/cli/src/index.ts',
   scratch: '/scratch',
   platform: 'linux',
   brief: '# Frozen brief\nDo the one thing.',

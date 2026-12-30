@@ -37,6 +37,7 @@ import {
   principalRulingKindById,
   principalRulingTextById
 } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import { briefCliInvocation } from '@harness/workflow/tools/own-version'
 import { type Objective, objectivesOf, objectivesVersion } from '@harness/workflow/tools/task-contract/objectives'
 import { extractSourceRevision } from '@harness/workflow/tools/task-contract/brief-render'
 import { resolveNewestFrozenBrief } from '@harness/workflow/tools/task-contract/brief-validation'
@@ -1650,11 +1651,15 @@ export async function resolveDeveloperDoctrineText(): Promise<string | null> {
  * O1/O2: wraps the resolved developer doctrine in a block prepended, OUTSIDE
  * the frozen brief, to a fresh (non-resumed) developer session. Names the
  * doctrine command — never a repository path an adopter's checkout lacks — for
- * the full reference beyond these two checklist sections.
+ * the full reference beyond these two checklist sections. A caller that names no
+ * invocation gets the published one, which works in any repository.
  */
-export function renderDeveloperDoctrineBlock(doctrine: string): string {
+export function renderDeveloperDoctrineBlock(
+  doctrine: string,
+  cliInvocation: string = briefCliInvocation(null, '')
+): string {
   return [
-    "YOUR ROLE DOCTRINE — the developer role's short version and its checklist (its Stop conditions and its Verification before reporting done), the same doctrine an interactive developer reads. Run `bun apps/cli/src/index.ts doctrine --role developer --print` for its full reference. This is your operating instruction; the frozen brief for this task follows it. A session the review loop dispatched gives no receipt (`ACK: <token>`): ignore any read-receipt rule in the doctrine below.",
+    `YOUR ROLE DOCTRINE — the developer role's short version and its checklist (its Stop conditions and its Verification before reporting done), the same doctrine an interactive developer reads. Run \`${cliInvocation} doctrine --role developer --print\` for its full reference. This is your operating instruction; the frozen brief for this task follows it. A session the review loop dispatched gives no receipt (\`ACK: <token>\`): ignore any read-receipt rule in the doctrine below.`,
     doctrine.trim()
   ].join('\n\n')
 }

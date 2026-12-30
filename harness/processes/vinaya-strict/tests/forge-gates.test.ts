@@ -377,6 +377,7 @@ async function run(
     }
   }
   const facts = (): DeveloperPromptFacts => ({
+    cliInvocation: 'bun apps/cli/src/index.ts',
     scratch: '/scratch',
     platform: 'linux',
     brief,

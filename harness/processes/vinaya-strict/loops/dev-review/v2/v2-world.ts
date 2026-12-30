@@ -1030,6 +1030,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
   const rawEvents: Array<Record<string, unknown>> = []
   const facts = (): DeveloperPromptFacts => ({
     flow: 'v2',
+    cliInvocation: 'bun apps/cli/src/index.ts',
     scratch: '/scratch',
     platform: 'linux',
     brief,

@@ -1,5 +1,12 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join as joinPath } from 'node:path'
 import { initialLoopState } from '../tools/dev-review-policy/types'
 import { describe, expect, test } from 'bun:test'
+import { liveDeveloperFacts, type EngineForge } from '../bin/run-engine'
+import { briefCliInvocation } from '../tools/own-version'
+import { detectVendoredVinaya } from '../tools/self-host'
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
 
 import type { StepNodeResult } from '@attalabs/vinaya-engine'
@@ -36,7 +43,9 @@ const SCRATCH = '/runtime/engine-runs/7/scratch'
 const TEST_RUN_RULE_V2 = testRunRuleV2(SCRATCH)
 const FLOW_V2_NOTE = flowV2Note(SCRATCH)
 
+const SOURCE_CLI = 'bun apps/cli/src/index.ts'
 const FACTS: DeveloperPromptFacts = {
+  cliInvocation: SOURCE_CLI,
   scratch: SCRATCH,
   platform: 'linux',
   brief: '# Frozen brief\nDo the one thing.\n\n**Revision:** abc',
@@ -102,7 +111,7 @@ function retained(f: DeveloperPromptFacts) {
 const join = (parts: (string | null)[]) => parts.filter((p): p is string => p !== null && p.length > 0).join('\n\n')
 function loopRound1(f: DeveloperPromptFacts): string {
   const round1Prompt = [
-    renderDeveloperDoctrineBlock(f.doctrine as string),
+    renderDeveloperDoctrineBlock(f.doctrine as string, f.cliInvocation),
     `When your work is ready, ${publishingInstructionLine()}`,
     shellRulesBlock(f.scratch, f.platform),
     `Principal ruling on this pause:\n\n${f.issueRulings.map((r, i) => `${i + 1}. ${r}`).join('\n')}\n`,
@@ -400,7 +409,9 @@ describe('a conflict re-entry in a fresh run generation', () => {
     // A fresh session has none of the brief yet: it gets it, after the conflict it answers.
     expect(prompt).toContain('# Frozen brief')
     expect(prompt.indexOf(conflict)).toBeLessThan(prompt.indexOf('# Frozen brief'))
-    expect(prompt.indexOf(conflict)).toBeLessThan(prompt.indexOf(renderDeveloperDoctrineBlock(FACTS.doctrine!)))
+    expect(prompt.indexOf(conflict)).toBeLessThan(
+      prompt.indexOf(renderDeveloperDoctrineBlock(FACTS.doctrine!, FACTS.cliInvocation))
+    )
   })
 
   test('a continued session gets the delta conflict prompt, naming the fetched tip and why the last repair was refused', () => {
@@ -438,7 +449,9 @@ describe('a send-back ruling re-entry in a fresh run generation', () => {
     expect(prompt).toContain(detail)
     expect(prompt).toContain('Rename the flag before merging.')
     expect(prompt.indexOf(detail)).toBeLessThan(prompt.indexOf('# Frozen brief'))
-    expect(prompt.indexOf(detail)).toBeLessThan(prompt.indexOf(renderDeveloperDoctrineBlock(FACTS.doctrine!)))
+    expect(prompt.indexOf(detail)).toBeLessThan(
+      prompt.indexOf(renderDeveloperDoctrineBlock(FACTS.doctrine!, FACTS.cliInvocation))
+    )
   })
 
   test('a continued session gets the ruling as its delta prompt', () => {
@@ -1138,5 +1151,89 @@ describe("a project's own commit format", () => {
   test('without the key the prompt is unchanged', () => {
     expect(developerPrompt('x', { ...FACTS, commitFormat: null }, {})).toBe(developerPrompt('x', FACTS, {}))
     expect(developerPrompt('x', FACTS, {})).not.toContain('Commit format:')
+  })
+})
+
+/** Every Developer text that can name the doctrine command, over one set of facts. */
+function developerTexts(facts: DeveloperPromptFacts) {
+  const again = { resumeSessionId: SESSION }
+  const unpushed = { develop: mech(0), 'check-pushed': sentBack({ kind: 'unpushed' }) }
+  const noPr = { develop: mech(0), 'check-pushed': sentBack({ kind: 'open-pull-request' }) }
+  return {
+    first: developerPrompt('x', facts, {}),
+    review: developerPrompt('x', facts, reviewResults, again),
+    pushRefused: developerPrompt('x', { ...facts, lastPushRefusal: 'lint failed' }, unpushed, again),
+    answer: developerPrompt('x', facts, noPr, again)
+  }
+}
+
+/** The facts the run's own builder reads for a repository laid out as `files`, in a folder of its own. */
+async function builtFacts(files: Record<string, string>) {
+  const root = mkdtempSync(joinPath(tmpdir(), 'developer-facts-'))
+  const repo = joinPath(root, 'repo')
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(joinPath(repo, path)), { recursive: true })
+    writeFileSync(joinPath(repo, path), content)
+  }
+  git('init', '-q')
+  git('add', '-A')
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'base')
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const forge = {
+    fetchFrozenBrief: () => FACTS.brief,
+    findOpenPrForBranch: () => null,
+    fetchIssueRulingsAfterBrief: () => [],
+    fetchNewestIssueRulingOrdinal: () => 0,
+    resolveIssueObjectives: () => FACTS.objectives,
+    resolveDeveloperDoctrineText: async () => FACTS.doctrine,
+    resolveHead: () => 'c'.repeat(40)
+  } as unknown as EngineForge
+  try {
+    const facts = await liveDeveloperFacts({
+      forge,
+      policy: () => FACTS.policy,
+      task: 7,
+      repoRoot: repo,
+      runtimeDir: joinPath(root, 'runtime'),
+      branch: 'task/issue-7',
+      worktreePath: repo,
+      round: () => 1
+    })()
+    return { facts, briefForm: briefCliInvocation(detectVendoredVinaya(repo), repo) }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+describe('the doctrine command in the Developer texts', () => {
+  const PUBLISHED_CLI = 'npx --yes @attalabs/vinaya@1.2.3'
+  const command = (cli: string) => `${cli} doctrine --role developer --print`
+
+  test('with the published form handed in no text names this repository source folder, with the source form each does', () => {
+    for (const text of Object.values(developerTexts({ ...FACTS, cliInvocation: PUBLISHED_CLI }))) {
+      expect(text).toContain(command(PUBLISHED_CLI))
+      expect(text).not.toContain('apps/cli')
+    }
+    for (const text of Object.values(developerTexts(FACTS))) expect(text).toContain(command(SOURCE_CLI))
+  })
+
+  test("the run's builder gives a repository without Vinaya's source the brief's own published command", async () => {
+    const { facts, briefForm } = await builtFacts({ 'package.json': '{"name":"adopter"}' })
+    expect(briefForm).toStartWith('npx --yes @attalabs/vinaya@')
+    for (const text of Object.values(developerTexts(facts))) {
+      expect(text).toContain(command(briefForm))
+      expect(text).not.toContain('apps/cli')
+    }
+  })
+
+  test("the run's builder gives a repository holding Vinaya's source the source command", async () => {
+    const { facts, briefForm } = await builtFacts({
+      'package.json': '{"name":"root","workspaces":["apps/*"]}',
+      'apps/cli/package.json': '{"name":"@attalabs/vinaya","bin":"dist/index.js"}',
+      'apps/cli/src/index.ts': ''
+    })
+    expect(briefForm).toBe(SOURCE_CLI)
+    for (const text of Object.values(developerTexts(facts))) expect(text).toContain(command(SOURCE_CLI))
   })
 })
