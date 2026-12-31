@@ -59,7 +59,11 @@ const OWN_FOLDER = 'Your own folder'
 const OWN_COMMAND = 'Your own command'
 const NO_LIMIT = 'No limit'
 
-const digits = (value: number): string => String(Math.round(value * 100) / 100)
+function digits(value: number): string {
+  const rounded = Math.round(value * 100) / 100
+  // Keep enough precision near one for the displayed number to select the right unit.
+  return String(rounded === 1 ? value : rounded)
+}
 const minutesOf = (ms: number): string => digits(ms / 60_000)
 const hoursOf = (ms: number): string => digits(ms / 3_600_000)
 

@@ -111,6 +111,18 @@ describe('readingsOf', () => {
     expect(readingsOf(config, LAPTOP).readings.missionControl).toEqual({ value: '1 minute and 10 minutes' })
   })
 
+  it('keeps a fractional quiet threshold distinct from a singular minute', () => {
+    const config = VinayaConfigSchema.parse({ missionControl: { quietMinutes: 1.004 } })
+    expect(readingsOf(config, LAPTOP).readings.missionControl).toEqual({ value: '1.004 and 10 minutes' })
+  })
+
+  it('keeps dispatch times close to one distinct from an exact hour or minute', () => {
+    const config = VinayaConfigSchema.parse({ dispatch: { timeoutMs: 3_596_400, reviewerTimeoutMs: 60_240 } })
+    const { readings } = readingsOf(config, LAPTOP)
+    expect(readings['dispatch.timeoutMs']).toEqual({ value: '0.999' })
+    expect(readings['dispatch.reviewerTimeoutMs']).toEqual({ value: '1.004' })
+  })
+
   it('answers with just the names of the parts that wait for a person', () => {
     const config = VinayaConfigSchema.parse({
       factoryMode: true,
