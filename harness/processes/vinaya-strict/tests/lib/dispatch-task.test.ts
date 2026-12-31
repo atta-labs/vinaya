@@ -2323,7 +2323,14 @@ describe('dispatch over the in-memory tracker — no GitHub command is reachable
 describe("a start's reads of its own Issue over a dropped connection", () => {
   const failure = (stderr: string) => Object.assign(new Error('Command failed: gh'), { stderr })
   const DROPPED = 'error connecting to api.github.com\n'
-  const ROW = { number: 1, title: 't', state: 'open', labels: [{ name: 'bug' }], assignees: [{ login: 'ada' }] }
+  const ROW = {
+    number: 1,
+    title: 't',
+    body: 'the body',
+    state: 'open',
+    labels: [{ name: 'bug' }],
+    assignees: [{ login: 'ada' }]
+  }
 
   /** A GitHub tracker over a `gh` that fails its first `failures` matching calls with `stderr`. */
   function world(opts: { failures: number; stderr?: string; fails?: (args: string[]) => boolean; reply?: string }) {
@@ -2337,7 +2344,22 @@ describe("a start's reads of its own Issue over a dropped connection", () => {
         throw failure(opts.stderr ?? DROPPED)
       }
       if (opts.reply !== undefined) return opts.reply
-      if (args[0] === 'issue') return JSON.stringify({ body: 'the body' })
+      if (args[1] === 'graphql') {
+        const page = { pageInfo: { hasNextPage: false, endCursor: null } }
+        return JSON.stringify({
+          data: {
+            repository: {
+              issueOrPullRequest: {
+                ...ROW,
+                __typename: 'Issue',
+                labels: { ...page, nodes: ROW.labels },
+                assignees: { nodes: ROW.assignees },
+                comments: { ...page, nodes: [] }
+              }
+            }
+          }
+        })
+      }
       const path = args.find((arg) => arg === 'user' || arg.startsWith('repos/')) ?? ''
       if (path === 'user') return JSON.stringify({ login: 'ada' })
       if (path.includes('/comments?')) return '[]'
@@ -2400,10 +2422,9 @@ describe("a start's reads of its own Issue over a dropped connection", () => {
     })
   }
 
-  it('asks once after an answer that is not a dropped connection: missing Issue, rate limit, server error, unreadable reply', async () => {
+  it('asks once on a missing Issue, server error, or unreadable reply', async () => {
     const answers = [
       { failures: 1, stderr: 'gh: Not Found (HTTP 404)' },
-      { failures: 1, stderr: 'gh: API rate limit exceeded (HTTP 403)' },
       { failures: 1, stderr: 'gh: Server Error (HTTP 503)' },
       { failures: 0, reply: 'not json' }
     ]
@@ -2417,17 +2438,35 @@ describe("a start's reads of its own Issue over a dropped connection", () => {
     }
   })
 
-  it('a dropped connection on a comment, an assignment and a body write is not sent again', async () => {
+  it('uses the other budget for task and comment reads without waiting for a connection retry', async () => {
+    for (const read of READS) {
+      const w = world({ failures: 1, stderr: 'gh: API rate limit exceeded (HTTP 403)' })
+      if (read.name === 'login') {
+        expect(await read.run(w.ops)).toBeNull()
+        expect(w.calls).toHaveLength(1)
+      } else {
+        expect(await read.run(w.ops)).toEqual(read.answer as never)
+        expect(w.calls).toHaveLength(2)
+        expect(w.calls[1]?.[1]).toBe('graphql')
+      }
+      expect(w.waits).toEqual([])
+    }
+  })
+
+  it('sends each comment, assignment and body write once on a dropped connection or a rate refusal', async () => {
     const writes = [
       (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.postMarkedCommentOrThrow(1, '<!-- m -->', 'text'),
       (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.addAssignee(1, 'bob'),
       (ops: ReturnType<typeof createDispatchTrackerOps>) => ops.writeBody(1, 'new body')
     ]
-    for (const write of writes) {
-      const w = world({ failures: 9, fails: (args) => args.includes('-X') })
-      await expect(write(w.ops) as Promise<unknown>).rejects.toThrow()
-      expect(w.calls.filter((args) => args.includes('-X'))).toHaveLength(1)
-      expect(w.waits).toEqual([])
+    for (const stderr of [DROPPED, 'gh: API rate limit exceeded (HTTP 403)']) {
+      for (const write of writes) {
+        const w = world({ failures: 9, stderr, fails: (args) => args.includes('-X') })
+        await expect(write(w.ops) as Promise<unknown>).rejects.toThrow()
+        expect(w.calls.filter((args) => args.includes('-X'))).toHaveLength(1)
+        expect(w.calls.some((args) => args[1] === 'graphql')).toBe(false)
+        expect(w.waits).toEqual([])
+      }
     }
   })
 })

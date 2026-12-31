@@ -1,12 +1,21 @@
 import {
+  type AsyncForgeRunner,
+  type ForgeComment,
   type ForgeReadContext,
-  type ForgeRunner,
-  ghRunner,
+  forgeResponseBody,
   normalizeRepository,
-  readIssueBody,
-  readIssueComments,
-  runBounded
+  readIssueBodyFromSnapshot,
+  readIssueCommentsAsync,
+  runBoundedAsync,
+  timedGhRunner
 } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { ForgeSnapshotIssueNotFoundError } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
+import {
+  execErrorText,
+  formatResetUtc,
+  isGithubRateLimitError,
+  type RateLimitBudget
+} from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import {
   type CommentRef,
   type Group,
@@ -43,12 +52,15 @@ export type GitHubTrackerOptions = {
   /** `owner/name`. */
   repository: string
   /** Runs `gh`; tests pass a scripted one. Defaults to the real `gh`. */
-  runner?: ForgeRunner
+  runner?: AsyncForgeRunner
+  /** Deadline for each request, in milliseconds. */
+  timeoutMs?: number
   /** The environment the snapshot rule reads. Defaults to the process's own. */
   env?: NodeJS.ProcessEnv
 }
 
 const PAGE_SIZE = 100
+const DEFAULT_TIMEOUT_MS = 30_000
 
 type RestIssue = {
   number: number
@@ -83,14 +95,53 @@ function stderrOf(err: unknown): string {
 
 /** What went wrong, in words: the error's message with whatever `gh` printed to stderr. */
 function describe(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err)
+  // A missing `gh` reads as it did from the synchronous child: `spawnSync gh ENOENT`.
+  const message = (err instanceof Error ? err.message : String(err)).replace(/^spawn (?=\S+ ENOENT$)/, 'spawnSync ')
   const detail = stderrOf(err).trim()
   return detail && !message.includes(detail) ? `${message} (${detail})` : message
 }
 
 /** True only for an HTTP 404 answer — the one response that confirms a thing does not exist. */
 function isNotFound(err: unknown): boolean {
-  return /\(HTTP 404\)/.test(`${err instanceof Error ? err.message : ''}\n${stderrOf(err)}`)
+  return !(err instanceof SyntaxError) && /\(HTTP 404\)/.test(execErrorText(err))
+}
+
+function stdoutOf(err: unknown): string {
+  const stdout = (err as { stdout?: Buffer | string } | null)?.stdout
+  return stdout?.toString() ?? ''
+}
+
+/** True for a spent hourly budget. A secondary limit is throttling, which the other budget does not answer. */
+function isSpentBudgetRefusal(err: unknown): boolean {
+  if (err instanceof SyntaxError) return false
+  const text = execErrorText(err)
+  return isGithubRateLimitError(text) && !/secondary rate limit/i.test(text)
+}
+
+function budgetRefusal(budget: RateLimitBudget, err: unknown): string {
+  const stdout = stdoutOf(err)
+  const headers = stdout.slice(0, stdout.length - forgeResponseBody(stdout).length)
+  const reset = Number(/^x-ratelimit-reset:[ \t]*(\d+)\s*$/im.exec(headers)?.[1])
+  const when = reset > 0 && Number.isFinite(reset) ? `, resets at ${formatResetUtc(reset)}` : ''
+  return `${budget}${when}: ${describe(err)}`
+}
+
+/** Only a spent-budget refusal permits a second route for the same read. */
+async function readThroughEitherBudget<T>(rest: () => Promise<T>, graphql: () => Promise<T>): Promise<T> {
+  try {
+    return await rest()
+  } catch (restError) {
+    if (!isSpentBudgetRefusal(restError)) throw restError
+    try {
+      return await graphql()
+    } catch (graphqlError) {
+      if (!isSpentBudgetRefusal(graphqlError)) throw graphqlError
+      throw new Error(
+        `both GitHub budgets refused the read (${budgetRefusal('REST', restError)}; ${budgetRefusal('GraphQL', graphqlError)})`,
+        { cause: graphqlError }
+      )
+    }
+  }
 }
 
 function parseNumber(value: string): number | null {
@@ -126,6 +177,41 @@ function toTask(row: RestIssue): Task {
   }
 }
 
+type GraphqlPage<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+
+type GraphqlComment = {
+  body: string
+  url: string
+  author: { login: string; __typename?: string } | null
+}
+
+/** REST names a GitHub App's comment author `<name>[bot]`; GraphQL names it `<name>`. */
+function fromGraphqlComment({ body, url, author }: GraphqlComment): ForgeComment {
+  if (author === null) return { body, url, author: null }
+  return { body, url, author: { login: author.__typename === 'Bot' ? `${author.login}[bot]` : author.login } }
+}
+
+type GraphqlIssue = {
+  __typename: 'Issue'
+  number: number
+  title: string
+  body?: string
+  state: string
+  stateReason?: string | null
+  labels: GraphqlPage<{ name: string }>
+  milestone: { title: string } | null
+  assignees: { nodes: { login: string }[] }
+}
+
+const GRAPHQL_PAGE = 'pageInfo { hasNextPage endCursor }'
+
+function nextCursor(page: GraphqlPage<unknown>, previous: string | undefined): string | undefined {
+  if (!page.pageInfo.hasNextPage) return undefined
+  const cursor = page.pageInfo.endCursor
+  if (!cursor || cursor === previous) throw new Error('GitHub did not advance the page cursor')
+  return cursor
+}
+
 /** The comment's numeric id: GitHub writes it after `#issuecomment-` in the comment's own URL. */
 function commentIdFromUrl(url: string): string {
   const id = /#issuecomment-(\d+)$/.exec(url)?.[1]
@@ -150,24 +236,29 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       `The GitHub tracker needs a repository written owner/name, not ${JSON.stringify(options.repository)}.`
     )
   }
-  const runner = options.runner ?? ghRunner
+  const runner = timedGhRunner(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, options.runner)
   const context: ForgeReadContext = { repository, env: options.env }
   const base = `repos/${repository}`
 
-  const getJson = <T>(path: string, subject: string, extra: string[] = []): T =>
-    JSON.parse(runBounded(runner, ['api', path, ...extra], subject, 0)) as T
+  const getJson = async <T>(path: string, subject: string, extra: string[] = []): Promise<T> =>
+    JSON.parse(forgeResponseBody(await runBoundedAsync(runner, ['api', path, ...extra], subject, 0))) as T
 
-  const write = <T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, fields: Field[], subject: string): T => {
-    const out = runBounded(runner, ['api', '-X', method, path, ...fieldArgs(fields)], subject, 0)
+  const write = async <T>(
+    method: 'POST' | 'PATCH' | 'DELETE',
+    path: string,
+    fields: Field[],
+    subject: string
+  ): Promise<T> => {
+    const out = await runBoundedAsync(runner, ['api', '-X', method, path, ...fieldArgs(fields)], subject, 0)
     return (out.trim() === '' ? null : JSON.parse(out)) as T
   }
 
   /** Every row of a list endpoint, page by page, held under the read ceiling. */
-  const readPages = <T>(path: string, subject: string): T[] => {
+  const readPages = async <T>(path: string, subject: string): Promise<T[]> => {
     const rows: T[] = []
     let used = 0
     for (let page = 1; ; page++) {
-      const out = runBounded(
+      const out = await runBoundedAsync(
         runner,
         ['api', `${path}${path.includes('?') ? '&' : '?'}per_page=${PAGE_SIZE}&page=${page}`],
         subject,
@@ -181,9 +272,9 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     }
   }
 
-  const guarded = async <T>(operation: TrackerOperation, run: () => T): Promise<T> => {
+  const guarded = async <T>(operation: TrackerOperation, run: () => Promise<T>): Promise<T> => {
     try {
-      return run()
+      return await run()
     } catch (err) {
       throw err instanceof TrackerError ? err : new TrackerError(operation, describe(err), { cause: err })
     }
@@ -191,10 +282,12 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
 
   const noTask = (operation: TrackerOperation, ref: TaskRef) => new TrackerError(operation, `no task ${ref}`)
 
-  /** The Issue's row without its body, or `null` for a confirmed 404 or a pull request. */
-  const readRow = (number: number): RestIssue | null => {
+  /** The Issue's row, or `null` for a confirmed 404 or a pull request. */
+  const readRow = async (number: number, includeBody: boolean, headers = false): Promise<RestIssue | null> => {
     try {
-      const row = getJson<RestIssue>(`${base}/issues/${number}`, `Issue ${number}`, ['--jq', 'del(.body)'])
+      const extra = includeBody ? [] : ['--jq', 'del(.body)']
+      if (headers) extra.push('--include')
+      const row = await getJson<RestIssue>(`${base}/issues/${number}`, `Issue ${number}`, extra)
       return row.pull_request ? null : row
     } catch (err) {
       if (isNotFound(err)) return null
@@ -202,54 +295,163 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     }
   }
 
+  const [owner, name] = repository.split('/')
+
+  /** Keep the whole GraphQL walk under the same ceiling as its REST counterpart. */
+  const graphqlIssueReader = (number: number, includePullRequest = false) => {
+    let used = 0
+    return async <T>(fields: string, cursor?: string): Promise<T | null> => {
+      const args = [
+        'api',
+        'graphql',
+        '--include',
+        '-f',
+        `query=query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+          repository(owner: $owner, name: $name) {
+            issueOrPullRequest(number: $number) {
+              __typename
+              ... on Issue { ${fields} }
+              ${includePullRequest ? `... on PullRequest { ${fields} }` : ''}
+            }
+          }
+        }`,
+        '-f',
+        `owner=${owner}`,
+        '-f',
+        `name=${name}`,
+        '-F',
+        `number=${number}`
+      ]
+      if (cursor !== undefined) args.push('-f', `cursor=${cursor}`)
+      const subject = `Issue ${number}`
+      let out: string
+      try {
+        out = await runBoundedAsync(runner, args, subject, used)
+      } catch (err) {
+        // gh exits nonzero on GraphQL errors and leaves the structured response on stdout.
+        const response = forgeResponseBody(stdoutOf(err))
+        if (!isSpentBudgetRefusal(err) && graphqlNotFound(response)) return null
+        throw err
+      }
+      const body = forgeResponseBody(out)
+      used += Buffer.byteLength(body, 'utf8')
+      const response = JSON.parse(body) as {
+        data: { repository: { issueOrPullRequest: (T & { __typename: string }) | null } | null }
+        errors?: unknown[]
+      }
+      if (response.errors?.length) throw new Error(`GitHub returned GraphQL errors for ${subject}`)
+      const node = response.data.repository?.issueOrPullRequest
+      if (response.data.repository === null || node === null) return null
+      if (node?.__typename === 'PullRequest') return includePullRequest ? node : null
+      if (node?.__typename !== 'Issue') throw new Error(`GitHub returned no Issue row for ${subject}`)
+      return node
+    }
+  }
+
+  const readGraphqlRow = async (number: number, includeBody: boolean): Promise<RestIssue | null> => {
+    const read = graphqlIssueReader(number)
+    const labelsField = `labels(first: ${PAGE_SIZE}, after: $cursor) { nodes { name } ${GRAPHQL_PAGE} }`
+    const row = await read<GraphqlIssue>(`
+      number title ${includeBody ? 'body' : ''} state stateReason milestone { title }
+      assignees(first: ${PAGE_SIZE}) { nodes { login } } ${labelsField}
+    `)
+    if (row === null) return null
+    const labels = [...row.labels.nodes]
+    let cursor = nextCursor(row.labels, undefined)
+    while (cursor !== undefined) {
+      const page = await read<Pick<GraphqlIssue, 'labels'>>(labelsField, cursor)
+      if (page === null) return null
+      labels.push(...page.labels.nodes)
+      cursor = nextCursor(page.labels, cursor)
+    }
+    return {
+      number: row.number,
+      title: row.title,
+      body: row.body,
+      state: row.state.toLowerCase(),
+      state_reason: row.stateReason,
+      labels,
+      milestone: row.milestone,
+      assignees: row.assignees.nodes
+    }
+  }
+
+  const readGraphqlComments = async (number: number): Promise<ForgeComment[]> => {
+    const read = graphqlIssueReader(number, true)
+    const comments: ForgeComment[] = []
+    let cursor: string | undefined
+    do {
+      const row = await read<{ comments: GraphqlPage<GraphqlComment> }>(
+        `comments(first: ${PAGE_SIZE}, after: $cursor) { nodes { body url author { login __typename } } ${GRAPHQL_PAGE} }`,
+        cursor
+      )
+      if (row === null) throw noTask('listComments', String(number))
+      comments.push(...row.comments.nodes.map(fromGraphqlComment))
+      cursor = nextCursor(row.comments, cursor)
+    } while (cursor !== undefined)
+    return comments
+  }
+
   /** The Issue's whole row, body included, as the vendor holds it now. */
-  const readFullRow = (number: number): RestIssue => getJson<RestIssue>(`${base}/issues/${number}`, `Issue ${number}`)
+  const readFullRow = (number: number): Promise<RestIssue> =>
+    getJson<RestIssue>(`${base}/issues/${number}`, `Issue ${number}`)
 
-  const milestones = (): RestMilestone[] => readPages<RestMilestone>(`${base}/milestones?state=all`, 'the milestones')
+  const milestones = (): Promise<RestMilestone[]> =>
+    readPages<RestMilestone>(`${base}/milestones?state=all`, 'the milestones')
 
-  const milestoneNumber = (operation: TrackerOperation, title: string): number => {
-    const found = milestones().find((m) => m.title === title)
+  const milestoneNumber = async (operation: TrackerOperation, title: string): Promise<number> => {
+    const found = (await milestones()).find((m) => m.title === title)
     if (!found) throw new TrackerError(operation, `no group ${title}`)
     return found.number
   }
 
   return {
     getTask: (ref) =>
-      guarded('getTask', () => {
+      guarded('getTask', async () => {
         const number = parseNumber(ref)
         if (number === null) return null
-        const row = readRow(number)
+        let captured: string | null
+        try {
+          captured = readIssueBodyFromSnapshot(number, context)
+        } catch (err) {
+          if (err instanceof ForgeSnapshotIssueNotFoundError) return null
+          throw err
+        }
+        const includeBody = captured === null
+        const row = await readThroughEitherBudget(
+          () => readRow(number, includeBody, true),
+          () => readGraphqlRow(number, includeBody)
+        )
         if (row === null) return null
-        const body = readIssueBody(number, `Issue ${number}`, runner, context)
-        return toTask({ ...row, body })
+        return toTask({ ...row, body: captured ?? row.body })
       }),
 
     listTasks: (query: TaskQuery = {}) =>
-      guarded('listTasks', () => {
+      guarded('listTasks', async () => {
         const wanted = query.labels ?? []
         const params = [`state=${query.state ?? 'open'}`]
         if (wanted.length > 0) params.push(`labels=${wanted.map(encodeURIComponent).join(',')}`)
-        return readPages<RestIssue>(`${base}/issues?${params.join('&')}`, 'the Issues')
+        return (await readPages<RestIssue>(`${base}/issues?${params.join('&')}`, 'the Issues'))
           .filter((row) => !row.pull_request)
           .map(toTask)
           .filter((task) => wanted.every((name) => task.labels.includes(name)))
       }),
 
     createTask: (task: NewTask) =>
-      guarded('createTask', () => {
+      guarded('createTask', async () => {
         const fields: Field[] = [{ name: 'title', value: task.title }]
         if (task.body) fields.push({ name: 'body', value: task.body })
         fields.push(...listFields('labels', task.labels ?? []), ...listFields('assignees', task.assignees ?? []))
         if (task.group != null) {
-          fields.push({ name: 'milestone', value: String(milestoneNumber('createTask', task.group)), raw: true })
+          fields.push({ name: 'milestone', value: String(await milestoneNumber('createTask', task.group)), raw: true })
         }
-        return toTask(write<RestIssue>('POST', `${base}/issues`, fields, 'the new Issue'))
+        return toTask(await write<RestIssue>('POST', `${base}/issues`, fields, 'the new Issue'))
       }),
 
     updateTask: (ref, update: TaskUpdate) =>
-      guarded('updateTask', () => {
+      guarded('updateTask', async () => {
         const number = parseNumber(ref)
-        const current = number === null ? null : readRow(number)
+        const current = number === null ? null : await readRow(number, false)
         if (number === null || current === null) throw noTask('updateTask', ref)
         const subject = `Issue ${number}`
 
@@ -265,7 +467,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         if (update.group !== undefined) {
           patch.push({
             name: 'milestone',
-            value: update.group === null ? 'null' : String(milestoneNumber('updateTask', update.group)),
+            value: update.group === null ? 'null' : String(await milestoneNumber('updateTask', update.group)),
             raw: true
           })
         }
@@ -280,31 +482,32 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
           : []
 
         let latest: RestIssue | null = null
-        if (patch.length > 0) latest = write<RestIssue>('PATCH', `${base}/issues/${number}`, patch, subject)
+        if (patch.length > 0) latest = await write<RestIssue>('PATCH', `${base}/issues/${number}`, patch, subject)
         if (addLabels.length > 0)
-          write('POST', `${base}/issues/${number}/labels`, listFields('labels', addLabels), subject)
+          await write('POST', `${base}/issues/${number}/labels`, listFields('labels', addLabels), subject)
         for (const name of dropLabels) {
-          write('DELETE', `${base}/issues/${number}/labels/${encodeURIComponent(name)}`, [], subject)
+          await write('DELETE', `${base}/issues/${number}/labels/${encodeURIComponent(name)}`, [], subject)
         }
         if (addAssignees.length > 0) {
-          write('POST', `${base}/issues/${number}/assignees`, listFields('assignees', addAssignees), subject)
+          await write('POST', `${base}/issues/${number}/assignees`, listFields('assignees', addAssignees), subject)
         }
         if (dropAssignees.length > 0) {
-          write('DELETE', `${base}/issues/${number}/assignees`, listFields('assignees', dropAssignees), subject)
+          await write('DELETE', `${base}/issues/${number}/assignees`, listFields('assignees', dropAssignees), subject)
         }
         const changedLists = addLabels.length + dropLabels.length + addAssignees.length + dropAssignees.length > 0
-        if (latest === null || changedLists) latest = readFullRow(number)
+        if (latest === null || changedLists) latest = await readFullRow(number)
         return toTask(latest)
       }),
 
     listComments: (ref) =>
-      guarded('listComments', () => {
+      guarded('listComments', async () => {
         const number = parseNumber(ref)
         if (number === null) throw noTask('listComments', ref)
         try {
-          return readIssueComments(number, `Issue ${number}`, runner, context).map((c) =>
-            toComment({ body: c.body, url: c.url, author: c.author?.login ?? null })
+          const comments = await readIssueCommentsAsync(number, `Issue ${number}`, runner, context, (rest) =>
+            readThroughEitherBudget(rest, () => readGraphqlComments(number))
           )
+          return comments.map((c) => toComment({ body: c.body, url: c.url, author: c.author?.login ?? null }))
         } catch (err) {
           if (isNotFound(err)) throw noTask('listComments', ref)
           throw err
@@ -312,11 +515,11 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       }),
 
     postComment: (ref, body) =>
-      guarded('postComment', () => {
+      guarded('postComment', async () => {
         const number = parseNumber(ref)
         if (number === null) throw noTask('postComment', ref)
         try {
-          const row = write<RestComment>(
+          const row = await write<RestComment>(
             'POST',
             `${base}/issues/${number}/comments`,
             [{ name: 'body', value: body }],
@@ -330,7 +533,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       }),
 
     editComment: (ref, comment: CommentRef, body) =>
-      guarded('editComment', () => {
+      guarded('editComment', async () => {
         const number = parseNumber(ref)
         if (number === null) throw noTask('editComment', ref)
         const id = parseNumber(comment)
@@ -338,42 +541,52 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         if (id === null) throw missing
         const path = `${base}/issues/comments/${id}`
         try {
-          const found = getJson<RestComment>(path, `comment ${id}`)
+          const found = await getJson<RestComment>(path, `comment ${id}`)
           if (!found.issue_url?.endsWith(`/issues/${number}`)) throw missing
-          return commentOf(write<RestComment>('PATCH', path, [{ name: 'body', value: body }], `comment ${id}`))
+          return commentOf(await write<RestComment>('PATCH', path, [{ name: 'body', value: body }], `comment ${id}`))
         } catch (err) {
           if (isNotFound(err)) throw missing
           throw err
         }
       }),
 
-    listLabels: () => guarded('listLabels', () => readPages<RestLabel>(`${base}/labels`, 'the labels').map(toLabel)),
+    listLabels: () =>
+      guarded('listLabels', async () => (await readPages<RestLabel>(`${base}/labels`, 'the labels')).map(toLabel)),
 
     ensureLabel: (label: NewLabel) =>
-      guarded('ensureLabel', () => {
+      guarded('ensureLabel', async () => {
         const path = `${base}/labels/${encodeURIComponent(label.name)}`
         try {
-          return toLabel(getJson<RestLabel>(path, `label ${label.name}`))
+          return toLabel(await getJson<RestLabel>(path, `label ${label.name}`))
         } catch (err) {
           if (!isNotFound(err)) throw err
         }
         const fields: Field[] = [{ name: 'name', value: label.name }]
         if (label.color) fields.push({ name: 'color', value: label.color.replace(/^#/, '') })
         if (label.description) fields.push({ name: 'description', value: label.description })
-        return toLabel(write<RestLabel>('POST', `${base}/labels`, fields, `label ${label.name}`))
+        return toLabel(await write<RestLabel>('POST', `${base}/labels`, fields, `label ${label.name}`))
       }),
 
     listGroups: () =>
-      guarded('listGroups', () =>
-        milestones().map((m): Group => ({ title: m.title, state: m.state === 'closed' ? 'closed' : 'open' }))
+      guarded('listGroups', async () =>
+        (await milestones()).map((m): Group => ({ title: m.title, state: m.state === 'closed' ? 'closed' : 'open' }))
       ),
 
     authenticatedUser: () =>
-      guarded('authenticatedUser', () => {
-        const login = getJson<{ login?: string }>('user', 'the authenticated user').login
+      guarded('authenticatedUser', async () => {
+        const login = (await getJson<{ login?: string }>('user', 'the authenticated user')).login
         if (!login) throw new Error('the response names no login')
         return login
       })
+  }
+}
+
+function graphqlNotFound(body: string): boolean {
+  try {
+    const { errors } = JSON.parse(body) as { errors?: Array<{ type?: string }> }
+    return Array.isArray(errors) && errors.length > 0 && errors.every((error) => error.type === 'NOT_FOUND')
+  } catch {
+    return false
   }
 }
 

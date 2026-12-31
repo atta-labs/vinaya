@@ -1,13 +1,7 @@
-import type { ForgeRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
-import { createGitHubTracker } from './github-issues/github-tracker'
+import { createGitHubTracker, type GitHubTrackerOptions } from './github-issues/github-tracker'
 import type { Tracker } from './tracker'
 
-export type ResolveTrackerOptions = {
-  /** Runs `gh`; tests pass a scripted one. Defaults to the real `gh`. */
-  runner?: ForgeRunner
-  /** The environment the CI snapshot rule reads. Defaults to the process's own. */
-  env?: NodeJS.ProcessEnv
-}
+export type ResolveTrackerOptions = Omit<GitHubTrackerOptions, 'repository'>
 
 /**
  * The tracker for one repository, written `owner/name`. Today that is always
@@ -16,5 +10,5 @@ export type ResolveTrackerOptions = {
  * returns its own tracker, and every request it makes names its own repository.
  */
 export function resolveTracker(repository: string, options: ResolveTrackerOptions = {}): Tracker {
-  return createGitHubTracker({ repository, runner: options.runner, env: options.env })
+  return createGitHubTracker({ ...options, repository })
 }

@@ -6,7 +6,8 @@
 
 - **Asynchronous.** Every operation returns a promise. No operation has a synchronous twin, so an adapter may reach a tracker over the network.
 - **Opaque references.** A task is named by a `TaskRef`, a string the adapter renders. A comment is named by a `CommentRef`. A caller keeps and passes them back and never parses them. The contract has no number type for a task.
-- **Absent is not failed.** `getTask(ref)` answers `null` for a task that does not exist. A call the tracker could not complete throws `TrackerError`, which carries the `operation` it names and its message. A failed read is never returned as an empty list, an empty string or `null`.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:export class TrackerError extends Error -->
+- **Absent is not failed.** `getTask(ref)` answers `null` for a task that does not exist. A call the tracker could not complete throws `TrackerError`, which carries the `operation` it names and its message. A call that hangs is a failed call. A failed read is never returned as an empty list, an empty string or `null`.
 - **Missing task on a write or a comment call.** `updateTask`, `listComments`, `postComment` and `editComment` throw `TrackerError` for a task that does not exist; `editComment` also throws it for a comment that does not exist.
 - **State.** A task is `open` or `closed`. A closed task may carry a close reason, `completed` or `not_planned`, else `null`. Reopening clears the reason.
 - **Group.** A task belongs to at most one group, named by the group's title. A group the tracker does not list is a `TrackerError` on `createTask` and `updateTask`. The contract has no group writes: groups are listed only.

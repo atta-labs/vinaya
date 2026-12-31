@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fetchIssueBodyAndComments } from '@harness/workflow/thinking/planner/tools/planner-operations'
@@ -10,7 +10,9 @@ import {
   type ForgeRunner,
   isForgeReadOversize,
   readIssueBody,
-  readIssueComments
+  readIssueComments,
+  runBoundedAsync,
+  timedGhRunner
 } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { fetchIssueComments } from '@harness/workflow/tools/task-contract/dispatch-task'
 import { fetchFrozenBrief, resolveIssueObjectives } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
@@ -29,10 +31,15 @@ let dir: string
 let savedPath: string | undefined
 
 const FAKE_GH = `#!/usr/bin/env bun
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 const a = process.argv.slice(2)
 const dir = process.env.FAKE_GH_DIR
-if (a[0] === 'api' && a[1].endsWith('/contents/vinaya.config.json')) {
+if (a[0] === 'async-hang') {
+  writeFileSync(dir + '/child-pid', String(process.pid))
+  setInterval(() => {}, 1000)
+} else if (a[0] === 'async-output') {
+  process.stdout.write('x'.repeat(Number(a[1])))
+} else if (a[0] === 'api' && a[1].endsWith('/contents/vinaya.config.json')) {
   // The default branch's configuration, naming the Principals.
   process.stdout.write(${JSON.stringify(Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64'))})
 } else if (a[0] === 'api') {
@@ -64,6 +71,44 @@ afterAll(() => {
   process.env.PATH = savedPath
   process.env.FAKE_GH_DIR = undefined
   rmSync(dir, { recursive: true, force: true })
+})
+
+describe('the async gh runner', () => {
+  it('kills a real child when its request times out', async () => {
+    // Long enough for the fake `gh` to start and write its pid on a loaded machine.
+    const run = timedGhRunner(3000)
+    await expect(run(['async-hang'], 1024)).rejects.toThrow('timed out after 3000 ms')
+    const pid = Number(readFileSync(join(dir, 'child-pid'), 'utf8'))
+    // The timeout rejects immediately and the runtime reaps the killed child asynchronously.
+    let alive = true
+    for (let attempt = 0; alive && attempt < 25; attempt++) {
+      await Bun.sleep(20)
+      try {
+        process.kill(pid, 0)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
+        alive = false
+      }
+    }
+    expect(alive).toBe(false)
+  })
+
+  it('maps the async child buffer error to the shared read-ceiling error', async () => {
+    await expect(
+      runBoundedAsync(timedGhRunner(2000), ['async-output', '4096'], 'test output', FORGE_READ_CEILING_BYTES - 10)
+    ).rejects.toBeInstanceOf(ForgeReadOversizeError)
+  })
+})
+
+describe('the async reader and response headers', () => {
+  const headers = 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n'
+  const read = (body: string) =>
+    runBoundedAsync(() => headers + body, ['api', 'x', '--include'], 'test output', FORGE_READ_CEILING_BYTES - 10)
+
+  it('counts the body against the ceiling and not the headers', async () => {
+    expect(await read('x'.repeat(10))).toBe(headers + 'x'.repeat(10))
+    await expect(read('x'.repeat(11))).rejects.toMatchObject({ observedBytes: FORGE_READ_CEILING_BYTES + 1 })
+  })
 })
 
 describe('readIssueComments', () => {

@@ -23,6 +23,19 @@ describe('resolveTracker', () => {
     expect(asked.length).toBe(2)
   })
 
+  it('passes promised runner results and a custom deadline to the adapter', async () => {
+    const tracker = resolveTracker('acme/widgets', {
+      runner: async (args) => (args.includes('user') ? '{"login":"tester"}' : new Promise<string>(() => {})),
+      timeoutMs: 20,
+      env: {}
+    })
+    expect(await tracker.authenticatedUser()).toBe('tester')
+    await expect(tracker.listLabels()).rejects.toMatchObject({
+      operation: 'listLabels',
+      message: expect.stringContaining('timed out after 20 ms')
+    })
+  })
+
   it('keeps two repositories apart: each tracker asks only its own', async () => {
     const first = recorder()
     const second = recorder()
