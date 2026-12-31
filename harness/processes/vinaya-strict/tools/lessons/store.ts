@@ -3,12 +3,18 @@
  *
  * One lesson is one file under the repository's runtime folder, outside the repository, written whole. Its id comes
  * from its sentence, so the same sentence is never kept twice, and a kept file is never written over. A file that
- * cannot be read is reported by name and hides no other.
+ * cannot be read is reported by name and hides no other. Only a person's decision writes a kept file again.
+ *
+ * The lessons a project has adopted stand in `LESSONS.md` at its root, one line each; the form of that file, its limit
+ * and the document an accepted lesson gives are here too.
  */
 
+import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { linkSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { isMissingFileError } from '@harness/kernel/config/loader/config-loader.js'
 import { ensureRunDir } from '@harness/kernel/run-paths'
 import { z } from 'zod/v4'
 
@@ -17,7 +23,13 @@ export const LESSON_SUBJECTS = ['product', 'paperwork'] as const
 export type LessonSubject = (typeof LESSON_SUBJECTS)[number]
 export const MAX_SENTENCE_CHARS = 200
 
+/** The file at a project's root that holds its adopted lessons. */
+export const PROJECT_LESSONS_FILE = 'LESSONS.md'
+export const MAX_PROJECT_LESSONS = 10
+
 const LESSONS_FOLDER = 'lessons'
+const PROJECT_LINE = /^- ([0-9a-f]{12}): (.+)$/
+const READ_TIMEOUT_MS = 10_000
 const LESSON_ID = /^[0-9a-f]{12}$/
 
 /**
@@ -42,6 +54,12 @@ export function lessonId(sentence: string): string {
   return createHash('sha256').update(comparableSentence(sentence)).digest('hex').slice(0, 12)
 }
 
+const DecisionSchema = z
+  .object({ name: z.string().min(1), date: z.string().min(1), reason: z.string().min(1) })
+  .strict()
+
+export type LessonDecision = z.infer<typeof DecisionSchema>
+
 export const LessonSchema = z
   .object({
     schemaVersion: z.literal(LESSON_SCHEMA_VERSION),
@@ -56,12 +74,14 @@ export const LessonSchema = z
     pullRequests: z.array(z.number().int().min(1)).min(1),
     agent: z.string().min(1),
     commit: z.string().min(1),
-    date: z.string().min(1)
+    date: z.string().min(1),
+    /** The newest decision a person made; absent while the lesson is only proposed. */
+    decision: DecisionSchema.optional()
   })
   .strict()
 
 export type Lesson = z.infer<typeof LessonSchema>
-export type NewLesson = Omit<Lesson, 'schemaVersion' | 'id' | 'state'>
+export type NewLesson = Omit<Lesson, 'schemaVersion' | 'id' | 'state' | 'decision'>
 
 export function lessonsFolder(runtimeDir: string): string {
   return join(runtimeDir, LESSONS_FOLDER)
@@ -134,4 +154,178 @@ export function keepLesson(runtimeDir: string, input: NewLesson): Lesson | null 
   } finally {
     rmSync(staging, { force: true })
   }
+}
+
+/**
+ * Writes a person's decision into the kept lesson, whole. The newest decision stands: an accepted lesson whose change
+ * was given up can still be rejected.
+ */
+export function decideLesson(
+  runtimeDir: string,
+  id: string,
+  state: 'accepted' | 'rejected',
+  decision: LessonDecision
+): Lesson {
+  const lesson = LessonSchema.parse({ ...readLesson(runtimeDir, id), state, decision })
+  const file = lessonPath(runtimeDir, id)
+  const staging = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
+  writeFileSync(staging, `${JSON.stringify(lesson, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  try {
+    renameSync(staging, file)
+  } finally {
+    rmSync(staging, { force: true })
+  }
+  return lesson
+}
+
+// ── The project's file ──────────────────────────────────────────────────────
+
+export type ProjectLesson = { id: string; sentence: string }
+
+export const projectLessonLine = (lesson: ProjectLesson): string => `- ${lesson.id}: ${lesson.sentence}`
+
+export type ProjectLessons = {
+  /** Every line that is a lesson, in the file's order, however many. */
+  lessons: ProjectLesson[]
+  /** How many lines are neither blank nor a lesson. */
+  notLessons: number
+}
+
+/** The lines of a `LESSONS.md`. A lesson repeated by its id counts once. */
+export function parseProjectLessons(content: string): ProjectLessons {
+  const lessons = new Map<string, ProjectLesson>()
+  let notLessons = 0
+  for (const line of content.split('\n').map((raw) => raw.trimEnd())) {
+    if (line === '') continue
+    const [, id, sentence] = PROJECT_LINE.exec(line) ?? []
+    if (id === undefined || sentence === undefined || sentenceProblem(sentence) !== null) notLessons += 1
+    else if (!lessons.has(id)) lessons.set(id, { id, sentence })
+  }
+  return { lessons: [...lessons.values()], notLessons }
+}
+
+/**
+ * The sentences a Developer is given from a `LESSONS.md` (`null` for none): the first ten lessons, and one line for the
+ * driver log when something of the file is left out.
+ */
+export function developerLessons(content: string | null): { sentences: string[]; leftOut: string | null } {
+  if (content === null) return { sentences: [], leftOut: null }
+  const { lessons, notLessons } = parseProjectLessons(content)
+  const over = Math.max(0, lessons.length - MAX_PROJECT_LESSONS)
+  const what = [
+    ...(over > 0 ? [`${over} lesson(s) past the first ${MAX_PROJECT_LESSONS}`] : []),
+    ...(notLessons > 0 ? [`${notLessons} line(s) that are no lesson`] : [])
+  ]
+  return {
+    sentences: lessons.slice(0, MAX_PROJECT_LESSONS).map((lesson) => lesson.sentence),
+    leftOut:
+      what.length === 0
+        ? null
+        : `${PROJECT_LESSONS_FILE} on the default branch: left out of the Developer's prompt: ${what.join(' and ')}`
+  }
+}
+
+/** Runs one `gh` read and returns what it printed. */
+export type GhRead = (args: string[]) => Promise<string>
+
+const execFileAsync = promisify(execFile)
+
+const liveGhRead: GhRead = async (args) =>
+  (await execFileAsync('gh', args, { encoding: 'utf8', timeout: READ_TIMEOUT_MS, killSignal: 'SIGKILL' })).stdout
+
+/**
+ * `LESSONS.md` as the forge holds it on the default branch, or at `ref`; `null` when there is no such file. It never
+ * reads the working tree or a local ref. A read that fails throws.
+ */
+export async function readProjectLessonsFile(
+  repository: string,
+  ref?: string,
+  gh: GhRead = liveGhRead
+): Promise<string | null> {
+  const query = ref === undefined ? '' : `?ref=${encodeURIComponent(ref)}`
+  try {
+    const path = `repos/${repository}/contents/${PROJECT_LESSONS_FILE}${query}`
+    return Buffer.from(await gh(['api', path, '--jq', '.content']), 'base64').toString('utf8')
+  } catch (error) {
+    if (isMissingFileError(error)) return null
+    throw error
+  }
+}
+
+/** The default branch's commits that changed `LESSONS.md` since a date, newest first. */
+export async function readProjectLessonsCommits(
+  repository: string,
+  since: string,
+  gh: GhRead = liveGhRead
+): Promise<string[]> {
+  const path = `repos/${repository}/commits?path=${PROJECT_LESSONS_FILE}&since=${encodeURIComponent(since)}&per_page=100`
+  return (await gh(['api', path, '--jq', '.[].sha'])).split('\n').filter((sha) => sha !== '')
+}
+
+export type ProjectFileReads = {
+  file: (ref?: string) => Promise<string | null>
+  commitsSince: (since: string) => Promise<string[]>
+}
+
+/**
+ * The lessons accepted on this computer whose change has not reached the default branch: not in the file now, and in no
+ * version of it committed since the decision. One that was merged and later removed waits no longer.
+ */
+export async function waitingLessons(
+  kept: readonly Lesson[],
+  current: readonly ProjectLesson[],
+  reads: ProjectFileReads
+): Promise<Lesson[]> {
+  const holds = (content: string | null, id: string): boolean =>
+    content !== null && parseProjectLessons(content).lessons.some((lesson) => lesson.id === id)
+  const waiting: Lesson[] = []
+  for (const lesson of kept) {
+    if (lesson.state !== 'accepted' || lesson.decision === undefined) continue
+    if (current.some((held) => held.id === lesson.id)) continue
+    let merged = false
+    for (const commit of await reads.commitsSince(lesson.decision.date)) {
+      if (holds(await reads.file(commit), lesson.id)) {
+        merged = true
+        break
+      }
+    }
+    if (!merged) waiting.push(lesson)
+  }
+  return waiting
+}
+
+/** The document an accepted lesson gives `vinaya build`. It quotes no review remark. */
+export function lessonDocument(lesson: Lesson): string {
+  const line = ['```', projectLessonLine(lesson), '```']
+  const addLine = `add this line to \`${PROJECT_LESSONS_FILE}\` at the root of the repository, creating the file when it is absent. Each line of that file is one lesson; it holds no heading and no other text`
+  const change = lesson.checkable
+    ? [
+        'A program can check this lesson. Add a check that fails when the mistake is made: a test, a lint rule or a Vinaya check, whichever fits the project.',
+        '',
+        `Only if no such check is possible, ${addLine}:`,
+        '',
+        ...line
+      ]
+    : [`No program can check this lesson, so ${addLine}:`, '', ...line]
+  return [
+    '# A lesson from reviews',
+    '',
+    lesson.sentence,
+    '',
+    `Reviewers found this mistake in pull requests ${lesson.pullRequests.map((n) => `#${n}`).join(', ')}.`,
+    '',
+    '## The change',
+    '',
+    ...change,
+    '',
+    `Where the line is added, make sure the project's own agent instructions (\`AGENTS.md\`, \`CLAUDE.md\` or the like) point to \`${PROJECT_LESSONS_FILE}\`. Put the pointer outside any block Vinaya manages, which an upgrade writes again; where Vinaya manages the whole file, leave the pointer out.`,
+    ''
+  ].join('\n')
+}
+
+/** Writes the lesson's document in the runtime folder and returns its path. */
+export function writeLessonDocument(runtimeDir: string, lesson: Lesson): string {
+  const path = join(lessonsFolder(runtimeDir), `${lesson.id}.md`)
+  writeFileSync(path, lessonDocument(lesson), { encoding: 'utf8', mode: 0o600 })
+  return path
 }

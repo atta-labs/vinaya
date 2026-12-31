@@ -1237,3 +1237,33 @@ describe('the doctrine command in the Developer texts', () => {
     for (const text of Object.values(developerTexts(facts))) expect(text).toContain(command(SOURCE_CLI))
   })
 })
+
+describe("the project's lessons in a Developer prompt", () => {
+  const lessons = ['Close every file you open.', 'Name the case a test covers.']
+  const told: DeveloperPromptFacts = { ...FACTS, projectLessons: lessons }
+
+  test('a first prompt holds each lesson once, before the brief', () => {
+    for (const prompt of [
+      developerPrompt('x', told, {}),
+      developerPrompt('x', { ...ROUND2, projectLessons: lessons }, reviewResults)
+    ]) {
+      for (const lesson of lessons) expect(prompt.split(lesson).length - 1).toBe(1)
+      expect(prompt).toContain("The project's lessons")
+      expect(prompt.indexOf(lessons[0]!)).toBeLessThan(prompt.lastIndexOf(FACTS.brief))
+    }
+  })
+
+  test('a continued session is not told them again', () => {
+    const resumed = developerPrompt('x', { ...ROUND2, projectLessons: lessons }, reviewResults, {
+      resumeSessionId: SESSION
+    })
+    expect(resumed).toBe(developerPrompt('x', ROUND2, reviewResults, { resumeSessionId: SESSION }))
+  })
+
+  test("without lessons the prompt is byte for byte today's", () => {
+    const without = developerPrompt('x', FACTS, {})
+    expect(developerPrompt('x', { ...FACTS, projectLessons: [] }, {})).toBe(without)
+    expect(without).toBe(loopRound1(FACTS))
+    expect(without).not.toContain("The project's lessons")
+  })
+})

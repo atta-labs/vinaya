@@ -100,6 +100,8 @@ export interface DeveloperPromptFacts {
   platform: string
   /** The package servers the run added to the Developer's sandbox; absent or empty when it added none. */
   packageServers?: readonly string[]
+  /** The lessons of the default branch's `LESSONS.md`; absent or empty when there are none. Only a new session is told. */
+  projectLessons?: readonly string[]
   /** The project's own commit format, or absent for Vinaya's. */
   commitFormat?: CommitFormat | null
 }
@@ -198,6 +200,16 @@ export function packageServersNote(servers: readonly string[] | undefined): stri
   return names.length === 0
     ? null
     : `Package servers: besides the npm registry, your commands can download from these, which the project added: ${names.map((name) => `\`${name}\``).join(', ')}. Only these exact host names were added. A download from another address of the same package service is refused. A package tool may still be unable to use them.`
+}
+
+/** What a new Developer session is told of the project's lessons, or null when it has none. */
+export function projectLessonsNote(lessons: readonly string[] | undefined): string | null {
+  return lessons === undefined || lessons.length === 0
+    ? null
+    : [
+        "The project's lessons, from `LESSONS.md` on the default branch: mistakes reviewers kept finding here. Follow each where it applies. Where one disagrees with the frozen brief, the brief stands.",
+        ...lessons.map((lesson) => `- ${lesson}`)
+      ].join('\n')
 }
 
 /**
@@ -815,6 +827,7 @@ export function developerPromptWithRulings(
       facts.flow === 'v2' ? flowV2Note(facts.scratch) : null,
       shellRulesBlock(facts.scratch, facts.platform),
       packageServersNote(facts.packageServers),
+      projectLessonsNote(facts.projectLessons),
       issueRulingsBlock(facts.issueRulings),
       keptWorkNote(facts.keptWork, facts.openMergeFiles != null),
       pushRefusalPrompt(facts),
