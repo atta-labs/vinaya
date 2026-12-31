@@ -23,7 +23,7 @@ import {
   parseDispatchEffort,
   type AgentVendor
 } from '../dispatch.js'
-import { loadConfig } from '@harness/workflow/integration/config/compose.js'
+import { loadConfig, withPersonalSettings } from '@harness/workflow/integration/config/compose.js'
 import { printJson } from '@harness/kernel/effects/envelope.js'
 
 // The process's Log sink factory, for the entry point to install before any command runs.
@@ -143,7 +143,15 @@ export async function dispatchCommand(args: string[]): Promise<void> {
   }
   const role = parsed.role as Role
 
-  const agentRaw = parsed.agent ?? loadConfig()?.dispatch?.agent
+  let agentRaw = parsed.agent
+  if (agentRaw === undefined) {
+    try {
+      agentRaw = withPersonalSettings(loadConfig(), ['dispatch.agent'])?.dispatch?.agent
+    } catch (error) {
+      process.stderr.write(`vinaya dispatch: ${error instanceof Error ? error.message : String(error)}\n`)
+      process.exit(1)
+    }
+  }
   if (!agentRaw) {
     process.stderr.write(
       'vinaya dispatch: --agent <claude|codex> is required (or set dispatch.agent in vinaya.config.json)\n'

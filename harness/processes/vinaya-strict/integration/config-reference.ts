@@ -733,7 +733,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'dispatch.agent',
     type: '"claude" | "codex" (optional)',
     semantics: [
-      "A default vendor `vinaya-dispatch`'s own `--agent` flag overrides when given. Absent, `--agent` is required on the command line."
+      "A default vendor `vinaya-dispatch`'s own `--agent` flag overrides when given. Absent, `--agent` is required on the command line.",
+      '`vinaya.config.local.json` can name another default for one computer, unless `hardSettings` locks it; a run that goes on keeps the agent it recorded.'
     ],
     example: `{ "dispatch": { "agent": "claude" } }`
   },
@@ -814,7 +815,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'vinaya.config.local.json',
     type: 'file (optional, gitignored, primary checkout root)',
     semantics: [
-      'A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit, unless `hardSettings` locks the setting. It may also set `planning.autoApprove` or `factoryMode` to `false`, which only adds a stop (below). Every other key in it is ignored with one warning naming the ignored keys; a bad value of a limit that counts refuses rather than falling back.',
+      "A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit, unless `hardSettings` locks the setting. It may also set `planning.autoApprove` or `factoryMode` to `false`, which only adds a stop (below). It may also choose `dispatch.agent`, `batch.maxCapacity`, `planning.reviewModel` and `planning.reviewRoundLimit`, each validated as in this file and read only where a person starts something; a session with a role, a CI job and a linked worktree use the team's agent and capacity, and the two plan review settings count there too. Every other key in it is ignored with one warning naming the ignored keys; a bad value that counts refuses rather than falling back.",
       '`planning.autoApprove: false` and `factoryMode: false` hold wherever a command runs on this computer, a linked worktree and a process with `VINAYA_ROLE` set included, and are read again at each step. `true` changes nothing and one line says so. A file that cannot be read, is no valid JSON, is a link or is tracked by git counts as both stops, except for a setting `hardSettings` locks. A repository with no primary checkout (bare, or a separate git folder) has no such file.',
       "Applied in exactly one place, the loop's review-policy resolver, from the primary checkout's root (never the working directory). The review thresholds and the merge gate stay on the default branch's policy.",
       'A limit is never honoured by a process with `VINAYA_ROLE` set, a CI job, a process inside a linked worktree, when git tracks the file, or when the file is a symlink. A linked worktree and a tracked file are each named in one line; an agent session and a CI job stay silent. `vinaya doctor` lists each value in use and each one not used, with its reason.'
@@ -932,7 +933,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     type: 'number (optional, positive integer)',
     semantics: [
       "How many independent review rounds in a row may bring no progress before review stops and only the Principal decides. A round that does not approve makes progress when it leaves fewer blocking findings open than every round since the last approval; the first round, and the first round after an approval, always do. A larger number allows more rounds in a row without progress, not more rounds in all, which have no maximum. The count of rounds spent is kept with the stored draft of the tranche on this machine and is never reset: revising the draft, submitting it again or opening a new chat leaves it as it was. Once review has stopped, `plan_review_start` is refused and `plan_review_status` shows the findings still open; `plan_review_decide` records the Principal's choice to allow one more round or to stop the plan.",
-      'Absent → `2`.'
+      'Absent → `2`.',
+      '`vinaya.config.local.json` can set it for one computer, unless `hardSettings` locks it.'
     ],
     example: `{ "planning": { "reviewRoundLimit": 2 } }`
   },
@@ -950,7 +952,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     type: '{ claude?: string, codex?: string } (optional)',
     semantics: [
       'The model a plan review round runs on, named per agent. A round takes the name given for the agent that reviews, which `planning.reviewAgent` decides; a name given for the other agent is not used. An empty name, a name that is not text and any other agent are refused when the configuration is read.',
-      "Absent, or no name for the reviewing agent → the agent's own default."
+      "Absent, or no name for the reviewing agent → the agent's own default.",
+      '`vinaya.config.local.json` can name it for one computer, unless `hardSettings` locks it.'
     ],
     example: `{ "planning": { "reviewModel": { "claude": "opus" } } }`
   },
@@ -1082,7 +1085,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'batch.maxCapacity',
     type: 'positive integer (optional)',
     semantics: [
-      'Caps the capacity of a new `batch run`. Omit this key to cap capacity at one. The command reports the configured maximum on refusal.'
+      'Caps the capacity of a new `batch run`. Omit this key to cap capacity at one. The command reports the configured maximum on refusal.',
+      '`vinaya.config.local.json` can set it higher or lower for one computer, unless `hardSettings` locks it.'
     ],
     example: `{ "batch": { "maxCapacity": 4 } }`
   },

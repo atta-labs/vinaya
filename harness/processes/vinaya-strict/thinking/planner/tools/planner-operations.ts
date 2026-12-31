@@ -66,6 +66,7 @@ import {
   resolveReviewAgent,
   resolveReviewModel,
   resolveReviewRoundLimit,
+  withPersonalSettings,
   resolveTrustedPrincipals,
   type VinayaConfig
 } from '@harness/workflow/integration/config/compose'
@@ -2529,7 +2530,8 @@ export function planReviewAgentAndModel(
 
 /** The coordinator's dependencies as this repository and this machine give them. */
 export function realCoordinatorDeps(runtimeDir: string = runtimeDirForThisRepo()): CoordinatorDeps {
-  const config = loadConfig()
+  // The one place the review, its status, its decision and its approval take the personal model and limit from.
+  const config = withPersonalSettings(loadConfig(), ['planning.reviewModel', 'planning.reviewRoundLimit'])
   return {
     runtimeDir,
     readDraft: (tranche) => readPlanDraft(runtimeDir, tranche),
