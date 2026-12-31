@@ -23,7 +23,7 @@
 
 - `getTask(ref)` — the task, or `null` when absent.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:listTasks(query?: TaskQuery): Promise<Task[]> -->
-- `listTasks(query?)` — tasks that carry every label of `query.labels`, in the `query.state` given (`open` by default, `closed`, or `all`), with the group title `query.group` if supplied. A nonempty `query.text` searches the title, body and comments for the phrase. The order is the adapter's own. `query.limit` returns at most that many matching tasks, the first in that order, and no page past the one that fills it is read, so a failure further on does not fail the call.
+- `listTasks(query?)` — tasks that carry every label of `query.labels`, in the `query.state` given (`open` by default, `closed`, or `all`), with the group title `query.group` if supplied. A nonempty `query.text` searches the title, body and comments for the phrase. The order is the adapter's own. Whether a label name matches regardless of case follows the adapter's own label names; on GitHub it does. `query.limit` returns at most that many matching tasks, the first in that order, and no page past the one that fills it is read, so a failure further on does not fail the call.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:limit?: number -->
 - `createTask(task)` — a new open task from a title and optional body, labels, group and assignees; returns it.
 - `updateTask(ref, update)` — changes the title, body, labels, state (with a close reason), group or assignees named in `update`; a field left out stays. `labels` and `assignees` replace the whole list. Returns the task.

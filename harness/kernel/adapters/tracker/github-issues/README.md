@@ -28,10 +28,10 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:() => readRow(number, includeBody, true), -->
 - `getTask` uses one bounded REST request for the Issue, including its body. With a captured body, it requests only the live Issue metadata.
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:wanted.every((name) => task.labels.includes(name)) -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return wanted.every((name) => carried.has(name.toLowerCase())) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (query.text) return searchIssues(query, query.text, enough) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:result.total_count > 1000 -->
-- `listTasks` pages the Issue list using state, labels and milestone number. With a phrase, it pages the repository's Issue search over titles, bodies and comments. It checks state, labels and milestone titles on the returned rows. An incomplete search or a match count beyond the search endpoint's limit fails the read. With `query.limit`, paging stops once that many tasks match.
+- `listTasks` pages the Issue list using state, labels and milestone number. With a phrase, it pages the repository's Issue search over titles, bodies and comments. It checks state, labels and milestone titles on the returned rows, matching label names without regard to case, as GitHub does. An incomplete search or a match count beyond the search endpoint's limit fails the read. With `query.limit`, paging stops once that many tasks match.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:String(await milestoneNumber('createTask', task.group)) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return toTask(await write<RestIssue>('POST', -->
 - `createTask` sends one Issue `POST`. When the task has a group, it pages milestones first to resolve the group's number.

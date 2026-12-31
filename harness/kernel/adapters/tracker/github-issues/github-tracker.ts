@@ -607,7 +607,11 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
             .map(toTask)
             .filter((task) => state === 'all' || task.state === state)
             .filter((task) => query.group === undefined || task.group === query.group)
-            .filter((task) => wanted.every((name) => task.labels.includes(name)))
+            // GitHub ignores case in label names, so a row it returned for `Demo` may carry `demo`.
+            .filter((task) => {
+              const carried = new Set(task.labels.map((name) => name.toLowerCase()))
+              return wanted.every((name) => carried.has(name.toLowerCase()))
+            })
         const { limit } = query
         const enough = limit === undefined ? undefined : (found: RestIssue[]) => matching(found).length >= limit
         const rows = async () => {

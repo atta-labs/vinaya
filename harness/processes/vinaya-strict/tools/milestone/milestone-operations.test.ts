@@ -327,6 +327,44 @@ it('reads no Issue page beyond the old list limit, so a later failure changes no
   expect(pages).toEqual(['1', '2'])
 })
 
+it('matches a tranche label as GitHub does, whatever the case of the slug', async () => {
+  const milestone = {
+    number: 7,
+    title: 'Product',
+    description: intents,
+    state: 'open',
+    html_url: 'https://github.com/owner/repo/milestone/7'
+  }
+  const tracker = createGitHubTracker({
+    repository: repo,
+    runner: async (args) => {
+      const path = args[1] ?? ''
+      if (path.endsWith('milestones/7')) return JSON.stringify(milestone)
+      if (path.includes('/milestones?')) return JSON.stringify([milestone])
+      return JSON.stringify([
+        {
+          number: 1,
+          html_url: 'https://github.com/owner/repo/issues/1',
+          created_at: '2026-10-18T09:00:00Z',
+          updated_at: '2026-10-18T09:00:00Z',
+          title: 'Task',
+          state: 'open',
+          labels: [{ name: 'vinaya/tranche:Slice' }]
+        }
+      ])
+    }
+  })
+  const forge = forgeFor(tracker, { labelExists: async () => true })
+  expect(await milestoneStatus({ number: '7' }, forge)).toMatchObject({
+    ok: true,
+    tranches: [{ slug: 'slice', issues: 1, counts: { open: 1 } }]
+  })
+  expect(await adoptMilestone({ target: 'Product', slugs: ['SLICE'], validateOnly: true }, forge)).toEqual({
+    ok: true,
+    written: false
+  })
+})
+
 it('sends an all-zero number to GitHub and reports what it answers', async () => {
   const paths: string[] = []
   const tracker = createGitHubTracker({
