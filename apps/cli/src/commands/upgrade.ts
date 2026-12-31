@@ -55,7 +55,6 @@ import {
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
-import type { CommitFormat } from '@harness/workflow/tools/task-contract/brief-validation'
 import { printedCommit } from './init.js'
 import {
   isDefaultedAgentVendorPath,
@@ -1136,7 +1135,11 @@ function pathsToCommit(repoRoot: string, written: readonly string[]): string[] {
 const shellWord = (path: string): string => (/^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`)
 
 /** What the person does after the upgrade, in order. */
-function renderUpgradeNextSteps(plan: UpgradePlan, commit: readonly string[], format: CommitFormat | null): string {
+function renderUpgradeNextSteps(
+  plan: UpgradePlan,
+  commit: readonly string[],
+  format: Parameters<typeof printedCommit>[0]
+): string {
   const steps: string[] = []
   for (const e of plan.entries) {
     if (e.kind !== 'hook-merge' || e.op.notice === undefined) continue

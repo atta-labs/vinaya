@@ -471,13 +471,13 @@ function pathFlag(args: string[]): string {
  * use), `--path` is written raw into a `.vinaya/projects.md` markdown table
  * row (`registry-write.ts`'s `rowLine`) — a `|` or newline in it would
  * corrupt the table or splice in an extra fake row. Not a trust-boundary
- * issue (local CLI, operator-supplied input, same trust level as
+ * issue (local CLI, input from the person running it, same trust level as
  * hand-editing the file), but cheap to reject outright.
  *
  * A backtick is a different failure from the pipe/newline pair above: it
  * doesn't corrupt the table, it corrupts the *value*. The registry writes
  * paths inside a backtick-wrapped code span, and `parseRegistry`
- * (`harness/processes/vinaya-strict/tools/task-contract/parse-registry.ts`) strips backticks from every
+ * (the task contract's `parse-registry.ts`) strips backticks from every
  * cell on read — that's the registry's own convention, not a bug in the
  * parser. A declared path containing a literal backtick is therefore
  * written verbatim and read back as a different path, silently, with
