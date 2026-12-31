@@ -1,5 +1,39 @@
 # @attalabs/vinaya
 
+## 0.54.0
+
+### Minor Changes
+
+- b7563d6: A task Issue can open with a short plain summary for the person who approves it, and `vinaya build` prints it when it waits for the approval.
+- 5023fe2: A pull request opened by a run starts with the plain summary of its task.
+
+### Patch Changes
+
+- bc2eead: A batch names the error of a task that crashed at its start, instead of the source lines printed before it.
+- a55057b: `vinaya build` now finds, before the plan review, a task that pins the uncommitted document the plan was made from, and tells the Planner that no task can read such a document.
+- 8eb6dbf: A ruling of the kind `cancel` ends a paused task instead of continuing it. A `--resume` or `task_resume` of a pause whose newest ruling is a `cancel`, or one whose kind cannot be read, is refused and records no decision.
+- 4ee512a: The Developer is told a doctrine command that exists in the project it works in: the published command where Vinaya is installed from the registry, and the source command where the repository holds Vinaya's own source.
+- 18466a2: `doctor` no longer advises `upgrade` for hooks in `.git/hooks` that `upgrade` would refuse to move: it gives the reason and what you can do. Its `codeowners` finding prints the line that would cover Vinaya's workflow files.
+- fcf9599: Records that reach the Log server late no longer show finished tasks as presumed dead.
+- bfa8fa2: `vinaya task status --follow` shows every test, check, Test Plan command and CI line from the run's Log, so a reader on another machine sees the same lines, and each line prints once.
+- 9caa745: A plan name that is too long for its label on the code host is refused by the draft check, with the number of characters to shorten it by, and not only at the publication.
+- f2e9842: A Bun older than 1.4.0 is refused before any agent starts, and `vinaya doctor` reports it.
+- fe8ae5d: A push refused because an earlier plan is not archived now says so, instead of naming a timeout. A check that does run out of time says that it gave no answer.
+- c02e481: A dependency on a number that is no Issue is refused in the plan draft check, and ends a batch with a clear sentence instead of being read again without end.
+- 21a4f67: A Milestone beyond the first hundred is found. Closing, adopting and attaching a Milestone, the facts of a tranche, and the lists of active and archived tranches read every page of the repository's Milestones, and the two lists read every page of the labels.
+- 8dd620d: A task starts also in a project that uses another version of zod.
+- 9fb8d2c: The last comment of a reviewed pull request says that the review is finished, and records each round's confidence.
+- b82f995: The review gate and the check on numbers in a pull request description say in plain words what they wait for and what to do.
+- c304e7e: A second `vinaya build` of a published plan now says when the plan's batch no longer runs, and that `vinaya task continue` starts it again.
+- 6ed0c1f: A single task start uses the model its Issue names: without `--model`, `task run` and `task_start` run on the Issue's `**Model:**` line when its `**Agent:**` line names the agent being started, and the first line says where the model came from.
+- 3d0cc9e: A task's plain summary no longer says that there is nothing to do while an approval or a merge is waiting.
+- e15861a: Two archive runs that meet no longer leave a plan that can never be archived.
+- 05cd49f: `init`, `init product`, `upgrade` and `eject` exit with code 1 when nobody can answer their question: they change nothing and name `--yes`.
+- 3795cb5: `vinaya upgrade` prints a short list of the files it will change, then the result and the next steps. `--diff` prints every changed line.
+- 026c699: The web terminal reads like `vinaya task status --follow`: each seat's lines wear that seat's colour and the loop's are grey, stage changes and marks look as the shell prints them, and while tests run it shows the files done of the total and the number failing.
+- Updated dependencies [fcf9599]
+  - @attalabs/vinaya-log-sdk@0.54.0
+
 ## 0.53.2
 
 ### Patch Changes

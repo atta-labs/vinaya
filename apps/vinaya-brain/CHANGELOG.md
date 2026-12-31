@@ -1,5 +1,16 @@
 # @vinaya/studio
 
+## 0.0.10
+
+### Patch Changes
+
+- Updated dependencies [fcf9599]
+  - @attalabs/vinaya-log-sdk@0.54.0
+  - @vinaya/mission-control-reading@0.0.7
+  - @vinaya/statistics-reading@0.0.7
+  - @vinaya/statistics@0.0.1
+  - @vinaya/ui@0.0.10
+
 ## 0.0.9
 
 ### Patch Changes
