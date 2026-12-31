@@ -31,6 +31,7 @@ import {
   confident,
   PR,
   records,
+  review,
   TASK,
   runV2,
   type World,
@@ -133,7 +134,7 @@ for (const agent of AGENTS) {
       expect(observed.markers).toEqual([])
       const [published] = observed.published
       expect(commentOf(published!)).toBe(
-        `<!-- vinaya:loop:published head=${published!.expectedHead} confidence=1:-,2:70 -->\n\nThe review is finished after 2 rounds, and the two verdicts are in the comments above.`
+        `<!-- vinaya:loop:published head=${published!.expectedHead} confidence=1:-,2:70 -->\n\nThe review is finished after 2 rounds, and the two verdicts are in the comments above.\n\n### Found in review and repaired\n\nAn earlier round raised these remarks, and the last review no longer raises them.\n\n- Round 1, code reviewer, BLOCKER, sample.ts: a blocking finding to address`
       )
     })
 
@@ -858,3 +859,42 @@ describe('a round reviewed again gets fresh copies', () => {
     expect(roundCopies(observed.world)).toEqual([])
   })
 })
+
+for (const agent of AGENTS) {
+  describe(`the repaired remarks of a real run (${agent})`, () => {
+    const firstRoundRaisesTwo: NonNullable<Parameters<typeof runV2>[1]>['reviewer'] = (
+      role,
+      attempt,
+      world,
+      prompt
+    ) => {
+      if (role !== 'code-reviewer' || attempt !== 1) return 'approve'
+      const output = review(role, prompt, world, true)
+      output.reviewResult.findings.push({
+        severity: 'MINOR',
+        file: 'sample.ts',
+        line: 40,
+        description: 'a small remark about a name'
+      })
+      return { output }
+    }
+    const listed = [
+      '- Round 1, code reviewer, BLOCKER, sample.ts: a blocking finding to address',
+      '- Round 1, code reviewer, MINOR, sample.ts: a small remark about a name'
+    ].join('\n')
+
+    for (const stopped of [false, true]) {
+      test(`a blocking and a small remark repaired after round 1 reach the closing comment${stopped ? ' of a stopped and continued run' : ''}`, async () => {
+        const observed = await runV2(agent, {
+          reviewer: firstRoundRaisesTwo,
+          ...(stopped ? { restartAfter: { step: 'assess-round', beforeResume: () => {} } } : {})
+        })
+        expect(observed.outcome).toBe('completed')
+        expect(observed.driverLegs).toBe(stopped ? 2 : 1)
+        const [published] = observed.published
+        const comment = publicationComment(published!.journal as Journal, published!.expectedHead as string)
+        expect(comment.endsWith(`\n\n${listed}`)).toBe(true)
+      })
+    }
+  })
+}

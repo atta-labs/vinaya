@@ -5,12 +5,12 @@
  * evaluator).
  */
 
-import type { Journal } from '@harness/workflow/tools/dev-review-policy/types'
+import type { Journal, RoundRecord, RoundRemark } from '@harness/workflow/tools/dev-review-policy/types'
 import { renderPublishedMarker } from '@harness/workflow/tools/dev-review-policy/render-summary'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
   compareManifest,
@@ -31,6 +31,7 @@ import {
 } from '@harness/workflow/tools/task-contract/verdict-extraction'
 
 import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { redact } from '@harness/kernel/log/redact'
 import { principalBodies } from '../bin/review-post.js'
 import { controlStoreRoot, createEffectExecutor, sha256Hex } from '@harness/kernel/effects/effects.js'
 import {
@@ -257,13 +258,133 @@ export function bindingOfPosted(posted: VerdictExtraction, manifest: ReviewInput
   return compareManifest(echoed, manifest)
 }
 
+/** The most remarks the publication comment lists, and the most characters of one remark's words. */
+export const MAX_LISTED_REMARKS = 40
+export const MAX_REMARK_CHARS = 500
+/**
+ * The most the words and the file of one entry take once made harmless, so that a full list stays under the 65,536
+ * characters GitHub allows a comment.
+ */
+const MAX_REMARK_RENDERED_CHARS = 1200
+const MAX_FILE_CHARS = 200
+const MAX_FILE_RENDERED_CHARS = 300
+
+export const REPAIRED_REMARKS_TITLE = '### Found in review and repaired'
+
+/** Invisible: placed where GitHub would otherwise read a mention, a reference or a link. */
+const BREAK = '\u200B'
+const LINK_OR_MENTION = /[@#]|:(?=\/\/)|\bwww(?=\.)|\bGH-/gi
+/** The characters that open Markdown, HTML, a verdict label or a marker; each is backslash-escaped. */
+const MARKUP_CHARACTER = /[\\`*_[\]<>&~|$:!#@]/
+
+/**
+ * Reviewer-written text as one line of plain text: redacted, on one line, at most `maxChars` of its characters and
+ * `maxRendered` once escaped, a cut marked with `…`. No character of it can open a heading, a code block, an HTML
+ * element or comment, a mention, a link or a `VERDICT:` label.
+ */
+function harmlessText(text: string, maxChars: number, maxRendered: number): string {
+  // Invisible format characters go first: one inside a secret would hide it from the redaction.
+  const oneLine = redact(text.replace(/\p{Cf}/gu, ''), homedir())
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+  const characters = Array.from(oneLine)
+  let cut = characters.length > maxChars
+  const kept = cut ? characters.slice(0, maxChars - 1).join('') : oneLine
+  let out = ''
+  for (const character of kept.replace(LINK_OR_MENTION, (found) => `${found}${BREAK}`)) {
+    const escaped = MARKUP_CHARACTER.test(character) ? `\\${character}` : character
+    if (out.length + escaped.length >= maxRendered) {
+      cut = true
+      break
+    }
+    out += escaped
+  }
+  return cut ? `${out}…` : out
+}
+
+type RaisedRemark = { round: number; remark: RoundRemark }
+
+/**
+ * The remarks of earlier reviewed rounds that the last reviewed round no longer raises, each once as it was first
+ * raised, and the rounds whose remarks are not on record. Two remarks are one when they share the finding key rounds
+ * are compared by, or the loop identity a round issued them. A run with one reviewed round has neither, and a last
+ * round without recorded remarks leaves nothing to compare with.
+ */
+function repairedRemarks(records: readonly RoundRecord[]): { repaired: RaisedRemark[]; unrecorded: number[] } {
+  const reviewed = records.filter((record) => record.notReviewed === undefined)
+  const last = reviewed.at(-1)
+  if (last === undefined || reviewed.length < 2) return { repaired: [], unrecorded: [] }
+  const unrecorded = [
+    ...new Set(reviewed.filter((record) => record.remarks === undefined).map((record) => record.round))
+  ].sort((a, b) => a - b)
+  if (last.remarks === undefined) return { repaired: [], unrecorded }
+
+  type Group = { first: RaisedRemark; names: string[]; standing: boolean }
+  const groups = new Map<string, Group>()
+  const all = new Set<Group>()
+  for (const record of reviewed) {
+    for (const remark of record.remarks ?? []) {
+      const names = [`key:${remark.key}`, ...(remark.id === undefined ? [] : [`id:${remark.id}`])]
+      const [group = { first: { round: record.round, remark }, names: [], standing: false }, ...others] = [
+        ...new Set(names.flatMap((name) => groups.get(name) ?? []))
+      ]
+      all.add(group)
+      // A remark that joins two groups makes them one, under the one raised first.
+      for (const other of others) {
+        if (other.first.round < group.first.round) group.first = other.first
+        group.standing ||= other.standing
+        names.push(...other.names)
+        all.delete(other)
+      }
+      group.standing ||= record === last
+      group.names.push(...names)
+      for (const name of group.names) groups.set(name, group)
+    }
+  }
+  const repaired = [...all]
+    .filter((group) => !group.standing)
+    .map((group) => group.first)
+    .sort((a, b) => a.round - b.round)
+  return { repaired, unrecorded }
+}
+
+/** The end of the publication comment: the repaired remarks under their title, or `''` when there is nothing to say. */
+function repairedSection(records: readonly RoundRecord[]): string {
+  const { repaired, unrecorded } = repairedRemarks(records)
+  const parts: string[] = []
+  if (repaired.length > 0) {
+    const entries = repaired.slice(0, MAX_LISTED_REMARKS).map(({ round, remark }) => {
+      const reviewer = remark.role === 'security' ? 'security reviewer' : 'code reviewer'
+      const severity = harmlessText(remark.severity, 20, 40)
+      const file = harmlessText(remark.file, MAX_FILE_CHARS, MAX_FILE_RENDERED_CHARS)
+      const words = harmlessText(remark.words, MAX_REMARK_CHARS, MAX_REMARK_RENDERED_CHARS)
+      return `- Round ${round}, ${reviewer}, ${severity}, ${file === '' ? 'no file named' : file}: ${words}`
+    })
+    parts.push(
+      REPAIRED_REMARKS_TITLE,
+      'An earlier round raised these remarks, and the last review no longer raises them.',
+      entries.join('\n')
+    )
+    const leftOut = repaired.length - entries.length
+    if (leftOut > 0) parts.push(`Left out of this list: ${leftOut} more ${leftOut === 1 ? 'remark' : 'remarks'}.`)
+  }
+  if (unrecorded.length > 0) {
+    const rounds = `${unrecorded.length === 1 ? 'round' : 'rounds'} ${unrecorded.join(', ')}`
+    parts.push(
+      `The remarks of ${rounds} are not on record any more, so this comment cannot list all that was repaired.`
+    )
+  }
+  return parts.map((part) => `\n\n${part}`).join('')
+}
+
 /**
  * The text of the publication comment: the hidden published marker
  * (`renderPublishedMarker`), then one plain sentence saying the review is
  * finished and in how many rounds, plus one linking the deferred-findings Issue
  * only when this publication opened or updated one. A round recorded more than
  * once (its checks were red before they were green) is taken from its last
- * record, so the marker and the count each hold it once.
+ * record, so the marker and the count each hold it once. Last comes the list of
+ * remarks that were repaired (`repairedSection`), when there is one to show.
  */
 export function publicationComment(
   journal: Journal,
@@ -277,7 +398,7 @@ export function publicationComment(
   const deferred = deferredIssue
     ? `\n\nDeferred findings that no longer block a round are tracked in #${deferredIssue.issue}.`
     : ''
-  return `${marker}\n\n${finished}${deferred}`
+  return `${marker}\n\n${finished}${deferred}${repairedSection(journal.rounds)}`
 }
 
 /** One carried verdict: the review seat it belongs to and the comment body its approval was cast with. */
@@ -353,7 +474,26 @@ export function publishCarriedVerdictsThrough(io: CarriedVerdictIo, input: Carri
  * not posted.
  */
 export function publishRound(root: string, input: PublishInput): void {
-  const { task, round, prNumber, expectedHead, policy, manifest } = input
+  const { task, round, prNumber } = input
+  publishRoundThrough(
+    {
+      post: (key, body, judgment) => void postPrCommentOnce(task, round, key, prNumber, body, judgment),
+      read: () => fetchAllPrCommentBodies(prNumber)
+    },
+    root,
+    input
+  )
+}
+
+/** The forge access of a round's publication: one post per effect key, and the pull request's verdict comment bodies. */
+export type RoundPublicationIo = {
+  post: (key: string, body: string, judgment?: 'reviewer' | 'security') => void
+  read: () => string[]
+}
+
+/** `publishRound` over `io`. */
+export function publishRoundThrough(io: RoundPublicationIo, root: string, input: PublishInput): void {
+  const { task, round, expectedHead, policy, manifest } = input
   const reviewerBody = readIfExists(heldVerdictPath(root, task, round, 'reviewer'))
   const securityBody = readIfExists(heldVerdictPath(root, task, round, 'security'))
   if (!reviewerBody || !securityBody) {
@@ -362,8 +502,8 @@ export function publishRound(root: string, input: PublishInput): void {
     )
   }
 
-  postPrCommentOnce(task, round, publicationEffectKey(input, 'reviewer-verdict'), prNumber, reviewerBody, 'reviewer')
-  const postedReviewer = extractCodeReviewVerdict(fetchAllPrCommentBodies(prNumber))
+  io.post(publicationEffectKey(input, 'reviewer-verdict'), reviewerBody, 'reviewer')
+  const postedReviewer = extractCodeReviewVerdict(io.read())
   if (postedReviewer.danglingNote || postedReviewer.headSha !== expectedHead) {
     throw new Error(
       `publishRound: posted reviewer verdict does not re-parse clean through extractCodeReviewVerdict bound to ${expectedHead}: ${postedReviewer.danglingNote ?? `headSha read back as ${String(postedReviewer.headSha)}`}`
@@ -391,8 +531,8 @@ export function publishRound(root: string, input: PublishInput): void {
     )
   }
 
-  postPrCommentOnce(task, round, publicationEffectKey(input, 'security-verdict'), prNumber, securityBody, 'security')
-  const postedSecurity = extractSecurityReviewVerdict(fetchAllPrCommentBodies(prNumber))
+  io.post(publicationEffectKey(input, 'security-verdict'), securityBody, 'security')
+  const postedSecurity = extractSecurityReviewVerdict(io.read())
   if (postedSecurity.danglingNote || postedSecurity.headSha !== expectedHead) {
     throw new Error(
       `publishRound: posted security verdict does not re-parse clean through extractSecurityReviewVerdict bound to ${expectedHead}: ${postedSecurity.danglingNote ?? `headSha read back as ${String(postedSecurity.headSha)}`}`
@@ -415,8 +555,8 @@ export function publishRound(root: string, input: PublishInput): void {
   // that the loop published, the head, each round's confidence — then one visible
   // sentence that the review is finished; never a round table, the Vinaya Log
   // holds each round. When this publication opened or updated a deferred-findings
-  // Issue, one plain trailing sentence links it. None is a `VERDICT:`/`Judged
-  // head:`/`Objectives version:` line, and the re-parses-as-a-verdict guard below
+  // Issue, one plain sentence links it, and the repaired remarks come last, made
+  // harmless. None is a `VERDICT:`/`Judged head:`/`Objectives version:` line, and the re-parses-as-a-verdict guard below
   // runs over the full text.
   const summary = publicationComment(input.journal, expectedHead, input.deferredIssue)
   const summaryAsCodeReview = extractCodeReviewVerdict([summary])
@@ -426,5 +566,5 @@ export function publishRound(root: string, input: PublishInput): void {
       "publishRound: the published marker comment re-parses as a real verdict through the gate's own extractors — refusing to post it (a summary mistaken for a verdict decides a merge)."
     )
   }
-  postPrCommentOnce(task, round, publicationEffectKey(input, 'summary'), prNumber, summary)
+  io.post(publicationEffectKey(input, 'summary'), summary)
 }
