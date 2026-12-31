@@ -4,3 +4,4 @@ tests/surface-spec-exports.test.ts
 tests/verify-published-lifecycle-coverage.test.ts
 tests/cli-allowlist.test.ts
 tests/vibe-ship-args.test.ts
+tests/lessons-command.test.ts

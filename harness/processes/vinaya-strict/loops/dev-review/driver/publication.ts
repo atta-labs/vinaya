@@ -7,6 +7,7 @@
 
 import type { Journal, RoundRecord, RoundRemark } from '@harness/workflow/tools/dev-review-policy/types'
 import { renderPublishedMarker } from '@harness/workflow/tools/dev-review-policy/render-summary'
+import { COMMENT_MARKER_PREFIX_CURRENT } from '@harness/workflow/tools/legacy-markers'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -375,6 +376,46 @@ function repairedSection(records: readonly RoundRecord[]): string {
     )
   }
   return parts.map((part) => `\n\n${part}`).join('')
+}
+
+/** One entry of the repaired list: `repairedSection`'s line, whose every `:` inside the file and words is escaped. */
+const REPAIRED_ENTRY = /^- Round (\d+), (code|security) reviewer, ([^,]*), ((?:\\.|[^\\:])*): (.*)$/
+
+/** The text `harmlessText` was given, but for the cuts it made and the white space it joined. */
+const plainText = (text: string): string => text.replaceAll(BREAK, '').replace(/\\(?<escaped>.)/g, '$<escaped>')
+
+/** One entry read back from the repaired list of a publication comment. */
+export type RepairedRemark = {
+  round: number
+  role: 'reviewer' | 'security'
+  severity: string
+  file: string
+  words: string
+}
+
+/**
+ * The repaired list of a publication comment, read back: the reader of `repairedSection`'s form. `null` for a comment
+ * that is no publication comment or carries no such list, so a verdict that quotes the title is never one.
+ */
+export function readRepairedRemarks(comment: string): RepairedRemark[] | null {
+  if (!comment.startsWith(`<!-- ${COMMENT_MARKER_PREFIX_CURRENT}:loop:published `)) return null
+  const lines = comment.split(/\r?\n/)
+  const title = lines.indexOf(REPAIRED_REMARKS_TITLE)
+  if (title === -1) return null
+  return lines.slice(title + 1).flatMap((line) => {
+    const found = REPAIRED_ENTRY.exec(line)
+    if (found === null) return []
+    const [, round, reviewer, severity, file, words] = found as unknown as string[]
+    return [
+      {
+        round: Number(round),
+        role: reviewer === 'security' ? ('security' as const) : ('reviewer' as const),
+        severity: plainText(severity as string),
+        file: file === 'no file named' ? '' : plainText(file as string),
+        words: plainText(words as string)
+      }
+    ]
+  })
 }
 
 /**

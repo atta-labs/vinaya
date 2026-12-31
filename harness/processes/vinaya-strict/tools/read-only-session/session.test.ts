@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadRoleContract } from '@harness/kernel/adapters/agents/manifest'
+import { loadRoleContract, READ_ONLY_COMMANDS } from '@harness/kernel/adapters/agents/manifest'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
+import { LESSONS_CONTRACT } from '../lessons/find'
 import {
   readOnlyEnvAllowlist,
   readOnlySessionFlow,
@@ -221,4 +222,72 @@ describe('a read-only session', () => {
     expect(flow).toContain(`permission: ${ROLE}/grants.yaml`)
     expect(flow).not.toContain('resume')
   })
+})
+
+/** What the files a start wrote for its agent still deny: each is `true` only when they refuse it outright. */
+function denied(agent: ReadOnlySessionAgent, generated: string) {
+  const text = (name: string) => readFileSync(join(generated, name), 'utf8')
+  const hook = JSON.parse(/^const policy = (\{.*\})$/m.exec(text('hooks/pre-tool-use.mjs'))?.[1] ?? 'null')
+  if (agent === 'claude-code') {
+    const { permissions, sandbox } = JSON.parse(text('role-settings.json'))
+    const refuses = (tool: string) =>
+      permissions.deny.includes(tool) && !permissions.allow.some((rule: string) => rule.split('(')[0] === tool)
+    return {
+      commands: refuses('Bash') && sandbox.enabled === true && sandbox.allowUnsandboxedCommands === false,
+      writes: ['Write', 'Edit', 'NotebookEdit'].every(refuses) && sandbox.filesystem.allowWrite.length === 0,
+      network: ['WebFetch', 'WebSearch'].every(refuses) && sandbox.network.allowedDomains.length === 0
+    }
+  }
+  const config = Bun.TOML.parse(text('config.toml')) as {
+    sandbox_mode?: string
+    web_search: string
+    features: { network_proxy: { domains?: Record<string, string> } }
+  }
+  // Codex reads through its shell, so no command of its own means: the reading commands and nothing else.
+  const readingOnly = READ_ONLY_COMMANDS.map((command) => `Bash(${command}:*)`)
+  return {
+    commands: hook.shellDefaultAllow === false && JSON.stringify(hook.shellAllow) === JSON.stringify(readingOnly),
+    writes: config.sandbox_mode === 'read-only' && hook.writableRoots.length === 0 && hook.tools.apply_patch === 'deny',
+    network: config.web_search === 'disabled' && Object.keys(config.features.network_proxy.domains ?? {}).length === 0
+  }
+}
+
+/** Starts the lessons session under `contract` and reads back what its launch really wrote. */
+async function startedUnder(agent: ReadOnlySessionAgent, contract: ReadOnlySessionRequest['contract']) {
+  const input = { ...request(agent), contract, role: contract.role }
+  const login = mkdtempSync(join(tmpdir(), 'read-only-session-login-'))
+  folders.push(login)
+  writeFileSync(join(login, 'auth.json'), '{}')
+  const previous = process.env.CODEX_HOME
+  process.env.CODEX_HOME = login
+  try {
+    await startReadOnlySession(input, fakeSpawn([]).spawnFn)
+  } finally {
+    if (previous === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previous
+  }
+  return denied(agent, join(input.scratch, 'generated'))
+}
+
+describe('the lessons session is held to reading', () => {
+  const held = { commands: true, writes: true, network: true }
+  const allowing = (capabilities: Partial<ReadOnlySessionRequest['contract']['capabilities']>) => ({
+    ...LESSONS_CONTRACT,
+    capabilities: { ...LESSONS_CONTRACT.capabilities, ...capabilities }
+  })
+  for (const agent of ['claude-code', 'codex'] as const) {
+    test(`${agent}: commands, writes and the network are each denied`, async () => {
+      expect(await startedUnder(agent, LESSONS_CONTRACT)).toEqual(held)
+    })
+
+    test(`${agent}: a role that allows any one of them is seen`, async () => {
+      const commands = allowing({ run_commands: { default: 'allow', allow: [], deny: [] } })
+      expect((await startedUnder(agent, commands)).commands).toBe(false)
+      // The grant's own spelling of the scratch folder, which the launch resolves.
+      const writes = allowing({ write_files: [['$', '{SCRATCH}'].join('')] })
+      expect((await startedUnder(agent, writes)).writes).toBe(false)
+      const network = allowing({ network: ['example.com'] })
+      expect((await startedUnder(agent, network)).network).toBe(false)
+    })
+  }
 })

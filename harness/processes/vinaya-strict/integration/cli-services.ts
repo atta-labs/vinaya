@@ -115,6 +115,10 @@ export async function runCouncil(subcommand: string, args: string[]) {
   const { runCouncilLive } = await import('./council-command.js')
   return runCouncilLive(subcommand, args)
 }
+export async function runLessons(subcommand: string, args: string[]) {
+  const { runLessonsLive } = await import('./lessons-command.js')
+  return runLessonsLive(subcommand, args)
+}
 export async function runFindingsJudge(subcommand: 'judge' | 'plan' | 'dismiss' | 'reopen', args: string[]) {
   const { runFindingsJudgeLive } = await import('./findings-judge-command.js')
   return runFindingsJudgeLive(subcommand, args)

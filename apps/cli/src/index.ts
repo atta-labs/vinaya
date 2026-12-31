@@ -18,6 +18,7 @@ import {
   runBuild,
   runCouncil,
   runFindingsJudge,
+  runLessons,
   runPause,
   runTaskContinue,
   runVibeCheck,
@@ -204,6 +205,22 @@ try {
         console.error(
           `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'next', 'list', 'show', 'decide', 'send', or 'advise')`
         )
+        process.exit(2)
+      }
+      break
+    }
+    case 'lessons': {
+      const [subcommand, ...rest] = args
+      if (subcommand === 'find') {
+        await (await import('./commands/lessons.js')).lessonsFindCommand(rest, runLessons)
+      } else if (subcommand === 'list') {
+        await (await import('./commands/lessons.js')).lessonsListCommand(rest, runLessons)
+      } else if (subcommand === 'show') {
+        await (await import('./commands/lessons.js')).lessonsShowCommand(rest, runLessons)
+      } else if (subcommand === '--help' || subcommand === '-h') {
+        printGroupHelp('lessons')
+      } else {
+        console.error(`Unknown 'lessons' subcommand: ${subcommand ?? '(none)'} (expected 'find', 'list', or 'show')`)
         process.exit(2)
       }
       break
