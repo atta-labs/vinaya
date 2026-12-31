@@ -506,7 +506,7 @@ configured directory, laid out by task and by round:
 
 The `findings` key of `vinaya.config.json` sets the thresholds `vinaya findings` reads; the loop itself never reads it.
 
-The `council` key of `vinaya.config.json` sets how many runs one investigation reads, and its `automatic` field turns on `vinaya council next`. The loop reads only whether `automatic` is set, from the default branch's configuration, to decide whether to start that command (below).
+The `council` key of `vinaya.config.json` sets how many runs one investigation reads, and its `automatic` field turns on `vinaya council next`. The loop reads only whether `automatic` is set, from the default branch's configuration, to decide whether to start that command (below). The key also holds the Advisor's setting: its `advisor` field turns on `vinaya council advise`, which a person runs on a paused task (`harness/processes/vinaya-strict/tools/council/council.md`); no run reads it or starts that command.
 
 The `logs.sendSeconds` key sets how long the driver, like every command, waits at its end on sending its Log records, and `logs.keepUnsentDays` how long an unsent record stays on the machine. The `missionControl` key sets when Vinaya Brain shows a silent run as quiet and as presumed dead; the loop itself never reads it.
 <!-- VINAYA:CLAIM: harness/kernel/config/schema/config-schema.ts contains:council: councilSchema() -->

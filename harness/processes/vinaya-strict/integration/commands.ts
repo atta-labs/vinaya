@@ -582,6 +582,19 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'council advise',
+    needs: ['forge'],
+    description:
+      'Answer the question a paused task holds with a checked ruling, or say why a person must decide; turned on by the `council.advisor` setting of the default branch',
+    flags: [{ flag: '<issue>', description: 'The Issue number of the paused task' }],
+    details: [
+      'One fresh read-only session of the agent `council.advisor` names answers the question, over a copy of the code at the commit the pause names, the frozen brief, the question, the rulings since the brief and what was kept of the run. A ruling is then judged by one more fresh read-only session on the other agent.',
+      'It posts nothing, resumes nothing and changes no pause: for a ruling that holds it prints the file with the text and the `vinaya task rule` or `vinaya pr rule` command a person can run. The outcome is kept in one file of this computer; asked again for the same question it prints that and starts no session.',
+      'Without the setting, at the daily limit, with the computer paused, for a question that offers `widen_surface` or for a pause with no accepted question, it says why, starts no session and exits 0. It exits 1 when the setting, the brief or the commit cannot be read, or when the outcome is neither a ruling that holds nor a decision left to a person.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'doctrine',
     needs: [],
     description:

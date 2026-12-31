@@ -196,11 +196,13 @@ try {
         await (await import('./commands/council.js')).councilDecideCommand(rest, runCouncil)
       } else if (subcommand === 'send') {
         await (await import('./commands/council.js')).councilSendCommand(rest, runCouncil)
+      } else if (subcommand === 'advise') {
+        await (await import('./commands/council.js')).councilAdviseCommand(rest, runCouncil)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('council')
       } else {
         console.error(
-          `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'next', 'list', 'show', 'decide', or 'send')`
+          `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'next', 'list', 'show', 'decide', 'send', or 'advise')`
         )
         process.exit(2)
       }

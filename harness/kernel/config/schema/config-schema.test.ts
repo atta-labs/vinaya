@@ -172,6 +172,37 @@ describe('council.automatic', () => {
   })
 })
 
+describe('council.advisor', () => {
+  const full = { agent: 'claude', model: 'm-1', checkerModel: 'm-2', perDay: 4 }
+  const advisor = (over: object) => issues({ council: { advisor: { ...full, ...over } } })
+
+  test('the full setting is accepted', () => {
+    expect(advisor({})).toEqual([])
+    expect(advisor({ agent: 'codex', perDay: 1 })).toEqual([])
+  })
+
+  test('a missing model is refused by name', () => {
+    for (const field of ['model', 'checkerModel']) {
+      const found = advisor({ [field]: undefined })
+      expect(found).toHaveLength(1)
+      expect(found[0]).toContain(`council.advisor.${field}`)
+    }
+  })
+
+  test('a limit of 0 is refused by name', () => {
+    const found = advisor({ perDay: 0 })
+    expect(found).toHaveLength(1)
+    expect(found[0]).toContain('council.advisor.perDay')
+  })
+
+  test('an unknown field is refused by name', () => {
+    const found = advisor({ everyDay: 1 })
+    expect(found).toHaveLength(1)
+    expect(found[0]).toContain('council.advisor')
+    expect(found[0]).toContain('everyDay')
+  })
+})
+
 describe('the kernel configuration resolvers', () => {
   test('runtimeDir and logs resolve from the working tree, and an unattended read only when the default branch agrees', () => {
     expect(resolveRuntimeDirSetting(null)).toBeNull()

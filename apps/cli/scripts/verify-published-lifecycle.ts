@@ -473,6 +473,8 @@ export const EXEMPTIONS: Record<string, string> = {
     'Starts a real agent session on a finding, which needs an installed agent, its credentials and observed runs. Every behaviour is exercised with a fake session, clock and folders in apps/cli/tests/council-command.test.ts.',
   'council next':
     "Reads the setting from the default branch's configuration on the forge and may start a real agent session; a clean machine has neither. Every behaviour is exercised with stand-in dependencies, and the typed command with a stand-in forge client, in apps/cli/tests/council-command.test.ts.",
+  'council advise':
+    "Answers the question of a paused task, which a clean machine does not hold, reads the setting from the default branch's configuration and the brief from the forge, and starts real agent sessions. Every behaviour is exercised with stand-in dependencies in apps/cli/tests/council-command.test.ts and harness/processes/vinaya-strict/tools/council/advise.test.ts.",
   'council show':
     'Prints a stored proposal, and a clean machine holds none. Its behaviour is exercised with stored proposals in apps/cli/tests/council-command.test.ts.',
   'council decide':

@@ -489,19 +489,20 @@ export function codeHolds(dir: string, handedFolders: readonly string[]): (piece
 }
 
 /**
- * Whether `value` repeats `REPEAT_LENGTH` characters of a kept message, white space joined. A piece the finding says
- * itself, or one `allowed` accepts (a line of the code), may repeat.
+ * Whether `value` repeats `REPEAT_LENGTH` characters of a kept message, white space joined. A piece that stands in the
+ * texts of `repeatable` (a finding; a question and its brief), or one `allowed` accepts (a line of the code), may
+ * repeat.
  */
 export function repeatsKeptMessage(
   value: unknown,
   messages: readonly string[],
-  finding: Finding,
+  repeatable: unknown,
   allowed: (piece: string) => boolean = () => false
 ): boolean {
   if (messages.length === 0) return false
   // A NUL joins the texts, so no piece is found across two of them.
   const kept = messages.map(joinSpace).join('\u0000')
-  const said = stringsOf(finding).map(joinSpace).join('\u0000')
+  const said = stringsOf(repeatable).map(joinSpace).join('\u0000')
   for (const text of stringsOf(value).map(joinSpace)) {
     for (let i = 0; i + REPEAT_LENGTH <= text.length; i++) {
       const piece = text.slice(i, i + REPEAT_LENGTH)

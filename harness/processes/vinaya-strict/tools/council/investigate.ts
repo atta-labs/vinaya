@@ -212,7 +212,7 @@ export function newestRuns(runs: readonly RunBehind[], limit: number): RunBehind
 }
 
 /** One run's records handed over: each record once, in the order read, with the id it is cited by. */
-function handedRecords(records: readonly OtelRecord[]): { id: string; record: OtelRecord }[] {
+export function handedRecords(records: readonly OtelRecord[]): { id: string; record: OtelRecord }[] {
   const seen = new Set<string>()
   const out: { id: string; record: OtelRecord }[] = []
   for (const record of records) {
@@ -224,7 +224,7 @@ function handedRecords(records: readonly OtelRecord[]): { id: string; record: Ot
   return out
 }
 
-const safeName = (runId: string): string => runId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)
+export const safeName = (runId: string): string => runId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)
 
 /**
  * The earlier proposals of the files and the store, each file read by itself so that a damaged one hides no other.
