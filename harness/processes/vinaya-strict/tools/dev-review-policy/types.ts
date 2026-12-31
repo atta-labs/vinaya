@@ -362,9 +362,31 @@ export type DeferredFindingRow = {
   description?: string
 }
 
-/** One round of the journal (O4) — counts only, no finding prose. */
+/**
+ * One remark a reviewer raised in a reviewed round, kept in the run's recorded state so the closing comment can
+ * list the ones a later round no longer raises. A finding the reviewer marked `resolved` confirms a repair and is
+ * not a remark. `key` is the finding key rounds are compared by; `id` the loop identity a blocking finding was
+ * issued, on a run that issues them. `words` are the reviewer's own, not yet made harmless for a comment.
+ */
+export type RoundRemark = {
+  role: VerdictObservation['role']
+  severity: string
+  /** The finding's file, without its line; `''` when it named none. */
+  file: string
+  words: string
+  key: string
+  id?: string
+}
+
+/** One round of the journal (O4): counts, and the remarks of a reviewed round. */
 export type RoundRecord = {
   round: number
+  /**
+   * Every remark the reviewers returned in this round, `[]` when they returned none. Absent for a round no
+   * reviewer saw (`notReviewed`), and for a reviewed round whose remarks are not on record any more: one rebuilt
+   * from a marker, or recorded before remarks were kept.
+   */
+  remarks?: RoundRemark[]
   countsBySeverity: Record<string, number>
   confidence: Confidence | null
   outcome: RoundOutcome
