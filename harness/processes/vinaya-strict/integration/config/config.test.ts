@@ -216,7 +216,7 @@ describe('config', () => {
     expect(parsed.success && resolvePlanAutoApprove(parsed.data)).toBe(true)
   })
 
-  it('this repository investigates its findings by itself', () => {
+  it('this repository configures automatic investigations and the council Advisor', () => {
     const raw = JSON.parse(
       readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
     )
@@ -229,6 +229,12 @@ describe('config', () => {
         merges: 10,
         minutes: 45,
         perDay: 2
+      },
+      advisor: {
+        agent: 'claude',
+        model: 'claude-sonnet-5-6',
+        checkerModel: 'gpt-6.2-sol',
+        perDay: 3
       }
     })
   })

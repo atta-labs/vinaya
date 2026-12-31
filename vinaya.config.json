@@ -19,6 +19,12 @@
       "merges": 10,
       "minutes": 45,
       "perDay": 2
+    },
+    "advisor": {
+      "agent": "claude",
+      "model": "claude-sonnet-5-6",
+      "checkerModel": "gpt-6.2-sol",
+      "perDay": 3
     }
   },
   "prePush": {
