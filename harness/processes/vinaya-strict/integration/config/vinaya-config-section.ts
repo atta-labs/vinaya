@@ -32,6 +32,7 @@ import {
   isMissingFileError,
   isTrackedByGit,
   locateLocalOverrideFile,
+  readStopFile,
   type LocalOverrideLocation,
   NO_TRUST_ANCHOR_REPO_MESSAGE,
   parseLocalOverrideFile,
@@ -1059,6 +1060,10 @@ export const LOCAL_OVERRIDABLE_KEYS = [
   'reviewPolicy.readyPushTimeoutMinutes'
 ] as const
 
+/** The switches the local file may only turn off: an off value adds a stop, and nothing in the file removes one. */
+export const LOCAL_STOP_KEYS = ['planning.autoApprove', 'factoryMode'] as const
+export type LocalStopKey = (typeof LOCAL_STOP_KEYS)[number]
+
 export type LocalPacingOverride = {
   /** Absolute path of the local file that was read. */
   path: string
@@ -1108,8 +1113,60 @@ export function personalFileKeys(path: string): string[] {
   return parseLocalOverrideFile(LOCAL_OVERRIDE_FILENAME, path).keys
 }
 
+const isLocalStopKey = (key: string): boolean => (LOCAL_STOP_KEYS as readonly string[]).includes(key)
+
+/** How much of the file can act as a stop. One that cannot be parsed counts as both stops, so as some. */
+function stopsIn(path: string): 'none' | 'some' | 'only' {
+  try {
+    const keys = personalFileKeys(path)
+    if (keys.length > 0 && keys.every(isLocalStopKey)) return 'only'
+    return keys.some((key) => isLocalStopKey(key) || key === 'planning') ? 'some' : 'none'
+  } catch {
+    return 'some'
+  }
+}
+
+/** Every value the file gives `key`, as one dotted name or inside its group; a group that is no object is one. */
+function personalStopValues(raw: Record<string, unknown>, key: LocalStopKey): unknown[] {
+  const values = Object.hasOwn(raw, key) ? [raw[key]] : []
+  const [group, name] = key.split('.') as [string, string?]
+  if (name === undefined || !Object.hasOwn(raw, group)) return values
+  const held = raw[group]
+  if (!held || typeof held !== 'object' || Array.isArray(held)) return [...values, held]
+  return Object.hasOwn(held, name) ? [...values, (held as Record<string, unknown>)[name]] : values
+}
+
 /**
- * The one reader of `vinaya.config.local.json`. Returns the allowlisted pacing
+ * Why the personal file holds the switch `key` off, or `null` when it does not. Read again on every call, wherever on
+ * this computer the command runs. A locked switch is never held; otherwise a file that cannot be trusted holds it, as
+ * does any value but `true`, and `true` changes nothing. `hardSettings` is the default branch's list.
+ */
+export function resolveLocalStop(
+  key: LocalStopKey,
+  hardSettings: readonly string[],
+  cwd: string = process.cwd(),
+  quiet = false
+): string | null {
+  const file = readStopFile(LOCAL_OVERRIDE_FILENAME, cwd)
+  if (!file) return null
+  const values = 'raw' in file ? personalStopValues(file.raw, key) : []
+  if (isHardSetting(key, hardSettings)) {
+    if (values.length > 0) sayPersonalLine(`${file.path}: ${key} is not used: the team locked it.`, quiet)
+    return null
+  }
+  const holds = (why: string) => `the personal file ${file.path} holds it: ${why}`
+  if ('unusable' in file) return holds(`${file.unusable}, so it counts as a stop`)
+  if (values.length === 0) return null
+  if (values.includes(false)) return holds(`it sets ${key} to false`)
+  if (values.every((value) => value === true)) {
+    sayPersonalLine(`${file.path}: ${key} true changes nothing: a personal file can only add a stop.`, quiet)
+    return null
+  }
+  return holds(`its ${key} is neither true nor false, so it counts as a stop`)
+}
+
+/**
+ * The one reader of the pacing values in `vinaya.config.local.json`. Returns the allowlisted pacing
  * values a local run overrides, or `null` when no local file is honoured:
  * a process with `VINAYA_ROLE` set, a CI job (`GITHUB_ACTIONS`), a cwd inside a
  * linked task worktree, a repository with no primary working tree (bare or a
@@ -1136,13 +1193,18 @@ export function resolveLocalPacingOverride(cwd: string = process.cwd(), team?: T
           ? "the team's list of locked settings could not be read from the default branch's configuration"
           : null
     if (unused) {
-      sayPersonalLine(`${found.path} is not used: ${unused}.`, team.quiet)
+      // A file that only holds stops is used wherever it is: the line would say the opposite.
+      const stops = stopsIn(found.path)
+      const what = stops === 'none' ? `${found.path} is` : `The limits in ${found.path} are`
+      if (stops !== 'only') sayPersonalLine(`${what} not used: ${unused}.`, team.quiet)
       return null
     }
     const hardSettings = team.hardSettings ?? []
     locked = (key) => isHardSetting(key, hardSettings)
   }
-  const file = readLocalOverrideFile(LOCAL_FILE_RULES, cwd, locked, team?.quiet)
+  // A caller that passes `team` applies the values, and the stops have their own reader and lines.
+  const silenced = (key: string) => locked(key) || (team !== undefined && isLocalStopKey(key))
+  const file = readLocalOverrideFile(LOCAL_FILE_RULES, cwd, silenced, team?.quiet)
   if (!file) return null
   const { path, raw, ignoredKeys } = file
   if (team) {

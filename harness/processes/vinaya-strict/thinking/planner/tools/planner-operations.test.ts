@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1937,6 +1938,8 @@ describe('publishApprovedTasks', () => {
       readActor: () => 'maintainer',
       principals: () => ['maintainer'],
       env: {},
+      // In no repository, so that no case reads this checkout's own personal file.
+      personalFolder: tmpdir(),
       ...over
     })
     const fingerprint = draftFingerprint(plan())
@@ -1960,6 +1963,30 @@ describe('publishApprovedTasks', () => {
       for (const p of forge.posted)
         expect(p.body).toContain('Approved by: configuration (planning.autoApprove), plan review round 1')
       cleanup()
+    })
+
+    it("refuses the configuration's approval for a personal false, and the Principal's then publishes", async () => {
+      const deps = setup(undefined, plan(), null)
+      const { forge, written } = recordingForge()
+      const folder = mkdtempSync(join(tmpdir(), 'plan-personal-'))
+      try {
+        execFileSync('git', ['init', '-q', folder])
+        const held = gate(undefined, { personalFolder: folder })
+        // An approval the configuration gave before the line was added no longer publishes.
+        expect(approve(deps, gate()).ok).toBe(true)
+        writeFileSync(join(folder, 'vinaya.config.local.json'), '{"planning":{"autoApprove":false}}')
+        const refused = approve(deps, held)
+        expect(refused.ok).toBe(false)
+        if (!refused.ok) expect(refused.findings[0]?.message).toContain('vinaya.config.local.json holds it')
+        expect((await publish(deps, forge, held)).ok).toBe(false)
+        expect(written).toEqual([])
+        expect(approveStoredPlanReview({ tranche: TRANCHE, fingerprint }, deps, held).ok).toBe(true)
+        expect((await publish(deps, forge, held)).ok).toBe(true)
+        expect(written).toHaveLength(3)
+      } finally {
+        rmSync(folder, { recursive: true, force: true })
+        cleanup()
+      }
     })
 
     it('is refused with the key off, absent or unreadable, storing nothing', () => {

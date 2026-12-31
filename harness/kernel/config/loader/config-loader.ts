@@ -242,6 +242,71 @@ export function isTrackedByGit(root: string, fileName: string): boolean {
   }
 }
 
+/** A personal file that can only add a stop: its object, or why nothing in it can be trusted. */
+export type StopFile = { path: string } & ({ raw: Record<string, unknown> } | { unusable: string })
+
+/**
+ * The git common directory as the folders themselves record it, for when git cannot be asked: `null` outside a
+ * repository. A record that cannot be read throws.
+ */
+function commonDirOnDisk(cwd: string): string | null {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const dotGit = join(dir, '.git')
+    if (!existsSync(dotGit)) {
+      if (dir === dirname(dir)) return null
+      continue
+    }
+    if (lstatSync(dotGit).isDirectory()) return realpathSync(dotGit)
+    // A linked worktree or a separate git folder: a `gitdir:` line, and for a worktree a `commondir` beside it.
+    const gitDir = resolve(
+      dir,
+      readFileSync(dotGit, 'utf-8')
+        .replace(/^gitdir:/, '')
+        .trim()
+    )
+    const shared = join(gitDir, 'commondir')
+    return realpathSync(existsSync(shared) ? resolve(gitDir, readFileSync(shared, 'utf-8').trim()) : gitDir)
+  }
+}
+
+/**
+ * Reads the file at the primary checkout's root for a caller whose every doubt is a stop, or `null` when there is no
+ * file and no place for one (no repository, or one without a primary checkout). No environment variable and no linked
+ * worktree turns it off. A file that cannot be read, is no JSON object, is a link or is tracked by git is `unusable`.
+ */
+export function readStopFile(fileName: string, cwd: string = process.cwd()): StopFile | null {
+  let common: string | null
+  try {
+    common = gitCommonDir(cwd) ?? commonDirOnDisk(cwd)
+  } catch {
+    return { path: fileName, unusable: 'the primary checkout could not be found' }
+  }
+  if (common === null) return null
+  if (basename(common) !== '.git') return null
+  const root = dirname(common)
+  const path = join(root, fileName)
+  let text: string
+  try {
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink()) return { path, unusable: 'it is a link' }
+    if (!stat.isFile()) return { path, unusable: 'it is not a regular file' }
+    if (isTrackedByGit(root, fileName)) return { path, unusable: 'git tracks it, or could not say that it does not' }
+    text = readFileSync(path, 'utf-8')
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    return { path, unusable: `it cannot be read (${code ?? 'unknown error'})` }
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return { path, unusable: 'it is not valid JSON' }
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { path, unusable: 'it is not a JSON object' }
+  return { path, raw: raw as Record<string, unknown> }
+}
+
 /** A local override file's object and every dotted key in it. Invalid JSON or a non-object throws. */
 export function parseLocalOverrideFile(
   fileName: string,

@@ -1428,7 +1428,7 @@ const heldBack = (waiting: string, why: string): BuildEnding => ({
  * guards of the approving run pass; `null` lets the run go on. With the key off the text is returned as it is.
  */
 function stopUnlessAllowed(deps: BuildDeps, waiting: string): BuildEnding | null {
-  const key = readPlanAutoApprove(deps.loadTrustAnchor)
+  const key = readPlanAutoApprove(deps.loadTrustAnchor, deps.cwd)
   if (key.unread !== null) {
     return {
       kind: 'stopped',
@@ -1436,6 +1436,7 @@ function stopUnlessAllowed(deps: BuildDeps, waiting: string): BuildEnding | null
       message: `${waiting}\n\nThe default branch's configuration could not be read, so \`planning.autoApprove\` counts as off: ${key.unread}`
     }
   }
+  if (key.personal !== undefined) return heldBack(waiting, key.personal)
   if (!key.on) return { kind: 'stopped', message: waiting }
   try {
     refuseDispatchedSession(deps.env)

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -89,8 +90,10 @@ test('status uses the default branch policy and shows the listed part, file and 
   const riskyChanges = [{ name: 'Billing', paths: ['payments'], person: 'octocat' }]
   let factoryMode = true
   let changedFile = 'payments/charge.ts'
-  const deps = defaultMergeStepDeps(repo, () =>
-    Buffer.from(JSON.stringify({ factoryMode, riskyChanges })).toString('base64')
+  const deps = defaultMergeStepDeps(
+    repo,
+    () => Buffer.from(JSON.stringify({ factoryMode, riskyChanges })).toString('base64'),
+    tmpdir()
   )
   deps.readPrincipals = () => []
   deps.readPublishedHead = () => head
@@ -1160,4 +1163,47 @@ describe('the status of the batch over every plan', () => {
     await world_.rows()
     expect(files()).toEqual(before)
   })
+})
+
+test('status reads ready to merge and names the personal file that holds the merge', async () => {
+  const folder = join(root, 'checkout')
+  execFileSync('git', ['init', '-q', folder])
+  writeFileSync(join(folder, 'vinaya.config.local.json'), '{"factoryMode":false}')
+  const w = world([task(1)])
+  w.runs.set('1', published)
+  w.forge.set('1', open(11))
+  const deps = defaultMergeStepDeps(repo, () => Buffer.from('{"factoryMode":true}').toString('base64'), folder)
+  deps.readPrincipals = () => []
+  deps.readPublishedHead = () => head
+  deps.readReading = () => ({
+    number: 11,
+    branch: `task/${tranche}/1`,
+    author: 'octocat',
+    head,
+    mergeable: 'MERGEABLE',
+    mergeState: 'CLEAN',
+    facts: { head, ci: 'green', gate: 'green', codeReview: 'APPROVE', security: 'PASS' },
+    checks: {
+      head,
+      runs: [
+        {
+          name: 'unit',
+          required: true,
+          status: 'COMPLETED',
+          conclusion: 'SUCCESS',
+          stepCount: 1,
+          checkSuiteId: null,
+          startedAt: null
+        }
+      ],
+      statuses: []
+    },
+    workflowRuns: [],
+    unconsumedSendBack: false,
+    rulingAfterPublication: false
+  })
+  const [row] = await readBatchRows(w.batch, w.deps, (task, pr) => inspectBatchStatusMerge(deps, tranche, task, pr))
+  expect(row?.disposition).toBe('ready_to_merge')
+  expect(row?.reason).toContain('vinaya.config.local.json holds it')
+  expect(row?.reason).toContain('waiting for a person to merge')
 })

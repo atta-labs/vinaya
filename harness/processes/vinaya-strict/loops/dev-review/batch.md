@@ -898,7 +898,7 @@ recorded as a forge write. After a merge the same tick reads the pull request
 again and starts the dependent tasks that became ready (see Continuation).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:return config?.factoryMode === true -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return 'config' in held ? resolveFactoryMode(held.config) : false -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const setting = readFactoryModeSetting(held.config, personalFolder) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried } -->
 Factory mode is the repository configuration key `factoryMode`, off when
 absent. It is read from the default branch's configuration only, as the
@@ -906,6 +906,24 @@ Principal list is, so a pull request cannot turn it on for itself. With it off,
 a task that meets every merge condition is shown as ready to merge and the batch
 merges nothing; it continues once a later tick reads the pull request merged by
 a person.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/compose.ts contains:return withPersonalStop('factoryMode', sectionResolveFactoryMode(config), config, folder) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return `${hold}, waiting for a person to merge` -->
+A developer can stop this on their own computer: `factoryMode: false` in
+`vinaya.config.local.json`, at the primary checkout's root, keeps a batch or a
+run started there from merging. The pull request reads ready to merge, and the
+batch status, the batch's log line and a lone run's driver log say that the
+personal file holds it. As with factory mode off, no cancelled workflow is
+started again and no comment tells anybody. The file is read again at each
+step, so adding the line holds a batch that is already running, and removing it
+lets a later step merge. `true` changes nothing, and one line says a personal
+file can only add a stop. When the team's `hardSettings` names `factoryMode`,
+the team's value counts and one line says so. The list is taken from the same
+read of the default branch as factory mode. A file that cannot be read, is no
+valid JSON, is a link or is tracked by git counts as the stop, with its reason,
+unless the setting is locked. A batch on a server reads the server's own file:
+a file on your computer does not reach it. It stops no merge a person makes on
+the code host.
 
 With factory mode on, a pull request that touches a part listed in the default
 branch's `riskyChanges` reads ready to merge once every other condition holds.
