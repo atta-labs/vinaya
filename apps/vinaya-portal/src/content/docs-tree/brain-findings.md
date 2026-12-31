@@ -1,12 +1,12 @@
 # Vinaya Brain: Findings
 
-Summary: A finding is a pattern that repeats across runs, with how often it happens, what it costs and the runs behind it. The command is built. The screen is planned.
+Summary: A finding is a pattern that repeats across runs, with how often it happens, what it costs and the runs behind it. You read them on a screen or with a command.
 
 ## About findings
 
 A finding is evidence of a problem. It is not evidence of its cause. `vinaya findings` counts what the [Log](/docs/features/log) recorded and lists what keeps repeating. No agent is involved, and the same runs always give the same findings.
 
-The Findings screen in Vinaya Brain is planned. Today you read findings with the command.
+The Findings screen of `vinaya brain` shows them as a list or as cards, and opens each one with the runs behind it. The command below prints them in the terminal.
 
 ## List the findings
 

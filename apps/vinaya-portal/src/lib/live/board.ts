@@ -59,7 +59,7 @@ export function boardState(picture: LivePicture | null, standing: Standing, time
 /** The dot for each answer of the "Live" link's rule. */
 const PULSES: Record<LiveState, Pulse> = {
   live: { tone: 'live', text: 'live' },
-  quiet: { tone: 'idle', text: 'the Log is quiet' },
+  quiet: { tone: 'quiet', text: 'the Log is quiet' },
   down: { tone: 'down', text: 'not receiving from the Log' }
 }
 
@@ -71,7 +71,8 @@ export function livePulse(picture: LivePicture | null, standing: Standing, now: 
   if (standing === 'loading') return { tone: 'idle', text: 'connecting' }
   if (standing === 'unavailable') return { tone: 'down', text: 'not available' }
   if (standing === 'offline' || picture === null) return { tone: 'down', text: 'offline' }
-  if (standing === 'updating') return { tone: 'working', text: `being updated · ${sinceText(now, picture.readAt)} ago` }
+  if (standing === 'updating')
+    return { tone: 'updating', text: `being updated · ${sinceText(now, picture.readAt)} ago` }
   return PULSES[liveStatusOf(picture, now).state]
 }
 

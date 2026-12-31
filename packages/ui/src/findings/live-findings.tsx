@@ -53,12 +53,13 @@ import {
   Screen,
   sourcesText,
   StatusBadge,
-  STANDINGS,
   standingOf,
-  standingWords,
   useAnswer,
   Words,
   firstSentence,
+  heldBy,
+  slug,
+  StatusMenu,
   timeText,
   minutesText
 } from './parts'
@@ -159,7 +160,7 @@ function FindingsTable({ findings, hrefOf, decisions }: Listed) {
                     {firstSentence(finding.detail).first}
                   </NextLink>
                 </Text>
-                {decisions ? <CauseLine finding={finding} /> : null}
+                {decisions ? <CauseLine finding={finding} brief /> : null}
                 {decisions ? <JudgedLine finding={finding} /> : null}
               </TableCell>
               <TableCell className={`${CELL} whitespace-nowrap`}>
@@ -260,7 +261,7 @@ function FindingCards({ findings, hrefOf, decisions }: Listed) {
             underTitle={
               decisions ? (
                 <>
-                  <CauseLine finding={finding} />
+                  <CauseLine finding={finding} brief />
                   <JudgedLine finding={finding} />
                 </>
               ) : undefined
@@ -312,17 +313,6 @@ function AboutReading({ answer }: { answer: FindingsAnswer }) {
 }
 
 const STATUS_PARAM = 'status'
-/** A status as the page address writes it. */
-const slug = (status: string) => status.replaceAll(' ', '-')
-
-/** The standings some finding has, each in the words shown for it and with how many share it. */
-function heldBy(findings: readonly FindingAnswer[]) {
-  return STANDINGS.map((standing) => {
-    const those = findings.filter((finding) => finding.status === standing.status)
-    return { ...standing, words: those[0] ? standingWords(those[0]) : standing.words, count: those.length }
-  }).filter((standing) => standing.count > 0)
-}
-
 /** One sentence that says how bad it is. */
 function Standing({ findings }: { findings: readonly FindingAnswer[] }) {
   const held = heldBy(findings)
@@ -333,41 +323,6 @@ function Standing({ findings }: { findings: readonly FindingAnswer[] }) {
       {counted(findings.length, 'finding')}.{unseen ? ` Nobody has looked at ${unseen} of them.` : ''}
       {waiting ? ` ${countText(waiting)} ${waiting === 1 ? 'fix' : 'fixes'} waiting for your decision.` : ''}
     </Text>
-  )
-}
-
-/** The findings of one standing, or all: a menu of the standings some finding has. */
-function StatusMenu({
-  findings,
-  chosen,
-  onChoose
-}: {
-  findings: readonly FindingAnswer[]
-  chosen: string
-  onChoose: (status: string) => void
-}) {
-  const options = [
-    { value: 'all', words: 'All statuses', count: findings.length },
-    ...heldBy(findings).map(({ status, words, count }) => ({ value: slug(status), words, count }))
-  ]
-  // a status kept in the address may have no finding in this period: it is still named
-  const shown =
-    options.find((option) => option.value === chosen)?.words ??
-    STANDINGS.find(({ status }) => slug(status) === chosen)?.words ??
-    chosen
-  return (
-    <Select<string> value={chosen} onValueChange={onChoose}>
-      <SelectTrigger size='sm' aria-label='Status'>
-        <SelectValue>{() => shown}</SelectValue>
-      </SelectTrigger>
-      <SelectContent aria-label='Status'>
-        {options.map(({ value, words, count }) => (
-          <SelectItem key={value} value={value}>
-            {words} {count}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   )
 }
 

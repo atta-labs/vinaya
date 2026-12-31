@@ -1,3 +1,5 @@
+import { CONFIGURATION_ROUTE } from '../lib/configuration/answer.ts'
+import { createConfigurationRoute } from './configuration/route.ts'
 import { registerFindings } from './findings/register.ts'
 import { createBrainHost, createTerminalRoute, LIVE_ROUTE, TERMINAL_ROUTE } from './host.ts'
 import { createLiveSocket, type LiveSocketEndpoint } from './mission-control/live-socket.ts'
@@ -104,6 +106,14 @@ const host = createBrainHost({
     composition.route(STATISTICS_ROUTE, createStatisticsRoute(statistics, composition.clock))
     // Findings and Proposals, computed from the same read of the Log.
     registerFindings(composition, statistics)
+    // The Configuration screen: each setting's value, from the default branch's file.
+    composition.route(
+      CONFIGURATION_ROUTE,
+      createConfigurationRoute({
+        repositories: composition.repositories,
+        mode: 'mode' in context ? 'team' : 'laptop'
+      })
+    )
     void pictures.start()
     // The demo pages: the same picture service, live socket, terminal route and Statistics service, over the demo Log.
     if (demo !== null) {

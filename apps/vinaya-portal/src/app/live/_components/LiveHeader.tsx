@@ -21,6 +21,7 @@ export function LiveHeader({ themes }: { themes: CMSTheme[] }) {
   const zone = picture?.repository.tasks[0]?.timeZone
   return (
     <BrainHeader
+      sticky
       website='/'
       themes={themes}
       ran={latestRan(picture?.repository.tasks ?? [], WORKFLOWS[0])}

@@ -337,7 +337,7 @@ function stateCounts(rows: Row[]): Record<CountedState, number> {
   return counts
 }
 
-export type Pulse = { tone: 'live' | 'working' | 'down' | 'idle'; text: string }
+export type Pulse = { tone: 'live' | 'updating' | 'working' | 'quiet' | 'down' | 'idle'; text: string }
 
 /** The header's one line about the link. An open socket alone is never called live: the Log's own standing decides. */
 export function pulseOf(state: MissionControlState, status: BoardStatus): Pulse {
@@ -345,16 +345,23 @@ export function pulseOf(state: MissionControlState, status: BoardStatus): Pulse 
   if (state.phase === 'connecting') return { tone: 'idle', text: 'connecting' }
   if (state.phase === 'reconnecting') return { tone: 'down', text: `reconnecting · ${last}` }
   if (state.phase === 'failed' || state.phase === 'disposed') return { tone: 'down', text: `disconnected · ${last}` }
+  // followed live with nothing at work: the Log is there, and nothing new is being written to it
+  const working = Object.values(state.repositories).some((repo) =>
+    Object.values(repo.tasks).some((task) => task.state === 'running')
+  )
+  const followed: Pulse = working
+    ? { tone: 'live', text: `live · ${last}` }
+    : { tone: 'quiet', text: `quiet · ${last}` }
   switch (status.kind) {
     case 'live':
     case 'empty':
-      return { tone: 'live', text: `live · ${last}` }
+      return followed
     case 'catching-up':
-      return { tone: 'working', text: `catching up · ${last}` }
+      return { tone: 'updating', text: `catching up · ${last}` }
     case 'source-limited':
       // Green only while every Log is followed live; a reading that began at its newest records still is.
       return Object.values(state.repositories).every((repo) => repo.status.live)
-        ? { tone: 'live', text: `live · ${last}` }
+        ? followed
         : { tone: 'working', text: `partly read · ${last}` }
     case 'credential-failure':
       return { tone: 'down', text: `credential refused · ${last}` }

@@ -219,7 +219,12 @@ export function bootstrapUrl(origin: string, secret: string): string {
   return `${origin}${BOOTSTRAP_ROUTE}?token=${secret}`
 }
 
-export type LaunchRepository = { root: string; remote: { owner: string; repo: string } }
+export type LaunchRepository = {
+  root: string
+  remote: { owner: string; repo: string }
+  /** The remote's host, only when it is not github.com, so the Brain asks GitHub nothing about it. */
+  host?: string
+}
 
 /** Every `--repo <path>` / `--repo=<path>`, in order. A flag with no value is an error. */
 export function parseRepoFlags(args: string[]): { paths: string[] } | { error: string } {
@@ -255,6 +260,16 @@ export function remoteIdentity(url: string): { owner: string; repo: string } | n
   return m?.[1] && m[2] ? { owner: m[1], repo: m[2] } : null
 }
 
+/** The host an `origin` URL names, in either form (`https://host/…`, `user@host:…`), without user or port. */
+export function remoteHost(url: string): string {
+  const text = url.trim()
+  const m = text.match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]*)/i) ?? text.match(/^(?:[^@/]*@)?([^/:]+):/)
+  return (m?.[1] ?? '').toLowerCase()
+}
+
+/** The names GitHub itself answers git under. */
+const GITHUB_HOSTS = ['github.com', 'www.github.com', 'ssh.github.com']
+
 /**
  * The checkouts one launch observes, from local git only: each path (the current directory when no `--repo` is given)
  * becomes its canonical top-level folder, so a nested folder or a linked worktree resolves the same way anywhere, and
@@ -287,7 +302,8 @@ export function resolveLaunchRepositories(
         error: `${root} and ${twin.root} are both checkouts of ${remote.owner}/${remote.repo}. Launch one checkout of each repository.`
       }
     }
-    repositories.push({ root, remote })
+    const host = remoteHost(url)
+    repositories.push({ root, remote, ...(GITHUB_HOSTS.includes(host) ? {} : { host: host || 'unknown' }) })
   }
   return { repositories }
 }

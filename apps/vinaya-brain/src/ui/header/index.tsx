@@ -28,13 +28,14 @@ export type BrainAppHeaderViewProps = {
   themes?: CMSTheme[]
 }
 
-/** The shared Brain header, given the Brain's four screens at their addresses and the repositories of its live picture. */
+/** The shared Brain header, given the Brain's screens at their addresses and the repositories of its live picture. */
 export function BrainAppHeaderView({ state, pathname, chosen, workflow, ...header }: BrainAppHeaderViewProps) {
   const tasks = Object.values(state.repositories)
     .filter((repository) => repositoryName(repository) === chosen)
     .flatMap((repository) => Object.values(repository.tasks))
   return (
     <BrainHeader
+      sticky
       {...header}
       homeHref={hrefWithRepository('/', chosen, workflow)}
       screens={BRAIN_SCREENS.map(({ label, href }) => ({

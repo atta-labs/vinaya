@@ -85,16 +85,24 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<'li'>) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  'peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate',
+  'peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
+      variant: {
+        default: '[&>span:last-child]:truncate',
+        // a list of long names that wrap, the current one washed in the accent
+        wrap: 'h-auto min-h-8 cursor-pointer justify-between rounded-md px-4 py-1.5 hover:bg-sidebar-accent/40 active:bg-sidebar-accent/40 data-active:bg-ring/10 data-active:hover:bg-ring/10 max-md:min-h-11'
+      },
       size: {
         default: 'h-8 text-sm',
         sm: 'h-7 text-xs',
         lg: 'h-12 text-sm'
       }
     },
+    // after the size's classes, which give a row one fixed height
+    compoundVariants: [{ variant: 'wrap', class: 'h-auto' }],
     defaultVariants: {
+      variant: 'default',
       size: 'default'
     }
   }
@@ -111,6 +119,7 @@ function SidebarMenuButton({
   render,
   isActive = false,
   size = 'default',
+  variant = 'default',
   className,
   ...props
 }: SidebarMenuButtonProps) {
@@ -121,7 +130,7 @@ function SidebarMenuButton({
       data-sidebar='menu-button'
       data-size={size}
       data-active={isActive ? '' : undefined}
-      className={cn(sidebarMenuButtonVariants({ size }), className)}
+      className={cn(sidebarMenuButtonVariants({ variant, size }), className)}
       {...(props as React.HTMLAttributes<HTMLElement>)}
     />
   )

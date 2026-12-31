@@ -11,6 +11,11 @@ import {
   Frame,
   FrameSurface,
   Heading,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   StatePanel,
   Text
 } from '../components'
@@ -287,13 +292,79 @@ export function StatusBadge({ finding }: { finding: Pick<FindingAnswer, 'status'
   )
 }
 
-/** A finding's cause, drawn under its title; nothing when the answer carries none. */
-export function CauseLine({ finding }: { finding: Pick<FindingAnswer, 'cause'> }) {
-  return finding.cause ? (
-    <Text as='p' size='md' tone='muted' className='m-0 wrap-anywhere' data-slot='finding-cause'>
-      {finding.cause.line}
+/** What says where a finding or a proposal stands. */
+export type Stood = Pick<FindingAnswer, 'status' | 'statusWords'>
+
+/** A status as the page address writes it. */
+export const slug = (status: string) => status.replaceAll(' ', '-')
+
+/** The standings some finding has, each in the words shown for it and with how many share it. */
+export function heldBy(findings: readonly Stood[]) {
+  return STANDINGS.map((standing) => {
+    const those = findings.filter((finding) => finding.status === standing.status)
+    return { ...standing, words: those[0] ? standingWords(those[0]) : standing.words, count: those.length }
+  }).filter((standing) => standing.count > 0)
+}
+
+/** What has one standing, or all: a menu of the standings some finding has. */
+export function StatusMenu({
+  findings,
+  chosen,
+  onChoose
+}: {
+  findings: readonly Stood[]
+  chosen: string
+  onChoose: (status: string) => void
+}) {
+  const options = [
+    { value: 'all', words: 'All statuses', count: findings.length },
+    ...heldBy(findings).map(({ status, words, count }) => ({ value: slug(status), words, count }))
+  ]
+  // a status kept in the address may have no finding in this period: it is still named
+  const shown =
+    options.find((option) => option.value === chosen)?.words ??
+    STANDINGS.find(({ status }) => slug(status) === chosen)?.words ??
+    chosen
+  return (
+    <Select<string> value={chosen} onValueChange={onChoose}>
+      <SelectTrigger size='sm' aria-label='Status'>
+        <SelectValue>{() => shown}</SelectValue>
+      </SelectTrigger>
+      <SelectContent aria-label='Status'>
+        {options.map(({ value, words, count }) => (
+          <SelectItem key={value} value={value}>
+            {words} {count}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+/** The first sentence of a long recorded text, two lines at most: for a row or a card among many. */
+export function Brief({ slot, children }: { slot?: string; children: string }) {
+  return (
+    <Text as='p' size='sm' tone='muted' className='m-0 line-clamp-2 wrap-anywhere' data-slot={slot}>
+      {firstSentence(children).first}
     </Text>
-  ) : null
+  )
+}
+
+/**
+ * A finding's cause, drawn under its title; nothing when the answer carries none. An investigation writes whole
+ * paragraphs, so where many findings stand together it is `brief`: the first sentence of a cause
+ * that was found, two lines at most. That none was found is what the status beside it says.
+ */
+export function CauseLine({ finding, brief = false }: { finding: Pick<FindingAnswer, 'cause'>; brief?: boolean }) {
+  if (!finding.cause || (brief && finding.cause.state !== 'found')) return null
+  const { line } = finding.cause
+  return brief ? (
+    <Brief slot='finding-cause'>{line}</Brief>
+  ) : (
+    <Text as='p' size='md' tone='muted' className='m-0 max-w-prose wrap-anywhere' data-slot='finding-cause'>
+      {line}
+    </Text>
+  )
 }
 
 /** The mark of real or noise in words. */
@@ -305,12 +376,25 @@ export function linkedText(linked: FindingAnswer['linkedTasks']): string {
   return [...new Set(linked.map((task) => `#${task.issue}`))].join(', ') || 'none'
 }
 
-/** A finding's valid mark, state and linked tasks, on one line; nothing when the answer carries no state. */
+/**
+ * What a person or a merge has said of a finding, in a few words: its state, its mark and its linked tasks. What says
+ * nothing yet (open, quiet, not judged, no task) is left to the opened finding, and so are the state's dates.
+ */
 export function JudgedLine({ finding }: { finding: Pick<FindingAnswer, 'valid' | 'state' | 'linkedTasks'> }) {
   const { valid, state, linkedTasks } = finding
-  return state ? (
-    <Text as='p' size='sm' tone='muted' className='m-0 wrap-anywhere' data-slot='finding-judged'>
-      Valid: {validText(valid ?? null)} · State: {state.words} · Linked tasks: {linkedText(linkedTasks)}
+  if (!state) return null
+  const said = [
+    state.name === 'open' || state.name === 'quiet'
+      ? null
+      : state.name === 'unknown'
+        ? 'state unknown'
+        : state.words.split(':')[0],
+    valid && valid !== 'unknown' ? `judged ${valid}` : null,
+    linkedTasks?.length ? `task ${linkedText(linkedTasks)}` : null
+  ].filter(Boolean)
+  return said.length > 0 ? (
+    <Text as='p' size='sm' tone='foreground' className='m-0 wrap-anywhere' data-slot='finding-judged'>
+      {said.join(' · ')}
     </Text>
   ) : null
 }

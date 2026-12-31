@@ -104,12 +104,13 @@ describe('The Brain root layout', () => {
 })
 
 describe("The Brain's screens", () => {
-  it('has Mission Control, Statistics, Findings and Proposals in its navigation, each an app under its own route', () => {
+  it('has its five screens in its navigation, Configuration last, each an app under its own route', () => {
     expect(BRAIN_SCREENS.map((screen) => [screen.label, screen.href])).toEqual([
       ['Mission Control', '/mission-control'],
       ['Statistics', '/statistics'],
       ['Findings', '/findings'],
-      ['Proposals', '/proposals']
+      ['Proposals', '/proposals'],
+      ['Configuration', '/configuration']
     ])
   })
 

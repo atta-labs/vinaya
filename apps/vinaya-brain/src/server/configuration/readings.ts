@@ -1,0 +1,288 @@
+import { LOCAL_COPY_SEND_BOUND_MS } from '@harness/kernel/log/local-copy-writer.ts'
+import { thresholdsOf } from '@harness/kernel/telemetry/findings-live.ts'
+import {
+  resolveAgentLocalPorts,
+  resolveAgentPackageServers,
+  resolveCollisionThreshold,
+  resolveFactoryMode,
+  resolvePlanAutoApprove,
+  resolveReleaseActor,
+  resolveReviewAgent,
+  resolveReviewPolicy,
+  resolveReviewRoundLimit,
+  resolveScopeBoundary,
+  type VinayaConfig
+} from '@harness/workflow/integration/config/compose.ts'
+import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES } from '@harness/workflow/tools/task-contract/review-policy.ts'
+import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture.ts'
+import type { SettingReading, SettingValue } from '../../lib/configuration/answer.ts'
+
+/**
+ * Turns one parsed configuration into what the Configuration screen shows. Pure: whatever depends on the computer
+ * (its mode, its own limits file, whether a log key is set) is an argument. Nothing here may return a header, an
+ * environment value or a folder of this computer, so every free text passes one of the guards below.
+ */
+
+/*
+ * The defaults below are exported by modules that run the factory. Importing those into the Brain pulls the whole
+ * engine into its bundle and fails its typecheck, so they are written again here; a test reads each source file and
+ * fails when a value there changes.
+ */
+export const FACTORY_DEFAULTS = {
+  dispatchTimeoutMs: 14_400_000,
+  reviewerTimeoutMs: 1_200_000,
+  commandTimeoutMs: 900_000,
+  maxRuns: 20,
+  batchCapacity: 1,
+  // the Engine's own; `resolveReviewPolicy` alone answers the older flow's 3
+  maxRounds: 8,
+  keepDays: 90,
+  keepUnsentDays: 30
+} as const
+
+/** The limits this computer's own file sets. */
+export type LocalLimits = { maxRounds?: number; maxTaskMinutes?: number; readyPushTimeoutMinutes?: number }
+
+export type ReadingContext = {
+  mode: 'laptop' | 'team'
+  /** `null` when there is no honoured local file. */
+  local: LocalLimits | null
+  /** Whether a key for the log server is set in the environment; never the key. */
+  logKeys: boolean
+}
+
+export type Readings = { readings: Record<string, SettingReading>; changedHere: number }
+
+const AT_EACH_START = 'At each start'
+const OWN_FOLDER = 'Your own folder'
+const OWN_COMMAND = 'Your own command'
+const NO_LIMIT = 'No limit'
+
+const digits = (value: number): string => String(Math.round(value * 100) / 100)
+const minutesOf = (ms: number): string => digits(ms / 60_000)
+const hoursOf = (ms: number): string => digits(ms / 3_600_000)
+
+const counted = (count: number, one: string, many: string, none = 'None'): string =>
+  count === 0 ? none : `${count} ${count === 1 ? one : many}`
+
+const isAbsolutePath = (text: string): boolean => /^(?:[/~\\]|[a-zA-Z]:[\\/])/.test(text)
+
+const folderText = (folder: string | undefined): string =>
+  folder === undefined ? '' : isAbsolutePath(folder) ? OWN_FOLDER : folder
+
+/**
+ * A command is known by its program's plain name alone. Any argument may name a folder of a computer or carry a
+ * credential, in more shapes than can be listed, so none is ever shown: "…" says there are some.
+ */
+function commandText(parts: readonly string[]): string {
+  const [program = '', ...args] = parts
+  if (!/^[a-z][a-z0-9._-]{0,23}$/i.test(program)) return OWN_COMMAND
+  return args.length > 0 ? `${program} …` : program
+}
+
+/** A web address by its server alone: a user, a path, a query or a fragment may each carry a key. "…" stands for a path. */
+function addressText(url: string | undefined): string {
+  if (url === undefined || !URL.canParse(url)) return ''
+  const parsed = new URL(url)
+  return /^https?:$/.test(parsed.protocol) ? `${parsed.origin}${parsed.pathname === '/' ? '' : '/…'}` : ''
+}
+
+/** `claude-sonnet-5-6` reads "Claude Sonnet 5.6"; any other id stays as it is. */
+function modelName(id: string | undefined): string {
+  if (id === undefined) return ''
+  const claude = /^claude-(sonnet|opus|haiku|fable)-(\d+)(?:-(\d{1,2}))?$/.exec(id)
+  if (claude === null) return id
+  const [, family = '', major, minor] = claude
+  return `Claude ${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ''}`
+}
+
+const CODE_THRESHOLD_WORDS = { BLOCKER: 'Only the worst', MAJOR: 'Serious and worse', MINOR: 'All, small ones too' }
+const SECURITY_THRESHOLD_WORDS = {
+  CRITICAL: 'Only critical',
+  HIGH: 'High and worse',
+  MEDIUM: 'Medium and worse',
+  LOW: 'All'
+}
+
+type Entry = [id: string, value: SettingValue, more?: readonly SettingValue[]]
+
+/** The review policy's settings; empty when the file holds a value the factory itself refuses. */
+function reviewReadings(config: VinayaConfig, local: LocalLimits | null): Readings {
+  let policy: ReturnType<typeof resolveReviewPolicy>
+  try {
+    policy = resolveReviewPolicy(config)
+  } catch {
+    return { readings: {}, changedHere: 0 }
+  }
+  let changedHere = 0
+  // a limit of 0 is one the factory does not apply; a word stands for it, with no unit
+  const limit = (team: number, mine: number | undefined, show: (n: number) => string, unit: string): SettingReading => {
+    if (mine === undefined || mine === team) return { value: show(team) }
+    changedHere += 1
+    return { value: show(mine), team: team === 0 && unit === 'hours' ? show(team) : `${show(team)} ${unit}` }
+  }
+  const readings: Record<string, SettingReading> = {
+    'reviewPolicy.codeReviewThreshold': { value: CODE_THRESHOLD_WORDS[policy.codeReviewThreshold] },
+    'reviewPolicy.securityThreshold': { value: SECURITY_THRESHOLD_WORDS[policy.securityThreshold] },
+    'reviewPolicy.maxRounds': limit(
+      config?.reviewPolicy?.maxRounds ?? FACTORY_DEFAULTS.maxRounds,
+      local?.maxRounds,
+      digits,
+      'rounds'
+    ),
+    'reviewPolicy.maxTaskMinutes': limit(
+      policy.maxTaskMinutes,
+      local?.maxTaskMinutes,
+      (n) => (n === 0 ? NO_LIMIT : digits(n / 60)),
+      'hours'
+    ),
+    'reviewPolicy.readyPushTimeoutMinutes': limit(
+      policy.readyPushTimeoutMinutes ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES,
+      local?.readyPushTimeoutMinutes,
+      digits,
+      'minutes'
+    )
+  }
+  return { readings, changedHere }
+}
+
+export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext): Readings {
+  const config: VinayaConfig = parsed ?? {}
+  const logs = config.logs || undefined
+  const review = reviewReadings(config, context.mode === 'laptop' ? context.local : null)
+
+  const planModels = [config.planning?.reviewModel?.claude, config.planning?.reviewModel?.codex]
+    .filter((model) => model !== undefined)
+    .map(modelName)
+  const automatic = config.council?.automatic
+  const advisor = config.council?.advisor
+  const findings = thresholdsOf(config.findings)
+  const checks = Object.keys(config.checks ?? {}).length
+  const prose = config.proseGates
+  const proseRules = prose?.rules
+  const addedRules = proseRules?.custom?.length ?? 0
+  const changedRules = Object.keys(proseRules?.defaults ?? {}).length + (proseRules?.exempt?.length ?? 0)
+  const ownProsePaths = Boolean(
+    prose &&
+      [
+        prose.doctrineRoot,
+        prose.readerFacingPrefix,
+        prose.readerFacingSuffix,
+        prose.legacySlugDir,
+        prose.sourceComments,
+        prose.specPaths,
+        prose.productPaths,
+        prose.published
+      ].some((value) => value !== undefined)
+  )
+  const briefParts = [config.briefSchema?.pr, config.briefSchema?.issue, config.briefSchema?.milestone].reduce(
+    (sum, schema) => sum + (schema?.sections.length ?? 0),
+    0
+  )
+  const quiet = config.missionControl?.quietMinutes ?? DEFAULT_SILENCE.quietMs / 60_000
+  const dead = config.missionControl?.presumedDeadMinutes ?? DEFAULT_SILENCE.deadMs / 60_000
+
+  const entries: Entry[] = [
+    ['planning.autoApprove', resolvePlanAutoApprove(config)],
+    ['factoryMode', resolveFactoryMode(config)],
+    ['scopeBoundary', resolveScopeBoundary(config) === 'record'],
+    ['principals', (config.principals ?? []).join(', ')],
+    ['releaseActor', resolveReleaseActor(config)],
+
+    // With no agent named neither side is set, so words stand in for the two-sided control.
+    ['dispatch.agent', config.dispatch?.agent ? config.dispatch.agent === 'codex' : 'You choose at each start'],
+    ['planning.reviewAgent', resolveReviewAgent(config) === 'different'],
+    ['planning.reviewModel', planModels.join(', ')],
+    ['roles', counted(Object.keys(config.roles ?? {}).length, 'of your own', 'of your own', 'Vinaya’s own')],
+
+    ['planning.reviewRoundLimit', digits(resolveReviewRoundLimit(config))],
+    ['planning.collisionThreshold', digits(resolveCollisionThreshold(config))],
+    ['securityScan', config.securityScan ? commandText(config.securityScan.command) : ''],
+    ['checks', counted(checks, 'added', 'added')],
+    ['checks.options', counted(checks, 'check of your own', 'checks of your own', 'Vinaya’s own')],
+
+    ['batch.maxCapacity', digits(config.batch?.maxCapacity ?? FACTORY_DEFAULTS.batchCapacity)],
+    ['dispatch.timeoutMs', hoursOf(config.dispatch?.timeoutMs ?? FACTORY_DEFAULTS.dispatchTimeoutMs)],
+    ['dispatch.reviewerTimeoutMs', minutesOf(config.dispatch?.reviewerTimeoutMs ?? FACTORY_DEFAULTS.reviewerTimeoutMs)],
+    ['report.commandTimeoutMs', minutesOf(config.report?.commandTimeoutMs ?? FACTORY_DEFAULTS.commandTimeoutMs)],
+
+    ['agentLocalPorts', resolveAgentLocalPorts(config)],
+    ['agentPackageServers', resolveAgentPackageServers(config).join(', ')],
+    ['ci.setup', counted(config.ci ? 1 : 0, 'command', 'commands')],
+    ['runtimeDir', folderText(config.runtimeDir)],
+
+    ['rings.ring1_forgeWriteInterception', config.rings?.ring1_forgeWriteInterception !== false],
+    ['briefSchema', counted(briefParts, 'part', 'parts', 'Nothing')],
+    ['rings.ring2_asyncAudits', config.rings?.ring2_asyncAudits !== false],
+    ['commits', config.commits ? 'Your own' : 'Vinaya’s own'],
+    ['prePush.alwaysRun', counted(config.prePush?.alwaysRun?.length ?? 0, 'test', 'tests')],
+    ['prePush.advisoryWorkflows', counted(config.prePush?.advisoryWorkflows?.length ?? 0, 'check', 'checks')],
+    [
+      'proseGates.rules',
+      addedRules > 0 ? `${addedRules} added` : changedRules > 0 ? `${changedRules} changed` : 'Vinaya’s own'
+    ],
+    ['proseGates.paths', ownProsePaths ? 'Your own' : 'Vinaya’s own'],
+    ['decisionRecords.path', folderText(config.decisionRecords?.path)],
+    ['blastRadius.extraDomains', counted(config.blastRadius?.extraDomains?.length ?? 0, 'area', 'areas')],
+    ['projects', counted(config.projects?.length ?? 0, 'name', 'names')],
+
+    ['ai-for-one-start', AT_EACH_START],
+    ['model-for-one-start', AT_EACH_START],
+    ['how-hard-the-ai-thinks', AT_EACH_START],
+    ['tasks-together-for-one-start', AT_EACH_START],
+    ['ai-and-model-for-one-task', 'In the task'],
+    ['size-of-the-model-for-one-task', 'In the task'],
+    ['hold-one-task', 'A label'],
+    ['let-one-change-skip-a-check', 'A label'],
+    ['stop-all-new-work', 'A command'],
+    [
+      'vinaya.config.local.json',
+      context.mode === 'team'
+        ? 'On each computer'
+        : review.changedHere === 0
+          ? 'None changed'
+          : `${review.changedHere} changed`
+    ],
+    ['ai-tools-that-know-this-project', 'Set up one time'],
+
+    ['logs', config.logs !== false],
+    ['tokens.collect', config.tokens?.collect ? commandText(config.tokens.collect.trim().split(/\s+/)) : ''],
+    ['logs.events', counted(Object.keys(logs?.events ?? {}).length, 'kind', 'kinds')],
+    ['logs.url', logs?.url !== undefined, [addressText(logs?.url)]],
+    ['logs.otlp', logs?.otlp !== undefined, [addressText(logs?.otlp?.url)]],
+    ['keys-for-the-log-server', context.logKeys ? 'Present' : 'Not present'],
+    ['logs.keepDays', digits(logs?.keepDays ?? FACTORY_DEFAULTS.keepDays)],
+    [
+      'logs.keepUnsentDays',
+      digits(logs?.keepUnsentDays ?? FACTORY_DEFAULTS.keepUnsentDays),
+      [digits(logs?.sendSeconds ?? LOCAL_COPY_SEND_BOUND_MS / 1000)]
+    ],
+    ['logs.folder', folderText(logs?.folder)],
+
+    [
+      'council.automatic',
+      automatic !== undefined,
+      automatic
+        ? [modelName(automatic.model), digits(automatic.merges), digits(automatic.perDay), digits(automatic.minutes)]
+        : ['', '', '', '']
+    ],
+    ['council.maxRuns', digits(config.council?.maxRuns ?? FACTORY_DEFAULTS.maxRuns)],
+    [
+      'findings',
+      digits(findings.refusals),
+      [digits(findings.taskRounds), digits(findings.taskMinutes), digits(findings.minRuns)]
+    ],
+    [
+      'council.advisor',
+      advisor !== undefined,
+      advisor ? [modelName(advisor.model), modelName(advisor.checkerModel), digits(advisor.perDay)] : ['', '', '']
+    ],
+    ['use-good-ideas-without-asking-me', false],
+    ['where-this-website-runs', context.mode === 'team' ? 'On a team server' : 'On this computer'],
+    ['missionControl', `${digits(quiet)} and ${digits(dead)} minutes`]
+  ]
+
+  const readings: Record<string, SettingReading> = { ...review.readings }
+  for (const [id, value, more] of entries) readings[id] = more ? { value, more } : { value }
+  return { readings, changedHere: review.changedHere }
+}

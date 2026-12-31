@@ -192,7 +192,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | One command under a title that names it | `TerminalCommand` alone | `TerminalCommand`, `ui/terminal-command.tsx` | `/harness`, the docs' command reference | live |
 | A copy control | Copy sign, or words beside it, that says whether it worked | `CopyButton`, `ui/copy-button.tsx` | Docs, inside every `CodeWindow` that offers a copy | live |
 | A choice between two sides | Two short words, the picked one filled | `Switch`, `ui/switch.tsx` | `/factory` | live |
-| Whether Vinaya's own Log is sending | A small hexagon beside the word: green, breathing slowly, while it is; an outline otherwise | `LiveMark`, `ui/live-mark.tsx`; the site's link is `LiveLabel`, `site/_components/LiveMark.tsx` | The top bar's "Live" link and Vinaya Brain's bar | live |
+| Whether Vinaya's own Log is sending | A small hexagon beside the word: green, breathing slowly, while it is; an outline otherwise. In Vinaya Brain's bar, three small hexagons taking turns while it is being updated, and a calm heartbeat line while it is quiet | `LiveMark`, `ui/live-mark.tsx`; the site's link is `LiveLabel`, `site/_components/LiveMark.tsx` | The top bar's "Live" link and Vinaya Brain's bar | live |
 | A quiet link to another page | Words and an arrow | `ArrowLink`, `site/_components/ArrowLink.tsx` | Landing, `/harness`, `/brain`, `/factory` | live |
 | A milestone report, a list of proposals | Report and list | `MilestoneReport`, `ImproverProposals`, `site/_components/landing/FeatureSections.tsx` | The presentation behind the landing's older openings | by address |
 

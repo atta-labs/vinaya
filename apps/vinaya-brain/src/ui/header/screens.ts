@@ -5,7 +5,8 @@ export const BRAIN_SCREENS: readonly { label: BrainScreenName; href: string }[] 
   { label: 'Mission Control', href: '/mission-control' },
   { label: 'Statistics', href: '/statistics' },
   { label: 'Findings', href: '/findings' },
-  { label: 'Proposals', href: '/proposals' }
+  { label: 'Proposals', href: '/proposals' },
+  { label: 'Configuration', href: '/configuration' }
 ]
 
 /** The page-address search parameter that keeps the repository filter's choice. */
@@ -18,7 +19,7 @@ const DEMO_PREFIX = '/demo'
  * Whether `pathname` is on `href`'s screen: the screen's own subtree. A demo page counts as the screen it stands in
  * for, so `/demo/statistics` is on Statistics and `/demo/mission-control` on Mission Control.
  */
-/** The screens with a twin on the demo Log. Findings and Proposals have none. */
+/** The screens with a twin on the demo Log. Findings, Proposals and Configuration have none. */
 const DEMO_SCREENS: ReadonlySet<string> = new Set(['/mission-control', '/statistics'])
 
 /** Where `href`'s tab leads from `pathname`: inside the demo, a screen with a demo twin stays in the demo. */

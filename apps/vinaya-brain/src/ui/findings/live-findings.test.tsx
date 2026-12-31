@@ -302,7 +302,7 @@ test('findings say they are reading, then that a read failed, and try again', as
   expect(text()).toContain('No findings in this period')
 })
 
-test('proposals show in three groups, in the server’s order', async () => {
+test('proposals are one list in the server’s order, each with its status and one short sentence', async () => {
   const list: ProposalsAnswer = {
     repository: 'acme/one',
     proposals: [row(1, 'waiting'), row(2, 'no-cause'), row(3, 'decided')],
@@ -310,11 +310,28 @@ test('proposals show in three groups, in the server’s order', async () => {
     unreadableProposals: 1
   }
   await show(LiveProposals, '', list)
-  const groups = Array.from(container.querySelectorAll('[data-group]'), (g) => g.getAttribute('data-group'))
-  expect(groups).toEqual(['waiting', 'no-cause', 'decided'])
-  expect(text()).toContain('Missing evidence: the records stop early')
-  expect(text()).toContain('accepted by Ada: worth it')
+  const rows = () => Array.from(container.querySelectorAll('tbody tr'), (each) => each.textContent ?? '')
+  expect(container.querySelectorAll('table')).toHaveLength(1)
+  expect(rows()).toHaveLength(3)
+  expect(rows()[0]).toContain('waiting for you')
+  expect(rows()[1]).toContain('the records stop early')
+  expect(rows()[1]).toContain('cause unknown')
+  expect(rows()[2]).toContain('fix accepted')
+  expect(text()).toContain('3 proposals. 1 waits for your decision.')
   expect(text()).toContain('1 proposal file could not be read')
+  expect(button('Show all')).toBeUndefined()
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(LiveProposals, 'status=accepted', list)
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]).toContain('fix accepted')
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(LiveProposals, 'status=dismissed', list)
+  expect(container.querySelector('table')).toBeNull()
+  expect(text()).toContain('No proposal has this status')
 })
 
 test('proposals that are unknown are never shown as none', async () => {
@@ -458,7 +475,7 @@ const judgedFinding = () =>
 
 test('the list, the overview and the opened finding show valid, state and tasks, and the history as text', async () => {
   const one = judgedFinding()
-  const line = 'Valid: real · State: came back: seen again · Linked tasks: #7'
+  const line = 'came back · judged real · task #7'
   for (const address of ['view=list', 'view=overview']) {
     await act(async () => root.unmount())
     root = createRoot(container)
@@ -483,6 +500,34 @@ test('the list, the overview and the opened finding show valid, state and tasks,
   )
   expect(drawn).toEqual(entries)
   expect(container.querySelector('img, i')).toBeNull()
+})
+
+test('a long cause is one short sentence in the list and on a card, and whole on the opened finding', async () => {
+  const cause = { state: 'found' as const, line: 'The cache is cold. It is filled again for every run.' }
+  const one = finding(1, {
+    cause,
+    valid: null,
+    state: { name: 'open', words: 'open', since: null, laterRuns: null, mergeNotRecorded: [] },
+    linkedTasks: []
+  })
+  for (const address of ['view=list', 'view=overview', 'finding=pause%3Ared-ci%3A1']) {
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await show(LiveFindings, address, answer({ findings: [one] }))
+    expect(causeLine()?.textContent).toBe(address.startsWith('view') ? 'The cache is cold.' : cause.line)
+    // nothing was judged, so nothing is said of it
+    expect(container.querySelector('[data-slot="finding-judged"]')).toBeNull()
+  }
+  // the status says that no cause was found, so the list does not say it twice
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(
+    LiveFindings,
+    'view=list',
+    answer({ findings: [{ ...one, cause: { state: 'never looked', line: 'Never looked' } }] })
+  )
+  expect(links()).not.toHaveLength(0)
+  expect(causeLine() === null).toBe(true)
 })
 
 test('drawn without decisions, no name, reason, state, task link or history is drawn', async () => {
