@@ -9,6 +9,7 @@ import {
   DialogContent,
   DialogTrigger,
   LiveMark,
+  type LiveMarkSignal,
   Text,
   VinayaBrainIcon
 } from '../components'
@@ -16,14 +17,16 @@ import { NextLink } from '../lib/next-link'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass, WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
+import { BAR_SLIDE, useBarAway } from './bar-away'
 import { BrainAbout, type BrainAboutProps } from './brain-about'
 
-/** Each screen's name on a phone, where the four share the bar with the logo and Settings. */
+/** Each screen's name on a phone, where the five share the bar with the logo and Settings. */
 const SHORT_NAME = {
   'Mission Control': 'Control',
   Statistics: 'Stats',
   Findings: 'Findings',
-  Proposals: 'Proposals'
+  Proposals: 'Proposals',
+  Configuration: 'Config'
 }
 
 export type BrainScreenName = keyof typeof SHORT_NAME
@@ -42,6 +45,18 @@ export type BrainHeaderProps = Omit<BrainAboutProps, 'workflows'> & {
   pulse: Pulse
   /** Longer words for the hover title alone, such as an age that moves every second; by default, the pulse's words. */
   pulseTitle?: string
+  /** The page's own bar, not one drawn in a picture: it goes as the page scrolls down and comes back at a scroll up. */
+  sticky?: boolean
+}
+
+/** The hexagon's signal for each standing of the reading; one still being made out is a plain outline. */
+const SIGNAL: Record<Pulse['tone'], LiveMarkSignal> = {
+  live: 'live',
+  updating: 'updating',
+  quiet: 'quiet',
+  working: 'unknown',
+  idle: 'unknown',
+  down: 'down'
 }
 
 /** The word beside the hexagon: the pulse's own words, without the time they carry. */
@@ -56,10 +71,18 @@ function pulseWord(pulse: Pulse): string {
  * to the site. On a phone the screens keep their place in the bar, by shorter names, and Settings is a mark alone with the hexagon on its corner; no
  * menu hides them. A screen that is not there yet is dimmed there, with no room to say "Soon".
  */
-export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text, ...about }: BrainHeaderProps) {
+export function BrainHeader({
+  homeHref,
+  screens,
+  pulse,
+  pulseTitle = pulse.text,
+  sticky = false,
+  ...about
+}: BrainHeaderProps) {
+  const bar = useBarAway(sticky)
   const facts: BrainAboutProps = { ...about, workflows: about.workflows ?? [about.workflow] }
   const animated = about.paused !== true
-  // the four screens by their names from `md`, and by their short names under it
+  // the screens by their names from `md`, and by their short names under it
   const words = (
     <nav aria-label='Vinaya Brain screens' className='flex items-center gap-7'>
       {screens.map(({ label, href, active }) =>
@@ -88,7 +111,7 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
     </nav>
   )
   const shortWords = (
-    <nav aria-label='Vinaya Brain screens' className='flex items-center gap-2.5 min-[390px]:gap-4 sm:gap-6'>
+    <nav aria-label='Vinaya Brain screens' className='flex items-center gap-2 min-[390px]:gap-2.5 sm:gap-6'>
       {screens.map(({ label, href, active }) =>
         href ? (
           <NextLink
@@ -98,7 +121,7 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
             active={active}
             aria-label={label}
             aria-current={active ? 'page' : undefined}
-            className='flex min-h-11 items-center whitespace-nowrap text-xs min-[360px]:text-sm'
+            className='flex min-h-11 items-center whitespace-nowrap text-xs sm:text-sm'
           >
             {SHORT_NAME[label]}
           </NextLink>
@@ -108,7 +131,7 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
             as='span'
             size='xs'
             tone='muted'
-            className='whitespace-nowrap opacity-60 min-[360px]:text-sm'
+            className='whitespace-nowrap opacity-60 sm:text-sm'
             title='Soon'
           >
             {SHORT_NAME[label]}
@@ -119,7 +142,11 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
     </nav>
   )
   return (
-    <header>
+    <header
+      data-bar={sticky ? (bar.away ? 'away' : 'shown') : undefined}
+      onFocus={bar.show}
+      className={sticky ? cn('sticky top-0 z-30 bg-background', BAR_SLIDE) : undefined}
+    >
       <ChromeFrame
         variant='topbar'
         className={cn('gap-3 px-4 sm:px-6', textureClass(CONTAINER_MATERIAL, CONTAINER_TONE))}
@@ -144,7 +171,13 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
             data-board-field='pulse'
             data-pulse={pulse.tone}
           >
-            <LiveMark signal={pulse.tone === 'live' ? 'live' : 'quiet'} animated={animated} />
+            {/* on the corner of a narrow Settings there is no room for the heartbeat line */}
+            <span className='flex lg:hidden'>
+              <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} />
+            </span>
+            <span className='hidden lg:flex'>
+              <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} wide />
+            </span>
             <Text as='span' size='sm' tone='muted' aria-hidden className='hidden lg:inline'>
               {pulseWord(pulse)}
             </Text>

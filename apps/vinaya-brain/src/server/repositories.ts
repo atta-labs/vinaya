@@ -111,19 +111,20 @@ export function parseLaunchContext(text: string): LaunchContext | TeamLaunchCont
 
 function parseRepositories(entries: unknown[]): LaunchRepository[] {
   return entries.map((entry: unknown) => {
-    const e = entry as { root?: unknown; remote?: unknown }
+    const e = entry as { root?: unknown; remote?: unknown; host?: unknown }
     if (
       typeof e?.root !== 'string' ||
       (!e.root.startsWith('/') && !/^[a-zA-Z]:[\\/]/.test(e.root)) ||
-      !isRemote(e.remote)
+      !isRemote(e.remote) ||
+      (e.host !== undefined && typeof e.host !== 'string')
     ) {
       throw new Error('the launch context has a malformed repository')
     }
-    return { root: e.root, remote: e.remote ?? null }
+    return { root: e.root, remote: e.remote ?? null, ...(typeof e.host === 'string' ? { host: e.host } : {}) }
   })
 }
 
-type ConfigRead =
+export type ConfigRead =
   | { ok: true; config: ReturnType<typeof VinayaConfigSchema.parse> | null }
   | { ok: false; message: string }
 
@@ -132,7 +133,7 @@ type ConfigRead =
  * machine-wide file, else none. A missing file is `config: null`; an unreadable or invalid one is a failure, never a
  * silent default. It never reads the working directory, so concurrent repositories cannot disturb each other.
  */
-function readConfig(root: string): ConfigRead {
+export function readConfig(root: string): ConfigRead {
   const local = join(root, LOCAL_CONFIG_FILENAME)
   const path = existsSync(local) ? local : existsSync(GLOBAL_CONFIG_PATH) ? GLOBAL_CONFIG_PATH : null
   if (path === null) return { ok: true, config: null }

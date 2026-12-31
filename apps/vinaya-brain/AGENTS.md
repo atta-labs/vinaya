@@ -4,7 +4,7 @@
 
 The Brain's own specs say what it is and does, and every change here keeps them true:
 
-- [`specs/brain.md`](specs/brain.md) — the app: its screens, its stack, that it runs only on the user's machine and reads only the Log.
+- [`specs/brain.md`](specs/brain.md) — the app: its screens, its stack, where it runs, and what it reads: the Log, and one public configuration file from GitHub.
 - [`specs/mission-control.md`](specs/mission-control.md) — Mission Control: its states, the silence rules, the glyphs and icons, the row, the feed, the drawer, the task page, and how events reach the page.
 - [`specs/statistics.md`](specs/statistics.md) — Statistics: the board, its filters and states, one answer opened, where the figures come from, and its endpoint.
 

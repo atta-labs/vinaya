@@ -139,13 +139,23 @@ function DialogFooter({ className, ...props }: React.ComponentProps<'div'>) {
   )
 }
 
-function DialogTitle({ className, ...props }: Ariakit.DialogHeadingProps) {
+type DialogTitleProps = Ariakit.DialogHeadingProps & {
+  /** `long`: in the sans, a step larger and with room between lines, for a name that may wrap. */
+  variant?: 'default' | 'long'
+}
+
+function DialogTitle({ className, variant = 'default', ...props }: DialogTitleProps) {
   return (
     <Ariakit.DialogHeading
       data-slot='dialog-title'
       // biome-ignore lint/a11y/useHeadingContent: Ariakit renders the children into this element
       render={<h2 />}
-      className={cn('shrink-0 font-serif text-lg leading-none font-semibold tracking-tight', className)}
+      className={cn(
+        'shrink-0 font-serif text-lg leading-none font-semibold tracking-tight',
+        // room at the end for the close cross
+        variant === 'long' && 'pr-10 font-sans text-xl leading-tight',
+        className
+      )}
       {...props}
     />
   )

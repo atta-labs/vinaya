@@ -33,7 +33,7 @@ One command takes a document through the line: `vinaya build`. It plans the docu
 
 - **The command.** `vinaya build` is new. Its first half has run on a real document: plan, review, stop for approval. A full run from a document to merged code has not happened yet.
 - **The merge switch.** The `factoryMode` key. The [key's page](/docs/features/configuration/the-file-and-its-keys#factorymode) says what it does, on and off.
-- **Findings and proposals.** Two commands, `vinaya findings` and `vinaya council`. Their screens are planned. See [what is built today and what is planned](/docs/features/brain#built-today-and-planned).
+- **Findings and proposals.** Two screens of `vinaya brain`, and two commands, `vinaya findings` and `vinaya council`. See [what is built today and what is planned](/docs/features/brain#built-today-and-planned).
 
 ## What's next
 

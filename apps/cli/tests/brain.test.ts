@@ -27,6 +27,7 @@ import {
   parseServeFlags,
   planLaunch,
   PRIMARY_PORT,
+  remoteHost,
   remoteIdentity,
   resolveLaunchRepositories,
   resolveBrainTarget,
@@ -602,6 +603,20 @@ describe('brain launch repositories', () => {
   test('remote identities come from the URL text alone', () => {
     expect(remoteIdentity('ssh://git@host.example/acme/widgets.git')).toEqual({ owner: 'acme', repo: 'widgets' })
     expect(remoteIdentity('nonsense')).toBeNull()
+  })
+
+  test('a repository of another host says so, and one of GitHub says nothing', () => {
+    for (const url of [
+      'https://github.com/acme/widgets',
+      'git@github.com:acme/widgets.git',
+      'ssh://git@ssh.github.com:443/acme/widgets'
+    ])
+      expect(['github.com', 'ssh.github.com']).toContain(remoteHost(url))
+    expect(remoteHost('https://user:pw@GitLab.example:8443/acme/widgets.git')).toBe('gitlab.example')
+    const other = gitRepo('git@gitlab.com:acme/widgets.git')
+    expect(resolveLaunchRepositories('/', [other])).toEqual({
+      repositories: [{ root: other, remote: { owner: 'acme', repo: 'widgets' }, host: 'gitlab.com' }]
+    })
   })
 })
 

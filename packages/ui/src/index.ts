@@ -14,6 +14,7 @@ export { LiveFindings } from './findings/live-findings'
 export {
   addressWith,
   Band,
+  Brief,
   Columns,
   counted,
   dayText,
@@ -28,8 +29,11 @@ export {
   Section,
   firstSentence,
   SHOWN_FIRST,
+  slug,
   sourcesText,
   StatusBadge,
+  StatusMenu,
+  type Stood,
   useAnswer,
   Words
 } from './findings/parts'
@@ -38,6 +42,7 @@ export * from './lib/color-scheme'
 export { ColorSchemeToggle } from './lib/color-scheme-toggle'
 export { CookieNameProvider, useCookieName } from './lib/cookie-name-context'
 export * from './lib/mask-canvas'
+export { useMoreOnScroll } from './lib/use-more-on-scroll'
 export * from './lib/math'
 export * from './lib/next-link'
 export { PreviewThemeListener } from './lib/preview-theme-listener'

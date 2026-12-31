@@ -8,7 +8,7 @@ Badges: Log SDK · OpenTelemetry · Generic mapping · Gaps named
 
 This page answers the generic [Logging](/docs/dev-process/logging) for the Vinaya process. Vinaya writes its Log through the [Log SDK](/docs/features/log/sdk), the same package any other loop uses. Every record is in the [event reference](/docs/process/events).
 
-Vinaya's event types are fixed. Configuration says where events go and lets a team add its own [custom events](/docs/features/log/custom-events) (`logs.events`); it cannot change Vinaya's. Every part of [Vinaya Brain](/docs/features/brain) reads these records, and only these.
+Vinaya's event types are fixed. Configuration says where events go and lets a team add its own [custom events](/docs/features/log/custom-events) (`logs.events`); it cannot change Vinaya's. What [Vinaya Brain](/docs/features/brain) shows of your runs comes from these records, and only these.
 
 ## What Vinaya supplies, and what it does not
 

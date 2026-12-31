@@ -6,7 +6,12 @@
 export type RemoteIdentity = { owner: string; repo: string }
 
 /** What the launcher resolved, from local git only, for one checkout. */
-export type LaunchRepository = { root: string; remote: RemoteIdentity | null }
+export type LaunchRepository = {
+  root: string
+  remote: RemoteIdentity | null
+  /** The remote's host, only when it is not github.com. */
+  host?: string
+}
 
 /** Why a repository has no usable Log source. A failure is reported; no other source is ever chosen instead. */
 export type SourceFailureCode = 'invalid_config' | 'missing_read_credential' | 'logs_disabled'

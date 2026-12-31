@@ -658,10 +658,12 @@ const head = (state: MissionControlState, over: { chosen?: string | null; pathna
   )
 
 describe('the header', () => {
-  it('shows the Vinaya Brain mark, the four screens in order as links, and the live state', () => {
+  it('shows the Vinaya Brain mark, the screens in order as links, and the live state', () => {
     const out = head(stateOf([repo('widgets', [task(1)])], { lastUpdateAt: NOW - 30_000 }))
     expect(out).toContain('aria-label="Vinaya Brain"')
-    const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals'].map((l) => out.indexOf(`>${l}<`))
+    const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals', 'Configuration'].map((l) =>
+      out.indexOf(`>${l}<`)
+    )
     expect(labels.every((i) => i > 0)).toBe(true)
     expect(labels).toEqual([...labels].sort((x, y) => x - y))
     expect(out).not.toContain('data-screen-soon')
@@ -917,6 +919,15 @@ describe('what the page says about its connection', () => {
       repo('widgets', [task(1)], { coverage, status: { live: false, connection: 'live', reason: null } })
     ])
     expect(pulseOf(behind, boardStatus(behind)).tone).toBe('working')
+  })
+
+  it('is live while a task runs, quiet when nothing does, and updating while it catches up', () => {
+    const tone = (state: MissionControlState) => pulseOf(state, boardStatus(state)).tone
+    expect(tone(stateOf([repo('widgets', [task(1)])]))).toBe('live')
+    expect(tone(stateOf([repo('widgets', [])]))).toBe('quiet')
+    expect(tone(stateOf([repo('widgets', [task(1, { state: 'needs_you' })])]))).toBe('quiet')
+    const status = { live: false, connection: 'catching-up', reason: null } as const
+    expect(tone(stateOf([repo('widgets', [], { status })]))).toBe('updating')
   })
 
   it('names a refused credential apart from an unreachable source', () => {

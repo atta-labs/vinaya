@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Heading, Text } from '../components'
 import { cn } from '../lib/utils'
+import { BAR_SLIDE } from './bar-away'
 
 /**
  * The one bar over a Brain screen's data: the screen's name, what was read in a few words, and every control that changes
@@ -35,7 +36,10 @@ export function ScreenBar({
     <section
       aria-label='Views and filters'
       data-slot='screen-bar'
-      className={cn('@container border-b border-border', !picture && 'sticky top-0 z-20 bg-background')}
+      className={cn(
+        '@container border-b border-border',
+        !picture && ['sticky top-(--brain-bar,0px) z-20 bg-background', BAR_SLIDE]
+      )}
       {...data}
     >
       <div className='mx-auto flex min-h-13 w-full max-w-7xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2 sm:px-7 @min-[1201px]:py-0'>

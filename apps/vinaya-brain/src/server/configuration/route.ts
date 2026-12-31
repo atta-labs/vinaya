@@ -1,0 +1,74 @@
+import type { ServerResponse } from 'node:http'
+import { credentialVarNames } from '@vinaya/mission-control-reading'
+import { filtersFromParams } from '@vinaya/statistics'
+import type { ConfigurationAnswer } from '../../lib/configuration/answer.ts'
+import { chosenRepository } from '../../lib/scope.ts'
+import type { RouteHandler } from '../host.ts'
+import { type BrainRepository, repositoryWireId } from '../repositories.ts'
+import { readingsOf } from './readings.ts'
+import { createTeamConfigReader, readLocalFile, type SourceDeps } from './source.ts'
+
+/**
+ * The Configuration screen's route. It only reads: `GET` and `HEAD`. The answer never holds a header, an environment
+ * value, a folder of this computer or an error's text; a failed read is one fixed sentence.
+ */
+
+export type ConfigurationRouteDeps = SourceDeps & {
+  repositories: readonly BrainRepository[]
+  mode: 'laptop' | 'team'
+  env?: Record<string, string | undefined>
+}
+
+const LOG_KEY_NAMES = ['VINAYA_LOG_TOKEN', 'VINAYA_LOG_READ_TOKEN']
+const NOT_READ = 'The configuration file could not be read, on GitHub or in the project folder.'
+
+function answerJson(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json')
+  res.setHeader('cache-control', 'no-store')
+  res.end(JSON.stringify(body))
+}
+
+export function createConfigurationRoute(deps: ConfigurationRouteDeps): RouteHandler {
+  const teamConfig = createTeamConfigReader(deps)
+  const env = deps.env ?? process.env
+  return async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('allow', 'GET')
+      answerJson(res, 405, { error: 'only GET is answered' })
+      return
+    }
+    const query = new URL(req.url ?? '/', 'http://brain.invalid').searchParams
+    const named = filtersFromParams({ repository: query.get('repository') })
+    const id = chosenRepository(
+      deps.repositories.map(repositoryWireId).filter((wireId) => wireId !== null),
+      named.repository
+    )
+    const repository = deps.repositories.find((r) => repositoryWireId(r) === id)
+    if (id === null || repository === undefined) {
+      answerJson(res, 404, { error: 'no repository in this launch' })
+      return
+    }
+    const team = await teamConfig(repository)
+    if (team === null) {
+      const answer: ConfigurationAnswer = { state: 'not-read', reason: NOT_READ }
+      answerJson(res, 200, answer)
+      return
+    }
+    const logs = team.config?.logs || undefined
+    const headers = [logs?.headers, logs?.readHeaders, logs?.otlp?.headers]
+    const keyNames = [...LOG_KEY_NAMES, ...headers.flatMap((each) => credentialVarNames(each ?? {}))]
+    const own = deps.mode === 'laptop' ? readLocalFile(repository.root) : null
+    const answer: ConfigurationAnswer = {
+      state: 'read',
+      source: team.source,
+      ...(own && (own.refused || own.ignored > 0) && { ownFile: { refused: own.refused, ignored: own.ignored } }),
+      ...readingsOf(team.config, {
+        mode: deps.mode,
+        local: own?.limits ?? null,
+        logKeys: keyNames.some((name) => Boolean(env[name]))
+      })
+    }
+    answerJson(res, 200, answer)
+  }
+}

@@ -1,0 +1,176 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { JSDOM } from 'jsdom'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { ConfigurationAnswer, SettingReading } from '@/lib/configuration/answer'
+import { CONFIGURATION_PARTS, type SettingControl } from '@/lib/configuration/settings'
+import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
+
+mockNextNavigation()
+const { LiveConfiguration } = await import('./live-configuration')
+
+const sample = (control: SettingControl) => {
+  if (control.kind === 'switch' || control.kind === 'sides' || control.kind === 'soon') return true
+  if (control.kind === 'select') return control.options[0]!
+  return control.kind === 'number' ? '3' : 'words'
+}
+
+const readings: Record<string, SettingReading> = Object.fromEntries(
+  CONFIGURATION_PARTS.flatMap((part) => part.sections.flatMap((section) => section.settings)).map((setting) => [
+    setting.id,
+    { value: sample(setting.control), more: setting.more?.map((each) => sample(each.control)) }
+  ])
+)
+
+const answer = (over: Partial<Extract<ConfigurationAnswer, { state: 'read' }>> = {}): ConfigurationAnswer => ({
+  state: 'read',
+  source: 'github',
+  changedHere: 0,
+  readings,
+  ...over
+})
+
+let dom: JSDOM
+let root: Root
+let container: HTMLElement
+let answers: Response[] = []
+const saved = new Map<string, PropertyDescriptor | undefined>()
+
+beforeAll(() => {
+  dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true })
+  const { window } = dom
+  const globals = {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    Element: window.Element,
+    Event: window.Event,
+    Node: window.Node,
+    MutationObserver: window.MutationObserver,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+    fetch: async () => answers.shift() ?? new Response(null, { status: 500 }),
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+})
+
+afterAll(() => {
+  for (const [name, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+    else Reflect.deleteProperty(globalThis, name)
+  }
+  dom.window.close()
+})
+
+beforeEach(() => {
+  answers = []
+  container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+})
+
+async function show(reply: ConfigurationAnswer, address = '') {
+  answers = [Response.json(reply)]
+  await act(async () =>
+    root.render(
+      <TestSearchParams.Provider value={new URLSearchParams(address)}>
+        {createElement(LiveConfiguration)}
+      </TestSearchParams.Provider>
+    )
+  )
+}
+
+const text = () => container.textContent ?? ''
+const row = (id: string) => container.querySelector(`[data-setting="${id}"]`) as HTMLElement
+
+for (const part of CONFIGURATION_PARTS) {
+  test(`${part.name} shows every setting once, under its section, and lets nothing be changed`, async () => {
+    await show(answer(), `part=${part.id}`)
+    expect(container.querySelectorAll('[data-setting]').length).toBe(
+      part.sections.reduce((sum, section) => sum + section.settings.length, 0)
+    )
+    for (const section of part.sections) {
+      const box = container.querySelector(`section[id="${section.id}"]`)!
+      expect([...box.querySelectorAll('[data-setting]')].map((each) => each.getAttribute('data-setting'))).toEqual(
+        section.settings.map((setting) => setting.id)
+      )
+    }
+    const rows = [...container.querySelectorAll('[data-setting]')]
+    for (const each of rows) {
+      for (const control of each.querySelectorAll('[role="switch"], [role="combobox"], input')) {
+        const dead = control.hasAttribute('disabled') || control.getAttribute('tabindex') === '-1'
+        expect(dead).toBe(true)
+      }
+      for (const step of each.querySelectorAll('button[aria-label^="Less"], button[aria-label^="More"]')) {
+        expect(step.hasAttribute('disabled')).toBe(true)
+      }
+    }
+    for (const toggle of container.querySelectorAll('[data-setting] [role="switch"]')) {
+      const before = toggle.getAttribute('aria-checked')
+      await act(async () => (toggle as HTMLElement).click())
+      expect(toggle.getAttribute('aria-checked')).toBe(before)
+    }
+  })
+}
+
+test('a limit this computer changes shows both values, a bar and the note', async () => {
+  const id = 'reviewPolicy.readyPushTimeoutMinutes'
+  await show(answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }))
+  expect(row(id).querySelector('input')!.getAttribute('value')).toBe('180')
+  expect(row(id).textContent).toContain('Yours, not the team’s 20 minutes')
+  expect(row(id).className).toContain('before:bg-ring')
+  expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Yours')
+  expect(row('reviewPolicy.maxRounds').querySelector('[data-slot="own-badge"]')!.textContent).toBe('Can be yours')
+  expect(row('reviewPolicy.codeReviewThreshold').querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(text()).toContain('On this computer, 1 is yours')
+  expect(text()).toContain('180 minutes, not the team’s 20 minutes')
+  const title = (section: string) => container.querySelector(`section[id="${section}"] > div`)!
+  expect(title('limits').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 is yours')
+  expect(title('limits').querySelector('button')!.getAttribute('aria-label')).toBe('About your own values in Limits')
+  expect(title('reviews').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 can be yours')
+  expect(title('who-decides').querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(text()).toContain('2 more can be yours')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(
+    answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }),
+    'part=log'
+  )
+  expect(text()).toContain('These are the team’s settings.')
+  expect(text()).not.toContain('On this computer')
+  expect(text()).not.toContain('Longest wait at the end')
+})
+
+test('the note says when nothing is changed here, when the own file is refused, and what in it is ignored', async () => {
+  await show(answer())
+  expect(text()).toContain('3 can be yours, only on your computer.')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(answer({ ownFile: { refused: true, ignored: 0 } }))
+  expect(text()).toContain('has a mistake, so Vinaya refuses it')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(answer({ ownFile: { refused: false, ignored: 2 } }))
+  expect(text()).toContain('Vinaya ignores 2 other settings in your own file')
+})
+
+test('the note says where the configuration was read, and a missing setting is not known', async () => {
+  await show(answer({ source: 'folder', readings: {} }))
+  expect(text()).toContain('These come from this computer’s project folder, not from GitHub.')
+  expect(row('factoryMode').textContent).toContain('Not known')
+})
+
+test('a configuration that could not be read says why and shows no settings', async () => {
+  await show({ state: 'not-read', reason: 'no repository here' })
+  expect(text()).toContain('Configuration could not be read')
+  expect(text()).toContain('no repository here')
+  expect(container.querySelector('[data-setting]')).toBeNull()
+})

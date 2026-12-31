@@ -112,8 +112,10 @@ function Tabs({
  * accent (`--ring`), and the warm row slides from step to step. The steps always run across: on a phone each number
  * over its words in two short lines, from the `md` breakpoint number beside words on one line; give each trigger its
  * number as `step`.
+ * `parts`: the parts of one screen under its top bar, each a drawing and a name in sentence case, the selected one on a
+ * thin accent line.
  */
-type TabsVariant = 'underline' | 'text' | 'steps'
+type TabsVariant = 'underline' | 'text' | 'steps' | 'parts'
 
 const TabsVariantContext = React.createContext<TabsVariant>('underline')
 
@@ -124,7 +126,8 @@ const tabsListVariants = cva('relative', {
       // the line under the names is the frame's (`TextTabsList`), so it does not fade with them
       // (its scrollbar is hidden over an app's own rule for all of them; the fade says there is more)
       text: '-mx-1 flex scroll-px-12 items-center gap-x-4 overflow-x-auto [scrollbar-width:none]!',
-      steps: 'grid grid-cols-3 gap-1 md:gap-2'
+      steps: 'grid grid-cols-3 gap-1 md:gap-2',
+      parts: 'flex items-center gap-6 border-b border-border'
     }
   },
   defaultVariants: { variant: 'underline' }
@@ -243,6 +246,25 @@ function TabsTrigger({ value, step, className, children, ...props }: TabsTrigger
         <span className='relative max-w-20 text-sm leading-tight font-medium md:max-w-none md:text-base md:leading-snug md:whitespace-nowrap'>
           {children}
         </span>
+      </Ariakit.Tab>
+    )
+  if (variant === 'parts')
+    return (
+      <Ariakit.Tab
+        id={id}
+        data-slot='tabs-trigger'
+        data-active={selected ? '' : undefined}
+        data-state={selected ? 'active' : 'inactive'}
+        className={cn(
+          '-mb-px flex h-12 cursor-pointer items-center gap-2 border-b border-transparent text-sm font-medium',
+          'text-muted-foreground transition-colors hover:text-foreground motion-reduce:transition-none',
+          'data-[active]:border-ring data-[active]:text-foreground -outline-offset-2',
+          'disabled:pointer-events-none disabled:opacity-40',
+          className
+        )}
+        {...props}
+      >
+        {children}
       </Ariakit.Tab>
     )
   return (

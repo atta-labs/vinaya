@@ -141,7 +141,7 @@ describe('the live Brain, standing by standing', () => {
     expect(shown.status).toBe('catching-up')
     expect(shown.board).toContain('Catching up')
     expect(shown.board).not.toMatch(/disconnected|out of date|cannot be read/i)
-    expect(shown.pulse).toEqual({ tone: 'working', text: 'being updated · 3h ago' })
+    expect(shown.pulse).toEqual({ tone: 'updating', text: 'being updated · 3h ago' })
     expect(shown.title).toBe('being updated · 3h ago')
   })
 
@@ -161,8 +161,8 @@ describe('the live Brain, standing by standing', () => {
     for (const [held, state, tone, text] of [
       [picture([{ lastSign: NOW - ACTIVE_MS + 1 }]), 'live', 'live', 'live'],
       [{ ...picture([]), finished: [{ lastSign: NOW }] as TaskView[] }, 'live', 'live', 'live'],
-      [picture([{ lastSign: NOW - ACTIVE_MS }]), 'quiet', 'idle', 'the Log is quiet'],
-      [picture([]), 'quiet', 'idle', 'the Log is quiet'],
+      [picture([{ lastSign: NOW - ACTIVE_MS }]), 'quiet', 'quiet', 'the Log is quiet'],
+      [picture([]), 'quiet', 'quiet', 'the Log is quiet'],
       [notLive, 'down', 'down', 'not receiving from the Log']
     ] as const) {
       expect(liveStatusOf(held, NOW).state).toBe(state)
