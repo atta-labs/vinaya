@@ -560,6 +560,33 @@ describe('vinaya upgrade', () => {
     expect((after.managed.blocks as Array<{ marker: string }>).some((b) => b.marker === 'commit-msg')).toBe(true)
   })
 
+  it("leaves the team's four values as they were when the personal file holds others", async () => {
+    execFileSync('git', ['init', '-q'], { cwd: root })
+    await runInit(['--yes'], initDeps())
+    const team = {
+      dispatch: { agent: 'claude' },
+      batch: { maxCapacity: 3 },
+      planning: { reviewModel: { claude: 'team-model' }, reviewRoundLimit: 2 }
+    }
+    const cfg = { ...JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8')), ...team }
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(cfg, null, 2)}\n`)
+    writeFileSync(
+      join(root, 'vinaya.config.local.json'),
+      JSON.stringify({
+        dispatch: { agent: 'codex' },
+        batch: { maxCapacity: 9 },
+        planning: { reviewModel: { claude: 'own-model' }, reviewRoundLimit: 7 }
+      })
+    )
+    // Something for upgrade to regenerate, so it rewrites the configuration.
+    writeFileSync(join(root, CHECKS_WORKFLOW_PATH), 'name: hand-edited\n')
+
+    await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+
+    const after = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
+    expect({ dispatch: after.dispatch, batch: after.batch, planning: after.planning }).toEqual(team)
+  })
+
   it("never touches vinaya.config.json's adopter-owned keys (rings/checks/briefSchema)", async () => {
     await runInit(['--yes'], initDeps())
     const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))

@@ -41,7 +41,12 @@ import {
   parseDispatchEffort
 } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import { DISPATCH_AGENTS, type DispatchAgent } from '@harness/workflow/tools/task-contract/dispatch-task.js'
-import { loadConfig, loadTaskRunner, type TaskRunner } from '@harness/workflow/integration/config/compose.js'
+import {
+  loadConfig,
+  loadTaskRunner,
+  type TaskRunner,
+  withPersonalSettings
+} from '@harness/workflow/integration/config/compose.js'
 import {
   defaultRunTaskDeps,
   engineStartRefusal,
@@ -332,9 +337,21 @@ function runnerOrExit(parsed: ParsedFlags): TaskRunner {
   }
 }
 
-/** `--agent` falls back to `dispatch.agent` in `vinaya.config.json` when omitted entirely — see `parseFlags`'s own doc comment on `agentFlagPresent`. `null` when no valid agent could be resolved (message already printed). */
+/**
+ * `--agent` falls back to `dispatch.agent` when omitted entirely — the personal file's where one counts, else
+ * `vinaya.config.json`'s (see `parseFlags`'s own doc comment on `agentFlagPresent`). `null` when no valid agent could
+ * be resolved (message already printed).
+ */
 function resolveAgentOrReport(parsed: ParsedFlags): DispatchAgent | null {
-  const agentRaw = parsed.agentFlagPresent ? parsed.agent : (parsed.agent ?? loadConfig()?.dispatch?.agent)
+  let agentRaw = parsed.agent
+  if (!parsed.agentFlagPresent) {
+    try {
+      agentRaw = withPersonalSettings(loadConfig(), ['dispatch.agent'])?.dispatch?.agent
+    } catch (error) {
+      console.error(`vinaya task run: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
   if (!agentRaw || !(DISPATCH_AGENTS as readonly string[]).includes(agentRaw)) {
     console.error(
       `vinaya task run: --agent <${DISPATCH_AGENTS.join('|')}> is required (or set dispatch.agent in vinaya.config.json).`
@@ -342,6 +359,11 @@ function resolveAgentOrReport(parsed: ParsedFlags): DispatchAgent | null {
     return null
   }
   return agentRaw as DispatchAgent
+}
+
+/** Marks an agent the command did not name: a run that goes on then keeps the one it recorded. */
+function defaultedAgent(parsed: Pick<ParsedFlags, 'agentFlagPresent'>): { agentDefaulted?: true } {
+  return parsed.agentFlagPresent ? {} : { agentDefaulted: true }
 }
 
 /**
@@ -359,7 +381,9 @@ export function attachedRunNotice(input: Parameters<typeof runTask>[0], stdinIsT
   const model = input.model ? ` --model ${input.model}` : ''
   const effort = input.effort ? ` --effort ${input.effort}` : ''
   const runner = input.runner ? ` --runner ${input.runner}` : ''
-  return `vinaya task run: this run is attached to this terminal and stops when the terminal closes. To keep it running after the terminal closes, use: vinaya task run ${address} --agent ${input.agent}${model}${effort}${runner} --background`
+  // An agent the command did not name is left out, so the run it names resolves it as this one does.
+  const agent = input.agentDefaulted ? '' : ` --agent ${input.agent}`
+  return `vinaya task run: this run is attached to this terminal and stops when the terminal closes. To keep it running after the terminal closes, use: vinaya task run ${address}${agent}${model}${effort}${runner} --background`
 }
 
 async function runAndReport(input: Parameters<typeof runTask>[0], deps: TaskRunCommandDeps): Promise<void> {
@@ -482,7 +506,16 @@ export async function taskRunCommand(
     const flow = flowOrExit(parsed)
     const widen = widenSurfaceOrExit(parsed)
     const effort = effortOrExit(parsed)
-    const input = { issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort }
+    const input = {
+      issue: issueN,
+      agent,
+      ...defaultedAgent(parsed),
+      model: parsed.model,
+      runner,
+      ...flow,
+      ...widen,
+      ...effort
+    }
     engineStartOrExit(input, deps)
     applyQuiet(parsed)
     if (parsed.background) {
@@ -519,7 +552,17 @@ export async function taskRunCommand(
   const flow = flowOrExit(parsed)
   const widen = widenSurfaceOrExit(parsed)
   const effort = effortOrExit(parsed)
-  const input = { tranche: trancheSlug, n, agent, model: parsed.model, runner, ...flow, ...widen, ...effort }
+  const input = {
+    tranche: trancheSlug,
+    n,
+    agent,
+    ...defaultedAgent(parsed),
+    model: parsed.model,
+    runner,
+    ...flow,
+    ...widen,
+    ...effort
+  }
   engineStartOrExit(input, deps)
   applyQuiet(parsed)
   if (parsed.background) {

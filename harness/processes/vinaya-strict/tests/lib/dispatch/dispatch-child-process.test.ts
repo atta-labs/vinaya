@@ -77,6 +77,7 @@ import {
   RESUME_VENDOR_FIXTURES,
   teeDirOf
 } from './dispatch-fixtures.js'
+import { personalCheckout } from '../personal-checkout.js'
 
 const tempDirs: string[] = []
 afterEach(() => {
@@ -2970,4 +2971,44 @@ describe('dispatchRole — effort', () => {
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('--effort takes one of low, medium, high, xhigh.')
   })
+})
+
+describe('vinaya dispatch — the personal agent', () => {
+  /** One dispatch in a checkout with a personal file; `launched` names the vendors that ran. */
+  function dispatchIn(personal: unknown, flags: string[]) {
+    const checkout = personalCheckout({ team: { dispatch: { agent: 'claude' } }, personal })
+    const binDir = mkdtempSync(join(tmpdir(), 'vinaya-personal-agent-bin-'))
+    tempDirs.push(binDir, checkout.home)
+    for (const vendor of ['claude', 'codex']) {
+      writeFakeBinary(binDir, vendor, `#!/bin/sh\ncat > /dev/null\n: > '${join(binDir, `${vendor}.ran`)}'\nexit 0\n`)
+    }
+    const promptFile = join(checkout.root, 'prompt.txt')
+    writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+    const ghDir = (checkout.env.PATH ?? '').split(':')[0]
+    const r = runFixtureDispatch(
+      ['developer', ...flags, '--prompt-file', promptFile, '--task', '9001'],
+      checkout.root,
+      checkout.home,
+      `${binDir}:${ghDir}:${pathWithoutRealVendors()}`
+    )
+    collectLaunches()
+    const launched = ['claude', 'codex'].filter((vendor) => existsSync(join(binDir, `${vendor}.ran`)))
+    const file = checkout.file
+    checkout.cleanup()
+    return { ...r, launched, file }
+  }
+
+  it('starts without a flag, and the flag still wins', () => {
+    const personal = { dispatch: { agent: 'codex' } }
+    expect(dispatchIn(personal, []).launched).toEqual(['codex'])
+    expect(dispatchIn(personal, ['--agent', 'claude']).launched).toEqual(['claude'])
+  }, 90_000)
+
+  it('ends the command before any agent when it is not valid, naming the file and the setting', () => {
+    const r = dispatchIn({ dispatch: { agent: 'gemini' } }, [])
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(r.file)
+    expect(r.stderr).toContain('dispatch.agent is not valid')
+    expect(r.launched).toEqual([])
+  }, 60_000)
 })

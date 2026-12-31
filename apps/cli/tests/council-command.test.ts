@@ -424,6 +424,33 @@ describe('vinaya council investigate', () => {
     expect(byDefault.sessions[0]?.model).toBeUndefined()
   })
 
+  test("an investigation takes the personal agent, and the flag's agent with one", async () => {
+    const file = join(repo, 'vinaya.config.local.json')
+    const saved = { VINAYA_ROLE: process.env.VINAYA_ROLE, GITHUB_ACTIONS: process.env.GITHUB_ACTIONS }
+    delete process.env.VINAYA_ROLE
+    delete process.env.GITHUB_ACTIONS
+    writeFileSync(file, JSON.stringify({ dispatch: { agent: 'codex' } }))
+    try {
+      const config = { findings: { minRuns: 2, count: 2 }, dispatch: { agent: 'claude' as const } }
+      const own = await harness({ config })
+      await runCouncil('investigate', [own.key], own.deps)
+      expect(own.sessions[0]?.agent).toBe('codex')
+
+      const flagged = await harness({ config })
+      await runCouncil('investigate', [flagged.key, '--agent', 'claude'], flagged.deps)
+      expect(flagged.sessions[0]?.agent).toBe('claude-code')
+
+      writeFileSync(file, JSON.stringify({ dispatch: { agent: 'gemini' } }))
+      const bad = await harness({ config })
+      expect(await runCouncil('investigate', [bad.key], bad.deps)).toBe(1)
+      expect(bad.err.join('')).toContain('dispatch.agent is not valid')
+      expect(bad.sessions).toEqual([])
+    } finally {
+      rmSync(file, { force: true })
+      for (const [name, value] of Object.entries(saved)) if (value !== undefined) process.env[name] = value
+    }
+  })
+
   test('council.maxRuns limits the runs read, 20 when absent', async () => {
     // Only the newest run, `b`, is handed over, so the answer cites code alone.
     const limited = await harness({

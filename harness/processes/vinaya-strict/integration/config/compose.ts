@@ -70,6 +70,12 @@ import {
   LOCAL_STOP_KEYS,
   type LocalStopKey,
   resolveLocalStop,
+  isLocalChoiceKey,
+  LOCAL_CHOICE_KEYS,
+  type LocalChoiceKey,
+  type LocalChoiceValues,
+  resolveLocalChoices,
+  type TeamList,
   resolveReleaseActor as sectionResolveReleaseActor,
   resolveReviewAgent as sectionResolveReviewAgent,
   resolveReviewModel as sectionResolveReviewModel,
@@ -480,6 +486,51 @@ export function readFactoryModeSetting(config: VinayaConfig | null, folder?: str
   return withPersonalStop('factoryMode', sectionResolveFactoryMode(config), config, folder)
 }
 
+const readTeamForChoices = (): VinayaConfig | null => loadTrustAnchorConfigStrict()
+
+/** The team's list as each reader of the default branch gave it, so the code host is asked once a process. */
+const teamLists = new WeakMap<() => VinayaConfig | null, TeamList>()
+
+function teamListOnce(load: () => VinayaConfig | null): TeamList {
+  let list = teamLists.get(load)
+  if (!list) {
+    try {
+      list = { hardSettings: sectionResolveHardSettings(load()) }
+    } catch (error) {
+      list = { unread: error instanceof Error ? error.message : String(error) }
+    }
+    teamLists.set(load, list)
+  }
+  return list
+}
+
+/**
+ * `config` with the personal values of `keys` laid over it, for the reader that starts something for the person who
+ * wrote them (`resolveLocalChoices` holds the rules); `config` itself when none counts. Only such a reader calls
+ * this: the loading of the configuration never does, so no personal value reaches a written file or a check.
+ * `readTeam` reads the default branch's configuration, asked only when the file names one of `keys`.
+ */
+export function withPersonalSettings(
+  config: VinayaConfig | null,
+  keys: readonly LocalChoiceKey[],
+  options: { folder?: string; readTeam?: () => VinayaConfig | null } = {}
+): VinayaConfig | null {
+  const own = resolveLocalChoices(keys, () => teamListOnce(options.readTeam ?? readTeamForChoices), options.folder)
+  if (!own) return config
+  const { agent, maxCapacity, reviewModel, reviewRoundLimit } = own
+  const result = { ...config } as VinayaConfig
+  if (agent !== undefined) result.dispatch = { ...result.dispatch, agent }
+  if (maxCapacity !== undefined) result.batch = { ...result.batch, maxCapacity }
+  if (reviewModel !== undefined || reviewRoundLimit !== undefined) {
+    result.planning = {
+      ...result.planning,
+      ...(reviewModel === undefined ? {} : { reviewModel: { ...result.planning?.reviewModel, ...reviewModel } }),
+      ...(reviewRoundLimit === undefined ? {} : { reviewRoundLimit })
+    }
+  }
+  return result
+}
+
 /** `loadTrustAnchorConfig` for a caller that must never block the event loop. */
 export const loadTrustAnchorConfigAsync: (
   fetcher?: () => Promise<string>,
@@ -547,6 +598,9 @@ export {
   LOCAL_OVERRIDE_FILENAME,
   LOCAL_STOP_KEYS,
   resolveLocalStop,
+  isLocalChoiceKey,
+  LOCAL_CHOICE_KEYS,
+  resolveLocalChoices,
   personalFileKeys,
   MANAGED_MANIFEST_VERSION,
   PRINCIPALS_FIX,
@@ -564,7 +618,10 @@ export type {
   BriefBuiltin,
   BriefSchema,
   BriefSection,
+  LocalChoiceKey,
+  LocalChoiceValues,
   LocalPacingOverride,
+  TeamList,
   TeamLocks,
   TrustAnchorRead,
   LogsDestination,

@@ -3081,6 +3081,26 @@ describe('vinaya doctor — the personal file and the settings the team locks', 
     expect(finding?.message).not.toContain('maxRounds')
   })
 
+  it('lists the personal choices in use, and one locked and one invalid each with its reason', async () => {
+    writeFileSync(
+      join(repo, 'vinaya.config.local.json'),
+      JSON.stringify({
+        dispatch: { agent: 'codex' },
+        batch: { maxCapacity: 0 },
+        planning: { reviewModel: { claude: 'own-model' }, reviewRoundLimit: 5 }
+      })
+    )
+    const [finding] = await diagnoseLocalOverride(repo, async () => ({
+      kind: 'config',
+      config: { hardSettings: ['planning.reviewRoundLimit'] } as never
+    }))
+    expect(finding?.severity).toBe('warn')
+    expect(finding?.message).toContain('dispatch.agent=codex')
+    expect(finding?.message).toContain('planning.reviewModel.claude=own-model')
+    expect(finding?.message).toContain('planning.reviewRoundLimit (locked by the team)')
+    expect(finding?.message).toContain('batch.maxCapacity is not valid')
+  })
+
   it('shows the values in use for a repository without a configuration file', async () => {
     const [finding] = await diagnoseLocalOverride(repo, async () => ({ kind: 'missing' }))
     expect(finding?.message).toContain('reviewPolicy.maxRounds=5')

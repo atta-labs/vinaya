@@ -135,7 +135,7 @@ import {
   taskStartRequestIdentity,
   taskToolError
 } from '@harness/kernel/tools/catalog/task-tools'
-import { loadConfig } from '@harness/workflow/integration/config/compose.js'
+import { loadConfig, withPersonalSettings } from '@harness/workflow/integration/config/compose.js'
 import { capturedStderrSize, type LaunchResult, launchDetached, waitForLiveDriver } from './detached-launch.js'
 import {
   type AgentVendor,
@@ -298,6 +298,8 @@ export type TaskStartDeps = {
   pauseDisposition: (issue: number) => PauseDisposition
   /** The agent a held run was dispatched with, from its own pause record — `null` when there is no pause record or it names none. What a CONTINUATION must be relaunched under; the loop refuses any other. */
   heldAgent: (issue: number) => AgentVendor | null
+  /** The agent the task's run recorded, held pause or checkpoint; `null` for a task with neither. */
+  recordedAgent?: (issue: number) => Promise<AgentVendor | null>
   /**
    * O1: the `task_resume` handler, to which this tool HANDS a `ruled` pause —
    * one a Principal ruling already posted authorizes. Delegating rather than
@@ -1358,7 +1360,7 @@ export function defaultLaunch(
 }
 
 function defaultAgent(): AgentVendor | null {
-  const configured = loadConfig()?.dispatch?.agent
+  const configured = withPersonalSettings(loadConfig(), ['dispatch.agent'])?.dispatch?.agent
   return configured !== undefined && isAgentVendor(configured) ? configured : null
 }
 
@@ -1401,6 +1403,11 @@ export const defaultTaskStartDeps: TaskStartDeps = {
   // one reader, so a run a ruling has already authorized reads `ruled` to both.
   pauseDisposition: (issue) => resolvePauseDisposition(issue),
   heldAgent: (issue) => defaultHeldAgent(issue),
+  recordedAgent: async (issue) => {
+    // Loaded here: task-run.ts imports modules that import this one.
+    const { recordedRunAgent } = await import('./task-run.js')
+    return recordedRunAgent(issue, runtimeDirForThisRepo())
+  },
   // Wrapped in an arrow, never referenced bare: `resume.js` reaches back here
   // through `task-status.js`, so this module can begin evaluating before
   // `defaultTaskResumeHandler` is bound — deferring the read to call time is
@@ -1512,7 +1519,12 @@ export function createTaskStartHandler(
         }
       }
 
-      const agent = deps.agent()
+      let agent: AgentVendor | null
+      try {
+        agent = deps.agent()
+      } catch (error) {
+        return refuse(taskToolError('precondition', `task_start: ${(error as Error).message}`))
+      }
       if (agent === null) {
         return refuse(
           taskToolError(
@@ -1685,7 +1697,7 @@ export function createTaskStartHandler(
         const launchAgent =
           disposition === 'resolved_resume' || disposition === 'self_resuming'
             ? (deps.heldAgent(issue) ?? agent)
-            : agent
+            : ((await deps.recordedAgent?.(issue)) ?? agent)
         let outcome: LaunchResult
         try {
           outcome = await deps.launch({ ref: target, agent: launchAgent, issue }, { requestId, caller: caller.id })

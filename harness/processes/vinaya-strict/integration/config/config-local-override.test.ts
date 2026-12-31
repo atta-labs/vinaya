@@ -13,7 +13,8 @@ import {
   readFactoryModeSetting,
   readPlanAutoApprove,
   resolveLocalPacingOverride,
-  type VinayaConfig
+  type VinayaConfig,
+  withPersonalSettings
 } from './compose.js'
 import { reviewPolicyForLoop } from '../../loops/dev-review/driver/developer-dispatch.js'
 
@@ -448,5 +449,114 @@ describe('the stops a personal file adds', () => {
     const read = async () => ({ kind: 'config' as const, config: {} as VinayaConfig })
     expect((await diagnoseLocalOverride(root, read))[0]?.message).toContain('factoryMode=false')
     expect((await diagnoseLocalOverride(worktree, read))[0]?.message).toContain('factoryMode is off here')
+  })
+})
+
+const choices = [
+  { key: 'dispatch.agent', team: 'claude', own: 'codex', bad: 'gemini', limit: true },
+  { key: 'batch.maxCapacity', team: 3, own: 7, bad: 0, limit: true },
+  {
+    key: 'planning.reviewModel',
+    team: { claude: 'team-model' },
+    own: { claude: 'own-model' },
+    bad: { claude: ' ' },
+    limit: false
+  },
+  { key: 'planning.reviewRoundLimit', team: 2, own: 5, bad: 1.5, limit: false }
+] as const
+
+describe('the choices a personal file makes', () => {
+  const nest = (key: string, value: unknown) => {
+    const [group, name] = key.split('.') as [string, string]
+    return { [group]: { [name]: value } }
+  }
+  const settingIn = (config: VinayaConfig | null, key: string) => {
+    const [group, name] = key.split('.') as [string, string]
+    return (config as Record<string, Record<string, unknown>> | null)?.[group]?.[name]
+  }
+
+  for (const { key, team, own, bad, limit } of choices) {
+    describe(key, () => {
+      const config = () => nest(key, team) as VinayaConfig
+      const read = (hardSettings: string[] = [], folder: string = root) =>
+        settingIn(
+          withPersonalSettings(config(), [key], { folder, readTeam: () => ({ hardSettings }) as VinayaConfig }),
+          key
+        )
+
+      it("is laid over the team's value, and a locked one is not", () => {
+        writeLocal(nest(key, own))
+        expect(read()).toEqual(own)
+        const lines = errorLines(() => {
+          expect(read([key])).toEqual(team)
+          expect(read([key.split('.')[0] as string])).toEqual(team)
+        })
+        expect(lines[0]).toContain(`${key}`)
+        writeLocal(nest(key, bad))
+        errorLines(() => expect(read([key])).toEqual(team))
+      })
+
+      it('names the file and the setting when the value is bad', () => {
+        writeLocal(nest(key, bad))
+        const file = join(root, 'vinaya.config.local.json')
+        expect(() => read()).toThrow(`${file}: ${key} is not valid`)
+      })
+
+      it(
+        limit
+          ? "gives the team's value to a role, a CI job and a linked worktree"
+          : 'counts for a role, a CI job and a linked worktree',
+        () => {
+          writeLocal(nest(key, own))
+          const expected = limit ? team : own
+          errorLines(() => expect(read([], worktree)).toEqual(expected))
+          for (const variable of ['VINAYA_ROLE', 'GITHUB_ACTIONS']) {
+            process.env[variable] = 'true'
+            expect(read()).toEqual(expected)
+            delete process.env[variable]
+          }
+        }
+      )
+
+      it("is not used while git tracks the file or the team's list is unread", () => {
+        writeLocal(nest(key, own))
+        const lines = errorLines(() => {
+          const unread = withPersonalSettings(config(), [key], {
+            folder: root,
+            readTeam: () => {
+              throw new Error('no network')
+            }
+          })
+          expect(settingIn(unread, key)).toEqual(team)
+          git(root, 'add', '-f', 'vinaya.config.local.json')
+          expect(read()).toEqual(team)
+        })
+        expect(lines.join('\n')).toContain('could not be read from the default branch (no network)')
+        expect(lines.join('\n')).toContain('git tracks it')
+      })
+    })
+  }
+
+  it('asks for the team’s list only when the file names a setting, and once a process', () => {
+    let asked = 0
+    const readTeam = () => {
+      asked++
+      return null
+    }
+    const laid = () => withPersonalSettings(null, ['batch.maxCapacity'], { folder: root, readTeam })
+    expect(laid()).toBeNull()
+    writeLocal({ reviewPolicy: { maxRounds: 5 }, dispatch: { agent: 'codex' } })
+    expect(laid()).toBeNull()
+    expect(asked).toBe(0)
+    writeLocal({ batch: { maxCapacity: 4 } })
+    expect(laid()?.batch?.maxCapacity).toBe(4)
+    expect(laid()?.batch?.maxCapacity).toBe(4)
+    expect(asked).toBe(1)
+  })
+
+  it('leaves the limits reader silent about them for a run, and unchanged when called with a folder alone', () => {
+    writeLocal({ dispatch: { agent: 'codex' }, reviewPolicy: { maxRounds: 5 } })
+    expect(errorLines(() => expect(runPolicy(team).maxRounds).toBe(5))).toEqual([])
+    errorLines(() => expect(resolveLocalPacingOverride(root)?.ignoredKeys).toEqual(['dispatch.agent']))
   })
 })

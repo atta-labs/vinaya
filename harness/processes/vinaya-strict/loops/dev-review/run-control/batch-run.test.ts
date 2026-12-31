@@ -54,6 +54,8 @@ import type { PlanTask } from './batch-controller'
 import { EVERY_PLAN_BATCH, markDispatchStarted, recordDispatchClaim } from './batch-record'
 import { defaultMergeStepDeps, type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
 
+import { lastJson, personalCheckout } from '../../../tests/lib/personal-checkout'
+
 const repo = { owner: 'acme', repo: 'widgets' }
 const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
 
@@ -1471,4 +1473,72 @@ describe('a recorded batch with an edge that names no Issue', () => {
     await w.run(corrected)
     expect(w.seen.started).toEqual(['1'])
   })
+})
+
+describe('a batch run: the personal ceiling', () => {
+  const RUN = JSON.stringify(join(import.meta.dir, 'batch-run'))
+  const START = JSON.stringify(join(import.meta.dir, 'batch-start'))
+  const RECORD = JSON.stringify(join(import.meta.dir, 'batch-record'))
+  const team = { batch: { maxCapacity: 3 } }
+
+  /** The real loading and the real start of a batch; says what came of it without reading any plan. */
+  function started(checkout: ReturnType<typeof personalCheckout>, capacity: number) {
+    return lastJson(
+      checkout.run(`import { runBatch } from ${RUN}
+import { startBatch } from ${START}
+let outcome = 'not started'
+try {
+  await runBatch({ tranche: 'published-plan', agent: 'codex', capacity: ${capacity} }, {
+    startBatch: async (input, deps) => {
+      const source = { snapshot: async () => { throw new Error('the capacity was accepted') } }
+      const record = await startBatch(input, { ...deps, source })
+      outcome = 'goes on with ' + record.capacity
+      throw new Error(outcome)
+    },
+    recordStart: () => {}
+  })
+} catch (error) {
+  console.log(JSON.stringify(String(error.message)))
+}
+process.exit(0)
+`)
+    ) as string
+  }
+
+  test('a ceiling above the team’s accepts more, and one below it accepts less', () => {
+    const checkout = personalCheckout({ team, personal: { batch: { maxCapacity: 6 } } })
+    try {
+      expect(started(checkout, 5)).not.toContain('exceeds the configured maximum')
+      checkout.write({ batch: { maxCapacity: 2 } })
+      expect(started(checkout, 3)).toContain('batch.maxCapacity = 2')
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
+
+  test('a batch created before the file changed goes on with its recorded capacity', () => {
+    const checkout = personalCheckout({ team, personal: { batch: { maxCapacity: 2 } } })
+    try {
+      const made = checkout.run(`import { recordBatch } from ${RECORD}
+recordBatch(${JSON.stringify(checkout.runtimeDir)}, { owner: 'acme', repo: 'widgets' }, { tranche: 'published-plan', agent: 'codex', capacity: 5 }, [])
+`)
+      expect(made.status).toBe(0)
+      expect(started(checkout, 5)).toBe('goes on with 5')
+      checkout.write({ batch: { maxCapacity: 0 } })
+      expect(started(checkout, 5)).toBe('goes on with 5')
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
+
+  test('a ceiling that is not valid ends the start, naming the file and the setting', () => {
+    const checkout = personalCheckout({ team, personal: { batch: { maxCapacity: 0 } } })
+    try {
+      const outcome = started(checkout, 1)
+      expect(outcome).toContain(checkout.file)
+      expect(outcome).toContain('batch.maxCapacity is not valid')
+    } finally {
+      checkout.cleanup()
+    }
+  }, 60_000)
 })

@@ -106,7 +106,7 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 ### Settings a personal file cannot change (`hardSettings`)
 
-`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine and can add two stops (below). `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
+`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine, chooses four more settings and can add two stops (both below). `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
 
 ```json
 {
@@ -116,7 +116,28 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 Write each name as in the file. The name of a group, such as `reviewPolicy`, locks every setting in it, and a name that is no setting is refused. Only the default branch's list counts: one in your working tree or in the personal file locks and unlocks nothing. A personal value of a locked setting is not used, and one line says the team locked it.
 
-`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, or a file git tracks. A command in a linked worktree uses no personal limit and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen does not read the list yet, so it can show a locked limit as yours.
+`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, a value that is not valid, or a file git tracks. A command in a linked worktree uses no personal limit and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen does not read the list yet, so it can show a locked limit as yours.
+
+### Choices of your own (`vinaya.config.local.json`)
+
+The personal file may also set these four, written as in the team's file:
+
+```json
+{
+  "dispatch": { "agent": "codex" },
+  "batch": { "maxCapacity": 4 },
+  "planning": { "reviewModel": { "claude": "opus" }, "reviewRoundLimit": 3 }
+}
+```
+
+| Setting | Where your value counts |
+| --- | --- |
+| `dispatch.agent` | A new task start, a dispatch and an investigation that name no agent. A run that goes on keeps the agent it recorded. |
+| `batch.maxCapacity` | A batch you start, higher or lower than the team's. A running batch keeps its number. |
+| `planning.reviewModel` | A plan's review started on this computer. |
+| `planning.reviewRoundLimit` | That review, its status, its decision and its approval. |
+
+A value the team's file would refuse ends the command and names the file and the setting. A locked setting keeps the team's value. The agent and the capacity are not used by a session with a role, a CI job or a linked worktree; the two plan review settings are. No command writes any of them into `vinaya.config.json`, and no check of a pull request reads one.
 
 ### Stops of your own (`vinaya.config.local.json`)
 

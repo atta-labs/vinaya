@@ -75,7 +75,7 @@ import {
   writeRulingFile
 } from '../tools/council/advise'
 import { chooseFinding } from '../tools/council/next'
-import { loadTrustAnchorConfigStrict } from './config/compose'
+import { loadTrustAnchorConfigStrict, type VinayaConfig, withPersonalSettings } from './config/compose'
 import { type CommitHistory, MAX_COMMITS } from '../tools/council/handed'
 import {
   type InvestigationAgent,
@@ -143,6 +143,19 @@ export type CouncilConfig = {
     advisor?: AdvisorSetting
   }
   dispatch?: { agent?: 'claude' | 'codex' }
+}
+
+/** `dispatch.agent` as it counts for the person who starts an investigation in the repository at `folder`. */
+function configuredAgent(
+  config: CouncilConfig | undefined,
+  folder: string | null | undefined,
+  readTeam: () => CouncilConfig | null
+): AgentFlag | undefined {
+  const own = withPersonalSettings((config ?? null) as VinayaConfig | null, ['dispatch.agent'], {
+    ...(folder ? { folder } : {}),
+    readTeam: readTeam as () => VinayaConfig | null
+  })
+  return own?.dispatch?.agent
 }
 
 export type CouncilDeps = {
@@ -350,7 +363,13 @@ async function investigate(args: readonly string[], deps: CouncilDeps): Promise<
 
   const prepared = await prepareSession(live, deps)
   if (prepared === null) return 1
-  const agentFlag: AgentFlag = flags.agent ?? config?.dispatch?.agent ?? 'claude'
+  let agentFlag: AgentFlag
+  try {
+    agentFlag = flags.agent ?? configuredAgent(config, live.place.repoRoot, deps.trustedConfig) ?? 'claude'
+  } catch (error) {
+    deps.stderr(`vinaya council: ${(error as Error).message}\n`)
+    return 1
+  }
   const outcome = await runSession(found, live, prepared, config, deps, {
     agent: AGENT_OF[agentFlag],
     ...(flags.model === undefined ? {} : { model: flags.model })

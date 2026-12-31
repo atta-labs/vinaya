@@ -43,7 +43,7 @@ import {
   runTaskEngine,
   type EngineRunnerDeps
 } from './task-run-engine.js'
-import { type AgentVendor, type DispatchEffort, terminateChildWithGrace } from '../dispatch/dispatch.js'
+import { type AgentVendor, type DispatchEffort, isAgentVendor, terminateChildWithGrace } from '../dispatch/dispatch.js'
 import {
   developerBranchFor as realDeveloperBranchFor,
   findOpenPrForBranch as realFindOpenPrForBranch
@@ -155,6 +155,8 @@ export function isAlreadyDispatchedError(err: unknown): boolean {
  */
 export type RunTaskInput = ({ tranche: string; n: number } | { issue: number }) & {
   agent: AgentVendor
+  /** `agent` is the configured default, not one the command named: a run that goes on keeps its recorded agent. */
+  agentDefaulted?: boolean
   model?: string
   /**
    * `--effort <level>`: the reasoning effort every agent turn of the run is launched with. Absent, a fresh run takes
@@ -263,6 +265,8 @@ export type RunTaskDeps = {
   recordRunner?: (issue: number, runner: TaskRunner) => void
   /** Why the task cannot run — its record names the removed runner — or null when it can. The record is only read. */
   removedRunnerRefusalReason?: (issue: number) => RemovedRunnerRefusalReason | null
+  /** The agent the task's run recorded, or `null` when it recorded none. */
+  recordedAgent?: (issue: number) => Promise<AgentVendor | null>
   /** The widen-surface continuation's own seams, read only when `RunTaskInput.widenSurface` is given; absent, the real ones. */
   widen?: WidenSurfaceDeps
   /**
@@ -313,6 +317,20 @@ async function realCancelledCheckpoint(issue: number): Promise<{ consumedAt: str
   // Loaded here: start.ts imports modules that import this one.
   const { heldPauseResolution } = await import('./start.js')
   return cancelledCheckpointIn(heldPauseResolution(issue), engineRunDirectory(issue))
+}
+
+/**
+ * The agent the task's run goes on with: the one its held pause records, else its newest checkpoint's, else the one a
+ * continued pause recorded. `null` for a task that has neither.
+ */
+export async function recordedRunAgent(issue: number, root: string = runtimeDir()): Promise<AgentVendor | null> {
+  const pause = readPauseState(root, issue)
+  const paused = pause?.agent !== undefined && isAgentVendor(pause.agent) ? pause.agent : null
+  if (paused !== null && pause?.continuedAt === undefined) return paused
+  // Loaded here: task-continue.ts imports modules that import this one.
+  const { readRecordedRun } = await import('./task-continue.js')
+  const { agent } = await readRecordedRun(root, issue)
+  return agent !== undefined && isAgentVendor(agent) ? agent : paused
 }
 
 /**
@@ -446,6 +464,7 @@ export const defaultRunTaskDeps: RunTaskDeps = {
   assignIssue: (issue) => realAssignIssueAtRunStart(issue),
   recordRunner: recordTaskRunner,
   removedRunnerRefusalReason: (issue) => removedRunnerRefusalReason(issue),
+  recordedAgent: (issue) => recordedRunAgent(issue),
   widen: defaultWidenSurfaceDeps,
   cancelledCheckpoint: realCancelledCheckpoint,
   checkReadiness: realCheckTaskDispatchReadiness,
@@ -562,7 +581,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // classification is already true for this process and for every child that
   // inherits its environment.
   markProcessUnattended()
-  const { agent, model: explicitModel, effort } = input
+  const { model: explicitModel, effort } = input
   const taskLabel = taskLabelFor(input)
   // Read before the preparation, which already freezes the brief on the Issue or widens its Surface.
   const pause = deps.hostPause?.() ?? null
@@ -578,6 +597,8 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // anything is written, and the record is left as it is.
   const removed = deps.removedRunnerRefusalReason?.(issue) ?? null
   if (removed !== null) throw new RemovedRunnerRefusedError(removed)
+
+  const agent = (input.agentDefaulted ? await deps.recordedAgent?.(issue) : null) ?? input.agent
 
   // O1: resolved once, right after the Issue number is known and before
   // anything else — logged as the very first line THIS invocation prints,

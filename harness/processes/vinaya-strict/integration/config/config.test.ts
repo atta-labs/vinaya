@@ -2271,3 +2271,26 @@ describe("commits: a project's own commit format", () => {
     expect(message).toContain('72')
   })
 })
+
+describe('the general loading of the configuration and a personal file', () => {
+  it('reads the same with and without one', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'general-loading-')))
+    const before = process.cwd()
+    const own = { dispatch: { agent: 'codex' }, batch: { maxCapacity: 9 }, planning: { reviewRoundLimit: 7 } }
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo })
+      writeFileSync(
+        join(repo, 'vinaya.config.json'),
+        JSON.stringify({ dispatch: { agent: 'claude' }, batch: { maxCapacity: 2 } })
+      )
+      process.chdir(repo)
+      const without = [loadConfigCheckedStatic('repo-local'), readRepoCiSetup(repo)]
+      writeFileSync(join(repo, 'vinaya.config.local.json'), JSON.stringify(own))
+      expect([loadConfigCheckedStatic('repo-local'), readRepoCiSetup(repo)]).toEqual(without)
+      expect(without[0]).toMatchObject({ config: { dispatch: { agent: 'claude' }, batch: { maxCapacity: 2 } } })
+    } finally {
+      process.chdir(before)
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+})

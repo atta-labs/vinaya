@@ -21,7 +21,11 @@ import { repoRoot } from '@harness/kernel/connectors/git/diff-evidence'
 import { syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { processLocalCopyPlace } from '@harness/kernel/log/log-sink'
 import { isSafeRepoSegment, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
-import { loadConfigChecked } from '@harness/workflow/integration/config/compose'
+import {
+  loadConfigChecked,
+  type VinayaConfig,
+  withPersonalSettings
+} from '@harness/workflow/integration/config/compose'
 import { readIssueTitles } from '@harness/workflow/tools/plan-draft/check'
 import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 import { DISPATCH_EFFORT_LEVELS, DISPATCH_EFFORT_REFUSAL } from '../dispatch/dispatch'
@@ -293,6 +297,11 @@ export type QueueDryRunHooks = {
   maxCapacity?: number | undefined
 }
 
+/** The ceiling of a batch started on this computer: the personal file's where one counts, else the checkout's. */
+function batchCeiling(config: VinayaConfig | null): number | undefined {
+  return withPersonalSettings(config, ['batch.maxCapacity'])?.batch?.maxCapacity
+}
+
 /**
  * Print which task of every published plan would start next. It reads only: it starts nothing, merges nothing,
  * posts nothing and writes no batch record.
@@ -305,7 +314,7 @@ export async function runQueueDryRun(input: { capacity?: number }, hooks: QueueD
     const repo = await resolveBatchRepo()
     const loaded = loadConfigChecked('repo-local')
     if (!loaded.ok) throw new Error(`${loaded.path}: ${loaded.error}`)
-    maxCapacity = loaded.config?.batch?.maxCapacity
+    maxCapacity = batchCeiling(loaded.config)
     const runtimeDir = await runtimeDirForRepoAsync(repo)
     deps = {
       reads: defaultBatchReadDeps({ runtimeDir, repo }),
@@ -472,7 +481,14 @@ export async function runBatch(
         log = openLog(id)
         log?.batch.started({ tranche: input.tranche, batchId: id })
       }
-      const maxCapacity = loaded.config?.batch?.maxCapacity
+      let maxCapacity: number | undefined
+      try {
+        maxCapacity = batchCeiling(loaded.config)
+      } catch (error) {
+        // A batch that already runs keeps its own number, so a ceiling that cannot be read is not its concern.
+        if (readUnfinishedBatch(runtimeDir, { batch: input.tranche, repo }) === null) throw error
+        maxCapacity = loaded.config?.batch?.maxCapacity
+      }
       const checkout = { repo, runtimeDir }
       const start = () =>
         (hooks.startBatch ?? startBatch)(

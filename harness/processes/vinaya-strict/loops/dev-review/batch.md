@@ -25,13 +25,20 @@ included. The log file is private to the user and lives in the batch's runtime
 folder.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const DEFAULT_BATCH_CAPACITY = 1 -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:const maxCapacity = loaded.config?.batch?.maxCapacity -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:return withPersonalSettings(config, ['batch.maxCapacity'])?.batch?.maxCapacity -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:loadConfigChecked('repo-local') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:VINAYA_REPO does not match the checkout origin -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (capacityError) throw new Error(capacityError) -->
 `--capacity` defaults to one. `batch.maxCapacity` in the repository's `vinaya.config.json` also
 defaults to one. A new batch request above that maximum is refused with the
 configured value. Start from the target repository's checkout.
+
+`batch.maxCapacity` in your own `vinaya.config.local.json` is the ceiling for a
+batch you start on that computer, higher or lower than the team's, unless
+`hardSettings` locks it. A value the team's file would refuse ends the start,
+naming the file and the setting. A batch that already runs keeps the number it
+started with, whatever the file says later. A session with a role, a CI job and
+a linked worktree use the team's ceiling, as with the personal limits.
 
 ## Plan validation
 
