@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { globToRegex } from '@harness/kernel/gates/glob-to-regex.js'
 import {
   CODE_REVIEW_SEVERITY_ORDER,
   DEFAULT_READY_PUSH_TIMEOUT_MINUTES,
@@ -295,13 +294,30 @@ export type RiskyChange = z.infer<typeof RiskyChangeSchema>
 export function riskyPathMatcher(path: string): (file: string) => boolean {
   const name = path.replace(/\/$/, '')
   if (name.includes('*')) {
-    // A whole `**/` segment also matches zero directories.
-    const source = name
-      .split(/(?<=^|\/)\*\*\//)
-      .map((segment) => globToRegex(segment).source.slice(1, -1))
-      .join('(?:[^/]+/)*')
-    const pattern = new RegExp(`^${source}$`, 's')
-    return (file) => pattern.test(file)
+    const tokens = name.match(/(?<=^|\/)\*\*\/|\*\*|[\s\S]/g) ?? []
+    return (file) => {
+      // Each row marks the filename prefixes matched so far, in linear time per token.
+      let previous = new Uint8Array(file.length + 1)
+      let next = new Uint8Array(file.length + 1)
+      previous[0] = 1
+      for (const token of tokens) {
+        next[0] = token.startsWith('*') ? previous[0]! : 0
+        let directory = 0
+        for (let i = 1; i <= file.length; i++) {
+          const char = file[i - 1]
+          if (token === '**/') {
+            directory |= previous[i - 1]!
+            next[i] = previous[i]! | (char === '/' ? directory : 0)
+          } else if (token === '*' || token === '**') {
+            next[i] = previous[i]! | (token === '**' || char !== '/' ? next[i - 1]! : 0)
+          } else {
+            next[i] = char === token ? previous[i - 1]! : 0
+          }
+        }
+        ;[previous, next] = [next, previous]
+      }
+      return previous[file.length] === 1
+    }
   }
   return (file) => (path === name && file === name) || file.startsWith(`${name}/`)
 }

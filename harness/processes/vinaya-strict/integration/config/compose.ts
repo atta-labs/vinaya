@@ -370,9 +370,20 @@ export function loadTrustAnchorConfigStrict(
   })
   const problems: string[] = []
   const config = loader.parseTrustAnchorContent(content, (why) => problems.push(why))
+  if (problems.includes('it did not satisfy the config schema')) {
+    const parsed = VinayaConfigSchema.safeParse(JSON.parse(Buffer.from(content, 'base64').toString('utf8')))
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map(({ path }) => path.join('.') || '(root)'))]
+      throw new Error(
+        `the default branch's configuration cannot be used: it did not satisfy the config schema (${fields.join(', ')})`
+      )
+    }
+  }
   if (problems.length > 0) throw new Error(`the default branch's configuration cannot be used: ${problems.join('; ')}`)
   return config
 }
+
+export const fetchDefaultTrustAnchorConfig: TrustAnchorFetcher = loader.fetchTrustAnchorConfig
 
 /**
  * `planning.autoApprove` as the default branch's configuration declares it, never the checkout's. A configuration

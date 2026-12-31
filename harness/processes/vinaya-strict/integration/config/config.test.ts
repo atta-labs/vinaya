@@ -715,6 +715,11 @@ describe('loadTrustAnchorConfig — trust-anchor resolution (security)', () => {
     expect(loadTrustAnchorConfig(() => b64({ factoryMode: true, riskyChanges }))?.riskyChanges).toEqual(riskyChanges)
   })
 
+  it('names the unusable field of a riskyChanges entry when the default branch is read strictly', () => {
+    const riskyChanges = [{ name: 'Billing', paths: ['src/payments'], person: 'not a login' }]
+    expect(() => loadTrustAnchorConfigStrict(() => b64({ riskyChanges }))).toThrow('riskyChanges.0.person')
+  })
+
   it('round 3 regression: a PR that rewrites the LOCAL origin/main ref cannot influence the result — no local git is consulted at all', () => {
     // Build the exact attack: a real repo whose local `origin/main` has been
     // repointed at attacker content — which is precisely what the previous

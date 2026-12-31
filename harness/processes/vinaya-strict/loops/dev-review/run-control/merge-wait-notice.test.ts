@@ -399,6 +399,33 @@ describe('the merge notice bounds its calls to the code host', () => {
     }
   })
 
+  test("the viewer's own comment counts for a request to merge, and for no other comment without a Principal", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'merge-notice-viewer-'))
+    const path = process.env.PATH
+    const marker = `<!-- vinaya:risky-merge head=${HEAD} person=octocat -->`
+    try {
+      const gh = join(dir, 'gh')
+      const author = { login: 'vinaya-account' }
+      const payload = JSON.stringify({
+        comments: [`${marker}\nPosted`, `${MERGE_WAIT_MARKER}\ntext\n`].map((body) => ({
+          body,
+          author,
+          viewerDidAuthor: true
+        }))
+      })
+      writeFileSync(gh, `#!/bin/sh\nprintf '%s' '${payload.replaceAll("'", "'\\''")}'\n`)
+      chmodSync(gh, 0o755)
+      process.env.PATH = `${dir}:${path}`
+      const deps = defaultMergeWaitNoticeDeps({ owner: 'acme', repo: 'widgets' })
+      expect(deps.findRiskyComment?.(77, marker, ['trusted'])).toBe('there')
+      expect(deps.findComment(77, MERGE_WAIT_MARKER, 'text', ['trusted'])).toBe('absent')
+      expect(deps.findComment(77, MERGE_WAIT_MARKER, 'text', ['vinaya-account'])).toBe('there')
+    } finally {
+      process.env.PATH = path
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('a gh that never answers is given up on', () => {
     const dir = mkdtempSync(join(tmpdir(), 'merge-notice-gh-'))
     const path = process.env.PATH

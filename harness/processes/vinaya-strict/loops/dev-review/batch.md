@@ -915,12 +915,16 @@ its old path. A change to `vinaya.config.json` waits for the people on the list
 whenever it has entries. If the changed files of the published head cannot be
 read, the merge waits and the next tick tries again. Unrelated tasks continue,
 and dependent tasks can start once the batch reads the pull request as merged.
-Before merging a change beside the list, Vinaya reads the pull request's base
-branch and its commit again. If either changed or cannot be read, the merge
-waits and the next tick inspects the pull request again. GitHub's merge call
-still checks the published head only. A short window remains after the final
-read in which someone with permission to edit the repository's pull requests
-can change the base before GitHub merges.
+Right before a merge, with factory mode on, Vinaya checks two things again, in
+one read. The default branch's `vinaya.config.json` must be the one the list was
+read from, also when that list was empty. While the list holds an entry, the
+pull request's base branch and that branch's newest commit must be the ones the
+changed files were compared against. If something differs or cannot be read, the
+merge waits and the next tick inspects the pull request again. The same holds
+before a comment says that Vinaya merges by itself. GitHub's merge call still
+checks the published head only. A short window remains after the last read in
+which someone with permission to edit the repository's pull requests can change
+the base before GitHub merges.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (input.isReleasePr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:branch === CHANGESET_RELEASE_BRANCH && -->
@@ -928,7 +932,8 @@ can change the base before GitHub merges.
 While this computer is paused nothing is merged. The merge step reads the pause
 after it has read the pull request, right before the merge call, and answers
 that the pull request is not mergeable yet, with the pause as the reason. The
-first tick after the lift merges it.
+first tick after the lift merges it, unless it touches a listed part: that one
+still waits for a person.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:notice: createMergeWaitNotice(defaultMergeWaitNoticeDeps(repo)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_LIMIT_MS = 5 * 60_000 -->

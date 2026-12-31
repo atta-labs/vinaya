@@ -551,6 +551,55 @@ describe('stepMerge', () => {
       expect(await step()).toEqual({ kind: 'merged', head })
     }))
 
+  test.each([
+    ['holds no entry', [] as typeof riskyChanges],
+    ['holds an entry', riskyChanges]
+  ])(
+    'a default-branch configuration that changes during inspection holds the merge when the list %s',
+    async (_, list) => {
+      const read = 'c'.repeat(40)
+      const base = { ref: 'main', oid: MOVED }
+      const { deps, state } = fakeDeps({
+        readReading: () => reading({ baseRef: 'main' }),
+        readRiskyChanges: () => list,
+        readChangedFiles: () => ({ baseOid: MOVED, files: ['outside.ts'] }),
+        readPolicyRevision: () => read
+      })
+      for (const [binding, reason] of [
+        [{ policy: 'd'.repeat(40), base }, 'configuration changed during inspection'],
+        [null, 'configuration revision could not be read']
+      ] as const) {
+        deps.readMergeBinding = () => binding
+        const outcome = await stepMerge(deps, 'plan', { id: '5' }, 77)
+        expect(outcome.kind).toBe('waiting')
+        expect(describeMergeOutcome(outcome)).toContain(reason)
+        expect(state.merged).toEqual([])
+      }
+      deps.readMergeBinding = () => ({ policy: read, base })
+      expect(await stepMerge(deps, 'plan', { id: '5' }, 77)).toEqual({ kind: 'merged', head: HEAD })
+    }
+  )
+
+  test('a carried verdict is read from the checkout only while no part is listed', async () => {
+    for (const [factory, list, fromCheckout] of [
+      [true, [], true],
+      [false, riskyChanges, true],
+      [true, riskyChanges, false]
+    ] as const) {
+      const asked: (boolean | undefined)[] = []
+      const { deps } = fakeDeps({
+        readFactoryMode: () => factory,
+        readRiskyChanges: () => list,
+        readReading: (_pr, _principals, value) => {
+          asked.push(value?.())
+          return reading()
+        }
+      })
+      await stepMerge(deps, 'plan', { id: '5' }, 77)
+      expect(asked).toEqual([fromCheckout])
+    }
+  })
+
   test('green checks classify only the matching published head', () => {
     const { deps } = fakeDeps({ readPublishedHead: () => MOVED })
     const stale = inspectMerge(deps, 'plan', { id: '5' }, 77, false)
@@ -685,25 +734,68 @@ describe('factory mode source', () => {
   test('the default policy, published branch and last base read address the merge repository', () => {
     const dir = mkdtempSync(join(tmpdir(), 'merge-policy-gh-'))
     const savedPath = process.env.PATH
+    const revision = 'c'.repeat(40)
+    const content = b64({ factoryMode: true, principals: PRINCIPALS })
+    // The live tip of the base branch, which the pull request's own `base.sha` can lag.
+    const binding = JSON.stringify({
+      data: {
+        repository: {
+          object: { oid: revision },
+          pullRequest: { baseRefName: 'main', baseRef: { target: { oid: MOVED } } }
+        }
+      }
+    })
     try {
       const gh = join(dir, 'gh')
       writeFileSync(
         gh,
         `#!/bin/sh\ncase "$4" in\n` +
-          `repos/acme/widgets/contents/vinaya.config.json) printf '%s' '${b64({ factoryMode: true, principals: PRINCIPALS })}' ;;\n` +
+          `repos/acme/widgets/contents/vinaya.config.json) if [ "$6" = .content ]; then printf '%s' '${content}'; ` +
+          `else printf '%s\\t%s' '${revision}' '${content}'; fi ;;\n` +
           `repos/acme/widgets/git/ref/heads/task/plan/5) printf '%s' '${HEAD}' ;;\n` +
-          `repos/acme/widgets/pulls/77) printf 'main\\t%s' '${MOVED}' ;;\n` +
+          `graphql) case "$*" in *owner=acme*repo=widgets*pr=77*) printf '%s' '${binding}' ;; *) exit 1 ;; esac ;;\n` +
           '*) exit 1 ;;\nesac\n'
       )
       chmodSync(gh, 0o755)
       process.env.PATH = `${dir}:${savedPath}`
       const deps = defaultMergeStepDeps(repo)
       expect(deps.readFactoryMode()).toBe(true)
+      expect(deps.readPolicyRevision?.()).toBe(revision)
       expect(deps.readPrincipals()).toEqual(PRINCIPALS)
       expect(deps.readPublishedHead(BRANCH)).toBe(HEAD)
       expect(deps.readPrBase?.(77)).toEqual({ ref: 'main', oid: MOVED })
+      expect(deps.readMergeBinding?.(77)).toEqual({ policy: revision, base: { ref: 'main', oid: MOVED } })
     } finally {
       process.env.PATH = savedPath
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('the guarded CI probe supplies the configuration, with no call to the code host', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'merge-probe-'))
+    const cwd = process.cwd()
+    const names = ['GITHUB_ACTIONS', 'GH_TOKEN', 'GITHUB_TOKEN', 'VINAYA_CI_CONFIG_PROBE_REF'] as const
+    const saved = names.map((name) => [name, process.env[name]] as const)
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
+      git('init', '-q')
+      writeFileSync(join(dir, 'vinaya.config.json'), JSON.stringify({ factoryMode: true }))
+      git('add', '.')
+      git('-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-qm', 'candidate')
+      process.chdir(dir)
+      Object.assign(process.env, {
+        GITHUB_ACTIONS: 'true',
+        GH_TOKEN: '',
+        GITHUB_TOKEN: '',
+        VINAYA_CI_CONFIG_PROBE_REF: 'HEAD'
+      })
+      expect(defaultMergeStepDeps(repo).readFactoryMode()).toBe(true)
+    } finally {
+      process.chdir(cwd)
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
       rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -2383,6 +2475,23 @@ describe('a blocked approved change reaches a person', () => {
     expect(describeMergeOutcome(await run(0))).not.toContain('could not be read')
     expect(said.comments[0]).toContain('@octocat, please merge')
     expect(said.asked).toEqual([])
+  })
+
+  test('posts no promise of an automatic merge for a base that changed after the path read', async () => {
+    let base = { ref: 'retargeted', oid: MOVED }
+    const { said, run } = noticeWorld({
+      readReading: () => ({ ...openItem(), baseRef: 'main' }),
+      readRiskyChanges: () => [{ name: 'Payments', paths: ['payments'], person: 'octocat' }],
+      readChangedFiles: () => ({ baseOid: MOVED, files: ['outside.ts'] }),
+      readPrBase: () => base
+    })
+    expect(describeMergeOutcome(await run(6))).toContain('the pull request base changed')
+    expect(said.comments).toEqual([])
+    expect(said.asked).toEqual([])
+    base = { ref: 'main', oid: MOVED }
+    await run(0)
+    expect(said.comments).toHaveLength(1)
+    expect(said.comments[0]).toContain('merges by itself')
   })
 
   test('a rerun recheck discovering a listed ready change hands the refreshed outcome to the notice', async () => {

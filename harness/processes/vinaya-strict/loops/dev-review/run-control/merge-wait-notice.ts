@@ -47,10 +47,11 @@ export type MergeNoticeSeen = {
   refusedHead?: string
   /** Resolve paths only if a comment about another wait is about to be posted. */
   readRisk?: () => RiskyTouch[] | null
+  beforeOrdinaryNotice?: () => string | null
   principals?: readonly string[]
 }
 
-export type MergeWaitNotice = (seen: MergeNoticeSeen) => void | 'changed_files_unreadable'
+export type MergeWaitNotice = (seen: MergeNoticeSeen) => void | 'changed_files_unreadable' | { reason: string }
 
 export type MergeWaitNoticeDeps = {
   now: () => number
@@ -77,7 +78,12 @@ export function defaultMergeWaitNoticeDeps(
   timeoutMs: number = GH_TIMEOUT_MS
 ): MergeWaitNoticeDeps {
   const ref = (pr: number) => `https://github.com/${repo.owner}/${repo.repo}/pull/${pr}`
-  const find = (pr: number, principals: readonly string[], matches: (body: string) => boolean) => {
+  const find = (
+    pr: number,
+    principals: readonly string[],
+    matches: (body: string) => boolean,
+    acceptViewer = false
+  ) => {
     try {
       const raw = execFileSync('gh', ['pr', 'view', ref(pr), '--json', 'comments'], {
         encoding: 'utf8',
@@ -97,7 +103,7 @@ export function defaultMergeWaitNoticeDeps(
       return comments.some(
         (comment) =>
           matches(comment.body) &&
-          (comment.viewerDidAuthor === true || isPrincipal(comment.author?.login ?? null, trusted))
+          ((acceptViewer && comment.viewerDidAuthor === true) || isPrincipal(comment.author?.login ?? null, trusted))
       )
         ? 'there'
         : 'absent'
@@ -110,7 +116,7 @@ export function defaultMergeWaitNoticeDeps(
     findComment: (pr, marker, body, principals = []) =>
       find(pr, principals, (text) => text === markedCommentBody(marker, body)),
     findRiskyComment: (pr, marker, principals = []) =>
-      find(pr, principals, (body) => body.split('\n', 1)[0] === marker),
+      find(pr, principals, (body) => body.split('\n', 1)[0] === marker, true),
     postComment: (pr, marker, body) => {
       postMarkedCommentOrThrow('pr', ref(pr), marker, body, timeoutMs)
     },
@@ -306,6 +312,8 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps): MergeWaitNotic
       wait.told = true
       return
     }
+    const reason = seen.beforeOrdinaryNotice?.()
+    if (reason) return { reason }
     if (!attempt('the merge comment could not be posted', pr, () => deps.postComment(pr, MERGE_WAIT_MARKER, body)))
       return
     wait.told = true

@@ -9,6 +9,7 @@ import {
   resolveGateCutovers,
   resolveReleaseActor,
   resolveReviewPolicy,
+  riskyPathMatcher,
   VINAYA_CONFIG_SECTION,
   VINAYA_GLOBAL_ONLY_KEYS
 } from '../../integration/config/vinaya-config-section'
@@ -62,6 +63,27 @@ describe("Vinaya's configuration section", () => {
       expect(parsed.success).toBe(false)
       if (!parsed.success) expect(parsed.error.issues.every(({ path }) => path[0] === 'riskyChanges')).toBe(true)
     }
+  })
+
+  test.each([
+    ['src', ['src', 'src/a.ts', 'src/a/b.ts'], ['src-old/a.ts', 'Src/a.ts']],
+    ['src/', ['src/a.ts'], ['src']],
+    ['src/*.ts', ['src/a.ts', 'src/.ts'], ['src/a/b.ts', 'src/a.tsx']],
+    ['src/**', ['src/a.ts', 'src/a/b.ts'], ['lib/a.ts']],
+    ['**/*.json', ['a.json', 'a/b/c.json'], ['a.jsonc']],
+    ['a/**/b', ['a/b', 'a/x/y/b'], ['a/xb', 'ab']],
+    ['a[1]?.(x)*', ['a[1]?.(x)y'], ['a1.(x)y']]
+  ])('the listed path %s matches what it names and nothing else', (path, matching, other) => {
+    const matches = riskyPathMatcher(path)
+    expect(matching.filter((file) => !matches(file))).toEqual([])
+    expect(other.filter(matches)).toEqual([])
+  })
+
+  test('many overlapping wildcards cost a bounded time on a long file name', () => {
+    const matches = riskyPathMatcher(`${'*a'.repeat(30)}b`)
+    const started = performance.now()
+    expect(matches('a'.repeat(4000))).toBe(false)
+    expect(performance.now() - started).toBeLessThan(5000)
   })
 
   test('owns exactly its keys, and the composition places every kernel and section key once', () => {
