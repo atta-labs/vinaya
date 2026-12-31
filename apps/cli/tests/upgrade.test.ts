@@ -1722,3 +1722,57 @@ describe('vinaya upgrade — the short form, --diff and the next steps', () => {
     expect(out).not.toContain('git add')
   })
 })
+
+describe('vinaya upgrade — the printed commit command in a project with its own commit format', () => {
+  const COMMIT_MSG_HOOK = join(import.meta.dir, '../../../harness/processes/vinaya-strict/gates/bin/commit-msg.ts')
+  const env = () => ({ ...stripVinayaEnv(), HOME: root, GIT_CONFIG_GLOBAL: '/dev/null' })
+  const run = (command: string, args: string[]) =>
+    spawnSyncBudgeted(command, args, { cwd: root, env: env(), encoding: 'utf-8' })
+
+  /** Installs, declares the format, makes something stale and returns the next steps the upgrade prints. */
+  async function upgradeWith(commits: { pattern: string; template: string }): Promise<string> {
+    await captureStdout(() => runInit(['--yes'], initDeps()))
+    const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify({ ...cfg, commits }, null, 2)}\n`)
+    writeFileSync(join(root, CHECKS_WORKFLOW_PATH), 'name: hand-edited\n')
+    const out = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+    return out.slice(out.indexOf('What you do next, in order:'))
+  }
+  const commitCommand = (steps: string) => (/^ *(git commit.*)$/m.exec(steps)?.[1] ?? '') as string
+
+  /** Runs the printed command in a real shell, then the real commit check on the message git recorded. */
+  function commitAsPrinted(command: string): { subject: string; check: number | null } {
+    run('git', ['init', '--quiet'])
+    run('git', ['config', 'user.email', 'test@example.com'])
+    run('git', ['config', 'user.name', 'Test'])
+    run('git', ['add', 'README.md'])
+    expect(run('/bin/sh', ['-c', command]).status).toBe(0)
+    const subject = run('git', ['log', '-1', '--format=%s']).stdout.replace(/\n$/, '')
+    const message = join(root, 'message')
+    writeFileSync(message, `${subject}\n`)
+    return { subject, check: run('bun', [COMMIT_MSG_HOOK, message]).status }
+  }
+
+  it('prints a message that passes the real commit check', async () => {
+    const steps = await upgradeWith({ pattern: '^(chore|fix|feat): .+', template: 'chore: {summary}' })
+    expect(commitAsPrinted(commitCommand(steps))).toEqual({ subject: 'chore: Upgrade vinaya', check: 0 })
+  })
+
+  it('prints no message when none would be accepted, and names the format with its example', async () => {
+    const pattern = '^chore: (Regenerate|Put back|Settle) '
+    const steps = await upgradeWith({ pattern, template: 'chore: {summary}' })
+    expect(commitCommand(steps)).toBe('git commit')
+    expect(steps).not.toContain('Upgrade vinaya"')
+    expect(steps).toContain('Write the first line of this commit yourself')
+    expect(steps).toContain(`the pattern \`${pattern}\``)
+    expect(steps).toContain('such as `chore: Regenerate controller-generated outputs`')
+  })
+
+  it('is recorded by git exactly when the template holds quotes, a dollar sign and a backtick', async () => {
+    const steps = await upgradeWith({ pattern: '^chore: .+', template: 'chore: it\'s "$HOME" `date` {summary}' })
+    expect(commitAsPrinted(commitCommand(steps))).toEqual({
+      subject: 'chore: it\'s "$HOME" `date` Upgrade vinaya',
+      check: 0
+    })
+  })
+})

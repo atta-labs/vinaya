@@ -14,6 +14,8 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { parse } from 'yaml'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { checkForgeTitle } from '@harness/workflow/tools/task-contract/brief-validation'
 import { LABELS } from '@harness/workflow/tools/task-contract/forge/labels'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry'
 import { VERDICT_MARKER_SOURCE } from '@harness/workflow/tools/task-contract/verdict-extraction'
@@ -3761,5 +3763,75 @@ describe('the Log hooks: launch shape (published pinned launch vs Log SDK source
       expect(commandsFor(codex, event)).toEqual([`bun ${LOG_SDK_SOURCE_BIN} hook codex`])
     }
     expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).not.toContain('npx')
+  })
+})
+
+describe('the printed commit command in a project with its own commit format', () => {
+  const COMMIT_MSG_HOOK = join(import.meta.dir, '../../../harness/processes/vinaya-strict/gates/bin/commit-msg.ts')
+  const SMALL_TYPES = { pattern: '^(chore|fix|feat): .+', template: 'chore: {summary}' }
+  // Accepts every line Vinaya writes during a task run, and neither of the two install summaries.
+  const LOOP_ONLY = { pattern: '^chore: (Regenerate|Put back|Settle) ', template: 'chore: {summary}' }
+
+  const declare = (commits: { pattern: string; template: string }) =>
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify({ commits }, null, 2)}\n`)
+  const nextSteps = (out: string) => out.slice(out.indexOf('What you do next, in order:'))
+  const commitCommand = (out: string) => (/^ *(git commit.*)$/m.exec(nextSteps(out))?.[1] ?? '') as string
+  const env = () => ({ ...stripVinayaEnv(), HOME: root, GIT_CONFIG_GLOBAL: '/dev/null' })
+  const run = (command: string, args: string[]) =>
+    spawnSyncBudgeted(command, args, { cwd: root, env: env(), encoding: 'utf-8' })
+
+  /** Runs the printed command in a real shell, then the real commit check on the message git recorded. */
+  function commitAsPrinted(command: string): { subject: string; check: number | null } {
+    run('git', ['init', '--quiet'])
+    run('git', ['config', 'user.email', 'test@example.com'])
+    run('git', ['config', 'user.name', 'Test'])
+    run('git', ['add', 'README.md'])
+    expect(run('/bin/sh', ['-c', command]).status).toBe(0)
+    const subject = run('git', ['log', '-1', '--format=%s']).stdout.replace(/\n$/, '')
+    const message = join(root, 'message')
+    writeFileSync(message, `${subject}\n`)
+    return { subject, check: run('bun', [COMMIT_MSG_HOOK, message]).status }
+  }
+
+  it.each([[['--yes']], [['--dry-run']]])('under %p the message passes the real commit check', async (args) => {
+    declare(SMALL_TYPES)
+    const out = await captureStdout(() => runInit(args, makeDeps()))
+    expect(commitAsPrinted(commitCommand(out))).toEqual({ subject: 'chore: Install vinaya', check: 0 })
+  })
+
+  it('prints no message when none would be accepted, and names the format with its example', async () => {
+    declare(LOOP_ONLY)
+    const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    expect(commitCommand(out)).toBe('git commit')
+    const steps = nextSteps(out)
+    expect(steps).not.toContain('git commit -m')
+    expect(steps).toContain('Write the first line of this commit yourself')
+    expect(steps).toContain(`the pattern \`${LOOP_ONLY.pattern}\``)
+    expect(steps).toContain('such as `chore: Regenerate controller-generated outputs`')
+  })
+
+  it('is recorded by git exactly when the template holds quotes, a dollar sign and a backtick', async () => {
+    declare({ pattern: '^chore: .+', template: 'chore: it\'s "$HOME" `date` {summary}' })
+    const out = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    expect(commitAsPrinted(commitCommand(out))).toEqual({
+      subject: 'chore: it\'s "$HOME" `date` Install vinaya',
+      check: 0
+    })
+  })
+
+  it('names the format instead of `Type: Description` and gives the pull request a title', async () => {
+    declare(SMALL_TYPES)
+    const steps = nextSteps(await captureStdout(() => runInit(['--dry-run'], makeDeps())))
+    expect(steps).toContain(`the pattern \`${SMALL_TYPES.pattern}\``)
+    expect(steps).not.toContain('Type: Description')
+    expect(steps).not.toContain('add it under `commits`')
+    const title = /gh pr create --title "([^"]*)" --fill/.exec(steps)?.[1] ?? ''
+    expect(checkForgeTitle(title).status).toBe('pass')
+  })
+
+  it('keeps the commit and pull request commands of a project without `commits`', async () => {
+    const steps = nextSteps(await captureStdout(() => runInit(['--dry-run'], makeDeps())))
+    expect(steps).toContain('git commit -m "Chore: Install vinaya"\n')
+    expect(steps).toContain('gh pr create --fill\n')
   })
 })
