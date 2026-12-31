@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { buildPrincipalTestPlanWaitErrors } from '../../checks/bin/check-principal-test-plan-wait'
 import { CHECK_SCHEMA_VERSION, type CheckError } from '@harness/kernel/gates/checks/contract'
 import { sha256Hex } from '@harness/kernel/effects/effects'
+import { resetResolveRepoCache } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import {
   DEFAULT_COLLISION_THRESHOLD,
   checkIntroducedCommandsCovered,
@@ -2312,6 +2313,70 @@ describe('the write gate decides a collision by shared pinned files alone, in on
       expect(declared.refusals).toEqual([])
       expect(declared.warnings).toEqual([])
     })
+  }
+})
+
+it('the Issue write gate reads Milestone tranches from the resolved repository', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'vinaya-write-tranche-read-'))
+  const oldPath = process.env.PATH
+  const oldRepo = process.env.VINAYA_REPO
+  const group = {
+    number: 9,
+    title: 'Shared goal',
+    description: null,
+    state: 'open',
+    html_url: 'https://github.com/acme/widgets/milestone/9'
+  }
+  const task = {
+    number: 21,
+    title: 'Other task',
+    state: 'closed',
+    labels: ['vinaya/tranche:sibling-v1'],
+    milestone: group,
+    html_url: 'https://github.com/acme/widgets/issues/21',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z'
+  }
+  try {
+    writeFileSync(
+      join(directory, 'gh'),
+      [
+        '#!/bin/sh',
+        'case "$1 $2" in',
+        `  'api repos/acme/widgets/milestones?'*) printf '%s' '${JSON.stringify([group])}' ;;`,
+        `  'api repos/acme/widgets/milestones/9') printf '%s' '${JSON.stringify(group)}' ;;`,
+        `  'api repos/acme/widgets/issues?state=all&milestone=9&'*) printf '%s' '${JSON.stringify([task])}' ;;`,
+        '  *) exit 1 ;;',
+        'esac'
+      ].join('\n'),
+      { mode: 0o755 }
+    )
+    process.env.PATH = `${directory}:${oldPath ?? ''}`
+    process.env.VINAYA_REPO = 'acme/widgets'
+    resetResolveRepoCache()
+    const { errors } = await collectTaskIssueErrors(
+      '**Dependency rationale** — `Depends-on: 1`; `Conflicts-with: —`.',
+      '[own-v1] 2 — Fix(cli): Task',
+      ['vinaya/tranche:own-v1', 'vinaya/type:fix'],
+      'retry',
+      null,
+      { kind: 'create', ghArgs: ['--milestone', group.title] },
+      {
+        computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }),
+        runIssueChecks: async () => [],
+        fetchPeers: () => ({ ok: true, value: { peers: [], capHit: false } })
+      }
+    )
+    const ambiguity = errors.find((error) => error.message.includes('sibling-v1'))
+    expect(ambiguity?.message).toContain('own-v1')
+    expect(ambiguity?.message).toContain('`1`')
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH
+    else process.env.PATH = oldPath
+    if (oldRepo === undefined) delete process.env.VINAYA_REPO
+    else process.env.VINAYA_REPO = oldRepo
+    resetResolveRepoCache()
+    rmSync(directory, { recursive: true, force: true })
   }
 })
 

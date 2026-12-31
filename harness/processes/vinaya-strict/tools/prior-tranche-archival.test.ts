@@ -1,13 +1,7 @@
-import type { Mock } from 'bun:test'
-import { describe, expect, it, mock } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import type { GhIssue } from '@harness/kernel/adapters/code-host/github/gh'
-import { createGhMock } from './test-support/mock-gh'
+import { createTrancheTrackerMock, trackerGroups, trackerLabels, trackerTask } from './test-support/mock-gh'
 
-mock.module('@harness/kernel/adapters/code-host/github/gh', () => createGhMock())
-
-const { ghApiGetAllPagesAsync, ghIssueListByLabelAsync, ghLabelIssueCountsAsync } = await import(
-  '@harness/kernel/adapters/code-host/github/gh'
-)
 const { defaultPriorTrancheArchivalDeps, resolvePriorTrancheArchival } = await import('./prior-tranche-archival')
 type PriorTrancheArchivalDeps = import('./prior-tranche-archival').PriorTrancheArchivalDeps
 type PriorTrancheArchivalFact = import('./prior-tranche-archival').PriorTrancheArchivalFact
@@ -188,7 +182,8 @@ describe('resolvePriorTrancheArchival — a blocker is confirmed by one more rea
 })
 
 describe('the default read lists each tranche label once per reading and retries a failed read once', () => {
-  const noWaitDeps = (): PriorTrancheArchivalDeps => ({ ...defaultPriorTrancheArchivalDeps(), sleep: noWait })
+  const tracker = createTrancheTrackerMock()
+  const noWaitDeps = (): PriorTrancheArchivalDeps => ({ ...defaultPriorTrancheArchivalDeps(tracker), sleep: noWait })
 
   const MILESTONES = [
     { number: 1, title: 'prior-tranche-v1', description: 'Prior.', state: 'open' },
@@ -205,25 +200,35 @@ describe('the default read lists each tranche label once per reading and retries
   }
 
   function mockForge(failOnceFor: string | null = null) {
-    mocked(ghApiGetAllPagesAsync).mockReset()
-    mocked(ghApiGetAllPagesAsync).mockImplementation(async (path: string) =>
-      path.includes('/labels') ? LABELS : MILESTONES
+    tracker.listGroups.mockClear()
+    tracker.listGroups.mockResolvedValue(trackerGroups(MILESTONES))
+    tracker.listLabels.mockClear()
+    tracker.listLabels.mockResolvedValue(trackerLabels(LABELS))
+    tracker.countTasksByLabel.mockResolvedValue(
+      LABELS.map(({ name }) => ({
+        name,
+        open: ISSUES[name]?.filter((issue) => issue.state === 'OPEN').length ?? 0,
+        total: ISSUES[name]?.length ?? 0
+      }))
     )
-    mocked(ghIssueListByLabelAsync).mockReset()
+    tracker.listTasks.mockReset()
     let failed = false
-    mocked(ghIssueListByLabelAsync).mockImplementation(async (_o, _r, label: string) => {
+    tracker.listTasks.mockImplementation(async ({ labels = [] } = {}) => {
+      const label = labels[0] ?? ''
       if (label === failOnceFor && !failed) {
         failed = true
         throw new Error('read: connection reset by peer')
       }
-      return ISSUES[label] ?? []
+      return (ISSUES[label] ?? []).map(trackerTask)
     })
   }
 
   const readsPerLabel = (): Map<string, number> => {
     const counts = new Map<string, number>()
-    for (const [, , label] of mocked(ghIssueListByLabelAsync).mock.calls)
+    for (const [query] of tracker.listTasks.mock.calls) {
+      const label = query?.labels?.[0] ?? ''
       counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
     return counts
   }
 
@@ -245,7 +250,8 @@ describe('the default read lists each tranche label once per reading and retries
         .sort()
     )
     for (const count of counts.values()) expect(count).toBe(2)
-    expect(mocked(ghApiGetAllPagesAsync)).toHaveBeenCalledTimes(4)
+    expect(tracker.listGroups).toHaveBeenCalledTimes(2)
+    expect(tracker.listLabels).toHaveBeenCalledTimes(2)
   })
 
   it('a label read that fails once is retried once and the resolution still answers', async () => {
@@ -257,13 +263,14 @@ describe('the default read lists each tranche label once per reading and retries
 
   it('a label read that fails twice is the infrastructure failure, never a pass', async () => {
     mockForge()
-    mocked(ghLabelIssueCountsAsync).mockResolvedValueOnce([
+    tracker.countTasksByLabel.mockResolvedValueOnce([
       { name: 'vinaya/tranche:label-only-v1', open: 1, total: 1 },
       { name: 'vinaya/tranche:planned-v1', open: 0, total: 0 }
     ])
-    mocked(ghIssueListByLabelAsync).mockImplementation(async (_o, _r, label: string) => {
+    tracker.listTasks.mockImplementation(async ({ labels = [] } = {}) => {
+      const label = labels[0] ?? ''
       if (label === 'vinaya/tranche:prior-tranche-v1') throw new Error('read: connection reset by peer')
-      return ISSUES[label] ?? []
+      return (ISSUES[label] ?? []).map(trackerTask)
     })
     const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO, noWaitDeps())
     expect(result.facts).toEqual([])
@@ -274,24 +281,27 @@ describe('the default read lists each tranche label once per reading and retries
 
   it('the default deps hand back each finished candidate with the Issues the index read for it', async () => {
     mockForge()
-    const tranches = await defaultPriorTrancheArchivalDeps().activeTranches('own-tranche-v1', REPO)
+    const tranches = await defaultPriorTrancheArchivalDeps(tracker).activeTranches('own-tranche-v1', REPO)
     expect(tranches.map((t) => t.slug).sort()).toEqual(['other-tranche-v1', 'prior-tranche-v1'])
-    for (const t of tranches) expect(t.issues).toEqual(ISSUES[`vinaya/tranche:${t.slug}`]!)
+    for (const t of tranches) {
+      const expected = ISSUES[`vinaya/tranche:${t.slug}`]
+      if (!expected) throw new Error(`unexpected tranche ${t.slug}`)
+      expect(t.issues).toEqual(expected.map((issue) => ({ ...issue, stateReason: null })))
+    }
   })
 })
 
 describe('the default read lists only finished tranches', () => {
-  const noWaitDeps = (): PriorTrancheArchivalDeps => ({ ...defaultPriorTrancheArchivalDeps(), sleep: noWait })
+  const tracker = createTrancheTrackerMock()
+  const noWaitDeps = (): PriorTrancheArchivalDeps => ({ ...defaultPriorTrancheArchivalDeps(tracker), sleep: noWait })
   const RUNNING = ['running-one-v1', 'running-two-v1', 'running-three-v1']
   const FINISHED = 'finished-tranche-v1'
 
   /** Every tranche here is kept active by an open Milestone titled with its slug and carries its own label. */
   function mockForge(slugs: string[], failing: string | null = null) {
-    mocked(ghApiGetAllPagesAsync).mockReset()
-    mocked(ghApiGetAllPagesAsync).mockImplementation(async (path: string) =>
-      path.includes('/labels')
-        ? slugs.map((slug) => ({ name: `vinaya/tranche:${slug}` }))
-        : slugs.map((slug, n) => ({ number: n + 1, title: slug, description: 'Goal.', state: 'open' }))
+    tracker.listLabels.mockResolvedValue(trackerLabels(slugs.map((slug) => ({ name: `vinaya/tranche:${slug}` }))))
+    tracker.listGroups.mockResolvedValue(
+      trackerGroups(slugs.map((slug, n) => ({ number: n + 1, title: slug, description: 'Goal.', state: 'open' })))
     )
     const counts = slugs.map((slug) => ({
       name: `vinaya/tranche:${slug}`,
@@ -299,16 +309,17 @@ describe('the default read lists only finished tranches', () => {
       total: 2
     }))
     // One answer for the first reading and one for the reading that confirms a blocker.
-    mocked(ghLabelIssueCountsAsync).mockResolvedValueOnce(counts)
-    if (slugs.includes(FINISHED) && failing === null) mocked(ghLabelIssueCountsAsync).mockResolvedValueOnce(counts)
-    mocked(ghIssueListByLabelAsync).mockReset()
-    mocked(ghIssueListByLabelAsync).mockImplementation(async (_o, _r, label: string) => {
+    tracker.countTasksByLabel.mockResolvedValueOnce(counts)
+    if (slugs.includes(FINISHED) && failing === null) tracker.countTasksByLabel.mockResolvedValueOnce(counts)
+    tracker.listTasks.mockReset()
+    tracker.listTasks.mockImplementation(async ({ labels = [] } = {}) => {
+      const label = labels[0] ?? ''
       if (label === `vinaya/tranche:${failing}`) throw new Error('read: connection reset by peer')
-      return label === `vinaya/tranche:${FINISHED}` ? allClosed(FINISHED).issues : []
+      return label === `vinaya/tranche:${FINISHED}` ? allClosed(FINISHED).issues.map(trackerTask) : []
     })
   }
 
-  const listed = () => mocked(ghIssueListByLabelAsync).mock.calls.map(([, , label]) => label)
+  const listed = () => tracker.listTasks.mock.calls.map(([query]) => query?.labels?.[0])
 
   it('reads no Issue list when every active tranche has an open Issue', async () => {
     mockForge(RUNNING)
@@ -333,6 +344,3 @@ describe('the default read lists only finished tranches', () => {
     expect(listed()).toEqual([`vinaya/tranche:${FINISHED}`, `vinaya/tranche:${FINISHED}`])
   })
 })
-
-const mocked = <T extends (...args: never[]) => unknown>(value: T) =>
-  value as unknown as Mock<(...args: Parameters<T>) => ReturnType<T>>

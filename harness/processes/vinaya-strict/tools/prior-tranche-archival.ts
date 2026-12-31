@@ -12,6 +12,7 @@
  * carries an explicit repository target.
  */
 
+import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import type { GhIssue } from '@harness/kernel/adapters/code-host/github/gh'
 import { indexTrancheMilestonesAsync } from './task-contract/forge/fetch-milestone'
 import { tasksFromIssues } from './task-contract/forge/list-tasks'
@@ -60,13 +61,18 @@ export const PRIOR_TRANCHE_CHECK_TIMEOUT_MS = PRIOR_TRANCHE_CONFIRM_WAIT_MS + 3 
  * tranche with an open Issue can never be the answer, so it is no candidate.
  * Each of its reads is made once more when it fails.
  */
-export function defaultPriorTrancheArchivalDeps(): PriorTrancheArchivalDeps {
+export function defaultPriorTrancheArchivalDeps(tracker?: Tracker): PriorTrancheArchivalDeps {
   return {
     activeTranches: async (excludeSlug, repo) => {
-      const index = await indexTrancheMilestonesAsync(repo.owner, repo.repo, {
-        retryFailedReads: true,
-        onlyFinishedTranches: true
-      })
+      const index = await indexTrancheMilestonesAsync(
+        repo.owner,
+        repo.repo,
+        {
+          retryFailedReads: true,
+          onlyFinishedTranches: true
+        },
+        tracker
+      )
       return index.active
         .filter((m) => m.slug !== excludeSlug && !index.slugsWithOpenIssues?.has(m.slug))
         .map((m) => {

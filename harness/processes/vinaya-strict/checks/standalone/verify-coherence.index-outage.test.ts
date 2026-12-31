@@ -1,4 +1,7 @@
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import * as realForgeState from '../../tools/task-contract/forge/fetch-milestone'
 import * as realListTasks from '../../tools/task-contract/forge/list-tasks'
 import { describe, expect, it, mock } from 'bun:test'
@@ -64,7 +67,8 @@ const ACTIVE_PATH = `${LEGACY_TRANCHES_DIR}/${SLUG}.md`
 
 /** A commit on top of `origin/main` carrying one synthetic topology file. Same plumbing technique as the pr-head test. */
 function commitWithTrancheFile(): string {
-  const indexFile = execSync('mktemp', { encoding: 'utf8' }).trim()
+  const temporary = mkdtempSync(join(tmpdir(), 'coherence-index-outage-'))
+  const indexFile = join(temporary, 'index')
   const env = { ...process.env, GIT_INDEX_FILE: indexFile }
   const content = [
     `# Tranche: ${SLUG} — synthetic`,
@@ -98,7 +102,7 @@ function commitWithTrancheFile(): string {
       GIT_COMMITTER_EMAIL: 'vinaya-test-fixture@localhost'
     }
   }).trim()
-  execFileSync('rm', ['-f', indexFile])
+  rmSync(temporary, { recursive: true, force: true })
   return commit
 }
 

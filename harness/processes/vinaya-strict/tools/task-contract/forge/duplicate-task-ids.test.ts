@@ -1,4 +1,5 @@
 import { describe, expect, test, mock } from 'bun:test'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import type { Task } from '../tranche-types'
 
 const state = {
@@ -14,7 +15,7 @@ mock.module('@harness/kernel/adapters/code-host/github/github-token', () => ({
 }))
 
 import { fetchForgeFacts, fetchForgeFactsByIssue } from './fetch-forge-facts'
-import { resolveDuplicateTasks } from './list-tasks'
+import { listTasksForSlugAsync, resolveDuplicateTasks } from './list-tasks'
 
 const task = (id: string, issue: number): Task => ({
   id,
@@ -61,6 +62,19 @@ describe('resolveDuplicateTasks', () => {
     const r = resolveDuplicateTasks(tasks, () => false)
     expect(r.conflicts).toEqual([])
     expect(r.tasks.find((t) => t.id === '3')?.issue).toBe(12)
+  })
+
+  test('the tracker read retains a closed original beside its open replacement', async () => {
+    const tracker = createMemoryTracker({ reference: (_kind, sequence) => String(sequence) })
+    const create = () => tracker.createTask({ title: '[x] 3 — Task', labels: ['vinaya/tranche:x'] })
+    const original = await create()
+    await tracker.updateTask(original.ref, { state: 'closed', closeReason: 'not_planned' })
+    const replacement = await create()
+    const listed = await listTasksForSlugAsync('o', 'r', 'x', tracker)
+    expect(listed).toHaveLength(2)
+    const resolved = resolveDuplicateTasks(listed, (number) => number === Number(replacement.ref))
+    expect(resolved.tasks.map(({ issue }) => issue)).toEqual([Number(replacement.ref)])
+    expect(resolved.conflicts).toEqual([])
   })
 })
 

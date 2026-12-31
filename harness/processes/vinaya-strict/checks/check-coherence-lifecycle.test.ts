@@ -165,7 +165,7 @@ describe('check-coherence bin under a failing forge', () => {
     expect(notEvaluated).toHaveLength(1)
     expect(notEvaluated[0]?.severity).toBe('warning')
   }, 30_000)
-  it('reads Issues for the branch tranche label only, in at most three gh issue list calls', () => {
+  it('reads Issues for the branch tranche label only, in at most three tracker list calls', () => {
     const labels = JSON.stringify(
       Array.from({ length: 47 }, (_, n) => ({ name: `vinaya/tranche:other-${n}-v1` })).concat([
         { name: `vinaya/tranche:${SLUG}` }
@@ -175,7 +175,7 @@ describe('check-coherence bin under a failing forge', () => {
       [
         'echo "$*" >> "$GH_CALL_LOG"',
         'case "$*" in',
-        '  *"issue list"*) echo "[]" ;;',
+        '  *"repos/fixture-owner/fixture-repo/issues?"*) echo "[]" ;;',
         '  *"repos/fixture-owner/fixture-repo/milestones"*) echo "[]" ;;',
         `  *"repos/fixture-owner/fixture-repo/labels"*) echo '${labels}' ;;`,
         `  *"repos/fixture-owner/fixture-repo/contents/vinaya.config.json"*) echo '${config}' ;;`,
@@ -183,12 +183,12 @@ describe('check-coherence bin under a failing forge', () => {
         'esac'
       ].join('\n')
     )
-    const issueLists = calls.filter((c) => c.startsWith('issue list'))
+    const issueLists = calls.filter((c) => c.startsWith('api repos/fixture-owner/fixture-repo/issues?'))
     expect(issueLists.length).toBeGreaterThan(0)
     expect(issueLists.length).toBeLessThanOrEqual(3)
     for (const call of issueLists) {
-      const named = call.split(' ').flatMap((arg, n, all) => (all[n - 1] === '--label' ? [arg] : []))
-      expect(named).toEqual([`vinaya/tranche:${SLUG}`])
+      const query = new URLSearchParams((call.split(' ')[1] ?? '').split('?')[1])
+      expect(query.getAll('labels')).toEqual([`vinaya/tranche:${SLUG}`])
     }
   }, 30_000)
 })

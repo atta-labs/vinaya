@@ -1,4 +1,7 @@
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import * as realMilestone from '../../tools/task-contract/forge/fetch-milestone'
 import * as realTasks from '../../tools/task-contract/forge/list-tasks'
 import { describe, expect, it, mock } from 'bun:test'
@@ -118,7 +121,8 @@ function trancheFileContent(slug: string, lifecycle: 'active' | 'complete'): str
 
 /** Builds a commit whose tree contains exactly the given `path → content` entries, on top of `parent`. */
 function commitWithFiles(parent: string, files: Record<string, string>, message: string): string {
-  const indexFile = execSync('mktemp', { encoding: 'utf8' }).trim()
+  const temporary = mkdtempSync(join(tmpdir(), 'coherence-topology-move-'))
+  const indexFile = join(temporary, 'index')
   const env = { ...process.env, GIT_INDEX_FILE: indexFile }
 
   execFileSync('git', ['read-tree', parent], { env })
@@ -140,7 +144,7 @@ function commitWithFiles(parent: string, files: Record<string, string>, message:
     env: { ...FIXTURE_ENV, GIT_INDEX_FILE: indexFile }
   }).trim()
 
-  execFileSync('rm', ['-f', indexFile])
+  rmSync(temporary, { recursive: true, force: true })
   return commitSha
 }
 

@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
 import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
@@ -25,3 +27,21 @@ export function createRepositoryTracker(resolve = resolveRepo, make = resolveTra
 }
 
 export const repositoryTracker = createRepositoryTracker()
+
+const execFileAsync = promisify(execFile)
+
+/** Keep caller-supplied credentials local to this reader's GitHub requests. */
+export function repositoryTrackerWithToken(repository: string, token: string): Tracker {
+  return resolveTracker(repository, {
+    runner: async (args, maxBuffer, signal) => {
+      const { stdout } = await execFileAsync('gh', args, {
+        encoding: 'utf8',
+        env: { ...process.env, GH_TOKEN: token },
+        killSignal: 'SIGKILL',
+        maxBuffer,
+        signal
+      })
+      return stdout
+    }
+  })
+}
