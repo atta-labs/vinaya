@@ -594,6 +594,6 @@ export async function initProductCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  init: { date: '2026-09-05', callsToday: 13, retiresVia: 'sharedCommandShell' },
+  init: { date: '2026-09-05', callsToday: 14, retiresVia: 'sharedCommandShell' },
   'init product': { date: '2026-09-05', callsToday: 7, retiresVia: 'sharedCommandShell' }
 }
