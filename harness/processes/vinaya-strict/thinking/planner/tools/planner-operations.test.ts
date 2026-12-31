@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { lastJson, personalCheckout } from '../../../tests/lib/personal-checkout'
+import { lastJson, personalCheckout } from '@harness/workflow/tests/lib/personal-checkout'
 import { draftFingerprint, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft'
 import { publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result'

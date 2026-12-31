@@ -54,7 +54,7 @@ import type { PlanTask } from './batch-controller'
 import { EVERY_PLAN_BATCH, markDispatchStarted, recordDispatchClaim } from './batch-record'
 import { defaultMergeStepDeps, type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
 
-import { lastJson, personalCheckout } from '../../../tests/lib/personal-checkout'
+import { lastJson, personalCheckout } from '@harness/workflow/tests/lib/personal-checkout'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
