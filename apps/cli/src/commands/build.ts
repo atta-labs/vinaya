@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { detectGitRepo, type RepoInfo } from '@harness/kernel/connectors/git/detect.js'
+import { inspectGitHook, isGitHook, managedBlockEncoding, resolveManagedBlockPath } from '@harness/kernel/gates/ops.js'
 import { REVIEW_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
 import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
 
@@ -40,8 +41,12 @@ export const LIVE_GATE_READ: GateReadDeps = {
 }
 
 /** The warning, only when the repository has the review gate, is public, and its policies were read and block it. */
-async function gateWarning(trigger: GateTrigger, deps: GateReadDeps, signal: AbortSignal): Promise<string | null> {
-  const repo = await deps.detectRepo()
+async function gateWarning(
+  trigger: GateTrigger,
+  repo: RepoInfo | null,
+  deps: GateReadDeps,
+  signal: AbortSignal
+): Promise<string | null> {
   if (!repo?.owner || !existsSync(join(repo.repoRoot, REVIEW_WORKFLOW_PATH))) return null
   const read = (path: string) => deps.readGitHub(path, signal)
   if ((await trigger.isPublic(read, repo.owner, repo.repo)) !== true) return null
@@ -54,9 +59,53 @@ async function gateWarning(trigger: GateTrigger, deps: GateReadDeps, signal: Abo
 }
 
 /**
- * Warns on standard error, before paid work, that the review gate cannot start. It never refuses: a reading that
- * fails or does not answer within the limit says nothing. A process the batch started itself says nothing either:
- * the command that started the batch already told the person.
+ * True only for a hook that is not there, or a shell script without Vinaya's part. A hook that cannot be read, one in
+ * another language and one with unclear marker lines are doctor's matter: `vinaya upgrade` does not repair them.
+ */
+function hookLostItsPart(repoRoot: string, block: HookBlock): boolean {
+  try {
+    const file = resolveManagedBlockPath(repoRoot, block.path)
+    const content = readFileSync(file, managedBlockEncoding(block.marker, block.comment))
+    const op = { ...block, kind: 'managed-block' as const, body: '', group: 'hooks' }
+    return inspectGitHook(op, content).state === 'missing'
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
+type HookBlock = { path: string; marker: string; comment: 'hash' }
+
+/** The git hooks `vinaya.config.json` records as installed. Throws when the file cannot be read as JSON. */
+function recordedGitHooks(repoRoot: string): HookBlock[] {
+  const config = JSON.parse(readFileSync(join(repoRoot, 'vinaya.config.json'), 'utf8')) as {
+    managed?: { blocks?: unknown }
+  }
+  const blocks: unknown = config.managed?.blocks
+  if (!Array.isArray(blocks)) return []
+  return (blocks as Partial<HookBlock>[]).filter(
+    (block): block is HookBlock =>
+      typeof block?.path === 'string' &&
+      typeof block.marker === 'string' &&
+      block.comment === 'hash' &&
+      isGitHook(block.marker, block.comment)
+  )
+}
+
+/** The warning naming each git hook the installation recorded that no longer runs Vinaya's checks. Reads files only. */
+function lostHooksWarning(repoRoot: string): string | null {
+  const lost = recordedGitHooks(repoRoot).filter((block) => hookLostItsPart(repoRoot, block))
+  if (lost.length === 0) return null
+  return (
+    `Warning: Vinaya's part is gone from ${[...new Set(lost.map((block) => block.path))].join(', ')}, so commits or ` +
+    "pushes run without Vinaya's checks on this computer. `vinaya upgrade` repairs it."
+  )
+}
+
+/**
+ * Warns on standard error, before paid work, that a git hook lost Vinaya's part and that the review gate cannot start.
+ * It never refuses: a reading that fails or does not answer within the limit says nothing, and the hooks' warning does
+ * not wait for the gate's reading. A process the batch started itself says nothing: the command that started the batch
+ * already told the person.
  */
 export async function warnWhenGateCannotStart(
   loadTrigger: () => Promise<GateTrigger>,
@@ -70,12 +119,30 @@ export async function warnWhenGateCannotStart(
       resolve(null)
     }, deps.limitMs ?? GATE_READ_LIMIT_MS)
   })
-  const reading = async () => {
-    const trigger = await loadTrigger()
-    if (trigger.batchProcessKeys.some((key) => process.env[key] !== undefined)) return null
-    return gateWarning(trigger, deps, cutOff.signal)
+  const loaded = Promise.resolve().then(loadTrigger)
+  let detected: Promise<RepoInfo | null> | undefined
+  const repository = () => {
+    detected ??= deps.detectRepo()
+    return detected
   }
-  const warning = await Promise.race([reading().catch(() => null), overdue])
+  const startedByBatch = (trigger: GateTrigger) =>
+    trigger.batchProcessKeys.some((key) => process.env[key] !== undefined)
+  const hooks = async () => {
+    // Without the trigger the batch's marks are unknown: the hooks' warning is still given.
+    const trigger = await loaded.catch(() => null)
+    if (trigger !== null && startedByBatch(trigger)) return null
+    const repo = await repository()
+    return repo === null ? null : lostHooksWarning(repo.repoRoot)
+  }
+  const gate = async () => {
+    const trigger = await loaded
+    if (startedByBatch(trigger)) return null
+    return gateWarning(trigger, await repository(), deps, cutOff.signal)
+  }
+  const reading = gate().catch(() => null)
+  const lost = await Promise.race([hooks().catch(() => null), overdue])
+  if (lost !== null) console.error(lost)
+  const warning = await Promise.race([reading, overdue])
   clearTimeout(timer)
   if (warning !== null) console.error(warning)
 }
