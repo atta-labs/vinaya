@@ -33,7 +33,7 @@ export const CITATION_KINDS = ['record', 'code'] as const
  * One citation. The two kinds share one shape: the fields a kind does not use are `null`, and the check
  * refuses a kind missing its own.
  */
-const CitationSchema = z
+export const CitationSchema = z
   .object({
     kind: z.enum(CITATION_KINDS),
     /** `record`: the run the record belongs to. */

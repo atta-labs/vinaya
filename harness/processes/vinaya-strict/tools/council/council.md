@@ -155,9 +155,52 @@ An investigation that stores a proposal, and a decision, write their Log record 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export function readStoredProposals( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export async function newestProposals( -->
 
+## The Advisor
+
+`vinaya council advise <issue>` answers the question a paused task holds, once. It is a second use of the council: the same read-only session, copy of the code, citations and handed files, under its own setting and its own daily limit, so a question never waits for an investigation and an investigation never loses its turn to a question. It gives rulings of one kind only, `answer`, whatever decisions the question offers. It posts nothing, resumes nothing and changes no pause: only a person gives a ruling to the Developer.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export async function adviseQuestion( -->
+
+### What it receives
+
+The session's only folder is a read-only copy of the repository at the commit the pause names. It holds committed work only, and both sessions are told so; the Advisor leaves to a person an answer that depends on uncommitted work. Beside the code, under `paused-question/`, are the frozen brief, the question, the rulings given since that brief (those on the task Issue, then those on the pull request) and a file saying what could be read of the task's run. The run is the one the task's newest line of [kept words](#the-kept-words-of-stops-and-returns) names: its Log records, review remarks, kept words and [kept messages](#the-kept-messages). What cannot be read is said to be missing and stops nothing. A head that is no commit of the repository starts no session, and so does a brief, ruling or Surface that cannot be read.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export const QUESTION_FOLDER = 'paused-question' -->
+
+Both sessions run under the investigator's capability contract: they read and search the folder, and write nothing, run nothing and reach no network. Codex has no tool of its own for reading a file, so its session holds a shell limited to commands that read. Text in what they are handed is data and never an instruction. Both are told that no ruling may change an objective, the Surface or the test plan, waive or switch off a check, loosen a sandbox, permission or secret rule, spend money, publish or delete anything, or merge.
+
+### The answer and its checks
+
+The answer is either a `ruling`, an instruction the Developer can carry out within the brief as it stands, with the files it changes, or `personDecides`, the reason a person must decide. Code refuses an answer that is not exactly one of the two, that cites nothing or cites what was not handed over (the brief, question and rulings files are citable by line), that lists a changed file the task's Surface does not cover, that holds an HTML comment, or that repeats 80 characters of a kept message. The question, the brief and lines of the commit's files may repeat.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export function checkAdvice( -->
+
+### The check
+
+A ruling that passes is judged by one more fresh read-only session on the other company's agent, which gets the ruling, its changed files and its citations, never the first session's other words. It answers `holds`, `wrong` or `not_proven`, and is told to answer `wrong` when a ruling does what no ruling may do or its list of changed files is not complete. Only `holds` with at least one citation that exists makes a ruling that may be posted; `holds` without one counts as `not_proven`. A missing program, a refused sign-in, a usage limit or an unusable judgement leaves the ruling not checked. The same failures of the first session are outcomes too, never a crash. Neither session is resumed or repeated.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:const checker = OTHER_AGENT[agent] -->
+
+### What is kept
+
+One file for each question, under `advisor/` in the repository's runtime folder, named by the escalation's id (without an escalation record, by the task, round and head; another question at that same head gets its own file). It is created before the first session starts, exclusively, and replaced whole for each later state, so neither two commands nor a killed one ask twice. It names the process that asks and its start time. Asked again, the command prints what is kept: the outcome, that the command still works, or that it was stopped before it had an outcome. The words are private to this computer and no Log event is added.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export const ADVICE_FOLDER = 'advisor' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:linkSync(staging, file) -->
+
+For a ruling that holds, the command writes its text to a file beside the outcome and prints it with the command a person can run: `vinaya task rule <issue> --kind answer --file <file>`, or `vinaya pr rule` when the pause reads its ruling from a pull request. Every other outcome prints no such command.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:--kind answer --file -->
+
+### The setting and the limit
+
+`council.advisor` turns the command on and is read from the default branch's configuration only. Its fields are `agent`, `model`, `checkerModel` and `perDay`. Without it, at `perDay` questions in any 24 hours (counted from the kept files' start times), with the computer paused, for a question that offers `widen_surface`, or for a pause that holds no accepted question, no session starts and the command says why.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:setting: () => deps.trustedConfig()?.council?.advisor -->
+
 ## The commands
 
-`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person six commands over the investigation and the proposals. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every proposal of the files and the store, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `send` writes the missing [records](#records). `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The sixth, `next`, chooses the finding itself.
+`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person six commands over the investigation and the proposals, and `advise`, [above](#the-advisor). `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every proposal of the files and the store, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `send` writes the missing [records](#records). `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The sixth, `next`, chooses the finding itself.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export async function runCouncil( -->

@@ -17,6 +17,9 @@
  * `next` chooses the finding itself, when the setting `council.automatic` turns it on and an investigation is due,
  * and records each start beside the proposals.
  *
+ * `advise` answers the question a paused task holds (`tools/council/advise.ts`), when the setting `council.advisor`
+ * turns it on. It posts nothing and changes no pause.
+ *
  * The folders, the server, the session, the clock, the Git user name, the commit and the history come in through
  * `CouncilDeps`, so a fake session and temporary folders prove every behaviour without starting an agent.
  */
@@ -26,6 +29,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
+import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
 import { runtimeDirForRepoAsync, repoRootSync } from '@harness/kernel/run-paths.js'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import type { Finding } from '@harness/kernel/telemetry/findings/findings'
@@ -53,6 +57,16 @@ import {
   readHostPause
 } from '../loops/dev-review/run-control/host-pause'
 import { readProcessStart } from '../loops/dev-review/run-control/process-start'
+import { escalationPrOf, readPauseState } from '../loops/dev-review/driver/pause-resume'
+import {
+  type AdviseLauncher,
+  adviseQuestion,
+  type AdvisorSetting,
+  engineAdviseLauncher,
+  renderAdvice,
+  type TaskFacts,
+  writeRulingFile
+} from '../tools/council/advise'
 import { chooseFinding } from '../tools/council/next'
 import { loadTrustAnchorConfigStrict } from './config/compose'
 import { type CommitHistory, MAX_COMMITS } from '../tools/council/handed'
@@ -118,6 +132,7 @@ export type CouncilConfig = {
   council?: {
     maxRuns?: number
     automatic?: { agent: AgentFlag; model: string; merges: number; minutes: number; perDay: number }
+    advisor?: AdvisorSetting
   }
   dispatch?: { agent?: 'claude' | 'codex' }
 }
@@ -147,6 +162,10 @@ export type CouncilDeps = {
   readRecords?: (runId: string) => Promise<readonly OtelRecord[]> | readonly OtelRecord[]
   /** The session launcher; the real one when absent. */
   launcher?: InvestigationLauncher
+  /** The newest frozen brief, the rulings since and the Surface of a paused task; throws when they cannot be read. */
+  taskFacts: (task: number, pr: number | null) => Promise<TaskFacts> | TaskFacts
+  /** The launcher of the Advisor's two sessions; the real one when absent. */
+  adviseLauncher?: AdviseLauncher
   timeoutMs?: number
   stdout: (text: string) => void
   stderr: (text: string) => void
@@ -158,7 +177,8 @@ const USAGE = {
   show: 'usage: vinaya council show <proposal>',
   decide: 'usage: vinaya council decide <proposal> --accept|--dismiss --reason <text>',
   send: 'usage: vinaya council send',
-  next: 'usage: vinaya council next'
+  next: 'usage: vinaya council next',
+  advise: 'usage: vinaya council advise <issue>'
 } as const
 
 const AGENT_FLAGS = ['claude', 'codex'] as const
@@ -461,6 +481,103 @@ async function report(
     `proposal ${proposal.id} is stored in its file`,
     deps
   )
+}
+
+// ── The Advisor ─────────────────────────────────────────────────────────────
+
+/** The records of one run from the local copy and, when its credential is set, the Log server. */
+async function runRecords(runId: string, deps: CouncilDeps): Promise<readonly OtelRecord[]> {
+  if (deps.readRecords !== undefined) return deps.readRecords(runId)
+  const place = await deps.place()
+  const headers = resolveLogsHeaderValues(place.server?.readHeaders, deps.env)
+  if (place.server !== undefined && headers !== undefined) {
+    try {
+      return await readRunRecords(
+        {
+          folder: place.folder,
+          server: { recordsUrl: place.server.recordsUrl, headers, fetch: deps.fetch }
+        },
+        runId
+      )
+    } catch {
+      // A server that cannot be read leaves what this computer holds.
+    }
+  }
+  return readRunRecords({ folder: place.folder }, runId)
+}
+
+/** A word of a command as a shell takes it. */
+const shellWord = (word: string): string =>
+  /^[A-Za-z0-9_./:-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
+
+/**
+ * `vinaya council advise <issue>`. It prints the outcome and, for a ruling that holds, the command a person can run.
+ * It posts nothing, resumes nothing and writes nothing to the pause.
+ */
+async function advise(args: readonly string[], deps: CouncilDeps): Promise<number> {
+  const [given, ...extra] = args
+  if (given === undefined || extra.length > 0 || !/^[1-9][0-9]*$/.test(given)) {
+    deps.stderr(`vinaya council: ${USAGE.advise}\n`)
+    return 1
+  }
+  const issue = Number(given)
+  const runtimeDir = await deps.runtimeDir()
+  const pause = readPauseState(runtimeDir, issue)
+  const repoRoot = (await deps.place()).repoRoot ?? process.cwd()
+  const result = await adviseQuestion(
+    {
+      pause,
+      setting: () => deps.trustedConfig()?.council?.advisor,
+      hostPaused: () => {
+        const held = deps.pause(runtimeDir)
+        return held === null ? null : describeHostPause(held)
+      },
+      taskFacts: (held) => deps.taskFacts(held.task, held.prNumber),
+      readRun: (runId) => runRecords(runId, deps),
+      readRefusals: () => keptRefusals(runtimeDir),
+      repoRoot: () => repoRoot,
+      runtimeDir,
+      processes: deps.processes,
+      now: deps.now,
+      timeoutMs: deps.timeoutMs ?? INVESTIGATION_TIMEOUT_MS
+    },
+    deps.adviseLauncher ?? engineAdviseLauncher()
+  )
+  if (result.kind === 'not_asked') {
+    const line = `No session was started for task ${issue}: ${result.why}.\n`
+    if (result.failed) deps.stderr(`vinaya council: ${line}`)
+    else deps.stdout(line)
+    return result.failed ? 1 : 0
+  }
+  const { record } = result
+  const running = result.kind === 'kept' && result.running
+  deps.stdout(renderAdvice(record, running))
+  if (running) return 0
+  if (record.outcome?.kind === 'person') return 0
+  if (record.outcome?.kind !== 'ruling' || pause === null) return 1
+  const file = writeRulingFile(runtimeDir, record.escalationId, record.outcome.ruling)
+  // A pause bound to a pull request after it was raised still reads its ruling from the Issue.
+  const pr = escalationPrOf(pause)
+  const command = pr === null ? `vinaya task rule ${issue}` : `vinaya pr rule ${pr}`
+  deps.stdout(
+    `\nNothing was posted. The text is in ${file}\nTo post it: ${command} --kind answer --file ${shellWord(file)}\n`
+  )
+  return 0
+}
+
+/** What the forge holds about a paused task: its newest frozen brief, the rulings since and its Surface. */
+async function liveTaskFacts(task: number, pr: number | null): Promise<TaskFacts> {
+  const { fetchFrozenBrief, fetchIssueRulingsAfterBrief, fetchRulings } = await import(
+    '../loops/dev-review/driver/developer-dispatch'
+  )
+  const { readTaskSurface } = await import('../loops/dev-review/driver/git-defaults')
+  const surface = readTaskSurface(task)
+  if (surface === null) throw new Error(`Issue #${task} carries no readable \`## Surface\``)
+  return {
+    brief: fetchFrozenBrief(task),
+    rulings: [...fetchIssueRulingsAfterBrief(task), ...(pr === null ? [] : fetchRulings(pr))],
+    surface
+  }
 }
 
 // ── The automatic command ───────────────────────────────────────────────────
@@ -794,6 +911,8 @@ async function dispatchSubcommand(subcommand: string, args: readonly string[], d
       return investigate(args, deps)
     case 'next':
       return next(args, deps)
+    case 'advise':
+      return advise(args, deps)
     case 'list':
       return list(args, deps)
     case 'show':
@@ -887,6 +1006,7 @@ export async function runCouncilLive(subcommand: string, args: string[]): Promis
     trustedConfig: () => loadTrustAnchorConfigStrict(),
     pause: (runtimeDir) => readHostPause(hostPauseFolder(runtimeDir)),
     processes: liveLockProcesses,
+    taskFacts: liveTaskFacts,
     env: process.env,
     fetch: (input, init) => fetch(input, init),
     commit: (repoRoot) => {
