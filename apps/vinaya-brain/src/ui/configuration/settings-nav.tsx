@@ -1,8 +1,17 @@
 'use client'
 
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, Tabs, TabsList, TabsTrigger, Text } from '@vinaya/ui'
-import { useEffect, useRef } from 'react'
-import { CONFIGURATION_PARTS, type ConfigurationPart } from '@/lib/configuration/settings'
+import {
+  cn,
+  NextLink,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  Text
+} from '@vinaya/ui'
+import { CONFIGURATION_PARTS, type ConfigurationPart, type SettingSection } from '@/lib/configuration/settings'
 import { PART_ICONS, SECTION_ICONS } from './icons'
 import { rowId } from './setting-row'
 
@@ -41,7 +50,100 @@ export function PartTabs({
   )
 }
 
-/** Every section of the open part with its settings; a click goes to its place on the page. */
+/** The open part's sections: short enough to stand still beside the page, the one being read marked. */
+export function SectionsNav({
+  part,
+  at,
+  onPick,
+  marks
+}: {
+  part: ConfigurationPart
+  at: string
+  onPick: (setting: string, to: string) => void
+  marks: ReadonlySet<string>
+}) {
+  return (
+    <nav aria-label={`${part.name} sections`} className='px-2 py-8'>
+      <SidebarMenu className='gap-0.5'>
+        {part.sections.map((section) => {
+          const Icon = SECTION_ICONS[section.id]!
+          const here = section.id === at
+          return (
+            <SidebarMenuItem key={section.id}>
+              <SidebarMenuButton
+                variant='wrap'
+                isActive={here}
+                aria-current={here ? 'location' : undefined}
+                onClick={() => onPick(section.settings[0]!.id, section.id)}
+                className='justify-start'
+              >
+                <Icon size='sidebar' still />
+                <Text as='span' size='sm' weight='medium' tone={here ? 'accent' : 'foreground'}>
+                  {section.title}
+                </Text>
+                {section.settings.some((setting) => marks.has(setting.id)) && <Dot />}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )
+        })}
+      </SidebarMenu>
+    </nav>
+  )
+}
+
+/** "On this page": the settings of the section being read, the one in view marked as the page scrolls. */
+export function PageRail({
+  section,
+  near,
+  onPick,
+  marks
+}: {
+  section: SettingSection
+  near: string
+  onPick: (setting: string, to: string) => void
+  marks: ReadonlySet<string>
+}) {
+  return (
+    <nav aria-label='On this page' className='flex flex-col gap-3 py-10 pr-6'>
+      <Text variant='eyebrow' tone='muted'>
+        On this page
+      </Text>
+      <Text as='span' size='sm' weight='medium' tone='foreground'>
+        {section.title}
+      </Text>
+      <ul className='m-0 flex list-none flex-col border-l border-border p-0'>
+        {section.settings.map((setting) => {
+          const here = setting.id === near
+          return (
+            <li key={setting.id}>
+              <NextLink
+                href={`#${rowId(setting.id)}`}
+                variant='unstyled'
+                aria-current={here ? 'location' : undefined}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                  event.preventDefault()
+                  onPick(setting.id, rowId(setting.id))
+                }}
+                className={cn(
+                  '-ml-px flex items-center gap-2 border-l py-1 pl-3 transition-colors',
+                  here ? 'border-ring' : 'border-transparent hover:border-foreground'
+                )}
+              >
+                <Text as='span' size='sm' tone={here ? 'accent' : 'muted'}>
+                  {setting.name}
+                </Text>
+                {marks.has(setting.id) && <Dot />}
+              </NextLink>
+            </li>
+          )
+        })}
+      </ul>
+    </nav>
+  )
+}
+
+/** The phone's menu: every section of the open part with its settings; a click goes to its place on the page. */
 export function SettingsNav({
   part,
   near,
@@ -53,18 +155,8 @@ export function SettingsNav({
   onPick: (setting: string, to: string) => void
   marks: ReadonlySet<string>
 }) {
-  const nav = useRef<HTMLElement>(null)
-  // the row in view stays in view in the menu's own scroll box
-  useEffect(() => {
-    const row = nav.current?.querySelector(`[data-menu-setting="${near}"]`)
-    const box = nav.current?.parentElement
-    if (!row || !box) return
-    const a = row.getBoundingClientRect()
-    const b = box.getBoundingClientRect()
-    if (a.top < b.top + 40 || a.bottom > b.bottom - 40) box.scrollTop += a.top - b.top - b.height / 2
-  }, [near])
   return (
-    <nav ref={nav} aria-label={`${part.name} settings`} className='flex flex-col gap-7 px-2 py-8'>
+    <nav aria-label={`${part.name} settings`} className='flex flex-col gap-7 px-2 py-8'>
       {part.sections.map((section) => {
         const Icon = SECTION_ICONS[section.id]!
         return (
@@ -92,7 +184,8 @@ export function SettingsNav({
                       variant='wrap'
                       isActive={here}
                       aria-current={here ? 'location' : undefined}
-                      data-menu-setting={setting.id}
+                      // the sheet puts the focus here, so it opens on the setting being read
+                      data-autofocus={here ? 'true' : undefined}
                       onClick={() => onPick(setting.id, rowId(setting.id))}
                     >
                       <Text as='span' size='sm' weight={here ? 'medium' : 'normal'} tone={here ? 'accent' : 'muted'}>

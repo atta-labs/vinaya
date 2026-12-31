@@ -8,7 +8,7 @@ import type { ConfigurationPart } from '@/lib/configuration/settings'
 import { PART_ICONS } from './icons'
 import { type About, InfoDialog } from './info-dialog'
 import { SettingRow } from './setting-row'
-import { PartTabs, SettingsNav } from './settings-nav'
+import { PageRail, PartTabs, SectionsNav, SettingsNav } from './settings-nav'
 import { useNear } from './use-near'
 
 type Read = Extract<ConfigurationAnswer, { state: 'read' }>
@@ -57,8 +57,8 @@ export function ConfigurationView({
         <PartTabs at={part.id} onPart={onPart} marks={marks} className='px-6' />
       </div>
       <div className='flex w-full flex-1'>
-        <div className='sticky top-12 hidden max-h-[calc(100dvh-3rem)] shrink-0 self-start overflow-y-auto md:block md:w-56 lg:w-72'>
-          <SettingsNav part={part} near={near} onPick={pick} marks={marks} />
+        <div className='sticky top-12 hidden max-h-[calc(100dvh-3rem)] shrink-0 self-start overflow-y-auto md:block md:w-56 lg:w-64'>
+          <SectionsNav part={part} at={section.id} onPick={pick} marks={marks} />
         </div>
         <div className='flex min-w-0 flex-1 flex-col'>
           <div className='sticky top-0 z-20 border-b border-border bg-background px-4 md:hidden'>
@@ -78,8 +78,8 @@ export function ConfigurationView({
             <Sheet open={menu} onOpenChange={setMenu}>
               <SheetContent side='left' data-unlit='' className='gap-0 p-0'>
                 <SheetTitle className='sr-only'>Configuration</SheetTitle>
-                <div className='min-h-0 flex-1 overflow-y-auto pt-10'>
-                  <PartTabs at={part.id} onPart={onPart} marks={marks} className='px-6' />
+                <PartTabs at={part.id} onPart={onPart} marks={marks} className='mt-10 px-6' />
+                <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain'>
                   <SettingsNav
                     part={part}
                     near={near}
@@ -134,6 +134,9 @@ export function ConfigurationView({
               </section>
             ))}
           </div>
+        </div>
+        <div className='sticky top-12 hidden max-h-[calc(100dvh-3rem)] w-64 shrink-0 self-start overflow-y-auto xl:block'>
+          <PageRail section={section} near={near} onPick={pick} marks={marks} />
         </div>
       </div>
       <InfoDialog about={about} onClose={() => setAbout(null)} />
