@@ -11,6 +11,11 @@ import {
   Frame,
   FrameSurface,
   Heading,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   StatePanel,
   Text
 } from '../components'
@@ -287,6 +292,64 @@ export function StatusBadge({ finding }: { finding: Pick<FindingAnswer, 'status'
   )
 }
 
+/** What says where a finding or a proposal stands. */
+export type Stood = Pick<FindingAnswer, 'status' | 'statusWords'>
+
+/** A status as the page address writes it. */
+export const slug = (status: string) => status.replaceAll(' ', '-')
+
+/** The standings some finding has, each in the words shown for it and with how many share it. */
+export function heldBy(findings: readonly Stood[]) {
+  return STANDINGS.map((standing) => {
+    const those = findings.filter((finding) => finding.status === standing.status)
+    return { ...standing, words: those[0] ? standingWords(those[0]) : standing.words, count: those.length }
+  }).filter((standing) => standing.count > 0)
+}
+
+/** What has one standing, or all: a menu of the standings some finding has. */
+export function StatusMenu({
+  findings,
+  chosen,
+  onChoose
+}: {
+  findings: readonly Stood[]
+  chosen: string
+  onChoose: (status: string) => void
+}) {
+  const options = [
+    { value: 'all', words: 'All statuses', count: findings.length },
+    ...heldBy(findings).map(({ status, words, count }) => ({ value: slug(status), words, count }))
+  ]
+  // a status kept in the address may have no finding in this period: it is still named
+  const shown =
+    options.find((option) => option.value === chosen)?.words ??
+    STANDINGS.find(({ status }) => slug(status) === chosen)?.words ??
+    chosen
+  return (
+    <Select<string> value={chosen} onValueChange={onChoose}>
+      <SelectTrigger size='sm' aria-label='Status'>
+        <SelectValue>{() => shown}</SelectValue>
+      </SelectTrigger>
+      <SelectContent aria-label='Status'>
+        {options.map(({ value, words, count }) => (
+          <SelectItem key={value} value={value}>
+            {words} {count}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+/** The first sentence of a long recorded text, two lines at most: for a row or a card among many. */
+export function Brief({ slot, children }: { slot?: string; children: string }) {
+  return (
+    <Text as='p' size='sm' tone='muted' className='m-0 line-clamp-2 wrap-anywhere' data-slot={slot}>
+      {firstSentence(children).first}
+    </Text>
+  )
+}
+
 /**
  * A finding's cause, drawn under its title; nothing when the answer carries none. An investigation writes whole
  * paragraphs, so where many findings stand together it is `brief`: the first sentence of a cause
@@ -295,15 +358,11 @@ export function StatusBadge({ finding }: { finding: Pick<FindingAnswer, 'status'
 export function CauseLine({ finding, brief = false }: { finding: Pick<FindingAnswer, 'cause'>; brief?: boolean }) {
   if (!finding.cause || (brief && finding.cause.state !== 'found')) return null
   const { line } = finding.cause
-  return (
-    <Text
-      as='p'
-      size={brief ? 'sm' : 'md'}
-      tone='muted'
-      className={cn('m-0 wrap-anywhere', brief ? 'line-clamp-2' : 'max-w-prose')}
-      data-slot='finding-cause'
-    >
-      {brief ? firstSentence(line).first : line}
+  return brief ? (
+    <Brief slot='finding-cause'>{line}</Brief>
+  ) : (
+    <Text as='p' size='md' tone='muted' className='m-0 max-w-prose wrap-anywhere' data-slot='finding-cause'>
+      {line}
     </Text>
   )
 }

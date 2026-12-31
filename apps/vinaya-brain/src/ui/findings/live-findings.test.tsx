@@ -302,7 +302,7 @@ test('findings say they are reading, then that a read failed, and try again', as
   expect(text()).toContain('No findings in this period')
 })
 
-test('proposals show in three groups, in the server’s order', async () => {
+test('proposals are one list in the server’s order, each with its status and one short sentence', async () => {
   const list: ProposalsAnswer = {
     repository: 'acme/one',
     proposals: [row(1, 'waiting'), row(2, 'no-cause'), row(3, 'decided')],
@@ -310,11 +310,22 @@ test('proposals show in three groups, in the server’s order', async () => {
     unreadableProposals: 1
   }
   await show(LiveProposals, '', list)
-  const groups = Array.from(container.querySelectorAll('[data-group]'), (g) => g.getAttribute('data-group'))
-  expect(groups).toEqual(['waiting', 'no-cause', 'decided'])
-  expect(text()).toContain('Missing evidence: the records stop early')
-  expect(text()).toContain('accepted by Ada: worth it')
+  const rows = () => Array.from(container.querySelectorAll('tbody tr'), (each) => each.textContent ?? '')
+  expect(container.querySelectorAll('table')).toHaveLength(1)
+  expect(rows()).toHaveLength(3)
+  expect(rows()[0]).toContain('waiting for you')
+  expect(rows()[1]).toContain('the records stop early')
+  expect(rows()[1]).toContain('cause unknown')
+  expect(rows()[2]).toContain('fix accepted')
+  expect(text()).toContain('3 proposals. 1 waits for your decision.')
   expect(text()).toContain('1 proposal file could not be read')
+  expect(button('Show all')).toBeUndefined()
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(LiveProposals, 'status=accepted', list)
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]).toContain('fix accepted')
 })
 
 test('proposals that are unknown are never shown as none', async () => {
