@@ -80,6 +80,7 @@ describe('router -> COMMANDS coverage', () => {
         'lessons find',
         'lessons list',
         'lessons show',
+        'lessons decide',
         'upgrade',
         'new check',
         'new noop-check',
