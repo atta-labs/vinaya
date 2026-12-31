@@ -1,7 +1,17 @@
-import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { installVinayaCheckRegistry } from '@harness/workflow/checks/registry'
+installVinayaCheckRegistry()
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import {
+  customHooksPath,
+  readCoreHooksPath,
+  resolveHookDir,
+  setCoreHooksPath
+} from '@harness/kernel/connectors/git/detect.js'
 import { REVIEW_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
 import { loadGateTrigger } from '@harness/workflow/integration/cli-services.js'
 import { BATCH_LOG_FILE_ENV } from '@harness/workflow/loops/dev-review/run-control/batch-background.js'
@@ -13,6 +23,8 @@ import {
   type GateReadDeps,
   warnWhenGateCannotStart
 } from '../../src/commands/build.js'
+import { runInit } from '../../src/commands/init.js'
+import { runUpgrade } from '../../src/commands/upgrade.js'
 
 const bunThere = { find: () => '/somewhere/bun', needed: () => '', missingNotice: () => '' }
 
@@ -151,5 +163,179 @@ describe('the warning that the review gate cannot start', () => {
     await batch(['plan'], gate)
     await batch(['--all', '--dry-run'], gate)
     expect(asked).toEqual([])
+  })
+})
+
+describe("the warning that a git hook lost Vinaya's part", () => {
+  const installed = mkdtempSync(join(tmpdir(), 'gate-warning-installed-'))
+  const worktree = `${installed}-worktree`
+  const names = ['pre-commit', 'commit-msg', 'pre-push']
+  const paths = names.map((name) => `.vinaya/hooks/${name}`)
+  const foreign = '#!/bin/sh\nnpx lint-staged\n'
+  const original = new Map<string, string>()
+  let config = ''
+
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+  const detectRepo = async () => ({ repoRoot: installed, owner: 'o', repo: 'r' })
+  const write = (path: string, content: string) => writeFileSync(join(installed, path), content, 'latin1')
+  const hookWarnings = () => events.filter((event) => event.includes("Vinaya's part is gone"))
+
+  beforeAll(async () => {
+    spyOn(process.stdout, 'write').mockImplementation(() => true)
+    spyOn(console, 'log').mockImplementation(() => {})
+    git(installed, 'init', '-q', '-b', 'main')
+    git(installed, 'config', 'user.email', 'test@example.com')
+    git(installed, 'config', 'user.name', 'Test')
+    const code = await runInit(['--yes'], {
+      detectRepo,
+      checkGhAuth: async () => true,
+      labelGateway: () => ({ exists: async () => true, create: async () => {} }),
+      hookDirFor: resolveHookDir,
+      customHooksPath,
+      setHooksPath: setCoreHooksPath,
+      confirm: async () => true
+    })
+    expect(code).toBe(0)
+    for (const path of paths) original.set(path, readFileSync(join(installed, path), 'latin1'))
+    config = readFileSync(join(installed, 'vinaya.config.json'), 'utf8')
+  })
+
+  afterEach(() => {
+    for (const [path, content] of original) {
+      rmSync(join(installed, path), { recursive: true, force: true })
+      write(path, content)
+    }
+    write('vinaya.config.json', config)
+  })
+
+  afterAll(() => {
+    rmSync(installed, { recursive: true, force: true })
+    rmSync(worktree, { recursive: true, force: true })
+  })
+
+  const damages = {
+    'all three hooks written anew': {
+      lost: paths,
+      apply: () => {
+        for (const path of paths) write(path, foreign)
+      }
+    },
+    'one hook written anew': { lost: paths.slice(0, 1), apply: () => write(paths[0] as string, foreign) },
+    'one hook deleted': { lost: paths.slice(2), apply: () => rmSync(join(installed, paths[2] as string)) }
+  }
+
+  for (const [name, start] of Object.entries(forms)) {
+    for (const [damage, { lost, apply }] of Object.entries(damages)) {
+      test(`${name} names ${damage} before it starts`, async () => {
+        apply()
+        await start(reading('allowed', installed))
+        expect(events).toHaveLength(2)
+        expect(events[1]).toBe('run')
+        for (const path of paths) expect(events[0]?.includes(path)).toBe(lost.includes(path))
+        expect(events[0]).toContain("commits or pushes run without Vinaya's checks on this computer")
+        expect(events[0]).toContain('`vinaya upgrade`')
+      })
+    }
+  }
+
+  test('a real install warns after its hooks are overwritten, and no longer after upgrade', async () => {
+    for (const path of paths) write(path, foreign)
+    await forms['batch run'](reading('allowed', installed))
+    expect(hookWarnings()).toHaveLength(1)
+
+    const code = await runUpgrade(['--yes'], {
+      detectRepo,
+      hookDirFor: resolveHookDir,
+      readHooksPath: readCoreHooksPath,
+      setHooksPath: setCoreHooksPath,
+      confirm: async () => true
+    })
+    expect(code).toBe(0)
+    events = []
+    await forms['batch run'](reading('allowed', installed))
+    expect(events).toEqual(['run'])
+  })
+
+  const silent = {
+    'hooks in order': () => {},
+    'an older part': () => {
+      const path = paths[0] as string
+      const older = (original.get(path) as string).replace('# <<< vinaya:managed', 'true\n# <<< vinaya:managed')
+      expect(older).not.toBe(original.get(path))
+      write(path, older)
+    },
+    'a hook in another language': () => write(paths[0] as string, '#!/usr/bin/env node\n'),
+    'unclear marker lines': () => write(paths[0] as string, `${foreign}# >>> vinaya:managed:pre-commit >>>\n`),
+    'a project without a recorded hook': () => {
+      const parsed = JSON.parse(config)
+      parsed.managed.blocks = []
+      write('vinaya.config.json', JSON.stringify(parsed))
+      for (const path of paths) write(path, foreign)
+    },
+    'an unreadable configuration': () => {
+      write('vinaya.config.json', '{')
+      for (const path of paths) write(path, foreign)
+    },
+    'an unreadable hook': () => {
+      const path = join(installed, paths[0] as string)
+      rmSync(path)
+      mkdirSync(path)
+    }
+  }
+
+  for (const [name, arrange] of Object.entries(silent)) {
+    test(`${name} prints nothing and starts the work`, async () => {
+      arrange()
+      for (const start of Object.values(forms)) await start(reading('allowed', installed))
+      expect(events).toEqual(['run', 'run', 'run'])
+    })
+  }
+
+  test('a process of a batch prints nothing and starts the work', async () => {
+    for (const path of paths) write(path, foreign)
+    for (const [name] of saved) {
+      events = []
+      process.env[name] = 'set by the batch'
+      await forms['batch run'](reading('blocked', installed))
+      delete process.env[name]
+      expect(events).toEqual(['run'])
+    }
+  })
+
+  test('a blocked gate and lost hooks print both warnings once', async () => {
+    for (const path of paths) write(path, foreign)
+    for (const start of Object.values(forms)) {
+      events = []
+      await start(reading('blocked', installed))
+      expect(events).toHaveLength(3)
+      expect(hookWarnings()).toHaveLength(1)
+      expect(events.filter((event) => event.includes('the review gate cannot start'))).toHaveLength(1)
+      expect(events[2]).toBe('run')
+    }
+  })
+
+  test("a gate reading that never answers still leaves the hooks' warning", async () => {
+    for (const path of paths) write(path, foreign)
+    await forms['batch run'](reading('silent', installed))
+    expect(events).toHaveLength(2)
+    expect(hookWarnings()).toHaveLength(1)
+    expect(events[1]).toBe('run')
+  })
+
+  test('a linked worktree judges the hooks it shares with the main folder', async () => {
+    git(installed, 'commit', '-q', '--allow-empty', '--no-verify', '-m', 'Chore: start')
+    git(installed, 'worktree', 'add', '-q', worktree, '-b', 'side')
+    const parsed = JSON.parse(config)
+    parsed.managed.blocks = [{ path: '.git/hooks/pre-commit', marker: 'pre-commit', comment: 'hash' }]
+    writeFileSync(join(worktree, 'vinaya.config.json'), JSON.stringify(parsed))
+    mkdirSync(join(installed, '.git/hooks'), { recursive: true })
+    write('.git/hooks/pre-commit', original.get(paths[0] as string) as string)
+    await forms['batch run'](reading('allowed', worktree))
+    expect(events).toEqual(['run'])
+
+    events = []
+    write('.git/hooks/pre-commit', foreign)
+    await forms['batch run'](reading('allowed', worktree))
+    expect(hookWarnings()[0]).toContain('.git/hooks/pre-commit')
   })
 })
