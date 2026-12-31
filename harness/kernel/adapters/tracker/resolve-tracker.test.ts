@@ -34,6 +34,10 @@ describe('resolveTracker', () => {
       operation: 'listLabels',
       message: expect.stringContaining('timed out after 20 ms')
     })
+    await expect(tracker.getGroup('1')).rejects.toMatchObject({
+      operation: 'getGroup',
+      message: expect.stringContaining('timed out after 20 ms')
+    })
   })
 
   it('keeps two repositories apart: each tracker asks only its own', async () => {
@@ -42,7 +46,7 @@ describe('resolveTracker', () => {
     const a = resolveTracker('acme/widgets', { runner: first.runner, env: {} })
     const b = resolveTracker('other/gadgets', { runner: second.runner, env: {} })
     await a.listLabels()
-    await b.listGroups()
+    expect(await b.listGroups()).toEqual([])
     await a.listTasks()
     expect(first.asked.every((request) => request.includes('repos/acme/widgets/'))).toBe(true)
     expect(second.asked.every((request) => request.includes('repos/other/gadgets/'))).toBe(true)

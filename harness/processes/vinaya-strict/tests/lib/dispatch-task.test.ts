@@ -2325,6 +2325,9 @@ describe("a start's reads of its own Issue over a dropped connection", () => {
   const DROPPED = 'error connecting to api.github.com\n'
   const ROW = {
     number: 1,
+    html_url: 'https://github.com/o/r/issues/1',
+    created_at: '2026-10-18T09:00:00Z',
+    updated_at: '2026-10-18T10:00:00Z',
     title: 't',
     body: 'the body',
     state: 'open',
@@ -2352,6 +2355,9 @@ describe("a start's reads of its own Issue over a dropped connection", () => {
               issueOrPullRequest: {
                 ...ROW,
                 __typename: 'Issue',
+                url: ROW.html_url,
+                createdAt: ROW.created_at,
+                updatedAt: ROW.updated_at,
                 labels: { ...page, nodes: ROW.labels },
                 assignees: { nodes: ROW.assignees },
                 comments: { ...page, nodes: [] }

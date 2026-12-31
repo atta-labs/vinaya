@@ -27,6 +27,17 @@ describe('in-memory tracker, beyond the contract', () => {
     expect(await tracker.getTask('memory-1')).toBeNull()
   })
 
+  it('rejects an unreadable group, label count and label history', async () => {
+    const tracker = createMemoryTracker({
+      faults: { getGroup: 'down', countTasksByLabel: 'down', listLabelEvents: 'down' }
+    })
+    const group = await tracker.createGroup({ title: 'Readable later' })
+    const task = await tracker.createTask({ title: 'Task', group: group.title })
+    await expect(tracker.getGroup(group.ref)).rejects.toMatchObject({ operation: 'getGroup' })
+    await expect(tracker.countTasksByLabel('')).rejects.toMatchObject({ operation: 'countTasksByLabel' })
+    await expect(tracker.listLabelEvents(task.ref)).rejects.toMatchObject({ operation: 'listLabelEvents' })
+  })
+
   it('runs no child process and makes no network call', () => {
     const source = readFileSync(join(import.meta.dir, 'memory-tracker.ts'), 'utf8')
     expect(source).not.toMatch(/child_process|fetch\(|node:net|node:http|Bun\.spawn|Bun\.\$/)

@@ -14,6 +14,8 @@ import { runTrackerConformance } from '../tracker-conformance'
 import { createGitHubTracker } from './github-tracker'
 
 const REPO = 'acme/widgets'
+const CREATED = '2026-10-18T09:00:00Z'
+const UPDATED = '2026-10-18T10:00:00Z'
 
 type FakeIssue = {
   number: number
@@ -27,6 +29,8 @@ type FakeIssue = {
   pull?: boolean
 }
 type FakeComment = { id: number; issue: number; body: string; user: string }
+type FakeMilestone = { number: number; title: string; state: 'open' | 'closed'; description?: string | null }
+type FakeEvent = { event: string; label: { name: string }; actor: { login: string }; created_at: string }
 
 export type Scripted = {
   runner: ForgeRunner
@@ -40,7 +44,7 @@ export type Scripted = {
 type ScriptOptions = {
   repository?: string
   user?: string
-  milestones?: Array<{ number: number; title: string; state: 'open' | 'closed' }>
+  milestones?: FakeMilestone[]
   issues?: FakeIssue[]
   comments?: FakeComment[]
   /** Throws for the matching request instead of answering it. */
@@ -59,19 +63,34 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
   const labels = new Map<string, { name: string; color: string; description: string | null }>()
   const issues = options.issues ?? []
   const comments = options.comments ?? []
+  const histories = new Map<number, FakeEvent[]>()
   const calls: Scripted['calls'] = []
   let nextIssue = Math.max(0, ...issues.map((i) => i.number)) + 1
   let nextComment = Math.max(1000, ...comments.map((c) => c.id)) + 1
+  let nextMilestone = Math.max(0, ...milestones.map((m) => m.number)) + 1
 
   const ensureLabel = (name: string) => {
     if (!labels.has(name)) labels.set(name, { name, color: 'ededed', description: null })
   }
   for (const issue of issues) for (const name of issue.labels) ensureLabel(name)
 
+  const record = (issue: FakeIssue, event: string, name: string) => {
+    const events = histories.get(issue.number) ?? []
+    events.push({ event, label: { name }, actor: { login: options.user ?? 'tester' }, created_at: UPDATED })
+    histories.set(issue.number, events)
+  }
+  const milestoneRow = (m: FakeMilestone) => ({
+    ...m,
+    description: m.description ?? null,
+    html_url: `https://github.com/${repository}/milestone/${m.number}`
+  })
   const issueRow = (i: FakeIssue) => {
     const milestone = milestones.find((m) => m.number === i.milestone)
     return {
       number: i.number,
+      html_url: `https://github.com/${repository}/issues/${i.number}`,
+      created_at: CREATED,
+      updated_at: UPDATED,
       title: i.title,
       body: i.body,
       state: i.state,
@@ -87,6 +106,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
     body: c.body,
     html_url: `https://github.com/${repository}/issues/${c.issue}#issuecomment-${c.id}`,
     issue_url: `https://api.github.com/repos/${repository}/issues/${c.issue}`,
+    created_at: CREATED,
     user: { login: c.user }
   })
   const page = <T>(rows: T[], query: URLSearchParams): T[] => {
@@ -133,6 +153,44 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
     const query = new URLSearchParams(queryText)
     if (endpoint.includes('{owner}')) throw new Error(`unscoped request ${endpoint}`)
     if (endpoint === 'user') return { login: options.user ?? 'tester' }
+    if (endpoint === 'graphql') {
+      if (`${fields.owner}/${fields.name}` !== repository || !String(fields.query).includes('issues(states: OPEN)')) {
+        throw new Error('unexpected GraphQL query')
+      }
+      const match = String(fields.prefix ?? '').toLowerCase()
+      const found = [...labels.values()].filter(
+        (label) => label.name.toLowerCase().includes(match) || label.description?.toLowerCase().includes(match)
+      )
+      const offset = Number(fields.cursor ?? 0)
+      const nodes = found.slice(offset, offset + 100).map(({ name }) => {
+        const tagged = issues.filter((i) => !i.pull && i.labels.includes(name))
+        return {
+          name,
+          open: { totalCount: tagged.filter((i) => i.state === 'open').length },
+          all: { totalCount: tagged.length }
+        }
+      })
+      const hasNextPage = offset + 100 < found.length
+      return {
+        data: {
+          repository: {
+            labels: { nodes, pageInfo: { hasNextPage, endCursor: hasNextPage ? String(offset + 100) : null } }
+          }
+        }
+      }
+    }
+    if (endpoint === 'search/issues') {
+      const q = query.get('q') ?? ''
+      expect(q).toContain(`repo:${repository} is:issue in:title,body,comments`)
+      const phrase = JSON.parse(q.match(/in:title,body,comments ("(?:[^"\\]|\\.)*")/)?.[1] ?? '""').toLowerCase()
+      // Deliberately return unfiltered state, group and labels to exercise the adapter's checks.
+      const found = issues.filter((i) =>
+        [i.title, i.body, ...comments.filter((c) => c.issue === i.number).map((c) => c.body)].some((text) =>
+          text?.toLowerCase().includes(phrase)
+        )
+      )
+      return { items: page(found, query).map(issueRow), incomplete_results: false, total_count: found.length }
+    }
     const prefix = `repos/${repository}/`
     if (!endpoint.startsWith(prefix)) throw new Error(`request for another repository: ${endpoint}`)
     const path = endpoint.slice(prefix.length)
@@ -144,6 +202,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
       const wanted = (query.get('labels') ?? '').split(',').filter(Boolean)
       const rows = issues
         .filter((i) => state === 'all' || i.state === state)
+        .filter((i) => !query.has('milestone') || i.milestone === Number(query.get('milestone')))
         .filter((i) => wanted.every((w) => i.labels.includes(decodeURIComponent(w))))
       return page(rows, query).map(issueRow)
     }
@@ -158,7 +217,10 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
         milestone: typeof fields.milestone === 'number' ? fields.milestone : null,
         assignees: (fields.assignees as string[] | undefined) ?? []
       }
-      for (const name of made.labels) ensureLabel(name)
+      for (const name of made.labels) {
+        ensureLabel(name)
+        record(made, 'labeled', name)
+      }
       issues.push(made)
       return issueRow(made)
     }
@@ -188,7 +250,10 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
       const target = issue(m[1] as string)
       for (const name of (fields.labels as string[]) ?? []) {
         ensureLabel(name)
-        if (!target.labels.includes(name)) target.labels.push(name)
+        if (!target.labels.includes(name)) {
+          target.labels.push(name)
+          record(target, 'labeled', name)
+        }
       }
       return target.labels.map((name) => ({ name }))
     }
@@ -198,6 +263,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
       const name = decodeURIComponent(m[2] as string)
       if (!target.labels.includes(name)) throw httpError(404, 'Label does not exist')
       target.labels = target.labels.filter((l) => l !== name)
+      record(target, 'unlabeled', name)
       return target.labels.map((l) => ({ name: l }))
     }
     m = /^issues\/(\d+)\/assignees$/.exec(path)
@@ -235,11 +301,46 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
       if (method === 'PATCH') found.body = String(fields.body)
       return commentRow(found)
     }
+    m = /^issues\/(\d+)\/timeline$/.exec(path)
+    if (m && method === 'GET') return page(histories.get(issue(m[1] as string).number) ?? [], query)
     if (key === 'GET milestones') {
       return page(
         milestones.filter((x) => (query.get('state') === 'all' ? true : x.state === 'open')),
         query
-      )
+      ).map(milestoneRow)
+    }
+    if (key === 'POST milestones') {
+      if (milestones.some((m) => m.title === fields.title)) throw httpError(422, 'Duplicate milestone title')
+      const made: FakeMilestone = {
+        number: nextMilestone++,
+        title: String(fields.title),
+        description: String(fields.description ?? ''),
+        state: 'open'
+      }
+      milestones.push(made)
+      return milestoneRow(made)
+    }
+    m = /^milestones\/(\d+)$/.exec(path)
+    if (m) {
+      const at = milestones.findIndex((milestone) => milestone.number === Number(m?.[1]))
+      const found = milestones[at]
+      if (!found) throw httpError(404, 'Not Found')
+      if (method === 'PATCH') {
+        if (typeof fields.title === 'string') {
+          if (milestones.some((other) => other !== found && other.title === fields.title)) {
+            throw httpError(422, 'Duplicate milestone title')
+          }
+          found.title = fields.title
+        }
+        if (typeof fields.description === 'string') found.description = fields.description
+        if (fields.state === 'open' || fields.state === 'closed') found.state = fields.state
+      }
+      if (method === 'DELETE') {
+        milestones.splice(at, 1)
+        for (const i of issues) if (i.milestone === found.number) i.milestone = null
+        return null
+      }
+      return milestoneRow(found)
     }
     if (key === 'GET labels') return page([...labels.values()], query)
     m = /^labels\/(.+)$/.exec(path)
@@ -439,8 +540,8 @@ describe('GitHub Issues tracker requests', () => {
       ]
     })
     expect(await tracker(script).listGroups()).toEqual([
-      { title: 'One', state: 'open' },
-      { title: 'Two', state: 'closed' }
+      { ref: '1', title: 'One', state: 'open', description: null, url: `https://github.com/${REPO}/milestone/1` },
+      { ref: '2', title: 'Two', state: 'closed', description: null, url: `https://github.com/${REPO}/milestone/2` }
     ])
   })
 
@@ -467,6 +568,87 @@ describe('GitHub Issues tracker requests', () => {
 })
 
 describe('GitHub Issues tracker reads', () => {
+  it('pages phrase search, and excludes pull requests from group lists, search and counts', async () => {
+    const matching = Array.from({ length: 101 }, (_, index) =>
+      issue({ number: index + 1, milestone: 1, title: 'Matching phrase', labels: ['tag'], pull: index === 0 })
+    )
+    const script = scriptedGitHub({
+      milestones: [{ number: 1, title: 'A group', state: 'open' }],
+      issues: matching
+    })
+    const t = tracker(script)
+    const expected = matching.slice(1).map((row) => String(row.number))
+    expect((await t.listTasks({ group: 'A group' })).map((task) => task.ref)).toEqual(expected)
+    expect((await t.listTasks({ group: 'A group', text: 'Matching phrase' })).map((task) => task.ref)).toEqual(expected)
+    expect(script.requests().filter((request) => request.startsWith('GET search/issues'))).toHaveLength(2)
+    expect(await t.countTasksByLabel('tag')).toEqual([{ name: 'tag', open: 100, total: 100 }])
+    await expect(t.listLabelEvents('1')).rejects.toMatchObject({ operation: 'listLabelEvents' })
+  })
+
+  it('pages GraphQL counts, filters names and never reads individual tasks', async () => {
+    const script = scriptedGitHub({
+      issues: [issue({ number: 1, labels: Array.from({ length: 101 }, (_, index) => `tag-${index}`) })]
+    })
+    const t = tracker(script)
+    await t.ensureLabel({ name: 'other', description: 'tag-' })
+    const before = script.calls.length
+    const counts = await t.countTasksByLabel('tag-')
+    expect(counts).toHaveLength(101)
+    expect(counts).toContainEqual({ name: 'tag-100', open: 1, total: 1 })
+    expect(script.requests().slice(before)).toEqual(['GET graphql', 'GET graphql'])
+    expect(script.calls.at(-1)?.args).toContain('cursor=100')
+  })
+
+  it('rejects a refused group read, search, count or label history', async () => {
+    const refuse = httpError(403, 'API rate limit exceeded')
+    const t = tracker(
+      scriptedGitHub({
+        issues: [issue({ number: 1 })],
+        fail: (args) =>
+          args.some((arg) => /milestones\/1|search\/issues|graphql|\/timeline/.test(arg)) ? refuse : undefined
+      })
+    )
+    await expect(t.getGroup('1')).rejects.toMatchObject({ operation: 'getGroup' })
+    await expect(t.listTasks({ text: 'phrase' })).rejects.toMatchObject({ operation: 'listTasks' })
+    await expect(t.countTasksByLabel('tag')).rejects.toMatchObject({ operation: 'countTasksByLabel' })
+    await expect(t.listLabelEvents('1')).rejects.toMatchObject({ operation: 'listLabelEvents' })
+  })
+
+  it('rejects a later search or count page instead of returning partial data', async () => {
+    const t = tracker(
+      scriptedGitHub({
+        issues: Array.from({ length: 101 }, (_, index) =>
+          issue({ number: index + 1, title: 'Matching phrase', labels: [`tag-${index}`] })
+        ),
+        fail: (args) =>
+          args.some((arg) => arg.endsWith('&page=2') || arg === 'cursor=100')
+            ? httpError(503, 'Unavailable')
+            : undefined
+      })
+    )
+    await expect(t.listTasks({ text: 'Matching phrase' })).rejects.toMatchObject({ operation: 'listTasks' })
+    await expect(t.countTasksByLabel('tag-')).rejects.toMatchObject({ operation: 'countTasksByLabel' })
+  })
+
+  it('pages a task timeline and keeps nullable fields on labeling events', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 1 })] })
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: (args, maxBuffer) => {
+        if (args[1]?.includes('/timeline')) {
+          return JSON.stringify(
+            args[1].endsWith('&page=1')
+              ? Array.from({ length: 100 }, () => ({ event: 'unlabeled' }))
+              : [{ event: 'labeled', label: { name: 'tag' }, actor: null }]
+          )
+        }
+        return script.runner(args, maxBuffer)
+      }
+    })
+    expect(await t.listLabelEvents('1')).toEqual([{ label: 'tag', actor: null, at: null }])
+  })
+
   it('answers absent for a confirmed 404 and for a pull request, never for another failure', async () => {
     const script = scriptedGitHub({ issues: [issue({ number: 2, pull: true })] })
     const t = tracker(script)
@@ -522,7 +704,7 @@ describe('GitHub Issues tracker reads', () => {
     expect(posted.body).toBe(sent)
     expect(posted.url).toBe(`https://github.com/${REPO}/issues/1#issuecomment-${posted.ref}`)
     const [listed] = await t.listComments('1')
-    expect(listed).toEqual({ ref: posted.ref, body: sent, url: posted.url, author: 'tester' })
+    expect(listed).toEqual({ ref: posted.ref, body: sent, url: posted.url, author: 'tester', createdAt: CREATED })
     const edited = await t.editComment('1', posted.ref, 'edited\n')
     expect(edited).toMatchObject({ ref: posted.ref, body: 'edited\n', url: posted.url })
   })
@@ -680,6 +862,9 @@ describe('GitHub Issues tracker budget fallback', () => {
         if (args.includes('cursor=next')) return graphql({ labels: page([{ name: 'review' }]) })
         return graphql({
           number: 1,
+          url: `https://github.com/${REPO}/issues/1`,
+          createdAt: CREATED,
+          updatedAt: UPDATED,
           title: 'done',
           body: 'text\n',
           state: 'CLOSED',
@@ -700,10 +885,13 @@ describe('GitHub Issues tracker budget fallback', () => {
     const comment = (id: number) => ({
       body: `c${id}`,
       url: `https://github.com/${REPO}/issues/1#issuecomment-${id}`,
+      createdAt: CREATED,
       author: { login: 'ada' }
     })
     const rows = Array.from({ length: 101 }, (_, i) => comment(i + 1))
-    const restPage = rows.slice(0, 100).map((row) => ({ body: row.body, html_url: row.url, user: row.author }))
+    const restPage = rows
+      .slice(0, 100)
+      .map((row) => ({ body: row.body, html_url: row.url, user: row.author, created_at: row.createdAt }))
     const calls: Array<{ args: string[]; maxBuffer: number }> = []
     const t = createGitHubTracker({
       repository: REPO,
@@ -722,6 +910,7 @@ describe('GitHub Issues tracker budget fallback', () => {
         ref: String(i + 1),
         body: row.body,
         url: row.url,
+        createdAt: row.createdAt,
         author: 'ada'
       }))
     )
@@ -741,13 +930,15 @@ describe('GitHub Issues tracker budget fallback', () => {
     const url = `https://github.com/${REPO}/issues/1#issuecomment-1`
     const read = (runner: ForgeRunner) => createGitHubTracker({ repository: REPO, env: {}, runner }).listComments('1')
     const viaRest = await read(() =>
-      JSON.stringify([{ body: 'b', html_url: url, user: { login: 'github-actions[bot]', type: 'Bot' } }])
+      JSON.stringify([
+        { body: 'b', html_url: url, created_at: CREATED, user: { login: 'github-actions[bot]', type: 'Bot' } }
+      ])
     )
     const viaGraphql = await read((args) => {
       if (args[1] !== 'graphql') throw limited
       expect(args.join(' ')).toContain('author { login __typename }')
       return graphql({
-        comments: page([{ body: 'b', url, author: { login: 'github-actions', __typename: 'Bot' } }])
+        comments: page([{ body: 'b', url, createdAt: CREATED, author: { login: 'github-actions', __typename: 'Bot' } }])
       })
     })
     expect(viaGraphql).toEqual(viaRest)
@@ -834,7 +1025,12 @@ describe('GitHub Issues tracker and the CI snapshot', () => {
     'issue-comments.json': {
       number: 7,
       comments: [
-        { body: 'snap\n', url: `https://github.com/${REPO}/issues/7#issuecomment-70`, author: { login: 'someone' } }
+        {
+          body: 'snap\n',
+          url: `https://github.com/${REPO}/issues/7#issuecomment-70`,
+          author: { login: 'someone' },
+          createdAt: UPDATED
+        }
       ]
     }
   }
@@ -854,9 +1050,29 @@ describe('GitHub Issues tracker and the CI snapshot', () => {
     const t = tracker(script, ci(snapshot('same', complete), 'Acme/Widgets'))
     expect((await t.getTask('7'))?.body).toBe('snapshot body')
     expect(await t.listComments('7')).toEqual([
-      { ref: '70', body: 'snap\n', url: `https://github.com/${REPO}/issues/7#issuecomment-70`, author: 'someone' }
+      {
+        ref: '70',
+        body: 'snap\n',
+        url: `https://github.com/${REPO}/issues/7#issuecomment-70`,
+        author: 'someone',
+        createdAt: UPDATED
+      }
     ])
     expect(script.requests()).toEqual([`GET repos/${REPO}/issues/7`])
+  })
+
+  it('reads comments live when an older snapshot lacks the posted time', async () => {
+    const script = seeded()
+    const old = {
+      ...complete,
+      'issue-comments.json': {
+        number: 7,
+        comments: complete['issue-comments.json'].comments.map(({ createdAt: _time, ...comment }) => comment)
+      }
+    }
+    const t = tracker(script, ci(snapshot('legacy', old), REPO))
+    expect(await t.listComments('7')).toMatchObject([{ body: 'live comment', createdAt: CREATED }])
+    expect(script.requests()).toEqual([`GET repos/${REPO}/issues/7/comments?per_page=100&page=1`])
   })
 
   it('reads live for a number the snapshot was not written for', async () => {

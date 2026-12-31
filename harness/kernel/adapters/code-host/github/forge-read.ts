@@ -30,7 +30,7 @@ export const FORGE_READ_CEILING_BYTES = 64 * 1024 * 1024
 const PAGE_SIZE = 100
 
 /** An Issue or pull request comment, in the shape `gh issue view --json comments` returns. */
-export type ForgeComment = { body: string; url: string; author: { login: string } | null }
+export type ForgeComment = { body: string; url: string; author: { login: string } | null; createdAt?: string }
 
 /**
  * Which repository a read is for. `repository` is `owner/name`; `env` is the
@@ -218,11 +218,12 @@ function restCommentArgs(number: number, page: number): string[] {
   return ['api', `repos/{owner}/{repo}/issues/${number}/comments?per_page=${PAGE_SIZE}&page=${page}`]
 }
 
-function toForgeComment(row: RestComment): ForgeComment {
+function toForgeComment(row: RestComment, includeTime = false): ForgeComment {
   return {
     body: row.body ?? '',
     url: row.html_url ?? '',
-    author: row.user?.login ? { login: row.user.login } : null
+    author: row.user?.login ? { login: row.user.login } : null,
+    ...(includeTime && row.created_at !== undefined ? { createdAt: row.created_at } : {})
   }
 }
 
@@ -259,8 +260,8 @@ export function readIssueComments(
   const send = scopedRunner(runner, context.repository)
   const number = resolveNumber(issue, subjectLabel, send)
   const fromSnapshot = snapshotApplies(context) ? snapshotComments(number, context.env) : null
-  if (fromSnapshot !== null) return fromSnapshot
-  return readRestCommentRows(number, subjectLabel, send).map(toForgeComment)
+  if (fromSnapshot !== null) return fromSnapshot.map(({ body, url, author }) => ({ body, url, author }))
+  return readRestCommentRows(number, subjectLabel, send).map((row) => toForgeComment(row))
 }
 
 /** The numeric async read can select a live reader after checking the snapshot. */
@@ -272,7 +273,9 @@ export async function readIssueCommentsAsync(
   readLive: (rest: () => Promise<ForgeComment[]>) => Promise<ForgeComment[]>
 ): Promise<ForgeComment[]> {
   const fromSnapshot = snapshotApplies(context) ? snapshotComments(number, context.env) : null
-  if (fromSnapshot !== null) return fromSnapshot
+  if (fromSnapshot?.every((comment) => comment.createdAt && Number.isFinite(Date.parse(comment.createdAt)))) {
+    return fromSnapshot
+  }
   return readLive(async () => {
     const send = scopedRunner(runner, context.repository)
     const comments: ForgeComment[] = []
@@ -282,7 +285,7 @@ export async function readIssueCommentsAsync(
       const body = forgeResponseBody(out)
       used += Buffer.byteLength(body, 'utf8')
       const rows = JSON.parse(body) as RestComment[]
-      comments.push(...rows.map(toForgeComment))
+      comments.push(...rows.map((row) => toForgeComment(row, true)))
       if (rows.length < PAGE_SIZE) return comments
     }
   })

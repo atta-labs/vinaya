@@ -19,7 +19,10 @@ import {
 import {
   type CommentRef,
   type Group,
+  type GroupUpdate,
   type Label,
+  type LabelEvent,
+  type LabelTaskCount,
   type NewLabel,
   type NewTask,
   type Task,
@@ -64,6 +67,9 @@ const DEFAULT_TIMEOUT_MS = 30_000
 
 type RestIssue = {
   number: number
+  html_url: string
+  created_at: string
+  updated_at: string
   title?: string | null
   body?: string | null
   state?: string
@@ -79,11 +85,21 @@ type RestComment = {
   body?: string | null
   html_url?: string
   issue_url?: string
+  created_at?: string
   user?: { login?: string } | null
 }
 
-type RestMilestone = { number: number; title: string; state: string }
+type RestMilestone = {
+  number: number
+  title: string
+  description: string | null
+  state: Group['state']
+  html_url: string
+}
 type RestLabel = { name: string; color?: string | null; description?: string | null }
+type TimelineEvent = { event: string; label?: { name: string }; actor?: { login: string } | null; created_at?: string }
+type IssueSearchPage = { items: RestIssue[]; incomplete_results: boolean; total_count: number }
+type GraphqlLabelCount = { name: string; open: { totalCount: number }; all: { totalCount: number } }
 
 /** A request field: `raw` sends a number, `true`, `false` or `null` as itself instead of as text. */
 type Field = { name: string; value: string; raw?: boolean }
@@ -167,6 +183,9 @@ function toTask(row: RestIssue): Task {
   const closed = row.state === 'closed'
   return {
     ref: String(row.number),
+    url: addressOf(row.html_url),
+    createdAt: timeOf(row.created_at),
+    updatedAt: timeOf(row.updated_at),
     title: row.title ?? '',
     body: row.body ? row.body : null,
     state: row.state,
@@ -182,18 +201,27 @@ type GraphqlPage<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor:
 type GraphqlComment = {
   body: string
   url: string
+  createdAt: string
   author: { login: string; __typename?: string } | null
 }
 
 /** REST names a GitHub App's comment author `<name>[bot]`; GraphQL names it `<name>`. */
-function fromGraphqlComment({ body, url, author }: GraphqlComment): ForgeComment {
-  if (author === null) return { body, url, author: null }
-  return { body, url, author: { login: author.__typename === 'Bot' ? `${author.login}[bot]` : author.login } }
+function fromGraphqlComment({ body, url, createdAt, author }: GraphqlComment): ForgeComment {
+  if (author === null) return { body, url, createdAt, author: null }
+  return {
+    body,
+    url,
+    createdAt,
+    author: { login: author.__typename === 'Bot' ? `${author.login}[bot]` : author.login }
+  }
 }
 
 type GraphqlIssue = {
   __typename: 'Issue'
   number: number
+  url: string
+  createdAt: string
+  updatedAt: string
   title: string
   body?: string
   state: string
@@ -219,8 +247,45 @@ function commentIdFromUrl(url: string): string {
   return id
 }
 
-function toComment(row: { body: string; url: string; author: string | null }): TaskComment {
-  return { ref: commentIdFromUrl(row.url), body: row.body, url: row.url, author: row.author }
+function addressOf(url: string | undefined): string {
+  if (typeof url !== 'string' || !url) throw new Error('the response carries no URL')
+  return url
+}
+
+function timeOf(time: string | undefined): string {
+  if (typeof time !== 'string' || !Number.isFinite(Date.parse(time))) {
+    throw new Error('the response carries no valid timestamp')
+  }
+  return time
+}
+
+function toComment(row: { body: string; url: string; author: string | null; createdAt?: string }): TaskComment {
+  return {
+    ref: commentIdFromUrl(row.url),
+    body: row.body,
+    url: row.url,
+    author: row.author,
+    createdAt: timeOf(row.createdAt)
+  }
+}
+
+function toGroup(row: RestMilestone): Group {
+  if (row.state !== 'open' && row.state !== 'closed') throw new Error('the milestone carries no valid state')
+  return {
+    ref: String(row.number),
+    title: row.title,
+    description: row.description || null,
+    state: row.state,
+    url: addressOf(row.html_url)
+  }
+}
+
+function groupFields(group: GroupUpdate): Field[] {
+  const fields: Field[] = []
+  if (group.title !== undefined) fields.push({ name: 'title', value: group.title })
+  if (group.description !== undefined) fields.push({ name: 'description', value: group.description ?? '' })
+  if (group.state !== undefined) fields.push({ name: 'state', value: group.state })
+  return fields
 }
 
 function fieldArgs(fields: Field[]): string[] {
@@ -352,7 +417,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     const read = graphqlIssueReader(number)
     const labelsField = `labels(first: ${PAGE_SIZE}, after: $cursor) { nodes { name } ${GRAPHQL_PAGE} }`
     const row = await read<GraphqlIssue>(`
-      number title ${includeBody ? 'body' : ''} state stateReason milestone { title }
+      number title url createdAt updatedAt ${includeBody ? 'body' : ''} state stateReason milestone { title }
       assignees(first: ${PAGE_SIZE}) { nodes { login } } ${labelsField}
     `)
     if (row === null) return null
@@ -366,6 +431,9 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     }
     return {
       number: row.number,
+      html_url: row.url,
+      created_at: row.createdAt,
+      updated_at: row.updatedAt,
       title: row.title,
       body: row.body,
       state: row.state.toLowerCase(),
@@ -382,7 +450,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     let cursor: string | undefined
     do {
       const row = await read<{ comments: GraphqlPage<GraphqlComment> }>(
-        `comments(first: ${PAGE_SIZE}, after: $cursor) { nodes { body url author { login __typename } } ${GRAPHQL_PAGE} }`,
+        `comments(first: ${PAGE_SIZE}, after: $cursor) { nodes { body url createdAt author { login __typename } } ${GRAPHQL_PAGE} }`,
         cursor
       )
       if (row === null) throw noTask('listComments', String(number))
@@ -399,10 +467,94 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
   const milestones = (): Promise<RestMilestone[]> =>
     readPages<RestMilestone>(`${base}/milestones?state=all`, 'the milestones')
 
+  const readMilestone = async (number: number): Promise<RestMilestone | null> => {
+    try {
+      return await getJson<RestMilestone>(`${base}/milestones/${number}`, `milestone ${number}`)
+    } catch (err) {
+      if (isNotFound(err)) return null
+      throw err
+    }
+  }
+
   const milestoneNumber = async (operation: TrackerOperation, title: string): Promise<number> => {
     const found = (await milestones()).find((m) => m.title === title)
     if (!found) throw new TrackerError(operation, `no group ${title}`)
     return found.number
+  }
+
+  const searchIssues = async (query: TaskQuery, text: string): Promise<RestIssue[]> => {
+    // Keep user text inside a quoted phrase, separate from the search qualifiers.
+    const quote = (value: string) => JSON.stringify(value)
+    const terms = [`repo:${repository}`, 'is:issue', 'in:title,body,comments', quote(text)]
+    if (query.state !== 'all') terms.push(`is:${query.state ?? 'open'}`)
+    if (query.group !== undefined) terms.push(`milestone:${quote(query.group)}`)
+    for (const label of query.labels ?? []) terms.push(`label:${quote(label)}`)
+    const path = `search/issues?q=${encodeURIComponent(terms.join(' '))}&per_page=${PAGE_SIZE}`
+    const rows = new Map<number, RestIssue>()
+    let used = 0
+    for (let page = 1; ; page++) {
+      const out = await runBoundedAsync(runner, ['api', `${path}&page=${page}`], 'the Issue search', used)
+      used += Buffer.byteLength(out, 'utf8')
+      const result = JSON.parse(out) as IssueSearchPage
+      if (
+        result.incomplete_results !== false ||
+        !Number.isInteger(result.total_count) ||
+        result.total_count > 1000 ||
+        !Array.isArray(result.items)
+      ) {
+        throw new Error('GitHub returned an incomplete Issue search')
+      }
+      for (const row of result.items) rows.set(row.number, row)
+      if (result.items.length < PAGE_SIZE || page * PAGE_SIZE >= result.total_count) return [...rows.values()]
+    }
+  }
+
+  const labelCounts = async (prefix: string) => {
+    const counts: LabelTaskCount[] = []
+    let cursor: string | undefined
+    let used = 0
+    do {
+      const args = [
+        'api',
+        'graphql',
+        '--include',
+        '-f',
+        `query=query($owner: String!, $name: String!, $prefix: String, $cursor: String) {
+          repository(owner: $owner, name: $name) {
+            labels(first: ${PAGE_SIZE}, after: $cursor, query: $prefix) {
+              nodes { name open: issues(states: OPEN) { totalCount } all: issues { totalCount } }
+              ${GRAPHQL_PAGE}
+            }
+          }
+        }`,
+        '-f',
+        `owner=${owner}`,
+        '-f',
+        `name=${name}`
+      ]
+      if (prefix) args.push('-f', `prefix=${prefix}`)
+      if (cursor !== undefined) args.push('-f', `cursor=${cursor}`)
+      const out = await runBoundedAsync(runner, args, 'the label counts', used)
+      const body = forgeResponseBody(out)
+      used += Buffer.byteLength(body, 'utf8')
+      const result = JSON.parse(body) as {
+        data?: { repository?: { labels: GraphqlPage<GraphqlLabelCount> } | null }
+        errors?: unknown[]
+      }
+      const page = result.data?.repository?.labels
+      if (result.errors?.length || !page) throw new Error('GitHub returned no complete label counts')
+      for (const label of page.nodes) {
+        if (!label.name.startsWith(prefix)) continue
+        const open = label.open.totalCount
+        const total = label.all.totalCount
+        if (!Number.isInteger(open) || !Number.isInteger(total) || open < 0 || total < open) {
+          throw new Error(`GitHub returned invalid Issue counts for ${label.name}`)
+        }
+        counts.push({ name: label.name, open, total })
+      }
+      cursor = nextCursor(page, cursor)
+    } while (cursor !== undefined)
+    return counts
   }
 
   return {
@@ -429,11 +581,23 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     listTasks: (query: TaskQuery = {}) =>
       guarded('listTasks', async () => {
         const wanted = query.labels ?? []
-        const params = [`state=${query.state ?? 'open'}`]
-        if (wanted.length > 0) params.push(`labels=${wanted.map(encodeURIComponent).join(',')}`)
-        return (await readPages<RestIssue>(`${base}/issues?${params.join('&')}`, 'the Issues'))
+        const state = query.state ?? 'open'
+        const rows = async () => {
+          if (query.text) return searchIssues(query, query.text)
+          const params = [`state=${state}`]
+          if (wanted.length > 0) params.push(`labels=${wanted.map(encodeURIComponent).join(',')}`)
+          if (query.group !== undefined) {
+            const milestone = (await milestones()).find((m) => m.title === query.group)
+            if (!milestone) return []
+            params.push(`milestone=${milestone.number}`)
+          }
+          return readPages<RestIssue>(`${base}/issues?${params.join('&')}`, 'the Issues')
+        }
+        return (await rows())
           .filter((row) => !row.pull_request)
           .map(toTask)
+          .filter((task) => state === 'all' || task.state === state)
+          .filter((task) => query.group === undefined || task.group === query.group)
           .filter((task) => wanted.every((name) => task.labels.includes(name)))
       }),
 
@@ -507,7 +671,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
           const comments = await readIssueCommentsAsync(number, `Issue ${number}`, runner, context, (rest) =>
             readThroughEitherBudget(rest, () => readGraphqlComments(number))
           )
-          return comments.map((c) => toComment({ body: c.body, url: c.url, author: c.author?.login ?? null }))
+          return comments.map((c) => toComment({ ...c, author: c.author?.login ?? null }))
         } catch (err) {
           if (isNotFound(err)) throw noTask('listComments', ref)
           throw err
@@ -567,10 +731,54 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         return toLabel(await write<RestLabel>('POST', `${base}/labels`, fields, `label ${label.name}`))
       }),
 
-    listGroups: () =>
-      guarded('listGroups', async () =>
-        (await milestones()).map((m): Group => ({ title: m.title, state: m.state === 'closed' ? 'closed' : 'open' }))
+    countTasksByLabel: (prefix) => guarded('countTasksByLabel', () => labelCounts(prefix)),
+
+    listLabelEvents: (ref) =>
+      guarded('listLabelEvents', async () => {
+        const number = parseNumber(ref)
+        if (number === null || (await readRow(number, false)) === null) throw noTask('listLabelEvents', ref)
+        const events = await readPages<TimelineEvent>(`${base}/issues/${number}/timeline`, `Issue ${number} timeline`)
+        return events.flatMap((event): LabelEvent[] => {
+          if (typeof event.event !== 'string') throw new Error('a timeline entry carries no event type')
+          if (event.event !== 'labeled') return []
+          if (typeof event.label?.name !== 'string') throw new Error('a labeling event carries no label name')
+          return [{ label: event.label.name, actor: event.actor?.login ?? null, at: event.created_at ?? null }]
+        })
+      }),
+
+    listGroups: () => guarded('listGroups', async () => (await milestones()).map(toGroup)),
+
+    getGroup: (ref) =>
+      guarded('getGroup', async () => {
+        const number = parseNumber(ref)
+        const row = number === null ? null : await readMilestone(number)
+        return row === null ? null : toGroup(row)
+      }),
+
+    createGroup: (group) =>
+      guarded('createGroup', async () =>
+        toGroup(await write<RestMilestone>('POST', `${base}/milestones`, groupFields(group), 'the new milestone'))
       ),
+
+    updateGroup: (ref, update) =>
+      guarded('updateGroup', async () => {
+        const number = parseNumber(ref)
+        if (number === null) throw new Error(`no group ${ref}`)
+        const fields = groupFields(update)
+        const row =
+          fields.length === 0
+            ? await readMilestone(number)
+            : await write<RestMilestone>('PATCH', `${base}/milestones/${number}`, fields, `milestone ${number}`)
+        if (row === null) throw new Error(`no group ${ref}`)
+        return toGroup(row)
+      }),
+
+    deleteGroup: (ref) =>
+      guarded('deleteGroup', async () => {
+        const number = parseNumber(ref)
+        if (number === null) throw new Error(`no group ${ref}`)
+        await write('DELETE', `${base}/milestones/${number}`, [], `milestone ${number}`)
+      }),
 
     authenticatedUser: () =>
       guarded('authenticatedUser', async () => {
@@ -599,5 +807,5 @@ function commentOf(row: RestComment): TaskComment {
   if (typeof row.html_url !== 'string' || typeof row.body !== 'string') {
     throw new Error('the comment response carries no body or URL')
   }
-  return toComment({ body: row.body, url: row.html_url, author: row.user?.login ?? null })
+  return toComment({ body: row.body, url: row.html_url, author: row.user?.login ?? null, createdAt: row.created_at })
 }

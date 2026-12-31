@@ -13,18 +13,25 @@ Tasks and status on GitHub Issues. Belongs to the "Any Process, One Harness" pro
 | `TaskRef` | the Issue number in decimal (`"42"`). Anything else is a task that does not exist. |
 | `CommentRef` | the comment's numeric id, read from the `#issuecomment-<id>` end of the comment's own URL |
 | `TaskState`, `TaskCloseReason` | `open` or `closed`; the vendor's `completed` or `not_planned` reason while closed, else `null`. A reopened task has no reason. |
-| `Task.group` | the title of the Issue's milestone. Groups are listed (`listGroups`, every milestone, open and closed) and never written. |
+| `Task.group` | the title of the Issue's milestone |
+| `GroupRef` and `Group` | the milestone number in decimal, its title, description, state and `html_url` |
 | `Task.body` | the Issue body; an empty body is `null` |
+| `Task.url`, `Task.createdAt`, `Task.updatedAt` | `html_url`, `created_at` and `updated_at` from REST, or `url`, `createdAt` and `updatedAt` from GraphQL |
+| `TaskComment.createdAt` | `created_at` from REST or `createdAt` from GraphQL or a captured comment |
 | `Label` | a repository label (`name`, `color` without `#`, `description`) |
 
-Pull requests share Issue numbers and are not tasks: `getTask` answers `null` for one and `listTasks` skips them.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return row.pull_request ? null : row -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:.filter((row) => !row.pull_request) -->
+Pull requests share Issue numbers. `getTask` answers `null` for one and `listTasks` skips them.
 
 ## Operations
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:() => readRow(number, includeBody, true), -->
 - `getTask` uses one bounded REST request for the Issue, including its body. With a captured body, it requests only the live Issue metadata.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:wanted.every((name) => task.labels.includes(name)) -->
-- `listTasks` pages the Issue list with the state and labels in the request and checks the labels again on the returned tasks.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (query.text) return searchIssues(query, query.text) -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:result.total_count > 1000 -->
+- `listTasks` pages the Issue list using state, labels and milestone number. With a phrase, it pages the repository's Issue search over titles, bodies and comments. It checks state, labels and milestone titles on the returned rows. An incomplete search or a match count beyond the search endpoint's limit fails the read.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:String(await milestoneNumber('createTask', task.group)) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return toTask(await write<RestIssue>('POST', -->
 - `createTask` sends one Issue `POST`. When the task has a group, it pages milestones first to resolve the group's number.
@@ -32,7 +39,8 @@ Pull requests share Issue numbers and are not tasks: `getTask` answers `null` fo
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (latest === null || changedLists) latest = await readFullRow(number) -->
 - `updateTask` reads the current Issue, pages milestones if it needs to resolve a group, patches the requested scalar fields, and sends the label and assignee additions and removals. It reads back the full Issue if there was no scalar patch or the lists changed.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:readThroughEitherBudget(rest, () => readGraphqlComments(number)) -->
-- `listComments` checks the snapshot first and otherwise reads bounded pages of Issue comments.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:if (fromSnapshot?.every((comment) => comment.createdAt && Number.isFinite(Date.parse(comment.createdAt)))) -->
+- `listComments` uses captured comments when they have posting times. Otherwise it reads bounded pages of live Issue comments.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!found.issue_url?.endsWith -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return commentOf(row) -->
 - `postComment` sends one comment `POST`. `editComment` reads the comment to check that it belongs to the task before sending one `PATCH`. Both return the body and URL GitHub supplied.
@@ -41,6 +49,17 @@ Pull requests share Issue numbers and are not tasks: `getTask` answers `null` fo
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:readPages<RestMilestone> -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:getJson<{ login?: string }>('user' -->
 - `listLabels` and `listGroups` page labels and milestones. `ensureLabel` reads a label and sends a `POST` only after a `404`. `authenticatedUser` reads `user` once.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:getJson<RestMilestone> -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write<RestMilestone>('POST', -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write<RestMilestone>('PATCH', -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write('DELETE', `${base}/milestones/ -->
+- `getGroup` reads a milestone by number. `createGroup`, `updateGroup` and `deleteGroup` send milestone `POST`, `PATCH` and `DELETE` requests. An empty update reads the milestone. GitHub clears the milestone from the associated Issues when it is deleted.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:open: issues(states: OPEN) { totalCount } all: issues { totalCount } -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:label.name.startsWith(prefix) -->
+- `countTasksByLabel` pages a GraphQL label query and reads each label's open and total Issue counts. The API's label search also matches descriptions, so the adapter checks the actual name prefix. The Issue counts exclude pull requests.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:readPages<TimelineEvent> -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:event.event !== 'labeled' -->
+- `listLabelEvents` verifies that the reference names an Issue, then pages its timeline and keeps the labeling events in timeline order.
 
 ## Deadlines, budgets and the CI snapshot
 
