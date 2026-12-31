@@ -14,7 +14,7 @@ export type SettingReading = {
 
 /**
  * What the page shows. `source` says where the team's configuration was read: the default branch on GitHub, or the
- * project folder of the computer the Brain runs on when GitHub could not be read. Never a credential, a header value,
+ * project folder of the computer the Brain runs on when it was not read from GitHub. Never a credential, a header value,
  * a folder of this computer or an error's text.
  */
 export type ConfigurationAnswer =

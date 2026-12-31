@@ -164,7 +164,7 @@ test('the note says when nothing is changed here, when the own file is refused, 
 
 test('the note says where the configuration was read, and a missing setting is not known', async () => {
   await show(answer({ source: 'folder', readings: {} }))
-  expect(text()).toContain('GitHub could not be read. These come from this computer’s project folder.')
+  expect(text()).toContain('These come from this computer’s project folder, not from GitHub.')
   expect(row('factoryMode').textContent).toContain('Not known')
 })
 

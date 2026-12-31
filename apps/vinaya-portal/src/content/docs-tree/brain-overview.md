@@ -10,7 +10,7 @@ Every run of every agent, on every machine, writes the [Log](/docs/features/log)
 
 There are two products over one Log. Vinaya Harness runs the agents. Vinaya Brain learns from what ran.
 
-The Brain works for [Vinaya Harness](/docs/process) and for any other workflow that writes the Log. A workflow always connects to the Log, through the [Log SDK](/docs/features/log/sdk), never to the Brain. The Brain reads only the Log.
+The Brain works for [Vinaya Harness](/docs/process) and for any other workflow that writes the Log. A workflow always connects to the Log, through the [Log SDK](/docs/features/log/sdk), never to the Brain. What happened in a run, the Brain reads only from the Log.
 
 ## The four parts
 

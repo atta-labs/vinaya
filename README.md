@@ -167,12 +167,13 @@ stopped run continues where it left off. You can also move a task from Claude Co
 and keep its progress.
 
 **[Vinaya Brain](https://vinaya.attalabs.dev/brain)** covers Learn and Propose. `vinaya brain` opens its
-four screens:
+five screens:
 
 - **Mission Control** shows every task in flight, its round, and who must act.
 - **Statistics** answers questions about cost, time, reviews and checks. It says when an answer is unknown.
 - **Findings** lists what keeps repeating and the time it lost, with the runs behind it.
 - **Proposals** shows what each investigation proposed, with the evidence for and against it.
+- **Configuration** shows every setting in plain words, with the value you use now.
 
 The screens only read. You act with commands: `vinaya council investigate <finding>` looks into one
 finding, `vinaya council next` takes the one that lost the most time when `council.automatic` is set, and
@@ -230,7 +231,7 @@ Two limits to know:
 
 | | |
 |---|---|
-| **Shipped** | Install, upgrade and removal<br>Plan review, the build and review loop, and moving a task between Claude Code and Codex<br>`vinaya build`, batches over one plan or every plan, pause and continue<br>The switches for plan approval and merge<br>Vibe work with `vinaya vibe ship`<br>The Log, its SDK, and recording of Claude Code and Codex sessions<br>Vinaya Brain with four screens, on your machine or a team's server<br>Investigations and proposals, by command or automatic |
+| **Shipped** | Install, upgrade and removal<br>Plan review, the build and review loop, and moving a task between Claude Code and Codex<br>`vinaya build`, batches over one plan or every plan, pause and continue<br>The switches for plan approval and merge<br>Vibe work with `vinaya vibe ship`<br>The Log, its SDK, and recording of Claude Code and Codex sessions<br>Vinaya Brain with five screens, on your machine or a team's server<br>Investigations and proposals, by command or automatic |
 | **Partial** | `vinaya build` runs one task at a time<br>A batch runs on one computer, and cannot be cancelled as a whole<br>Proposals stay on the machine that made them, and nothing checks yet whether an accepted change helped<br>Planning inside a Codex session needs [its tool servers added by hand](apps/cli/specs/self-hosting.md) |
 | **Planned, not built** | A switch for accepting proposals, and one setting for every switch<br>GitLab, Linear and Jira |
 

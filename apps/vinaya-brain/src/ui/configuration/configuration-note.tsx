@@ -35,7 +35,7 @@ export function ConfigurationNote({
         <div className='flex items-start gap-3'>
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
           <Text as='span' size='sm' tone='foreground'>
-            GitHub could not be read. These come from this computer’s project folder.
+            These come from this computer’s project folder, not from GitHub.
           </Text>
         </div>
       )}
