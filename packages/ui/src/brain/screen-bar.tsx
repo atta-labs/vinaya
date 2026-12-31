@@ -35,7 +35,11 @@ export function ScreenBar({
     <section
       aria-label='Views and filters'
       data-slot='screen-bar'
-      className={cn('@container border-b border-border', !picture && 'sticky top-0 z-20 bg-background')}
+      className={cn(
+        '@container border-b border-border',
+        !picture &&
+          'sticky top-(--brain-bar,0px) z-20 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none'
+      )}
       {...data}
     >
       <div className='mx-auto flex min-h-13 w-full max-w-7xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2 sm:px-7 @min-[1201px]:py-0'>

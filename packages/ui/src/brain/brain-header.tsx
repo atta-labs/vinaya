@@ -17,6 +17,7 @@ import { NextLink } from '../lib/next-link'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass, WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
+import { useBarAway } from './bar-away'
 import { BrainAbout, type BrainAboutProps } from './brain-about'
 
 /** Each screen's name on a phone, where the five share the bar with the logo and Settings. */
@@ -44,6 +45,8 @@ export type BrainHeaderProps = Omit<BrainAboutProps, 'workflows'> & {
   pulse: Pulse
   /** Longer words for the hover title alone, such as an age that moves every second; by default, the pulse's words. */
   pulseTitle?: string
+  /** The page's own bar, not one drawn in a picture: it goes as the page scrolls down and comes back at a scroll up. */
+  sticky?: boolean
 }
 
 /** The hexagon's signal for each standing of the reading; one still being made out is a plain outline. */
@@ -68,7 +71,15 @@ function pulseWord(pulse: Pulse): string {
  * to the site. On a phone the screens keep their place in the bar, by shorter names, and Settings is a mark alone with the hexagon on its corner; no
  * menu hides them. A screen that is not there yet is dimmed there, with no room to say "Soon".
  */
-export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text, ...about }: BrainHeaderProps) {
+export function BrainHeader({
+  homeHref,
+  screens,
+  pulse,
+  pulseTitle = pulse.text,
+  sticky = false,
+  ...about
+}: BrainHeaderProps) {
+  const bar = useBarAway(sticky)
   const facts: BrainAboutProps = { ...about, workflows: about.workflows ?? [about.workflow] }
   const animated = about.paused !== true
   // the screens by their names from `md`, and by their short names under it
@@ -131,7 +142,15 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
     </nav>
   )
   return (
-    <header>
+    <header
+      data-bar={sticky ? (bar.away ? 'away' : 'shown') : undefined}
+      onFocus={bar.show}
+      className={cn(
+        sticky &&
+          'sticky top-0 z-30 bg-background transition-transform duration-200 ease-out motion-reduce:transition-none',
+        bar.away && '-translate-y-full'
+      )}
+    >
       <ChromeFrame
         variant='topbar'
         className={cn('gap-3 px-4 sm:px-6', textureClass(CONTAINER_MATERIAL, CONTAINER_TONE))}

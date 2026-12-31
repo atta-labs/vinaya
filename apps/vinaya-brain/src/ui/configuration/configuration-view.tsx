@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Card, Heading, Sheet, SheetContent, SheetTitle, Text } from '@vinaya/ui'
+import { BAR_HEIGHT, Button, Card, Heading, Sheet, SheetContent, SheetTitle, Text } from '@vinaya/ui'
 import { ChevronRight, Info, Laptop, Menu } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ConfigurationAnswer } from '@/lib/configuration/answer'
@@ -26,7 +26,11 @@ export function noteWords({ source, changedHere }: Read): string {
 
 function jump(id: string) {
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  document.getElementById(id)?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
+  const place = document.getElementById(id)
+  if (!place) return
+  const by = place.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(place).scrollMarginTop)
+  // a jump up brings the top bar back, so it leaves room for it; a jump down sends it away
+  window.scrollBy({ top: by < 0 ? by - BAR_HEIGHT : by, behavior: still ? 'auto' : 'smooth' })
 }
 
 export function ConfigurationView({
@@ -53,15 +57,15 @@ export function ConfigurationView({
   const NoteIcon = answer.changedHere > 0 ? Laptop : Info
   return (
     <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
-      <div className='sticky top-0 z-20 bg-background max-md:hidden'>
+      <div className='sticky top-(--brain-bar,0px) z-20 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none max-md:hidden'>
         <PartTabs at={part.id} onPart={onPart} marks={marks} className='px-6' />
       </div>
       <div className='flex w-full flex-1'>
-        <div className='sticky top-12 hidden max-h-[calc(100dvh-3rem)] shrink-0 self-start overflow-y-auto md:block md:w-56 lg:w-64'>
+        <div className='sticky top-[calc(var(--brain-bar,0px)+3rem)] hidden max-h-[calc(100dvh-3rem-var(--brain-bar,0px))] transition-[top] duration-200 ease-out motion-reduce:transition-none shrink-0 self-start overflow-y-auto md:block md:w-56 lg:w-64'>
           <SectionsNav part={part} at={section.id} onPick={pick} marks={marks} />
         </div>
         <div className='flex min-w-0 flex-1 flex-col'>
-          <div className='sticky top-0 z-20 border-b border-border bg-background px-4 md:hidden'>
+          <div className='sticky top-(--brain-bar,0px) z-20 border-b border-border bg-background px-4 transition-[top] duration-200 ease-out motion-reduce:transition-none md:hidden'>
             <Button
               variant='ghost'
               className='h-13 w-full justify-start gap-3 px-0 has-[>svg]:px-0'
@@ -111,7 +115,7 @@ export function ConfigurationView({
               </Text>
             </Card>
             {part.sections.map((each) => (
-              <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-20 pt-14'>
+              <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-4 pt-14'>
                 <Heading level={2} variant='docSection' tone='foreground' id={`${each.id}-title`} className='m-0'>
                   {each.title}
                 </Heading>
@@ -135,7 +139,7 @@ export function ConfigurationView({
             ))}
           </div>
         </div>
-        <div className='sticky top-12 hidden max-h-[calc(100dvh-3rem)] w-64 shrink-0 self-start overflow-y-auto xl:block'>
+        <div className='sticky top-[calc(var(--brain-bar,0px)+3rem)] hidden max-h-[calc(100dvh-3rem-var(--brain-bar,0px))] transition-[top] duration-200 ease-out motion-reduce:transition-none w-64 shrink-0 self-start overflow-y-auto xl:block'>
           <PageRail section={section} near={near} onPick={pick} marks={marks} />
         </div>
       </div>

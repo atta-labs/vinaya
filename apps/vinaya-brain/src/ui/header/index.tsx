@@ -35,6 +35,7 @@ export function BrainAppHeaderView({ state, pathname, chosen, workflow, ...heade
     .flatMap((repository) => Object.values(repository.tasks))
   return (
     <BrainHeader
+      sticky
       {...header}
       homeHref={hrefWithRepository('/', chosen, workflow)}
       screens={BRAIN_SCREENS.map(({ label, href }) => ({

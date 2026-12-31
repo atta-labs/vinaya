@@ -11,12 +11,18 @@ import {
   TabsTrigger,
   Text
 } from '@vinaya/ui'
+import { Laptop } from 'lucide-react'
 import { CONFIGURATION_PARTS, type ConfigurationPart, type SettingSection } from '@/lib/configuration/settings'
 import { PART_ICONS, SECTION_ICONS } from './icons'
 import { rowId } from './setting-row'
 
-function Dot() {
-  return <span role='img' aria-label='Different here' className='size-1.5 shrink-0 rounded-full bg-ring' />
+/** A setting, or a place with one, that this computer changes: the sign the note at the page's top carries. */
+function OnlyHere() {
+  return (
+    <span role='img' aria-label='Changed only on this computer' title='Changed only on this computer' className='flex'>
+      <Laptop aria-hidden className='size-3.5 shrink-0 text-ring' />
+    </span>
+  )
 }
 
 /** The line of tabs under the top menu: one for each part. */
@@ -41,7 +47,7 @@ export function PartTabs({
             <TabsTrigger key={part.id} value={part.id}>
               <Icon size='sidebar' still />
               {part.name}
-              {part.id !== at && marked && <Dot />}
+              {part.id !== at && marked && <OnlyHere />}
             </TabsTrigger>
           )
         })}
@@ -81,7 +87,7 @@ export function SectionsNav({
                 <Text as='span' size='sm' weight='medium' tone={here ? 'accent' : 'foreground'}>
                   {section.title}
                 </Text>
-                {section.settings.some((setting) => marks.has(setting.id)) && <Dot />}
+                {section.settings.some((setting) => marks.has(setting.id)) && <OnlyHere />}
               </SidebarMenuButton>
             </SidebarMenuItem>
           )
@@ -133,7 +139,7 @@ export function PageRail({
                 <Text as='span' size='sm' tone={here ? 'accent' : 'muted'}>
                   {setting.name}
                 </Text>
-                {marks.has(setting.id) && <Dot />}
+                {marks.has(setting.id) && <OnlyHere />}
               </NextLink>
             </li>
           )
@@ -191,7 +197,7 @@ export function SettingsNav({
                       <Text as='span' size='sm' weight={here ? 'medium' : 'normal'} tone={here ? 'accent' : 'muted'}>
                         {setting.name}
                       </Text>
-                      {marks.has(setting.id) && <Dot />}
+                      {marks.has(setting.id) && <OnlyHere />}
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )
