@@ -382,7 +382,7 @@ function repairedSection(records: readonly RoundRecord[]): string {
 const REPAIRED_ENTRY = /^- Round (\d+), (code|security) reviewer, ([^,]*), ((?:\\.|[^\\:])*): (.*)$/
 
 /** The text `harmlessText` was given, but for the cuts it made and the white space it joined. */
-const plainText = (text: string): string => text.replaceAll(BREAK, '').replace(/\\(.)/g, '$1')
+const plainText = (text: string): string => text.replaceAll(BREAK, '').replace(/\\(?<escaped>.)/g, '$<escaped>')
 
 /** One entry read back from the repaired list of a publication comment. */
 export type RepairedRemark = {
