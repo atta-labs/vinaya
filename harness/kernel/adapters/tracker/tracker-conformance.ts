@@ -9,14 +9,19 @@ export type TrackerConformanceOptions = {
 /**
  * Registers the contract's cases for whatever tracker `makeTracker` returns.
  * Each case asks for its own tracker and uses only the contract, so any adapter
- * runs the same cases. A tracker that lists an open group gets the group join case.
+ * runs the same cases. The factory uses the supplied clock for timestamps.
  */
 export function runTrackerConformance(
   name: string,
-  makeTracker: () => Tracker | Promise<Tracker>,
+  makeWithClock: (now: () => string) => Tracker | Promise<Tracker>,
   options: TrackerConformanceOptions = {}
 ): void {
   const absentRef = options.absentRef ?? 'no-such-task'
+  const createdAt = '2026-10-18T09:00:00Z'
+  const updatedAt = '2026-10-18T10:00:00Z'
+  const laterAt = '2026-10-18T11:00:00Z'
+  const lastAt = '2026-10-18T12:00:00Z'
+  const makeTracker = () => makeWithClock(() => createdAt)
 
   describe(`tracker conformance: ${name}`, () => {
     it('answers absent for a task that does not exist', async () => {
@@ -28,6 +33,9 @@ export function runTrackerConformance(
       const tracker = await makeTracker()
       const made = await tracker.createTask({ title: 'First', body: 'Body', labels: ['alpha'] })
       expect(typeof made.ref).toBe('string')
+      expect(() => new URL(made.url)).not.toThrow()
+      expect(Number.isFinite(Date.parse(made.createdAt))).toBe(true)
+      expect(Date.parse(made.updatedAt)).toBeGreaterThanOrEqual(Date.parse(made.createdAt))
       expect(made).toMatchObject({ title: 'First', body: 'Body', state: 'open', closeReason: null, labels: ['alpha'] })
       expect(await tracker.getTask(made.ref)).toEqual(made)
     })
@@ -49,11 +57,15 @@ export function runTrackerConformance(
     })
 
     it('updates title, body, labels and assignees, leaving unnamed fields alone', async () => {
-      const tracker = await makeTracker()
+      let time = createdAt
+      const tracker = await makeWithClock(() => time)
       const user = await tracker.authenticatedUser()
       const made = await tracker.createTask({ title: 'Old', body: 'Old body', labels: ['x'] })
+      expect(made).toMatchObject({ createdAt, updatedAt: createdAt })
+      time = updatedAt
       const changed = await tracker.updateTask(made.ref, { title: 'New', labels: ['y', 'z'], assignees: [user] })
       expect(changed).toMatchObject({ title: 'New', body: 'Old body', labels: ['y', 'z'], assignees: [user] })
+      expect(changed).toMatchObject({ createdAt, updatedAt })
       const cleared = await tracker.updateTask(made.ref, { body: null, assignees: [] })
       expect(cleared).toMatchObject({ title: 'New', body: null, labels: ['y', 'z'], assignees: [] })
       expect(await tracker.getTask(made.ref)).toEqual(cleared)
@@ -78,18 +90,22 @@ export function runTrackerConformance(
     })
 
     it('posts, lists and edits comments, oldest first', async () => {
-      const tracker = await makeTracker()
+      let time = createdAt
+      const tracker = await makeWithClock(() => time)
       const made = await tracker.createTask({ title: 'Talk' })
       expect(await tracker.listComments(made.ref)).toEqual([])
       const first = await tracker.postComment(made.ref, 'one')
+      time = updatedAt
       const second = await tracker.postComment(made.ref, 'two')
       expect(first.ref).not.toBe(second.ref)
-      expect(first.body).toBe('one')
+      expect(first).toMatchObject({ body: 'one', createdAt })
+      expect(second).toMatchObject({ body: 'two', createdAt: updatedAt })
       expect(typeof first.url).toBe('string')
-      expect((await tracker.listComments(made.ref)).map((c) => c.body)).toEqual(['one', 'two'])
+      expect(await tracker.listComments(made.ref)).toEqual([first, second])
+      time = laterAt
       const edited = await tracker.editComment(made.ref, first.ref, 'uno')
-      expect(edited).toMatchObject({ ref: first.ref, body: 'uno' })
-      expect((await tracker.listComments(made.ref)).map((c) => c.body)).toEqual(['uno', 'two'])
+      expect(edited).toEqual({ ...first, body: 'uno', createdAt })
+      expect(await tracker.listComments(made.ref)).toEqual([edited, second])
     })
 
     it('rejects a comment operation on a task that does not exist with a tracker error naming the operation', async () => {
@@ -118,16 +134,106 @@ export function runTrackerConformance(
 
     it('lists its groups, and a task joins and leaves one by title', async () => {
       const tracker = await makeTracker()
-      const groups = await tracker.listGroups()
-      expect(Array.isArray(groups)).toBe(true)
-      const group = groups.find((g) => g.state === 'open')
-      if (!group) return
+      const group = await tracker.createGroup({ title: 'Joining' })
+      expect(await tracker.listGroups()).toContainEqual(group)
       const made = await tracker.createTask({ title: 'Grouped', group: group.title })
       expect(made.group).toBe(group.title)
       const left = await tracker.updateTask(made.ref, { group: null })
       expect(left.group).toBeNull()
       const joined = await tracker.updateTask(made.ref, { group: group.title })
       expect(joined.group).toBe(group.title)
+    })
+
+    it('reads, renames, closes and deletes a group without deleting its tasks', async () => {
+      const tracker = await makeTracker()
+      const group = await tracker.createGroup({ title: 'Cycle', description: 'Initial description' })
+      expect(group).toMatchObject({ title: 'Cycle', description: 'Initial description', state: 'open' })
+      expect(() => new URL(group.url)).not.toThrow()
+      expect(await tracker.getGroup(group.ref)).toEqual(group)
+      const task = await tracker.createTask({ title: 'Keep this task', group: group.title })
+      const changed = await tracker.updateGroup(group.ref, { title: 'Renamed', state: 'closed' })
+      expect(changed).toEqual({ ...group, title: 'Renamed', state: 'closed' })
+      const cleared = await tracker.updateGroup(group.ref, { description: null })
+      expect(cleared).toEqual({ ...changed, description: null })
+      expect(await tracker.listGroups()).toContainEqual(cleared)
+      expect(await tracker.getGroup(group.ref)).toEqual(cleared)
+      expect(await tracker.getTask(task.ref)).toMatchObject({ group: cleared.title })
+      expect(await tracker.listTasks({ group: group.title })).toEqual([])
+      expect(await tracker.listTasks({ group: cleared.title })).toMatchObject([{ ref: task.ref }])
+      await tracker.deleteGroup(group.ref)
+      expect(await tracker.getGroup(group.ref)).toBeNull()
+      expect(await tracker.getTask(task.ref)).toMatchObject({ group: null })
+      await expect(tracker.updateGroup(group.ref, { title: 'Lost' })).rejects.toMatchObject({
+        operation: 'updateGroup'
+      })
+      await expect(tracker.updateGroup(group.ref, {})).rejects.toMatchObject({ operation: 'updateGroup' })
+      await expect(tracker.deleteGroup(group.ref)).rejects.toMatchObject({ operation: 'deleteGroup' })
+    })
+
+    it('searches the title, body and comments and combines the query filters', async () => {
+      const tracker = await makeTracker()
+      const group = await tracker.createGroup({ title: 'Search group' })
+      const title = await tracker.createTask({ title: 'A rare phrase', group: group.title, labels: ['wanted'] })
+      const body = await tracker.createTask({ title: 'Body match', body: 'a rare phrase', group: group.title })
+      const comment = await tracker.createTask({ title: 'Comment match', group: group.title, labels: ['wanted'] })
+      await tracker.postComment(comment.ref, 'Found a rare phrase in a comment')
+      await tracker.updateTask(comment.ref, { state: 'closed' })
+      const ungrouped = await tracker.createTask({ title: 'Rare phrase elsewhere', labels: ['wanted'] })
+      await tracker.createTask({ title: 'Only a rare word', group: group.title, labels: ['wanted'] })
+      const refs = async (query: TaskQuery) => (await tracker.listTasks(query)).map((task) => task.ref).sort()
+      expect(await refs({ text: 'rare phrase' })).toEqual([title.ref, body.ref, ungrouped.ref].sort())
+      expect(await refs({ text: 'rare phrase', group: group.title, labels: ['wanted'], state: 'all' })).toEqual(
+        [title.ref, comment.ref].sort()
+      )
+    })
+
+    it('counts open and total tasks for each matching label, including unused labels', async () => {
+      const tracker = await makeTracker()
+      await tracker.ensureLabel({ name: 'area:unused' })
+      await tracker.ensureLabel({ name: 'other', description: 'area:' })
+      await tracker.createTask({ title: 'Open', labels: ['area:used', 'other'] })
+      const closed = await tracker.createTask({ title: 'Closed', labels: ['area:used'] })
+      await tracker.updateTask(closed.ref, { state: 'closed' })
+      expect(await tracker.countTasksByLabel('area:')).toEqual(
+        expect.arrayContaining([
+          { name: 'area:used', open: 1, total: 2 },
+          { name: 'area:unused', open: 0, total: 0 }
+        ])
+      )
+      expect(await tracker.countTasksByLabel('area:')).toHaveLength(2)
+      expect(await tracker.countTasksByLabel('no-such-prefix')).toEqual([])
+    })
+
+    it('creates an open group from an existing closed group', async () => {
+      const tracker = await makeTracker()
+      const original = await tracker.createGroup({ title: 'Original', description: 'Shared description' })
+      const closed = await tracker.updateGroup(original.ref, { state: 'closed' })
+      const copy = await tracker.createGroup({ ...closed, title: 'Copy' })
+      expect(copy).toMatchObject({ title: 'Copy', description: closed.description, state: 'open' })
+      expect(copy.ref).not.toBe(closed.ref)
+      expect(copy.url).not.toBe(closed.url)
+      expect(await tracker.getGroup(closed.ref)).toEqual(closed)
+    })
+
+    it('lists additions oldest first, including a label removed and added again', async () => {
+      let time = createdAt
+      const tracker = await makeWithClock(() => time)
+      const made = await tracker.createTask({ title: 'Label timeline' })
+      const user = await tracker.authenticatedUser()
+      expect(await tracker.listLabelEvents(made.ref)).toEqual([])
+      await tracker.updateTask(made.ref, { labels: ['first'] })
+      time = updatedAt
+      await tracker.updateTask(made.ref, { labels: ['first', 'second'] })
+      time = laterAt
+      await tracker.updateTask(made.ref, { labels: ['second'] })
+      time = lastAt
+      await tracker.updateTask(made.ref, { labels: ['first', 'second'] })
+      expect(await tracker.listLabelEvents(made.ref)).toEqual([
+        { label: 'first', actor: user, at: createdAt },
+        { label: 'second', actor: user, at: updatedAt },
+        { label: 'first', actor: user, at: lastAt }
+      ])
+      await expect(tracker.listLabelEvents(absentRef)).rejects.toMatchObject({ operation: 'listLabelEvents' })
     })
 
     it('rejects a group the tracker does not list with a tracker error naming the operation', async () => {

@@ -401,6 +401,10 @@ bun harness/processes/vinaya-strict/evals/whole-loop.ts --case <id> --split deve
 
 `harness/processes/vinaya-strict/evals/whole-loop.test.ts` drives the whole runner against a fake forge, a local repository as the sandbox and a fake task run, on the Engine with each flow and each adapter, for a run that reaches ready-for-merge and one that stops before it; asserts each refusal and that it writes nothing; asserts the task run's environment and that every forge write names the sandbox; covers the check of the accepted solution over a made-up run of it, its second run, its refusals, the tests it leaves out and, on one development case, the copy it makes, and covers the setup commit and its refusals, the eval-trial record, the order of the Actions switches and the refused writes. On the oldest and newest development base it also runs the lint and the base commit's own tests that read the workflow folder over the setup commit. With no model and no network it also takes the development cases from their real base commits, in a local sandbox holding this repository's history and with a `gh` stand-in on the `PATH`, through the product's own Principal read, Issue write gate, brief render and review-record gate, and shows each refusal when the Principal, the record or the matching Issue text is missing. Its fake forge writes the Developer round, publication and pause markers and the Evidence region in the current spelling (`vinaya:` and `VINAYA:`), the one a run writes today.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.test.ts contains:created_at: createdAt -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.test.ts contains:updated_at: createdAt -->
+The start-check fixture supplies the REST task and comment addresses and timestamps consumed by the tracker.
+
 #### Start-only mode
 
 `--start-only` proves that a trial can start, without calling a model. It is a flag of the same command; no result file is named, since none is written:

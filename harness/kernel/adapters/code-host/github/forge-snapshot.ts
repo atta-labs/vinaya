@@ -175,7 +175,12 @@ export function issueFromRest(rest: RestIssue): GhIssue {
 
 /** REST comment rows in `gh --json comments` shape, order kept. */
 export function commentsFromRest(rows: readonly RestComment[]): ForgeComment[] {
-  return rows.map((r) => ({ body: r.body ?? '', url: r.html_url ?? '', author: ghCommentAuthorFromRest(r.user) }))
+  return rows.map((r) => ({
+    body: r.body ?? '',
+    url: r.html_url ?? '',
+    author: ghCommentAuthorFromRest(r.user),
+    ...(r.created_at !== undefined ? { createdAt: r.created_at } : {})
+  }))
 }
 
 /** `gh api --paginate --slurp` wraps each page's array in an outer array; a single unwrapped page reads the same. */

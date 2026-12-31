@@ -1238,15 +1238,20 @@ const fail = (message) => {
   process.exit(1)
 }
 const issue = state.issue
+const createdAt = '2026-10-18T09:00:00Z'
 const restComment = (c, i) => ({
   id: i + 1,
   body: c.body,
   html_url: 'https://github.com/' + state.repo + '/issues/' + issue.number + '#issuecomment-' + (i + 1),
   issue_url: 'https://api.github.com/repos/' + state.repo + '/issues/' + issue.number,
+  created_at: createdAt,
   user: { login: c.author }
 })
 const restIssue = {
   number: issue.number,
+  html_url: 'https://github.com/' + state.repo + '/issues/' + issue.number,
+  created_at: createdAt,
+  updated_at: createdAt,
   title: issue.title,
   body: issue.body,
   state: 'open',

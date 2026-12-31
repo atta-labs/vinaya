@@ -1,6 +1,8 @@
 import {
   type CommentRef,
   type Group,
+  type GroupRef,
+  type LabelEvent,
   type Label,
   type NewLabel,
   type NewTask,
@@ -17,10 +19,12 @@ import {
 export type MemoryTrackerOptions = {
   /** The login `authenticatedUser` answers. Defaults to `memory-user`. */
   user?: string
-  /** Groups the tracker starts with; the contract has no group writes. */
-  groups?: Group[]
+  /** Groups the tracker starts with. */
+  groups?: Array<Pick<Group, 'title' | 'state'> & Partial<Pick<Group, 'description'>>>
   /** Labels the tracker starts with. */
   labels?: NewLabel[]
+  /** Clock used for task and comment timestamps. */
+  now?: () => string
   /**
    * Test-only fault injection: an operation named here rejects with a `TrackerError`
    * carrying this message. It is no part of the contract, and the conformance cases never use it.
@@ -28,9 +32,9 @@ export type MemoryTrackerOptions = {
   faults?: Partial<Record<TrackerOperation, string>>
 }
 
-type StoredTask = Task & { comments: TaskComment[] }
+type StoredTask = Task & { comments: TaskComment[]; events: LabelEvent[] }
 
-const copyTask = ({ comments: _comments, ...task }: StoredTask): Task => ({
+const copyTask = ({ comments: _comments, events: _events, ...task }: StoredTask): Task => ({
   ...task,
   labels: [...task.labels],
   assignees: [...task.assignees]
@@ -41,9 +45,19 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
   const user = options.user ?? 'memory-user'
   const tasks = new Map<TaskRef, StoredTask>()
   const labels = new Map<string, Label>()
-  const groups: Group[] = (options.groups ?? []).map((group) => ({ ...group }))
+  const groups = new Map<GroupRef, Group>()
+  let nextGroup = 1
   let nextTask = 1
   let nextComment = 1
+  const now = options.now ?? (() => new Date().toISOString())
+
+  const addGroup = (title: string, description: string | null, state: Group['state']): Group => {
+    const ref = `memory-group-${nextGroup++}`
+    const group = { ref, title, description: description || null, state, url: `memory://${ref}` }
+    groups.set(ref, group)
+    return group
+  }
+  for (const group of options.groups ?? []) addGroup(group.title, group.description ?? null, group.state)
 
   const toLabel = (label: NewLabel): Label => ({
     name: label.name,
@@ -62,12 +76,30 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
     return task
   }
   const checkGroup = (operation: TrackerOperation, group: string | null | undefined): void => {
-    if (group != null && !groups.some((known) => known.title === group)) {
+    if (group != null && ![...groups.values()].some((known) => known.title === group)) {
       throw new TrackerError(operation, `no group ${group}`)
     }
   }
   const ensureLabels = (names: string[]): void => {
     for (const name of names) if (!labels.has(name)) labels.set(name, toLabel({ name }))
+  }
+  const needGroup = (operation: TrackerOperation, ref: GroupRef): Group => {
+    const group = groups.get(ref)
+    if (!group) throw new TrackerError(operation, `no group ${ref}`)
+    return group
+  }
+  const checkTitle = (operation: TrackerOperation, title: string, ref?: GroupRef): void => {
+    if ([...groups.values()].some((group) => group.title === title && group.ref !== ref)) {
+      throw new TrackerError(operation, `group title already in use: ${title}`)
+    }
+  }
+  const moveGroupTasks = (from: string, to: string | null): void => {
+    const at = now()
+    for (const task of tasks.values()) {
+      if (task.group !== from) continue
+      task.group = to
+      task.updatedAt = at
+    }
   }
 
   return {
@@ -79,17 +111,30 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
     async listTasks(query: TaskQuery = {}) {
       guard('listTasks')
       const state = query.state ?? 'open'
+      const text = query.text?.toLowerCase()
       return [...tasks.values()]
         .filter((task) => state === 'all' || task.state === state)
         .filter((task) => (query.labels ?? []).every((name) => task.labels.includes(name)))
+        .filter((task) => query.group === undefined || task.group === query.group)
+        .filter(
+          (task) =>
+            !text ||
+            [task.title, task.body, ...task.comments.map((comment) => comment.body)].some((field) =>
+              field?.toLowerCase().includes(text)
+            )
+        )
         .map(copyTask)
     },
     async createTask(input: NewTask) {
       guard('createTask')
       checkGroup('createTask', input.group)
       const ref = `memory-${nextTask++}`
+      const at = now()
       const task: StoredTask = {
         ref,
+        url: `memory://${ref}`,
+        createdAt: at,
+        updatedAt: at,
         title: input.title,
         body: input.body ?? null,
         state: 'open',
@@ -97,7 +142,8 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
         labels: [...(input.labels ?? [])],
         group: input.group ?? null,
         assignees: [...(input.assignees ?? [])],
-        comments: []
+        comments: [],
+        events: [...new Set(input.labels)].map((label) => ({ label, actor: user, at }))
       }
       ensureLabels(task.labels)
       tasks.set(ref, task)
@@ -107,9 +153,13 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       guard('updateTask')
       const task = need('updateTask', ref)
       checkGroup('updateTask', update.group)
+      const at = now()
       if (update.title !== undefined) task.title = update.title
       if (update.body !== undefined) task.body = update.body
       if (update.labels !== undefined) {
+        for (const label of new Set(update.labels)) {
+          if (!task.labels.includes(label)) task.events.push({ label, actor: user, at })
+        }
         task.labels = [...update.labels]
         ensureLabels(task.labels)
       }
@@ -118,6 +168,16 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       if (update.state !== undefined) {
         task.state = update.state
         task.closeReason = update.state === 'closed' ? (update.closeReason ?? null) : null
+      }
+      if (
+        update.title !== undefined ||
+        update.body !== undefined ||
+        update.labels !== undefined ||
+        update.group !== undefined ||
+        update.assignees !== undefined ||
+        update.state !== undefined
+      ) {
+        task.updatedAt = at
       }
       return copyTask(task)
     },
@@ -129,15 +189,18 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       guard('postComment')
       const task = need('postComment', ref)
       const id: CommentRef = `${ref}/comment-${nextComment++}`
-      const comment: TaskComment = { ref: id, body, url: `memory://${id}`, author: user }
+      const comment: TaskComment = { ref: id, body, url: `memory://${id}`, author: user, createdAt: now() }
       task.comments.push(comment)
+      task.updatedAt = comment.createdAt
       return { ...comment }
     },
     async editComment(ref, commentRef, body) {
       guard('editComment')
-      const comment = need('editComment', ref).comments.find((c) => c.ref === commentRef)
+      const task = need('editComment', ref)
+      const comment = task.comments.find((c) => c.ref === commentRef)
       if (!comment) throw new TrackerError('editComment', `no comment ${commentRef} on task ${ref}`)
       comment.body = body
+      task.updatedAt = now()
       return { ...comment }
     },
     async listLabels() {
@@ -152,9 +215,57 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       labels.set(made.name, made)
       return { ...made }
     },
+    async countTasksByLabel(prefix) {
+      guard('countTasksByLabel')
+      const counts = new Map(
+        [...labels.keys()].filter((name) => name.startsWith(prefix)).map((name) => [name, { name, open: 0, total: 0 }])
+      )
+      for (const task of tasks.values()) {
+        for (const label of new Set(task.labels)) {
+          const count = counts.get(label)
+          if (count) {
+            count.total++
+            if (task.state === 'open') count.open++
+          }
+        }
+      }
+      return [...counts.values()]
+    },
+    async listLabelEvents(ref) {
+      guard('listLabelEvents')
+      return need('listLabelEvents', ref).events.map((event) => ({ ...event }))
+    },
     async listGroups() {
       guard('listGroups')
-      return groups.map((group) => ({ ...group }))
+      return [...groups.values()].map((group) => ({ ...group }))
+    },
+    async getGroup(ref) {
+      guard('getGroup')
+      const group = groups.get(ref)
+      return group ? { ...group } : null
+    },
+    async createGroup(input) {
+      guard('createGroup')
+      checkTitle('createGroup', input.title)
+      return { ...addGroup(input.title, input.description ?? null, 'open') }
+    },
+    async updateGroup(ref, update) {
+      guard('updateGroup')
+      const group = needGroup('updateGroup', ref)
+      if (update.title !== undefined && update.title !== group.title) {
+        checkTitle('updateGroup', update.title, ref)
+        moveGroupTasks(group.title, update.title)
+        group.title = update.title
+      }
+      if (update.description !== undefined) group.description = update.description || null
+      if (update.state !== undefined) group.state = update.state
+      return { ...group }
+    },
+    async deleteGroup(ref) {
+      guard('deleteGroup')
+      const group = needGroup('deleteGroup', ref)
+      moveGroupTasks(group.title, null)
+      groups.delete(ref)
     },
     async authenticatedUser() {
       guard('authenticatedUser')

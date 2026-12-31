@@ -68,11 +68,13 @@
           {
             "body": "VERDICT: approve",
             "url": "https://github.com/OWNER/REPO/pull/812#issuecomment-1",
+            "createdAt": "2026-10-18T10:00:00Z",
             "author": { "login": "octocat" }
           },
           {
             "body": "<!-- aeg:developer:round-1 -->",
             "url": "https://github.com/OWNER/REPO/pull/812#issuecomment-2",
+            "createdAt": "2026-10-18T10:05:00Z",
             "author": { "login": "github-actions" }
           }
         ],
@@ -88,6 +90,7 @@
           {
             "body": "<!-- AEG:BRIEF -->",
             "url": "https://github.com/OWNER/REPO/issues/811#issuecomment-3",
+            "createdAt": "2026-10-18T09:00:00Z",
             "author": { "login": "octocat" }
           }
         ]
@@ -142,7 +145,12 @@
           "labels": []
         },
         "pullComments": [
-          { "body": "ghost comment", "url": "https://github.com/OWNER/REPO/pull/900#issuecomment-9", "author": null }
+          {
+            "body": "ghost comment",
+            "url": "https://github.com/OWNER/REPO/pull/900#issuecomment-9",
+            "createdAt": "2026-10-18T11:00:00Z",
+            "author": null
+          }
         ],
         "issue": {
           "number": 899,

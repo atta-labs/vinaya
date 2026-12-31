@@ -192,6 +192,7 @@ describe('reading the snapshot', () => {
     expect(snapshotComments(1, ci(dir))).toBeNull()
     expect(snapshotBody(1, ci(dir))).toBeNull()
     expect(snapshotComments(811, ci(dir))).toEqual(c.gh.issueComments as never)
+    expect(snapshotComments(811, ci(dir))?.[0]?.createdAt).toBe(c.rest.issueComments[0]?.created_at)
     expect(snapshotBody(811, ci(dir))).toBe(c.rest.issue.body ?? '')
   })
 
@@ -221,7 +222,11 @@ describe('reading the snapshot', () => {
     }
     process.env.GITHUB_ACTIONS = 'true'
     process.env[FORGE_SNAPSHOT_DIR_ENV] = dir
-    expect(readIssueComments(811, 'Issue 811', live)).toEqual(c.gh.issueComments as never)
+    expect(readIssueComments(811, 'Issue 811', live)).toEqual(
+      (c.gh.issueComments as Array<{ body: string; url: string; author: { login: string } | null }>).map(
+        ({ body, url, author }) => ({ body, url, author })
+      )
+    )
     expect(readIssueBody(812, 'PR 812', live)).toBe(c.rest.pull.body ?? '')
     expect(calls).toEqual([])
     // Another number reads live.

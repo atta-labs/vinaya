@@ -14,6 +14,9 @@ export type TaskRef = string
 /** Names one comment of one task. Opaque, like `TaskRef`. */
 export type CommentRef = string
 
+/** Names one group. Opaque, like `TaskRef`. */
+export type GroupRef = string
+
 export type TaskState = 'open' | 'closed'
 
 /** Why a task closed; `null` while it is open or when the tracker records no reason. */
@@ -21,6 +24,9 @@ export type TaskCloseReason = 'completed' | 'not_planned'
 
 export type Task = {
   ref: TaskRef
+  url: string
+  createdAt: string
+  updatedAt: string
   title: string
   body: string | null
   state: TaskState
@@ -35,6 +41,7 @@ export type Task = {
 
 export type TaskComment = {
   ref: CommentRef
+  createdAt: string
   body: string
   /** Where a person opens the comment. */
   url: string
@@ -50,13 +57,26 @@ export type Label = {
 
 /** A set of tasks the tracker groups under one title. */
 export type Group = {
+  ref: GroupRef
   title: string
+  description: string | null
   state: TaskState
+  url: string
 }
+
+export type NewGroup = { title: string; description?: string | null }
+export type GroupUpdate = Partial<NewGroup> & { state?: TaskState }
+
+export type LabelTaskCount = { name: string; open: number; total: number }
+export type LabelEvent = { label: string; actor: string | null; at: string | null }
 
 /** Which tasks `listTasks` returns. A task must carry every label named. */
 export type TaskQuery = {
   labels?: string[]
+  /** The title of the group. */
+  group?: string
+  /** A phrase in the title, body or comments. Callers verify search hits. */
+  text?: string
   /** Defaults to `open`. */
   state?: TaskState | 'all'
 }
@@ -101,7 +121,13 @@ export const TRACKER_OPERATIONS = [
   'editComment',
   'listLabels',
   'ensureLabel',
+  'countTasksByLabel',
+  'listLabelEvents',
   'listGroups',
+  'getGroup',
+  'createGroup',
+  'updateGroup',
+  'deleteGroup',
   'authenticatedUser'
 ] as const
 
@@ -134,7 +160,14 @@ export interface Tracker {
   listLabels(): Promise<Label[]>
   /** Returns the label of that name, creating it first when absent; an existing label is left as it is. */
   ensureLabel(label: NewLabel): Promise<Label>
+  countTasksByLabel(prefix: string): Promise<LabelTaskCount[]>
+  /** Label additions, oldest first. Throws when the history cannot be read. */
+  listLabelEvents(ref: TaskRef): Promise<LabelEvent[]>
   listGroups(): Promise<Group[]>
+  getGroup(ref: GroupRef): Promise<Group | null>
+  createGroup(group: NewGroup): Promise<Group>
+  updateGroup(ref: GroupRef, update: GroupUpdate): Promise<Group>
+  deleteGroup(ref: GroupRef): Promise<void>
   /** The login the tracker knows the caller by. */
   authenticatedUser(): Promise<string>
 }
