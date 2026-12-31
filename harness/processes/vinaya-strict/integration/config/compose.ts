@@ -87,6 +87,8 @@ import {
 import type { GateCutovers } from '../../tools/task-contract/gate-cutovers'
 import type { ReviewPolicy } from '../../tools/task-contract/review-policy'
 
+export { type RiskyChange, riskyPathMatcher } from './vinaya-config-section.js'
+
 // The composition of the kernel's configuration keys with Vinaya's section
 // into the one schema `vinaya.config.json` is validated against, and the one
 // loader that reads it. `harness/processes/vinaya-strict/integration/config/compose.ts` re-exports what this
@@ -130,6 +132,7 @@ export const CONFIG_KEY_ORDER = [
   'dispatch',
   'batch',
   'factoryMode',
+  'riskyChanges',
   'scopeBoundary',
   'agentLocalPorts',
   'agentPackageServers',

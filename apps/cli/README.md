@@ -89,6 +89,20 @@ Both `rings` fields are plain booleans — no conditional logic. Ring 0 (git hoo
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return 'config' in held ? resolveFactoryMode(held.config) : false -->
 `factoryMode` (boolean) lets Vinaya merge an approved, green pull request itself. It is off by default, and with it off a person merges. It is read from the default branch's `vinaya.config.json` only, so a pull request cannot turn it on for itself. With it on, set `required_approving_review_count` to `0` in the branch protection command `vinaya init` prints: the code host refuses an account's approval of its own pull request and Vinaya's reviews are comments, so a required approval would hold the merge. The required review gate check still holds it until the reviews pass.
 
+`riskyChanges` is an optional list of project parts that wait for a person to merge while factory mode is on.
+Put the list in the default branch's `vinaya.config.json`.
+
+```json
+{
+  "factoryMode": true,
+  "riskyChanges": [
+    { "name": "Payments", "paths": ["src/payments/", "db/payment-*.sql"], "person": "octocat" }
+  ]
+}
+```
+
+Each entry needs a name, at least one repository-relative path and a GitHub login. Paths match with their exact case. A folder includes its contents, `*` matches within a path segment and `**` can cross segments. A rename counts under both names, and a deletion counts under its old name. When the list has entries, changing `vinaya.config.json` waits for the people on the list too. The list governs Vinaya's merge decision. Anyone with GitHub merge permission can still merge. `vinaya doctor` checks the paths in the checkout's configuration and warns about any that match no tracked file.
+
 ### Blast-radius collision domains
 
 `checkBlastRadiusScope` (the Vinaya task-Issue gate that refuses an under-declared blast radius) needs a list of shared collision domains — paths that couple work across project boundaries. It works out of the box, with **zero adopter file**:

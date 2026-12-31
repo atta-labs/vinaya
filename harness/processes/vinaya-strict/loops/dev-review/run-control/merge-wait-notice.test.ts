@@ -32,6 +32,10 @@ function world(comments: string[] = []) {
       if (state.unreadable) return 'unknown'
       return state.comments.includes(`${marker}\n${body}\n`) ? 'there' : 'absent'
     },
+    findRiskyComment: (_pr, marker) => {
+      if (state.unreadable) return 'unknown'
+      return state.comments.some((comment) => comment.startsWith(`${marker}\n`)) ? 'there' : 'absent'
+    },
     postComment: (_pr, marker, body) => {
       if (state.failPost) throw new Error('forge down')
       state.comments.push(`${marker}\n${body}\n`)
@@ -60,6 +64,82 @@ function world(comments: string[] = []) {
 function waiting(reasons = REASONS, head = HEAD, unfinished = false): MergeStepOutcome {
   return { kind: 'waiting', reasons, work: { kind: 'none' }, notice: { head, unfinished } }
 }
+
+describe('risky change requests to merge', () => {
+  const riskyTouches = [{ name: 'Billing `ops`', file: 'billing/@someone<!-- vinaya:pause -->.ts', person: 'octocat' }]
+  const ready = { kind: 'ready_to_merge', head: HEAD, riskyTouches } as const
+
+  test('asks immediately once per head and person, including after a restart', () => {
+    const first = world()
+    first.read(5, ready)
+    expect(first.state.posted).toHaveLength(1)
+    expect(first.state.posted[0]).toContain('@octocat, please merge')
+    expect(first.state.posted[0]).toContain('Billing `ops`')
+    expect(first.state.posted[0]).not.toContain('@someone')
+    expect(first.state.posted[0]).not.toContain('<!-- vinaya:pause')
+    expect(first.state.posted[0]).not.toContain('merges by itself')
+    const restarted = world(first.state.comments)
+    restarted.read(0, { ...ready, riskyTouches: [{ ...riskyTouches[0]!, name: 'New part name' }] })
+    expect(restarted.state.posted).toEqual([])
+    restarted.read(0, { ...ready, head: MOVED })
+    expect(restarted.state.posted).toHaveLength(1)
+    expect(first.state.asked).toEqual([])
+    expect(restarted.state.asked).toEqual([])
+  })
+
+  test('waits through an unreadable comment list and retries a failed post', () => {
+    const { state, read } = world()
+    state.unreadable = true
+    read(0, ready)
+    state.unreadable = false
+    state.failPost = true
+    read(0, ready)
+    expect(state.posted).toEqual([])
+    state.failPost = false
+    read(0, ready)
+    expect(state.posted).toHaveLength(1)
+  })
+
+  test('groups parts by GitHub login and mentions each person in their own request', () => {
+    const { state, read } = world()
+    read(0, {
+      ...ready,
+      riskyTouches: [
+        ...riskyTouches,
+        { name: 'Ledger', file: 'ledger.ts', person: 'Octocat' },
+        { name: 'Rules', file: 'rules.yml', person: 'merger' }
+      ]
+    })
+    expect(state.posted).toHaveLength(2)
+    expect(state.posted[0]).toContain('Ledger')
+    expect(state.posted[0]).not.toContain('@merger')
+    expect(state.posted[1]).toContain('@merger, please merge')
+    expect(state.asked).toEqual([])
+  })
+
+  test('names another wait without promising an automatic merge and retries an unreadable diff', () => {
+    const { state, read } = world()
+    let pathsReadable = false
+    let reads = 0
+    const readRisk = () => {
+      reads++
+      return pathsReadable ? riskyTouches : null
+    }
+    read(4, waiting(), { readRisk })
+    expect(reads).toBe(0)
+    state.now += MINUTE
+    read(0, waiting(), { readRisk })
+    expect(state.posted).toEqual([])
+    pathsReadable = true
+    read(0, waiting(), { readRisk })
+    expect(state.posted).toHaveLength(1)
+    expect(state.posted[0]).toContain(REASONS[0]!)
+    expect(state.posted[0]).not.toContain('merges by itself')
+    read(0, ready)
+    expect(state.posted).toHaveLength(1)
+    expect(state.asked).toEqual([])
+  })
+})
 
 describe('the merge notice tells a person once', () => {
   test('five minutes give one comment that names each reason and says the loop merges by itself', () => {

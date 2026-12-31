@@ -88,6 +88,7 @@ import {
   resolveAgentVendors,
   resolveLogsHeaderValues,
   resolveLogsSetting,
+  riskyPathMatcher,
   type VinayaConfig,
   VinayaConfigSchema,
   lintEnvDeclarations
@@ -893,13 +894,30 @@ function diagnoseCustomChecks(repoRoot: string, config: VinayaConfig): Finding[]
 // ---------------------------------------------------------------------------
 function listTrackedFiles(repoRoot: string): string[] {
   try {
-    return execFileSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf-8' })
-      .split('\n')
-      .map((s) => s.trim())
+    return execFileSync('git', ['ls-files', '-z'], { cwd: repoRoot, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 })
+      .split('\0')
       .filter(Boolean)
   } catch {
     return []
   }
+}
+
+function diagnoseRiskyChanges(repoRoot: string, config: VinayaConfig | null): Finding[] {
+  const list = config?.riskyChanges ?? []
+  if (list.length === 0) return []
+  const files = listTrackedFiles(repoRoot)
+  return list.flatMap(({ name, paths }) =>
+    paths.flatMap((path) =>
+      files.some(riskyPathMatcher(path))
+        ? []
+        : [
+            warn(
+              'riskyChanges',
+              `${JSON.stringify(name)} lists ${JSON.stringify(path)}, which matches no tracked file.`
+            )
+          ]
+    )
+  )
 }
 
 function diagnoseDocOwnersHealth(repoRoot: string): Finding[] {
@@ -2143,6 +2161,7 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
     },
     { local: false, run: () => (agents ? diagnoseVinayaOnPath(agents) : []) },
     { local: true, run: () => diagnoseProjectsCoherence(repo.repoRoot, config) },
+    { local: true, run: () => diagnoseRiskyChanges(repo.repoRoot, config) },
     { local: true, run: () => diagnoseBlastRadiusDeprecation(repo.repoRoot, config) },
     { local: true, run: () => diagnoseBriefSchemaDrift(config) },
     { local: true, run: () => diagnoseEnvDeclarations(repo.repoRoot, config) },

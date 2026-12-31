@@ -1825,6 +1825,8 @@ At `publish`, `publishRound` (`harness/processes/vinaya-strict/loops/dev-review/
 
 Idempotency: each of the three posts is wrapped in `postForgeEffectOnce`, which records an effect id in the outbox as `started` before the `gh` call and rewrites it `posted` (with the returned URL) right after — mirroring `dispatch.ts`'s own effect-id-before/checked-after discipline, adapted to a comment post since `DevReviewLoopEvent` carries no `effect_id` field of its own. A rerun that finds an already-`posted` record for a given post returns its recorded URL without calling `gh` again — nothing is posted twice.
 
+A standalone task run uses the same merge inspection as a batch. With factory mode on, a pull request touching a part in the default branch's `riskyChanges` list waits for someone with merge permission on GitHub. When it is ready to merge, the driver log names the part, a changed file and the person asked to merge. See [Batch controller](batch.md) for how the inspection counts changed paths and posts the request.
+
 Supersession (editing a posted verdict, or marking one superseded after a later push) is out of scope for this loop: nothing is ever posted before green, so there is nothing to supersede.
 
 ### The deferred-findings Issue

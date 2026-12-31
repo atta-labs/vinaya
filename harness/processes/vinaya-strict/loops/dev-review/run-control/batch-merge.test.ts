@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
@@ -25,6 +25,7 @@ import {
   type MergeInput,
   type MergeReading,
   type MergeStepDeps,
+  readChangedFiles,
   readMergeReading,
   rerunWorkflow,
   rulingFollowsPublication,
@@ -411,6 +412,113 @@ describe('stepMerge', () => {
     }
     return { deps, state }
   }
+
+  const riskyChanges = [
+    { name: 'Payments', paths: ['payments/'], person: 'octocat' },
+    { name: 'Rules', paths: ['rules/**/*.json'], person: 'merger' },
+    { name: 'Ledger', paths: ['ledger.ts'], person: 'merger' }
+  ]
+
+  function withChangedRepo(run: (cwd: string, git: (...args: string[]) => string) => Promise<void>) {
+    const cwd = mkdtempSync(join(tmpdir(), 'vinaya-risky-changes-'))
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    return (async () => {
+      try {
+        git('init', '-q', '-b', 'review-base')
+        git('config', 'user.email', 'test@example.com')
+        git('config', 'user.name', 'Test')
+        mkdirSync(join(cwd, 'payments'))
+        mkdirSync(join(cwd, 'rules/nested'), { recursive: true })
+        writeFileSync(join(cwd, 'payments/item.ts'), 'initial')
+        git('add', '.')
+        git('commit', '-qm', 'base')
+        git('remote', 'add', 'origin', cwd)
+        git('checkout', '-qb', 'review-head')
+        await run(cwd, git)
+      } finally {
+        rmSync(cwd, { recursive: true, force: true })
+      }
+    })()
+  }
+
+  function atHead(cwd: string, head: string, list = riskyChanges) {
+    return fakeDeps({
+      readReading: () =>
+        reading({
+          baseRef: 'review-base',
+          head,
+          facts: { ...reading().facts, head },
+          checks: { ...reading().checks, head }
+        }),
+      readPublishedHead: () => head,
+      readRiskyChanges: () => list,
+      readChangedFiles: (base, sha) => readChangedFiles(base, sha, cwd)
+    })
+  }
+
+  test.each([
+    ['folder', 'payments/item.ts', 'Payments', 'octocat'],
+    ['pattern', 'rules/nested/item.json', 'Rules', 'merger'],
+    ['pattern without an intermediate directory', 'rules/item.json', 'Rules', 'merger'],
+    ['file', 'ledger.ts', 'Ledger', 'merger'],
+    ['rename out', 'payments/item.ts', 'Payments', 'octocat'],
+    ['deletion', 'payments/item.ts', 'Payments', 'octocat']
+  ])('a %s change waits for a person in a batch and a lone run', (kind, file, name, person) =>
+    withChangedRepo(async (cwd, git) => {
+      if (kind === 'rename out') renameSync(join(cwd, file), join(cwd, 'outside.ts'))
+      else if (kind === 'deletion') git('rm', file)
+      else writeFileSync(join(cwd, file), 'updated')
+      git('add', '-A')
+      git('commit', '-qm', kind)
+      const head = git('rev-parse', 'HEAD')
+      const { deps, state } = atHead(cwd, head)
+      for (const [tranche, branch] of [
+        ['plan', undefined],
+        ['', BRANCH]
+      ] as const) {
+        const outcome = await stepMerge(deps, tranche, { id: '5' }, 77, branch)
+        expect(outcome).toEqual({ kind: 'ready_to_merge', head, riskyTouches: [{ name, file, person }] })
+        expect(describeMergeOutcome(outcome)).toBe(
+          `ready to merge: waiting for a person to merge: ${name} (${file}) — @${person}`
+        )
+      }
+      expect(state.merged).toEqual([])
+    })
+  )
+
+  test('a config change waits for every entry and merges when the list is empty', () =>
+    withChangedRepo(async (cwd, git) => {
+      const file = 'vinaya.config.json'
+      writeFileSync(join(cwd, file), '{}')
+      git('add', file)
+      git('commit', '-qm', 'config')
+      const head = git('rev-parse', 'HEAD')
+      const { deps, state } = atHead(cwd, head)
+      expect(await stepMerge(deps, 'plan', { id: '5' }, 77)).toEqual({
+        kind: 'ready_to_merge',
+        head,
+        riskyTouches: riskyChanges.map(({ name, person }) => ({ name, person, file }))
+      })
+      expect(state.merged).toEqual([])
+      expect(await stepMerge(atHead(cwd, head, []).deps, 'plan', { id: '5' }, 77)).toEqual({ kind: 'merged', head })
+    }))
+
+  test('a failed fetch waits and a later read of an unlisted change merges', () =>
+    withChangedRepo(async (cwd, git) => {
+      writeFileSync(join(cwd, 'payments-extra.ts'), 'outside the listed folder')
+      git('add', '.')
+      git('commit', '-qm', 'outside')
+      const head = git('rev-parse', 'HEAD')
+      const { deps, state } = atHead(cwd, head)
+      git('remote', 'set-url', 'origin', join(cwd, 'missing'))
+      const waiting = await stepMerge(deps, 'plan', { id: '5' }, 77)
+      expect(waiting.kind).toBe('waiting')
+      expect(describeMergeOutcome(waiting)).toContain('the changed files of the published head could not be read')
+      expect(state.merged).toEqual([])
+      git('remote', 'set-url', 'origin', cwd)
+      expect(await stepMerge(deps, 'plan', { id: '5' }, 77)).toEqual({ kind: 'merged', head })
+      expect(state.merged).toEqual([{ pr: 77, head }])
+    }))
 
   test('green checks classify only the matching published head', () => {
     const { deps } = fakeDeps({ readPublishedHead: () => MOVED })

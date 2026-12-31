@@ -28,6 +28,7 @@ const VINAYA_KEYS = [
   'dispatch',
   'batch',
   'factoryMode',
+  'riskyChanges',
   'scopeBoundary',
   'agentLocalPorts',
   'agentPackageServers',
@@ -43,6 +44,26 @@ const VINAYA_KEYS = [
 ]
 
 describe("Vinaya's configuration section", () => {
+  test('refuses unusable riskyChanges entries with the field name', () => {
+    for (const entry of [
+      {},
+      { paths: ['src'], person: 'octocat' },
+      { name: 'Billing', paths: ['src'] },
+      { name: 'Billing', person: 'octocat' },
+      { name: '', paths: ['src'], person: 'octocat' },
+      { name: 'Billing', paths: ['src'], person: 'not a login' },
+      ...[[], [''], ['/src'], ['src/../made-up'], ['!src']].map((paths) => ({
+        name: 'Billing',
+        paths,
+        person: 'octocat'
+      }))
+    ]) {
+      const parsed = VinayaConfigSchema.safeParse({ riskyChanges: [entry] })
+      expect(parsed.success).toBe(false)
+      if (!parsed.success) expect(parsed.error.issues.every(({ path }) => path[0] === 'riskyChanges')).toBe(true)
+    }
+  })
+
   test('owns exactly its keys, and the composition places every kernel and section key once', () => {
     expect<string[]>([...VINAYA_CONFIG_SECTION.keys]).toEqual(VINAYA_KEYS)
     expect(Object.keys(VINAYA_CONFIG_SECTION.fragment)).toEqual(VINAYA_KEYS)

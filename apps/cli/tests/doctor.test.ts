@@ -2769,6 +2769,26 @@ describe("vinaya doctor — the dispatch's own sandbox probe (agent-sandbox)", (
 })
 
 describe('readLocalFindings', () => {
+  it('warns for a riskyChanges path that matches no tracked file', async () => {
+    git(root, ['init', '-q'])
+    git(root, ['add', 'README.md'])
+    const findingsFor = async (paths: string[]) => {
+      writeFileSync(
+        join(root, CONFIG_PATH),
+        JSON.stringify({ riskyChanges: [{ name: 'Docs', paths, person: 'octocat' }] })
+      )
+      const findings = await readLocalFindings(
+        { repoRoot: root, owner: 'acme', repo: 'widget' },
+        { hookDirFor: () => '.husky', readHooksPath: async () => null }
+      )
+      return findings.filter(({ check }) => check === 'riskyChanges')
+    }
+    expect(await findingsFor(['README.md', 'missing/**'])).toEqual([
+      { check: 'riskyChanges', severity: 'warn', message: '"Docs" lists "missing/**", which matches no tracked file.' }
+    ])
+    expect(await findingsFor(['README.md', '*.md'])).toEqual([])
+  })
+
   it('reads the repository findings in doctor order, with no forge, log server or host probe', async () => {
     await runInit(['--yes'], initDeps())
     const full = (await runDoctorJson()).findings
