@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +7,8 @@ import { z } from 'zod'
 import {
   createConfigLoader,
   isMissingFileError,
+  isTrackedByGit,
+  locateLocalOverrideFile,
   readLocalOverrideFile,
   resolveCiTrustAnchorProbeRef,
   schemaIssueDetail
@@ -146,6 +149,65 @@ describe('the configuration loader', () => {
     } finally {
       delete process.env.KERNEL_LOADER_TEST_SUPPRESS
     }
+  })
+
+  test('the async read tells a failed read from a repository without the file, and prints nothing', async () => {
+    const fails = (message: string, code?: string) => async () => {
+      throw Object.assign(new Error(message), code ? { code } : {})
+    }
+    const out = spyOn(process.stdout, 'write').mockImplementation(() => true)
+    try {
+      expect(await loader.loadTrustAnchorConfigRead(async () => encode({ name: 'a' }))).toEqual({
+        kind: 'config',
+        config: { name: 'a' }
+      })
+      expect(await loader.loadTrustAnchorConfigRead(fails('gh: Not Found (HTTP 404)'))).toEqual({ kind: 'missing' })
+      expect(await loader.loadTrustAnchorConfigRead(fails('could not connect'))).toEqual({
+        kind: 'unreadable',
+        reason: 'could not connect'
+      })
+      expect((await loader.loadTrustAnchorConfigRead(fails('"gh" not found in $PATH', 'ENOENT'))).kind).toBe(
+        'unreadable'
+      )
+      expect((await loader.loadTrustAnchorConfigRead(async () => encode({ size: 'big' }))).kind).toBe('unreadable')
+      expect(out).not.toHaveBeenCalled()
+    } finally {
+      out.mockRestore()
+    }
+  })
+
+  test('the throwing read says once that it found a file it could not use', () => {
+    const out = spyOn(process.stdout, 'write').mockImplementation(() => true)
+    try {
+      expect(loader.loadTrustAnchorConfigOrThrow(() => encode({ size: 'big' }))).toBeNull()
+      expect(loader.takeUnusableTrustAnchor()).toBe(true)
+      expect(loader.takeUnusableTrustAnchor()).toBe(false)
+      expect(loader.loadTrustAnchorConfigOrThrow(() => encode({}))).toEqual({})
+      expect(loader.takeUnusableTrustAnchor()).toBe(false)
+    } finally {
+      out.mockRestore()
+    }
+  })
+
+  test('a local override file is found from a linked worktree, marked as such, and known to git or not', () => {
+    const repo = join(root, 'checkout')
+    mkdirSync(repo)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
+    git('init', '-q')
+    git('-c', 'user.email=a@b.c', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init')
+    const linked = join(repo, '.worktrees', 'wt')
+    git('worktree', 'add', '-q', '-b', 'wt', linked)
+    const options = { fileName: 'personal.json', overridableKeys: [], suppressedBy: [] }
+    expect(locateLocalOverrideFile(options, repo)).toBeNull()
+    writeFileSync(join(repo, 'personal.json'), '{}')
+    expect(locateLocalOverrideFile(options, repo)?.linkedWorktree).toBe(false)
+    expect(locateLocalOverrideFile(options, linked)?.linkedWorktree).toBe(true)
+    expect(readLocalOverrideFile(options, linked)).toBeNull()
+    expect(isTrackedByGit(repo, 'personal.json')).toBe(false)
+    git('add', '-f', 'personal.json')
+    expect(isTrackedByGit(repo, 'personal.json')).toBe(true)
+    // A question git does not answer never lets the file in.
+    expect(isTrackedByGit(join(root, 'home'), 'personal.json')).toBe(true)
   })
 })
 

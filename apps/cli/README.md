@@ -103,6 +103,20 @@ Put the list in the default branch's `vinaya.config.json`.
 
 Each entry needs a name, at least one repository-relative path and a GitHub login. Paths match with their exact case. `*` matches within a path segment and `**` can cross segments. A path that names or matches a folder covers everything in it, with or without a slash at the end. A rename counts under both names, and a deletion counts under its old name. When the list has entries, changing `vinaya.config.json` waits for the people on the list too. The list governs Vinaya's merge decision. Anyone with GitHub merge permission can still merge. `vinaya doctor` checks the paths in the checkout's configuration and warns about any that match no tracked file.
 
+### Settings a personal file cannot change (`hardSettings`)
+
+`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine. `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
+
+```json
+{
+  "hardSettings": ["reviewPolicy.maxRounds"]
+}
+```
+
+Write each name as in the file. The name of a group, such as `reviewPolicy`, locks every setting in it, and a name that is no setting is refused. Only the default branch's list counts: one in your working tree or in the personal file locks and unlocks nothing. A personal value of a locked setting is not used, and one line says the team locked it.
+
+`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, or a file git tracks. A command in a linked worktree uses no personal file and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen does not read the list yet, so it can show a locked limit as yours.
+
 ### Blast-radius collision domains
 
 `checkBlastRadiusScope` (the Vinaya task-Issue gate that refuses an under-declared blast radius) needs a list of shared collision domains — paths that couple work across project boundaries. It works out of the box, with **zero adopter file**:

@@ -802,12 +802,21 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "reviewPolicy": { "readyPushTimeoutMinutes": 60 } }`
   },
   {
+    key: 'hardSettings',
+    type: 'string[] (optional, setting names)',
+    semantics: [
+      'Settings no personal file may change, each written as in this file, such as `factoryMode` or `reviewPolicy.maxRounds`. The name of a group, such as `reviewPolicy`, locks every setting in it. A name that is no setting is refused with that name.',
+      "Counts only as the default branch holds it: a list in the working tree or in `vinaya.config.local.json` locks and unlocks nothing. A personal value of a locked setting is not used, higher or lower than the team's, and one line on standard error says so."
+    ],
+    example: `{ "hardSettings": ["reviewPolicy.maxRounds"] }`
+  },
+  {
     key: 'vinaya.config.local.json',
     type: 'file (optional, gitignored, primary checkout root)',
     semantics: [
-      'A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit. Every other key in it is ignored with one warning naming the ignored keys; a bad value refuses rather than falling back.',
-      "Read in exactly one place, the loop's review-policy resolver, from the primary checkout's root (never the working directory). The review thresholds and the merge gate stay on the default branch's policy.",
-      'Never honoured by a process with `VINAYA_ROLE` set, a CI job, a process inside a task worktree, or when the file is a symlink. `vinaya doctor` reports when one is in effect and which values it overrides.'
+      'A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit, unless `hardSettings` locks the setting. Every other key in it is ignored with one warning naming the ignored keys; a bad value of a setting that counts refuses rather than falling back.',
+      "Applied in exactly one place, the loop's review-policy resolver, from the primary checkout's root (never the working directory). The review thresholds and the merge gate stay on the default branch's policy.",
+      'Never honoured by a process with `VINAYA_ROLE` set, a CI job, a process inside a linked worktree, when git tracks the file, or when the file is a symlink. A linked worktree and a tracked file are each named in one line; an agent session and a CI job stay silent. `vinaya doctor` lists each value in use and each one not used, with its reason.'
     ],
     example: `{ "reviewPolicy": { "maxRounds": 5 } }`
   },

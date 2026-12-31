@@ -2734,6 +2734,30 @@ describe('agent-step failures and the live task context', () => {
         })
       })
 
+      test(`a personal file and a default branch that cannot be read pause the run before its first round (${agent})`, async () => {
+        await fromCheckoutWith({ reviewPolicy: { maxRounds: 9 } }, async () => {
+          const { options, calls, handoff } = stubRun()
+          const input = await inputFor(agent, 'v1', () => {
+            throw new Error('the forge read failed')
+          })
+          const task = {
+            ...options.taskInput,
+            runtimeDir: options.runtimeDir,
+            issueNumber: 7,
+            reviewPolicy: input.reviewPolicy
+          } as TaskInput
+          const result = await runEngine({
+            ...options,
+            args: { ...options.args, agent },
+            taskInput: task,
+            actions: { ...options.actions, 'vinaya.prepare-run': createActions(task)['vinaya.prepare-run']! }
+          })
+          expect(readTrace(result.tracePath).pauseReason).toBe('infrastructure')
+          expect(handoff.calls).toContain('pause-state:infrastructure')
+          expect(calls.filter((call) => call.startsWith('spawn:'))).toEqual([])
+        })
+      })
+
       test(`only a version 2 run spends reviewed budgets (${agent})`, async () => {
         expect((await inputFor(agent, 'v2', () => null)).loopState.config.reviewedBudgets).toEqual({
           fixAttempts: 2,

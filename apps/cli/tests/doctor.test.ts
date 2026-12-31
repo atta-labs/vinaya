@@ -1,6 +1,6 @@
 import { installVinayaCheckRegistry } from '@harness/workflow/checks/registry'
 installVinayaCheckRegistry()
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
@@ -21,6 +21,7 @@ import { dirname, join, relative } from 'node:path'
 import type { AgentSandboxProbeDeps, DoctorDeps, Finding } from '../src/commands/doctor.js'
 import {
   credentialVarNames,
+  diagnoseLocalOverride,
   logDestinationTargetFrom,
   otlpAddressTargetFrom,
   probeLogDestinationServer,
@@ -3044,5 +3045,69 @@ describe('vinaya doctor — the code owners line', () => {
 
     writeFileSync(join(root, file), `${LINE}\n`)
     expect((await codeowners())?.severity).toBe('info')
+  })
+})
+
+describe('vinaya doctor — the personal file and the settings the team locks', () => {
+  const variables = ['VINAYA_ROLE', 'GITHUB_ACTIONS', 'GITHUB_REPOSITORY', 'PATH'] as const
+  let saved: Record<string, string | undefined>
+  let repo: string
+
+  beforeEach(() => {
+    saved = Object.fromEntries(variables.map((name) => [name, process.env[name]]))
+    delete process.env.VINAYA_ROLE
+    delete process.env.GITHUB_ACTIONS
+    repo = realpathSync(mkdtempSync(join(tmpdir(), 'doctor-personal-')))
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    writeFileSync(join(repo, 'vinaya.config.local.json'), JSON.stringify({ reviewPolicy: { maxRounds: 5 } }))
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    rmSync(repo, { recursive: true, force: true })
+  })
+
+  it('says the list is unread after a failed read and shows no value in use', async () => {
+    const [finding] = await diagnoseLocalOverride(repo, async () => ({ kind: 'unreadable', reason: 'no network' }))
+    expect(finding?.severity).toBe('warn')
+    expect(finding?.message).toContain('could not be read from the default branch (no network)')
+    expect(finding?.message).not.toContain('maxRounds')
+  })
+
+  it('shows the values in use for a repository without a configuration file', async () => {
+    const [finding] = await diagnoseLocalOverride(repo, async () => ({ kind: 'missing' }))
+    expect(finding?.message).toContain('reviewPolicy.maxRounds=5')
+  })
+
+  it('ends a code host program that never answers at ten seconds, through the read it really uses', async () => {
+    const bin = join(repo, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexec sleep 60\n')
+    chmodSync(join(bin, 'gh'), 0o755)
+    process.env.PATH = `${bin}:${process.env.PATH}`
+    process.env.GITHUB_REPOSITORY = 'owner/name'
+    const settle = async () => {
+      for (let turn = 0; turn < 100; turn++) await Promise.resolve()
+    }
+    jest.useFakeTimers()
+    let findings: Finding[] | null = null
+    const run = diagnoseLocalOverride(repo).then((result) => {
+      findings = result
+    })
+    await settle()
+    jest.advanceTimersByTime(9_999)
+    await settle()
+    expect(findings).toBeNull()
+    jest.advanceTimersByTime(1)
+    await settle()
+    expect(findings).not.toBeNull()
+    await run
+    const [finding] = findings as unknown as Finding[]
+    expect(finding?.message).toContain('did not answer within 10 seconds')
+    expect(finding?.message).not.toContain('maxRounds')
   })
 })
