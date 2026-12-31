@@ -98,7 +98,7 @@ export function ConfigurationView({
   return (
     <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
       <div className={cn('sticky top-(--brain-bar,0px) z-20 bg-background', BAR_SLIDE)}>
-        <PartTabs at={part.id} onPart={onPart} marks={marks} className='pl-16 md:justify-center md:px-6' />
+        <PartTabs at={part.id} onPart={onPart} className='pl-16 md:justify-center md:px-6' />
         <ScreenName />
         <Button
           variant='ghost'

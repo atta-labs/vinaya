@@ -29,12 +29,10 @@ function OnlyHere() {
 export function PartTabs({
   at,
   onPart,
-  marks,
   className
 }: {
   at: ConfigurationPart['id']
   onPart: (id: string) => void
-  marks: ReadonlySet<string>
   className?: string
 }) {
   return (
@@ -42,12 +40,10 @@ export function PartTabs({
       <TabsList variant='parts' aria-label='Parts of Vinaya' className={className}>
         {CONFIGURATION_PARTS.map((part) => {
           const Icon = PART_ICONS[part.id]
-          const marked = part.sections.some((section) => section.settings.some((setting) => marks.has(setting.id)))
           return (
             <TabsTrigger key={part.id} value={part.id}>
               <Icon size='sidebar' still />
               {part.name}
-              {part.id !== at && marked && <OnlyHere />}
             </TabsTrigger>
           )
         })}
