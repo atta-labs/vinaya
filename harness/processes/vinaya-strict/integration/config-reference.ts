@@ -814,9 +814,10 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'vinaya.config.local.json',
     type: 'file (optional, gitignored, primary checkout root)',
     semantics: [
-      'A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit, unless `hardSettings` locks the setting. Every other key in it is ignored with one warning naming the ignored keys; a bad value of a setting that counts refuses rather than falling back.',
+      'A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit, unless `hardSettings` locks the setting. It may also set `planning.autoApprove` or `factoryMode` to `false`, which only adds a stop (below). Every other key in it is ignored with one warning naming the ignored keys; a bad value of a limit that counts refuses rather than falling back.',
+      '`planning.autoApprove: false` and `factoryMode: false` hold wherever a command runs on this computer, a linked worktree and a process with `VINAYA_ROLE` set included, and are read again at each step. `true` changes nothing and one line says so. A file that cannot be read, is no valid JSON, is a link or is tracked by git counts as both stops, except for a setting `hardSettings` locks. A repository with no primary checkout (bare, or a separate git folder) has no such file.',
       "Applied in exactly one place, the loop's review-policy resolver, from the primary checkout's root (never the working directory). The review thresholds and the merge gate stay on the default branch's policy.",
-      'Never honoured by a process with `VINAYA_ROLE` set, a CI job, a process inside a linked worktree, when git tracks the file, or when the file is a symlink. A linked worktree and a tracked file are each named in one line; an agent session and a CI job stay silent. `vinaya doctor` lists each value in use and each one not used, with its reason.'
+      'A limit is never honoured by a process with `VINAYA_ROLE` set, a CI job, a process inside a linked worktree, when git tracks the file, or when the file is a symlink. A linked worktree and a tracked file are each named in one line; an agent session and a CI job stay silent. `vinaya doctor` lists each value in use and each one not used, with its reason.'
     ],
     example: `{ "reviewPolicy": { "maxRounds": 5 } }`
   },
@@ -961,7 +962,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       'Every step taken without a person needs a forge login on the Principal list and is refused inside an agent session Vinaya dispatched. `plan_approve` with `by: configuration`, and a publication that has only that approval, judge the key, the login and the session themselves.',
       'Absent means off. Read from the default branch’s configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read counts as off.',
       '`vinaya init` writes it as `true` into the configuration file it creates in a project without one. It adds or changes it in no file that exists, and neither does `vinaya upgrade`.',
-      'It changes nothing about the plan review’s questions and verdict, its round limit, the Issue write gate, the reviews and required checks of a pull request, `factoryMode` or `vinaya vibe ship`.'
+      'It changes nothing about the plan review’s questions and verdict, its round limit, the Issue write gate, the reviews and required checks of a pull request, `factoryMode` or `vinaya vibe ship`.',
+      '`vinaya.config.local.json` can set it to `false` on one computer, unless `hardSettings` locks it: the build then waits for a person.'
     ],
     example: `{ "planning": { "autoApprove": true } }`
   },
@@ -1088,7 +1090,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'factoryMode',
     type: 'boolean (optional)',
     semantics: [
-      "Lets a batch merge a task's pull request itself, once the code host reports it mergeable and clean or unstable at the head the run published, every check and commit status the code host requires for it has completed passing and every other check is only queued, in progress or cancelled before a step ran (a failure, a time-out or a cancellation after a step blocks, and so does the Principal's test plan wait while it holds), the newest code review approves and the newest security review passes that head, and no Principal ruling is newer than the publication. Absent means off: the batch shows the task as ready to merge and merges nothing, then continues when a person merges. Read from the default branch's configuration only, so a pull request cannot turn it on for itself. The changesets release pull request is never merged by a batch."
+      "Lets a batch merge a task's pull request itself, once the code host reports it mergeable and clean or unstable at the head the run published, every check and commit status the code host requires for it has completed passing and every other check is only queued, in progress or cancelled before a step ran (a failure, a time-out or a cancellation after a step blocks, and so does the Principal's test plan wait while it holds), the newest code review approves and the newest security review passes that head, and no Principal ruling is newer than the publication. Absent means off: the batch shows the task as ready to merge and merges nothing, then continues when a person merges. Read from the default branch's configuration only, so a pull request cannot turn it on for itself. The changesets release pull request is never merged by a batch.",
+      '`vinaya.config.local.json` can set it to `false` on one computer, unless `hardSettings` locks it: nothing started there merges, and the pull request reads ready to merge.'
     ],
     example: `{ "factoryMode": true }`
   },

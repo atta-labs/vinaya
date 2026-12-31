@@ -2,7 +2,7 @@ import { installVinayaCheckRegistry } from '../../checks/registry'
 installVinayaCheckRegistry()
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { policyDigest } from '../../tools/task-contract/review-input-manifest'
@@ -10,6 +10,8 @@ import { diagnoseLocalOverride } from '../../../../../apps/cli/src/commands/doct
 import {
   loadTrustAnchorConfigOrThrow,
   LOCAL_OVERRIDABLE_KEYS,
+  readFactoryModeSetting,
+  readPlanAutoApprove,
   resolveLocalPacingOverride,
   type VinayaConfig
 } from './compose.js'
@@ -333,5 +335,112 @@ describe('diagnoseLocalOverride', () => {
   it('warns on an invalid file', async () => {
     writeLocal({ reviewPolicy: { maxRounds: 0 } })
     expect((await diagnoseLocalOverride(root, branch({})))[0]?.severity).toBe('warn')
+  })
+})
+
+const switches = [
+  {
+    key: 'planning.autoApprove',
+    team: (on: boolean, hardSettings?: string[]) => ({ planning: { autoApprove: on }, hardSettings }),
+    personal: (value: unknown) => ({ planning: { autoApprove: value } }),
+    read: (config: unknown, folder: string) => readPlanAutoApprove(() => config as VinayaConfig, folder),
+    locks: ['planning.autoApprove', 'planning']
+  },
+  {
+    key: 'factoryMode',
+    team: (on: boolean, hardSettings?: string[]) => ({ factoryMode: on, hardSettings }),
+    personal: (value: unknown) => ({ factoryMode: value }),
+    read: (config: unknown, folder: string) => readFactoryModeSetting(config as VinayaConfig, folder),
+    locks: ['factoryMode']
+  }
+]
+
+describe('the stops a personal file adds', () => {
+  const file = () => join(root, 'vinaya.config.local.json')
+
+  for (const { key, team: branch, personal, read, locks } of switches) {
+    describe(key, () => {
+      it('a false holds the switch, and without the file it reads as the team has it', () => {
+        expect(read(branch(true), root)).toMatchObject({ on: true })
+        expect(read(branch(true), root).personal).toBeUndefined()
+        writeLocal(personal(false))
+        expect(read(branch(true), root)).toMatchObject({ on: false })
+        expect(read(branch(true), root).personal).toContain(`${file()} holds it: it sets ${key} to false`)
+        writeLocal({ [key]: false })
+        expect(read(branch(true), root).on).toBe(false)
+      })
+
+      it("a true leaves the team's value, off and on, and gives one line", () => {
+        writeLocal(personal(true))
+        const lines = errorLines(() => {
+          expect(read(branch(false), root)).toMatchObject({ on: false })
+          expect(read(branch(true), root)).toMatchObject({ on: true })
+          expect(read(branch(true), root).personal).toBeUndefined()
+        })
+        expect(lines).toHaveLength(1)
+        expect(lines[0]).toContain('a personal file can only add a stop')
+      })
+
+      for (const lock of locks) {
+        it(`locked as ${lock}, a false is not used and one line says so; a broken file is not either`, () => {
+          writeLocal(personal(false))
+          const lines = errorLines(() => {
+            expect(read(branch(true, [lock]), root).on).toBe(true)
+            expect(read(branch(true, [lock]), root).on).toBe(true)
+          })
+          expect(lines).toHaveLength(1)
+          expect(lines[0]).toContain(`${key} is not used: the team locked it.`)
+          writeFileSync(file(), '{')
+          expect(read(branch(true, [lock]), root).on).toBe(true)
+          for (const other of switches.filter((s) => s.key !== key)) {
+            expect(other.read(other.team(true, [lock]), root).on).toBe(false)
+          }
+        })
+      }
+
+      it('holds from a linked worktree and with a role set', () => {
+        writeLocal(personal(false))
+        expect(read(branch(true), worktree).on).toBe(false)
+        process.env.VINAYA_ROLE = 'developer'
+        process.env.GITHUB_ACTIONS = 'true'
+        expect(read(branch(true), root).on).toBe(false)
+        expect(read(branch(true), worktree).on).toBe(false)
+      })
+
+      it('holds, with its reason, for every file that cannot be trusted', () => {
+        const held = () => {
+          const reading = read(branch(true), root)
+          expect(reading.on).toBe(false)
+          return reading.personal ?? ''
+        }
+        writeFileSync(file(), '{')
+        expect(held()).toContain('not valid JSON')
+        writeFileSync(file(), '[]')
+        expect(held()).toContain('not a JSON object')
+        writeLocal(personal('false'))
+        expect(held()).toContain('neither true nor false')
+        writeLocal(personal(true))
+        chmodSync(file(), 0o000)
+        expect(held()).toContain('cannot be read')
+        chmodSync(file(), 0o600)
+        git(root, 'add', '-f', 'vinaya.config.local.json')
+        expect(held()).toContain('git tracks it')
+        git(root, 'rm', '-q', '--cached', 'vinaya.config.local.json')
+        rmSync(file())
+        symlinkSync(join(root, 'nowhere.json'), file())
+        expect(held()).toContain('it is a link')
+        rmSync(file())
+        mkdirSync(file())
+        expect(held()).toContain('not a regular file')
+      })
+    })
+  }
+
+  it('leaves the pacing reader silent about them for a run, and vinaya doctor names them', async () => {
+    writeLocal({ factoryMode: false, reviewPolicy: { maxRounds: 5 } })
+    expect(errorLines(() => expect(runPolicy(team).maxRounds).toBe(5))).toEqual([])
+    const read = async () => ({ kind: 'config' as const, config: {} as VinayaConfig })
+    expect((await diagnoseLocalOverride(root, read))[0]?.message).toContain('factoryMode=false')
+    expect((await diagnoseLocalOverride(worktree, read))[0]?.message).toContain('factoryMode is off here')
   })
 })

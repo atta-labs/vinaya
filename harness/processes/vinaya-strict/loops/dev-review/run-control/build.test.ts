@@ -1199,6 +1199,21 @@ describe('build without a stop', () => {
     expect(w.writes).toEqual([])
   })
 
+  it('stops for a personal false before anything is published, and the approving command then publishes', async () => {
+    const file = join(work, 'vinaya.config.local.json')
+    writeFileSync(file, '{"planning":{"autoApprove":false}}')
+    const w = turnedOn()
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(result.message).toContain(`the personal file ${file} holds it: it sets planning.autoApprove to false`)
+    expect(approvals(w)).toEqual([])
+    expect(w.writes).toEqual([])
+    expect(batches(w)).toBe(0)
+    const approved = await runBuild({ approve: fingerprintOf(result.message) }, w.deps)
+    expect(approved.kind, approved.message).toBe('started')
+    expect(batches(w)).toBe(1)
+  })
+
   it('publishes nothing after a blocking finding of the review', async () => {
     const w = turnedOn()
     w.answers.reviewFindings = [{ task: 1, question: 2, resolution: 'name a check' }]

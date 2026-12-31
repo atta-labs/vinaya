@@ -81,6 +81,8 @@ import {
   findPersonalFile,
   isHardSetting,
   LOCAL_OVERRIDABLE_KEYS,
+  LOCAL_STOP_KEYS,
+  resolveLocalStop,
   loadTrustAnchorConfigRead,
   personalFileKeys,
   resolveHardSettings,
@@ -1248,27 +1250,54 @@ function diagnoseGlobalConfigChecks(): Finding[] {
 // probe exists to remove.
 // ---------------------------------------------------------------------------
 /**
- * Lists each personal value in use and each one not used, with its reason, through the same resolver the loop uses.
+ * Lists each personal value in use and each one not used, with its reason, through the same resolvers the loop uses.
  * The team's locked settings are read from the default branch, and only when there is a personal file to judge; a
- * read that fails leaves no value shown as in use.
+ * read that fails leaves no value shown as in use. A stop the file holds is named wherever it holds.
  */
 export async function diagnoseLocalOverride(
   cwd: string = process.cwd(),
   readDefaultBranch: DoctorDeps['readDefaultBranchConfig'] = loadTrustAnchorConfigRead
 ): Promise<Finding[]> {
+  const stops = (hard: readonly string[]) =>
+    LOCAL_STOP_KEYS.flatMap((key) => {
+      const reason = resolveLocalStop(key, hard, cwd, true)
+      return reason === null ? [] : [{ key, reason }]
+    })
+  const readBranch = () => (readDefaultBranch ?? loadTrustAnchorConfigRead)()
+  /** The stops that hold once the team's locks are read, as one sentence to add to a finding. */
+  const heldStops = async (): Promise<string> => {
+    if (stops([]).length === 0) return ''
+    const read = await readBranch()
+    const hard = resolveHardSettings(read.kind === 'config' ? read.config : null)
+    return stops(hard)
+      .map(({ key, reason }) => ` ${key} is off here: ${reason}.`)
+      .join('')
+  }
   try {
     const found = findPersonalFile(cwd)
-    if (!found) return []
+    if (!found) {
+      const held = await heldStops()
+      return held ? [warn('local-override', held.trim())] : []
+    }
     const { path } = found
     if (found.linkedWorktree) {
-      return [info('local-override', `${path} is not used: this command runs in a linked worktree.`)]
+      return [
+        info('local-override', `${path} is not used: this command runs in a linked worktree.${await heldStops()}`)
+      ]
+    }
+    if (found.tracked) {
+      const listed = personalFileKeys(path)
+        .map((key) => `${key} (a file git tracks)`)
+        .join('; ')
+      return [
+        info(
+          'local-override',
+          `${path} is not used: git tracks it. Not used: ${listed || 'nothing'}.${await heldStops()}`
+        )
+      ]
     }
     const keys = personalFileKeys(path)
-    if (found.tracked) {
-      const listed = keys.map((key) => `${key} (a file git tracks)`).join('; ')
-      return [info('local-override', `${path} is not used: git tracks it. Not used: ${listed || 'nothing'}.`)]
-    }
-    const read = await (readDefaultBranch ?? loadTrustAnchorConfigRead)()
+    const read = await readBranch()
     if (read.kind === 'unreadable') {
       return [
         warn(
@@ -1280,12 +1309,19 @@ export async function diagnoseLocalOverride(
     const hardSettings = resolveHardSettings(read.kind === 'config' ? read.config : null)
     const local = resolveLocalPacingOverride(cwd, { hardSettings, quiet: true })
     if (!local) return []
-    const inUse = LOCAL_OVERRIDABLE_KEYS.flatMap((key) => {
-      const value = local[key.slice('reviewPolicy.'.length) as 'maxRounds']
-      return value === undefined ? [] : [`${key}=${value}`]
-    })
+    const held = stops(hardSettings).map(({ key }) => key as string)
+    const inUse = [
+      ...LOCAL_OVERRIDABLE_KEYS.flatMap((key) => {
+        const value = local[key.slice('reviewPolicy.'.length) as 'maxRounds']
+        return value === undefined ? [] : [`${key}=${value}`]
+      }),
+      ...held.map((key) => `${key}=false`)
+    ]
     const notUsed = keys.flatMap((key) => {
       if (isHardSetting(key, hardSettings)) return [`${key} (locked by the team)`]
+      if ((LOCAL_STOP_KEYS as readonly string[]).includes(key)) {
+        return held.includes(key) ? [] : [`${key} (a personal file can only add a stop)`]
+      }
       return local.ignoredKeys.includes(key) ? [`${key} (not a setting that can be personal)`] : []
     })
     return [
@@ -1295,7 +1331,8 @@ export async function diagnoseLocalOverride(
       )
     ]
   } catch (err) {
-    return [warn('local-override', (err as Error).message)]
+    const message = (err as Error).message
+    return [warn('local-override', `${message}${await heldStops().catch(() => '')}`)]
   }
 }
 

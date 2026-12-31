@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -10,6 +10,7 @@ import {
   isTrackedByGit,
   locateLocalOverrideFile,
   readLocalOverrideFile,
+  readStopFile,
   resolveCiTrustAnchorProbeRef,
   schemaIssueDetail
 } from './config-loader'
@@ -221,5 +222,50 @@ describe('the pre-merge probe ref', () => {
     expect(resolveCiTrustAnchorProbeRef({ ...job, GITHUB_ACTIONS: undefined }, VARIABLE)).toBeNull()
     expect(resolveCiTrustAnchorProbeRef({ ...job, GH_TOKEN: 'x' }, VARIABLE)).toBeNull()
     expect(resolveCiTrustAnchorProbeRef({ ...job, GITHUB_TOKEN: 'x' }, VARIABLE)).toBeNull()
+  })
+})
+
+describe('a personal file whose every doubt is a stop', () => {
+  const NAME = 'vinaya.config.local.json'
+
+  test('is found from a linked worktree and with a role set, and each doubt has its reason', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'stop-file-')))
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' })
+    const role = process.env.VINAYA_ROLE
+    try {
+      git('init', '-q')
+      git('-c', 'user.email=a@b.c', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init')
+      const worktree = join(root, 'wt')
+      git('worktree', 'add', '-q', '-b', 'wt', worktree)
+      expect(readStopFile(NAME, worktree)).toBeNull()
+      const path = join(root, NAME)
+      writeFileSync(path, '{"factoryMode":false}')
+      process.env.VINAYA_ROLE = 'developer'
+      expect(readStopFile(NAME, worktree)).toEqual({ path, raw: { factoryMode: false } })
+      writeFileSync(path, '{')
+      expect(readStopFile(NAME, root)).toEqual({ path, unusable: 'it is not valid JSON' })
+      git('add', '-f', NAME)
+      expect(readStopFile(NAME, root)).toMatchObject({ unusable: expect.stringContaining('git tracks it') })
+      git('rm', '-q', '--cached', NAME)
+      rmSync(path)
+      symlinkSync(join(root, 'nowhere'), path)
+      expect(readStopFile(NAME, root)).toEqual({ path, unusable: 'it is a link' })
+    } finally {
+      if (role === undefined) delete process.env.VINAYA_ROLE
+      else process.env.VINAYA_ROLE = role
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('has no place outside a repository or in one without a primary checkout', () => {
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), 'stop-file-bare-')))
+    try {
+      writeFileSync(join(bare, NAME), '{')
+      expect(readStopFile(NAME, bare)).toBeNull()
+      execFileSync('git', ['init', '-q', '--bare'], { cwd: bare, stdio: 'pipe' })
+      expect(readStopFile(NAME, bare)).toBeNull()
+    } finally {
+      rmSync(bare, { recursive: true, force: true })
+    }
   })
 })

@@ -105,7 +105,7 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 ### Settings a personal file cannot change (`hardSettings`)
 
-`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine. `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
+`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine and can add two stops (below). `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
 
 ```json
 {
@@ -115,7 +115,22 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 Write each name as in the file. The name of a group, such as `reviewPolicy`, locks every setting in it, and a name that is no setting is refused. Only the default branch's list counts: one in your working tree or in the personal file locks and unlocks nothing. A personal value of a locked setting is not used, and one line says the team locked it.
 
-`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, or a file git tracks. A command in a linked worktree uses no personal file and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen does not read the list yet, so it can show a locked limit as yours.
+`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, or a file git tracks. A command in a linked worktree uses no personal limit and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen does not read the list yet, so it can show a locked limit as yours.
+
+### Stops of your own (`vinaya.config.local.json`)
+
+Two lines in the personal file make Vinaya stop on your computer:
+
+```json
+{
+  "planning": { "autoApprove": false },
+  "factoryMode": false
+}
+```
+
+With `planning.autoApprove` set to `false`, `vinaya build` stops after the plan's review and waits for you, and the planner cannot approve the plan by the configuration. `vinaya build --approve` goes on as usual. With `factoryMode` set to `false`, no batch or run started on your computer merges a pull request: it reads ready to merge, and the status and logs say your file holds it. It does not reach a batch on a server, which follows the server's own file, or a merge made on the code host.
+
+`true` changes nothing: a personal file can only add a stop. A setting named in `hardSettings` keeps the team's value. Both stops hold in the primary checkout, in a linked worktree and in an agent's process, and each step reads the file again. A file that cannot be read, is no valid JSON, is a link or is tracked by git counts as both stops, except for a locked setting.
 
 ### Blast-radius collision domains
 

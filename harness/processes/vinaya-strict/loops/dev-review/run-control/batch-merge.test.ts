@@ -38,6 +38,8 @@ const repo = { owner: 'acme', repo: 'widgets' }
 const HEAD = 'a'.repeat(40)
 const MOVED = 'b'.repeat(40)
 const BRANCH = 'task/plan/5'
+/** A folder in no repository, so that no case here reads this checkout's own personal file. */
+const NO_PERSONAL_FILE = tmpdir()
 const PRINCIPALS = ['daniboomerang']
 
 function reading(overrides: Partial<MergeReading> = {}): MergeReading {
@@ -744,19 +746,25 @@ describe('factory mode source', () => {
   const b64 = (config: unknown) => Buffer.from(JSON.stringify(config), 'utf-8').toString('base64')
 
   test('is read from the default branch configuration only', () => {
-    expect(defaultMergeStepDeps(repo, () => b64({ factoryMode: true })).readFactoryMode()).toBe(true)
+    expect(defaultMergeStepDeps(repo, () => b64({ factoryMode: true }), NO_PERSONAL_FILE).readFactoryMode()).toBe(true)
   })
 
   test('a key set only in the working tree reads off: the default branch decides', () => {
     // The working tree's configuration is never read by the step; the trust anchor says nothing.
-    expect(defaultMergeStepDeps(repo, () => b64({ principals: PRINCIPALS })).readFactoryMode()).toBe(false)
+    expect(defaultMergeStepDeps(repo, () => b64({ principals: PRINCIPALS }), NO_PERSONAL_FILE).readFactoryMode()).toBe(
+      false
+    )
   })
 
   test('an unreadable default branch configuration reads off', () => {
     expect(
-      defaultMergeStepDeps(repo, () => {
-        throw new Error('forge down')
-      }).readFactoryMode()
+      defaultMergeStepDeps(
+        repo,
+        () => {
+          throw new Error('forge down')
+        },
+        NO_PERSONAL_FILE
+      ).readFactoryMode()
     ).toBe(false)
   })
 
@@ -787,7 +795,7 @@ describe('factory mode source', () => {
       )
       chmodSync(gh, 0o755)
       process.env.PATH = `${dir}:${savedPath}`
-      const deps = defaultMergeStepDeps(repo)
+      const deps = defaultMergeStepDeps(repo, undefined, NO_PERSONAL_FILE)
       expect(deps.readFactoryMode()).toBe(true)
       expect(deps.readPolicyRevision?.()).toBe(revision)
       expect(deps.readPrincipals()).toEqual(PRINCIPALS)
@@ -822,7 +830,7 @@ describe('factory mode source', () => {
         GITHUB_TOKEN: '',
         VINAYA_CI_CONFIG_PROBE_REF: 'HEAD'
       })
-      expect(defaultMergeStepDeps(repo).readFactoryMode()).toBe(true)
+      expect(defaultMergeStepDeps(repo, undefined, NO_PERSONAL_FILE).readFactoryMode()).toBe(true)
     } finally {
       process.chdir(cwd)
       for (const [name, value] of saved) {
@@ -1232,7 +1240,7 @@ describe('fetchMergeChecks', () => {
 
 describe('default release pull request check', () => {
   const b64 = (config: unknown) => Buffer.from(JSON.stringify(config), 'utf-8').toString('base64')
-  const deps = defaultMergeStepDeps(repo, () => b64({ releaseActor: 'release-owner' }))
+  const deps = defaultMergeStepDeps(repo, () => b64({ releaseActor: 'release-owner' }), NO_PERSONAL_FILE)
 
   test('needs the release branch and the configured release actor', () => {
     expect(deps.isReleasePr('changeset-release/main', 'release-owner')).toBe(true)
@@ -1516,10 +1524,14 @@ describe('default merge step asks for the check', () => {
     const reads = { config: 0 }
     const merged: number[] = []
     const deps: MergeStepDeps = {
-      ...defaultMergeStepDeps(repo, () => {
-        reads.config += 1
-        return Buffer.from(JSON.stringify(config), 'utf-8').toString('base64')
-      }),
+      ...defaultMergeStepDeps(
+        repo,
+        () => {
+          reads.config += 1
+          return Buffer.from(JSON.stringify(config), 'utf-8').toString('base64')
+        },
+        NO_PERSONAL_FILE
+      ),
       readPrincipals: () => PRINCIPALS,
       readReading: () => of,
       readPublishedHead: () => HEAD,
@@ -1566,7 +1578,7 @@ describe('default merge step asks for the check', () => {
   for (const [name, content] of unusable) {
     test(`a configuration that ${name} never reads ready to merge`, async () => {
       const { deps } = step({}, running)
-      const real = defaultMergeStepDeps(repo, () => Buffer.from(content, 'utf-8').toString('base64'))
+      const real = defaultMergeStepDeps(repo, () => Buffer.from(content, 'utf-8').toString('base64'), NO_PERSONAL_FILE)
       const outcome = await stepMerge(
         { ...deps, readFactoryMode: real.readFactoryMode, readRequiredCheck: real.readRequiredCheck },
         'plan',
@@ -1579,9 +1591,13 @@ describe('default merge step asks for the check', () => {
   }
 
   test('a default branch with no configuration file names no check', () => {
-    const absent = defaultMergeStepDeps(repo, () => {
-      throw new Error('HTTP 404: Not Found')
-    })
+    const absent = defaultMergeStepDeps(
+      repo,
+      () => {
+        throw new Error('HTTP 404: Not Found')
+      },
+      NO_PERSONAL_FILE
+    )
     expect(absent.readRequiredCheck()).toBeNull()
   })
 })
@@ -1962,7 +1978,7 @@ test('a cancelled newest run is started again using the attempt number from the 
 })
 
 test('a cancelled newest run is started again by the default merge dependencies', () => {
-  const deps = defaultMergeStepDeps(repo)
+  const deps = defaultMergeStepDeps(repo, undefined, NO_PERSONAL_FILE)
   expect(typeof deps.rerun).toBe('function')
   expect(typeof deps.readWorkflowRuns).toBe('function')
 })
@@ -2620,7 +2636,7 @@ describe('the default merge step gives the notice', () => {
   const step = () => {
     const seen: MergeNoticeSeen[] = []
     const b64 = Buffer.from(JSON.stringify({ factoryMode: true }), 'utf-8').toString('base64')
-    const real = defaultMergeStepDeps(repo, () => b64)
+    const real = defaultMergeStepDeps(repo, () => b64, NO_PERSONAL_FILE)
     const deps: MergeStepDeps = {
       ...real,
       hostPause: () => null,
@@ -2769,8 +2785,10 @@ describe('no required check', () => {
   })
 
   const deps = (of: MergeReading, config: Record<string, unknown> = {}): MergeStepDeps => ({
-    ...defaultMergeStepDeps(repo, () =>
-      Buffer.from(JSON.stringify({ factoryMode: true, ...config }), 'utf-8').toString('base64')
+    ...defaultMergeStepDeps(
+      repo,
+      () => Buffer.from(JSON.stringify({ factoryMode: true, ...config }), 'utf-8').toString('base64'),
+      NO_PERSONAL_FILE
     ),
     hostPause: () => null,
     readPrincipals: () => PRINCIPALS,
@@ -2850,4 +2868,48 @@ describe('a failed notice changes nothing', () => {
     const { run } = noticeWorld({ notice: fail })
     expect(await run(0)).toEqual({ kind: 'merged', head: HEAD })
   })
+})
+
+describe('a personal file that holds the merge', () => {
+  const b64 = (config: unknown) => Buffer.from(JSON.stringify(config), 'utf-8').toString('base64')
+
+  for (const [who, tranche, branch] of [
+    ["a batch's task", 'plan', undefined],
+    ['a lone run', '', BRANCH]
+  ] as const) {
+    test(`${who}: a personal false gives no merge call and names the file`, async () => {
+      const folder = mkdtempSync(join(tmpdir(), 'merge-personal-'))
+      try {
+        execFileSync('git', ['init', '-q'], { cwd: folder })
+        const merged: number[] = []
+        const deps: MergeStepDeps = {
+          ...defaultMergeStepDeps(repo, () => b64({ factoryMode: true }), folder),
+          hostPause: () => null,
+          readPrincipals: () => PRINCIPALS,
+          readReading: () => reading(),
+          readPublishedHead: () => HEAD,
+          isReleasePr: () => false,
+          merge: async (pr) => {
+            merged.push(pr)
+          },
+          recordWrite: () => {},
+          notice: undefined
+        }
+        const step = () => stepMerge(deps, tranche, { id: '5' }, 77, branch)
+        writeFileSync(join(folder, 'vinaya.config.local.json'), '{"factoryMode":false}')
+        const held = await step()
+        expect(held.kind).toBe('ready_to_merge')
+        expect(merged).toEqual([])
+        const line = describeMergeOutcome(held)
+        expect(line).toStartWith('ready to merge: the personal file ')
+        expect(line).toContain('vinaya.config.local.json holds it: it sets factoryMode to false')
+        expect(line).not.toContain('factory mode is off')
+        rmSync(join(folder, 'vinaya.config.local.json'))
+        expect((await step()).kind).toBe('merged')
+        expect(merged).toEqual([77])
+      } finally {
+        rmSync(folder, { recursive: true, force: true })
+      }
+    })
+  }
 })

@@ -52,7 +52,7 @@ import { OPEN_ISSUE_LIMIT, type QueueDeps } from './batch-queue'
 import { defaultBatchSource, replacementCommand, runQueueDryRun } from './batch-run'
 import type { PlanTask } from './batch-controller'
 import { EVERY_PLAN_BATCH, markDispatchStarted, recordDispatchClaim } from './batch-record'
-import { type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
+import { defaultMergeStepDeps, type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
@@ -1172,11 +1172,15 @@ describe('the batch over every plan and what it merges', () => {
   }
 
   /** The batch over every plan over tasks whose runs all published, each pull request numbered as its task. */
-  function published(tasks: PlanTask[], factoryMode = true) {
+  function published(
+    tasks: PlanTask[],
+    factoryMode = true,
+    over: { step?: MergeStepDeps; log?: (line: string) => void; stop?: AbortController } = {}
+  ) {
     const record = recordBatch(runtimeDir, repo, { tranche: EVERY_PLAN_BATCH, agent: 'claude', capacity: 3 }, [])
     const asked: string[] = []
     const writes: number[] = []
-    const step = mergeStep(factoryMode, writes)
+    const step = over.step ?? mergeStep(factoryMode, writes)
     const controller = createBatchController(record, {
       runtimeDir,
       repo,
@@ -1196,7 +1200,8 @@ describe('the batch over every plan and what it merges', () => {
         return stepMerge(step, (task as PlanTask).plan?.tranche ?? '', { id: task.id }, pullRequest)
       },
       everyPlan: { plans: { read: async () => tasks, setAside: () => false }, otherLoops: (read) => [...read] },
-      sleep: async () => {}
+      sleep: async () => over.stop?.abort(),
+      ...(over.log ? { log: over.log } : {})
     })
     return { controller, asked, writes, record }
   }
@@ -1215,6 +1220,28 @@ describe('the batch over every plan and what it merges', () => {
     await world.controller.tick()
     expect(world.asked).toEqual(['3'])
     expect(world.writes).toEqual([3])
+  })
+
+  test("the batch's log line names the personal file that holds a merge", async () => {
+    const folder = join(scratch, 'personal')
+    git(scratch, 'init', folder)
+    writeFileSync(join(folder, 'vinaya.config.local.json'), '{"factoryMode":false}')
+    const writes: number[] = []
+    const lines: string[] = []
+    const stop = new AbortController()
+    const step: MergeStepDeps = {
+      ...mergeStep(true, writes),
+      ...(({ readFactoryMode, readPersonalHold }) => ({ readFactoryMode, readPersonalHold }))(
+        defaultMergeStepDeps(repo, () => Buffer.from('{"factoryMode":true}').toString('base64'), folder)
+      )
+    }
+    const world = published([planTask(3)], true, { step, log: (line) => lines.push(line), stop })
+    claim(world.record, planTask(3), true)
+    await world.controller.run(stop.signal)
+    const line = lines.join('\n')
+    expect(line).toContain('merge 3: ready to merge: the personal file ')
+    expect(line).toContain('vinaya.config.local.json holds it')
+    expect(writes).toEqual([])
   })
 
   test('every plan: with factory mode off nothing is merged', async () => {

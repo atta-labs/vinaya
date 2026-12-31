@@ -2762,6 +2762,8 @@ export type ConfigurationGate = {
   readActor: () => string | null
   principals: () => string[]
   env: NodeJS.ProcessEnv
+  /** A folder of the repository whose personal file may hold the approval back; the working folder when absent. */
+  personalFolder?: string
 }
 
 /** The gate as the tools use it; `fetch` reads the default branch's configuration file, the code host's by default. */
@@ -2776,10 +2778,11 @@ const realConfigurationGate = configurationGate()
 
 /** Why the configuration's approval does not count here, or `null` when the key, the login and the session allow it. */
 function configurationHeldBack(gate: ConfigurationGate): string | null {
-  const key = readPlanAutoApprove(gate.loadTrustAnchor)
+  const key = readPlanAutoApprove(gate.loadTrustAnchor, gate.personalFolder)
   if (key.unread !== null) {
     return `the default branch's configuration could not be read, so \`planning.autoApprove\` counts as off: ${key.unread}`
   }
+  if (key.personal !== undefined) return key.personal
   if (!key.on) return "`planning.autoApprove` is not on in the default branch's configuration"
   try {
     refuseDispatchedSession(gate.env)

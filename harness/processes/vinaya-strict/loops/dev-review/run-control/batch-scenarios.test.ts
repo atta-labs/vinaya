@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -9,7 +10,13 @@ import {
   type ForgeTaskReading
 } from './batch-controller'
 import { type BatchRunReading, NO_RUN } from './batch-eligibility'
-import { type MergeReading, type MergeStepDeps, type MergeStepOutcome, stepMerge } from './batch-merge'
+import {
+  defaultMergeStepDeps,
+  type MergeReading,
+  type MergeStepDeps,
+  type MergeStepOutcome,
+  stepMerge
+} from './batch-merge'
 import { type BatchRecord, recordBatch } from './batch-record'
 import type { StartRecord, TaskStartDeps } from './start'
 
@@ -363,6 +370,47 @@ describe('batch fault scenarios', () => {
     const after = await controller.tick()
     expect(after.dispatched.map(({ task }) => task)).toEqual(['2'])
     expect(w.merges).toEqual([])
+  })
+
+  test('a line added to the personal file holds a running batch, and removing it lets a later step merge', async () => {
+    const folder = join(runtimeDir, 'checkout')
+    execFileSync('git', ['init', '-q', folder])
+    const file = join(folder, 'vinaya.config.local.json')
+    const batch = makeBatch([{ id: '1' }, { id: '2' }], 2)
+    const w = world(batch)
+    const real = defaultMergeStepDeps(repo, () => Buffer.from('{"factoryMode":true}').toString('base64'), folder)
+    const deps: MergeStepDeps = {
+      ...w.mergeDeps,
+      readFactoryMode: real.readFactoryMode,
+      readPersonalHold: real.readPersonalHold
+    }
+    const controller = w.process(true, {
+      merge: (task, pr) =>
+        stepMerge(
+          { ...deps, readReading: () => cleanReading({ branch: `task/${tranche}/${task.id}` }) },
+          tranche,
+          task,
+          pr
+        )
+    })
+    w.runs.set('1', PUBLISHED)
+    w.forge.set('1', open(11))
+    await controller.tick()
+    expect(w.merges).toEqual([{ pr: 11, head: HEAD }])
+
+    writeFileSync(file, '{"factoryMode":false}')
+    w.runs.set('2', PUBLISHED)
+    w.forge.set('2', open(12))
+    const held = await controller.tick()
+    expect(held.merges.map(({ outcome }) => outcome.kind)).toEqual(['ready_to_merge'])
+    expect(w.merges).toEqual([{ pr: 11, head: HEAD }])
+
+    rmSync(file)
+    await controller.tick()
+    expect(w.merges).toEqual([
+      { pr: 11, head: HEAD },
+      { pr: 12, head: HEAD }
+    ])
   })
 
   scenario('a listed change waits for a person while the batch continues', async () => {
