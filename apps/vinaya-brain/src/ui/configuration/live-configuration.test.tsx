@@ -91,6 +91,38 @@ async function show(reply: ConfigurationAnswer, address = '') {
 const text = () => container.textContent ?? ''
 const row = (id: string) => container.querySelector(`[data-setting="${id}"]`) as HTMLElement
 
+test.each([
+  ['batch.maxCapacity', '1', 'task'],
+  ['reviewPolicy.maxRounds', '1', 'round'],
+  ['reviewPolicy.maxTaskMinutes', '1', 'hour'],
+  ['reviewPolicy.readyPushTimeoutMinutes', '1', 'minute'],
+  ['batch.maxCapacity', '2', 'tasks'],
+  ['reviewPolicy.maxTaskMinutes', '0.5', 'hours']
+])('shows singular or plural units for %s at %s in the control and its window', async (id, value, unit) => {
+  await show(answer({ readings: { ...readings, [id]: { value } } }))
+  const input = row(id).querySelector('input')!
+  expect(input.getAttribute('aria-label')).toEndWith(`, ${unit}`)
+  expect(input.parentElement!.nextElementSibling?.textContent).toBe(unit)
+  await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
+  expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe(`${value} ${unit}`)
+})
+
+test.each(['1', '2'])('keeps "a day" at %s regardless of singular or plural', async (value) => {
+  const id = 'council.automatic'
+  await show(
+    answer({ readings: { ...readings, [id]: { value: true, more: ['Claude Sonnet 5.6', '1', value, '10'] } } }),
+    'part=brain'
+  )
+  expect(row(id).querySelector('input[aria-label$="At most, a day"]')?.getAttribute('value')).toBe(value)
+})
+
+test('shows the named parts under Who decides', async () => {
+  await show(answer({ readings: { ...readings, riskyChanges: { value: 'Billing, Shipping' } } }))
+  expect(container.querySelector('#who-decides [data-setting="riskyChanges"]')?.textContent).toContain(
+    'Billing, Shipping'
+  )
+})
+
 for (const part of CONFIGURATION_PARTS) {
   test(`${part.name} shows every setting once, under its section, and lets nothing be changed`, async () => {
     await show(answer(), `part=${part.id}`)
@@ -166,6 +198,7 @@ test('the note says where the configuration was read, and a missing setting is n
   await show(answer({ source: 'folder', readings: {} }))
   expect(text()).toContain('These come from this computer’s project folder, not from GitHub.')
   expect(row('factoryMode').textContent).toContain('Not known')
+  expect(row('riskyChanges').textContent).toContain('Not known')
 })
 
 test('a configuration that could not be read says why and shows no settings', async () => {

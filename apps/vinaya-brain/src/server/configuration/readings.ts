@@ -16,6 +16,7 @@ import {
 import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES } from '@harness/workflow/tools/task-contract/review-policy.ts'
 import { DEFAULT_SILENCE } from '@harness/workflow/tools/mission-control/picture.ts'
 import type { SettingReading, SettingValue } from '../../lib/configuration/answer.ts'
+import { NUMBER_UNITS, numberUnit, type NumberUnit } from '../../lib/configuration/settings.ts'
 
 /**
  * Turns one parsed configuration into what the Configuration screen shows. Pure: whatever depends on the computer
@@ -116,10 +117,19 @@ function reviewReadings(config: VinayaConfig, local: LocalLimits | null): Readin
   }
   let changedHere = 0
   // a limit of 0 is one the factory does not apply; a word stands for it, with no unit
-  const limit = (team: number, mine: number | undefined, show: (n: number) => string, unit: string): SettingReading => {
+  const limit = (
+    team: number,
+    mine: number | undefined,
+    show: (n: number) => string,
+    unit: NumberUnit
+  ): SettingReading => {
     if (mine === undefined || mine === team) return { value: show(team) }
     changedHere += 1
-    return { value: show(mine), team: team === 0 && unit === 'hours' ? show(team) : `${show(team)} ${unit}` }
+    const teamValue = show(team)
+    return {
+      value: show(mine),
+      team: teamValue === NO_LIMIT ? teamValue : `${teamValue} ${numberUnit(teamValue, unit)}`
+    }
   }
   const readings: Record<string, SettingReading> = {
     'reviewPolicy.codeReviewThreshold': { value: CODE_THRESHOLD_WORDS[policy.codeReviewThreshold] },
@@ -128,19 +138,19 @@ function reviewReadings(config: VinayaConfig, local: LocalLimits | null): Readin
       config?.reviewPolicy?.maxRounds ?? FACTORY_DEFAULTS.maxRounds,
       local?.maxRounds,
       digits,
-      'rounds'
+      NUMBER_UNITS.rounds
     ),
     'reviewPolicy.maxTaskMinutes': limit(
       policy.maxTaskMinutes,
       local?.maxTaskMinutes,
       (n) => (n === 0 ? NO_LIMIT : digits(n / 60)),
-      'hours'
+      NUMBER_UNITS.hours
     ),
     'reviewPolicy.readyPushTimeoutMinutes': limit(
       policy.readyPushTimeoutMinutes ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES,
       local?.readyPushTimeoutMinutes,
       digits,
-      'minutes'
+      NUMBER_UNITS.minutes
     )
   }
   return { readings, changedHere }
@@ -185,6 +195,7 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
   const entries: Entry[] = [
     ['planning.autoApprove', resolvePlanAutoApprove(config)],
     ['factoryMode', resolveFactoryMode(config)],
+    ['riskyChanges', config.riskyChanges?.map(({ name }) => name).join(', ') || 'None'],
     ['scopeBoundary', resolveScopeBoundary(config) === 'record'],
     ['principals', (config.principals ?? []).join(', ')],
     ['releaseActor', resolveReleaseActor(config)],

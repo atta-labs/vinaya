@@ -64,7 +64,11 @@ The Configuration screen at `/configuration` shows each setting of the chosen re
 - **This computer's own file.** Only on a laptop launch, `vinaya.config.local.json` at the repository root may change three limits of the review. Those three carry the sign "Can be yours", or "Yours" where this computer changes one; the note at the top of the part that holds them lists each changed one beside the team's value, a section that holds one says in its title how many are or can be yours, with a window that explains the sign, and a setting's window says who can change it. A local file the factory would refuse is not used, and the note says so; it also says how many settings in that file do not count because they are the team's alone. Not used either is one the factory would not read there, such as in a linked worktree. Team mode never reads it.
 - **What is never answered.** No header, credential, environment value, folder of the computer or error's text. A log address shows its server alone, with "…" for a path, a folder given as an absolute path reads "Your own folder", and a command shows its program's name alone, with "…" for its arguments, or "Your own command" when that name is a path. Of the log server's keys the page says only whether one is set.
 
-A setting that is not in the file shows a sentence that holds for every repository, such as where it is chosen.
+- **Who decides.** The Harness lists the names from `riskyChanges`, the parts of the project whose changes wait for a person to merge even with factory mode on. It shows "None" when the configuration lists no parts. The paths and the people to ask stay in the configuration file.
+
+A setting that is not in the file shows a sentence that holds for every repository, such as where it is chosen. In the control, its window and the team's value beside a local override, a number of exactly one uses the singular unit. The words "a day" stay the same at every number. A time limit that is off reads "No limit".
+
+The Configuration screen covers the top-level configuration keys except Vinaya's own bookkeeping (`managed`, `generatedOutputs` and `gateCutovers`), the retired `logPublish` and `runner`, because the Engine is the only runner.
 
 ## Stack
 
