@@ -1,0 +1,137 @@
+/**
+ * The lessons this computer keeps (`lessons.md`).
+ *
+ * One lesson is one file under the repository's runtime folder, outside the repository, written whole. Its id comes
+ * from its sentence, so the same sentence is never kept twice, and a kept file is never written over. A file that
+ * cannot be read is reported by name and hides no other.
+ */
+
+import { createHash, randomBytes } from 'node:crypto'
+import { linkSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ensureRunDir } from '@harness/kernel/run-paths'
+import { z } from 'zod/v4'
+
+export const LESSON_SCHEMA_VERSION = 1
+export const LESSON_SUBJECTS = ['product', 'paperwork'] as const
+export type LessonSubject = (typeof LESSON_SUBJECTS)[number]
+export const MAX_SENTENCE_CHARS = 200
+
+const LESSONS_FOLDER = 'lessons'
+const LESSON_ID = /^[0-9a-f]{12}$/
+
+/**
+ * Why a sentence cannot be a lesson, or `null`: it is one line of at most two hundred characters, with no HTML comment
+ * and no control or formatting character, so it prints as it reads.
+ */
+export function sentenceProblem(sentence: string): string | null {
+  if (sentence.trim() === '') return 'it is empty'
+  if (/[\n\r\u2028\u2029]/.test(sentence)) return 'it has a line break'
+  if (/[\p{Cc}\p{Cf}]/u.test(sentence)) return 'it holds a control or formatting character'
+  if (sentence.includes('<!--') || sentence.includes('-->')) return 'it holds an HTML comment'
+  if (Array.from(sentence).length > MAX_SENTENCE_CHARS) return `it is longer than ${MAX_SENTENCE_CHARS} characters`
+  return null
+}
+
+/** A sentence as two lessons are compared: case, spacing and a closing full stop make no difference. */
+export function comparableSentence(sentence: string): string {
+  return sentence.trim().replace(/\s+/g, ' ').replace(/\.+$/, '').toLowerCase()
+}
+
+export function lessonId(sentence: string): string {
+  return createHash('sha256').update(comparableSentence(sentence)).digest('hex').slice(0, 12)
+}
+
+export const LessonSchema = z
+  .object({
+    schemaVersion: z.literal(LESSON_SCHEMA_VERSION),
+    id: z.string().regex(LESSON_ID),
+    sentence: z.string().refine((sentence) => sentenceProblem(sentence) === null, 'not a lesson sentence'),
+    about: z.enum(LESSON_SUBJECTS),
+    /** Whether a program could check it, as the first session judged. */
+    checkable: z.boolean(),
+    /** Where a lesson stands: a search only ever proposes. */
+    state: z.string().min(1),
+    /** The pull requests both sessions named. */
+    pullRequests: z.array(z.number().int().min(1)).min(1),
+    agent: z.string().min(1),
+    commit: z.string().min(1),
+    date: z.string().min(1)
+  })
+  .strict()
+
+export type Lesson = z.infer<typeof LessonSchema>
+export type NewLesson = Omit<Lesson, 'schemaVersion' | 'id' | 'state'>
+
+export function lessonsFolder(runtimeDir: string): string {
+  return join(runtimeDir, LESSONS_FOLDER)
+}
+
+const lessonPath = (runtimeDir: string, id: string): string => {
+  if (!LESSON_ID.test(id)) throw new Error(`${JSON.stringify(id)} is not a lesson id`)
+  return join(lessonsFolder(runtimeDir), `${id}.json`)
+}
+
+/** The kept lesson; a file that is missing or not a valid lesson is an error. */
+export function readLesson(runtimeDir: string, id: string): Lesson {
+  const parsed = LessonSchema.safeParse(JSON.parse(readFileSync(lessonPath(runtimeDir, id), 'utf8')))
+  if (!parsed.success || parsed.data.id !== id) throw new Error('its file does not hold a valid lesson')
+  return parsed.data
+}
+
+export type KeptLessons = {
+  /** Oldest first. */
+  lessons: Lesson[]
+  /** The paths of the files that cannot be read. */
+  unreadable: string[]
+}
+
+/** Every kept lesson. A folder that does not exist holds none; one that cannot be listed is an error. */
+export function readLessons(runtimeDir: string): KeptLessons {
+  const folder = lessonsFolder(runtimeDir)
+  let names: string[]
+  try {
+    names = readdirSync(folder)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    names = []
+  }
+  const lessons: Lesson[] = []
+  const unreadable: string[] = []
+  for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
+    try {
+      lessons.push(readLesson(runtimeDir, name.slice(0, -'.json'.length)))
+    } catch {
+      unreadable.push(join(folder, name))
+    }
+  }
+  lessons.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+  return { lessons, unreadable }
+}
+
+/**
+ * Keeps a lesson as a new file. `null` when a file of its sentence is already there: it is left as it is, so what a
+ * person later decides on a lesson is never lost to another search.
+ */
+export function keepLesson(runtimeDir: string, input: NewLesson): Lesson | null {
+  const lesson = LessonSchema.parse({
+    schemaVersion: LESSON_SCHEMA_VERSION,
+    id: lessonId(input.sentence),
+    state: 'proposed',
+    ...input
+  })
+  const file = lessonPath(runtimeDir, lesson.id)
+  ensureRunDir(lessonsFolder(runtimeDir), runtimeDir)
+  const staging = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
+  writeFileSync(staging, `${JSON.stringify(lesson, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  try {
+    // A link fails when the name is taken, where a rename would write over it.
+    linkSync(staging, file)
+    return lesson
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return null
+    throw error
+  } finally {
+    rmSync(staging, { force: true })
+  }
+}

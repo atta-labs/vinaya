@@ -509,6 +509,40 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'lessons find',
+    needs: ['forge'],
+    description:
+      'Find the mistakes that keep coming back in the reviews of merged pull requests, with two read-only agent sessions, and keep them as lessons',
+    flags: [
+      {
+        flag: '--changes <number>',
+        description: 'How many of the newest merged pull requests to read; 100 when absent'
+      },
+      {
+        flag: '--agent <claude|codex>',
+        description: 'The agent that runs both sessions; the `dispatch.agent` key, else Claude Code'
+      }
+    ],
+    details: [
+      "Reads the remarks of the verdict comments and of the lists of repaired remarks, from Principals' comments only. One session proposes lessons from them; a second, which does not see the first one's remarks, looks for each again. A lesson is kept when both named remarks from at least three of the same pull requests.",
+      'It keeps lessons on this computer and changes nothing in the project. A result thrown away, a failed session, too few reviews or an unreadable code host keep nothing and exit 1. A paused computer starts no session.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'lessons list',
+    needs: [],
+    description: "Print the lessons kept on this computer, those about Vinaya's paperwork apart; starts no session",
+    status: 'shipped'
+  },
+  {
+    name: 'lessons show',
+    needs: [],
+    description: 'Print one kept lesson with its pull requests; starts no session',
+    flags: [{ flag: '<id>', description: 'The id `vinaya lessons list` shows' }],
+    status: 'shipped'
+  },
+  {
     name: 'council investigate',
     needs: [],
     description:
