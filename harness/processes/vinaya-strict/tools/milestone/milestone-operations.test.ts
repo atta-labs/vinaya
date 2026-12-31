@@ -290,9 +290,70 @@ it('keeps the existing forge diagnostics when a group write fails', async () => 
   expect(await tracker.listGroups()).toEqual([group])
 })
 
+it('reads no Issue page beyond the old list limit, so a later failure changes nothing', async () => {
+  const pages: string[] = []
+  const issue = (number: number) => ({
+    number,
+    html_url: `https://github.com/owner/repo/issues/${number}`,
+    created_at: '2026-10-18T09:00:00Z',
+    updated_at: '2026-10-18T09:00:00Z',
+    title: 'Task',
+    state: 'open',
+    labels: [{ name: label }]
+  })
+  const tracker = createGitHubTracker({
+    repository: repo,
+    runner: async (args) => {
+      const path = args[1] ?? ''
+      if (path.endsWith('milestones/7')) {
+        return JSON.stringify({
+          number: 7,
+          title: 'Product',
+          description: intents,
+          state: 'open',
+          html_url: 'https://github.com/owner/repo/milestone/7'
+        })
+      }
+      const page = Number(/&page=(\d+)/.exec(path)?.[1])
+      pages.push(String(page))
+      if (page > 2) throw new Error('HTTP 500')
+      return JSON.stringify(Array.from({ length: 100 }, (_, i) => issue((page - 1) * 100 + i + 1)))
+    }
+  })
+  expect(await milestoneStatus({ number: '7' }, forgeFor(tracker))).toMatchObject({
+    ok: true,
+    tranches: [{ issues: 200 }]
+  })
+  expect(pages).toEqual(['1', '2'])
+})
+
+it('sends an all-zero number to GitHub and reports what it answers', async () => {
+  const paths: string[] = []
+  const tracker = createGitHubTracker({
+    repository: repo,
+    runner: async (args) => {
+      paths.push(args.find((arg) => arg.startsWith('repos/')) ?? '')
+      throw Object.assign(new Error('gh command failed'), { stderr: 'gh: Server Error (HTTP 500)' })
+    }
+  })
+  const forge = forgeFor(tracker)
+  for (const number of ['0', '000']) {
+    expect(findings(await editMilestone({ number, body: goal, validateOnly: false }, forge))[0]?.message).toBe(
+      `\`gh api repos/owner/repo/milestones/${number}\` failed: gh: Server Error (HTTP 500)`
+    )
+    for (const result of [await milestoneStatus({ number }, forge), await deleteMilestone({ number }, forge)]) {
+      expect(findings(result)[0]?.message).toBe(
+        `could not fetch Milestone #${number} from the forge: gh: Server Error (HTTP 500)`
+      )
+    }
+  }
+  expect(paths).toEqual(Array.from({ length: 6 }, () => 'repos/owner/repo/milestones/0'))
+})
+
 describe('milestone read refusals through the GitHub tracker', () => {
   for (const [first, collection] of [
     [404, null],
+    [404, 'listed'],
     [404, 404],
     [404, 500],
     [404, 403],
@@ -307,6 +368,8 @@ describe('milestone read refusals through the GitHub tracker', () => {
           const listing = args[1]?.includes('per_page=1')
           const status = listing ? collection : first
           if (status === null) return '[]'
+          // The milestone appears in the list although its own read just said 404.
+          if (status === 'listed') return JSON.stringify([{ number: 7, title: 'Late', state: 'open' }])
           const stderr = `gh: API request failed (HTTP ${status})`
           throw Object.assign(new Error('gh command failed'), { stderr })
         }

@@ -83,6 +83,13 @@ If any of these isn't true, refuse rather than write a Milestone `checkMilestone
 - `milestone_close` takes `slug` and optional `validateOnly`. Attachment and declared-tranche completion gates still apply.
 - `milestone_status` takes `number`. Status is derived and never written.
 
+**What the tools promise.** Each reads and writes the Milestone and its Issues through the tracker contract; the pull requests a Milestone holds are read from the code host. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:tracker: repositoryTracker --> <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:listItems: listMilestoneItems -->
+
+- The number a tool takes and answers with is the Milestone's GitHub number.
+- A failed read or write is reported as a failure and nothing further is changed. A list that could not be read is never treated as an empty Milestone. An adoption that fails part way reports the partial write, and re-running it finishes it.
+- `milestone_status` and `milestone_delete` call a Milestone missing when GitHub answers `404` for it, even if the check that follows also fails. After a lost permission the answer is therefore still "missing". <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:if (is404(error)) return null -->
+- Adoption, closure and status read at most the first 200 Issues of each list, and no page beyond them. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:limit: LABELED_ISSUE_LIMIT -->
+
 **The `Release:` grammar.** Line-anchored, `**`-optional on both sides, code fences stripped first, first match wins — the same shape `Project:` and `Depends-on:` already use elsewhere in this doctrine (enforced automatically by `milestone_create`; this repo's implementation lives in `@attalabs/process-vinaya`'s milestone-validation module). A malformed value refuses; an absent field is a normal, versionless Milestone.
 
 **The `### Tranche intents` grammar.** One bullet per tranche, `- <slug>: <intent text>`, under a `### Tranche intents` heading. This is deliberately the simplest grammar that could parse: you write it by hand, in one sitting, with no template tool between you and the Milestone body.

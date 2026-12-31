@@ -126,6 +126,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
               field?.toLowerCase().includes(text)
             )
         )
+        .slice(0, query.limit)
         .map(copyTask)
     },
     async createTask(input: NewTask) {

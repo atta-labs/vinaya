@@ -151,7 +151,7 @@ function issueNumber(issue: Task): number {
   return Number(issue.ref)
 }
 
-/** The tools accept digit strings, including leading zeroes. The GitHub tracker uses canonical decimal refs. */
+/** The tools accept digit strings, including leading zeroes; an all-zero number stays `0` for GitHub to answer. */
 function milestoneRef(number: string): string {
   return number.replace(/^0+(?=\d)/, '')
 }
@@ -241,13 +241,12 @@ async function listIssues(
   what: string,
   retryCommand: string
 ): Promise<Task[]> {
-  const tasks = await forgeCall(
-    () => tracker.listTasks({ ...filter, state: 'all' }),
+  // The limit goes to the tracker, so no page beyond it is read and none of those can fail the operation.
+  return forgeCall(
+    () => tracker.listTasks({ ...filter, state: 'all', limit: LABELED_ISSUE_LIMIT }),
     `could not fetch ${what} from the forge`,
     retryCommand
   )
-  // Preserve the scope and order of the old gh issue list.
-  return tasks.slice(0, LABELED_ISSUE_LIMIT)
 }
 
 async function readMilestone(

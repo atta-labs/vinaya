@@ -6,7 +6,8 @@
 
 - **Asynchronous.** Every operation returns a promise. No operation has a synchronous twin, so an adapter may reach a tracker over the network.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:export type GroupRef = string -->
-- **Opaque references.** A task is named by a `TaskRef`, a comment by a `CommentRef` and a group by a `GroupRef`. The adapter supplies these strings and callers pass them back without parsing them.
+- **Opaque references.** A task is named by a `TaskRef`, a comment by a `CommentRef` and a group by a `GroupRef`. The adapter supplies these strings and callers pass them back without parsing them. One exception: the milestone tools take and answer GitHub's milestone numbers, which are the GitHub adapter's group references, so they read a `GroupRef` as a number. No other caller parses a reference.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:return { number: Number(group.ref), url: group.url } -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:export class TrackerError extends Error -->
 - **Absent is not failed.** `getTask(ref)` answers `null` for a task that does not exist. A call the tracker could not complete throws `TrackerError`, which carries the `operation` it names and its message. A call that hangs is a failed call. A failed read is never returned as an empty list, an empty string or `null`.
 - **Missing task on a write or a comment call.** `updateTask`, `listComments`, `postComment` and `editComment` throw `TrackerError` for a task that does not exist; `editComment` also throws it for a comment that does not exist.
@@ -22,7 +23,8 @@
 
 - `getTask(ref)` — the task, or `null` when absent.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:listTasks(query?: TaskQuery): Promise<Task[]> -->
-- `listTasks(query?)` — tasks that carry every label of `query.labels`, in the `query.state` given (`open` by default, `closed`, or `all`), with the group title `query.group` if supplied. A nonempty `query.text` searches the title, body and comments for the phrase. The order is the adapter's own.
+- `listTasks(query?)` — tasks that carry every label of `query.labels`, in the `query.state` given (`open` by default, `closed`, or `all`), with the group title `query.group` if supplied. A nonempty `query.text` searches the title, body and comments for the phrase. The order is the adapter's own. `query.limit` returns at most that many matching tasks, the first in that order, and no page past the one that fills it is read, so a failure further on does not fail the call.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:limit?: number -->
 - `createTask(task)` — a new open task from a title and optional body, labels, group and assignees; returns it.
 - `updateTask(ref, update)` — changes the title, body, labels, state (with a close reason), group or assignees named in `update`; a field left out stays. `labels` and `assignees` replace the whole list. Returns the task.
 - `listComments(ref)` — the task's comments, oldest first.
@@ -45,6 +47,10 @@
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:deleteGroup(ref: GroupRef): Promise<void> -->
 - `deleteGroup(ref)` — deletes the group. An absent group throws `TrackerError`.
 - `authenticatedUser()` — the login the tracker knows the caller by.
+
+The milestone tools use `listGroups`, `getGroup`, `createGroup`, `updateGroup` and `deleteGroup`, with `listTasks` by label or group and `updateTask` to move a task into a group. A rejected call is reported as a failure and nothing further is written; a rejected list is never read as an empty group. When the GitHub adapter's `getGroup` rejects because the check after a `404` failed, the error carries that `404` as its cause, and the tools still answer that the milestone is missing.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:error = e.cause -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:throw new Error(describe(accessError), { cause: err }) -->
 
 ## Types a task carries
 
