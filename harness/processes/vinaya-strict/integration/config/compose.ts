@@ -67,6 +67,9 @@ import {
   resolvePlanAutoApprove as sectionResolvePlanAutoApprove,
   resolveGateCutovers as sectionResolveGateCutovers,
   resolveLocalPacingOverride,
+  LOCAL_STOP_KEYS,
+  type LocalStopKey,
+  resolveLocalStop,
   resolveReleaseActor as sectionResolveReleaseActor,
   resolveReviewAgent as sectionResolveReviewAgent,
   resolveReviewModel as sectionResolveReviewModel,
@@ -437,19 +440,44 @@ export const loadTrustAnchorConfigRead: (fetcher?: () => Promise<string>) => Pro
 
 export const fetchDefaultTrustAnchorConfig: TrustAnchorFetcher = loader.fetchTrustAnchorConfig
 
+/** A switch as it counts on this computer. `personal` says why the personal file holds off one the team has on. */
+export type SwitchReading = { on: boolean; personal?: string }
+
+/** The one place a switch's team value meets the personal file, which can only turn it off. */
+function withPersonalStop(
+  key: LocalStopKey,
+  on: boolean,
+  config: VinayaConfig | null,
+  folder: string | undefined
+): SwitchReading {
+  const personal = resolveLocalStop(key, sectionResolveHardSettings(config), folder)
+  return on && personal !== null ? { on: false, personal } : { on }
+}
+
 /**
- * `planning.autoApprove` as the default branch's configuration declares it, never the checkout's. A configuration
- * that cannot be read leaves it off, with `unread` naming why.
+ * `planning.autoApprove` as the default branch's configuration declares it, never the checkout's, which the personal
+ * file of the repository at `folder` can turn off. A configuration that cannot be read leaves it off, with `unread`
+ * naming why.
  */
-export function readPlanAutoApprove(load: () => VinayaConfig | null = () => loadTrustAnchorConfigStrict()): {
-  on: boolean
-  unread: string | null
-} {
+export function readPlanAutoApprove(
+  load: () => VinayaConfig | null = () => loadTrustAnchorConfigStrict(),
+  folder?: string
+): SwitchReading & { unread: string | null } {
   try {
-    return { on: sectionResolvePlanAutoApprove(load()), unread: null }
+    const config = load()
+    const on = sectionResolvePlanAutoApprove(config)
+    return { ...withPersonalStop('planning.autoApprove', on, config, folder), unread: null }
   } catch (error) {
     return { on: false, unread: error instanceof Error ? error.message : String(error) }
   }
+}
+
+/**
+ * Factory mode as it counts on this computer: the default branch's `config`, which the personal file of the
+ * repository at `folder` can turn off.
+ */
+export function readFactoryModeSetting(config: VinayaConfig | null, folder?: string): SwitchReading {
+  return withPersonalStop('factoryMode', sectionResolveFactoryMode(config), config, folder)
 }
 
 /** `loadTrustAnchorConfig` for a caller that must never block the event loop. */
@@ -517,6 +545,8 @@ export {
   isHardSetting,
   LOCAL_OVERRIDABLE_KEYS,
   LOCAL_OVERRIDE_FILENAME,
+  LOCAL_STOP_KEYS,
+  resolveLocalStop,
   personalFileKeys,
   MANAGED_MANIFEST_VERSION,
   PRINCIPALS_FIX,

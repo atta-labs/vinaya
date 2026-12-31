@@ -1036,7 +1036,10 @@ describe('vinaya doctor — principals and vinaya-on-PATH (PR #279 review)', () 
       mkdirSync(binDir, { recursive: true })
       writeFileSync(join(binDir, 'gh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
       process.env.PATH = binDir
-      const report = await runDoctorJson()
+      // From the scratch repository: with no `git` to ask, a personal file of this checkout's own would count as a stop.
+      const cwd = process.cwd()
+      process.chdir(root)
+      const report = await runDoctorJson().finally(() => process.chdir(cwd))
       const finding = report.findings.find((f) => f.check === 'vinaya-on-path')
       expect(finding?.severity).toBe('info')
       expect(finding?.message).toContain('not resolvable on PATH')

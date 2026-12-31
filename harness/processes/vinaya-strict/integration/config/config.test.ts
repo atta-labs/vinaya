@@ -2176,7 +2176,7 @@ describe('planning.autoApprove', () => {
 
   it("is read from the default branch's content, and a read that fails leaves it off and names why", () => {
     const read = (content: string) =>
-      readPlanAutoApprove(() => loadTrustAnchorConfigStrict(() => Buffer.from(content).toString('base64')))
+      readPlanAutoApprove(() => loadTrustAnchorConfigStrict(() => Buffer.from(content).toString('base64')), tmpdir())
     expect(read('{"planning":{"autoApprove":true}}')).toEqual({ on: true, unread: null })
     expect(read('{}')).toEqual({ on: false, unread: null })
     expect(read('{not json').on).toBe(false)

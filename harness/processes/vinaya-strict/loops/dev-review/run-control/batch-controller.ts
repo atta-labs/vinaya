@@ -125,6 +125,7 @@ import {
 import {
   defaultMergeStepDeps,
   describeMergeOutcome,
+  describePersonalWait,
   describeRiskyWait,
   type MergeDecision,
   type MergeStepOutcome,
@@ -1192,7 +1193,11 @@ export function describePublished(outcome?: PublishedOutcome): {
     case 'ready_to_merge':
       return {
         kind: 'ready_to_merge',
-        ...(outcome.riskyTouches ? { reason: describeRiskyWait(outcome.riskyTouches) } : {})
+        ...(outcome.riskyTouches
+          ? { reason: describeRiskyWait(outcome.riskyTouches) }
+          : outcome.personalHold !== undefined
+            ? { reason: describePersonalWait(outcome.personalHold) }
+            : {})
       }
     case 'never':
       return { kind: 'waiting_to_merge', reason: outcome.reason }

@@ -86,7 +86,7 @@ Both `rings` fields are plain booleans — no conditional logic. Ring 0 (git hoo
 `ring1_forgeWriteInterception` is the opt-out: `true` (the default, and this repo's value) runs `pr`/`task_issue_create/task_issue_edit`'s `briefSchema` validation and `false` skips it entirely. `ring2_asyncAudits` is the opt-out for the async audits: `true` (the default, and an absent key resolves the same way) runs `vinaya-archive`'s post-merge task archive and `vinaya-audit`'s dead-branch-push notification, and `false` skips both, exiting `0` without doing anything for those two — it does **not** gate `vinaya-audit`'s direct-main-push detection, which stays unconditional on purpose: that check is a real pass/fail catching a branch-protection bypass, and gating a security-relevant detection behind a flag readable from ordinary PR content would let the bypass silently disable the check that catches it.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:return config?.factoryMode === true -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return 'config' in held ? resolveFactoryMode(held.config) : false -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const setting = readFactoryModeSetting(held.config, personalFolder) -->
 `factoryMode` (boolean) lets Vinaya merge an approved, green pull request itself. It is off by default, and with it off a person merges. It is read from the default branch's `vinaya.config.json` only, so a pull request cannot turn it on for itself. With it on, set `required_approving_review_count` to `0` in the branch protection command `vinaya init` prints: the code host refuses an account's approval of its own pull request and Vinaya's reviews are comments, so a required approval would hold the merge. The required review gate check still holds it until the reviews pass.
 
 `riskyChanges` is an optional list of project parts that wait for a person to merge while factory mode is on.
@@ -105,7 +105,7 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 ### Settings a personal file cannot change (`hardSettings`)
 
-`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine. `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
+`vinaya.config.local.json`, an uncommitted file at the primary checkout's root, sets the review loop's three limits for one machine and can add two stops (below). `hardSettings` lists the settings a team keeps for itself. Put it in the default branch's `vinaya.config.json`:
 
 ```json
 {
@@ -115,7 +115,22 @@ Each entry needs a name, at least one repository-relative path and a GitHub logi
 
 Write each name as in the file. The name of a group, such as `reviewPolicy`, locks every setting in it, and a name that is no setting is refused. Only the default branch's list counts: one in your working tree or in the personal file locks and unlocks nothing. A personal value of a locked setting is not used, and one line says the team locked it.
 
-`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, or a file git tracks. A command in a linked worktree uses no personal file and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen does not read the list yet, so it can show a locked limit as yours.
+`vinaya doctor` lists each personal value in use, and each one not used with its reason: locked by the team, not a setting that can be personal, or a file git tracks. A command in a linked worktree uses no personal limit and says so. When the default branch cannot be read, `vinaya doctor` says the list could not be read and shows no personal value as in use. The Brain's Configuration screen does not read the list yet, so it can show a locked limit as yours.
+
+### Stops of your own (`vinaya.config.local.json`)
+
+Two lines in the personal file make Vinaya stop on your computer:
+
+```json
+{
+  "planning": { "autoApprove": false },
+  "factoryMode": false
+}
+```
+
+With `planning.autoApprove` set to `false`, `vinaya build` stops after the plan's review and waits for you, and the planner cannot approve the plan by the configuration. `vinaya build --approve` goes on as usual. With `factoryMode` set to `false`, no batch or run started on your computer merges a pull request: it reads ready to merge, and the status and logs say your file holds it. It does not reach a batch on a server, which follows the server's own file, or a merge made on the code host.
+
+`true` changes nothing: a personal file can only add a stop. A setting named in `hardSettings` keeps the team's value. Both stops hold in the primary checkout, in a linked worktree and in an agent's process, and each step reads the file again. A file that cannot be read, is no valid JSON, is a link or is tracked by git counts as both stops, except for a locked setting.
 
 ### Blast-radius collision domains
 
