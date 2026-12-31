@@ -15,7 +15,6 @@
     "dispatch",
     "batch",
     "factoryMode",
-    "riskyChanges",
     "scopeBoundary",
     "agentLocalPorts",
     "agentPackageServers",
