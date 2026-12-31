@@ -10,6 +10,7 @@
 
 export * from './brain'
 export * from './components'
+export { LiveConfiguration } from './configuration/live-configuration'
 export { LiveFindings } from './findings/live-findings'
 export {
   addressWith,

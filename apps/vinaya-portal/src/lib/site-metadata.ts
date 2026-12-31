@@ -70,6 +70,7 @@ const FIXED_PAGES = [
   '/live',
   '/live/statistics',
   '/live/findings',
+  '/live/configuration',
   '/factory',
   '/evals',
   '/docs/process/checks',

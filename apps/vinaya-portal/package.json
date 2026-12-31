@@ -14,6 +14,7 @@
     "@tailwindcss/postcss": "^4.0.0",
     "@vercel/analytics": "^2.0.1",
     "@vinaya/cms": "workspace:*",
+    "@vinaya/configuration": "workspace:*",
     "@vinaya/mission-control": "workspace:*",
     "@vinaya/mission-control-reading": "workspace:*",
     "@vinaya/statistics-reading": "workspace:*",

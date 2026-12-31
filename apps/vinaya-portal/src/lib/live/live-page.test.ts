@@ -198,7 +198,8 @@ describe('the live Brain’s screens', () => {
       ['Mission Control', '/live', true],
       ['Statistics', '/live/statistics', false],
       ['Findings', '/live/findings', false],
-      ['Proposals', undefined, false]
+      ['Proposals', undefined, false],
+      ['Configuration', '/live/configuration', false]
     ])
     const activeOn = (path: string) =>
       liveScreens(path)
@@ -214,7 +215,7 @@ describe('the live Brain’s screens', () => {
     for (const { href } of liveScreens('/live').filter((screen) => screen.href))
       expect(existsSync(new URL(`.${href}/page.tsx`, app))).toBe(true)
     const inner = readdirSync(new URL('live/', app)).filter((name) => !/^_|\.tsx$/.test(name))
-    expect(inner.sort()).toEqual(['findings', 'statistics', 'task'])
+    expect(inner.sort()).toEqual(['configuration', 'findings', 'statistics', 'task'])
   })
 
   it('stands outside the site’s own bar and footer', () => {

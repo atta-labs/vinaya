@@ -18,17 +18,19 @@ const config: NextConfig = {
     '@attalabs/harness',
     '@attalabs/vinaya-log-sdk',
     '@vinaya/cms',
+    '@vinaya/configuration',
     '@vinaya/mission-control',
     '@vinaya/mission-control-reading',
     '@vinaya/statistics',
     '@vinaya/statistics-reading',
     '@vinaya/ui'
   ],
-  // The live page's server code reads the Log through the Log SDK's sources, so no build of the SDK has to exist first.
+  // The live page's server code reads the Log through the Log SDK's sources and the configuration through the harness's,
+  // so no build of either has to exist first.
   turbopack: {
     rules: {
       '*.ts': {
-        condition: { path: /packages\/log-sdk\/src\// },
+        condition: { path: /(?:packages\/log-sdk\/src|harness\/kernel|harness\/processes\/vinaya-strict)\// },
         loaders: ['./scripts/typescript-sources-loader.cjs'],
         as: '*.ts'
       }

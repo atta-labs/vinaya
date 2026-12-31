@@ -1,5 +1,5 @@
-import type { SettingValue } from '@/lib/configuration/answer'
-import type { SettingControl } from '@/lib/configuration/settings'
+import type { SettingValue } from '@vinaya/configuration'
+import type { SettingControl } from '@vinaya/configuration'
 
 export const NOT_KNOWN = 'Not known'
 

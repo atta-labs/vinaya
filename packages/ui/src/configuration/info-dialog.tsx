@@ -1,21 +1,12 @@
 'use client'
 
-import {
-  Button,
-  cn,
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  NextLink,
-  Text,
-  VINAYA_SITE_URL
-} from '@vinaya/ui'
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, Text } from '../components'
+import { VINAYA_SITE_URL } from '../footer/vinaya-footer'
+import { NextLink } from '../lib/next-link'
+import { cn } from '../lib/utils'
 import { ExternalLink } from 'lucide-react'
-import type { SettingReading } from '@/lib/configuration/answer'
-import { OWN_FILE, type Setting, type SettingSection } from '@/lib/configuration/settings'
+import type { SettingReading } from '@vinaya/configuration'
+import { OWN_FILE, OWN_SETTINGS, type Setting, type SettingSection } from '@vinaya/configuration'
 import { valueWords } from './words'
 
 export type About = { setting: Setting; section: SettingSection['id']; reading: SettingReading | undefined }
@@ -26,14 +17,24 @@ function inConfigFile({ setting, section }: About): boolean {
 }
 
 function whoWords({ setting, reading }: About): string {
-  if (!setting.own) return 'The team, for everyone. You cannot change it only for yourself.'
+  // asked of the list, because a visitor's page takes the mark off the setting itself
+  if (!OWN_SETTINGS.some((own) => own.id === setting.id))
+    return 'The team, for everyone. You cannot change it only for yourself.'
   if (reading?.team === undefined) {
     return `The team, for everyone. And each developer, only for their own computer, in the file ${OWN_FILE} in the project folder.`
   }
   return `You did, only for this computer, in the file ${OWN_FILE} in the project folder. Take it out of that file and you use the team’s value again.`
 }
 
-export function InfoDialog({ about, onClose }: { about: About | null; onClose: () => void }) {
+export function InfoDialog({
+  about,
+  visitor,
+  onClose
+}: {
+  about: About | null
+  visitor: boolean
+  onClose: () => void
+}) {
   return (
     <Dialog
       open={about !== null}
@@ -67,7 +68,7 @@ export function InfoDialog({ about, onClose }: { about: About | null; onClose: (
               >
                 {[
                   [
-                    'You use now',
+                    visitor ? 'Vinaya’s team uses' : 'You use now',
                     valueWords(about.setting.control, about.reading?.value, about.setting.standard)
                   ] as const,
                   ...(about.reading?.team === undefined ? [] : [['The team’s', about.reading.team] as const]),

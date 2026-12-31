@@ -1,9 +1,9 @@
 'use client'
 
-import { Button, Card, Text } from '@vinaya/ui'
+import { Button, Card, Text } from '../components'
 import { Info, Laptop, TriangleAlert } from 'lucide-react'
-import type { ConfigurationAnswer } from '@/lib/configuration/answer'
-import { type ConfigurationPart, OWN_FILE } from '@/lib/configuration/settings'
+import type { ConfigurationAnswer } from '@vinaya/configuration'
+import { type ConfigurationPart, OWN_FILE } from '@vinaya/configuration'
 import { OwnBadge } from './own-badge'
 import { valueWords } from './words'
 
@@ -13,10 +13,12 @@ type Read = Extract<ConfigurationAnswer, { state: 'read' }>
 export function ConfigurationNote({
   answer,
   part,
+  visitor,
   onPick
 }: {
   answer: Read
   part: ConfigurationPart
+  visitor: boolean
   onPick: (setting: string) => void
 }) {
   const { source, readings, ownFile } = answer
@@ -28,7 +30,8 @@ export function ConfigurationNote({
       <div className='flex items-start gap-3'>
         <Info aria-hidden className='mt-0.5 size-4 shrink-0' />
         <Text as='span' size='sm' tone='foreground'>
-          These are the team’s settings. You can only read them here.
+          {visitor ? 'These are the settings Vinaya’s own team uses.' : 'These are the team’s settings.'} You can only
+          read them here.
         </Text>
       </div>
       {source === 'folder' && (

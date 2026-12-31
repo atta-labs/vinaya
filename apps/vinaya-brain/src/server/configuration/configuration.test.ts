@@ -9,12 +9,17 @@ import {
   LOCAL_OVERRIDE_FILENAME,
   VinayaConfigSchema
 } from '@harness/workflow/integration/config/compose.ts'
-import type { ConfigurationAnswer } from '../../lib/configuration/answer.ts'
-import { CONFIGURATION_PARTS, OWN_FILE, OWN_SETTINGS, type SettingControl } from '../../lib/configuration/settings.ts'
+import {
+  CONFIGURATION_PARTS,
+  type ConfigurationAnswer,
+  OWN_FILE,
+  OWN_SETTINGS,
+  type SettingControl
+} from '@vinaya/configuration'
+import { FACTORY_DEFAULTS, type Fetch, KEEP_MS, MAX_FILE_BYTES, readingsOf } from '@vinaya/configuration/reading'
 import type { BrainRepository } from '../repositories.ts'
-import { FACTORY_DEFAULTS, readingsOf } from './readings.ts'
 import { createConfigurationRoute, type ConfigurationRouteDeps } from './route.ts'
-import { createTeamConfigReader, type Fetch, KEEP_MS, MAX_FILE_BYTES } from './source.ts'
+import { createTeamConfigReader } from './source.ts'
 
 const SETTINGS = CONFIGURATION_PARTS.flatMap((part) => part.sections.flatMap((section) => section.settings))
 const LAPTOP = { mode: 'laptop', local: null, logKeys: false } as const
@@ -54,7 +59,8 @@ describe('the written-again defaults', () => {
     ['batchCapacity', 'loops/dev-review/run-control/batch-start.ts', 'DEFAULT_BATCH_CAPACITY'],
     ['maxRounds', 'bin/run-engine.ts', 'V2_DEFAULT_MAX_ROUNDS'],
     ['keepDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_DAYS'],
-    ['keepUnsentDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_UNSENT_DAYS']
+    ['keepUnsentDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_UNSENT_DAYS'],
+    ['sendBoundMs', '../../kernel/log/local-copy-writer.ts', 'LOCAL_COPY_SEND_BOUND_MS']
   ]
 
   it.each(sources)('keeps %s equal to the factory’s', (key, file, name) => {
