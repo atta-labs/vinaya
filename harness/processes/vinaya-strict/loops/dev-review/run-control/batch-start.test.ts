@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { type GhIssue, LABELED_ISSUE_LIMIT } from '@harness/kernel/adapters/code-host/github/gh'
+import type { GhIssue } from '@harness/kernel/adapters/code-host/github/gh'
 import { checkedTrancheSnapshot } from '@harness/workflow/tools/task-contract/forge/derive-from-forge'
 import { type ForgeTaskReading, gatherBatchSnapshot } from './batch-controller'
 import { decideBatch, NO_RUN } from './batch-eligibility'
@@ -178,11 +178,14 @@ test('concurrent starts return the same winning record', async () => {
   expect(first).toEqual(second)
 })
 
-test('refuses a snapshot at the forge Issue limit without holding a batch', async () => {
-  const issues = Array.from({ length: LABELED_ISSUE_LIMIT }, (_, i) => issue(i + 1, rationale()))
-  await expect(startBatch(input, { source: sourceFor(issues), runtimeDir, repo })).rejects.toThrow(
-    `reached its ${LABELED_ISSUE_LIMIT}-Issue limit`
-  )
+test('refuses an unreadable snapshot without holding a batch', async () => {
+  const source: ReturnType<typeof sourceFor> = {
+    ...sourceFor([]),
+    async getTrancheSnapshot() {
+      throw new Error('tracker list unavailable')
+    }
+  }
+  await expect(startBatch(input, { source, runtimeDir, repo })).rejects.toThrow('tracker list unavailable')
   expect(() => readFileSync(batchRecordPath(runtimeDir, scope))).toThrow(/ENOENT/)
 })
 

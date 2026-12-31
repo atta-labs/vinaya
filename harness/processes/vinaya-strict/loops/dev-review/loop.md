@@ -448,7 +448,14 @@ Through the tracker, dispatch reads a task's body, labels and assignees, reads t
 
 The order is unchanged: authorization first, then the render, the write gate, the existing-brief lookup, the review-record read, the model resolution and the post. The dependency callbacks (`PrepareTaskDeps`, `PrepareIssueTaskDeps`, `DispatchTaskDeps`, `DispatchRepairDeps`, `IssueAssignmentDeps` and `RunTaskDeps`) return a value or a promise, and every caller awaits them before the next effect, so a delayed model resolution or assignment finishes before a Developer starts, for Claude Code and Codex alike. Assignment keeps its warning-and-continue policy at the caller: a failed read, an unresolved identity or a failed write prints one warning, and an already-assigned task gains no assignee.
 
-Not migrated, and still on their current interfaces: the brief assembler and renderer, the Issue write gate, the review-record reader, the trusted-principal configuration reader, the shared marked-comment helper and its other callers, and run-control's remaining forge operations. A task run is therefore not yet independent of GitHub; this section covers the operations dispatch itself owns.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/fetch-milestone.ts contains:read(() => source.countTasksByLabel(TRANCHE_LABEL_QUERY)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/prior-tranche-archival.ts contains:onlyFinishedTranches: true -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/fetch-milestone.ts contains:const listedSlugs = activeSlugs.filter((slug) => !slugsWithOpenIssues.has(slug)) -->
+The tranche readers used by batch and dispatch resolve the repository's tracker. The repository-wide index reads the Milestones, label names and label counts in bulk, then lists Issues only for active tranches. Dispatch's prior-tranche archival check uses the counts to skip Issue lists for tranches that still have open Issues.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/brief-assembly.ts contains:return readOpenIssuesByLabel([slug], repo.owner, repo.repo, token) -->
+The brief assembler's tranche and open Issue reads also reach the tracker. The assembler still uses the combined code-host query for task, branch and pull request facts.
+
 
 ## Preparing a brief fast-forwards a clean checkout that is only behind
 

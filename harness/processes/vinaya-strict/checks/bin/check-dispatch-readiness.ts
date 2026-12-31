@@ -520,7 +520,15 @@ async function runTrancheMode(trancheSlug: string, taskId: string): Promise<void
   }
 
   const token = (await resolveToken()) ?? ''
-  const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token)
+  const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token, (reason) =>
+    emitCheckError({
+      schema: CHECK_SCHEMA_VERSION,
+      check: CHECK_NAME,
+      severity: 'warning',
+      message: `the open Issues of tranche "${trancheSlug}" could not be read (${reason ?? 'reason withheld'}), so the Issue rationale and sibling conflicts were not checked.`,
+      agent_recovery_prompt: 'Confirm `gh auth status` passes and the forge is reachable, then re-run the check.'
+    })
+  )
   const openIssues = openIssuesBySlug.get(trancheSlug) ?? []
 
   const issueFacts = task.issue !== null ? byIssue.facts.get(task.issue) : undefined

@@ -1,13 +1,8 @@
-import {
-  type GhIssue,
-  ghApiGetAllPages,
-  ghApiGetAllPagesAsync,
-  ghIssueListByLabel,
-  ghIssueListByLabelAsync,
-  ghLabelIssueCountsAsync
-} from '@harness/kernel/adapters/code-host/github/gh'
+import { type GhIssue, ghApiGetAllPages } from '@harness/kernel/adapters/code-host/github/gh'
+import type { Group, Label, Tracker } from '@harness/kernel/adapters/tracker/tracker'
+import { repositoryTracker } from './task-tracker'
 import { trancheLabel, trancheSlugOf } from './labels'
-import { unwrapValue } from './list-tasks'
+import { fetchTrancheIssuesAsync, unwrapValue } from './list-tasks'
 import { stripCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import type { Lifecycle } from '../tranche-types'
 
@@ -156,9 +151,7 @@ type GhMilestone = {
   state: 'open' | 'closed'
 }
 
-type GhLabel = {
-  name: string
-}
+type MilestoneDetails = Pick<Group, 'title' | 'description' | 'state'>
 
 /**
  * A tranche's identity is its `vinaya/tranche:<slug>` label
@@ -172,7 +165,7 @@ type GhLabel = {
  * count. `matchesLegacyMilestone` is the one predicate every reader below
  * shares, so "is this slug legacy" can never drift between them.
  */
-function matchesLegacyMilestone(milestones: GhMilestone[], slug: string): GhMilestone | null {
+function matchesLegacyMilestone<T extends MilestoneDetails>(milestones: T[], slug: string): T | null {
   return milestones.find((m) => m.title === slug) ?? null
 }
 
@@ -211,8 +204,7 @@ const TRANCHE_SLUG_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*-v\d+$/
  * Every Milestone whose title is even SLUG-SHAPED — the candidate universe
  * for "is this title a legacy tranche" enumeration (fixing a live bug a
  * code review caught). Before this guard, the
- * three enumeration functions below (`listActiveTrancheSlugs`,
- * `listArchivedTrancheSlugs`, `indexTrancheMilestonesAsync`) fed EVERY
+ * tranche index fed every
  * Milestone's title into their candidate-slug set unconditionally — safe
  * only while every Milestone was created 1:1 by the Planner with
  * title-equals-slug. Once the Architect can create a Milestone with an
@@ -220,7 +212,7 @@ const TRANCHE_SLUG_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*-v\d+$/
  * could trivially legacy-match itself and the Milestone would be listed as a
  * phantom tranche, its raw description read as the "goal".
  */
-function slugShapedTitles(milestones: GhMilestone[]): string[] {
+function slugShapedTitles(milestones: MilestoneDetails[]): string[] {
   return milestones.map((m) => m.title).filter((t) => TRANCHE_SLUG_SHAPE.test(t))
 }
 
@@ -231,7 +223,7 @@ function slugShapedTitles(milestones: GhMilestone[]): string[] {
  * depends on that routing (see `resolveLegacyFacts`'s doc comment), and the
  * async index path bypassed the predicate entirely once before.
  */
-function factsFromLegacyMilestone(milestone: GhMilestone): MilestoneFacts {
+function factsFromLegacyMilestone(milestone: MilestoneDetails): MilestoneFacts {
   return {
     goal: milestone.description ?? '',
     lifecycle: milestone.state === 'closed' ? 'complete' : 'active'
@@ -271,7 +263,7 @@ function factsFromLegacyMilestone(milestone: GhMilestone): MilestoneFacts {
  * for) or a legacy Milestone nobody has adopted away from — and the
  * Milestone's own `state` is still the right, and only available, answer.
  */
-function resolveLegacyFacts(milestone: GhMilestone, labelIssues: GhIssue[]): MilestoneFacts {
+function resolveLegacyFacts(milestone: MilestoneDetails, labelIssues: GhIssue[]): MilestoneFacts {
   if (milestone.state === 'closed' && labelIssues.length > 0) {
     return { goal: milestone.description ?? '', lifecycle: lifecycleFromIssues(labelIssues) }
   }
@@ -302,7 +294,7 @@ function lifecycleFromCounts(open: number, total: number): Lifecycle {
 }
 
 /** `resolveLegacyFacts` from the label's Issue counts — the same rule, the same closed-Milestone gate. */
-function resolveLegacyFactsFromCounts(milestone: GhMilestone, open: number, total: number): MilestoneFacts {
+function resolveLegacyFactsFromCounts(milestone: MilestoneDetails, open: number, total: number): MilestoneFacts {
   if (milestone.state === 'closed' && total > 0) {
     return { goal: milestone.description ?? '', lifecycle: lifecycleFromCounts(open, total) }
   }
@@ -321,7 +313,7 @@ const ACTIVE_ISSUE_READ_CONCURRENCY = 4
  * order — `''` when none declares one, exactly as an unmilestoned tranche
  * read before this task.
  */
-function goalFromMilestones(milestones: GhMilestone[], slug: string): string {
+function goalFromMilestones(milestones: MilestoneDetails[], slug: string): string {
   for (const m of milestones) {
     const goal = intentGoalForSlug(m.description ?? '', slug)
     if (goal) return goal
@@ -329,22 +321,29 @@ function goalFromMilestones(milestones: GhMilestone[], slug: string): string {
   return ''
 }
 
-/**
- * Matching rule: exact title match against the tranche slug wins first
- * (the legacy path, forever). Otherwise the tranche is derived from its
- * `vinaya/tranche:<slug>`-labeled Issues — never `null` any more: a slug
- * with no legacy Milestone and no Issues yet is a real, `planned` tranche,
- * not an absent one. The `| null` return type is kept for source
- * compatibility with existing callers (e.g. `open-issue.ts`'s cosmetic
- * Milestone auto-attach), which treat "not active" and "unknown" the same
- * way either side of a `?.`.
- */
-export function findMilestoneForSlug(owner: string, repo: string, slug: string): MilestoneFacts | null {
-  const milestones = ghApiGetAllPages<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all`)
-  const legacy = matchesLegacyMilestone(milestones, slug)
-  const issues = ghIssueListByLabel(owner, repo, trancheLabel(slug))
-  if (legacy) return resolveLegacyFacts(legacy, issues)
+/** Read the facts for one slug using the repository's tracker. */
+export async function findMilestoneForSlugAsync(
+  owner: string,
+  repo: string,
+  slug: string,
+  tracker?: Tracker
+): Promise<MilestoneFacts> {
+  const source = tracker ?? (await repositoryTracker(`${owner}/${repo}`))
+  const [milestones, issues] = await Promise.all([
+    source.listGroups(),
+    fetchTrancheIssuesAsync(owner, repo, slug, source)
+  ])
+  return milestoneFactsForIssues(milestones, slug, issues)
+}
 
+/** The exact-title legacy Milestone wins. Otherwise the intent gives the goal and the Issue list gives the lifecycle. */
+export function milestoneFactsForIssues(
+  milestones: MilestoneDetails[],
+  slug: string,
+  issues: GhIssue[]
+): MilestoneFacts {
+  const legacy = matchesLegacyMilestone(milestones, slug)
+  if (legacy) return resolveLegacyFacts(legacy, issues)
   return { goal: goalFromMilestones(milestones, slug), lifecycle: lifecycleFromIssues(issues) }
 }
 
@@ -405,11 +404,11 @@ export type ActiveTrancheRef = { slug: string; goal: string }
 
 /** One Milestone-plus-label fetch, split every way its readers ask for it — see `indexTrancheMilestonesAsync`. */
 export type TrancheMilestoneIndex = {
-  /** Every tranche whose derived lifecycle is `active`, in `listActiveTrancheSlugs`'s shape and order. */
+  /** Every tranche whose derived lifecycle is `active`, in Milestone then label order. */
   active: ActiveTrancheRef[]
-  /** Every tranche whose derived lifecycle is `complete`, in `listArchivedTrancheSlugs`'s shape and order. */
+  /** Every tranche whose derived lifecycle is `complete`, in Milestone then label order. */
   archived: ActiveTrancheRef[]
-  /** Tranche slug → the same facts `findMilestoneForSlug` returns for it. */
+  /** Tranche slug → the same facts `findMilestoneForSlugAsync` returns for it. */
   facts: Map<string, MilestoneFacts>
   /**
    * Slugs backed by a Milestone titled exactly the slug — the legacy 1:1
@@ -422,7 +421,7 @@ export type TrancheMilestoneIndex = {
   legacySlugs: Set<string>
   /**
    * Active tranche slug → its `vinaya/tranche:<slug>`-labeled Issues, exactly
-   * as `gh issue list` returned them. Only active tranches are listed: a
+   * as `fetchTrancheIssuesAsync` returned them. Only active tranches are listed: a
    * reader that needs an active tranche's tasks or open Issues takes them
    * from here instead of listing the same label again. An index asked for
    * only finished tranches lists only the active tranches with no open Issue.
@@ -452,7 +451,7 @@ export type SlugMilestoneIndex = TrancheMilestoneIndex & {
 }
 
 /** Every `vinaya/tranche:*`-prefixed label the repo carries, mapped to its slug. */
-function trancheSlugsFromLabels(labels: GhLabel[]): string[] {
+function trancheSlugsFromLabels(labels: Pick<Label, 'name'>[]): string[] {
   const slugs: string[] = []
   for (const l of labels) {
     const slug = trancheSlugOf(l.name)
@@ -462,73 +461,9 @@ function trancheSlugsFromLabels(labels: GhLabel[]): string[] {
 }
 
 /**
- * Lists every tranche whose derived lifecycle is ACTIVE — the forge-native
- * enumeration of "which tranches are currently active", now sourced from
- * BOTH the legacy Milestone-title population and the `vinaya/tranche:*`
- * label population, deduplicated by slug. `state=all` on the Milestone
- * fetch (not `state=open`, unlike before this task) is required for
- * correctness, not merely completeness: a slug legacy-matches a CLOSED
- * Milestone just as permanently as an open one, and that slug must never
- * fall through to the label-derived path — an accidental label reuse on a
- * closed legacy tranche must not resurrect it as active.
- */
-export function listActiveTrancheSlugs(owner: string, repo: string): ActiveTrancheRef[] {
-  const milestones = ghApiGetAllPages<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all`)
-  const labels = ghApiGetAllPages<GhLabel>(`repos/${owner}/${repo}/labels`)
-  const slugs = new Set<string>([...slugShapedTitles(milestones), ...trancheSlugsFromLabels(labels)])
-
-  const active: ActiveTrancheRef[] = []
-  for (const slug of slugs) {
-    const legacy = matchesLegacyMilestone(milestones, slug)
-    const issues = ghIssueListByLabel(owner, repo, trancheLabel(slug))
-    if (legacy) {
-      const facts = resolveLegacyFacts(legacy, issues)
-      if (facts.lifecycle === 'active') active.push({ slug, goal: facts.goal })
-      continue
-    }
-    if (lifecycleFromIssues(issues) === 'active') active.push({ slug, goal: goalFromMilestones(milestones, slug) })
-  }
-  return active
-}
-
-/**
- * Lists every tranche whose derived lifecycle is COMPLETE — the original
- * "archived" list, extended past Milestones the same way `listActiveTrancheSlugs`
- * was. Mirrors its shape, query, and legacy/label split exactly — see that
- * function's doc comment for the `state=all` rationale, which applies
- * identically here.
- */
-export function listArchivedTrancheSlugs(owner: string, repo: string): ActiveTrancheRef[] {
-  const milestones = ghApiGetAllPages<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all`)
-  const labels = ghApiGetAllPages<GhLabel>(`repos/${owner}/${repo}/labels`)
-  const slugs = new Set<string>([...slugShapedTitles(milestones), ...trancheSlugsFromLabels(labels)])
-
-  const archived: ActiveTrancheRef[] = []
-  for (const slug of slugs) {
-    const legacy = matchesLegacyMilestone(milestones, slug)
-    const issues = ghIssueListByLabel(owner, repo, trancheLabel(slug))
-    if (legacy) {
-      const facts = resolveLegacyFacts(legacy, issues)
-      if (facts.lifecycle === 'complete') archived.push({ slug, goal: facts.goal })
-      continue
-    }
-    if (lifecycleFromIssues(issues) === 'complete') archived.push({ slug, goal: goalFromMilestones(milestones, slug) })
-  }
-  return archived
-}
-
-/**
- * Every Milestone-or-label question answered from a bounded set of fetches:
- * the active/archived slug lists, the per-slug `MilestoneFacts`, AND which
- * slugs are legacy — everything `findMilestoneForSlug`/`listActiveTrancheSlugs`/
- * `listArchivedTrancheSlugs` otherwise re-derive with their own full round
- * trips.
- *
- * Three calls are paid once regardless of tranche count: the Milestone list,
- * the label list (both every page, through `ghApiGetAllPagesAsync`, as the
- * sync readers above read them through `ghApiGetAllPages`), and every tranche label's open and total
- * Issue counts from one GraphQL query (`ghLabelIssueCountsAsync`). Each
- * slug's lifecycle comes from those counts, legacy slugs included — see
+ * One paginated tracker read each for the Milestones, label names and label
+ * counts. The label list preserves enumeration order and detects a missed
+ * count. Each slug's lifecycle comes from those counts, legacy slugs included — see
  * `resolveLegacyFacts`'s doc comment for why a legacy slug's label still
  * decides it once `milestone_adopt` has closed its old 1:1 Milestone. Full
  * Issue lists are read only for the tranches that come out active, a few at
@@ -548,17 +483,15 @@ export function listArchivedTrancheSlugs(owner: string, repo: string): ActiveTra
 export async function indexTrancheMilestonesAsync(
   owner: string,
   repo: string,
-  options: { retryFailedReads?: boolean; onlyFinishedTranches?: boolean } = {}
+  options: { retryFailedReads?: boolean; onlyFinishedTranches?: boolean } = {},
+  tracker?: Tracker
 ): Promise<TrancheMilestoneIndex> {
   const read = <T>(fetch: () => Promise<T>): Promise<T> => (options.retryFailedReads ? retryOnce(fetch) : fetch())
-  // Paginated: Milestones and labels are both append-only in practice
-  // (labels are rarely deleted; closed Milestones never are), so a single
-  // 100-item page is a countdown, not a bound, for the same reason
-  // documented at `ghApiGetAllPagesAsync`'s own definition.
+  const source = tracker ?? (await read(() => repositoryTracker(`${owner}/${repo}`)))
   const [milestones, labels, counts] = await Promise.all([
-    read(() => ghApiGetAllPagesAsync<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all&per_page=100`)),
-    read(() => ghApiGetAllPagesAsync<GhLabel>(`repos/${owner}/${repo}/labels?per_page=100`)),
-    read(() => ghLabelIssueCountsAsync(owner, repo, TRANCHE_LABEL_QUERY))
+    read(() => source.listGroups()),
+    read(() => source.listLabels()),
+    read(() => source.countTasksByLabel(TRANCHE_LABEL_QUERY))
   ])
   const countsByLabel = new Map(counts.map((c) => [c.name, c]))
   // Every tranche label the label list names must come back from the counts
@@ -580,7 +513,7 @@ export async function indexTrancheMilestonesAsync(
   const archived: ActiveTrancheRef[] = []
   const facts = new Map<string, MilestoneFacts>()
   const legacySlugs = new Set<string>(slugShapedTitles(milestones))
-  const legacyMilestoneBySlug = new Map<string, GhMilestone>(
+  const legacyMilestoneBySlug = new Map<string, Group>(
     milestones.filter((m) => legacySlugs.has(m.title)).map((m) => [m.title, m])
   )
 
@@ -622,9 +555,7 @@ export async function indexTrancheMilestonesAsync(
   const listedSlugs = activeSlugs.filter((slug) => !slugsWithOpenIssues.has(slug))
   for (let i = 0; i < listedSlugs.length; i += ACTIVE_ISSUE_READ_CONCURRENCY) {
     const batch = listedSlugs.slice(i, i + ACTIVE_ISSUE_READ_CONCURRENCY)
-    const lists = await Promise.all(
-      batch.map((slug) => read(() => ghIssueListByLabelAsync(owner, repo, trancheLabel(slug))))
-    )
+    const lists = await Promise.all(batch.map((slug) => read(() => fetchTrancheIssuesAsync(owner, repo, slug, source))))
     batch.forEach((slug, j) => {
       issuesBySlug.set(slug, lists[j] ?? [])
     })
@@ -649,20 +580,20 @@ async function retryOnce<T>(fetch: () => Promise<T>): Promise<T> {
   }
 }
 
-/**
- * Async twin of `listActiveTrancheSlugs` — same map, but built from
- * `indexTrancheMilestonesAsync` rather than repeating the sync version's own
- * legacy/label split a third time. No known caller today (re-exported only);
- * routing through the index is strictly cheaper than a literal duplicate of
- * the sync path would have been once that path grew a per-slug Issue fetch.
- */
-export async function listActiveTrancheSlugsAsync(owner: string, repo: string): Promise<ActiveTrancheRef[]> {
-  return (await indexTrancheMilestonesAsync(owner, repo)).active
+export async function listActiveTrancheSlugsAsync(
+  owner: string,
+  repo: string,
+  tracker?: Tracker
+): Promise<ActiveTrancheRef[]> {
+  return (await indexTrancheMilestonesAsync(owner, repo, {}, tracker)).active
 }
 
-/** Async twin of `listArchivedTrancheSlugs` — see `listActiveTrancheSlugsAsync`'s doc comment. */
-export async function listArchivedTrancheSlugsAsync(owner: string, repo: string): Promise<ActiveTrancheRef[]> {
-  return (await indexTrancheMilestonesAsync(owner, repo)).archived
+export async function listArchivedTrancheSlugsAsync(
+  owner: string,
+  repo: string,
+  tracker?: Tracker
+): Promise<ActiveTrancheRef[]> {
+  return (await indexTrancheMilestonesAsync(owner, repo, {}, tracker)).archived
 }
 
 /**
@@ -677,32 +608,21 @@ export async function listArchivedTrancheSlugsAsync(owner: string, repo: string)
  * count is a structural fact about the Milestone, not about which of its
  * Issues remain open.
  *
- * Labels only, paginated: a Milestone's Issue count is
- * unbounded, and this predicate needs nothing off an Issue but its labels —
- * fetching the REST default (full issue, including `body`) through
- * `ghApiGetAllPagesAsync`'s own `-q` server-side filter means the buffered
- * call only ever has to hold one page's worth of `{labels}` objects, never
- * one page's worth of full issue bodies (found live against a real
- * Milestone with 80+ Issues carrying full bodies: the old single,
- * unpaginated, un-filtered `ghApiGet` fetch overran `execFileSync`'s default
- * output buffer, `ENOBUFS`, before this predicate ever ran). Raising the
- * buffer size would not have fixed this — a Milestone can always grow past
- * whatever ceiling was picked; only fetching less per Issue scales.
+ * The tracker reads every page of the Milestone's Issues, without their bodies.
  */
 export async function tranchesAttachedToMilestone(
   owner: string,
   repo: string,
-  milestoneNumber: number
+  milestoneNumber: number,
+  tracker?: Tracker
 ): Promise<string[]> {
-  const issues = await ghApiGetAllPagesAsync<{ labels: Array<{ name: string } | string> }>(
-    `repos/${owner}/${repo}/issues?milestone=${milestoneNumber}&state=all`,
-    { jq: '[.[] | {labels: .labels}]' }
-  )
+  const source = tracker ?? (await repositoryTracker(`${owner}/${repo}`))
+  // By the Milestone's own number: two Milestones can share a title. Bodies are left out, as only labels are read.
+  const issues = await source.listTasks({ groupRef: String(milestoneNumber), state: 'all', omitBody: true })
   const slugs = new Set<string>()
   for (const issue of issues) {
     for (const label of issue.labels) {
-      const name = typeof label === 'string' ? label : label.name
-      const slug = trancheSlugOf(name)
+      const slug = trancheSlugOf(label)
       if (slug !== null) slugs.add(slug)
     }
   }
@@ -727,12 +647,14 @@ export async function tranchesAttachedToMilestone(
 export async function indexTrancheMilestonesForSlugAsync(
   owner: string,
   repo: string,
-  slug: string
+  slug: string,
+  tracker?: Tracker
 ): Promise<SlugMilestoneIndex> {
+  const source = tracker ?? (await repositoryTracker(`${owner}/${repo}`))
   const [milestones, labels, issues] = await Promise.all([
-    ghApiGetAllPagesAsync<GhMilestone>(`repos/${owner}/${repo}/milestones?state=all&per_page=100`),
-    ghApiGetAllPagesAsync<GhLabel>(`repos/${owner}/${repo}/labels?per_page=100`),
-    ghIssueListByLabelAsync(owner, repo, trancheLabel(slug))
+    source.listGroups(),
+    source.listLabels(),
+    fetchTrancheIssuesAsync(owner, repo, slug, source)
   ])
 
   const active: ActiveTrancheRef[] = []

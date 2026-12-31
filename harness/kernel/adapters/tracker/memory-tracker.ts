@@ -36,12 +36,6 @@ export type MemoryTrackerOptions = {
 
 type StoredTask = Task & { comments: TaskComment[]; events: LabelEvent[] }
 
-const copyTask = ({ comments: _comments, events: _events, ...task }: StoredTask): Task => ({
-  ...task,
-  labels: [...task.labels],
-  assignees: [...task.assignees]
-})
-
 /** A tracker that keeps everything in memory: no network call, no child process. */
 export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker {
   const user = options.user ?? 'memory-user'
@@ -68,6 +62,16 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
     description: label.description ?? null
   })
   for (const label of options.labels ?? []) labels.set(label.name, toLabel(label))
+
+  const copyTask = ({ comments: _comments, events: _events, ...task }: StoredTask): Task => {
+    const group = [...groups.values()].find((known) => known.title === task.group)
+    return {
+      ...task,
+      ...(group === undefined ? {} : { groupRef: group.ref }),
+      labels: [...task.labels],
+      assignees: [...task.assignees]
+    }
+  }
 
   const guard = (operation: TrackerOperation): void => {
     const fault = options.faults?.[operation]
@@ -115,10 +119,12 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       guard('listTasks')
       const state = query.state ?? 'open'
       const text = query.text?.toLowerCase()
+      const referenced = query.groupRef === undefined ? undefined : needGroup('listTasks', query.groupRef).title
       return [...tasks.values()]
         .filter((task) => state === 'all' || task.state === state)
         .filter((task) => (query.labels ?? []).every((name) => task.labels.includes(name)))
         .filter((task) => query.group === undefined || task.group === query.group)
+        .filter((task) => referenced === undefined || task.group === referenced)
         .filter(
           (task) =>
             !text ||
@@ -128,6 +134,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
         )
         .slice(0, query.limit)
         .map(copyTask)
+        .map((task) => (query.omitBody ? { ...task, body: null } : task))
     },
     async createTask(input: NewTask) {
       guard('createTask')

@@ -1,3 +1,4 @@
+import { createGitHubTracker } from '@harness/kernel/adapters/tracker/github-issues/github-tracker'
 import * as realChildProcess from 'node:child_process'
 import { promisify } from 'node:util'
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
@@ -96,7 +97,7 @@ mock.module('node:child_process', () => {
 const freshGhPath = '../../../../../../kernel/adapters/code-host/github/gh?fresh-after-mock'
 const freshGh = (await import(freshGhPath)) as typeof import('@harness/kernel/adapters/code-host/github/gh')
 mock.module('@harness/kernel/adapters/code-host/github/gh', () => ({ ...freshGh }))
-const { ghApiGetAllPages, ghApiGetAllPagesAsync, ghLabelIssueCountsAsync } = freshGh
+const { ghApiGetAllPages, ghApiGetAllPagesAsync } = freshGh
 
 const items = (n: number, offset = 0): { id: number }[] => Array.from({ length: n }, (_, i) => ({ id: offset + i }))
 
@@ -111,36 +112,6 @@ const requestedPerPage = (): (string | null)[] =>
 beforeEach(() => {
   forge.requested.length = 0
   forge.respond = () => []
-})
-
-describe('ghLabelIssueCountsAsync', () => {
-  it('asks one paginated GraphQL query with the label search and string variables, and parses each JSON line', async () => {
-    forge.respond = () =>
-      '{"name":"vinaya/tranche:a-v1","open":2,"total":5}\n{"name":"vinaya/tranche:b-v1","open":0,"total":3}\n'
-
-    const counts = await ghLabelIssueCountsAsync('o', 'r', 'vinaya/tranche:')
-
-    expect(counts).toEqual([
-      { name: 'vinaya/tranche:a-v1', open: 2, total: 5 },
-      { name: 'vinaya/tranche:b-v1', open: 0, total: 3 }
-    ])
-    expect(forge.requested).toHaveLength(1)
-    const args = forge.requested[0] ?? []
-    expect(args.slice(0, 3)).toEqual(['api', 'graphql', '--paginate'])
-    const query = args.find((a) => a.startsWith('query=')) ?? ''
-    expect(query).toContain('query: "vinaya/tranche:"')
-    expect(query).toContain('after: $endCursor')
-    expect(query).toContain('open: issues(states: OPEN) { totalCount }')
-    expect(args).toContain('owner=o')
-    expect(args).toContain('name=r')
-    expect(args[args.indexOf('owner=o') - 1]).toBe('-f')
-    expect(args[args.indexOf('name=r') - 1]).toBe('-f')
-  })
-
-  it('returns no counts for an empty answer', async () => {
-    forge.respond = () => ''
-    expect(await ghLabelIssueCountsAsync('o', 'r', 'vinaya/tranche:')).toEqual([])
-  })
 })
 
 describe('ghApiGetAllPagesAsync', () => {
@@ -254,58 +225,88 @@ describe('ghApiGetAllPages', () => {
   })
 })
 
-/**
- * `tranchesAttachedToMilestone`'s own fixture, driven for real: `./gh` is
- * NOT mocked in this file (only `node:child_process` is), so this exercises
- * the actual paginated walk and the actual `-q` filter together, not a
- * caller's assumption about what `ghApiGetAllPagesAsync` does with them.
- * Every other `tranchesAttachedToMilestone` test (`fetch-milestone.test.ts`)
- * mocks `ghApiGetAllPagesAsync` itself, which proves the caller's own logic
- * but nothing about the filter actually reaching `gh` or the walk actually
- * paging — the gap this test closes.
- */
-describe('tranchesAttachedToMilestone — the real paginated, filtered fetch, end to end', () => {
-  const OVER_ONE_MEGABYTE = 'x'.repeat(1024 * 1024 + 1)
-
-  /** One full-shaped Issue (`body` included) per number in `[start, start + count)`, all carrying `slug`'s tranche label. */
-  function issuePage(start: number, count: number, slug: string) {
-    return Array.from({ length: count }, (_, i) => ({
-      number: start + i,
-      body: OVER_ONE_MEGABYTE,
-      labels: [{ name: `vinaya/tranche:${slug}` }]
-    }))
+describe('tracker-backed tranche readers over GitHub pages', () => {
+  const asTracker = () =>
+    createGitHubTracker({
+      repository: 'o/r',
+      runner: async (args) => {
+        forge.requested.push(args)
+        const path = args[1] ?? ''
+        const page = Number(new URLSearchParams(path.split('?')[1]).get('page') ?? '1')
+        return JSON.stringify(forge.respond(page, args))
+      }
+    })
+  const group = {
+    number: 15,
+    title: 'Shared',
+    state: 'open',
+    description: null,
+    html_url: 'https://github.com/o/r/milestone/15'
   }
 
-  it('an 80+ Issue Milestone, full bodies over one megabyte each, delivered across three pages, resolves to the union of their tranche slugs — and the filter is what actually keeps the parsed payload small, not a mock standing in for it', async () => {
-    const byPage: Record<number, ReturnType<typeof issuePage>> = {
-      1: issuePage(1, 100, 'tranche-a'),
-      2: issuePage(101, 100, 'tranche-b'),
-      3: issuePage(201, 25, 'tranche-c')
-    }
-
-    // Stands in for `gh`'s own server-side `-q` evaluation: full bodies
-    // survive UNLESS the exact filter this module sends is present, so a
-    // regression that drops the filter (or sends the wrong expression)
-    // shows up as megabyte-scale JSON here, not a silent pass.
-    forge.respond = (page, args) => {
-      const full = byPage[page] ?? []
-      const jqIdx = args.indexOf('-q')
-      if (jqIdx !== -1 && args[jqIdx + 1] === '[.[] | {labels: .labels}]') {
-        return full.map((issue) => ({ labels: issue.labels }))
-      }
-      return full
+  it('collects tranche labels from all pages of a Milestone, including closed Issues', async () => {
+    const body = 'x'.repeat(65_536)
+    forge.respond = (page, [, path]) => {
+      if (path === 'repos/o/r/milestones/15') return group
+      if (path?.startsWith('repos/o/r/milestones?')) return [group]
+      const offset = (page - 1) * 100
+      return Array.from({ length: page === 3 ? 25 : 100 }, (_, i) => ({
+        number: offset + i + 1,
+        state: 'closed',
+        body,
+        milestone: group,
+        html_url: `https://github.com/o/r/issues/${offset + i + 1}`,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        labels: [{ name: `vinaya/tranche:tranche-${page}` }]
+      }))
     }
 
     const { tranchesAttachedToMilestone } = await import('@harness/workflow/tools/task-contract/forge/fetch-milestone')
-    const slugs = await tranchesAttachedToMilestone('o', 'r', 15)
+    expect(await tranchesAttachedToMilestone('o', 'r', 15, asTracker())).toEqual([
+      'tranche-1',
+      'tranche-2',
+      'tranche-3'
+    ])
+    // Asked for by the Milestone's own number, with no other read, and projected so no body is held.
+    expect(forge.requested.map((args) => args.slice(0, 4))).toEqual(
+      [1, 2, 3].map((page) => [
+        'api',
+        `repos/o/r/issues?state=all&milestone=15&per_page=100&page=${page}`,
+        '--include',
+        '--jq'
+      ])
+    )
+  })
 
-    expect(slugs.sort()).toEqual(['tranche-a', 'tranche-b', 'tranche-c'])
-    expect(requestedPages()).toEqual([1, 2, 3])
-    // Every one of the three requests carried the labels-only filter — none
-    // slipped through unfiltered, which is what would have let a full,
-    // over-one-megabyte body back into this process.
-    for (const args of forge.requested) {
-      expect(args.slice(-2)).toEqual(['-q', '[.[] | {labels: .labels}]'])
+  it('fetches later Milestone and label pages and reads bulk counts without per-label requests', async () => {
+    const slug = 'tail-v1'
+    const label = { name: `vinaya/tranche:${slug}` }
+    forge.respond = (page, args) => {
+      const path = args[1] ?? ''
+      if (path === 'graphql')
+        return {
+          data: {
+            repository: {
+              labels: {
+                nodes: [{ ...label, open: { totalCount: 0 }, all: { totalCount: 1 } }],
+                pageInfo: { hasNextPage: false, endCursor: null }
+              }
+            }
+          }
+        }
+      if (path.startsWith('repos/o/r/labels?'))
+        return page === 1 ? Array.from({ length: 100 }, (_, i) => ({ name: `label-${i}` })) : [label]
+      if (path.startsWith('repos/o/r/milestones?'))
+        return page === 1
+          ? Array.from({ length: 100 }, (_, i) => ({ ...group, number: i + 1, title: `Release ${i}` }))
+          : [{ ...group, number: 101, title: 'Later', description: `### Tranche intents\n- ${slug}: Goal.` }]
+      throw new Error(`unexpected ${path}`)
     }
+    const { indexTrancheMilestonesAsync } = await import('@harness/workflow/tools/task-contract/forge/fetch-milestone')
+    const index = await indexTrancheMilestonesAsync('o', 'r', {}, asTracker())
+    expect(index.archived).toEqual([{ slug, goal: 'Goal.' }])
+    expect(forge.requested).toHaveLength(5)
+    expect(forge.requested.find((args) => args[1] === 'graphql')).toContain('prefix=vinaya/tranche:')
   })
 })

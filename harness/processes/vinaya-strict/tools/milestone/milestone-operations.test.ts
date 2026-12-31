@@ -53,7 +53,7 @@ function forgeFor(tracker: Tracker, overrides: Partial<MilestoneForge> = {}): Mi
         title: issue.title
       }))
     }),
-    findMilestoneFacts: () => ({ goal, lifecycle: 'complete' }),
+    findMilestoneFacts: async () => ({ goal, lifecycle: 'complete' }),
     deriveLifecycle: async () => 'complete',
     ...overrides
   }

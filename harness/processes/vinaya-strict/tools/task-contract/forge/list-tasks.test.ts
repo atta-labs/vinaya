@@ -1,35 +1,30 @@
-import type { Mock } from 'bun:test'
-import { describe, expect, it, mock } from 'bun:test'
-import { createGhMock } from '../../test-support/mock-gh'
+import { beforeEach, describe, expect, it } from 'bun:test'
+import { createTrancheTrackerMock, trackerTask } from '../../test-support/mock-gh'
 
-mock.module('@harness/kernel/adapters/code-host/github/gh', () => createGhMock())
+const tracker = createTrancheTrackerMock()
+beforeEach(() => {
+  tracker.listTasks.mockClear()
+})
 
-const { ghIssueListByAnyLabel, ghIssueListByAnyLabelAsync } = await import(
-  '@harness/kernel/adapters/code-host/github/gh'
-)
-const {
-  listTasksForSlug,
-  listTasksForSlugAsync,
-  fetchTrancheIssuesAsync,
-  resolveTaskIssueRef,
-  projectFieldFromBody,
-  projectsFromBody
-} = await import('./list-tasks')
+const { listTasksForSlugAsync, fetchTrancheIssuesAsync, resolveTaskIssueRef, projectFieldFromBody, projectsFromBody } =
+  await import('./list-tasks')
 
-describe('listTasksForSlug', () => {
-  it('parses id/title from the `[<slug>] <id> — <title>` convention and projects from the body field', () => {
-    mocked(ghIssueListByAnyLabel).mockReturnValue([
-      {
-        number: 425,
-        title: '[sample-tranche-v1] 1 — Generic forge-reading adapter (packages/forge-state)',
-        body: '**Project:** core\n\n**Dependency rationale** — `Depends-on: —`. First task.\n\n**Traps to avoid** — none.',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tier:3' }, { name: 'vinaya/tranche:sample-tranche-v1' }]
-      }
-    ])
+describe('listTasksForSlugAsync', () => {
+  it('parses id/title from the `[<slug>] <id> — <title>` convention and projects from the body field', async () => {
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 425,
+          title: '[sample-tranche-v1] 1 — Generic forge-reading adapter (packages/forge-state)',
+          body: '**Project:** core\n\n**Dependency rationale** — `Depends-on: —`. First task.\n\n**Traps to avoid** — none.',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tier:3' }, { name: 'vinaya/tranche:sample-tranche-v1' }]
+        }
+      ].map(trackerTask)
+    )
 
-    const tasks = listTasksForSlug('daniboomerang', 'attalabs', 'sample-tranche-v1')
+    const tasks = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'sample-tranche-v1', tracker)
 
     expect(tasks).toEqual([
       {
@@ -45,145 +40,158 @@ describe('listTasksForSlug', () => {
     ])
   })
 
-  it('derives projects from the **Project:** field alone (post-#614 / state-machine-v1)', () => {
-    mocked(ghIssueListByAnyLabel).mockReturnValue([
-      {
-        number: 614,
-        title: '[state-machine-v1] 2 — Migrate labels to the vinaya/ namespace',
-        body: '**Boundary** — ...\n\n**Project(s) + blast radius** — `Project: core`.\n\n**Tier:** 3\n**Project:** core, vinaya',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tier:3' }, { name: 'vinaya/tranche:state-machine-v1' }]
-      }
-    ])
+  it('derives projects from the **Project:** field alone (post-#614 / state-machine-v1)', async () => {
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 614,
+          title: '[state-machine-v1] 2 — Migrate labels to the vinaya/ namespace',
+          body: '**Boundary** — ...\n\n**Project(s) + blast radius** — `Project: core`.\n\n**Tier:** 3\n**Project:** core, vinaya',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tier:3' }, { name: 'vinaya/tranche:state-machine-v1' }]
+        }
+      ].map(trackerTask)
+    )
 
-    const [task] = listTasksForSlug('daniboomerang', 'attalabs', 'state-machine-v1')
+    const [task] = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'state-machine-v1', tracker)
 
     expect(task?.projects).toEqual(['core', 'vinaya'])
   })
 
-  it('ignores a residual project:* label — project is a field, never a label (#614)', () => {
-    mocked(ghIssueListByAnyLabel).mockReturnValue([
-      {
-        number: 700,
-        title: '[iter] 1 — a stale project label lingers on the Issue',
-        body: '**Project:** herald',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'project:vinaya' }, { name: 'vinaya/tranche:iter' }]
-      }
-    ])
+  it('ignores a residual project:* label — project is a field, never a label (#614)', async () => {
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 700,
+          title: '[iter] 1 — a stale project label lingers on the Issue',
+          body: '**Project:** herald',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'project:vinaya' }, { name: 'vinaya/tranche:iter' }]
+        }
+      ].map(trackerTask)
+    )
 
-    const [task] = listTasksForSlug('daniboomerang', 'attalabs', 'iter')
+    const [task] = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'iter', tracker)
 
     expect(task?.projects).toEqual(['herald'])
   })
 
-  it('reads the plain `Project: x` header form older Issues use (#614 addendum regression)', () => {
+  it('reads the plain `Project: x` header form older Issues use (#614 addendum regression)', async () => {
     // A whole real tranche cohort and this repo's own golden-comparison
     // fixture are authored this way. Accepting only the bold form dropped
     // their project the moment a real regression deleted the `project:*` labels.
-    mocked(ghIssueListByAnyLabel).mockReturnValue([
-      {
-        number: 431,
-        title: '[iter] 7 — plain-form header',
-        body: 'Project: app, core\nTranche: iter · task 7\n\n**Boundary** — x',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tranche:iter' }]
-      }
-    ])
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 431,
+          title: '[iter] 7 — plain-form header',
+          body: 'Project: app, core\nTranche: iter · task 7\n\n**Boundary** — x',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tranche:iter' }]
+        }
+      ].map(trackerTask)
+    )
 
-    const [task] = listTasksForSlug('daniboomerang', 'attalabs', 'iter')
+    const [task] = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'iter', tracker)
     expect(task?.projects).toEqual(['app', 'core'])
   })
 
-  it('still ignores the `**Project(s) + blast radius**` prose heading', () => {
-    mocked(ghIssueListByAnyLabel).mockReturnValue([
-      {
-        number: 800,
-        title: '[iter] 1 — heading only, no field',
-        body: '**Project(s) + blast radius** — reaches packages/ui.\n\n**Boundary** — x',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tranche:iter' }]
-      }
-    ])
+  it('still ignores the `**Project(s) + blast radius**` prose heading', async () => {
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 800,
+          title: '[iter] 1 — heading only, no field',
+          body: '**Project(s) + blast radius** — reaches packages/ui.\n\n**Boundary** — x',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tranche:iter' }]
+        }
+      ].map(trackerTask)
+    )
 
-    const [task] = listTasksForSlug('daniboomerang', 'attalabs', 'iter')
+    const [task] = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'iter', tracker)
     expect(task?.projects).toEqual([])
   })
 
-  it('ignores prose in the **Project:** field rather than deriving a garbage project (#554)', () => {
+  it('ignores prose in the **Project:** field rather than deriving a garbage project (#554)', async () => {
     // A real Issue's EXACT body line. Unguarded, this split to a single "project"
     // named "(none — tools/admin is unregistered; …)", which rendered as a
     // project label and built a board link that 404s — strictly worse than
     // the board-less row it replaced. Regression pin: fails without the
     // slug-shape guard in `parseProjectField`.
-    mocked(ghIssueListByAnyLabel).mockReturnValue([
-      {
-        number: 554,
-        title: '[admin-ui-library-picker-v1] 1 — Add per-app Library picker to tools/admin',
-        body: '**Project:** (none — tools/admin is unregistered; see Project(s) + blast radius above)',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tranche:admin-ui-library-picker-v1' }]
-      }
-    ])
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 554,
+          title: '[admin-ui-library-picker-v1] 1 — Add per-app Library picker to tools/admin',
+          body: '**Project:** (none — tools/admin is unregistered; see Project(s) + blast radius above)',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tranche:admin-ui-library-picker-v1' }]
+        }
+      ].map(trackerTask)
+    )
 
-    const [task] = listTasksForSlug('daniboomerang', 'attalabs', 'admin-ui-library-picker-v1')
+    const [task] = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'admin-ui-library-picker-v1', tracker)
 
     expect(task?.projects).toEqual([])
   })
 
-  it('sorts numeric ids ahead of alpha suffix, e.g. 7 before 7a', () => {
-    mocked(ghIssueListByAnyLabel).mockReturnValue([
-      {
-        number: 2,
-        title: '[iter] 7a — split B',
-        body: '',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tranche:iter' }]
-      },
-      {
-        number: 1,
-        title: '[iter] 7 — split A',
-        body: '',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tranche:iter' }]
-      },
-      {
-        number: 3,
-        title: '[iter] 2 — earlier task',
-        body: '',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tranche:iter' }]
-      }
-    ])
+  it('sorts numeric ids ahead of alpha suffix, e.g. 7 before 7a', async () => {
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 2,
+          title: '[iter] 7a — split B',
+          body: '',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tranche:iter' }]
+        },
+        {
+          number: 1,
+          title: '[iter] 7 — split A',
+          body: '',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tranche:iter' }]
+        },
+        {
+          number: 3,
+          title: '[iter] 2 — earlier task',
+          body: '',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tranche:iter' }]
+        }
+      ].map(trackerTask)
+    )
 
-    const tasks = listTasksForSlug('daniboomerang', 'attalabs', 'iter')
+    const tasks = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'iter', tracker)
     expect(tasks.map((t) => t.id)).toEqual(['2', '7', '7a'])
   })
 
-  it('drops Issues whose title does not match the `[slug] id — title` convention', () => {
-    mocked(ghIssueListByAnyLabel).mockReturnValue([
-      {
-        number: 1,
-        title: 'A malformed title with no brackets',
-        body: '',
-        state: 'OPEN',
-        milestone: null,
-        labels: [{ name: 'vinaya/tranche:iter' }]
-      }
-    ])
+  it('drops Issues whose title does not match the `[slug] id — title` convention', async () => {
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 1,
+          title: 'A malformed title with no brackets',
+          body: '',
+          state: 'OPEN',
+          milestone: null,
+          labels: [{ name: 'vinaya/tranche:iter' }]
+        }
+      ].map(trackerTask)
+    )
 
-    expect(listTasksForSlug('daniboomerang', 'attalabs', 'iter')).toEqual([])
+    expect(await listTasksForSlugAsync('daniboomerang', 'attalabs', 'iter', tracker)).toEqual([])
   })
 })
-
 /**
  * A body whose real declaration sits at the foot, preceded by a fenced example
  * of the same field — the shape a brief or a rationale routinely carries when
@@ -522,7 +530,7 @@ describe('the leading whitespace run is part of the grammar', () => {
   }
 })
 
-describe('fetchTrancheIssuesAsync / listTasksForSlugAsync — the async gh path', () => {
+describe('fetchTrancheIssuesAsync / listTasksForSlugAsync — the tracker read', () => {
   it('fetchTrancheIssuesAsync returns the raw labeled Issues, unfiltered', async () => {
     const raw = [
       {
@@ -534,24 +542,28 @@ describe('fetchTrancheIssuesAsync / listTasksForSlugAsync — the async gh path'
         labels: [{ name: 'vinaya/tranche:vinaya-verification-v1' }]
       }
     ]
-    mocked(ghIssueListByAnyLabelAsync).mockResolvedValueOnce(raw)
+    tracker.listTasks.mockResolvedValueOnce(raw.map(trackerTask))
 
-    expect(await fetchTrancheIssuesAsync('daniboomerang', 'attalabs', 'vinaya-verification-v1')).toBe(raw)
+    expect(await fetchTrancheIssuesAsync('daniboomerang', 'attalabs', 'vinaya-verification-v1', tracker)).toEqual(
+      raw.map((issue) => ({ ...issue, stateReason: null }))
+    )
   })
 
-  it('listTasksForSlugAsync derives the same Task[] shape as the sync path, non-blocking', async () => {
-    mocked(ghIssueListByAnyLabelAsync).mockResolvedValueOnce([
-      {
-        number: 34,
-        title: '[vinaya-verification-v1] 6 — Mocked-gh test harness for forge-state fetchers',
-        body: '**Project:** vinaya',
-        state: 'OPEN' as const,
-        milestone: null,
-        labels: [{ name: 'vinaya/tranche:vinaya-verification-v1' }]
-      }
-    ])
+  it('listTasksForSlugAsync derives tasks from the returned Issues', async () => {
+    tracker.listTasks.mockResolvedValueOnce(
+      [
+        {
+          number: 34,
+          title: '[vinaya-verification-v1] 6 — Mocked-gh test harness for forge-state fetchers',
+          body: '**Project:** vinaya',
+          state: 'OPEN' as const,
+          milestone: null,
+          labels: [{ name: 'vinaya/tranche:vinaya-verification-v1' }]
+        }
+      ].map(trackerTask)
+    )
 
-    const tasks = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'vinaya-verification-v1')
+    const tasks = await listTasksForSlugAsync('daniboomerang', 'attalabs', 'vinaya-verification-v1', tracker)
 
     expect(tasks).toEqual([
       {
@@ -567,9 +579,9 @@ describe('fetchTrancheIssuesAsync / listTasksForSlugAsync — the async gh path'
   })
 
   it('listTasksForSlugAsync returns an empty list when the label matches nothing', async () => {
-    mocked(ghIssueListByAnyLabelAsync).mockResolvedValueOnce([])
+    tracker.listTasks.mockResolvedValueOnce([])
 
-    expect(await listTasksForSlugAsync('daniboomerang', 'attalabs', 'vinaya-verification-v1')).toEqual([])
+    expect(await listTasksForSlugAsync('daniboomerang', 'attalabs', 'vinaya-verification-v1', tracker)).toEqual([])
   })
 })
 
@@ -591,6 +603,3 @@ describe('resolveTaskIssueRef — the reverse Issue → task-identity lookup', (
     expect(resolveTaskIssueRef('[vinaya-verification-v1] 6 — Mocked-gh test harness', [])).toBeNull()
   })
 })
-
-const mocked = <T extends (...args: never[]) => unknown>(value: T) =>
-  value as unknown as Mock<(...args: Parameters<T>) => ReturnType<T>>

@@ -63,6 +63,12 @@ export type GitHubTrackerOptions = {
 }
 
 const PAGE_SIZE = 100
+
+/** The fields of an Issue row without its body and the nested objects no task carries. */
+const ROWS_WITHOUT_BODY =
+  '[.[] | {number, html_url, created_at, updated_at, title, state, state_reason, labels: [.labels[] | {name}], ' +
+  'milestone: (.milestone | if . then {number, title} else null end), assignees: [.assignees[] | {login}], ' +
+  'pull_request: (.pull_request != null)}]'
 const DEFAULT_TIMEOUT_MS = 30_000
 
 type RestIssue = {
@@ -75,7 +81,7 @@ type RestIssue = {
   state?: string
   state_reason?: string | null
   labels?: Array<string | { name?: string }> | null
-  milestone?: { title?: string } | null
+  milestone?: { title?: string; number?: number } | null
   assignees?: Array<{ login?: string }> | null
   pull_request?: unknown
 }
@@ -197,6 +203,7 @@ function toTask(row: RestIssue): Task {
     closeReason: closed ? closeReasonOf(row.state_reason) : null,
     labels: labelNames(row.labels),
     group: row.milestone?.title ?? null,
+    ...(row.milestone?.number === undefined ? {} : { groupRef: String(row.milestone.number) }),
     assignees: (row.assignees ?? []).flatMap((a) => (a.login ? [a.login] : []))
   }
 }
@@ -232,7 +239,7 @@ type GraphqlIssue = {
   state: string
   stateReason?: string | null
   labels: GraphqlPage<{ name: string }>
-  milestone: { title: string } | null
+  milestone: { title: string; number?: number } | null
   assignees: { nodes: { login: string }[] }
 }
 
@@ -323,22 +330,33 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     return (out.trim() === '' ? null : JSON.parse(out)) as T
   }
 
-  /** Every row of a list endpoint, page by page until `enough`, held under the read ceiling. */
-  const readPages = async <T>(path: string, subject: string, enough?: (rows: T[]) => boolean): Promise<T[]> => {
+  /**
+   * Every row of a list endpoint, page by page until `enough`, held under the read ceiling. A response asked for
+   * with `--include` says in its `Link` header whether another page exists, so a full last page costs no more.
+   */
+  const readPages = async <T>(
+    path: string,
+    subject: string,
+    enough?: (rows: T[]) => boolean,
+    extra: string[] = []
+  ): Promise<T[]> => {
     const rows: T[] = []
     let used = 0
     for (let page = 1; ; page++) {
       const out = await runBoundedAsync(
         runner,
-        ['api', `${path}${path.includes('?') ? '&' : '?'}per_page=${PAGE_SIZE}&page=${page}`],
+        ['api', `${path}${path.includes('?') ? '&' : '?'}per_page=${PAGE_SIZE}&page=${page}`, ...extra],
         subject,
         used
       )
-      used += Buffer.byteLength(out, 'utf8')
-      const batch = JSON.parse(out) as T[]
+      const body = forgeResponseBody(out)
+      const headers = out.slice(0, out.length - body.length)
+      const noNextPage = headers !== '' && !/^link:.*rel="next"/im.test(headers)
+      used += Buffer.byteLength(body, 'utf8')
+      const batch = JSON.parse(body) as T[]
       if (!Array.isArray(batch)) throw new Error(`the response for ${subject} is not a list`)
       rows.push(...batch)
-      if (batch.length < PAGE_SIZE || enough?.(rows)) return rows
+      if (batch.length < PAGE_SIZE || noNextPage || enough?.(rows)) return rows
     }
   }
 
@@ -422,7 +440,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     const read = graphqlIssueReader(number)
     const labelsField = `labels(first: ${PAGE_SIZE}, after: $cursor) { nodes { name } ${GRAPHQL_PAGE} }`
     const row = await read<GraphqlIssue>(`
-      number title url createdAt updatedAt ${includeBody ? 'body' : ''} state stateReason milestone { title }
+      number title url createdAt updatedAt ${includeBody ? 'body' : ''} state stateReason milestone { title number }
       assignees(first: ${PAGE_SIZE}) { nodes { login } } ${labelsField}
     `)
     if (row === null) return null
@@ -607,6 +625,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
             .map(toTask)
             .filter((task) => state === 'all' || task.state === state)
             .filter((task) => query.group === undefined || task.group === query.group)
+            .filter((task) => query.groupRef === undefined || task.groupRef === query.groupRef)
             // GitHub ignores case in label names, so a row it returned for `Demo` may carry `demo`.
             .filter((task) => {
               const carried = new Set(task.labels.map((name) => name.toLowerCase()))
@@ -614,18 +633,25 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
             })
         const { limit } = query
         const enough = limit === undefined ? undefined : (found: RestIssue[]) => matching(found).length >= limit
+        if (query.groupRef !== undefined && groupNumber(query.groupRef) === null) {
+          throw new Error(`no group ${query.groupRef}`)
+        }
         const rows = async () => {
           if (query.text) return searchIssues(query, query.text, enough)
           const params = [`state=${state}`]
           if (wanted.length > 0) params.push(`labels=${wanted.map(encodeURIComponent).join(',')}`)
-          if (query.group !== undefined) {
+          if (query.groupRef !== undefined) {
+            params.push(`milestone=${query.groupRef}`)
+          } else if (query.group !== undefined) {
             const milestone = (await milestones()).find((m) => m.title === query.group)
             if (!milestone) return []
             params.push(`milestone=${milestone.number}`)
           }
-          return readPages<RestIssue>(`${base}/issues?${params.join('&')}`, 'the Issues', enough)
+          const extra = query.omitBody ? ['--include', '--jq', ROWS_WITHOUT_BODY] : ['--include']
+          return readPages<RestIssue>(`${base}/issues?${params.join('&')}`, 'the Issues', enough, extra)
         }
-        return matching(await rows()).slice(0, limit)
+        const found = matching(await rows()).slice(0, limit)
+        return query.omitBody ? found.map((task) => ({ ...task, body: null })) : found
       }),
 
     createTask: (task: NewTask) =>

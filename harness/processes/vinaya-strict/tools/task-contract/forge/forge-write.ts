@@ -39,6 +39,8 @@ import {
   type ForgeRunner,
   ghRunner
 } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { repositoryTracker } from './task-tracker'
 import { ghApiGetAllPages } from '@harness/kernel/adapters/code-host/github/gh'
 import { resolveAliasedPath } from '@harness/kernel/imports/alias-table.js'
 import { checkQuotedCommandsExist } from '../named-commands'
@@ -3353,11 +3355,13 @@ export type MilestoneTranchesRead = { ok: true; tranches: string[] } | { ok: fal
  */
 async function readMilestoneTranchesFromForge(milestoneTitle: string): Promise<MilestoneTranchesRead> {
   try {
-    const milestones = fetchForgeMilestoneList()
-    if (milestones === null) return { ok: false, reason: 'the Milestone list could not be read' }
+    const repo = await resolveRepo(undefined, { quiet: true })
+    if (repo === null) return { ok: false, reason: 'the repository could not be resolved' }
+    const tracker = await repositoryTracker(`${repo.owner}/${repo.repo}`)
+    const milestones = await tracker.listGroups()
     const found = milestones.find((m) => m.title === milestoneTitle)
     if (found === undefined) return { ok: true, tranches: [] }
-    return { ok: true, tranches: await tranchesAttachedToMilestone('{owner}', '{repo}', found.number) }
+    return { ok: true, tranches: await tranchesAttachedToMilestone(repo.owner, repo.repo, Number(found.ref), tracker) }
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : String(e) }
   }

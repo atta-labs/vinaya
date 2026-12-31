@@ -251,6 +251,16 @@ export function runTrackerConformance(
       expect((error as TrackerError).operation).toBe('createTask')
     })
 
+    it('lists a group by its reference, and leaves bodies out when asked', async () => {
+      const tracker = await makeTracker()
+      const group = await tracker.createGroup({ title: 'By reference' })
+      const made = await tracker.createTask({ title: 'Grouped', body: 'Text', group: group.title })
+      await tracker.createTask({ title: 'Ungrouped', body: 'Text' })
+      expect(made.groupRef).toBe(group.ref)
+      expect(await tracker.listTasks({ groupRef: group.ref })).toEqual([made])
+      expect(await tracker.listTasks({ groupRef: group.ref, omitBody: true })).toEqual([{ ...made, body: null }])
+    })
+
     it('names the authenticated user', async () => {
       const tracker = await makeTracker()
       const user = await tracker.authenticatedUser()
