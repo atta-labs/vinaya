@@ -35,7 +35,7 @@ import {
 } from '../task-contract/forge/forge-write.js'
 import { deriveTrancheFromForge } from '../task-contract/forge/derive-from-forge'
 import {
-  findMilestoneForSlug,
+  findMilestoneForSlugAsync,
   hasTrancheIntentsSection,
   intentLines,
   resolveMilestoneAttachTarget
@@ -106,7 +106,7 @@ export interface MilestoneForge {
   labelExists(repository: string, name: string): Promise<boolean>
   readItemCount: typeof readMilestoneItemCount
   listItems: typeof listMilestoneItems
-  findMilestoneFacts: typeof findMilestoneForSlug
+  findMilestoneFacts: typeof findMilestoneForSlugAsync
   deriveLifecycle(owner: string, repo: string, slug: string): Promise<TrancheLifecycle>
 }
 
@@ -118,7 +118,7 @@ export const realMilestoneForge: MilestoneForge = {
   labelExists: (repository, name) => labelExists(repository, name, async (args) => gh(args, 1024 * 1024)),
   readItemCount: readMilestoneItemCount,
   listItems: listMilestoneItems,
-  findMilestoneFacts: findMilestoneForSlug,
+  findMilestoneFacts: findMilestoneForSlugAsync,
   deriveLifecycle: async (owner, repo, slug) => (await deriveTrancheFromForge(owner, repo, slug)).lifecycle
 }
 
@@ -604,9 +604,9 @@ export async function milestoneStatus(
         `tranche \`${intent.slug}\`'s Issues`,
         RETRY_STATUS
       )
-      let milestoneFacts: ReturnType<typeof findMilestoneForSlug>
+      let milestoneFacts: Awaited<ReturnType<typeof findMilestoneForSlugAsync>>
       try {
-        milestoneFacts = forge.findMilestoneFacts(owner, repo, intent.slug)
+        milestoneFacts = await forge.findMilestoneFacts(owner, repo, intent.slug, tracker)
       } catch (e) {
         refuse([
           makeCheckError(

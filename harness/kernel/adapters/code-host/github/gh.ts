@@ -198,57 +198,9 @@ export type GhIssue = {
   stateReason?: 'COMPLETED' | 'NOT_PLANNED' | 'REOPENED' | null
 }
 
-/** One label and how many Issues carry it: open ones, and all of them in every state. */
-export type GhLabelIssueCounts = { name: string; open: number; total: number }
-
-const LABEL_ISSUE_COUNTS_QUERY = `query($owner: String!, $name: String!, $endCursor: String) {
-  repository(owner: $owner, name: $name) {
-    labels(first: 100, after: $endCursor, query: $labelQuery) {
-      pageInfo { hasNextPage endCursor }
-      nodes { name open: issues(states: OPEN) { totalCount } all: issues { totalCount } }
-    }
-  }
-}`
-
-/**
- * Every label whose name or description matches `labelQuery`, with its open
- * and total Issue counts, from one paginated GraphQL query: one call per 100
- * labels, however many labels match. Counts only, never the Issues
- * themselves, so a reader that only needs to know whether a label has Issues,
- * and whether any is open, pays one call instead of one Issue list per label.
- * The match is GitHub's label search, so a caller filters the names it gets
- * back. Pull requests carrying the label are not counted, matching
- * `gh issue list --label`.
- */
-export async function ghLabelIssueCountsAsync(
-  owner: string,
-  repo: string,
-  labelQuery: string
-): Promise<GhLabelIssueCounts[]> {
-  const stdout = await runAsync([
-    'api',
-    'graphql',
-    '--paginate',
-    '-f',
-    `query=${LABEL_ISSUE_COUNTS_QUERY.replace('$labelQuery', JSON.stringify(labelQuery))}`,
-    '-f',
-    `owner=${owner}`,
-    '-f',
-    `name=${repo}`,
-    '--jq',
-    '.data.repository.labels.nodes[] | {name, open: .open.totalCount, total: .all.totalCount}'
-  ])
-  return stdout
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as GhLabelIssueCounts)
-}
-
 /** Maximum number of Issues returned by one labeled Issue read. */
 export const LABELED_ISSUE_LIMIT = 200
 
-/** Single source for the `gh issue list` arg vector shared by the sync and
- * async variants below — the `--json` field list and `--limit` never drift. */
 function issueListByLabelArgs(owner: string, repo: string, label: string): string[] {
   return [
     'issue',
@@ -270,11 +222,6 @@ export function ghIssueListByLabel(owner: string, repo: string, label: string): 
   return JSON.parse(run(issueListByLabelArgs(owner, repo, label))) as GhIssue[]
 }
 
-/** Async twin of `ghIssueListByLabel` — identical arg vector, non-blocking exec. */
-export async function ghIssueListByLabelAsync(owner: string, repo: string, label: string): Promise<GhIssue[]> {
-  return JSON.parse(await runAsync(issueListByLabelArgs(owner, repo, label))) as GhIssue[]
-}
-
 /** Deduping union of `issues`, keyed by Issue number, preserving first-seen order. */
 function dedupeByNumber(issues: GhIssue[]): GhIssue[] {
   const byNumber = new Map<number, GhIssue>()
@@ -291,14 +238,4 @@ function dedupeByNumber(issues: GhIssue[]): GhIssue[] {
  */
 export function ghIssueListByAnyLabel(owner: string, repo: string, labels: readonly string[]): GhIssue[] {
   return dedupeByNumber(labels.flatMap((l) => ghIssueListByLabel(owner, repo, l)))
-}
-
-/** Async twin of `ghIssueListByAnyLabel` — queries run concurrently. */
-export async function ghIssueListByAnyLabelAsync(
-  owner: string,
-  repo: string,
-  labels: readonly string[]
-): Promise<GhIssue[]> {
-  const perLabel = await Promise.all(labels.map((l) => ghIssueListByLabelAsync(owner, repo, l)))
-  return dedupeByNumber(perLabel.flat())
 }

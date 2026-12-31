@@ -36,16 +36,16 @@ configured value. Start from the target repository's checkout.
 ## Plan validation
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/sources/forge-adapter.ts contains:return readTrancheSnapshot(config.owner, config.repo, slug) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/derive-from-forge.ts contains:if (issues.length >= LABELED_ISSUE_LIMIT) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/derive-from-forge.ts contains:fetchTrancheIssuesAsync(owner, repo, slug, source), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:for (const { from, to, kind } of graph.unknownEdges) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:...cycleFindings( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/plan-draft/check.ts contains:One closed path per cyclic dependency component -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:for (const check of [checkIssueRationale, checkEdgeIdsWholeNumbers, checkEdgesInBackticks]) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:requireTrancheQualifiedEdges( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:the title does not identify a tranche task -->
-The forge source supplies the tranche's task Issues and their edges. The
-command refuses a snapshot that reaches the forge read limit because it may
-be incomplete. The batch holds the open tasks. Closed siblings still count
+The forge source supplies the tranche's task Issues and their edges through
+`readTrancheSnapshot`. The tracker reads every page of labeled Issues, and a
+failed read prevents the batch from starting. The batch holds the open tasks. Closed siblings still count
 as tranche members. The command refuses an empty batch and reports a cycle
 for each cyclic group of open tasks, unknown edge targets, and Issue
 rationale findings before writing a record. An edge that names an Issue outside
