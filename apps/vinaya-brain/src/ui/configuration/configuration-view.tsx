@@ -23,7 +23,7 @@ function jump(id: string) {
   window.scrollBy({ top: by < 0 ? by - BAR_HEIGHT : by, behavior: still ? 'auto' : 'smooth' })
 }
 
-/** The screen's name at the start of the tabs' line, written from left to right once the top bar that marks it is away. */
+/** The screen's name at the start of the tabs' line: it fades in as the top bar that marks it goes, and out as that comes back. */
 function ScreenName() {
   const alone = useBarIsAway()
   return (
@@ -35,10 +35,8 @@ function ScreenName() {
         tone='foreground'
         data-slot='screen-name'
         className={cn(
-          'transition-[opacity,translate,clip-path] ease-out motion-reduce:transition-none',
-          alone
-            ? 'translate-x-0 opacity-100 delay-100 duration-500 [clip-path:inset(0_0_0_0)]'
-            : '-translate-x-4 opacity-0 duration-150 [clip-path:inset(0_100%_0_0)]'
+          'transition-opacity duration-500 ease-in-out motion-reduce:transition-none',
+          alone ? 'opacity-100' : 'opacity-0'
         )}
       >
         Configuration
