@@ -93,12 +93,12 @@ export type AsyncForgeRunner = (args: string[], maxBuffer: number) => string | P
 /** Give the real child and injected runners the same per-request deadline. */
 export function timedGhRunner(timeoutMs: number, runner?: AsyncForgeRunner): AsyncForgeRunner {
   return async (args, maxBuffer) => {
-    const controller = new AbortController()
+    const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         reject(new Error(`gh timed out after ${timeoutMs} ms`))
-        controller.abort()
+        abort.abort()
       }, timeoutMs)
     })
     try {
@@ -109,7 +109,7 @@ export function timedGhRunner(timeoutMs: number, runner?: AsyncForgeRunner): Asy
               const child = execFile(
                 'gh',
                 args,
-                { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer, signal: controller.signal },
+                { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer, signal: abort.signal },
                 (err, stdout, stderr) => {
                   if (err) reject(Object.assign(err, { stdout, stderr }))
                   else resolve(stdout)

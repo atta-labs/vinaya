@@ -45,7 +45,7 @@ Pull requests share Issue numbers and are not tasks: `getTask` answers `null` fo
 ## Deadlines, budgets and the CI snapshot
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:const DEFAULT_TIMEOUT_MS = 30_000 -->
-<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:controller.abort() -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:abort.abort() -->
 Each request runs asynchronously. The default deadline is thirty seconds per request, and `timeoutMs` on `createGitHubTracker` or `resolveTracker` overrides it. At the deadline the adapter stops the `gh` child and reports a timeout.
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!isRateLimitRefusal(restError)) throw restError -->
