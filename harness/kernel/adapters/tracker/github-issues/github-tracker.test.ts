@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   FORGE_READ_CEILING_BYTES,
+  FORGE_RESPONSE_HEADER_ALLOWANCE_BYTES,
   type ForgeRunner,
   readIssueBody,
   readIssueComments
@@ -508,7 +509,9 @@ describe('GitHub Issues tracker reads', () => {
     }).getTask('1')
     expect(task?.body).toBe('text\n')
     expect(script.calls.map((c) => c.args)).toEqual([['api', `repos/${REPO}/issues/1`, '--include']])
-    expect(script.calls.every((c) => c.maxBuffer <= FORGE_READ_CEILING_BYTES)).toBe(true)
+    expect(
+      script.calls.every((c) => c.maxBuffer === FORGE_READ_CEILING_BYTES + FORGE_RESPONSE_HEADER_ALLOWANCE_BYTES)
+    ).toBe(true)
   })
 
   it('keeps a comment body byte for byte and the URL the vendor gave', async () => {
@@ -558,7 +561,7 @@ describe('GitHub Issues tracker reads', () => {
     expect(error).toBeInstanceOf(TrackerError)
     expect((error as TrackerError).operation).toBe('listComments')
     expect((error as TrackerError).message).toContain('read ceiling (FORGE_READ_CEILING_BYTES)')
-    expect(script.calls.at(-1)?.maxBuffer).toBe(FORGE_READ_CEILING_BYTES)
+    expect(script.calls.at(-1)?.maxBuffer).toBe(FORGE_READ_CEILING_BYTES + FORGE_RESPONSE_HEADER_ALLOWANCE_BYTES)
   })
 
   it('reads a comment of a task that does not exist as a failure, not as an empty list', async () => {
@@ -587,6 +590,35 @@ describe('GitHub Issues tracker request deadlines', () => {
       }
     })
     expect(await t.authenticatedUser()).toBe('tester')
+  })
+
+  it('aborts the signal of an injected runner at the deadline', async () => {
+    let stopped: AbortSignal | undefined
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      timeoutMs: 15,
+      runner: (_args, _maxBuffer, signal) => {
+        stopped = signal
+        return new Promise<string>(() => {})
+      }
+    })
+    await expect(t.authenticatedUser()).rejects.toMatchObject({ operation: 'authenticatedUser' })
+    expect(stopped?.aborted).toBe(true)
+  })
+
+  it('reports a missing gh as before and keeps the child error as the cause', async () => {
+    const missing = Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: async () => {
+        throw missing
+      }
+    })
+    const error = (await t.authenticatedUser().catch((err: unknown) => err)) as TrackerError
+    expect(error.message).toContain('spawnSync gh ENOENT')
+    expect(error.cause).toBe(missing)
   })
 
   it('names the operation when a request never answers and sends a timed-out write once', async () => {
@@ -699,9 +731,48 @@ describe('GitHub Issues tracker budget fallback', () => {
       'graphql',
       'graphql'
     ])
-    expect(calls[1]?.maxBuffer).toBe(FORGE_READ_CEILING_BYTES - Buffer.byteLength(JSON.stringify(restPage)))
-    expect(calls[2]?.maxBuffer).toBe(FORGE_READ_CEILING_BYTES)
-    expect(calls[3]?.maxBuffer).toBeLessThan(FORGE_READ_CEILING_BYTES)
+    const whole = FORGE_READ_CEILING_BYTES + FORGE_RESPONSE_HEADER_ALLOWANCE_BYTES
+    expect(calls[1]?.maxBuffer).toBe(whole - Buffer.byteLength(JSON.stringify(restPage)))
+    expect(calls[2]?.maxBuffer).toBe(whole)
+    expect(calls[3]?.maxBuffer).toBeLessThan(whole)
+  })
+
+  it('gives a GitHub App comment the same author through either budget', async () => {
+    const url = `https://github.com/${REPO}/issues/1#issuecomment-1`
+    const read = (runner: ForgeRunner) => createGitHubTracker({ repository: REPO, env: {}, runner }).listComments('1')
+    const viaRest = await read(() =>
+      JSON.stringify([{ body: 'b', html_url: url, user: { login: 'github-actions[bot]', type: 'Bot' } }])
+    )
+    const viaGraphql = await read((args) => {
+      if (args[1] !== 'graphql') throw limited
+      expect(args.join(' ')).toContain('author { login __typename }')
+      return graphql({
+        comments: page([{ body: 'b', url, author: { login: 'github-actions', __typename: 'Bot' } }])
+      })
+    })
+    expect(viaGraphql).toEqual(viaRest)
+    expect(viaGraphql[0]?.author).toBe('github-actions[bot]')
+  })
+
+  it('keeps a secondary throttle off the other budget and never calls it a spent one', async () => {
+    const throttled = httpError(403, 'You have exceeded a secondary rate limit')
+    for (const first of [throttled, limited]) {
+      const calls: string[][] = []
+      const t = createGitHubTracker({
+        repository: REPO,
+        env: {},
+        runner: (args) => {
+          calls.push(args)
+          throw args[1] === 'graphql' ? throttled : first
+        }
+      })
+      for (const call of [() => t.getTask('1'), () => t.listComments('1')]) {
+        const error = (await call().catch((err: unknown) => err)) as TrackerError
+        expect(error.message).toContain('secondary rate limit')
+        expect(error.message).not.toContain('both GitHub budgets')
+      }
+      expect(calls).toHaveLength(first === throttled ? 2 : 4)
+    }
   })
 
   it('names both spent budgets and preserves the reset from each refusal', async () => {

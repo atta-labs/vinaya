@@ -75,8 +75,9 @@ afterAll(() => {
 
 describe('the async gh runner', () => {
   it('kills a real child when its request times out', async () => {
-    const run = timedGhRunner(500)
-    await expect(run(['async-hang'], 1024)).rejects.toThrow('timed out after 500 ms')
+    // Long enough for the fake `gh` to start and write its pid on a loaded machine.
+    const run = timedGhRunner(3000)
+    await expect(run(['async-hang'], 1024)).rejects.toThrow('timed out after 3000 ms')
     const pid = Number(readFileSync(join(dir, 'child-pid'), 'utf8'))
     // The timeout rejects immediately and the runtime reaps the killed child asynchronously.
     let alive = true
@@ -96,6 +97,17 @@ describe('the async gh runner', () => {
     await expect(
       runBoundedAsync(timedGhRunner(2000), ['async-output', '4096'], 'test output', FORGE_READ_CEILING_BYTES - 10)
     ).rejects.toBeInstanceOf(ForgeReadOversizeError)
+  })
+})
+
+describe('the async reader and response headers', () => {
+  const headers = 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n'
+  const read = (body: string) =>
+    runBoundedAsync(() => headers + body, ['api', 'x', '--include'], 'test output', FORGE_READ_CEILING_BYTES - 10)
+
+  it('counts the body against the ceiling and not the headers', async () => {
+    expect(await read('x'.repeat(10))).toBe(headers + 'x'.repeat(10))
+    await expect(read('x'.repeat(11))).rejects.toMatchObject({ observedBytes: FORGE_READ_CEILING_BYTES + 1 })
   })
 })
 

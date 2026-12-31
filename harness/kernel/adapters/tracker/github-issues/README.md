@@ -46,17 +46,21 @@ Pull requests share Issue numbers and are not tasks: `getTask` answers `null` fo
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:const DEFAULT_TIMEOUT_MS = 30_000 -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:abort.abort() -->
-Each request runs asynchronously. The default deadline is thirty seconds per request, and `timeoutMs` on `createGitHubTracker` or `resolveTracker` overrides it. At the deadline the adapter stops the `gh` child and reports a timeout.
+Each request runs asynchronously. The default deadline is thirty seconds per request, and `timeoutMs` on `createGitHubTracker` or `resolveTracker` overrides it. At the deadline the adapter stops the `gh` child, or aborts the signal it hands an injected runner, and reports a timeout.
 
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!isRateLimitRefusal(restError)) throw restError -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (!isSpentBudgetRefusal(restError)) throw restError -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:both GitHub budgets refused the read -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:x-ratelimit-reset -->
-A rate-limit refusal on a task or comment read switches the read from REST to GraphQL. A comment read starts its GraphQL pages at the beginning. When both budgets refuse the read, the error includes both refusals and each reset GitHub supplied. A write is sent once, including when its outcome is unknown after a timeout.
+A spent-budget refusal on a task or comment read switches the read from REST to GraphQL; a secondary rate limit is throttling, so it fails the read without a second request. A comment read starts its GraphQL pages at the beginning. When both budgets refuse the read, the error includes both refusals and each reset GitHub supplied. A write is sent once, including when its outcome is unknown after a timeout.
 
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:author.__typename === 'Bot' -->
+A GitHub App's comment author is `<name>[bot]` through either budget.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:checkReadSize(headers ? forgeResponseBody(out) : out, subject, usedBytes) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:FORGE_READ_CEILING_BYTES - usedBytes -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-read.ts contains:own.toLowerCase() === context.repository.toLowerCase() -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/code-host/github/forge-snapshot.ts contains:if (env.GITHUB_ACTIONS !== 'true') return null -->
-The bounded readers in `../../code-host/github/forge-read.ts` keep live reads under `FORGE_READ_CEILING_BYTES`. A configured snapshot serves captured bodies and comments in GitHub Actions when `GITHUB_REPOSITORY` matches the tracker's repository, ignoring case. A different repository or uncaptured Issue reads live. A snapshot whose repository is unknown or whose files are incomplete causes an error.
+The bounded readers in `../../code-host/github/forge-read.ts` keep live reads under `FORGE_READ_CEILING_BYTES`; the response headers of a request do not count toward it. A configured snapshot serves captured bodies and comments in GitHub Actions when `GITHUB_REPOSITORY` matches the tracker's repository, ignoring case. A different repository or uncaptured Issue reads live. A snapshot whose repository is unknown or whose files are incomplete causes an error.
 
 ## Errors
 

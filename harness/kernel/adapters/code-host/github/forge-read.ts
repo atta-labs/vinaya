@@ -88,7 +88,8 @@ export type ForgeRunner = (args: string[], maxBuffer: number) => string
 export const ghRunner: ForgeRunner = (args, maxBuffer) =>
   execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer })
 
-export type AsyncForgeRunner = (args: string[], maxBuffer: number) => string | Promise<string>
+/** `signal` aborts at the request's deadline, so an injected runner can stop the request it started. */
+export type AsyncForgeRunner = (args: string[], maxBuffer: number, signal?: AbortSignal) => string | Promise<string>
 
 /** Give the real child and injected runners the same per-request deadline. */
 export function timedGhRunner(timeoutMs: number, runner?: AsyncForgeRunner): AsyncForgeRunner {
@@ -104,7 +105,7 @@ export function timedGhRunner(timeoutMs: number, runner?: AsyncForgeRunner): Asy
     try {
       const output =
         runner !== undefined
-          ? runner(args, maxBuffer)
+          ? runner(args, maxBuffer, abort.signal)
           : new Promise<string>((resolve, reject) => {
               const child = execFile(
                 'gh',
@@ -173,15 +174,21 @@ function checkReadSize(out: string, subject: string, usedBytes: number): string 
   return out
 }
 
+/** Room in a runner's buffer for the headers `gh api --include` prints; they are no part of the read ceiling. */
+export const FORGE_RESPONSE_HEADER_ALLOWANCE_BYTES = 64 * 1024
+
+/** `runBounded` for an asynchronous runner. With `--include`, only the body counts against the ceiling. */
 export async function runBoundedAsync(
   runner: AsyncForgeRunner,
   args: string[],
   subject: string,
   usedBytes: number
 ): Promise<string> {
+  const headers = args.includes('--include')
+  const allowance = headers ? FORGE_RESPONSE_HEADER_ALLOWANCE_BYTES : 0
   let out: string
   try {
-    out = await runner(args, FORGE_READ_CEILING_BYTES - usedBytes)
+    out = await runner(args, FORGE_READ_CEILING_BYTES - usedBytes + allowance)
   } catch (err) {
     const code = (err as { code?: string } | null)?.code
     if (isBufferOverflow(err) || code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
@@ -189,7 +196,8 @@ export async function runBoundedAsync(
     }
     throw err
   }
-  return checkReadSize(out, subject, usedBytes)
+  checkReadSize(headers ? forgeResponseBody(out) : out, subject, usedBytes)
+  return out
 }
 
 /** Separate `gh api --include` headers from the JSON, accepting bare JSON from scripted runners. */
@@ -271,8 +279,9 @@ export async function readIssueCommentsAsync(
     let used = 0
     for (let page = 1; ; page++) {
       const out = await runBoundedAsync(send, [...restCommentArgs(number, page), '--include'], subject, used)
-      used += Buffer.byteLength(out, 'utf8')
-      const rows = JSON.parse(forgeResponseBody(out)) as RestComment[]
+      const body = forgeResponseBody(out)
+      used += Buffer.byteLength(body, 'utf8')
+      const rows = JSON.parse(body) as RestComment[]
       comments.push(...rows.map(toForgeComment))
       if (rows.length < PAGE_SIZE) return comments
     }

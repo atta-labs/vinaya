@@ -95,8 +95,8 @@ function stderrOf(err: unknown): string {
 
 /** What went wrong, in words: the error's message with whatever `gh` printed to stderr. */
 function describe(err: unknown): string {
-  if ((err as { code?: string } | null)?.code === 'ENOENT') return 'spawn gh ENOENT'
-  const message = err instanceof Error ? err.message : String(err)
+  // A missing `gh` reads as it did from the synchronous child: `spawnSync gh ENOENT`.
+  const message = (err instanceof Error ? err.message : String(err)).replace(/^spawn (?=\S+ ENOENT$)/, 'spawnSync ')
   const detail = stderrOf(err).trim()
   return detail && !message.includes(detail) ? `${message} (${detail})` : message
 }
@@ -111,8 +111,11 @@ function stdoutOf(err: unknown): string {
   return stdout?.toString() ?? ''
 }
 
-function isRateLimitRefusal(err: unknown): boolean {
-  return !(err instanceof SyntaxError) && isGithubRateLimitError(execErrorText(err))
+/** True for a spent hourly budget. A secondary limit is throttling, which the other budget does not answer. */
+function isSpentBudgetRefusal(err: unknown): boolean {
+  if (err instanceof SyntaxError) return false
+  const text = execErrorText(err)
+  return isGithubRateLimitError(text) && !/secondary rate limit/i.test(text)
 }
 
 function budgetRefusal(budget: RateLimitBudget, err: unknown): string {
@@ -123,16 +126,16 @@ function budgetRefusal(budget: RateLimitBudget, err: unknown): string {
   return `${budget}${when}: ${describe(err)}`
 }
 
-/** Only an explicit rate-limit refusal permits a second route for the same read. */
+/** Only a spent-budget refusal permits a second route for the same read. */
 async function readThroughEitherBudget<T>(rest: () => Promise<T>, graphql: () => Promise<T>): Promise<T> {
   try {
     return await rest()
   } catch (restError) {
-    if (!isRateLimitRefusal(restError)) throw restError
+    if (!isSpentBudgetRefusal(restError)) throw restError
     try {
       return await graphql()
     } catch (graphqlError) {
-      if (!isRateLimitRefusal(graphqlError)) throw graphqlError
+      if (!isSpentBudgetRefusal(graphqlError)) throw graphqlError
       throw new Error(
         `both GitHub budgets refused the read (${budgetRefusal('REST', restError)}; ${budgetRefusal('GraphQL', graphqlError)})`,
         { cause: graphqlError }
@@ -175,6 +178,18 @@ function toTask(row: RestIssue): Task {
 }
 
 type GraphqlPage<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+
+type GraphqlComment = {
+  body: string
+  url: string
+  author: { login: string; __typename?: string } | null
+}
+
+/** REST names a GitHub App's comment author `<name>[bot]`; GraphQL names it `<name>`. */
+function fromGraphqlComment({ body, url, author }: GraphqlComment): ForgeComment {
+  if (author === null) return { body, url, author: null }
+  return { body, url, author: { login: author.__typename === 'Bot' ? `${author.login}[bot]` : author.login } }
+}
 
 type GraphqlIssue = {
   __typename: 'Issue'
@@ -315,11 +330,12 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       } catch (err) {
         // gh exits nonzero on GraphQL errors and leaves the structured response on stdout.
         const response = forgeResponseBody(stdoutOf(err))
-        if (!isRateLimitRefusal(err) && graphqlNotFound(response)) return null
+        if (!isSpentBudgetRefusal(err) && graphqlNotFound(response)) return null
         throw err
       }
-      used += Buffer.byteLength(out, 'utf8')
-      const response = JSON.parse(forgeResponseBody(out)) as {
+      const body = forgeResponseBody(out)
+      used += Buffer.byteLength(body, 'utf8')
+      const response = JSON.parse(body) as {
         data: { repository: { issueOrPullRequest: (T & { __typename: string }) | null } | null }
         errors?: unknown[]
       }
@@ -365,12 +381,12 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     const comments: ForgeComment[] = []
     let cursor: string | undefined
     do {
-      const row = await read<{ comments: GraphqlPage<ForgeComment> }>(
-        `comments(first: ${PAGE_SIZE}, after: $cursor) { nodes { body url author { login } } ${GRAPHQL_PAGE} }`,
+      const row = await read<{ comments: GraphqlPage<GraphqlComment> }>(
+        `comments(first: ${PAGE_SIZE}, after: $cursor) { nodes { body url author { login __typename } } ${GRAPHQL_PAGE} }`,
         cursor
       )
       if (row === null) throw noTask('listComments', String(number))
-      comments.push(...row.comments.nodes)
+      comments.push(...row.comments.nodes.map(fromGraphqlComment))
       cursor = nextCursor(row.comments, cursor)
     } while (cursor !== undefined)
     return comments
