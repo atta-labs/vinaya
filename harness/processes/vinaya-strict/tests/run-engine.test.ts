@@ -244,6 +244,8 @@ import {
   runShadowEngine,
   selfHostedSourceOrigin,
   withReservedEngineChild,
+  ADVISOR_OUTPUT,
+  liveAdvisor,
   liveNextInvestigation,
   nextInvestigationEntry,
   NEXT_INVESTIGATION_OUTPUT,
@@ -7398,6 +7400,193 @@ describe('no next investigation', () => {
       }
     })
     expect(asked).toBe(0)
+  })
+})
+
+const ADVISOR = { agent: 'claude', model: 'a-model', checkerModel: 'b-model', perDay: 1 }
+const ADVISOR_ON = configFile({ council: { advisor: ADVISOR } })
+
+const advisorLines = (runtimeDir: string): string[] =>
+  readFileSync(loopLogPathFor(null, 7, runtimeDir), 'utf8')
+    .split('\n')
+    .filter((line) => line.includes('the Advisor') || line.includes('The Advisor'))
+
+describe('a waiting run asks the Advisor', () => {
+  const savedCodexHome = process.env.CODEX_HOME
+  beforeAll(() => {
+    const home = fixtureDir('advisor-codex-home-')
+    writeFileSync(join(home, 'auth.json'), '{}\n')
+    process.env.CODEX_HOME = home
+  })
+  afterAll(() => {
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = savedCodexHome
+  })
+
+  /** A run that halts on a pause; with `question` it holds the Developer's accepted one. `waits` watches the pause. */
+  function paused(agent: 'claude' | 'codex', over: { question?: boolean; waits?: boolean } = {}) {
+    const run = stubRun({ haltAt: 'validate-developer-output' })
+    run.options.args = { task: 7, agent, dryRun: false }
+    const held = { task: 7, round: 1, head: 'abc', escalationId: 'esc-asked' }
+    writePauseState(run.runtimeDir, {
+      ...held,
+      branch: 'task/issue-7',
+      prNumber: null,
+      reason: 'escalation',
+      agent,
+      pausedAt: '2026-12-30T00:00:00.000Z',
+      ...(over.question === false
+        ? {}
+        : {
+            acceptedResult: {
+              status: 'needs_ruling' as const,
+              ...held,
+              question: 'q',
+              decisions: ['amend_brief'],
+              summary: 's'
+            }
+          })
+    })
+    const seen = { asked: 0, askedWhenTheWaitBegan: -1 }
+    run.options.advisor = () => {
+      seen.asked += 1
+      return { kind: 'started' }
+    }
+    if (over.waits !== false)
+      run.options.lifecycle = {
+        watch: {
+          deps: {
+            ...liveResumeDeps,
+            fetchRulingKind: () => 'continue' as const,
+            fenceCancelledEffects: () => [],
+            readPauseState: () => {
+              seen.askedWhenTheWaitBegan = seen.asked
+              throw new Error('the watch ends here')
+            },
+            askAboutUnretriedPause: () => {}
+          },
+          pollMs: 1,
+          sleep: async () => {}
+        }
+      }
+    return { ...run, seen }
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`once, before the wait begins, on a pause that holds an accepted question (${agent})`, async () => {
+      const run = paused(agent)
+      await runEngine(run.options)
+      expect(run.seen).toEqual({ asked: 1, askedWhenTheWaitBegan: 1 })
+      expect(advisorLines(run.runtimeDir)).toEqual([
+        expect.stringContaining('Started the Advisor; its output is in council-advise.log.')
+      ])
+    })
+
+    test(`never for a pause of another kind, nor for a run that ends (${agent})`, async () => {
+      const other = paused(agent, { question: false })
+      await runEngine(other.options)
+      expect(other.seen).toEqual({ asked: 0, askedWhenTheWaitBegan: 0 })
+
+      const ending = paused(agent, { waits: false })
+      await runEngine(ending.options)
+      expect(ending.seen.asked).toBe(0)
+    })
+
+    test(`never for an evaluation trial or a shadow run (${agent})`, async () => {
+      const trial = paused(agent)
+      const programs = fixtureDir('advisor-trial-programs-')
+      for (const name of ['bun', 'node']) writeFileSync(join(programs, name), 'x\n')
+      await runEngine({
+        ...trial.options,
+        trial: {
+          start: {
+            deniedRoots: { shell: ['/nowhere'], fileTools: ['/nowhere'] },
+            programs: { bun: join(programs, 'bun'), node: realpathSync(Bun.which('node') as string) },
+            path: '/usr/bin:/bin'
+          },
+          repository: 'owner/repo',
+          issue: { number: 7, title: 'A trial task', body: 'Do it.', labels: [], state: 'OPEN' }
+        }
+      })
+      expect(trial.seen.asked).toBe(0)
+
+      const shadow = paused(agent)
+      await runShadowEngine({
+        ...shadow.options,
+        taskInput: { ...shadow.options.taskInput, bound: {} } as TaskInput,
+        liveRuntimeDir: fixtureDir('advisor-live-'),
+        startHost: async () => ({ close: async () => {} })
+      })
+      expect(shadow.seen.asked).toBe(0)
+    })
+
+    test(`and ends the same when the start throws (${agent})`, async () => {
+      const end = async (run: ReturnType<typeof paused>) => {
+        const result = await runEngine(run.options)
+        const { outcome, pauseReason } = readTrace(result.tracePath)
+        return { exitCode: result.exitCode, outcome, pauseReason }
+      }
+      const without = paused(agent)
+      without.options.advisor = undefined
+      const failing = paused(agent)
+      failing.options.advisor = () => {
+        throw new Error('no start')
+      }
+      expect(await end(failing)).toEqual(await end(without))
+      expect(failing.seen.askedWhenTheWaitBegan).toBe(0)
+      expect(advisorLines(failing.runtimeDir)).toEqual([
+        expect.stringContaining('The Advisor could not be started: no start')
+      ])
+    })
+  }
+
+  test('as `council advise` for the task, detached, in the repository folder, without the marks of a run', async () => {
+    const repo = repositoryWithEntry(
+      [
+        "const { writeFileSync } = require('node:fs')",
+        'await Bun.sleep(500)',
+        'const names = Object.keys(process.env).filter((name) => name.startsWith("VINAYA_")).sort()',
+        'writeFileSync("started.json", JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2), names }) + "\\n")',
+        'console.log("what the command prints")'
+      ].join('\n')
+    )
+    const runtimeDir = fixtureDir('advisor-runtime-')
+    const marks = { ...SOURCE_CHILD, VINAYA_DRIVER_PID: '1', VINAYA_ROLE: 'developer', VINAYA_TASK: '7' }
+    const input = { repoRoot: repo, runtimeDir, repository: 'owner/repo', task: 7 }
+    expect(liveAdvisor({ ...input, fetchConfig: ADVISOR_ON, env: { ...process.env, ...marks } })()).toEqual({
+      kind: 'started'
+    })
+    expect(existsSync(join(repo, 'started.json'))).toBe(false)
+    const started = JSON.parse(await until(() => written(join(repo, 'started.json'))))
+    expect(started.cwd).toBe(repo)
+    expect(started.argv).toEqual(['council', 'advise', '7'])
+    for (const name of Object.keys(marks)) expect(started.names, name).not.toContain(name)
+    expect(await until(() => written(join(runtimeDir, ADVISOR_OUTPUT)))).toBe('what the command prints\n')
+  }, 30_000)
+
+  test('only with `council.advisor` set on the default branch', () => {
+    const start = (fetchConfig: () => string) =>
+      liveAdvisor({
+        repoRoot: repositoryWithEntry(''),
+        runtimeDir: fixtureDir('advisor-runtime-'),
+        repository: 'owner/repo',
+        task: 7,
+        fetchConfig,
+        spawn: (() => {
+          throw new Error('nothing is to be started')
+        }) as never
+      })()
+    expect(start(SETTING_ON)).toEqual({ kind: 'off' })
+    expect(
+      start(() => {
+        throw new Error('no answer')
+      })
+    ).toEqual({ kind: 'off' })
+  })
+
+  test('in the live run, which is wired to the real start', () => {
+    const source = readFileSync(join(import.meta.dir, '../bin/run-engine.ts'), 'utf8')
+    expect(source).toContain('advisor: liveAdvisor({ repoRoot, runtimeDir, repository, task: args.task })')
   })
 })
 

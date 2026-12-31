@@ -188,9 +188,9 @@ One file for each question, under `advisor/` in the repository's runtime folder,
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export const ADVICE_FOLDER = 'advisor' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:linkSync(staging, file) -->
 
-For a ruling that holds, the command writes its text to a file beside the outcome and prints it with the command a person can run: `vinaya task rule <issue> --kind answer --file <file>`, or `vinaya pr rule` when the pause reads its ruling from a pull request. Every other outcome prints no such command.
+For a ruling that holds, the text is written to a file beside the outcome, and the command prints it with the command a person can run: `vinaya task rule <issue> --kind answer --file <file>`, or `vinaya pr rule` when the pause reads its ruling from a pull request. Every other outcome prints no such command.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:--kind answer --file -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:--kind answer --file -->
 
 ### The setting and the limit
 
@@ -198,9 +198,21 @@ For a ruling that holds, the command writes its text to a file beside the outcom
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:setting: () => deps.trustedConfig()?.council?.advisor -->
 
+### Where a person sees it, and judges it
+
+A run that begins to wait on such a pause starts the command by itself (`harness/processes/vinaya-strict/loops/dev-review/loop.md`). What the Operator reads about the pause (`task_escalation_read`) then says first, among the next actions, how the Advisor stands: at work since when; a ruling that holds, with the id to read and the command that posts it; or that a person must decide, with the reason. An outcome still at work whose process is gone, or whose file does not name the process and its start time, reads as ended without an answer. Without a kept outcome, or with a file that cannot be read, the answer holds no such line. Reading it starts no session and asks the code host nothing.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/read.ts contains:...advisorLines(root, pause, processes), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export function adviceAtWork( -->
+
+A person reads an outcome with `vinaya council show <id>`, checks it, posts a ruling that holds with the printed command, and keeps their judgement with `vinaya council decide <id> --accept|--dismiss --reason <text>`. The judgement is kept in the outcome's file, under the repository's Git user name and with the date; earlier ones are kept and the last one counts. It writes no Log record, which is the record of a decision on a proposal, and it is refused while the command that asks still works. The id of an outcome is its file's name; `show` and `decide` look for a proposal first. `vinaya council list` prints the outcomes after the proposals, then how many there are, how many are rulings that hold, how many of those rulings were judged and how many of the judged ones were accepted. No ruling is posted without a person.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/advise.ts contains:export function judgeAdvice( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:rulings that hold: -->
+
 ## The commands
 
-`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person six commands over the investigation and the proposals, and `advise`, [above](#the-advisor). `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every proposal of the files and the store, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `send` writes the missing [records](#records). `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The sixth, `next`, chooses the finding itself.
+`vinaya council` (`harness/processes/vinaya-strict/integration/council-command.ts`) gives a person six commands over the investigation and the proposals, and `advise`, [above](#the-advisor). `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. A session that runs longer than thirty minutes is stopped and stores nothing (reason `timed_out`). An investigation that stores no proposal prints its reason and exits 1. `list` prints every proposal of the files and the store, newest first, with its id, finding key, date, whether a cause was established and its decision, then the [outcomes of the Advisor](#where-a-person-sees-it-and-judges-it); `show <id>` prints one proposal or outcome whole. `send` writes the missing [records](#records). `decide <id> --accept|--dismiss --reason <text>` stores a decision on a proposal (or a judgement of an outcome) under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding. The sixth, `next`, chooses the finding itself.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/council-command.ts contains:export async function runCouncil( -->

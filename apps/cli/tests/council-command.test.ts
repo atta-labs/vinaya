@@ -1341,6 +1341,94 @@ describe('council advise starts no session and says why', () => {
   })
 })
 
+describe('a person judges what the Advisor kept', () => {
+  type AdviseHarness = Awaited<ReturnType<typeof adviseHarness>>
+
+  /** Asks the questions of rounds 1 to `count`, and returns the outcome ids, round by round. */
+  async function asked(h: AdviseHarness, count: number): Promise<string[]> {
+    const ids: string[] = []
+    for (let round = 1; round <= count; round++) {
+      writePauseState(h.runtimeDir, held({ round, escalationId: `7-${round}-${commit}` }))
+      await h.ask()
+      ids.push(`7-${round}-${commit}`)
+    }
+    h.out.length = 0
+    return ids
+  }
+  const logged = async (h: AdviseHarness) => createStatisticsStore(h.storeDir).findingRecords()
+
+  test('show prints an outcome whole', async () => {
+    const h = await adviseHarness()
+    const [id] = (await asked(h, 1)) as [string]
+    expect(await runCouncil('show', [id], h.deps)).toBe(0)
+    const text = h.out.join('')
+    expect(text).toContain(`Outcome ${id}`)
+    expect(text).toContain('Keep the name.')
+    expect(text).toContain('a.ts:1-2: it')
+    expect(text).toContain('The check: seen')
+    expect(text).toContain('Judgement: not judged')
+  })
+
+  test('decide keeps the judgement in the outcome’s file and writes no Log record', async () => {
+    const h = await adviseHarness()
+    const [id] = (await asked(h, 1)) as [string]
+    expect(await runCouncil('decide', [id, '--accept', '--reason', 'right'], h.deps)).toBe(0)
+    expect(await runCouncil('decide', [id, '--dismiss', '--reason', 'on reflection'], h.deps)).toBe(0)
+    const kept = JSON.parse(readFileSync(join(h.runtimeDir, 'advisor', `${id}.json`), 'utf8'))
+    expect(kept.judgements).toEqual([
+      { judgement: 'accepted', name: 'Ada Lovelace', reason: 'right', date: '2026-12-23T01:02:03.004Z' },
+      { judgement: 'dismissed', name: 'Ada Lovelace', reason: 'on reflection', date: '2026-12-23T01:02:03.004Z' }
+    ])
+    expect(kept.outcome.kind).toBe('ruling')
+    expect(await logged(h)).toEqual([])
+    h.out.length = 0
+    expect(await runCouncil('show', [id], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('Judgement: dismissed by Ada Lovelace')
+    expect(h.out.join('')).toContain('accepted by Ada Lovelace')
+  })
+
+  test('a decision without a reason is refused', async () => {
+    const h = await adviseHarness()
+    const [id] = (await asked(h, 1)) as [string]
+    expect(await runCouncil('decide', [id, '--accept'], h.deps)).toBe(1)
+    expect(await runCouncil('decide', [id, '--accept', '--reason', ' '], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('--reason <text> is needed')
+    expect(readFileSync(join(h.runtimeDir, 'advisor', `${id}.json`), 'utf8')).not.toContain('judgements')
+  })
+
+  test('list counts the rulings that hold, those judged and those accepted, beside all outcomes', async () => {
+    const h = await adviseHarness()
+    const [first, second] = (await asked(h, 3)) as [string, string, string]
+    const person = ruled({ ruling: null, personDecides: 'money', changedFiles: [] })
+    h.deps.adviseLauncher = async () => facts({ raw: person })
+    writePauseState(h.runtimeDir, held({ round: 4, escalationId: `7-4-${commit}` }))
+    h.deps.trustedConfig = () => ({ council: { advisor: { ...ADVISOR, perDay: 9 } } })
+    await h.ask()
+    await runCouncil('decide', [first, '--accept', '--reason', 'r'], h.deps)
+    await runCouncil('decide', [second, '--dismiss', '--reason', 'r'], h.deps)
+    await runCouncil('decide', [`7-4-${commit}`, '--accept', '--reason', 'r'], h.deps)
+    h.out.length = 0
+    expect(await runCouncil('list', [], h.deps)).toBe(0)
+    const lines = h.out.join('').trim().split('\n')
+    expect(lines[0]).toBe('No proposals are stored.')
+    expect(lines.find((l) => l.startsWith(first))).toContain('ruling that holds  accepted')
+    expect(lines.at(-1)).toBe('4 outcome(s); rulings that hold: 3, judged: 2, accepted: 1.')
+  })
+
+  test('a proposal comes before the outcomes, and an unknown id is refused', async () => {
+    const h = await adviseHarness()
+    const [id] = (await asked(h, 1)) as [string]
+    const proposal = stored(h.runtimeDir, '2026-12-01T00:00:00.000Z')
+    expect(await runCouncil('list', [], h.deps)).toBe(0)
+    const lines = h.out.join('').split('\n')
+    expect(lines[0]).toStartWith(proposal.id)
+    expect(lines.findIndex((l) => l.startsWith(id))).toBeGreaterThan(0)
+    expect(await runCouncil('show', ['nothing'], h.deps)).toBe(1)
+    expect(await runCouncil('decide', ['nothing', '--accept', '--reason', 'r'], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('"nothing" cannot be decided')
+  })
+})
+
 describe('council advise prints what a person can run', () => {
   const rulingFileIn = (text: string): string => /The text is in (\S+)/.exec(text)?.[1] ?? ''
 

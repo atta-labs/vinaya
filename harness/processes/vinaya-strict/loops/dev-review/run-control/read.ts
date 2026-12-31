@@ -2,7 +2,8 @@
  * The task-operator read interface (O2) — one place `task_status` and
  * `task_escalation_read` (`handlers.ts`) both read from. Every function here
  * takes an explicit `root` and a bare task/Issue number, reads only the
- * outbox and the readers `task-status.ts` already exports (`deriveLoopState`,
+ * outbox, the Advisor's kept outcome (the escalation read alone, which asks
+ * this computer whether the asking process still runs) and the readers `task-status.ts` already exports (`deriveLoopState`,
  * `lastRoundVerdictLines`, `newestPublishedRound` — the one shared
  * published-round reader, no longer a second private copy here) — never `ps`
  * (Traps to avoid: `task_status` must
@@ -55,6 +56,14 @@ import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
 import { engineContinuationCommand, removedRunnerRefusal } from './task-run-engine.js'
 import { describeUsageLimitPause } from '../driver/round-assess.js'
+import {
+  adviceAtWork,
+  liveLockProcesses,
+  postRulingCommand,
+  readKeptAdvice,
+  rulingFilePath
+} from '../../../tools/council/advise.js'
+import type { LockProcesses } from '../../../tools/council/store.js'
 
 // --- Observed<T> -------------------------------------------------------------
 
@@ -176,6 +185,41 @@ export function whereTheRunIs(row: TaskStatusRow): {
 // --- task_escalation_read's own observation ---------------------------------
 
 /**
+ * How the Advisor stands on the question the pause holds, as one line; none without a kept outcome, or when its file
+ * cannot be read. It reads files and asks this computer whether the asking process runs: no session, no code host.
+ */
+function advisorLines(root: string, pause: PauseState, processes: LockProcesses): string[] {
+  try {
+    const kept = readKeptAdvice(root, pause)
+    if (kept === null) return []
+    const { id, record } = kept
+    const read = `vinaya council show ${id}`
+    if (adviceAtWork(record, processes))
+      return [`The Advisor is at work on this question since ${record.startedAt} (outcome ${id}).`]
+    const { outcome } = record
+    if (outcome?.kind === 'ruling') {
+      const command = postRulingCommand(pause, rulingFilePath(root, id))
+      return [`The Advisor's ruling holds: read it with \`${read}\`; to post it: ${command}`]
+    }
+    const why =
+      outcome === null
+        ? 'it ended without an answer'
+        : outcome.kind === 'person'
+          ? outcome.reason
+          : outcome.kind === 'rejected'
+            ? `its ruling does not hold (${outcome.verdict}): ${outcome.reason}`
+            : outcome.kind === 'refused'
+              ? `its answer was refused (${outcome.reason})`
+              : outcome.kind === 'unchecked'
+                ? `its ruling was not checked (${outcome.reason})`
+                : `it gave no answer (${outcome.reason})`
+    return [`The Advisor: a person must decide — ${why.replace(/\s+/g, ' ')} (read it with \`${read}\`)`]
+  } catch {
+    return []
+  }
+}
+
+/**
  * Read straight from `pause-state.json` — never through `deriveLoopState`
  * (which only ever returns `paused` for the CURRENT pause and collapses a
  * superseded one into `published`) — so a caller can tell "no pause ever
@@ -205,7 +249,11 @@ export function whereTheRunIs(row: TaskStatusRow): {
  * machine's real `~/.vinaya/control-store/` would break that for every
  * caller, test fixtures included.
  */
-export function readEscalationPacket(root: string, task: number): TaskEscalationPacket | null {
+export function readEscalationPacket(
+  root: string,
+  task: number,
+  processes: LockProcesses = liveLockProcesses
+): TaskEscalationPacket | null {
   const pause: PauseState | null = readPauseState(root, task)
   if (!pause) return null
 
@@ -240,6 +288,7 @@ export function readEscalationPacket(root: string, task: number): TaskEscalation
     // widened Surface, gate, start — ahead of the plain restart, which would
     // freeze the next Developer on the same narrow brief.
     permittedNextActions: [
+      ...advisorLines(root, pause, processes),
       ...profile.nextActions,
       ...(widenSurface === null ? [] : [`To widen the Surface the Developer asked for (Planner): ${widenSurface}`]),
       // The run continues on the Engine runner; a run its record says ran on the removed runner has no continuation.

@@ -542,9 +542,10 @@ export const COMMANDS: readonly Command[] = [
     name: 'council list',
     needs: [],
     description:
-      'List every council proposal of the files and the statistics store, newest first, with its id, finding key, date, whether a cause was established and its decision; read-only',
+      'List every council proposal of the files and the statistics store, newest first, with its id, finding key, date, whether a cause was established and its decision, then the outcomes of the Advisor; read-only',
     details: [
-      "Reads the proposal files under the repository's runtime folder and the records the statistics store holds, joined by id, and writes nothing. It collects nothing itself: `vinaya findings` brings the store up to date."
+      "Reads the proposal files under the repository's runtime folder and the records the statistics store holds, joined by id, and writes nothing. It collects nothing itself: `vinaya findings` brings the store up to date.",
+      'After the proposals it lists the outcomes the Advisor keeps on this computer, with how many are rulings that hold, how many of those a person judged and how many of the judged ones were accepted.'
     ],
     status: 'shipped'
   },
@@ -552,23 +553,25 @@ export const COMMANDS: readonly Command[] = [
     name: 'council show',
     needs: [],
     description:
-      'Print one council proposal of the files and the statistics store whole, with its decisions; read-only',
-    flags: [{ flag: '<proposal>', description: 'The id `vinaya council list` shows' }],
+      'Print one council proposal or one outcome of the Advisor whole, with its decisions or judgements; read-only',
+    flags: [{ flag: '<id>', description: 'The id `vinaya council list` shows' }],
     status: 'shipped'
   },
   {
     name: 'council decide',
     needs: [],
-    description: 'Record that a council proposal is accepted or dismissed, with a reason, under the Git user name',
+    description:
+      'Record that a council proposal or an outcome of the Advisor is accepted or dismissed, with a reason, under the Git user name',
     flags: [
-      { flag: '<proposal>', description: 'The id `vinaya council list` shows' },
-      { flag: '--accept', description: 'Accept the proposal; exactly one of --accept and --dismiss is needed' },
-      { flag: '--dismiss', description: 'Dismiss the proposal' },
+      { flag: '<id>', description: 'The id `vinaya council list` shows' },
+      { flag: '--accept', description: 'Accept it; exactly one of --accept and --dismiss is needed' },
+      { flag: '--dismiss', description: 'Dismiss it' },
       { flag: '--reason <text>', description: 'Why; required' }
     ],
     details: [
       "Stores the decision, the repository's Git user name and the date on the proposal file, writes its Log record and keeps it in the statistics store; a proposal held only in the store gets the record and no file. Earlier decisions are kept and the last one counts. Refused without a Git user name. It changes no code and starts no run.",
-      'An accepted proposal is turned into work by a person, like any other.'
+      'An accepted proposal is turned into work by a person, like any other.',
+      'A judgement of an outcome is kept in its file alone, writes no Log record and posts no ruling. It is refused while the command that asks still works.'
     ],
     status: 'shipped'
   },
@@ -589,7 +592,7 @@ export const COMMANDS: readonly Command[] = [
     flags: [{ flag: '<issue>', description: 'The Issue number of the paused task' }],
     details: [
       'One fresh read-only session of the agent `council.advisor` names answers the question, over a copy of the code at the commit the pause names, the frozen brief, the question, the rulings since the brief and what was kept of the run. A ruling is then judged by one more fresh read-only session on the other agent.',
-      'It posts nothing, resumes nothing and changes no pause: for a ruling that holds it prints the file with the text and the `vinaya task rule` or `vinaya pr rule` command a person can run. The outcome is kept in one file of this computer; asked again for the same question it prints that and starts no session.',
+      'A live run that waits on the question starts this command by itself. It posts nothing, resumes nothing and changes no pause: for a ruling that holds it prints the file with the text and the `vinaya task rule` or `vinaya pr rule` command a person can run. The outcome is kept in one file of this computer; asked again for the same question it prints that and starts no session.',
       'Without the setting, at the daily limit, with the computer paused, for a question that offers `widen_surface` or for a pause with no accepted question, it says why, starts no session and exits 0. It exits 1 when the setting, the brief or the commit cannot be read, or when the outcome is neither a ruling that holds nor a decision left to a person.'
     ],
     status: 'shipped'

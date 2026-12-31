@@ -18,7 +18,8 @@
  * and records each start beside the proposals.
  *
  * `advise` answers the question a paused task holds (`tools/council/advise.ts`), when the setting `council.advisor`
- * turns it on. It posts nothing and changes no pause.
+ * turns it on. It posts nothing and changes no pause. `list` and `show` also read the outcomes it keeps, and `decide`
+ * keeps a person's judgement of one in its file.
  *
  * The folders, the server, the session, the clock, the Git user name, the commit and the history come in through
  * `CouncilDeps`, so a fake session and temporary folders prove every behaviour without starting an agent.
@@ -56,13 +57,19 @@ import {
   hostPauseFolder,
   readHostPause
 } from '../loops/dev-review/run-control/host-pause'
-import { readProcessStart } from '../loops/dev-review/run-control/process-start'
-import { escalationPrOf, readPauseState } from '../loops/dev-review/driver/pause-resume'
+import { readPauseState } from '../loops/dev-review/driver/pause-resume'
 import {
+  adviceAtWork,
+  type AdviceJudgement,
   type AdviseLauncher,
   adviseQuestion,
   type AdvisorSetting,
   engineAdviseLauncher,
+  judgeAdvice,
+  type KeptAdvice,
+  listAdvice,
+  liveLockProcesses,
+  postRulingCommand,
   renderAdvice,
   type TaskFacts,
   writeRulingFile
@@ -101,6 +108,7 @@ import {
 } from '../tools/council/store'
 
 export type { NewestProposal } from '../tools/council/store'
+export { liveLockProcesses }
 
 /** What `vinaya findings` is handed: the newest proposal of each finding, and every investigation with its date. */
 export async function newestProposals(runtimeDir: string, storeDir: string) {
@@ -174,8 +182,8 @@ export type CouncilDeps = {
 const USAGE = {
   investigate: 'usage: vinaya council investigate <finding key> [--agent <claude|codex>] [--model <model>]',
   list: 'usage: vinaya council list',
-  show: 'usage: vinaya council show <proposal>',
-  decide: 'usage: vinaya council decide <proposal> --accept|--dismiss --reason <text>',
+  show: 'usage: vinaya council show <id>',
+  decide: 'usage: vinaya council decide <id> --accept|--dismiss --reason <text>',
   send: 'usage: vinaya council send',
   next: 'usage: vinaya council next',
   advise: 'usage: vinaya council advise <issue>'
@@ -301,7 +309,7 @@ function parseDecide(args: readonly string[]): Parsed<{ id: string; decision: De
     else if (id === undefined) id = arg
     else return { error: `unexpected argument ${JSON.stringify(arg)}; ${USAGE.decide}` }
   }
-  if (id === undefined) return { error: `a proposal id is needed; ${USAGE.decide}` }
+  if (id === undefined) return { error: `an id is needed; ${USAGE.decide}` }
   if (accept === dismiss) return { error: `give exactly one of --accept and --dismiss; ${USAGE.decide}` }
   if (reason === undefined || reason.trim() === '') return { error: `--reason <text> is needed; ${USAGE.decide}` }
   return { id, decision: accept ? DECISIONS[0] : DECISIONS[1], reason: reason.trim() }
@@ -506,10 +514,6 @@ async function runRecords(runId: string, deps: CouncilDeps): Promise<readonly Ot
   return readRunRecords({ folder: place.folder }, runId)
 }
 
-/** A word of a command as a shell takes it. */
-const shellWord = (word: string): string =>
-  /^[A-Za-z0-9_./:-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
-
 /**
  * `vinaya council advise <issue>`. It prints the outcome and, for a ruling that holds, the command a person can run.
  * It posts nothing, resumes nothing and writes nothing to the pause.
@@ -555,14 +559,56 @@ async function advise(args: readonly string[], deps: CouncilDeps): Promise<numbe
   if (running) return 0
   if (record.outcome?.kind === 'person') return 0
   if (record.outcome?.kind !== 'ruling' || pause === null) return 1
-  const file = writeRulingFile(runtimeDir, record.escalationId, record.outcome.ruling)
-  // A pause bound to a pull request after it was raised still reads its ruling from the Issue.
-  const pr = escalationPrOf(pause)
-  const command = pr === null ? `vinaya task rule ${issue}` : `vinaya pr rule ${pr}`
-  deps.stdout(
-    `\nNothing was posted. The text is in ${file}\nTo post it: ${command} --kind answer --file ${shellWord(file)}\n`
-  )
+  const file = writeRulingFile(runtimeDir, result.id, record.outcome.ruling)
+  deps.stdout(`\nNothing was posted. The text is in ${file}\nTo post it: ${postRulingCommand(pause, file)}\n`)
   return 0
+}
+
+// ── Kept outcomes ───────────────────────────────────────────────────────────
+
+/** How an outcome stands, in the words `list` gives it. */
+function outcomeState({ record }: KeptAdvice, atWork: boolean): string {
+  if (atWork) return 'at work'
+  const { outcome } = record
+  if (outcome === null) return 'ended without an answer'
+  if (outcome.kind === 'ruling') return 'ruling that holds'
+  if (outcome.kind === 'person') return 'a person must decide'
+  if (outcome.kind === 'refused') return 'answer refused'
+  if (outcome.kind === 'rejected') return 'ruling does not hold'
+  if (outcome.kind === 'unchecked') return 'ruling not checked'
+  return 'no answer'
+}
+
+/** The lines `list` adds for the kept outcomes, with the counts of what a person judged. */
+function outcomeLines(runtimeDir: string, processes: LockProcesses): string[] {
+  const { outcomes, unreadable } = listAdvice(runtimeDir)
+  if (outcomes.length + unreadable.length === 0) return []
+  const rulings = outcomes.filter((o) => o.record.outcome?.kind === 'ruling')
+  const judged = rulings.flatMap((o) => o.record.judgements?.at(-1) ?? [])
+  const accepted = judged.filter((j) => j.judgement === 'accepted')
+  return [
+    'Outcomes of the Advisor:',
+    ...outcomes.map(
+      (o) =>
+        `${o.id}  task ${o.record.task}  ${o.record.startedAt}  ${outcomeState(o, adviceAtWork(o.record, processes))}  ${o.record.judgements?.at(-1)?.judgement ?? 'not judged'}`
+    ),
+    ...unreadable.map((id) => `${id}  unreadable`),
+    `${outcomes.length + unreadable.length} outcome(s); rulings that hold: ${rulings.length}, judged: ${judged.length}, accepted: ${accepted.length}.`
+  ]
+}
+
+/** One kept outcome, whole, with what a person judged. */
+function renderOutcome({ id, record }: KeptAdvice, atWork: boolean): string {
+  const judgements = record.judgements ?? []
+  const said = (j: AdviceJudgement): string => `${j.judgement} by ${j.name} on ${j.date}: ${j.reason}`
+  const last = judgements.at(-1)
+  return [
+    `Outcome ${id} (round ${record.round}, commit ${record.head})`,
+    renderAdvice(record, atWork).trimEnd(),
+    `Judgement: ${last === undefined ? 'not judged' : said(last)}`,
+    ...(judgements.length > 1 ? ['Earlier judgements:', ...judgements.slice(0, -1).map((j) => `  - ${said(j)}`)] : []),
+    ''
+  ].join('\n')
 }
 
 /** What the forge holds about a paused task: its newest frozen brief, the rulings since and its Surface. */
@@ -746,13 +792,10 @@ async function list(args: readonly string[], deps: CouncilDeps): Promise<number>
     })),
     ...unreadable.map((id) => ({ id, line: `${id}  unreadable: ${problemOf(runtimeDir, id)}` }))
   ]
-  if (entries.length === 0) {
-    deps.stdout('No proposals are stored.\n')
-    return 0
-  }
   // Ids start with their time, so the reversed order is newest first.
   entries.sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
-  deps.stdout(`${entries.map((entry) => entry.line).join('\n')}\n`)
+  const lines = entries.length === 0 ? ['No proposals are stored.'] : entries.map((entry) => entry.line)
+  deps.stdout(`${[...lines, ...outcomeLines(runtimeDir, deps.processes)].join('\n')}\n`)
   return 0
 }
 
@@ -763,15 +806,23 @@ async function show(args: readonly string[], deps: CouncilDeps): Promise<number>
     return 1
   }
   const refuse = (why: string): number => {
-    deps.stderr(`vinaya council: proposal ${JSON.stringify(id)} cannot be shown — ${why}\n`)
+    deps.stderr(`vinaya council: ${JSON.stringify(id)} cannot be shown — ${why}\n`)
     return 1
   }
   try {
     const runtimeDir = await deps.runtimeDir()
     const { proposals, unreadable } = await readAllProposals(runtimeDir, (await deps.place()).storeDir)
     const found = proposals.find((p) => p.id === id)
-    if (found === undefined) return refuse(unreadable.includes(id) ? problemOf(runtimeDir, id) : 'it is not stored')
-    deps.stdout(renderProposal(found))
+    if (found !== undefined) {
+      deps.stdout(renderProposal(found))
+      return 0
+    }
+    if (unreadable.includes(id)) return refuse(problemOf(runtimeDir, id))
+    const advice = listAdvice(runtimeDir)
+    const outcome = advice.outcomes.find((o) => o.id === id)
+    if (outcome === undefined)
+      return refuse(advice.unreadable.includes(id) ? 'its file cannot be read' : 'it is not stored')
+    deps.stdout(renderOutcome(outcome, adviceAtWork(outcome.record, deps.processes)))
     return 0
   } catch (error) {
     return refuse(errorText(error))
@@ -805,10 +856,17 @@ async function decide(args: readonly string[], deps: CouncilDeps): Promise<numbe
     }
     if (inFile) decideProposal(runtimeDir, flags.id, decision)
     // A proposal this machine holds only in the store gets its record and no file.
-    else if (!(await readAllProposals(runtimeDir, place.storeDir)).proposals.some((p) => p.id === flags.id))
-      throw problem
+    else if (!(await readAllProposals(runtimeDir, place.storeDir)).proposals.some((p) => p.id === flags.id)) {
+      const advice = listAdvice(runtimeDir)
+      if (!advice.outcomes.some((o) => o.id === flags.id) && !advice.unreadable.includes(flags.id)) throw problem
+      // A judgement of an outcome is kept in its file alone: the Log's decision record belongs to a proposal.
+      const { decision: judgement, reason, date } = decision
+      judgeAdvice(runtimeDir, flags.id, { judgement, name, reason, date }, deps.processes)
+      deps.stdout(`Outcome ${flags.id}: ${judgement} by ${name}.\n`)
+      return 0
+    }
   } catch (error) {
-    deps.stderr(`vinaya council: proposal ${JSON.stringify(flags.id)} cannot be decided — ${errorText(error)}\n`)
+    deps.stderr(`vinaya council: ${JSON.stringify(flags.id)} cannot be decided — ${errorText(error)}\n`)
     return 1
   }
   const code = await writeAndKeep(
@@ -977,23 +1035,6 @@ export function readCommitsSince(repoRoot: string, since: string, commit: string
       return { id, date, subject: subject.join(' '), files: files.filter((file) => file !== '') }
     })
   return { commits, shallow: git(repoRoot, ['rev-parse', '--is-shallow-repository']) === 'true' }
-}
-
-/**
- * The lock's processes on this computer. A process that exists but whose start time cannot be read is taken as the
- * one that wrote the lock.
- */
-export const liveLockProcesses: LockProcesses = {
-  self: () => ({ pid: process.pid, startedAt: readProcessStart(process.pid)?.toISOString() ?? null }),
-  alive: ({ pid, startedAt }) => {
-    try {
-      process.kill(pid, 0)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false
-    }
-    const started = readProcessStart(pid)?.toISOString()
-    return startedAt === null || started === undefined || started === startedAt
-  }
 }
 
 /** Runs one `vinaya council` subcommand against this repository and sets the process exit code. */
