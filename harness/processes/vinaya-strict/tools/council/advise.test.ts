@@ -15,10 +15,14 @@ import {
   type AdvisorSetting,
   BRIEF_FILE,
   engineAdviseLauncher,
+  judgeAdvice,
+  listAdvice,
   QUESTION_FILE,
+  readKeptAdvice,
   RECORD_STATE_FILE,
   RULINGS_FILE,
-  renderAdvice
+  renderAdvice,
+  rulingFilePath
 } from './advise'
 import { RECORDS_FOLDER } from './investigate'
 
@@ -218,7 +222,7 @@ describe('a question is asked once (O1)', () => {
   })
 
   test('a command that still works is said to be working', async () => {
-    const s = setup({ request: { processes: { self: () => ({ pid: 1, startedAt: null }), alive: () => true } } })
+    const s = setup({ request: { processes: { self: () => ({ pid: 1, startedAt: 'then' }), alive: () => true } } })
     void adviseQuestion(s.request, () => new Promise(() => {}))
     await Bun.sleep(50)
     const again = await s.ask()
@@ -257,6 +261,44 @@ describe('a question is asked once (O1)', () => {
     expect(held.kind === 'not_asked' && held.why).toContain('limit of 1')
     s.request.now = () => new Date('2027-01-01T00:00:01.000Z')
     expect((await s.ask()).kind).toBe('asked')
+  })
+})
+
+describe('a kept outcome is read and judged', () => {
+  const said = { judgement: 'accepted' as const, name: 'Ada', reason: 'right', date: '2026-12-31T00:00:00.000Z' }
+  const nobody = { self: () => ({ pid: 1, startedAt: 'then' }), alive: () => false }
+
+  test('the ruling file is there once the outcome is done, and the question reads back by its pause', async () => {
+    const s = setup()
+    const result = await s.ask()
+    const { runtimeDir } = s.request
+    const id = result.kind === 'asked' ? result.id : ''
+    expect(readFileSync(rulingFilePath(runtimeDir, id), 'utf8')).toBe('Name the helper `pick`.\n')
+    expect(readKeptAdvice(runtimeDir, pauseOf())?.id).toBe(id)
+    expect(listAdvice(runtimeDir).outcomes.map((o) => o.id)).toEqual([id])
+  })
+
+  test('another question at the same head has its own id, ruling file and judgement', async () => {
+    const s = setup({ request: { pause: pauseOf({ escalationId: undefined }) } })
+    const first = await s.ask()
+    const later = pauseOf({ escalationId: undefined }, 'Another question entirely?')
+    s.request.pause = later
+    const second = await s.ask()
+    if (first.kind !== 'asked' || second.kind !== 'asked') throw new Error('both are to be asked')
+    expect(second.id).not.toBe(first.id)
+    expect(readKeptAdvice(s.request.runtimeDir, later)?.id).toBe(second.id)
+    judgeAdvice(s.request.runtimeDir, second.id, said, nobody)
+    const judged = listAdvice(s.request.runtimeDir).outcomes.filter((o) => o.record.judgements !== undefined)
+    expect(judged.map((o) => o.id)).toEqual([second.id])
+  })
+
+  test('a judgement is refused while the command that asks still works', async () => {
+    const alive = { self: () => ({ pid: 1, startedAt: 'then' }), alive: () => true }
+    const s = setup({ request: { processes: alive } })
+    void adviseQuestion(s.request, () => new Promise(() => {}))
+    await Bun.sleep(50)
+    const [outcome] = listAdvice(s.request.runtimeDir).outcomes
+    expect(() => judgeAdvice(s.request.runtimeDir, outcome?.id ?? '', said, alive)).toThrow('still working')
   })
 })
 

@@ -529,6 +529,110 @@ describe('readEscalationPacket', () => {
   })
 })
 
+describe('readEscalationPacket: how the Advisor stands', () => {
+  const STARTED = '2026-12-30T10:00:00.000Z'
+  const ID = `${TASK}-2-abc123`
+  const running = { self: () => ({ pid: 1, startedAt: 'then' }), alive: () => true }
+  const gone = { ...running, alive: () => false }
+
+  /** A pause that holds an accepted question, and the outcome file `over` describes. */
+  function world(over: Record<string, unknown> | string | null) {
+    const root = tempDir()
+    writeRunFile(
+      root,
+      TASK,
+      'pause-state.json',
+      JSON.stringify({
+        task: TASK,
+        round: 2,
+        head: 'abc123',
+        branch: `task/issue-${TASK}`,
+        prNumber: 900,
+        reason: 'escalation',
+        pausedAt: '2026-12-30T00:00:00.000Z',
+        escalationId: ID,
+        acceptedResult: {
+          status: 'needs_ruling',
+          task: TASK,
+          round: 2,
+          head: 'abc123',
+          escalationId: ID,
+          question: 'q',
+          decisions: ['amend_brief'],
+          summary: 's'
+        }
+      })
+    )
+    if (over !== null) {
+      mkdirSync(join(root, 'advisor'), { recursive: true })
+      writeFileSync(
+        join(root, 'advisor', `${ID}.json`),
+        typeof over === 'string'
+          ? over
+          : JSON.stringify({
+              schemaVersion: 1,
+              escalationId: ID,
+              task: TASK,
+              round: 2,
+              head: 'abc123',
+              question: 'digest',
+              startedAt: STARTED,
+              process: { pid: 1, startedAt: 'then' },
+              state: 'done',
+              outcome: null,
+              ...over
+            })
+      )
+    }
+    return root
+  }
+  const actions = (root: string, processes = gone) =>
+    readEscalationPacket(root, TASK, processes)?.permittedNextActions ?? []
+  const asToday = () => actions(world(null))
+
+  it('says at work since when', () => {
+    const lines = actions(world({ state: 'advising' }), running)
+    expect(lines[0]).toBe(`The Advisor is at work on this question since ${STARTED} (outcome ${ID}).`)
+    expect(lines.slice(1)).toEqual(asToday())
+  })
+
+  it('gives a ruling that holds with its id and the command that posts it', () => {
+    const root = world({
+      outcome: {
+        kind: 'ruling',
+        ruling: 'Keep it.',
+        changedFiles: [],
+        citations: [],
+        check: { agent: 'codex', model: 'm', reason: 'seen' }
+      }
+    })
+    const lines = actions(root)
+    expect(lines[0]).toBe(
+      `The Advisor's ruling holds: read it with \`vinaya council show ${ID}\`; to post it: vinaya pr rule 900 --kind answer --file ${join(root, 'advisor', `${ID}.ruling.md`)}`
+    )
+    expect(lines.slice(1)).toEqual(asToday())
+  })
+
+  it('says a person must decide, with the reason', () => {
+    const lines = actions(world({ outcome: { kind: 'person', reason: 'it spends\nmoney', citations: [] } }))
+    expect(lines[0]).toBe(
+      `The Advisor: a person must decide — it spends money (read it with \`vinaya council show ${ID}\`)`
+    )
+  })
+
+  it('reads an outcome at work whose process is gone, or is not named, as ended without an answer', () => {
+    const ended = 'a person must decide — it ended without an answer'
+    expect(actions(world({ state: 'advising' }))[0]).toContain(ended)
+    expect(actions(world({ state: 'advising', process: undefined }), running)[0]).toContain(ended)
+    expect(actions(world({ state: 'advising', process: { pid: 1, startedAt: null } }), running)[0]).toContain(ended)
+  })
+
+  it('reads as today with a file that cannot be read, and with none', () => {
+    expect(actions(world('{ torn'))).toEqual(asToday())
+    expect(asToday().join('\n')).not.toContain('Advisor')
+  })
+})
+
 describe('paginate', () => {
   it('returns everything with no cursor when it fits under the limit', () => {
     expect(paginate([1, 2, 3], undefined, 10)).toEqual({ items: [1, 2, 3], nextCursor: null })

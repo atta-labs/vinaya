@@ -21,7 +21,13 @@ import { z } from 'zod/v4'
 import type { RefusalReceipt } from '../../executing/developer/developer-turn-result'
 import { offersWidenSurface } from '../../executing/developer/developer-turn-result'
 import { type RunWords, runWordsPath } from '../../executing/run-words'
-import { acceptedScopeResultOf, escalationIdFor, type PauseState } from '../../loops/dev-review/driver/pause-resume'
+import {
+  acceptedScopeResultOf,
+  escalationIdFor,
+  escalationPrOf,
+  type PauseState
+} from '../../loops/dev-review/driver/pause-resume'
+import { readProcessStart } from '../../loops/dev-review/run-control/process-start'
 import {
   type ReadOnlySessionAgent,
   type ReadOnlySessionFacts,
@@ -284,13 +290,49 @@ const AdviceRecordSchema = z.object({
   question: z.string(),
   startedAt: z.string().datetime(),
   /** The command that asks, while its sessions work. */
-  process: z.object({ pid: z.number(), startedAt: z.string().nullable() }),
+  process: z.object({ pid: z.number(), startedAt: z.string().nullable() }).optional(),
   state: z.enum(['advising', 'checking', 'done']),
-  outcome: OutcomeSchema.nullable()
+  outcome: OutcomeSchema.nullable(),
+  /** What a person judged, oldest first; the last one counts. */
+  judgements: z
+    .array(
+      z.object({
+        judgement: z.enum(['accepted', 'dismissed']),
+        name: z.string(),
+        reason: z.string(),
+        date: z.string()
+      })
+    )
+    .optional()
 })
 export type AdviceRecord = z.infer<typeof AdviceRecordSchema>
+export type AdviceJudgement = NonNullable<AdviceRecord['judgements']>[number]
 
 export const adviceFolder = (runtimeDir: string): string => join(runtimeDir, ADVICE_FOLDER)
+
+/**
+ * The lock's and the outcome's processes on this computer. A process that exists but whose start time cannot be read
+ * is taken as the one that was named.
+ */
+export const liveLockProcesses: LockProcesses = {
+  self: () => ({ pid: process.pid, startedAt: readProcessStart(process.pid)?.toISOString() ?? null }),
+  alive: ({ pid, startedAt }) => {
+    try {
+      process.kill(pid, 0)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false
+    }
+    const started = readProcessStart(pid)?.toISOString()
+    return startedAt === null || started === undefined || started === startedAt
+  }
+}
+
+/** Whether the command that asks still works; a file that does not name its process and start time reads as ended. */
+export function adviceAtWork(record: AdviceRecord, processes: LockProcesses): boolean {
+  const asking = record.process
+  if (record.state === 'done' || asking === undefined || asking.startedAt === null) return false
+  return processes.alive(asking as LockOwner)
+}
 
 const stagingOf = (file: string): string => `${file}.${process.pid}.tmp`
 
@@ -343,13 +385,113 @@ function startedSince(folder: string, now: Date): number {
     }).length
 }
 
+/** The file a person posts, for the outcome of this id. */
+export const rulingFilePath = (runtimeDir: string, id: string): string =>
+  join(adviceFolder(runtimeDir), `${id}.ruling.md`)
+
 /** Writes the text of a ruling that holds beside its outcome, and returns the file a person posts. */
-export function writeRulingFile(runtimeDir: string, escalationId: string, ruling: string): string {
-  const folder = adviceFolder(runtimeDir)
-  ensureRunDir(folder, runtimeDir)
-  const file = join(folder, `${safeName(escalationId)}.ruling.md`)
+export function writeRulingFile(runtimeDir: string, id: string, ruling: string): string {
+  ensureRunDir(adviceFolder(runtimeDir), runtimeDir)
+  const file = rulingFilePath(runtimeDir, id)
   writeFileSync(file, `${ruling}\n`, { encoding: 'utf8', mode: 0o600 })
   return file
+}
+
+/** A word of a command as a shell takes it. */
+const shellWord = (word: string): string =>
+  /^[A-Za-z0-9_./:-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
+
+/** The command a person runs to post the ruling of `file` as the answer to the pause. */
+export function postRulingCommand(pause: PauseState, file: string): string {
+  // A pause bound to a pull request after it was raised still reads its ruling from the Issue.
+  const pr = escalationPrOf(pause)
+  const command = pr === null ? `vinaya task rule ${pause.task}` : `vinaya pr rule ${pr}`
+  return `${command} --kind answer --file ${shellWord(file)}`
+}
+
+// ── Reading and judging what is kept ────────────────────────────────────────
+
+/** One kept outcome; its id is its file's name. */
+export interface KeptAdvice {
+  id: string
+  record: AdviceRecord
+}
+
+const questionDigest = (accepted: { question: string; summary: string; decisions: readonly string[] }): string =>
+  createHash('sha256')
+    .update(JSON.stringify([accepted.question, accepted.decisions, accepted.summary]))
+    .digest('hex')
+
+/** Where the outcome of the pause's question is, and what is kept there. */
+function outcomeOfQuestion(
+  folder: string,
+  pause: PauseState,
+  digest: string
+): { id: string; file: string; record: AdviceRecord | null } {
+  const at = (id: string) => {
+    const file = join(folder, `${id}.json`)
+    return { id, file, record: readRecord(file) }
+  }
+  const id = safeName(pause.escalationId ?? escalationIdFor(pause.task, pause.round, pause.head))
+  const found = at(id)
+  // With no escalation record, a later pause at the same head has the same id: another question gets its own file.
+  return found.record !== null && pause.escalationId === undefined && found.record.question !== digest
+    ? at(`${id}-${digest.slice(0, 8)}`)
+    : found
+}
+
+/**
+ * The kept outcome of the question the pause holds; `null` when it holds no accepted question or none is kept. Throws
+ * when the file cannot be read. It starts nothing.
+ */
+export function readKeptAdvice(runtimeDir: string, pause: PauseState): KeptAdvice | null {
+  const accepted = acceptedScopeResultOf(pause)
+  if (accepted === null) return null
+  const { id, record } = outcomeOfQuestion(adviceFolder(runtimeDir), pause, questionDigest(accepted))
+  return record === null ? null : { id, record }
+}
+
+/** Every kept outcome, newest first, with the ids of the files that cannot be read. */
+export function listAdvice(runtimeDir: string): { outcomes: KeptAdvice[]; unreadable: string[] } {
+  const folder = adviceFolder(runtimeDir)
+  let names: string[]
+  try {
+    names = readdirSync(folder)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { outcomes: [], unreadable: [] }
+    throw error
+  }
+  const outcomes: KeptAdvice[] = []
+  const unreadable: string[] = []
+  for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
+    const id = name.slice(0, -'.json'.length)
+    try {
+      const record = readRecord(join(folder, name))
+      if (record !== null) outcomes.push({ id, record })
+    } catch {
+      unreadable.push(id)
+    }
+  }
+  outcomes.sort((a, b) => b.record.startedAt.localeCompare(a.record.startedAt))
+  return { outcomes, unreadable }
+}
+
+/** Adds a person's judgement to a kept outcome. Refused while its command still works, which would replace the file. */
+export function judgeAdvice(
+  runtimeDir: string,
+  id: string,
+  judgement: AdviceJudgement,
+  processes: LockProcesses
+): void {
+  const { outcomes, unreadable } = listAdvice(runtimeDir)
+  if (unreadable.includes(id)) throw new Error('its file cannot be read')
+  const kept = outcomes.find((o) => o.id === id)
+  if (kept === undefined) throw new Error('it is not stored')
+  if (adviceAtWork(kept.record, processes)) throw new Error('the command that asks it is still working')
+  replaceRecord(join(adviceFolder(runtimeDir), `${id}.json`), {
+    ...kept.record,
+    judgements: [...(kept.record.judgements ?? []), judgement]
+  })
 }
 
 // ── What is handed over ─────────────────────────────────────────────────────
@@ -549,8 +691,8 @@ export type AdviceResult =
   /** No session started. `failed` when something that should be readable is not. */
   | { kind: 'not_asked'; why: string; failed: boolean }
   /** The kept outcome of an earlier ask; `running` when that command still works. */
-  | { kind: 'kept'; record: AdviceRecord; running: boolean }
-  | { kind: 'asked'; record: AdviceRecord }
+  | { kind: 'kept'; id: string; record: AdviceRecord; running: boolean }
+  | { kind: 'asked'; id: string; record: AdviceRecord }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -567,22 +709,15 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
   if (accepted === null) return not('the pause holds no accepted question')
 
   const escalationId = pause.escalationId ?? escalationIdFor(pause.task, pause.round, pause.head)
-  const digest = createHash('sha256')
-    .update(JSON.stringify([accepted.question, accepted.decisions, accepted.summary]))
-    .digest('hex')
+  const digest = questionDigest(accepted)
   const folder = adviceFolder(runtimeDir)
-  let file = join(folder, `${safeName(escalationId)}.json`)
+  const { id, file, record: existing } = outcomeOfQuestion(folder, pause, digest)
   const kept = (record: AdviceRecord): AdviceResult => ({
     kind: 'kept',
+    id,
     record,
-    running: record.state !== 'done' && request.processes.alive(record.process as LockOwner)
+    running: adviceAtWork(record, request.processes)
   })
-  let existing = readRecord(file)
-  // With no escalation record, a later pause at the same head has the same id: another question gets its own file.
-  if (existing !== null && pause.escalationId === undefined && existing.question !== digest) {
-    file = join(folder, `${safeName(escalationId)}-${digest.slice(0, 8)}.json`)
-    existing = readRecord(file)
-  }
   if (existing !== null) return kept(existing)
 
   let setting: AdvisorSetting | undefined
@@ -643,8 +778,16 @@ export async function adviseQuestion(request: AdviseRequest, launch: AdviseLaunc
         ? { ...record.outcome, reason: 'provider_error', detail: errorText(error) }
         : { kind: 'no_answer', reason: 'provider_error', detail: errorText(error) }
   }
+  // Written before the outcome says it is done, so that whoever reads it finds the file to post.
+  if (outcome.kind === 'ruling') {
+    try {
+      writeRulingFile(runtimeDir, id, outcome.ruling)
+    } catch {
+      // The command writes it again and says why it cannot; the outcome is kept either way.
+    }
+  }
   keep('done', outcome)
-  return { kind: 'asked', record }
+  return { kind: 'asked', id, record }
 }
 
 /** The Advisor's session and, for a ruling that passes the checks, the checker's. */

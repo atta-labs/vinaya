@@ -318,6 +318,7 @@ import {
   answersPause,
   PAUSE_REASON_PROFILE,
   pauseStatePath,
+  acceptedScopeResultOf,
   readPauseState,
   askAboutUnretriedPause,
   writeEscalationRecord,
@@ -2135,12 +2136,10 @@ export function nextInvestigationEntry(repoRoot: string, env: NodeJS.ProcessEnv)
   return fromSourceCheckout ? join(repoRoot, 'apps', 'cli', 'src', 'index.ts') : cliEntryFor()
 }
 
-/**
- * The live start of `vinaya council next`: the default branch's `council.automatic` is asked first, and only when it
- * is set is the command started, detached and never waited for. A setting that cannot be read starts nothing. Whether
- * an investigation is due is the command's own decision.
- */
-export function liveNextInvestigation(input: {
+/** The file in the runtime folder that takes everything the started Advisor prints. */
+export const ADVISOR_OUTPUT = 'council-advise.log'
+
+interface CouncilStartInput {
   repoRoot: string
   runtimeDir: string
   /** `owner/repo`; `null` leaves the default branch unreadable. */
@@ -2149,7 +2148,29 @@ export function liveNextInvestigation(input: {
   fetchConfig?: () => string
   env?: NodeJS.ProcessEnv
   spawn?: typeof spawnProcess
-}): () => NextInvestigationStart {
+}
+
+/**
+ * The live start of `vinaya council next`: the default branch's `council.automatic` is asked first, and only when it
+ * is set is the command started, detached and never waited for. A setting that cannot be read starts nothing. Whether
+ * an investigation is due is the command's own decision.
+ */
+export function liveNextInvestigation(input: CouncilStartInput): () => NextInvestigationStart {
+  return liveCouncilStart(input, { setting: 'automatic', args: ['next'], output: NEXT_INVESTIGATION_OUTPUT })
+}
+
+/**
+ * The live start of `vinaya council advise` for one task, under `council.advisor`, in the same way. Whether the
+ * question was asked already is the command's own decision.
+ */
+export function liveAdvisor(input: CouncilStartInput & { task: number }): () => NextInvestigationStart {
+  return liveCouncilStart(input, { setting: 'advisor', args: ['advise', String(input.task)], output: ADVISOR_OUTPUT })
+}
+
+function liveCouncilStart(
+  input: CouncilStartInput,
+  command: { setting: 'automatic' | 'advisor'; args: string[]; output: string }
+): () => NextInvestigationStart {
   const fetchConfig =
     input.fetchConfig ??
     (() => {
@@ -2163,17 +2184,17 @@ export function liveNextInvestigation(input: {
     })
   return () => {
     try {
-      if (loadTrustAnchorConfigStrict(fetchConfig)?.council?.automatic === undefined) return { kind: 'off' }
+      if (loadTrustAnchorConfigStrict(fetchConfig)?.council?.[command.setting] === undefined) return { kind: 'off' }
     } catch {
       return { kind: 'off' }
     }
     try {
       const env = input.env ?? process.env
-      const output = openSync(join(input.runtimeDir, NEXT_INVESTIGATION_OUTPUT), 'a')
+      const output = openSync(join(input.runtimeDir, command.output), 'a')
       try {
         const child = (input.spawn ?? spawnProcess)(
           process.execPath,
-          [nextInvestigationEntry(input.repoRoot, env), 'council', 'next'],
+          [nextInvestigationEntry(input.repoRoot, env), 'council', ...command.args],
           {
             cwd: input.repoRoot,
             detached: true,
@@ -2198,24 +2219,40 @@ export function liveNextInvestigation(input: {
 
 /** Asks for the next investigation and says in the run's log what became of a start. Never throws. */
 function askForNextInvestigation(options: EngineRunOptions, logPath: string): void {
-  if (options.trial !== undefined || options.nextInvestigation === undefined) return
+  askCouncil(options, logPath, options.nextInvestigation, 'the next investigation', NEXT_INVESTIGATION_OUTPUT)
+}
+
+/** Asks the Advisor, only for a pause that holds the Developer's accepted question. Never throws. */
+function askForAdvice(options: EngineRunOptions, logPath: string, held: PauseState | null): void {
+  if (held === null || acceptedScopeResultOf(held) === null) return
+  askCouncil(options, logPath, options.advisor, 'the Advisor', ADVISOR_OUTPUT)
+}
+
+/** One start of a council command: none for an evaluation trial, and one line of the run's log for what became of it. */
+function askCouncil(
+  options: EngineRunOptions,
+  logPath: string,
+  ask: (() => NextInvestigationStart) | undefined,
+  what: string,
+  output: string
+): void {
+  if (options.trial !== undefined || ask === undefined) return
   try {
     let start: NextInvestigationStart
     try {
-      start = options.nextInvestigation()
+      start = ask()
     } catch (error) {
       start = { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
     }
-    if (start.kind === 'started')
+    if (start.kind === 'started') appendDriverLine(logPath, `Started ${what}; its output is in ${output}.`, 'done')
+    else if (start.kind === 'failed')
       appendDriverLine(
         logPath,
-        `Started the next investigation; its output is in ${NEXT_INVESTIGATION_OUTPUT}.`,
-        'done'
+        `${what[0]?.toUpperCase()}${what.slice(1)} could not be started: ${start.reason}`,
+        'failed'
       )
-    else if (start.kind === 'failed')
-      appendDriverLine(logPath, `The next investigation could not be started: ${start.reason}`, 'failed')
   } catch {
-    // The next investigation is never a reason to fail the run.
+    // A council command is never a reason to fail the run.
   }
 }
 
@@ -2270,6 +2307,11 @@ export interface EngineRunOptions {
    * or a shadow run. Only the live run supplies it.
    */
   nextInvestigation?: () => NextInvestigationStart
+  /**
+   * Starts the Advisor, asked only as the run begins to wait on a pause that holds the Developer's accepted question,
+   * and never for an evaluation trial or a shadow run. Only the live run supplies it.
+   */
+  advisor?: () => NextInvestigationStart
   /** Whether the pull request a held verdict would publish is in conflict; the live forge read unless a test supplies its own. */
   heldPullRequestConflicts?: () => Promise<boolean>
   /** Reads a checkpoint's recorded agent before a resume; the checkpoint's own provenance unless a test supplies its own. */
@@ -3897,6 +3939,8 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
       options.onRunHalted?.()
       askForNextInvestigation(options, logPath)
       const held = readPauseState(options.runtimeDir, args.task)
+      // Started before the wait and never waited for: a ruling is acted on as soon as it is there.
+      askForAdvice(options, logPath, held)
       if (!isSelfResumingPauseDetail(held?.detail))
         narrate('the run is halted; watching for a newer ruling or a cancel')
       const heldReason = held?.reason
@@ -6426,7 +6470,8 @@ async function runLive(
     },
     beginDeveloperTurn: liveContext.beginTurn,
     completeDeveloperTurn: liveContext.completeTurn,
-    nextInvestigation: liveNextInvestigation({ repoRoot, runtimeDir, repository })
+    nextInvestigation: liveNextInvestigation({ repoRoot, runtimeDir, repository }),
+    advisor: liveAdvisor({ repoRoot, runtimeDir, repository, task: args.task })
   })
   // The handoff's escalation record logs through the default sink, which nothing else drains.
   await drainLogSink()
@@ -6456,6 +6501,7 @@ export async function runShadowEngine(
   const result = await runEngine({
     ...run,
     nextInvestigation: undefined,
+    advisor: undefined,
     devToolsContext: shadowDevToolContext(run.devToolsContext, recorder),
     handoffDeps: shadowHandoffDeps(run.handoffDeps ?? liveHandoffDeps(() => {}), recorder),
     hostKey: run.hostKey ?? `engine-shadow-${run.args.task}`
