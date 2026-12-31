@@ -1115,12 +1115,14 @@ export function personalFileKeys(path: string): string[] {
 
 const isLocalStopKey = (key: string): boolean => (LOCAL_STOP_KEYS as readonly string[]).includes(key)
 
-function holdsOnlyStops(path: string): boolean {
+/** How much of the file can act as a stop. One that cannot be parsed counts as both stops, so as some. */
+function stopsIn(path: string): 'none' | 'some' | 'only' {
   try {
     const keys = personalFileKeys(path)
-    return keys.length > 0 && keys.every(isLocalStopKey)
+    if (keys.length > 0 && keys.every(isLocalStopKey)) return 'only'
+    return keys.some((key) => isLocalStopKey(key) || key === 'planning') ? 'some' : 'none'
   } catch {
-    return false
+    return 'some'
   }
 }
 
@@ -1192,7 +1194,9 @@ export function resolveLocalPacingOverride(cwd: string = process.cwd(), team?: T
           : null
     if (unused) {
       // A file that only holds stops is used wherever it is: the line would say the opposite.
-      if (!holdsOnlyStops(found.path)) sayPersonalLine(`${found.path} is not used: ${unused}.`, team.quiet)
+      const stops = stopsIn(found.path)
+      const what = stops === 'none' ? `${found.path} is` : `The limits in ${found.path} are`
+      if (stops !== 'only') sayPersonalLine(`${what} not used: ${unused}.`, team.quiet)
       return null
     }
     const hardSettings = team.hardSettings ?? []

@@ -436,6 +436,12 @@ describe('the stops a personal file adds', () => {
     })
   }
 
+  it('calls only the limits unused when the same file also holds a stop', () => {
+    writeLocal({ factoryMode: false, reviewPolicy: { maxRounds: 9 } })
+    const lines = errorLines(() => expect(runPolicy(team, worktree).maxRounds).toBe(3))
+    expect(lines).toEqual([`⚠ The limits in ${file()} are not used: this command runs in a linked worktree.`])
+  })
+
   it('leaves the pacing reader silent about them for a run, and vinaya doctor names them', async () => {
     writeLocal({ factoryMode: false, reviewPolicy: { maxRounds: 5 } })
     expect(errorLines(() => expect(runPolicy(team).maxRounds).toBe(5))).toEqual([])

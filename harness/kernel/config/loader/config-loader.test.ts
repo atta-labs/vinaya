@@ -257,6 +257,28 @@ describe('a personal file whose every doubt is a stop', () => {
     }
   })
 
+  test('without git, no file is no stop and a file is one', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'stop-file-nogit-')))
+    const path = process.env.PATH
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root, stdio: 'pipe' })
+      const linked = join(root, 'linked')
+      mkdirSync(join(root, '.git', 'worktrees', 'linked'), { recursive: true })
+      mkdirSync(linked)
+      writeFileSync(join(linked, '.git'), `gitdir: ${join(root, '.git', 'worktrees', 'linked')}\n`)
+      writeFileSync(join(root, '.git', 'worktrees', 'linked', 'commondir'), '../..\n')
+      process.env.PATH = '/nonexistent-dir-for-this-test'
+      expect(readStopFile(NAME, root)).toBeNull()
+      expect(readStopFile(NAME, linked)).toBeNull()
+      writeFileSync(join(root, NAME), '{"factoryMode":false}')
+      for (const cwd of [root, linked])
+        expect(readStopFile(NAME, cwd)).toMatchObject({ path: join(root, NAME), unusable: expect.any(String) })
+    } finally {
+      process.env.PATH = path
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test('has no place outside a repository or in one without a primary checkout', () => {
     const bare = realpathSync(mkdtempSync(join(tmpdir(), 'stop-file-bare-')))
     try {

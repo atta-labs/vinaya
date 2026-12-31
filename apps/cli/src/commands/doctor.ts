@@ -1280,21 +1280,18 @@ export async function diagnoseLocalOverride(
       return held ? [warn('local-override', held.trim())] : []
     }
     const { path } = found
+    // A stop holds where the limits do not, so then only the limits are called unused.
+    const unused = (held: string) => (held ? `The limits in ${path} are not used` : `${path} is not used`)
     if (found.linkedWorktree) {
-      return [
-        info('local-override', `${path} is not used: this command runs in a linked worktree.${await heldStops()}`)
-      ]
+      const held = await heldStops()
+      return [info('local-override', `${unused(held)}: this command runs in a linked worktree.${held}`)]
     }
     if (found.tracked) {
       const listed = personalFileKeys(path)
         .map((key) => `${key} (a file git tracks)`)
         .join('; ')
-      return [
-        info(
-          'local-override',
-          `${path} is not used: git tracks it. Not used: ${listed || 'nothing'}.${await heldStops()}`
-        )
-      ]
+      const held = await heldStops()
+      return [info('local-override', `${unused(held)}: git tracks it. Not used: ${listed || 'nothing'}.${held}`)]
     }
     const keys = personalFileKeys(path)
     const read = await readBranch()
