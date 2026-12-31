@@ -23,8 +23,11 @@ import { execFileSync } from 'node:child_process'
 
 import { formatTokensLine } from '../../tools/pr-report/tokens/report-tokens'
 import { retrospectiveLines, retrospectiveOf, type Retrospective, type RetrospectiveLog } from '../retrospective'
-import { resolveNewestFrozenBrief } from '../../tools/task-contract/brief-validation'
+import { headerRegion, readRepairsLine, resolveNewestFrozenBrief } from '../../tools/task-contract/brief-validation'
 import { trancheLabel, trancheSlugOf } from '../../tools/task-contract/forge/labels'
+import { hasObjectivesHeading } from '../../tools/task-contract/objectives'
+import { isPrincipal } from '../../tools/task-contract/waiver-label'
+import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue'
 import { REGION_PREFIXES } from '../../tools/legacy-markers'
 import {
@@ -200,7 +203,7 @@ export function renderArchiveTokensLine(
   return { line: formatTokensLine({ phase, role, summary: capability.summary }), dangling: null }
 }
 
-function sh(args: string[], input?: string): string {
+function sh(args: string[], input?: string, maxBuffer?: number): string {
   // `env: process.env` explicit rather than relying on execFileSync's own
   // default: measured live under Bun, an omitted `env` resolves `PATH`
   // against a snapshot taken at process start, so a test that mutates
@@ -209,11 +212,16 @@ function sh(args: string[], input?: string): string {
   // module-level mocking is rejected repo-wide) silently falls through to
   // the real binary. Passing it explicitly is also just Node's own
   // documented default made real under this runtime.
-  return execFileSync(args[0] as string, args.slice(1), { encoding: 'utf8', input, env: process.env }).trim()
+  return execFileSync(args[0] as string, args.slice(1), {
+    encoding: 'utf8',
+    input,
+    env: process.env,
+    ...(maxBuffer === undefined ? {} : { maxBuffer })
+  }).trim()
 }
 
-function shJson<T>(args: string[]): T {
-  return JSON.parse(sh(args)) as T
+function shJson<T>(args: string[], maxBuffer?: number): T {
+  return JSON.parse(sh(args, undefined, maxBuffer)) as T
 }
 
 type AssociatedPr = { number: number }
@@ -324,6 +332,137 @@ function readBriefCommentUrl(issue: number, repoFlag: string, principals: string
   }
 }
 
+/** An Issue as the code host's REST API gives it, on its own and inside a timeline event. */
+type ForgeIssue = {
+  number: number
+  state: string
+  state_reason?: string | null
+  body: string | null
+  user: { login?: string } | null
+  labels: Array<string | { name?: string }>
+  pull_request?: unknown
+  repository_url?: string
+}
+
+type TimelineEvent = { event?: string; source?: { issue?: ForgeIssue } }
+
+/** Each timeline event carries a whole Issue, so one page is far larger than the child-process default buffer. */
+const TIMELINE_MAX_BUFFER = 256 * 1024 * 1024
+
+/** A tranche label, or a `**Tier:**` header line with a `## Objectives` section. */
+function isTaskIssue(issue: ForgeIssue): boolean {
+  if (issue.labels.some((l) => trancheSlugOf((typeof l === 'string' ? l : l.name) ?? '') !== null)) return true
+  const body = issue.body ?? ''
+  return /^[ \t]*(?:\*\*)?Tier[ \t]*(?:\*\*)?[ \t]*:/im.test(headerRegion(maskCode(body))) && hasObjectivesHeading(body)
+}
+
+/** A task Issue a configured Principal wrote — the only kind whose `**Repairs:**` line counts. */
+function isPrincipalTaskIssue(issue: ForgeIssue, principals: string[]): boolean {
+  return !issue.pull_request && isPrincipal(issue.user?.login ?? null, principals) && isTaskIssue(issue)
+}
+
+function readForgeIssue(repoFlag: string, number: number): ForgeIssue {
+  const issue = shJson<ForgeIssue>(['gh', 'api', `repos/${repoFlag}/issues/${number}`])
+  if (typeof issue?.state !== 'string' || !Array.isArray(issue.labels)) {
+    throw new Error(`Issue #${number} was not read: the answer is no Issue.`)
+  }
+  return issue
+}
+
+/**
+ * The task Issues of this repository that name `report` on their `**Repairs:**`
+ * line, found through the report's timeline, page by page: a mention leaves a
+ * `cross-referenced` event that carries the mentioning Issue whole. The code
+ * host's search lags behind a merge, so it is not used.
+ */
+function fetchRepairTasks(repoFlag: string, report: number, principals: string[]): ForgeIssue[] {
+  const own = `/repos/${repoFlag}`.toLowerCase()
+  const tasks = new Map<number, ForgeIssue>()
+  for (let page = 1; page <= ISSUES_MAX_PAGES; page++) {
+    const batch = shJson<TimelineEvent[]>(
+      ['gh', 'api', `repos/${repoFlag}/issues/${report}/timeline?per_page=${ISSUES_PER_PAGE}&page=${page}`],
+      TIMELINE_MAX_BUFFER
+    )
+    if (!Array.isArray(batch)) throw new Error(`the timeline of Issue #${report} was not read: the answer is no list.`)
+    for (const { event, source } of batch) {
+      const issue = event === 'cross-referenced' ? source?.issue : undefined
+      if (!issue?.repository_url?.toLowerCase().endsWith(own)) continue
+      if (!isPrincipalTaskIssue(issue, principals)) continue
+      if (readRepairsLine(issue.body ?? '').numbers.includes(report)) tasks.set(issue.number, issue)
+    }
+    if (batch.length < ISSUES_PER_PAGE) return [...tasks.values()]
+  }
+  throw new Error(`the timeline of Issue #${report} did not end within ${ISSUES_MAX_PAGES} pages.`)
+}
+
+/**
+ * Closes one reported Issue when every task Issue naming it is done; `merged`
+ * counts as done whatever its state. Returns what happened to it, for the job's log.
+ */
+function closeRepairedReport(repoFlag: string, report: number, merged: number, principals: string[]): string {
+  const target = readForgeIssue(repoFlag, report)
+  if (target.pull_request) return 'is a pull request — left alone.'
+  if (isTaskIssue(target)) return 'is a task Issue — left alone.'
+  if (target.state === 'closed') return 'is already closed — nothing changed.'
+
+  const waiting = fetchRepairTasks(repoFlag, report, principals)
+    .filter((t) => t.number !== merged && !(t.state === 'closed' && t.state_reason === 'completed'))
+    .map((t) => {
+      if (t.state !== 'closed') return `task Issue #${t.number} is open`
+      return `task Issue #${t.number} was closed as ${(t.state_reason ?? 'unstated').replace('_', ' ')}`
+    })
+  if (waiting.length > 0) return `left open — ${waiting.join('; ')}.`
+
+  sh(['gh', 'issue', 'close', String(report), '-R', repoFlag, '--reason', 'completed'])
+  return 'closed as completed — every task Issue that names it is done.'
+}
+
+/**
+ * The post-merge job's last step: closes what the merged task's Issue says it
+ * repairs. The line is read from the Issue, never from the pull request, whose
+ * text a Developer writes. Returns the exit code: a failed read or close of
+ * one report still lets the others be looked at, and ends the job as failed.
+ */
+function closeRepairedReports(repoFlag: string, merged: number | null, deps: ArchiveDeps): number {
+  if (merged === null) return 0
+  const failed = (what: string, err: unknown) =>
+    console.error(`[vinaya-archive] FAILED — ${what}: ${err instanceof Error ? err.message : String(err)}`)
+
+  let principals: string[]
+  let reports: number[]
+  try {
+    const task = readForgeIssue(repoFlag, merged)
+    const line = readRepairsLine(task.body ?? '')
+    if (line.error !== null) {
+      process.stdout.write(`[vinaya-archive] Issue #${merged}: ${line.error} No reported Issue is closed from it.\n`)
+    }
+    if (line.numbers.length === 0) return 0
+    principals = deps.principalAllowlist()
+    if (!isPrincipalTaskIssue(task, principals)) {
+      process.stdout.write(
+        `[vinaya-archive] Issue #${merged} is no task Issue a configured Principal wrote — its \`**Repairs:**\` line is ignored.\n`
+      )
+      return 0
+    }
+    reports = line.numbers.filter((n) => n !== merged)
+  } catch (err) {
+    failed(`the reported Issues of task Issue #${merged} were not read`, err)
+    return 1
+  }
+
+  let exit = 0
+  for (const report of reports) {
+    try {
+      const outcome = closeRepairedReport(repoFlag, report, merged, principals)
+      process.stdout.write(`[vinaya-archive] reported Issue #${report} ${outcome}\n`)
+    } catch (err) {
+      failed(`reported Issue #${report} was not looked after`, err)
+      exit = 1
+    }
+  }
+  return exit
+}
+
 export async function runArchive(args: string[], deps: ArchiveDeps): Promise<number> {
   if (ring2AsyncAuditsDisabled()) {
     process.stdout.write('[vinaya-archive] rings.ring2_asyncAudits is `false` — skipping, nothing changed.\n')
@@ -409,7 +548,8 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
   const comments = pr.comments.map((c) => c.body)
   if (hasProvenance(comments)) {
     process.stdout.write(`[vinaya-archive] provenance already present on PR #${pr.number} — skip (idempotent).\n`)
-    return 0
+    // A run that failed after posting the record left the reports open; only this step repairs that.
+    return closeRepairedReports(repoFlag, mergedIssue, deps)
   }
 
   // Frozen-brief resolution is a trust decision: resolve the Principal list
@@ -481,6 +621,9 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
   } else {
     process.stdout.write('[vinaya-archive] no Issue to close — Closes #N absent from PR body.\n')
   }
+
+  const reports = closeRepairedReports(repoFlag, mergedIssue, deps)
+  if (reports !== 0) return reports
 
   process.stdout.write('[vinaya-archive] PASS.\n')
   return 0

@@ -41,6 +41,7 @@ const FILL: Record<string, string> = {
   TYPE: 'feat',
   AGENT: 'claude',
   MODEL: 'sonnet',
+  REPAIRS: '#12, #34',
   OBJECTIVE: 'The greeting names the caller it was asked to greet.',
   'SECOND OBJECTIVE': 'An empty caller name is answered with the generic greeting.',
   SOURCE: DOC_SOURCE,
@@ -155,6 +156,10 @@ describe('the Issue-rationale template, filled as written, passes the Issue gate
 
   it('the filled body passes every Issue gate check', () => {
     expect(gate(filled).map((e) => e.message)).toEqual([])
+  })
+
+  it('the filled header holds the Repairs line', () => {
+    expect(filled).toContain('\n**Repairs:** #12, #34\n')
   })
 
   it('the filled Boundary pins a real file, as the brief render requires', () => {

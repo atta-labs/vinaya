@@ -123,6 +123,7 @@ import {
   headerRegion,
   isBriefShaped,
   isTaskBranch,
+  readRepairsLine,
   resolveNewestFrozenBrief
 } from '../brief-validation'
 import type { GateCutovers } from '../gate-cutovers'
@@ -1954,7 +1955,14 @@ function checkIssueAgentAndModel(body: string): string[] {
   return []
 }
 
+function checkIssueRepairs(body: string): string[] {
+  const { error } = readRepairsLine(body)
+  return error === null ? [] : [`issue-validation ${error}`]
+}
+
 const ISSUE_CONTENT_RECOVERY = {
+  repairsLine:
+    'Write one header line holding only the repaired Issues, such as `**Repairs:** #12, #34`, or delete the line, then re-run `{cmd}`.',
   agentAndModel: 'Correct the named header line or omit the optional selection, then re-run `{cmd}`.',
   knownIssueSections:
     'Delete the section named above from the Issue body, or rename it to a known section — content the Developer needs belongs in a rationale field, or in an in-repository source listed under `## Documentation`. Then re-run `{cmd}`.',
@@ -2120,6 +2128,7 @@ export type IssueContentInput = {
 const LIGHT_ISSUE_CONTENT_KINDS: ReadonlySet<keyof typeof ISSUE_CONTENT_RECOVERY> = new Set([
   'projectsRegistered',
   'agentAndModel',
+  'repairsLine',
   'noBriefContent',
   'knownIssueSections',
   'issueSummary',
@@ -2192,6 +2201,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
       'projectsRegistered'
     ],
     [checkIssueAgentAndModel(input.body), 'agentAndModel'],
+    [checkIssueRepairs(input.body), 'repairsLine'],
     [checkNoBriefContent(input.body).errors, 'noBriefContent'],
     [checkKnownIssueSections(input.body).errors, 'knownIssueSections'],
     [checkIssueSummary(input.body).errors, 'issueSummary'],
