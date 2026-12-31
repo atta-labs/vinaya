@@ -94,7 +94,7 @@ test('status uses the default branch policy and shows the listed part, file and 
   )
   deps.readPrincipals = () => []
   deps.readPublishedHead = () => head
-  deps.readChangedFiles = () => [changedFile]
+  deps.readChangedFiles = () => ({ baseOid: head, files: [changedFile] })
   deps.readReading = () => ({
     number: 11,
     branch: `task/${tranche}/1`,

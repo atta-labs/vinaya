@@ -379,7 +379,11 @@ describe('batch fault scenarios', () => {
             ...w.mergeDeps,
             readReading: () => cleanReading({ branch: `task/${tranche}/${task.id}`, baseRef: 'main' }),
             readRiskyChanges: () => [{ name: 'Billing', paths: ['payments'], person: 'octocat' }],
-            readChangedFiles: () => (task.id === '1' ? ['payments/charge.ts'] : ['invoice.ts'])
+            readChangedFiles: () => ({
+              baseOid: HEAD,
+              files: task.id === '1' ? ['payments/charge.ts'] : ['invoice.ts']
+            }),
+            readPrBase: () => ({ ref: 'main', oid: HEAD })
           },
           tranche,
           task,

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { sha256Hex } from '@harness/kernel/effects/effects.js'
+import type { BatchScope } from '@harness/kernel/run-paths'
 import {
   type PersonAnsweredRecord,
   type PersonAskedRecord,
@@ -8,12 +9,7 @@ import {
   writePersonAnswered,
   writePersonAsked
 } from '@harness/kernel/log/outside-log.js'
-import {
-  markedCommentBody,
-  postMarkedCommentOrThrow,
-  reconcileGhComment
-} from '@harness/workflow/tools/task-contract/forge/forge-write'
-import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
+import { markedCommentBody, postMarkedCommentOrThrow } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import type { MergeStepOutcome, RiskyTouch } from './batch-merge'
 import type { BatchTask } from './batch-record'
@@ -21,8 +17,8 @@ import { sanitizeForgeText } from './pr-facts'
 
 /**
  * Tells a person that an approved change does not merge: one comment on the pull request and one question in the Log,
- * after the same reasons have stood at the same head for long enough. It only reads the merge step's outcomes and
- * never changes one. What it knows lives in memory; a restarted process finds its own comment and repeats nothing.
+ * after the same reasons have stood at the same head for long enough. Listed changes get a request to merge.
+ * What it knows lives in memory; a restarted process finds its own comment and repeats nothing.
  */
 
 /** The first line of the comment. It reads as no verdict, ruling or pause. */
@@ -51,16 +47,22 @@ export type MergeNoticeSeen = {
   refusedHead?: string
   /** Resolve paths only if a comment about another wait is about to be posted. */
   readRisk?: () => RiskyTouch[] | null
+  principals?: readonly string[]
 }
 
-export type MergeWaitNotice = (seen: MergeNoticeSeen) => void
+export type MergeWaitNotice = (seen: MergeNoticeSeen) => void | 'changed_files_unreadable'
 
 export type MergeWaitNoticeDeps = {
   now: () => number
   /** Whether the pull request already holds exactly this comment; `unknown` when the comments cannot be read. */
-  findComment: (pr: number, marker: string, body: string) => 'there' | 'absent' | 'unknown'
+  findComment: (
+    pr: number,
+    marker: string,
+    body: string,
+    principals?: readonly string[]
+  ) => 'there' | 'absent' | 'unknown'
   /** Find a request to the same person at this head, even if the list or other wait has changed. */
-  findRiskyComment?: (pr: number, marker: string) => 'there' | 'absent' | 'unknown'
+  findRiskyComment?: (pr: number, marker: string, principals?: readonly string[]) => 'there' | 'absent' | 'unknown'
   postComment: (pr: number, marker: string, body: string) => void
   askPerson: (record: PersonAskedRecord, scope: RecordScope) => void
   answerPerson: (record: PersonAnsweredRecord, scope: RecordScope) => void
@@ -70,27 +72,17 @@ export type MergeWaitNoticeDeps = {
 /** The longest one `gh` call of the notice may hold the merge step. */
 const GH_TIMEOUT_MS = 20_000
 
-export function defaultMergeWaitNoticeDeps(timeoutMs: number = GH_TIMEOUT_MS): MergeWaitNoticeDeps {
-  return {
-    now: Date.now,
-    findComment: (pr, marker, body) => {
-      const found = reconcileGhComment(
-        'pr',
-        String(pr),
-        timeoutMs
-      )({
-        operation: 'pr-comment',
-        target: `pr:${pr}`,
-        inputVersion: 0,
-        payloadDigest: sha256Hex(markedCommentBody(marker, body))
-      })
-      if (found.outcome === 'confirmed') return 'there'
-      return found.outcome === 'absent' ? 'absent' : 'unknown'
-    },
-    findRiskyComment: (pr, marker) => {
-      const raw = execFileSync('gh', ['pr', 'view', String(pr), '--json', 'comments'], {
+export function defaultMergeWaitNoticeDeps(
+  repo: BatchScope['repo'],
+  timeoutMs: number = GH_TIMEOUT_MS
+): MergeWaitNoticeDeps {
+  const ref = (pr: number) => `https://github.com/${repo.owner}/${repo.repo}/pull/${pr}`
+  const find = (pr: number, principals: readonly string[], matches: (body: string) => boolean) => {
+    try {
+      const raw = execFileSync('gh', ['pr', 'view', ref(pr), '--json', 'comments'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
+        env: process.env,
         maxBuffer: 64 * 1024 * 1024,
         timeout: timeoutMs
       })
@@ -101,17 +93,26 @@ export function defaultMergeWaitNoticeDeps(timeoutMs: number = GH_TIMEOUT_MS): M
           author?: { login?: string } | null
         }[]
       }
-      const principals = resolveTrustedPrincipals()
+      const trusted = [...principals]
       return comments.some(
         (comment) =>
-          comment.body.split('\n', 1)[0] === marker &&
-          (comment.viewerDidAuthor === true || isPrincipal(comment.author?.login ?? null, principals))
+          matches(comment.body) &&
+          (comment.viewerDidAuthor === true || isPrincipal(comment.author?.login ?? null, trusted))
       )
         ? 'there'
         : 'absent'
-    },
+    } catch {
+      return 'unknown'
+    }
+  }
+  return {
+    now: Date.now,
+    findComment: (pr, marker, body, principals = []) =>
+      find(pr, principals, (text) => text === markedCommentBody(marker, body)),
+    findRiskyComment: (pr, marker, principals = []) =>
+      find(pr, principals, (body) => body.split('\n', 1)[0] === marker),
     postComment: (pr, marker, body) => {
-      postMarkedCommentOrThrow('pr', String(pr), marker, body, timeoutMs)
+      postMarkedCommentOrThrow('pr', ref(pr), marker, body, timeoutMs)
     },
     askPerson: writePersonAsked,
     answerPerson: writePersonAnswered,
@@ -198,7 +199,7 @@ function readingOf({ outcome, refusedHead }: MergeNoticeSeen): Reading | 'gone' 
   }
 }
 
-export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWaitNoticeDeps()): MergeWaitNotice {
+export function createMergeWaitNotice(deps: MergeWaitNoticeDeps): MergeWaitNotice {
   const waits = new Map<number, Wait>()
   const riskyTold = new Map<number, { head: string; people: Set<string> }>()
 
@@ -231,7 +232,13 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWa
     )
   }
 
-  const tellRisky = (pr: number, head: string, touches: readonly RiskyTouch[], reasons: readonly string[]): boolean => {
+  const tellRisky = (
+    seen: MergeNoticeSeen,
+    head: string,
+    touches: readonly RiskyTouch[],
+    reasons: readonly string[]
+  ): boolean => {
+    const { pr, principals } = seen
     let told = riskyTold.get(pr)
     if (told?.head !== head) {
       told = { head, people: new Set() }
@@ -258,7 +265,9 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWa
           : [])
       ].join('\n')
       const done = attempt('the request to merge could not be written', pr, () => {
-        const found = deps.findRiskyComment ? deps.findRiskyComment(pr, marker) : deps.findComment(pr, marker, body)
+        const found = deps.findRiskyComment
+          ? deps.findRiskyComment(pr, marker, principals)
+          : deps.findComment(pr, marker, body, principals)
         if (found === 'unknown') return
         if (found === 'absent') deps.postComment(pr, marker, body)
         told.people.add(person)
@@ -268,18 +277,27 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWa
     return complete
   }
 
-  const tell = (seen: MergeNoticeSeen, wait: Wait, head: string, reasons: readonly string[]): void => {
+  const tell = (
+    seen: MergeNoticeSeen,
+    wait: Wait,
+    head: string,
+    reasons: readonly string[]
+  ): ReturnType<MergeWaitNotice> => {
     const { pr, task } = seen
     const touches = seen.readRisk ? seen.readRisk() : []
-    if (touches === null) return
+    if (touches === null) return 'changed_files_unreadable'
     if (touches.length > 0) {
-      wait.told = tellRisky(pr, head, touches, reasons)
+      wait.told = tellRisky(seen, head, touches, reasons)
       return
     }
     const body = mergeWaitComment(head, reasons)
     let found: ReturnType<MergeWaitNoticeDeps['findComment']> = 'unknown'
     if (
-      !attempt('the comments could not be read', pr, () => (found = deps.findComment(pr, MERGE_WAIT_MARKER, body))) ||
+      !attempt(
+        'the comments could not be read',
+        pr,
+        () => (found = deps.findComment(pr, MERGE_WAIT_MARKER, body, seen.principals))
+      ) ||
       found === 'unknown'
     )
       return
@@ -320,7 +338,7 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWa
     if (!seen.held && outcome.kind === 'ready_to_merge' && outcome.riskyTouches) {
       if (wait) answer(pr, wait, 'changed')
       waits.delete(pr)
-      tellRisky(pr, outcome.head, outcome.riskyTouches, [])
+      tellRisky(seen, outcome.head, outcome.riskyTouches, [])
       return
     }
     const reading = seen.held ? 'unknown' : readingOf(seen)
@@ -362,6 +380,6 @@ export function createMergeWaitNotice(deps: MergeWaitNoticeDeps = defaultMergeWa
       current.readAt = now
     }
     const limit = reading.unfinished ? MERGE_WAIT_UNFINISHED_LIMIT_MS : MERGE_WAIT_LIMIT_MS
-    if (!current.told && current.waitedMs >= limit) tell(seen, current, reading.head, reasons)
+    if (!current.told && current.waitedMs >= limit) return tell(seen, current, reading.head, reasons)
   }
 }

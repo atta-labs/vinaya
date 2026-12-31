@@ -1,4 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import type { TrustAnchorFetcher } from '@harness/kernel/config/loader/config-loader.js'
@@ -23,7 +26,6 @@ import {
   REVIEW_WORKFLOW_PATH
 } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
 import { REVIEW_GATE_CHECK_RUN_NAME } from '@harness/workflow/tools/review-gate-check-name.js'
-import { fetchFromOrigin, ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import { recordForgeWritten } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { parseRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
@@ -34,7 +36,7 @@ import { evaluateTestPlanGate } from '@harness/workflow/checks/test-plan-gate'
 import { readLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import type { BatchTask } from './batch-record'
 import { describeHostPause, type HostPause, readHostPause } from './host-pause'
-import { createMergeWaitNotice, type MergeWaitNotice } from './merge-wait-notice'
+import { createMergeWaitNotice, defaultMergeWaitNoticeDeps, type MergeWaitNotice } from './merge-wait-notice'
 import {
   FAILED_WORKFLOW_CONCLUSIONS,
   isSkippedForDraft,
@@ -171,10 +173,12 @@ type MergeWaiting = {
 } & MergeWarnings
 
 export type RiskyTouch = { name: string; file: string; person: string }
+type CheckedBase = { ref: string; oid: string }
+const CHANGED_FILES_UNREADABLE = 'the changed files of the published head could not be read; read again next tick'
 type ReadyToMerge = { kind: 'ready_to_merge'; head: string; riskyTouches?: RiskyTouch[] } & MergeWarnings
 
 export type MergeDecision =
-  | ({ kind: 'merge'; head: string } & MergeWarnings)
+  | ({ kind: 'merge'; head: string; checkedBase?: CheckedBase } & MergeWarnings)
   | ReadyToMerge
   | (MergeWaiting & { rerunId?: number })
   | { kind: 'never'; reason: string }
@@ -910,34 +914,74 @@ export function rulingFollowsPublication(comments: readonly PrComment[], princip
   return ruling > publication
 }
 
-/**
- * A head's own patch identity against the pull request's base branch as the remote holds it, read from the
- * controller's checkout: the base branch and the head are fetched first, since either may not be local yet.
- * `null` on every uncertainty.
- */
-function ownPatchIdAgainstOrigin(baseRef: string, sha: string): string | null {
-  const base = `origin/${baseRef}`
-  return ownPatchIdAt(base, sha, { fetch: (rev) => fetchFromOrigin(rev === base ? baseRef : rev) })
+/** Compare only objects fetched from the pinned repository, in a disposable bare repository. */
+function readOwnDiff<T>(
+  remoteUrl: string,
+  baseRef: string,
+  head: string,
+  blobs: boolean,
+  read: (git: (args: string[], input?: Buffer) => Buffer, baseOid: string, mergeBase: string) => T
+): T | null {
+  let cwd: string | undefined
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
+  const git = (args: string[], input?: Buffer) =>
+    execFileSync(
+      'git',
+      ['-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=!gh auth git-credential', ...args],
+      {
+        cwd,
+        env: {
+          ...env,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_NO_LAZY_FETCH: '1',
+          GIT_NO_REPLACE_OBJECTS: '1',
+          GIT_ALLOW_PROTOCOL: 'https:file'
+        },
+        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        input,
+        maxBuffer: READ_MAX_BUFFER,
+        timeout: READ_TIMEOUT_MS
+      }
+    )
+  const branch = `refs/heads/${baseRef}`
+  const base = 'refs/vinaya/base'
+  try {
+    if (!/^[a-f0-9]{40}$/i.test(head)) return null
+    cwd = mkdtempSync(join(tmpdir(), 'vinaya-merge-paths-'))
+    git(['init', '--bare', '--template=', '--quiet'])
+    git(['check-ref-format', branch])
+    git([
+      'fetch',
+      '--quiet',
+      '--no-auto-maintenance',
+      '--no-tags',
+      '--no-write-fetch-head',
+      ...(blobs ? [] : ['--filter=blob:none']),
+      '--',
+      remoteUrl,
+      `${branch}:${base}`,
+      head
+    ])
+    const baseOid = git(['rev-parse', '--verify', base]).toString().trim()
+    const bases = git(['merge-base', '--all', baseOid, head]).toString().trim().split('\n')
+    if (bases.length !== 1 || !bases[0]) return null
+    return read(git, baseOid, bases[0])
+  } catch {
+    return null
+  } finally {
+    if (cwd !== undefined) rmSync(cwd, { recursive: true, force: true })
+  }
 }
 
 /** Read the same own diff as the patch comparison, retaining old paths of moves and deletions. */
-export function readChangedFiles(baseRef: string, head: string, cwd?: string): string[] | null {
-  const git = (args: string[]) =>
-    execFileSync('git', args, {
-      cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: READ_MAX_BUFFER,
-      timeout: READ_TIMEOUT_MS
-    })
-  const branch = `refs/heads/${baseRef}`
-  const remote = `refs/remotes/origin/${baseRef}`
-  try {
-    if (!/^[a-f0-9]{40}$/i.test(head)) return null
-    git(['check-ref-format', branch])
-    git(['fetch', '--quiet', '--no-write-fetch-head', 'origin', `${branch}:${remote}`])
-    git(['fetch', '--quiet', '--no-write-fetch-head', 'origin', head])
-    const bases = git(['merge-base', '--all', remote, head]).toString().trim().split('\n')
-    if (bases.length !== 1 || !bases[0]) return null
+export function readChangedFiles(
+  remoteUrl: string,
+  baseRef: string,
+  head: string
+): { baseOid: string; files: string[] } | null {
+  return readOwnDiff(remoteUrl, baseRef, head, false, (git, baseOid, mergeBase) => {
     const diff = git([
       'diff',
       '--name-only',
@@ -945,14 +989,13 @@ export function readChangedFiles(baseRef: string, head: string, cwd?: string): s
       '--no-renames',
       '--no-relative',
       '--ignore-submodules=none',
-      bases[0],
+      mergeBase,
       head,
       '--'
     ])
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(diff).split('\0').filter(Boolean)
-  } catch {
-    return null
-  }
+    const files = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(diff).split('\0').filter(Boolean)
+    return { baseOid, files }
+  })
 }
 
 function riskyTouchesOf(list: readonly RiskyChange[], files: readonly string[]): RiskyTouch[] {
@@ -995,11 +1038,17 @@ export function readMergeReading(
     }).trim(),
   fetchRuns: (head: string) => RestWorkflowRun[] | null = (head) => fetchWorkflowRuns(repo, head),
   fetchChecks: (pr: number) => MergeChecks | null = (number) => fetchMergeChecks(repo, number),
-  ownPatchId: (baseRef: string, sha: string) => string | null = ownPatchIdAgainstOrigin,
+  ownPatchId?: (baseRef: string, sha: string) => string | null,
   fetchWorkflowText: (head: string, path: string) => string | null = (head, path) => readWorkflowText(repo, head, path)
 ): MergeReading | null {
   let raw = ''
   let workflowRuns: RestWorkflowRun[] | null = null
+  function ownPatchIdAgainstOrigin(baseRef: string, sha: string): string | null {
+    return readOwnDiff(`https://github.com/${repo.owner}/${repo.repo}.git`, baseRef, sha, true, (git, _, mergeBase) => {
+      const diff = git(['diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', mergeBase, sha, '--'])
+      return git(['patch-id', '--stable'], diff).toString().trim().split(/\s+/)[0] || null
+    })
+  }
   // The verdicts bind to the head the review gate's way: the exact head, or an equal own patch against the pull
   // request's base. The base branch name comes from the same payload; a payload that names none reads no patch.
   // Each head's identity is read once per reading: both verdict roles ask for the same heads.
@@ -1012,7 +1061,8 @@ export function readMergeReading(
     } catch {
       return null
     }
-    const id = typeof baseRef === 'string' && baseRef !== '' ? ownPatchId(baseRef, sha) : null
+    const id =
+      typeof baseRef === 'string' && baseRef !== '' ? (ownPatchId ?? ownPatchIdAgainstOrigin)(baseRef, sha) : null
     patchIds.set(sha, id)
     return id
   }
@@ -1268,20 +1318,6 @@ export function fetchWorkflowRuns(
   }
 }
 
-/** The tip of a branch on the remote, read from the remote itself because the pull request view can lag a push. `null` when absent or unreadable. */
-export function readRemoteBranchTip(branch: string): string | null {
-  try {
-    const out = execFileSync('git', ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`], {
-      encoding: 'utf8',
-      timeout: READ_TIMEOUT_MS
-    })
-    const tip = out.split('\n')[0]?.split('\t')[0]
-    return tip && /^[0-9a-f]{40}$/i.test(tip) ? tip : null
-  } catch {
-    return null
-  }
-}
-
 // --- the merge ---------------------------------------------------------------------
 
 const execFileAsync = promisify(execFile)
@@ -1324,7 +1360,8 @@ export type MergeStepDeps = {
   readAdvisoryWorkflows?: () => readonly string[]
   /** Read from the same default-branch configuration as the named check. */
   readRiskyChanges?: () => readonly RiskyChange[]
-  readChangedFiles?: (baseRef: string, head: string) => readonly string[] | null
+  readChangedFiles?: (baseRef: string, head: string) => { baseOid: string; files: readonly string[] } | null
+  readPrBase?: (pr: number) => CheckedBase | null
   /** The present time, in milliseconds. */
   now?: () => number
   readPrincipals: () => readonly string[]
@@ -1343,10 +1380,19 @@ export type MergeStepDeps = {
 }
 
 export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: TrustAnchorFetcher): MergeStepDeps {
+  const slug = `${repo.owner}/${repo.repo}`
+  const api = (path: string, query: string): string =>
+    execFileSync('gh', ['api', '--hostname', 'github.com', `repos/${slug}/${path}`, '--jq', query], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+      timeout: READ_TIMEOUT_MS
+    }).trim()
+  const fetchConfig = trustAnchor ?? (() => api('contents/vinaya.config.json', '.content'))
   type ConfigRead = { config: VinayaConfig | null } | { error: unknown }
   const readConfig = (): ConfigRead => {
     try {
-      return { config: loadTrustAnchorConfigStrict(trustAnchor) }
+      return { config: loadTrustAnchorConfigStrict(fetchConfig) }
     } catch (error) {
       return { error }
     }
@@ -1375,24 +1421,41 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
       held ??= readConfig()
       return 'config' in held ? (held.config?.riskyChanges ?? []) : []
     },
-    readChangedFiles,
-    readPrincipals: () => resolveTrustedPrincipals(),
+    readChangedFiles: (base, head) => readChangedFiles(`https://github.com/${slug}.git`, base, head),
+    readPrBase: (pr) => {
+      try {
+        const [ref, oid] = api(`pulls/${pr}`, '.base | [.ref, .sha] | @tsv').split('\t')
+        return ref && oid && /^[a-f0-9]{40}$/i.test(oid) ? { ref, oid } : null
+      } catch {
+        return null
+      }
+    },
+    readPrincipals: () => resolveTrustedPrincipals(fetchConfig),
     readReading: (pr, principals) => readMergeReading(repo, pr, principals),
-    readPublishedHead: readRemoteBranchTip,
+    readPublishedHead: (branch) => {
+      try {
+        const oid = api(`git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, '.object.sha')
+        return /^[a-f0-9]{40}$/i.test(oid) ? oid : null
+      } catch {
+        return null
+      }
+    },
     readWorkflowRuns: (head) => fetchWorkflowRuns(repo, head),
     // The release actor is resolved only for the release branch: resolving it is a network read.
     isReleasePr: (branch, author) =>
       branch === CHANGESET_RELEASE_BRANCH &&
-      isChangesetsReleasePr(branch, author, resolveReleaseActor(loadTrustAnchorConfig(trustAnchor))),
+      isChangesetsReleasePr(branch, author, resolveReleaseActor(loadTrustAnchorConfig(fetchConfig))),
     hostPause: () => readHostPause(),
     merge: (pr, head) => mergePullRequest(repo, pr, head),
     rerun: (id) => rerunWorkflow(repo, id),
     recordWrite: recordForgeWritten,
-    notice: createMergeWaitNotice()
+    notice: createMergeWaitNotice(defaultMergeWaitNoticeDeps(repo))
   }
 }
 
 /** Read the current published head and decide whether it can merge, without writing to the forge. */
+type InspectionSeen = { principals?: readonly string[]; readRisk?: () => RiskyTouch[] | null }
+
 export function inspectMerge(
   deps: MergeStepDeps,
   tranche: string,
@@ -1401,10 +1464,12 @@ export function inspectMerge(
   factoryMode: boolean | (() => boolean),
   expectedHeadBranch?: string,
   readWorkflowRuns?: MergeStepDeps['readWorkflowRuns'],
-  onNoticeRisk?: (readRisk: () => RiskyTouch[] | null) => void
+  observed?: InspectionSeen
 ): MergeDecision {
   const expectedBranch = expectedHeadBranch ?? `task/${tranche}/${task.id}`
-  let reading = deps.readReading(pr, deps.readPrincipals())
+  const principals = deps.readPrincipals()
+  if (observed) observed.principals = principals
+  let reading = deps.readReading(pr, principals)
   if (reading === null) {
     return {
       kind: 'waiting',
@@ -1447,24 +1512,27 @@ export function inspectMerge(
   const decision = decideMerge(input)
   if (riskyChanges.length > 0 && publishedHead !== null && reading.head === publishedHead) {
     const baseRef = reading.baseRef
-    const readRisk = () => {
-      const files = baseRef === undefined ? null : (deps.readChangedFiles?.(baseRef, publishedHead) ?? null)
-      return files === null ? null : riskyTouchesOf(riskyChanges, files)
-    }
+    const changed = () => (baseRef === undefined ? null : (deps.readChangedFiles?.(baseRef, publishedHead) ?? null))
     if (decision.kind === 'merge') {
-      const riskyTouches = readRisk()
-      if (riskyTouches === null) {
+      const diff = changed()
+      if (diff === null || baseRef === undefined) {
         return {
           kind: 'waiting',
-          reasons: ['the changed files of the published head could not be read; read again next tick'],
+          reasons: [CHANGED_FILES_UNREADABLE],
           checksGreen: true,
           work: { kind: 'none' },
           ...(decision.warnings ? { warnings: decision.warnings } : {})
         }
       }
+      const riskyTouches = riskyTouchesOf(riskyChanges, diff.files)
       if (riskyTouches.length > 0) return { ...decision, kind: 'ready_to_merge', riskyTouches }
-    } else if (decision.kind === 'waiting' && decision.notice) {
-      onNoticeRisk?.(readRisk)
+      return { ...decision, checkedBase: { ref: baseRef, oid: diff.baseOid } }
+    }
+    if (decision.kind === 'waiting' && decision.notice && observed) {
+      observed.readRisk = () => {
+        const diff = changed()
+        return diff === null ? null : riskyTouchesOf(riskyChanges, diff.files)
+      }
     }
   }
   return decision.kind === 'waiting' &&
@@ -1478,7 +1546,7 @@ export function inspectMerge(
 }
 
 /** What the step saw beside its outcome, for the notice. */
-type StepSeen = { factoryMode: boolean; refusedHead?: string; readRisk?: () => RiskyTouch[] | null }
+type StepSeen = { factoryMode: boolean; refusedHead?: string; inspection: InspectionSeen }
 
 /** One merge step for a published task whose pull request is open. Never throws: a failure is a refusal read again next tick. */
 export async function stepMerge(
@@ -1488,14 +1556,17 @@ export async function stepMerge(
   pr: number,
   expectedHeadBranch?: string
 ): Promise<MergeStepOutcome> {
-  const seen: StepSeen = { factoryMode: false }
+  const seen: StepSeen = { factoryMode: false, inspection: {} }
   const outcome = await mergeOnce(deps, tranche, task, pr, seen, expectedHeadBranch)
-  // The notice only reads the outcome: nothing it does or fails to do changes what the step answers.
+  // A notice can discover a failed path read while preparing to post about another wait.
   try {
     if (deps.notice) {
       const held = !seen.factoryMode || (outcome.kind !== 'merged' && (deps.hostPause?.() ?? null) !== null)
       const refused = seen.refusedHead === undefined ? {} : { refusedHead: seen.refusedHead }
-      deps.notice({ task, pr, outcome, held, ...refused, ...(seen.readRisk ? { readRisk: seen.readRisk } : {}) })
+      const result = deps.notice({ task, pr, outcome, held, ...refused, ...seen.inspection })
+      if (result === 'changed_files_unreadable' && outcome.kind === 'waiting') {
+        return { ...outcome, reasons: [...outcome.reasons, CHANGED_FILES_UNREADABLE] }
+      }
     }
   } catch (error) {
     process.stderr.write(
@@ -1523,9 +1594,7 @@ async function mergeOnce(
       seen.factoryMode,
       expectedHeadBranch,
       undefined,
-      (readRisk) => {
-        seen.readRisk = readRisk
-      }
+      seen.inspection
     )
     if (decision.kind === 'waiting') {
       const { rerunId, ...waiting } = decision
@@ -1533,7 +1602,7 @@ async function mergeOnce(
         return waiting
       // Reconfirm the same candidate on the current head and config before the write.
       let refreshed: MergeDecision
-      let refreshedRisk: StepSeen['readRisk']
+      const observed: InspectionSeen = {}
       try {
         refreshed = inspectMerge(
           deps,
@@ -1546,17 +1615,18 @@ async function mergeOnce(
           },
           expectedHeadBranch,
           deps.readWorkflowRuns,
-          (readRisk) => {
-            refreshedRisk = readRisk
-          }
+          observed
         )
       } catch {
         seen.factoryMode = false
         return waiting
       }
+      if (refreshed.kind === 'ready_to_merge' && refreshed.riskyTouches) {
+        seen.inspection = observed
+        return refreshed
+      }
       if (refreshed.kind !== 'waiting') return waiting
-      if (refreshedRisk) seen.readRisk = refreshedRisk
-      else delete seen.readRisk
+      seen.inspection = observed
       const { rerunId: confirmedId, ...current } = refreshed
       if (confirmedId !== rerunId || (deps.hostPause?.() ?? null) !== null) return current
       let reason: string
@@ -1570,7 +1640,7 @@ async function mergeOnce(
     }
     if (decision.kind !== 'merge') return decision
     const carried = decision.warnings === undefined ? {} : { warnings: decision.warnings }
-    // Read after the pull request and right before the merge call, so nothing slips in between.
+    // Read after the inspection and again after any final forge read.
     const pause = deps.hostPause?.() ?? null
     if (pause !== null) {
       return {
@@ -1580,6 +1650,20 @@ async function mergeOnce(
         work: { kind: 'none' },
         ...carried
       }
+    }
+    if (decision.checkedBase) {
+      const current = deps.readPrBase?.(pr) ?? null
+      const latePause = deps.hostPause?.() ?? null
+      const reason =
+        latePause !== null
+          ? describeHostPause(latePause)
+          : current === null
+            ? 'the pull request base could not be read before the merge; read again next tick'
+            : current.ref !== decision.checkedBase.ref || current.oid !== decision.checkedBase.oid
+              ? 'the pull request base changed after the path comparison; read again next tick'
+              : null
+      if (reason !== null)
+        return { kind: 'waiting', reasons: [reason], checksGreen: true, work: { kind: 'none' }, ...carried }
     }
     try {
       await deps.merge(pr, decision.head)

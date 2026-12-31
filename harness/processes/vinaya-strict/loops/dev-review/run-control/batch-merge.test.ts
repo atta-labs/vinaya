@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
@@ -441,7 +441,7 @@ describe('stepMerge', () => {
     })()
   }
 
-  function atHead(cwd: string, head: string, list = riskyChanges) {
+  function atHead(remote: string, head: string, baseOid: string, list = riskyChanges) {
     return fakeDeps({
       readReading: () =>
         reading({
@@ -452,7 +452,8 @@ describe('stepMerge', () => {
         }),
       readPublishedHead: () => head,
       readRiskyChanges: () => list,
-      readChangedFiles: (base, sha) => readChangedFiles(base, sha, cwd)
+      readChangedFiles: (base, sha) => readChangedFiles(remote, base, sha),
+      readPrBase: () => ({ ref: 'review-base', oid: baseOid })
     })
   }
 
@@ -471,7 +472,7 @@ describe('stepMerge', () => {
       git('add', '-A')
       git('commit', '-qm', kind)
       const head = git('rev-parse', 'HEAD')
-      const { deps, state } = atHead(cwd, head)
+      const { deps, state } = atHead(cwd, head, git('rev-parse', 'review-base'))
       for (const [tranche, branch] of [
         ['plan', undefined],
         ['', BRANCH]
@@ -493,14 +494,18 @@ describe('stepMerge', () => {
       git('add', file)
       git('commit', '-qm', 'config')
       const head = git('rev-parse', 'HEAD')
-      const { deps, state } = atHead(cwd, head)
+      const base = git('rev-parse', 'review-base')
+      const { deps, state } = atHead(cwd, head, base)
       expect(await stepMerge(deps, 'plan', { id: '5' }, 77)).toEqual({
         kind: 'ready_to_merge',
         head,
         riskyTouches: riskyChanges.map(({ name, person }) => ({ name, person, file }))
       })
       expect(state.merged).toEqual([])
-      expect(await stepMerge(atHead(cwd, head, []).deps, 'plan', { id: '5' }, 77)).toEqual({ kind: 'merged', head })
+      expect(await stepMerge(atHead(cwd, head, base, []).deps, 'plan', { id: '5' }, 77)).toEqual({
+        kind: 'merged',
+        head
+      })
     }))
 
   test('a failed fetch waits and a later read of an unlisted change merges', () =>
@@ -509,15 +514,41 @@ describe('stepMerge', () => {
       git('add', '.')
       git('commit', '-qm', 'outside')
       const head = git('rev-parse', 'HEAD')
-      const { deps, state } = atHead(cwd, head)
+      const { deps, state } = atHead(cwd, head, git('rev-parse', 'review-base'))
       git('remote', 'set-url', 'origin', join(cwd, 'missing'))
+      let remote = join(cwd, 'missing')
+      deps.readChangedFiles = (base, sha) => readChangedFiles(remote, base, sha)
       const waiting = await stepMerge(deps, 'plan', { id: '5' }, 77)
       expect(waiting.kind).toBe('waiting')
       expect(describeMergeOutcome(waiting)).toContain('the changed files of the published head could not be read')
       expect(state.merged).toEqual([])
-      git('remote', 'set-url', 'origin', cwd)
+      remote = cwd
       expect(await stepMerge(deps, 'plan', { id: '5' }, 77)).toEqual({ kind: 'merged', head })
       expect(state.merged).toEqual([{ pr: 77, head }])
+    }))
+
+  test('holds on a retargeted, moved or unreadable base and retries with an unchanged base', () =>
+    withChangedRepo(async (cwd, git) => {
+      writeFileSync(join(cwd, 'outside.ts'), 'outside the list')
+      git('add', '.')
+      git('commit', '-qm', 'outside')
+      const head = git('rev-parse', 'HEAD')
+      const oid = git('rev-parse', 'review-base')
+      const { deps, state } = atHead(cwd, head, oid)
+      const step = () => stepMerge(deps, 'plan', { id: '5' }, 77)
+      for (const [base, reason] of [
+        [{ ref: 'retargeted', oid }, 'base changed'],
+        [{ ref: 'review-base', oid: head }, 'base changed'],
+        [null, 'base could not be read']
+      ] as const) {
+        deps.readPrBase = () => base
+        const outcome = await step()
+        expect(outcome.kind).toBe('waiting')
+        expect(describeMergeOutcome(outcome)).toContain(reason)
+        expect(state.merged).toEqual([])
+      }
+      deps.readPrBase = () => ({ ref: 'review-base', oid })
+      expect(await step()).toEqual({ kind: 'merged', head })
     }))
 
   test('green checks classify only the matching published head', () => {
@@ -649,6 +680,32 @@ describe('factory mode source', () => {
         throw new Error('forge down')
       }).readFactoryMode()
     ).toBe(false)
+  })
+
+  test('the default policy, published branch and last base read address the merge repository', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'merge-policy-gh-'))
+    const savedPath = process.env.PATH
+    try {
+      const gh = join(dir, 'gh')
+      writeFileSync(
+        gh,
+        `#!/bin/sh\ncase "$4" in\n` +
+          `repos/acme/widgets/contents/vinaya.config.json) printf '%s' '${b64({ factoryMode: true, principals: PRINCIPALS })}' ;;\n` +
+          `repos/acme/widgets/git/ref/heads/task/plan/5) printf '%s' '${HEAD}' ;;\n` +
+          `repos/acme/widgets/pulls/77) printf 'main\\t%s' '${MOVED}' ;;\n` +
+          '*) exit 1 ;;\nesac\n'
+      )
+      chmodSync(gh, 0o755)
+      process.env.PATH = `${dir}:${savedPath}`
+      const deps = defaultMergeStepDeps(repo)
+      expect(deps.readFactoryMode()).toBe(true)
+      expect(deps.readPrincipals()).toEqual(PRINCIPALS)
+      expect(deps.readPublishedHead(BRANCH)).toBe(HEAD)
+      expect(deps.readPrBase?.(77)).toEqual({ ref: 'main', oid: MOVED })
+    } finally {
+      process.env.PATH = savedPath
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -2311,6 +2368,44 @@ describe('the merge notice stays silent', () => {
 })
 
 describe('a blocked approved change reaches a person', () => {
+  test('a failed notice path read is returned with the original wait and retried', async () => {
+    let files: string[] | null = null
+    const { said, run } = noticeWorld({
+      readReading: () => ({ ...openItem(), baseRef: 'main' }),
+      readRiskyChanges: () => [{ name: 'Payments', paths: ['payments'], person: 'octocat' }],
+      readChangedFiles: () => (files === null ? null : { baseOid: MOVED, files })
+    })
+    const waiting = describeMergeOutcome(await run(5))
+    expect(waiting).toContain('unticked [principal] open the page')
+    expect(waiting).toContain('the changed files of the published head could not be read')
+    expect(said.comments).toEqual([])
+    files = ['payments/charge.ts']
+    expect(describeMergeOutcome(await run(0))).not.toContain('could not be read')
+    expect(said.comments[0]).toContain('@octocat, please merge')
+    expect(said.asked).toEqual([])
+  })
+
+  test('a rerun recheck discovering a listed ready change hands the refreshed outcome to the notice', async () => {
+    let reread = false
+    const final = { ...reading(), baseRef: 'main' }
+    const { said, deps } = noticeWorld()
+    const world = rerunWorld(cancelledReading(), {
+      notice: deps.notice,
+      readReading: () => (reread ? final : cancelledReading()),
+      readRiskyChanges: () => (reread ? [{ name: 'Payments', paths: ['payments'], person: 'octocat' }] : []),
+      readChangedFiles: () => ({ baseOid: MOVED, files: ['payments/charge.ts'] }),
+      hostPause: () => {
+        reread = true
+        return null
+      }
+    })
+    expect(await world.step()).toMatchObject({ kind: 'ready_to_merge', riskyTouches: [{ person: 'octocat' }] })
+    expect(world.reruns).toEqual([])
+    expect(world.merges).toEqual([])
+    expect(said.comments[0]).toContain('@octocat, please merge')
+    expect(said.asked).toEqual([])
+  })
+
   const atFive: [string, Partial<MergeStepDeps>, string][] = [
     ['an open item in the pull request text', { readReading: () => openItem() }, 'unticked [principal] open the page'],
     [

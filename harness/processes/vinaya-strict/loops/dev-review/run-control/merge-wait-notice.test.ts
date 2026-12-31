@@ -375,6 +375,30 @@ describe('the merge notice posts text that commands nothing', () => {
 })
 
 describe('the merge notice bounds its calls to the code host', () => {
+  test('reads and posts in the pinned repository using the inspection’s principals', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'merge-notice-repo-'))
+    const path = process.env.PATH
+    const marker = `<!-- vinaya:risky-merge head=${HEAD} person=octocat -->`
+    try {
+      const gh = join(dir, 'gh')
+      const payload = JSON.stringify({ comments: [{ body: `${marker}\nPosted`, author: { login: 'trusted' } }] })
+      writeFileSync(
+        gh,
+        `#!/bin/sh\n[ "$1" = pr ] && [ "$3" = https://github.com/acme/widgets/pull/77 ] || exit 1\n` +
+          `case "$2" in\nview) printf '%s' '${payload}' ;;\ncomment) printf '%s' "$3" ;;\n*) exit 1 ;;\nesac\n`
+      )
+      chmodSync(gh, 0o755)
+      process.env.PATH = `${dir}:${path}`
+      const deps = defaultMergeWaitNoticeDeps({ owner: 'acme', repo: 'widgets' })
+      expect(deps.findRiskyComment?.(77, marker, ['trusted'])).toBe('there')
+      expect(deps.findRiskyComment?.(77, marker, ['someone-else'])).toBe('absent')
+      expect(() => deps.postComment(77, marker, 'Request')).not.toThrow()
+    } finally {
+      process.env.PATH = path
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('a gh that never answers is given up on', () => {
     const dir = mkdtempSync(join(tmpdir(), 'merge-notice-gh-'))
     const path = process.env.PATH
@@ -382,7 +406,7 @@ describe('the merge notice bounds its calls to the code host', () => {
       writeFileSync(join(dir, 'gh'), '#!/bin/sh\nexec sleep 30\n')
       chmodSync(join(dir, 'gh'), 0o755)
       process.env.PATH = `${dir}:${path}`
-      const deps = defaultMergeWaitNoticeDeps(200)
+      const deps = defaultMergeWaitNoticeDeps({ owner: 'acme', repo: 'widgets' }, 200)
       expect(deps.findComment(77, MERGE_WAIT_MARKER, 'text')).toBe('unknown')
       expect(() => deps.postComment(77, MERGE_WAIT_MARKER, 'text')).toThrow()
     } finally {
