@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Heading, Text } from '../components'
 import { cn } from '../lib/utils'
+import { BAR_SLIDE } from './bar-away'
 
 /**
  * The one bar over a Brain screen's data: the screen's name, what was read in a few words, and every control that changes
@@ -37,8 +38,7 @@ export function ScreenBar({
       data-slot='screen-bar'
       className={cn(
         '@container border-b border-border',
-        !picture &&
-          'sticky top-(--brain-bar,0px) z-20 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none'
+        !picture && ['sticky top-(--brain-bar,0px) z-20 bg-background', BAR_SLIDE]
       )}
       {...data}
     >

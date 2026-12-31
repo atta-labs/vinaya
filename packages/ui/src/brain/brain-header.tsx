@@ -17,7 +17,7 @@ import { NextLink } from '../lib/next-link'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass, WINDOW_SURFACE } from '../lib/texture'
 import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
-import { useBarAway } from './bar-away'
+import { BAR_SLIDE, useBarAway } from './bar-away'
 import { BrainAbout, type BrainAboutProps } from './brain-about'
 
 /** Each screen's name on a phone, where the five share the bar with the logo and Settings. */
@@ -145,12 +145,7 @@ export function BrainHeader({
     <header
       data-bar={sticky ? (bar.away ? 'away' : 'shown') : undefined}
       onFocus={bar.show}
-      // it moves by its place, as what sticks under it does, so no gap opens between the two on the way
-      className={
-        sticky
-          ? 'sticky top-[calc(var(--brain-bar,56px)-56px)] z-30 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none'
-          : undefined
-      }
+      className={sticky ? cn('sticky top-0 z-30 bg-background', BAR_SLIDE) : undefined}
     >
       <ChromeFrame
         variant='topbar'

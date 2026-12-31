@@ -1,7 +1,18 @@
 'use client'
 
-import { BAR_HEIGHT, Button, cn, Heading, Sheet, SheetContent, SheetTitle, Text, useBarIsAway } from '@vinaya/ui'
-import { ChevronRight, Menu } from 'lucide-react'
+import {
+  BAR_HEIGHT,
+  BAR_SLIDE,
+  Button,
+  cn,
+  Heading,
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  Text,
+  useBarIsAway
+} from '@vinaya/ui'
+import { Menu } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigurationAnswer } from '@/lib/configuration/answer'
 import { CONFIGURATION_PARTS, type ConfigurationPart } from '@/lib/configuration/settings'
@@ -27,7 +38,7 @@ function jump(id: string) {
 function ScreenName() {
   const alone = useBarIsAway()
   return (
-    <span aria-hidden className='pointer-events-none absolute inset-y-0 left-6 flex items-center'>
+    <span aria-hidden className='pointer-events-none absolute inset-y-0 left-6 hidden items-center md:flex'>
       <Text
         as='span'
         size='sm'
@@ -86,48 +97,49 @@ export function ConfigurationView({
   const Icon = PART_ICONS[part.id]
   return (
     <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
-      <div className='sticky top-(--brain-bar,0px) z-20 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none max-md:hidden'>
-        <PartTabs at={part.id} onPart={onPart} marks={marks} className='justify-center px-6' />
+      <div className={cn('sticky top-(--brain-bar,0px) z-20 bg-background', BAR_SLIDE)}>
+        <PartTabs at={part.id} onPart={onPart} marks={marks} className='pl-16 md:justify-center md:px-6' />
         <ScreenName />
+        <Button
+          variant='ghost'
+          size='icon'
+          className='absolute top-0.5 left-1.5 size-11 md:hidden'
+          aria-label={`All ${part.name} settings`}
+          onClick={() => setMenu(true)}
+        >
+          <Menu aria-hidden />
+        </Button>
+        <Sheet open={menu} onOpenChange={setMenu}>
+          <SheetContent side='left' data-unlit='' className='gap-0 p-0'>
+            <SheetTitle className='flex items-center gap-3 border-b border-border px-6 py-4'>
+              <Icon size='sidebar' still />
+              {part.name}
+            </SheetTitle>
+            <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain'>
+              <SettingsNav
+                part={part}
+                near={near}
+                marks={marks}
+                onPick={(setting, to) => {
+                  setMenu(false)
+                  // the page scrolls only once the sheet has let go of it
+                  setTimeout(() => pick(setting, to), 350)
+                }}
+              />
+            </div>
+          </SheetContent>
+        </Sheet>
       </div>
       <div className='flex w-full flex-1'>
-        <div className='sticky top-[calc(var(--brain-bar,0px)+3rem)] hidden max-h-[calc(100dvh-3rem-var(--brain-bar,0px))] transition-[top] duration-200 ease-out motion-reduce:transition-none shrink-0 self-start overflow-y-auto md:block md:w-56 lg:w-64'>
+        <div
+          className={cn(
+            'sticky top-[calc(var(--brain-bar,0px)+3rem)] hidden max-h-[calc(100dvh-3rem-var(--brain-bar,0px))] shrink-0 self-start overflow-y-auto md:block md:w-56 lg:w-64',
+            BAR_SLIDE
+          )}
+        >
           <SectionsNav part={part} at={section.id} onPick={pick} marks={marks} />
         </div>
         <div className='flex min-w-0 flex-1 flex-col'>
-          <div className='sticky top-(--brain-bar,0px) z-20 border-b border-border bg-background px-4 transition-[top] duration-200 ease-out motion-reduce:transition-none md:hidden'>
-            <Button
-              variant='ghost'
-              className='h-13 w-full justify-start gap-3 px-0 has-[>svg]:px-0'
-              aria-label='All settings'
-              onClick={() => setMenu(true)}
-            >
-              <Menu aria-hidden />
-              <Text as='span' size='sm' tone='muted'>
-                {part.name}
-              </Text>
-              <ChevronRight aria-hidden className='text-muted-foreground' />
-              {section.title}
-            </Button>
-            <Sheet open={menu} onOpenChange={setMenu}>
-              <SheetContent side='left' data-unlit='' className='gap-0 p-0'>
-                <SheetTitle className='sr-only'>Configuration</SheetTitle>
-                <PartTabs at={part.id} onPart={onPart} marks={marks} className='mt-10 px-6' />
-                <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain'>
-                  <SettingsNav
-                    part={part}
-                    near={near}
-                    marks={marks}
-                    onPick={(setting, to) => {
-                      setMenu(false)
-                      // the page scrolls only once the sheet has let go of it
-                      setTimeout(() => pick(setting, to), 350)
-                    }}
-                  />
-                </div>
-              </SheetContent>
-            </Sheet>
-          </div>
           <div className='mx-auto flex w-full max-w-224 flex-1 flex-col px-4 pt-8 pb-10 sm:px-8 md:pt-10'>
             <Heading level={1} variant='docTitle' tone='foreground' className='m-0'>
               <span className='inline-flex items-center gap-3'>
@@ -164,7 +176,12 @@ export function ConfigurationView({
             ))}
           </div>
         </div>
-        <div className='sticky top-[calc(var(--brain-bar,0px)+3rem)] hidden max-h-[calc(100dvh-3rem-var(--brain-bar,0px))] transition-[top] duration-200 ease-out motion-reduce:transition-none w-64 shrink-0 self-start overflow-y-auto xl:block'>
+        <div
+          className={cn(
+            'sticky top-[calc(var(--brain-bar,0px)+3rem)] hidden max-h-[calc(100dvh-3rem-var(--brain-bar,0px))] w-64 shrink-0 self-start overflow-y-auto xl:block',
+            BAR_SLIDE
+          )}
+        >
           <PageRail section={section} near={near} onPick={pick} marks={marks} />
         </div>
       </div>

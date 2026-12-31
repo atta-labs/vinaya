@@ -5,20 +5,25 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 /** The top bar's height, in pixels (`h-14`). */
 export const BAR_HEIGHT = 56
 /** How far the page goes one way before the bar follows, in pixels: a small slip of the hand moves nothing. */
-const HIDE_AFTER = 8
-const SHOW_AFTER = 24
+const TURN_AFTER = 8
 
 /**
- * The room the top bar takes at the window's top now, as a length: what sticks under the bar stands at
- * `top-(--brain-bar)`, and moves up with it when it goes away.
+ * The bar and all that sticks under it keep their places in the page and slide by this one length, so they move as one
+ * piece, in one time, however the page is scrolled: `BAR_SLIDE`. What sticks under the bar stands at
+ * `top-(--brain-bar,0px)`, the bar's height.
  */
-const ROOM = '--brain-bar'
+const SHIFT = '--brain-bar-shift'
+const HEIGHT = '--brain-bar'
+export const BAR_SLIDE =
+  'translate-y-(--brain-bar-shift,0px) transition-[translate] duration-300 ease-in-out motion-reduce:transition-none'
 /** Said on the window each time that room changes, for a page that reads places under the bar. */
 export const BAR_MOVED = 'brain-bar-moved'
 
-/** The room the top bar takes now, in pixels. */
+const isAway = () => document.documentElement.style.getPropertyValue(SHIFT) === `-${BAR_HEIGHT}px`
+
+/** The room the top bar takes at the window's top now, in pixels. */
 export function barRoom(): number {
-  return Number.parseFloat(document.documentElement.style.getPropertyValue(ROOM)) || 0
+  return document.documentElement.style.getPropertyValue(HEIGHT) === '' || isAway() ? 0 : BAR_HEIGHT
 }
 
 /**
@@ -43,8 +48,8 @@ export function useBarAway(on: boolean) {
       }
       last = at
       if (at <= BAR_HEIGHT) setAway(false)
-      else if (down && at - turned > HIDE_AFTER) setAway(true)
-      else if (!down && turned - at > SHOW_AFTER) setAway(false)
+      else if (down && at - turned > TURN_AFTER) setAway(true)
+      else if (!down && turned - at > TURN_AFTER) setAway(false)
     }
     window.addEventListener('scroll', follow, { passive: true })
     return () => window.removeEventListener('scroll', follow)
@@ -52,10 +57,12 @@ export function useBarAway(on: boolean) {
   useEffect(() => {
     if (!on) return
     const page = document.documentElement.style
-    page.setProperty(ROOM, away ? '0px' : `${BAR_HEIGHT}px`)
+    page.setProperty(HEIGHT, `${BAR_HEIGHT}px`)
+    page.setProperty(SHIFT, away ? `-${BAR_HEIGHT}px` : '0px')
     window.dispatchEvent(new window.Event(BAR_MOVED))
     return () => {
-      page.removeProperty(ROOM)
+      page.removeProperty(HEIGHT)
+      page.removeProperty(SHIFT)
     }
   }, [on, away])
   return { away, show: () => setAway(false) }
@@ -68,9 +75,5 @@ function subscribe(onChange: () => void) {
 
 /** Whether the page's top bar is out of sight now, for a bar under it that then says where the reader is. */
 export function useBarIsAway(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => document.documentElement.style.getPropertyValue(ROOM) === '0px',
-    () => false
-  )
+  return useSyncExternalStore(subscribe, isAway, () => false)
 }

@@ -162,7 +162,7 @@ export function SettingsNav({
   marks: ReadonlySet<string>
 }) {
   return (
-    <nav aria-label={`${part.name} settings`} className='flex flex-col gap-7 px-2 py-8'>
+    <nav aria-label={`${part.name} settings`} className='flex flex-col gap-3 px-2 py-4'>
       {part.sections.map((section) => {
         const Icon = SECTION_ICONS[section.id]!
         return (
@@ -172,7 +172,7 @@ export function SettingsNav({
                 <SidebarMenuButton
                   variant='wrap'
                   onClick={() => onPick(section.settings[0]!.id, section.id)}
-                  className='justify-start'
+                  className='justify-start max-md:min-h-10'
                 >
                   <Icon size='sidebar' still />
                   <Text as='span' size='sm' weight='medium' tone='foreground'>
@@ -181,7 +181,7 @@ export function SettingsNav({
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
-            <SidebarMenu className='gap-0.5'>
+            <SidebarMenu>
               {section.settings.map((setting) => {
                 const here = setting.id === near
                 return (
@@ -189,6 +189,7 @@ export function SettingsNav({
                     <SidebarMenuButton
                       variant='wrap'
                       isActive={here}
+                      className='max-md:min-h-10'
                       aria-current={here ? 'location' : undefined}
                       // the sheet puts the focus here, so it opens on the setting being read
                       data-autofocus={here ? 'true' : undefined}
