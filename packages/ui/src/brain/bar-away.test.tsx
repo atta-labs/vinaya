@@ -70,13 +70,14 @@ describe('the live mark', () => {
     renderToString(createElement(LiveMark, { signal, wide, animated: false }))
   const hexagons = (html: string) => html.split('lucide-hexagon').length - 1
 
-  it('is three hexagons while updating and a line while quiet, where there is room', () => {
+  it('is three hexagons while updating at every width, and a line while quiet where there is room', () => {
     expect(hexagons(drawn('updating', true))).toBe(3)
+    expect(hexagons(drawn('updating', false))).toBe(3)
     expect(hexagons(drawn('quiet', true))).toBe(0)
     expect(drawn('quiet', true)).toContain('<path')
   })
 
-  it('is one hexagon for every signal where there is not', () => {
-    for (const signal of ['live', 'updating', 'quiet', 'down'] as const) expect(hexagons(drawn(signal, false))).toBe(1)
+  it('is one hexagon for every other signal where there is not', () => {
+    for (const signal of ['live', 'quiet', 'down'] as const) expect(hexagons(drawn(signal, false))).toBe(1)
   })
 })

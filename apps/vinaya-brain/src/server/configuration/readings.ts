@@ -189,7 +189,7 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     ['principals', (config.principals ?? []).join(', ')],
     ['releaseActor', resolveReleaseActor(config)],
 
-    // No agent named reads as the first side: the control has no third position.
+    // With no agent named neither side is set, so words stand in for the two-sided control.
     ['dispatch.agent', config.dispatch?.agent ? config.dispatch.agent === 'codex' : 'You choose at each start'],
     ['planning.reviewAgent', resolveReviewAgent(config) === 'different'],
     ['planning.reviewModel', planModels.join(', ')],

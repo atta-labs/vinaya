@@ -171,7 +171,7 @@ export function BrainHeader({
             data-board-field='pulse'
             data-pulse={pulse.tone}
           >
-            {/* on the corner of a narrow Settings there is room for one hexagon only */}
+            {/* on the corner of a narrow Settings there is no room for the heartbeat line */}
             <span className='flex lg:hidden'>
               <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} />
             </span>

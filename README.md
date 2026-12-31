@@ -173,7 +173,8 @@ five screens:
 - **Statistics** answers questions about cost, time, reviews and checks. It says when an answer is unknown.
 - **Findings** lists what keeps repeating and the time it lost, with the runs behind it.
 - **Proposals** shows what each investigation proposed, with the evidence for and against it.
-- **Configuration** shows every setting in plain words, with the value you use now.
+- **Configuration** shows every setting in plain words, with the value you use now. It reads one public file
+  from GitHub, your repository's `vinaya.config.json`, with no credential.
 
 The screens only read. You act with commands: `vinaya council investigate <finding>` looks into one
 finding, `vinaya council next` takes the one that lost the most time when `council.automatic` is set, and

@@ -14,10 +14,14 @@ const BREATH = { duration: 2.6, repeat: Number.POSITIVE_INFINITY, repeatType: 'm
 /** The three hexagons' turns, in the rhythm of `WorkingLine`'s dots: seconds. */
 const TURN = 0.18
 
-/** Three small hexagons taking turns: what is watched is being read again. */
-function Updating({ still }: { still: boolean }) {
+/** Three small hexagons taking turns: what is watched is being read again. Smaller where one hexagon has its place. */
+function Updating({ still, wide }: { still: boolean; wide: boolean }) {
   return (
-    <span className='flex shrink-0 items-center gap-1' aria-hidden data-live-signal='updating'>
+    <span
+      className={cn('flex h-3.5 shrink-0 items-center', wide ? 'gap-1' : 'gap-0.5')}
+      aria-hidden
+      data-live-signal='updating'
+    >
       {[0, 1, 2].map((at) => (
         <motion.span
           key={at}
@@ -25,7 +29,7 @@ function Updating({ still }: { still: boolean }) {
           animate={still ? { opacity: 1, y: 0 } : { opacity: [0.35, 1, 0.35], y: [1, -2, 1] }}
           transition={{ duration: 1.2, delay: at * TURN, repeat: still ? 0 : Number.POSITIVE_INFINITY }}
         >
-          <Hexagon className='size-2 fill-ring text-ring' />
+          <Hexagon className={cn('fill-ring text-ring', wide ? 'size-2' : 'size-1.5')} />
         </motion.span>
       ))}
     </span>
@@ -70,7 +74,7 @@ function Resting({ still }: { still: boolean }) {
 /**
  * The hexagon beside "Live", from its signal alone. While it is live it is filled green and a faint green hexagon behind
  * it swells and fades like slow breath. Otherwise it is an outline, a little larger so its six sides still read when it
- * is filled. With `wide`, where it has the room of a word, being updated is three hexagons taking turns and quiet is a
+ * is filled. Being updated is three small hexagons taking turns, and with `wide`, where it has the room of a word, quiet is a
  * heart monitor's calm line. `animated={false}`, or a reduced-motion preference, holds it still.
  */
 export function LiveMark({
@@ -84,7 +88,7 @@ export function LiveMark({
 }) {
   const reduced = useStillPreference()
   const still = !animated || reduced
-  if (wide && signal === 'updating') return <Updating still={still} />
+  if (signal === 'updating') return <Updating still={still} wide={wide} />
   if (wide && signal === 'quiet') return <Resting still={still} />
   const live = signal === 'live'
   return (
