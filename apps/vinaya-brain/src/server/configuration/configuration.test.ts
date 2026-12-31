@@ -106,6 +106,11 @@ describe('readingsOf', () => {
     expect(readings['reviewPolicy.readyPushTimeoutMinutes']).toEqual({ value: '2', team: '1 minute' })
   })
 
+  it('uses a singular unit for the one-minute quiet threshold', () => {
+    const config = VinayaConfigSchema.parse({ missionControl: { quietMinutes: 1 } })
+    expect(readingsOf(config, LAPTOP).readings.missionControl).toEqual({ value: '1 minute and 10 minutes' })
+  })
+
   it('answers with just the names of the parts that wait for a person', () => {
     const config = VinayaConfigSchema.parse({
       factoryMode: true,

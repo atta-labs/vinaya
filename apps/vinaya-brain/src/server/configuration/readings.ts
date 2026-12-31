@@ -63,6 +63,16 @@ const digits = (value: number): string => String(Math.round(value * 100) / 100)
 const minutesOf = (ms: number): string => digits(ms / 60_000)
 const hoursOf = (ms: number): string => digits(ms / 3_600_000)
 
+function silenceWords(quiet: number, dead: number): string {
+  const unit = NUMBER_UNITS.minutes
+  const quietValue = digits(quiet)
+  const deadValue = digits(dead)
+  const quietUnit = numberUnit(quietValue, unit)
+  const deadUnit = numberUnit(deadValue, unit)
+  if (quietUnit === unit.plural && deadUnit === unit.plural) return `${quietValue} and ${deadValue} ${unit.plural}`
+  return `${quietValue} ${quietUnit} and ${deadValue} ${deadUnit}`
+}
+
 const counted = (count: number, one: string, many: string, none = 'None'): string =>
   count === 0 ? none : `${count} ${count === 1 ? one : many}`
 
@@ -290,7 +300,7 @@ export function readingsOf(parsed: VinayaConfig | null, context: ReadingContext)
     ],
     ['use-good-ideas-without-asking-me', false],
     ['where-this-website-runs', context.mode === 'team' ? 'On a team server' : 'On this computer'],
-    ['missionControl', `${digits(quiet)} and ${digits(dead)} minutes`]
+    ['missionControl', silenceWords(quiet, dead)]
   ]
 
   const readings: Record<string, SettingReading> = { ...review.readings }

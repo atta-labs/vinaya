@@ -123,6 +123,15 @@ test('shows the named parts under Who decides', async () => {
   )
 })
 
+test('shows the singular quiet threshold in the Mission Control row and its window', async () => {
+  const id = 'missionControl'
+  const value = '1 minute and 10 minutes'
+  await show(answer({ readings: { ...readings, [id]: { value } } }), 'part=brain')
+  expect(row(id).textContent).toContain(value)
+  await act(async () => row(id).querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
+  expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe(value)
+})
+
 for (const part of CONFIGURATION_PARTS) {
   test(`${part.name} shows every setting once, under its section, and lets nothing be changed`, async () => {
     await show(answer(), `part=${part.id}`)
