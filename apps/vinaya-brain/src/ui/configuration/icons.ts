@@ -1,5 +1,5 @@
 import {
-  ClaudeOrCodexIcon,
+  AgentIcon,
   CliIcon,
   ConfigurationIcon,
   DeliveryIcon,
@@ -11,7 +11,7 @@ import {
   MachineIcon,
   OperatorIcon,
   OwnChecksIcon,
-  ReviewedIcon,
+  ReviewerIcon,
   RunBrainIcon,
   VinayaBrainIcon,
   VinayaHarnessIcon
@@ -30,8 +30,8 @@ export const PART_ICONS: Record<ConfigurationPart['id'], Icon> = {
 /** One drawing for each section, from the site's own set. */
 export const SECTION_ICONS: Record<string, Icon> = {
   'who-decides': FactoryModeIcon,
-  'ai-agents': ClaudeOrCodexIcon,
-  reviews: ReviewedIcon,
+  'ai-agents': AgentIcon,
+  reviews: ReviewerIcon,
   limits: ConfigurationIcon,
   computers: MachineIcon,
   'texts-and-tests': OwnChecksIcon,

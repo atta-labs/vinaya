@@ -74,7 +74,7 @@ export function SettingsNav({
                 <SidebarMenuButton
                   variant='wrap'
                   onClick={() => onPick(section.settings[0]!.id, section.id)}
-                  className='min-h-0 justify-start pt-0 pb-2'
+                  className='justify-start'
                 >
                   <Icon size='sidebar' still />
                   <Text as='span' size='sm' weight='medium' tone='foreground'>
