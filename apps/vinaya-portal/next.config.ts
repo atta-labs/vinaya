@@ -41,6 +41,11 @@ const config: NextConfig = {
     '/docs/**': ['./src/content/docs-tree/**'],
     '/evals': ['./src/content/evals/**/*.json']
   },
+  // The configuration's schema comes from harness modules that also read files by computed paths, so tracing takes the
+  // whole app into this route. It reads one address and no file.
+  outputFileTracingExcludes: {
+    '/api/live/configuration': ['./src/**', './public/**', './scripts/**', './design/**', './*']
+  },
   // Next.js offers an upgrade menu during `next build` by default. Builds run
   // under turbo (and inside `bun release`), where the menu gets no input and
   // the build hangs, so it is off; upgrades go through a normal change.
