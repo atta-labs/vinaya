@@ -27,7 +27,8 @@ export {
   FactoryModeIcon,
   MachineIcon,
   OwnChecksIcon,
-  ReviewedIcon
+  ReviewedIcon,
+  WhoDecidesIcon
 } from '@vinaya/ui'
 
 // The subjects the top bar's menus name that are neither a product, an agent nor a docs subject: how you work with

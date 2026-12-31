@@ -57,7 +57,8 @@ export {
   OwnChecksIcon,
   ReviewedIcon,
   RunBrainIcon,
-  VinayaHarnessIcon
+  VinayaHarnessIcon,
+  WhoDecidesIcon
 } from './product-icons'
 export { MissionControlIcon } from './mission-control-icon'
 export { VinayaMarkIcon } from './vinaya-mark-icon'

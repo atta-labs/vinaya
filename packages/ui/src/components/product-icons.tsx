@@ -279,6 +279,21 @@ export function FactoryModeIcon({ className, size, weight, align, still = false 
   )
 }
 
+/** Who decides: a person, or Vinaya, side by side. */
+export function WhoDecidesIcon({ className, size, weight, align, still = false }: IconProps) {
+  const paused = useIconStill(still)
+  return (
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='0.4 2 23.2 20'>
+      <path {...LINE} d={hex(5.8, 7.4, 3.1)} />
+      <path {...LINE} d='M0.9 20V16.6L3.4 13.6H8.2L10.7 16.6V20Z' />
+      <path {...LINE} d={hex(18, 12, 5.6)} />
+      <motion.g key={paused ? 'still-1' : 'moving-1'} className={CENTRED} {...iconMotion('a-pulse', paused)}>
+        <path {...MARK} d='M15.6 9.8L18 15L20.4 9.8' />
+      </motion.g>
+    </Glyph>
+  )
+}
+
 export function OwnChecksIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (

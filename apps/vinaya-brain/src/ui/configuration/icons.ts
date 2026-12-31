@@ -4,7 +4,6 @@ import {
   ConfigurationIcon,
   DeliveryIcon,
   EventsIcon,
-  FactoryModeIcon,
   FindingsIcon,
   type IconProps,
   LogIcon,
@@ -14,7 +13,8 @@ import {
   ReviewerIcon,
   RunBrainIcon,
   VinayaBrainIcon,
-  VinayaHarnessIcon
+  VinayaHarnessIcon,
+  WhoDecidesIcon
 } from '@vinaya/ui'
 import type { ComponentType } from 'react'
 import type { ConfigurationPart } from '@/lib/configuration/settings'
@@ -29,7 +29,7 @@ export const PART_ICONS: Record<ConfigurationPart['id'], Icon> = {
 
 /** One drawing for each section, from the site's own set. */
 export const SECTION_ICONS: Record<string, Icon> = {
-  'who-decides': FactoryModeIcon,
+  'who-decides': WhoDecidesIcon,
   'ai-agents': AgentIcon,
   reviews: ReviewerIcon,
   limits: ConfigurationIcon,
