@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { forgeSnapshotDir, snapshotBody, snapshotComments } from './forge-snapshot'
 
 /**
@@ -54,7 +54,10 @@ function scopeArgs(args: string[], repository: string): string[] {
 }
 
 /** A runner that sends every request to `repository`; the runner itself when none is named. */
-function scopedRunner(runner: ForgeRunner, repository: string | undefined): ForgeRunner {
+function scopedRunner<T extends string | Promise<string>>(
+  runner: (args: string[], maxBuffer: number) => T,
+  repository: string | undefined
+): (args: string[], maxBuffer: number) => T {
   if (repository === undefined) return runner
   return (args, maxBuffer) => runner(scopeArgs(args, repository), maxBuffer)
 }
@@ -84,6 +87,42 @@ export type ForgeRunner = (args: string[], maxBuffer: number) => string
 
 export const ghRunner: ForgeRunner = (args, maxBuffer) =>
   execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer })
+
+export type AsyncForgeRunner = (args: string[], maxBuffer: number) => string | Promise<string>
+
+/** Give the real child and injected runners the same per-request deadline. */
+export function timedGhRunner(timeoutMs: number, runner?: AsyncForgeRunner): AsyncForgeRunner {
+  return async (args, maxBuffer) => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`gh timed out after ${timeoutMs} ms`))
+        controller.abort()
+      }, timeoutMs)
+    })
+    try {
+      const output =
+        runner !== undefined
+          ? runner(args, maxBuffer)
+          : new Promise<string>((resolve, reject) => {
+              const child = execFile(
+                'gh',
+                args,
+                { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer, signal: controller.signal },
+                (err, stdout, stderr) => {
+                  if (err) reject(Object.assign(err, { stdout, stderr }))
+                  else resolve(stdout)
+                }
+              )
+              child.stdin?.end()
+            })
+      return await Promise.race([output, deadline])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}
 
 /** A forge response larger than the ceiling — names the subject, the ceiling and the observed size. */
 export class ForgeReadOversizeError extends Error {
@@ -125,9 +164,37 @@ export function runBounded(runner: ForgeRunner, args: string[], subject: string,
     if (isBufferOverflow(err)) throw new ForgeReadOversizeError(subject, FORGE_READ_CEILING_BYTES + 1, true)
     throw err
   }
+  return checkReadSize(out, subject, usedBytes)
+}
+
+function checkReadSize(out: string, subject: string, usedBytes: number): string {
   const size = Buffer.byteLength(out, 'utf8')
   if (usedBytes + size > FORGE_READ_CEILING_BYTES) throw new ForgeReadOversizeError(subject, usedBytes + size)
   return out
+}
+
+export async function runBoundedAsync(
+  runner: AsyncForgeRunner,
+  args: string[],
+  subject: string,
+  usedBytes: number
+): Promise<string> {
+  let out: string
+  try {
+    out = await runner(args, FORGE_READ_CEILING_BYTES - usedBytes)
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code
+    if (isBufferOverflow(err) || code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      throw new ForgeReadOversizeError(subject, FORGE_READ_CEILING_BYTES + 1, true)
+    }
+    throw err
+  }
+  return checkReadSize(out, subject, usedBytes)
+}
+
+/** Separate `gh api --include` headers from the JSON, accepting bare JSON from scripted runners. */
+export function forgeResponseBody(stdout: string): string {
+  return stdout.replace(/^HTTP\/[^\n]*\r?\n[\s\S]*?\r?\n\r?\n/, '')
 }
 
 /** One row of the REST comment listing — the fields the readers below map from. */
@@ -137,6 +204,18 @@ export type RestComment = {
   html_url?: string
   created_at?: string
   user?: { login?: string; type?: string } | null
+}
+
+function restCommentArgs(number: number, page: number): string[] {
+  return ['api', `repos/{owner}/{repo}/issues/${number}/comments?per_page=${PAGE_SIZE}&page=${page}`]
+}
+
+function toForgeComment(row: RestComment): ForgeComment {
+  return {
+    body: row.body ?? '',
+    url: row.html_url ?? '',
+    author: row.user?.login ? { login: row.user.login } : null
+  }
 }
 
 /**
@@ -154,12 +233,7 @@ export function readRestCommentRows(
   const rows: RestComment[] = []
   let used = 0
   for (let page = 1; ; page++) {
-    const out = runBounded(
-      send,
-      ['api', `repos/{owner}/{repo}/issues/${number}/comments?per_page=${PAGE_SIZE}&page=${page}`],
-      subjectLabel,
-      used
-    )
+    const out = runBounded(send, restCommentArgs(number, page), subjectLabel, used)
     used += Buffer.byteLength(out, 'utf8')
     const pageRows = JSON.parse(out) as RestComment[]
     rows.push(...pageRows)
@@ -178,11 +252,36 @@ export function readIssueComments(
   const number = resolveNumber(issue, subjectLabel, send)
   const fromSnapshot = snapshotApplies(context) ? snapshotComments(number, context.env) : null
   if (fromSnapshot !== null) return fromSnapshot
-  return readRestCommentRows(number, subjectLabel, send).map((r) => ({
-    body: r.body ?? '',
-    url: r.html_url ?? '',
-    author: r.user?.login ? { login: r.user.login } : null
-  }))
+  return readRestCommentRows(number, subjectLabel, send).map(toForgeComment)
+}
+
+/** The numeric async read can select a live reader after checking the snapshot. */
+export async function readIssueCommentsAsync(
+  number: number,
+  subject: string,
+  runner: AsyncForgeRunner,
+  context: ForgeReadContext,
+  readLive: (rest: () => Promise<ForgeComment[]>) => Promise<ForgeComment[]>
+): Promise<ForgeComment[]> {
+  const fromSnapshot = snapshotApplies(context) ? snapshotComments(number, context.env) : null
+  if (fromSnapshot !== null) return fromSnapshot
+  return readLive(async () => {
+    const send = scopedRunner(runner, context.repository)
+    const comments: ForgeComment[] = []
+    let used = 0
+    for (let page = 1; ; page++) {
+      const out = await runBoundedAsync(send, [...restCommentArgs(number, page), '--include'], subject, used)
+      used += Buffer.byteLength(out, 'utf8')
+      const rows = JSON.parse(forgeResponseBody(out)) as RestComment[]
+      comments.push(...rows.map(toForgeComment))
+      if (rows.length < PAGE_SIZE) return comments
+    }
+  })
+}
+
+/** The captured body, or `null` when this repository and number must read live. */
+export function readIssueBodyFromSnapshot(number: number, context: ForgeReadContext): string | null {
+  return snapshotApplies(context) ? snapshotBody(number, context.env) : null
 }
 
 /** An Issue's or pull request's body. */

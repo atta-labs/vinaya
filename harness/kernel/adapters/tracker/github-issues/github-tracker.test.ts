@@ -498,14 +498,16 @@ describe('GitHub Issues tracker reads', () => {
     expect((parse as TrackerError).operation).toBe('listLabels')
   })
 
-  it('reads the body through the bounded body reader, scoped to the repository', async () => {
+  it('reads the body and task in one bounded REST request, scoped to the repository', async () => {
     const script = scriptedGitHub({ issues: [issue({ number: 1, body: 'text\n' })] })
-    const task = await tracker(script).getTask('1')
+    const task = await createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: (args, maxBuffer) =>
+        `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n${script.runner(args, maxBuffer)}`
+    }).getTask('1')
     expect(task?.body).toBe('text\n')
-    expect(script.calls.map((c) => c.args)).toEqual([
-      ['api', `repos/${REPO}/issues/1`, '--jq', 'del(.body)'],
-      ['issue', 'view', '1', '--json', 'body', '--repo', REPO]
-    ])
+    expect(script.calls.map((c) => c.args)).toEqual([['api', `repos/${REPO}/issues/1`, '--include']])
     expect(script.calls.every((c) => c.maxBuffer <= FORGE_READ_CEILING_BYTES)).toBe(true)
   })
 
@@ -566,6 +568,181 @@ describe('GitHub Issues tracker reads', () => {
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(TrackerError)
     expect((error as TrackerError).operation).toBe('listComments')
+  })
+})
+
+describe('GitHub Issues tracker request deadlines', () => {
+  it('lets a timer fire while a request waits', async () => {
+    let fired = false
+    setTimeout(() => {
+      fired = true
+    }, 0)
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: async () => {
+        await Bun.sleep(15)
+        expect(fired).toBe(true)
+        return '{"login":"tester"}'
+      }
+    })
+    expect(await t.authenticatedUser()).toBe('tester')
+  })
+
+  it('names the operation when a request never answers and sends a timed-out write once', async () => {
+    const calls: string[][] = []
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      timeoutMs: 15,
+      runner: (args) => {
+        calls.push(args)
+        return new Promise<string>(() => {})
+      }
+    })
+    for (const [operation, run] of [
+      ['getTask', () => t.getTask('1')],
+      ['postComment', () => t.postComment('1', 'sent once')]
+    ] as const) {
+      const err = await run().catch((error: unknown) => error)
+      expect(err).toBeInstanceOf(TrackerError)
+      expect(err).toMatchObject({ operation, message: expect.stringContaining('timed out after 15 ms') })
+    }
+    expect(calls.map((args) => args.includes('-X'))).toEqual([false, true])
+  })
+})
+
+describe('GitHub Issues tracker budget fallback', () => {
+  const page = <T>(nodes: T[], cursor: string | null = null) => ({
+    nodes,
+    pageInfo: { hasNextPage: cursor !== null, endCursor: cursor }
+  })
+  const graphql = (fields: object) =>
+    JSON.stringify({ data: { repository: { issueOrPullRequest: { __typename: 'Issue', ...fields } } } })
+  const limited = httpError(403, 'API rate limit exceeded')
+
+  it('returns the same task through the GraphQL budget when REST refuses', async () => {
+    const rest = scriptedGitHub({
+      issues: [
+        issue({
+          number: 1,
+          title: 'done',
+          body: 'text\n',
+          state: 'closed',
+          reason: 'completed',
+          labels: ['bug', 'review'],
+          assignees: ['ada'],
+          milestone: 5
+        })
+      ],
+      milestones: [{ number: 5, title: 'Group', state: 'closed' }]
+    })
+    const expected = await tracker(rest).getTask('1')
+    const calls: string[][] = []
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: (args) => {
+        calls.push(args)
+        if (args[1] !== 'graphql') throw limited
+        if (args.includes('cursor=next')) return graphql({ labels: page([{ name: 'review' }]) })
+        return graphql({
+          number: 1,
+          title: 'done',
+          body: 'text\n',
+          state: 'CLOSED',
+          stateReason: 'COMPLETED',
+          labels: page([{ name: 'bug' }], 'next'),
+          milestone: { title: 'Group' },
+          assignees: { nodes: [{ login: 'ada' }] }
+        })
+      }
+    })
+    expect(expected?.labels).toEqual(['bug', 'review'])
+    expect(await t.getTask('1')).toEqual(expected)
+    expect(calls.map((args) => args[1])).toEqual([`repos/${REPO}/issues/1`, 'graphql', 'graphql'])
+    expect(calls[1]).toEqual(expect.arrayContaining(['owner=acme', 'name=widgets', 'number=1', '--include']))
+  })
+
+  it('starts the GraphQL comment walk at the first page when the REST budget runs out mid-read', async () => {
+    const comment = (id: number) => ({
+      body: `c${id}`,
+      url: `https://github.com/${REPO}/issues/1#issuecomment-${id}`,
+      author: { login: 'ada' }
+    })
+    const rows = Array.from({ length: 101 }, (_, i) => comment(i + 1))
+    const restPage = rows.slice(0, 100).map((row) => ({ body: row.body, html_url: row.url, user: row.author }))
+    const calls: Array<{ args: string[]; maxBuffer: number }> = []
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: (args, maxBuffer) => {
+        calls.push({ args, maxBuffer })
+        if (args[1]?.endsWith('&page=1')) return JSON.stringify(restPage)
+        if (args[1] !== 'graphql') throw limited
+        return graphql({
+          comments: args.includes('cursor=next') ? page(rows.slice(100)) : page(rows.slice(0, 100), 'next')
+        })
+      }
+    })
+    expect(await t.listComments('1')).toEqual(
+      rows.map((row, i) => ({
+        ref: String(i + 1),
+        body: row.body,
+        url: row.url,
+        author: 'ada'
+      }))
+    )
+    expect(calls.map(({ args }) => args[1])).toEqual([
+      `repos/${REPO}/issues/1/comments?per_page=100&page=1`,
+      `repos/${REPO}/issues/1/comments?per_page=100&page=2`,
+      'graphql',
+      'graphql'
+    ])
+    expect(calls[1]?.maxBuffer).toBe(FORGE_READ_CEILING_BYTES - Buffer.byteLength(JSON.stringify(restPage)))
+    expect(calls[2]?.maxBuffer).toBe(FORGE_READ_CEILING_BYTES)
+    expect(calls[3]?.maxBuffer).toBeLessThan(FORGE_READ_CEILING_BYTES)
+  })
+
+  it('names both spent budgets and preserves the reset from each refusal', async () => {
+    const rest = Object.assign(httpError(403, 'API rate limit exceeded'), {
+      stdout: 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Reset: 1700000000\r\n\r\n{}'
+    })
+    const graph = Object.assign(new Error('GraphQL: API rate limit exceeded'), {
+      stderr: 'GraphQL: API rate limit exceeded',
+      stdout: 'HTTP/2.0 200 OK\nX-Ratelimit-Reset: 1700003600\n\n{}'
+    })
+    let requests = 0
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: (args) => {
+        requests++
+        throw args[1] === 'graphql' ? graph : rest
+      }
+    })
+    for (const call of [() => t.getTask('1'), () => t.listComments('1')]) {
+      const error = await call().catch((err: unknown) => err)
+      expect(error).toBeInstanceOf(TrackerError)
+      expect((error as TrackerError).message).toContain('REST, resets at 22:13 UTC')
+      expect((error as TrackerError).message).toContain('GraphQL, resets at 23:13 UTC')
+    }
+    expect(requests).toBe(4)
+  })
+
+  it('keeps a confirmed missing GitHub Issue distinct from a failure on the other budget', async () => {
+    const missing = Object.assign(new Error('GraphQL: Could not resolve to an Issue or PullRequest'), {
+      stdout: JSON.stringify({ data: { repository: { issueOrPullRequest: null } }, errors: [{ type: 'NOT_FOUND' }] })
+    })
+    const t = createGitHubTracker({
+      repository: REPO,
+      env: {},
+      runner: (args) => {
+        throw args[1] === 'graphql' ? missing : limited
+      }
+    })
+    expect(await t.getTask('999')).toBeNull()
+    await expect(t.listComments('999')).rejects.toMatchObject({ operation: 'listComments' })
   })
 })
 
@@ -639,7 +816,18 @@ describe('GitHub Issues tracker and the CI snapshot', () => {
     const error = await t.getTask('7').catch((e: unknown) => e)
     expect(error).toBeInstanceOf(TrackerError)
     expect((error as TrackerError).message).toContain('pull.json')
-    expect(script.requests().some((r) => r.startsWith('ISSUE'))).toBe(false)
+    expect(script.requests()).toEqual([])
+  })
+
+  it('uses the captured absence and refuses a missing task comment read without asking either budget', async () => {
+    const script = seeded()
+    const t = tracker(
+      script,
+      ci(snapshot('absent', { ...complete, 'issue.json': { number: 7, notFound: true } }), REPO)
+    )
+    expect(await t.getTask('7')).toBeNull()
+    await expect(t.listComments('7')).rejects.toMatchObject({ operation: 'listComments' })
+    expect(script.requests()).toEqual([])
   })
 
   it('ignores the snapshot outside CI', async () => {
