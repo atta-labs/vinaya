@@ -75,6 +75,19 @@ automated job — and explicitly closes the Issue, confirming the
 closed state before exiting. It fails loud (non-zero exit, error printed) on
 any `gh`/permission error rather than swallowing it into a silent success.
 
+The same job also closes reported Issues. A task Issue names what it repairs on
+its optional `**Repairs:**` header line. After that task's pull request is
+merged, each named Issue is closed as completed once every task Issue that names
+it is closed as completed; the merged task counts as done. While another of them
+is open, or was closed for any other reason, the named Issue stays open and the
+job says which task holds it. Only task Issues a configured Principal wrote
+count, both for what is closed and for what holds an Issue open. A named number
+that is a pull request or a task Issue is never closed, and neither is a number
+mentioned anywhere but that line. The job looks again on every run for the same
+merge, so a repeated run closes what a failed one left open and writes nothing to
+an Issue already closed. A failed read or close ends the job as failed, after the
+task itself is closed out.
+
 Items 2–7 remain judgment work the automated job does **not** perform:
 docs coherence with what actually merged, recording any surfaced
 non-derivable fact as an ordinary open Issue (see item 3 below),

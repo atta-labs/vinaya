@@ -238,6 +238,9 @@ function withFakeGh<T>(
   const script = `#!/usr/bin/env bash
 echo "$*" >> "${logPath}"
 case "$1 $2" in
+  "api repos/acme/widget/issues/"*)
+    echo '{"number":99,"state":"closed","body":"","user":null,"labels":[]}'
+    ;;
   "api "*)
     cat "${associatedPath}"
     ;;
@@ -2044,4 +2047,255 @@ describe('archive — a tranche left half attached', () => {
       }
     )
   })
+})
+
+// ---------------------------------------------------------------------------
+// The reported Issues a merged task's `**Repairs:**` line names. The stand-in
+// code host serves Issues and timeline pages from files; closing an Issue
+// rewrites its file, so a second run reads what the first one did.
+// ---------------------------------------------------------------------------
+
+type StandInIssue = {
+  number: number
+  state: 'open' | 'closed'
+  state_reason: string | null
+  body: string
+  user: { login: string }
+  labels: { name: string }[]
+  repository_url: string
+  pull_request?: unknown
+}
+
+function forgeIssue(number: number, over: Partial<StandInIssue> = {}): StandInIssue {
+  return {
+    number,
+    state: 'open',
+    state_reason: null,
+    body: 'Something is broken.',
+    user: { login: 'principal' },
+    labels: [],
+    repository_url: 'https://api.github.com/repos/acme/widget',
+    ...over
+  }
+}
+
+const taskBody = (repairs: string) =>
+  `**Tier:** 1\n**Repairs:** ${repairs}\n\n## Objectives\n\nO1. It works.\n\n## Origin\n\nSee #16.\n`
+
+const repairTask = (number: number, over: Partial<StandInIssue> = {}, repairs = '#12') =>
+  forgeIssue(number, { body: taskBody(repairs), ...over })
+
+const done = { state: 'closed', state_reason: 'completed' } as const
+
+type ReportsHost = {
+  issues: StandInIssue[]
+  /** Each report's timeline, one array of mentioning Issues per page. */
+  timeline?: Record<number, unknown[][]>
+  provenance?: boolean
+  merged?: number
+  fail?: ('timeline' | 'close')[]
+}
+
+const mention = (issue: StandInIssue) => ({ event: 'cross-referenced', source: { type: 'issue', issue } })
+
+async function runReports(host: ReportsHost): Promise<{
+  exit: number
+  stdout: string
+  stderr: string
+  closed: string[]
+  calls: string[]
+  /** A second run of the job on the same merge, on what the first one left. */
+  again: () => Promise<{ exit: number; closed: string[] }>
+}> {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-reports-'))
+  const merged = host.merged ?? 99
+  const log = join(dir, 'calls.log')
+  const prPath = join(dir, 'pr.json')
+  const writePr = (provenance: boolean) =>
+    writeFileSync(
+      prPath,
+      JSON.stringify({
+        ...(provenance ? PR_WITH_PROVENANCE : PR_WITHOUT_PROVENANCE),
+        body: `Closes #${merged}\n\n**Tier:** 1`
+      })
+    )
+  writeFileSync(log, '')
+  writePr(host.provenance ?? false)
+  for (const issue of host.issues) {
+    writeFileSync(join(dir, `issue-${issue.number}.json`), JSON.stringify(issue))
+    writeFileSync(join(dir, `closed-${issue.number}.json`), JSON.stringify({ ...issue, ...done }))
+  }
+  for (const [report, pages] of Object.entries(host.timeline ?? {})) {
+    pages.forEach((page, i) => {
+      writeFileSync(join(dir, `timeline-${report}-${i + 1}.json`), JSON.stringify(page))
+    })
+  }
+  for (const what of host.fail ?? []) writeFileSync(join(dir, `fail-${what}`), '')
+  writeFileSync(
+    join(dir, 'gh'),
+    `#!/usr/bin/env bash
+echo "$*" >> "${log}"
+case "$*" in
+  "api repos/acme/widget/commits/"*) echo '[{"number":42}]' ;;
+  "api repos/acme/widget/issues/"*"/timeline?"*)
+    [ -f "${dir}/fail-timeline" ] && exit 1
+    n="\${2#*issues/}"
+    cat "${dir}/timeline-\${n%%/*}-\${2##*page=}.json" 2>/dev/null || echo '[]'
+    ;;
+  "api repos/acme/widget/issues/"*) cat "${dir}/issue-\${2##*/}.json" ;;
+  "pr view"*) cat "${prPath}" ;;
+  "pr comment"*) cat > /dev/null ;;
+  "issue view"*"--json comments") echo '{"comments":[]}' ;;
+  "issue view"*) echo '{"state":"CLOSED"}' ;;
+  "issue close"*"--reason completed")
+    [ -f "${dir}/fail-close" ] && exit 1
+    cp "${dir}/closed-$3.json" "${dir}/issue-$3.json"
+    ;;
+  "issue close"*) ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 }
+  )
+  const calls = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
+  const closedReports = () =>
+    calls()
+      .filter((c) => c.startsWith('issue close') && c.endsWith('--reason completed'))
+      .map((c) => c.split(' ')[2] as string)
+
+  const run = async () => {
+    const originalPath = process.env.PATH
+    const originalError = console.error
+    let stderr = ''
+    process.env.PATH = `${dir}:${originalPath}`
+    console.error = (...a: unknown[]) => {
+      stderr += `${a.join(' ')}\n`
+    }
+    try {
+      return { ...(await runCaptured(() => runArchive(['--merge-sha=deadbeef'], archiveDeps()))), stderr }
+    } finally {
+      process.env.PATH = originalPath
+      console.error = originalError
+    }
+  }
+
+  const first = await run()
+  return {
+    ...first,
+    closed: closedReports(),
+    calls: calls(),
+    again: async () => {
+      writePr(true)
+      for (const what of host.fail ?? []) rmSync(join(dir, `fail-${what}`), { force: true })
+      writeFileSync(log, '')
+      const { exit } = await run()
+      return { exit, closed: closedReports() }
+    }
+  }
+}
+
+describe('vinaya archive — a reported Issue closes after its last repair', () => {
+  it('the only repair closes the report, though its own task Issue still reads open', async () => {
+    const task = repairTask(99)
+    const out = await runReports({ issues: [task, forgeIssue(12)], timeline: { 12: [[mention(task)]] } })
+    expect(out.exit).toBe(0)
+    expect(out.closed).toEqual(['12'])
+    expect(out.calls).toContain('issue close 12 -R acme/widget --reason completed')
+  })
+
+  it('the first of two leaves it open and names the other; the second closes it', async () => {
+    const first = repairTask(99)
+    const second = repairTask(101)
+    const before = await runReports({
+      issues: [first, second, forgeIssue(12)],
+      timeline: { 12: [[mention(first), mention(second)]] }
+    })
+    expect(before.exit).toBe(0)
+    expect(before.closed).toEqual([])
+    expect(before.stdout).toContain('reported Issue #12 left open — task Issue #101 is open.')
+
+    const firstDone = repairTask(99, done)
+    const after = await runReports({
+      merged: 101,
+      issues: [firstDone, second, forgeIssue(12)],
+      timeline: { 12: [[mention(firstDone), mention(second)]] }
+    })
+    expect(after.closed).toEqual(['12'])
+  })
+
+  it('a sibling closed as not planned keeps it open and is named', async () => {
+    const sibling = repairTask(101, { state: 'closed', state_reason: 'not_planned' })
+    const out = await runReports({ issues: [repairTask(99), forgeIssue(12)], timeline: { 12: [[mention(sibling)]] } })
+    expect(out.exit).toBe(0)
+    expect(out.closed).toEqual([])
+    expect(out.stdout).toContain('left open — task Issue #101 was closed as not planned.')
+  })
+
+  it('finds a sibling on the second page of the timeline', async () => {
+    const page1 = Array.from({ length: 100 }, () => ({ event: 'labeled' }))
+    const out = await runReports({
+      issues: [repairTask(99), forgeIssue(12)],
+      timeline: { 12: [page1, [mention(repairTask(101))]] }
+    })
+    expect(out.closed).toEqual([])
+    expect(out.stdout).toContain('task Issue #101 is open')
+  })
+
+  it('an open Issue of a stranger with the same line neither closes nor holds a report', async () => {
+    const stranger = repairTask(101, { user: { login: 'stranger' } }, '#12, #13')
+    const out = await runReports({
+      issues: [repairTask(99), forgeIssue(12), forgeIssue(13)],
+      timeline: { 12: [[mention(stranger)]], 13: [[mention(stranger)]] }
+    })
+    expect(out.closed).toEqual(['12'])
+  })
+
+  it('a merged task Issue written by a stranger closes none', async () => {
+    const out = await runReports({ issues: [repairTask(99, { user: { login: 'stranger' } }), forgeIssue(12)] })
+    expect(out.exit).toBe(0)
+    expect(out.closed).toEqual([])
+  })
+
+  it('leaves alone a pull request, task Issues, a mention under Origin and another repository', async () => {
+    const elsewhere = repairTask(101, { repository_url: 'https://api.github.com/repos/acme/other' })
+    const out = await runReports({
+      issues: [
+        repairTask(99, {}, '#12, #13, #14, #15'),
+        forgeIssue(12),
+        forgeIssue(13, { pull_request: {} }),
+        forgeIssue(14, { labels: [{ name: trancheLabel('other') }] }),
+        repairTask(15, {}, '#17'),
+        forgeIssue(16),
+        forgeIssue(17)
+      ],
+      timeline: { 12: [[mention(elsewhere)]] }
+    })
+    expect(out.exit).toBe(0)
+    expect(out.closed).toEqual(['12'])
+  })
+
+  it('a run that finds the merge already recorded still closes an open report', async () => {
+    const out = await runReports({ provenance: true, issues: [repairTask(99), forgeIssue(12)] })
+    expect(out.exit).toBe(0)
+    expect(out.calls.some((c) => c.startsWith('pr comment'))).toBe(false)
+    expect(out.closed).toEqual(['12'])
+    expect(await out.again()).toEqual({ exit: 0, closed: [] })
+  })
+
+  it('writes nothing to a closed report', async () => {
+    const out = await runReports({ issues: [repairTask(99), forgeIssue(12, done)] })
+    expect(out.exit).toBe(0)
+    expect(out.closed).toEqual([])
+    expect(out.stdout).toContain('reported Issue #12 is already closed')
+  })
+
+  for (const what of ['timeline', 'close'] as const) {
+    it(`a failed ${what} ends with exit code 1 after the task's Issue was closed, and a second run repairs it`, async () => {
+      const out = await runReports({ fail: [what], issues: [repairTask(99), forgeIssue(12)] })
+      expect(out.exit).toBe(1)
+      expect(out.stderr).toContain('reported Issue #12 was not looked after')
+      expect(out.calls).toContain('issue close 99 -R acme/widget')
+      expect(await out.again()).toEqual({ exit: 0, closed: ['12'] })
+    })
+  }
 })

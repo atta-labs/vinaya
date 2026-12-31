@@ -11,6 +11,7 @@
  * `brief-authoring` skill and `brief-developer` contract define.
  */
 
+import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import { type AnchorField, anchoredRegion, stripCode } from '@harness/kernel/gates/checks/anchored-region'
 import { COMMENT_MARKER_PREFIX_CURRENT, COMMENT_MARKER_PREFIX_PATTERN, REGION_PREFIXES } from '../legacy-markers'
 import { type Objective, objectivesVersion, objectivesOf } from './objectives'
@@ -34,6 +35,36 @@ export type BriefSectionResult = { status: 'pass' | 'fail'; errors: string[] }
 export function headerRegion(prBody: string): string {
   const m = prBody.match(/^##\s/m)
   return m?.index !== undefined ? prBody.slice(0, m.index) : prBody
+}
+
+/** A line that starts with `Repairs:`, or that holds the bold label anywhere. */
+const REPAIRS_LABEL_RE = /^[ \t]*Repairs[ \t]*:|\*\*[ \t]*Repairs[ \t]*(?::[ \t]*\*\*|\*\*[ \t]*:)/i
+/** The one form that line may take: the label, then `#<number>` entries separated by commas. */
+const REPAIRS_LINE_RE =
+  /^[ \t]*(?:\*\*Repairs:\*\*|\*\*Repairs\*\*:|Repairs:)[ \t]*(#[1-9]\d*(?:[ \t]*,[ \t]*#[1-9]\d*)*)[ \t]*$/i
+
+/**
+ * The Issues a task Issue's header says it repairs, from its one optional
+ * `**Repairs:**` line — the one reader the Issue write gate and the post-merge
+ * job share. A line inside a code block or an HTML comment, or below the first
+ * `##` heading, is no header line. `error` names what is wrong with the line,
+ * and `numbers` is then empty.
+ */
+export function readRepairsLine(body: string): { numbers: number[]; error: string | null } {
+  // Both masks keep every line in its place, so a line found on the mask is read back from the body.
+  const masked = maskCode(body).replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, ' '))
+  const written = body.split('\n')
+  const lines = headerRegion(masked)
+    .split('\n')
+    .flatMap((line, i) => (REPAIRS_LABEL_RE.test(line) ? [(written[i] as string).replace(/\r$/, '')] : []))
+  const [line, second] = lines
+  if (line === undefined) return { numbers: [], error: null }
+  if (second !== undefined) return { numbers: [], error: '`**Repairs:**` must appear at most once in the header.' }
+  const entries = REPAIRS_LINE_RE.exec(line)?.[1]
+  if (entries === undefined) {
+    return { numbers: [], error: '`**Repairs:**` must hold only `#<number>` entries separated by commas.' }
+  }
+  return { numbers: [...new Set(Array.from(entries.matchAll(/\d+/g), ([digits]) => Number(digits)))], error: null }
 }
 
 /**

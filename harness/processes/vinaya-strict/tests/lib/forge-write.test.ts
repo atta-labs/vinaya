@@ -1219,6 +1219,39 @@ describe('validateIssueContent refuses an unregistered project, an unrunnable Te
     expect(findings.filter((e) => /\*\*(?:Agent|Model):\*\*/.test(e.message))).toEqual([])
   })
 
+  describe('the Repairs header line', () => {
+    const repairs = (header: string) =>
+      gate(`${header}\n\n${issueBody({})}`)
+        .map((e) => e.message)
+        .filter((m) => m.includes('**Repairs:**'))
+
+    it.each([
+      ['one number', '**Repairs:** #12'],
+      ['two numbers', '**Repairs:** #12, #34'],
+      ['no line', '**Tier:** 1'],
+      ['a line inside an HTML comment', '<!--\n**Repairs:** soon\n-->']
+    ])('passes with %s', (_case, header) => {
+      expect(repairs(header)).toEqual([])
+    })
+
+    const onlyNumbers = 'issue-validation `**Repairs:**` must hold only `#<number>` entries separated by commas.'
+
+    it.each([
+      ['a word', '**Repairs:** #12 and #34'],
+      ['a number without `#`', '**Repairs:** 12'],
+      ['nothing', '**Repairs:**'],
+      ['another field on the line', '**Tier:** 1 · **Repairs:** #12']
+    ])('refuses %s, naming the line', (_case, header) => {
+      expect(repairs(header)).toEqual([onlyNumbers])
+    })
+
+    it('refuses a second line, naming the line', () => {
+      expect(repairs('**Repairs:** #12\n**Repairs:** #34')).toEqual([
+        'issue-validation `**Repairs:**` must appear at most once in the header.'
+      ])
+    })
+  })
+
   describe('the schema and its use', () => {
     const SPLIT_BODY = issueBody({}).replace(
       '## Documentation',

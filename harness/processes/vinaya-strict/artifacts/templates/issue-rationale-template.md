@@ -27,6 +27,9 @@ Every other section — the header block, `## Summary`, `## Objectives`, `## Doc
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts contains:requires an `**Agent:**` line. -->
 The `**Agent:**` and `**Model:**` header lines are optional and each may appear once. A model requires an agent.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts contains:[checkIssueRepairs(input.body), 'repairsLine'] -->
+The `**Repairs:**` header line is optional and may appear once. It names the reported Issues this task repairs, as `#<number>` separated by commas, and holds nothing else; delete it from the block when the task repairs none. When a plan repairs one report in several tasks, every one of those task Issues carries the line: the report closes after the last of them is merged, and a task without the line does not hold it open.
+
 ---
 
 [TITLE — the Issue title, repeated: tranche slug, task number, an em dash, then the outcome title]
@@ -36,6 +39,7 @@ The `**Agent:**` and `**Model:**` header lines are optional and each may appear 
 **Type:** [TYPE — the commit-type word this task belongs to: build, chore, docs, feat, fix, perf, refactor, revert, style or test]
 **Agent:** [AGENT — the approved coding agent's identifier]
 **Model:** [MODEL — a model name for the chosen agent]
+**Repairs:** [REPAIRS — the reported Issues this task repairs, as #<number> separated by commas; delete this whole line when it repairs none]
 
 ## Summary
 
