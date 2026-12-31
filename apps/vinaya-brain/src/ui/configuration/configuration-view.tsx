@@ -23,11 +23,11 @@ function jump(id: string) {
   window.scrollBy({ top: by < 0 ? by - BAR_HEIGHT : by, behavior: still ? 'auto' : 'smooth' })
 }
 
-/** The screen's name in the middle of the tabs' line, written from left to right once the top bar that marks it is away. */
+/** The screen's name at the start of the tabs' line, written from left to right once the top bar that marks it is away. */
 function ScreenName() {
   const alone = useBarIsAway()
   return (
-    <span aria-hidden className='pointer-events-none absolute inset-0 flex items-center justify-center'>
+    <span aria-hidden className='pointer-events-none absolute inset-y-0 left-6 flex items-center'>
       <Text
         as='span'
         size='sm'
@@ -89,7 +89,7 @@ export function ConfigurationView({
   return (
     <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
       <div className='sticky top-(--brain-bar,0px) z-20 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none max-md:hidden'>
-        <PartTabs at={part.id} onPart={onPart} marks={marks} className='px-6' />
+        <PartTabs at={part.id} onPart={onPart} marks={marks} className='justify-center px-6' />
         <ScreenName />
       </div>
       <div className='flex w-full flex-1'>
