@@ -62,8 +62,8 @@ import {
   postRulingCommand,
   readKeptAdvice,
   rulingFilePath
-} from '../../../tools/council/advise.js'
-import type { LockProcesses } from '../../../tools/council/store.js'
+} from '@harness/workflow/tools/council/advise.js'
+import type { LockProcesses } from '@harness/workflow/tools/council/store.js'
 
 // --- Observed<T> -------------------------------------------------------------
 
