@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import { createRepositoryTracker } from '../../tools/task-contract/forge/task-tracker'
 import { markedCommentBody } from '../../tools/task-contract/forge/forge-write.js'
 import { briefMarkerFor } from '../../tools/task-contract/brief-validation'
 import {
@@ -51,6 +52,33 @@ import {
 
 /** The default branch's `vinaya.config.json` the Principal read (`gh api repos/<owner>/<repo>/contents/vinaya.config.json`) is served, base64-encoded as the contents API returns it. */
 const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
+
+it('lazily shares the repository tracker with dispatch and retries failed construction', async () => {
+  const tracker = createMemoryTracker()
+  await tracker.createTask({ title: 'Issue', body: 'shared body' })
+  const built: string[] = []
+  const source = createRepositoryTracker(
+    async () => ({ owner: 'o', repo: 'r' }),
+    (repository) => {
+      built.push(repository)
+      if (built.length === 1) throw new Error('error connecting to api.github.com')
+      return tracker
+    }
+  )
+  const waits: number[] = []
+  const dispatch = createDispatchTrackerOps(
+    source,
+    (number) => `memory-${number}`,
+    async (ms) => {
+      waits.push(ms)
+    }
+  )
+  expect(built).toEqual([])
+  expect(await dispatch.fetchIssueBody(1)).toBe('shared body')
+  expect(waits).toHaveLength(1)
+  expect(await source('o/r')).toBe(tracker)
+  expect(built).toEqual(['o/r', 'o/r'])
+})
 
 /**
  * Puts a `gh` on `PATH` that answers only the Principal read, and names the

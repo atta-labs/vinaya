@@ -1,5 +1,31 @@
 import { expect, it } from 'bun:test'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import { milestoneToolHandlers, type SharedMilestoneOperations } from './milestone-tools'
+import { closeMilestone, milestoneStatus, realMilestoneForge } from './milestone-operations'
+
+it('reads and closes a milestone through the same tracker-backed handlers', async () => {
+  const tracker = createMemoryTracker({ reference: (_kind, sequence) => String(sequence) })
+  const group = await tracker.createGroup({ title: 'slice' })
+  const label = 'vinaya/tranche:slice'
+  await tracker.createTask({ title: 'Done', group: group.title, labels: [label] })
+  const forge = {
+    ...realMilestoneForge,
+    resolveRepo: async () => ({ owner: 'o', repo: 'r' }),
+    tracker: async () => tracker
+  }
+  const handlers = milestoneToolHandlers({
+    milestoneStatus: (v) => milestoneStatus(v, forge),
+    closeMilestone: (v) => closeMilestone(v, forge)
+  })
+  expect(await handlers.milestone_close({ slug: 'slice' }, null)).toEqual({
+    ok: true,
+    result: { ok: true, written: true, number: 1, url: group.url }
+  })
+  expect(await handlers.milestone_status({ number: group.ref }, null)).toEqual({
+    ok: true,
+    result: { ok: true, milestone: { number: 1, title: 'slice', state: 'closed' }, tranches: [] }
+  })
+})
 
 it('status and close preserve library outcomes and pass validated input', async () => {
   const status = { ok: true as const, milestone: { number: 7, title: 'Goal', state: 'open' as const }, tranches: [] }
