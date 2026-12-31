@@ -55,11 +55,13 @@ import {
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
+import { printedCommit } from './init.js'
 import {
   isDefaultedAgentVendorPath,
   MANAGED_MANIFEST_VERSION,
   type ManagedManifest,
   readRepoCiSetup,
+  readRepoCommitFormat,
   resolveAgentVendors,
   VinayaConfigSchema
 } from '@harness/workflow/integration/config/compose.js'
@@ -1133,19 +1135,25 @@ function pathsToCommit(repoRoot: string, written: readonly string[]): string[] {
 const shellWord = (path: string): string => (/^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`)
 
 /** What the person does after the upgrade, in order. */
-function renderUpgradeNextSteps(plan: UpgradePlan, commit: readonly string[]): string {
+function renderUpgradeNextSteps(
+  plan: UpgradePlan,
+  commit: readonly string[],
+  format: Parameters<typeof printedCommit>[0]
+): string {
   const steps: string[] = []
   for (const e of plan.entries) {
     if (e.kind !== 'hook-merge' || e.op.notice === undefined) continue
     if (e.classification.action === 'create' || e.classification.action === 'merge') steps.push(e.op.notice)
   }
   if (commit.length > 0) {
+    const { command, writeItYourself } = printedCommit(format, 'Upgrade vinaya')
     steps.push(
       [
         'Commit these files:',
         '',
         `  git add ${commit.map(shellWord).join(' \\\n    ')}`,
-        '  git commit -m "Chore: Upgrade vinaya"'
+        `  ${command}`,
+        ...(writeItYourself === null ? [] : ['', writeItYourself])
       ].join('\n')
     )
   }
@@ -1553,7 +1561,9 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
 
   process.stdout.write('\nVinaya upgraded.\n\n')
   const written = writes.map((w) => w.label).filter((path) => path !== CONFIG_PATH || configChanges)
-  process.stdout.write(renderUpgradeNextSteps(plan, pathsToCommit(repo.repoRoot, written)))
+  // Read after the configuration is rewritten: the format as the commit-msg hook will read it.
+  const format = readRepoCommitFormat(repo.repoRoot)
+  process.stdout.write(renderUpgradeNextSteps(plan, pathsToCommit(repo.repoRoot, written), format))
   return 0
 }
 
@@ -1601,5 +1611,5 @@ export async function upgradeCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  upgrade: { date: '2026-09-08', callsToday: 31, retiresVia: 'sharedCommandShell' }
+  upgrade: { date: '2026-09-08', callsToday: 33, retiresVia: 'sharedCommandShell' }
 }

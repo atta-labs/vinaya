@@ -24,8 +24,14 @@ import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import {
   type ManagedManifest,
   readRepoCiSetup,
+  readRepoCommitFormat,
   VinayaConfigSchema
 } from '@harness/workflow/integration/config/compose.js'
+import {
+  type CommitFormat,
+  commitLine,
+  describeCommitFormat
+} from '@harness/workflow/tools/task-contract/brief-validation'
 import {
   checkGhAuth,
   customHooksPath,
@@ -175,8 +181,33 @@ const POINTER_LINES: Record<string, string> = {
   'CLAUDE.md': '@AGENTS.md'
 }
 
+/** Text as one shell word that keeps every character: nothing inside single quotes is expanded. */
+const quotedWord = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`
+
+/**
+ * The commit command a person is given, as the commit-msg hook will accept it. A project with a format of its own gets
+ * a line made from its template; when no such line is accepted, the command carries no message and `writeItYourself`
+ * says what the person's first line must follow.
+ */
+export function printedCommit(
+  format: CommitFormat | null,
+  summary: string
+): { command: string; writeItYourself: string | null } {
+  if (format === null) return { command: `git commit -m "Chore: ${summary}"`, writeItYourself: null }
+  const line = commitLine(format, summary)
+  if (line !== null) return { command: `git commit -m ${quotedWord(line)}`, writeItYourself: null }
+  return {
+    command: 'git commit',
+    writeItYourself: `Write the first line of this commit yourself: it must follow ${describeCommitFormat(format)}.`
+  }
+}
+
 /** What the person does after the install, in order, with the commit message the commit-msg hook accepts. */
-export function renderNextSteps(plan: InstallPlan, branch: { current: string | null; base: string | null }): string {
+export function renderNextSteps(
+  plan: InstallPlan,
+  branch: { current: string | null; base: string | null },
+  format: CommitFormat | null
+): string {
   const notes: string[] = []
   const trust: string[] = []
   const protection: string[] = []
@@ -208,6 +239,16 @@ export function renderNextSteps(plan: InstallPlan, branch: { current: string | n
     if (!e.op.path.startsWith('.git/')) paths.add(e.op.path)
   }
   const onOwnBranch = branch.current !== null && branch.base !== null && branch.current !== branch.base
+  const commit = printedCommit(format, 'Install vinaya')
+  // `--fill` alone takes the commit's line as the title, which keeps Vinaya's format and not the project's.
+  const pullRequest = format === null ? 'gh pr create --fill' : 'gh pr create --title "Chore: Install vinaya" --fill'
+  const convention =
+    format === null
+      ? [
+          'Every commit message here is `Type: Description`, such as `Fix: Correct the total`.',
+          'If your project has a commit format of its own, add it under `commits` in vinaya.config.json before you commit.'
+        ]
+      : [commit.writeItYourself ?? `Every commit message here follows ${describeCommitFormat(format)}.`]
   const steps = [
     ...trust,
     [
@@ -217,12 +258,11 @@ export function renderNextSteps(plan: InstallPlan, branch: { current: string | n
       '',
       ...(onOwnBranch ? [] : ['  git switch -c chore/install-vinaya']),
       `  git add ${[...paths].sort().join(' \\\n    ')}`,
-      '  git commit -m "Chore: Install vinaya"',
+      `  ${commit.command}`,
       '  git push -u origin HEAD',
-      '  gh pr create --fill',
+      `  ${pullRequest}`,
       '',
-      'Every commit message here is `Type: Description`, such as `Fix: Correct the total`.',
-      'If your project has a commit format of its own, add it under `commits` in vinaya.config.json before you commit.',
+      ...convention,
       'Merge that pull request before you turn branch protection on.'
     ].join('\n'),
     ...protection
@@ -371,7 +411,7 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
   }
 
   if (dryRun) {
-    process.stdout.write(renderNextSteps(plan, readBranches(repo.repoRoot)))
+    process.stdout.write(renderNextSteps(plan, readBranches(repo.repoRoot), readRepoCommitFormat(repo.repoRoot)))
     process.stdout.write('\n--dry-run: nothing was written.\n')
     return 0
   }
@@ -411,7 +451,7 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
   }
 
   process.stdout.write('\nVinaya installed.\n\n')
-  process.stdout.write(renderNextSteps(plan, readBranches(repo.repoRoot)))
+  process.stdout.write(renderNextSteps(plan, readBranches(repo.repoRoot), readRepoCommitFormat(repo.repoRoot)))
   const bunNotice = deps.bun ? noticeAboutBun(deps.bun) : null
   if (bunNotice !== null) process.stdout.write(`${bunNotice}\n`)
   return 0
@@ -431,13 +471,13 @@ function pathFlag(args: string[]): string {
  * use), `--path` is written raw into a `.vinaya/projects.md` markdown table
  * row (`registry-write.ts`'s `rowLine`) — a `|` or newline in it would
  * corrupt the table or splice in an extra fake row. Not a trust-boundary
- * issue (local CLI, operator-supplied input, same trust level as
+ * issue (local CLI, input from the person running it, same trust level as
  * hand-editing the file), but cheap to reject outright.
  *
  * A backtick is a different failure from the pipe/newline pair above: it
  * doesn't corrupt the table, it corrupts the *value*. The registry writes
  * paths inside a backtick-wrapped code span, and `parseRegistry`
- * (`harness/processes/vinaya-strict/tools/task-contract/parse-registry.ts`) strips backticks from every
+ * (the task contract's `parse-registry.ts`) strips backticks from every
  * cell on read — that's the registry's own convention, not a bug in the
  * parser. A declared path containing a literal backtick is therefore
  * written verbatim and read back as a different path, silently, with
@@ -554,6 +594,6 @@ export async function initProductCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  init: { date: '2026-09-05', callsToday: 13, retiresVia: 'sharedCommandShell' },
+  init: { date: '2026-09-05', callsToday: 14, retiresVia: 'sharedCommandShell' },
   'init product': { date: '2026-09-05', callsToday: 7, retiresVia: 'sharedCommandShell' }
 }
