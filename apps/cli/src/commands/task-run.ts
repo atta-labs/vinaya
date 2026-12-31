@@ -575,5 +575,5 @@ export async function taskRunCommand(
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  'task run': { date: '2026-09-30', callsToday: 7, retiresVia: 'sharedCommandShell' }
+  'task run': { date: '2026-09-30', callsToday: 8, retiresVia: 'sharedCommandShell' }
 }

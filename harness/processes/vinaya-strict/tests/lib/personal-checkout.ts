@@ -3,10 +3,11 @@
  * with an `origin`, and a stand-in `gh` that answers only the read of the default branch's configuration.
  */
 
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 export type PersonalCheckout = {
   /** The primary checkout. */
@@ -24,7 +25,7 @@ export type PersonalCheckout = {
   cleanup: () => void
 }
 
-export type ScriptResult = { status: number | null; stdout: string; stderr: string }
+export type ScriptResult = { status: number; stdout: string; stderr: string }
 
 export function personalCheckout(
   options: { team?: Record<string, unknown>; personal?: unknown } = {}
@@ -55,8 +56,9 @@ export function personalCheckout(
   )
   chmodSync(join(bin, 'gh'), 0o755)
 
-  const env: NodeJS.ProcessEnv = { ...process.env }
-  for (const key of Object.keys(env)) if (key.startsWith('VINAYA_') || key.startsWith('GITHUB_')) delete env[key]
+  const env = stripVinayaEnv()
+  // The runner's repository would otherwise stand for the checkout's own `origin`.
+  delete env.GITHUB_REPOSITORY
   const runtimeDir = join(base, 'runtime')
   Object.assign(env, { HOME: home, PATH: `${bin}:${process.env.PATH ?? ''}`, VINAYA_RUNTIME_DIR: runtimeDir })
 
@@ -77,13 +79,12 @@ export function personalCheckout(
     run: (code, run = {}) => {
       const script = join(base, `script-${scripts++}.ts`)
       writeFileSync(script, code)
-      const result = spawnSync(process.execPath, [script], {
-        cwd: run.cwd ?? root,
-        env: { ...env, ...run.env },
-        encoding: 'utf8',
-        timeout: 25_000
-      })
-      return { status: result.status, stdout: result.stdout, stderr: result.stderr }
+      return spawnSyncBudgeted(
+        process.execPath,
+        [script],
+        { cwd: run.cwd ?? root, env: { ...env, ...run.env }, encoding: 'utf8' },
+        25_000
+      )
     },
     cleanup: () => rmSync(base, { recursive: true, force: true })
   }

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -30,6 +30,7 @@ import { DispatchTaskError } from '@harness/workflow/tools/task-contract/dispatc
 import { recordedRunAgent, runTask } from '@harness/workflow/loops/dev-review/run-control/task-run.js'
 import { writePauseState } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import { lastJson, personalCheckout } from '../lib/personal-checkout.js'
+import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
@@ -604,12 +605,12 @@ describe('vinaya task run — the personal agent', () => {
     })
     try {
       // The stand-in code host answers, so the team's list of locked settings is read.
-      const r = spawnSync(process.execPath, [INDEX, 'task', 'run', 'a-plan', '1'], {
-        cwd: checkout.root,
-        env: checkout.env,
-        encoding: 'utf8',
-        timeout: SUBPROCESS_BUDGET_MS
-      })
+      const r = spawnSyncBudgeted(
+        process.execPath,
+        [INDEX, 'task', 'run', 'a-plan', '1'],
+        { cwd: checkout.root, env: checkout.env, encoding: 'utf8' },
+        SUBPROCESS_BUDGET_MS
+      )
       expect(r.status).toBe(2)
       expect(r.stderr).toContain(checkout.file)
       expect(r.stderr).toContain('dispatch.agent is not valid')
