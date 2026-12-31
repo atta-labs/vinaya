@@ -31,6 +31,8 @@ export type Setting = {
   doc: string
   /** The docs do not explain it yet; `doc` is the nearest page. */
   undocumented?: boolean
+  /** A developer's own file may change it, for their computer only. The factory allows no other setting there. */
+  own?: true
 }
 
 export type SettingSection = { id: string; title: string; line: string; settings: readonly Setting[] }
@@ -184,6 +186,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'The work cannot go round and round for ever.',
             standard: '8 rounds',
             key: 'reviewPolicy.maxRounds',
+            own: true,
             doc: 'features/configuration/the-file-and-its-keys#reviewpolicy'
           },
           {
@@ -261,6 +264,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'A task that is stuck comes to you. It does not run all week.',
             standard: '3 hours',
             key: 'reviewPolicy.maxTaskMinutes',
+            own: true,
             doc: 'features/configuration/the-file-and-its-keys#reviewpolicy'
           },
           {
@@ -301,6 +305,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
             gives: 'The last step cannot hang.',
             standard: '20 minutes',
             key: 'reviewPolicy.readyPushTimeoutMinutes',
+            own: true,
             doc: 'features/configuration/the-file-and-its-keys#reviewpolicy'
           }
         ]
@@ -567,7 +572,7 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
           {
             id: 'vinaya.config.local.json',
             name: 'Limits for one computer',
-            line: 'A small file on one computer. It can lower three limits there.',
+            line: 'A small file on one computer. It can change three limits there.',
             control: { kind: 'plain' },
             gives: 'A small laptop can do less, and the team keeps its own limits.',
             standard: 'None changed',
@@ -835,3 +840,10 @@ export const CONFIGURATION_PARTS: readonly ConfigurationPart[] = [
     ]
   }
 ]
+
+/** The file in the project folder where a developer sets their own limits; it is never committed. */
+export const OWN_FILE = 'vinaya.config.local.json'
+
+export const OWN_SETTINGS: readonly Setting[] = CONFIGURATION_PARTS.flatMap((part) =>
+  part.sections.flatMap((section) => section.settings.filter((setting) => setting.own))
+)

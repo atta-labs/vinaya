@@ -23,6 +23,13 @@ export type ConfigurationAnswer =
       source: 'github' | 'folder'
       /** How many settings this computer changes for itself; always 0 on a team server. */
       changedHere: number
+      /** This computer's own file, when there is one and it is not wholly used. */
+      ownFile?: {
+        /** The factory refuses the file, so nothing of it counts. */
+        refused: boolean
+        /** How many settings in it do not count, because they are the team's alone. */
+        ignored: number
+      }
       /** By setting id. A setting that is absent could not be read. */
       readings: Readonly<Record<string, SettingReading>>
     }

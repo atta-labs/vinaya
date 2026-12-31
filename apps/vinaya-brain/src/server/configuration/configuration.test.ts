@@ -4,9 +4,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { VinayaConfigSchema } from '@harness/workflow/integration/config/compose.ts'
+import {
+  LOCAL_OVERRIDABLE_KEYS,
+  LOCAL_OVERRIDE_FILENAME,
+  VinayaConfigSchema
+} from '@harness/workflow/integration/config/compose.ts'
 import type { ConfigurationAnswer } from '../../lib/configuration/answer.ts'
-import { CONFIGURATION_PARTS, type SettingControl } from '../../lib/configuration/settings.ts'
+import { CONFIGURATION_PARTS, OWN_FILE, OWN_SETTINGS, type SettingControl } from '../../lib/configuration/settings.ts'
 import type { BrainRepository } from '../repositories.ts'
 import { FACTORY_DEFAULTS, readingsOf } from './readings.ts'
 import { createConfigurationRoute, type ConfigurationRouteDeps } from './route.ts'
@@ -196,7 +200,21 @@ describe('the configuration route', () => {
 
   it('ignores a malformed local file', async () => {
     put('vinaya.config.local.json', '{ not json')
-    expect(read((await ask({ fetch: answering({}) })).answer).changedHere).toBe(0)
+    const { answer } = await ask({ fetch: answering({}) })
+    expect(read(answer).changedHere).toBe(0)
+    expect(read(answer).ownFile).toEqual({ refused: true, ignored: 0 })
+  })
+
+  it('counts what the local file sets that is the team’s alone', async () => {
+    put('vinaya.config.local.json', { factoryMode: true, reviewPolicy: { maxRounds: 5 } })
+    const { answer } = await ask({ fetch: answering({}) })
+    expect(read(answer).ownFile).toEqual({ refused: false, ignored: 1 })
+    expect(read(answer).changedHere).toBe(1)
+  })
+
+  it('marks as a developer’s own exactly what the factory lets the local file set', () => {
+    expect(OWN_SETTINGS.map((setting) => setting.key).sort()).toEqual([...LOCAL_OVERRIDABLE_KEYS].sort())
+    expect(OWN_FILE).toBe(LOCAL_OVERRIDE_FILENAME)
   })
 
   it('falls back to the project folder when GitHub cannot give a usable file', async () => {

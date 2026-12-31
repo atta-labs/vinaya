@@ -4,6 +4,7 @@ import { Button, cn, Text } from '@vinaya/ui'
 import { Info } from 'lucide-react'
 import type { SettingReading } from '@/lib/configuration/answer'
 import type { Setting } from '@/lib/configuration/settings'
+import { OwnBadge } from './own-badge'
 import { ReadOnlyControl } from './setting-control'
 
 /** Where a setting's row stands on the page. */
@@ -40,19 +41,22 @@ export function SettingRow({
         )}
       >
         <div className='flex min-w-0 flex-col gap-0.5 sm:max-w-md'>
-          <span className='flex items-center'>
-            <Text as='span' size='md' weight='semibold' tone='foreground'>
-              {setting.name}
-            </Text>
-            <Button
-              variant='ghost'
-              size='icon'
-              aria-label={`About: ${setting.name}`}
-              onClick={onAbout}
-              className='-my-3 shrink-0 text-muted-foreground max-lg:size-11'
-            >
-              <Info aria-hidden />
-            </Button>
+          <span className='flex flex-wrap items-center'>
+            <span className='flex items-center'>
+              <Text as='span' size='md' weight='semibold' tone='foreground'>
+                {setting.name}
+              </Text>
+              <Button
+                variant='ghost'
+                size='icon'
+                aria-label={`About: ${setting.name}`}
+                onClick={onAbout}
+                className='-my-3 shrink-0 text-muted-foreground max-lg:size-11'
+              >
+                <Info aria-hidden />
+              </Button>
+            </span>
+            {setting.own && <OwnBadge mine={changed} />}
           </span>
           <Text as='span' size='md' tone='muted'>
             {setting.line}
@@ -62,7 +66,7 @@ export function SettingRow({
           <ReadOnlyControl label={setting.name} control={control} value={reading?.value} />
           {changed && (
             <Text as='p' size='sm' tone='accent' className='mt-2 mb-0'>
-              Only on this computer. Team: {reading.team}
+              Yours, not the team’s {reading.team}
             </Text>
           )}
         </span>

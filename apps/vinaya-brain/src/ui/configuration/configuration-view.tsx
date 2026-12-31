@@ -1,28 +1,18 @@
 'use client'
 
-import { BAR_HEIGHT, Button, Card, cn, Heading, Sheet, SheetContent, SheetTitle, Text, useBarIsAway } from '@vinaya/ui'
-import { ChevronRight, Info, Laptop, Menu } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { BAR_HEIGHT, Button, cn, Heading, Sheet, SheetContent, SheetTitle, Text, useBarIsAway } from '@vinaya/ui'
+import { ChevronRight, Menu } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigurationAnswer } from '@/lib/configuration/answer'
-import type { ConfigurationPart } from '@/lib/configuration/settings'
+import { CONFIGURATION_PARTS, type ConfigurationPart } from '@/lib/configuration/settings'
+import { ConfigurationNote } from './configuration-note'
 import { PART_ICONS } from './icons'
 import { type About, InfoDialog } from './info-dialog'
-import { SettingRow } from './setting-row'
+import { rowId, SettingRow } from './setting-row'
 import { PageRail, PartTabs, SectionsNav, SettingsNav } from './settings-nav'
 import { useNear } from './use-near'
 
 type Read = Extract<ConfigurationAnswer, { state: 'read' }>
-
-/** Where the values came from, and what this computer changes over them. */
-export function noteWords({ source, changedHere }: Read): string {
-  const only = 'You can only read it here.'
-  if (source === 'folder') {
-    return `This is the configuration in this computer’s project folder. GitHub could not be read. ${only}`
-  }
-  if (changedHere === 0) return `This is the team’s configuration, from the main branch on GitHub. ${only}`
-  const limits = `${changedHere} ${changedHere === 1 ? 'limit' : 'limits'}`
-  return `This is the team’s configuration, with ${limits} changed only on this computer. ${only}`
-}
 
 function jump(id: string) {
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -68,6 +58,7 @@ export function ConfigurationView({
 }) {
   const [about, setAbout] = useState<About | null>(null)
   const [menu, setMenu] = useState(false)
+  const wanted = useRef<string | null>(null)
   const ids = useMemo(() => part.sections.flatMap((section) => section.settings.map((setting) => setting.id)), [part])
   const [near, hold] = useNear(ids)
   const marks = new Set(Object.entries(answer.readings).flatMap(([id, reading]) => (reading.team ? [id] : [])))
@@ -77,8 +68,24 @@ export function ConfigurationView({
     hold(setting)
     jump(to)
   }
+  const pickOwn = (setting: string) => {
+    if (ids.includes(setting)) return pick(setting, rowId(setting))
+    const home = CONFIGURATION_PARTS.find((each) =>
+      each.sections.some((held) => held.settings.some(({ id }) => id === setting))
+    )
+    if (!home) return
+    wanted.current = setting
+    onPart(home.id)
+  }
+  // a setting of another part is on the page only once that part is drawn
+  useEffect(() => {
+    const setting = wanted.current
+    if (setting === null || !ids.includes(setting)) return
+    wanted.current = null
+    hold(setting)
+    jump(rowId(setting))
+  }, [ids, hold])
   const Icon = PART_ICONS[part.id]
-  const NoteIcon = answer.changedHere > 0 ? Laptop : Info
   return (
     <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
       <div className='sticky top-(--brain-bar,0px) z-20 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none max-md:hidden'>
@@ -133,12 +140,7 @@ export function ConfigurationView({
             <Text as='p' variant='lead' tone='muted' className='mt-4 mb-0'>
               {part.does}
             </Text>
-            <Card variant='inset' data-slot='configuration-note' className='mt-8 flex items-start gap-3 px-4 py-3'>
-              <NoteIcon aria-hidden className='mt-0.5 size-4 shrink-0' />
-              <Text as='span' size='sm' tone='foreground'>
-                {noteWords(answer)}
-              </Text>
-            </Card>
+            <ConfigurationNote answer={answer} onPick={pickOwn} />
             {part.sections.map((each) => (
               <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-4 pt-14'>
                 <Heading level={2} variant='docSection' tone='foreground' id={`${each.id}-title`} className='m-0'>

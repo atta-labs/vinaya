@@ -125,9 +125,26 @@ test('a limit this computer changes shows both values, a bar and the note', asyn
   const id = 'reviewPolicy.readyPushTimeoutMinutes'
   await show(answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }))
   expect(row(id).querySelector('input')!.getAttribute('value')).toBe('180')
-  expect(row(id).textContent).toContain('Only on this computer. Team: 20 minutes')
+  expect(row(id).textContent).toContain('Yours, not the team’s 20 minutes')
   expect(row(id).className).toContain('before:bg-ring')
-  expect(text()).toContain('with 1 limit changed only on this computer. You can only read it here.')
+  expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Yours')
+  expect(row('reviewPolicy.maxRounds').querySelector('[data-slot="own-badge"]')!.textContent).toBe('Can be yours')
+  expect(row('reviewPolicy.codeReviewThreshold').querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(text()).toContain('On this computer you use 1 value of your own')
+  expect(text()).toContain('180 minutes, not the team’s 20 minutes')
+})
+
+test('the note says when nothing is changed here, when the own file is refused, and what in it is ignored', async () => {
+  await show(answer())
+  expect(text()).toContain('A developer can change 3 limits for their own computer.')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(answer({ ownFile: { refused: true, ignored: 0 } }))
+  expect(text()).toContain('has a mistake, so Vinaya refuses it')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(answer({ ownFile: { refused: false, ignored: 2 } }))
+  expect(text()).toContain('Vinaya ignores 2 other settings in your own file')
 })
 
 test('the note says where the configuration was read, and a missing setting is not known', async () => {

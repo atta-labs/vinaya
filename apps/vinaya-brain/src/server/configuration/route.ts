@@ -6,7 +6,7 @@ import { chosenRepository } from '../../lib/scope.ts'
 import type { RouteHandler } from '../host.ts'
 import { type BrainRepository, repositoryWireId } from '../repositories.ts'
 import { readingsOf } from './readings.ts'
-import { createTeamConfigReader, readLocalLimits, type SourceDeps } from './source.ts'
+import { createTeamConfigReader, readLocalFile, type SourceDeps } from './source.ts'
 
 /**
  * The Configuration screen's route. It only reads: `GET` and `HEAD`. The answer never holds a header, an environment
@@ -57,12 +57,14 @@ export function createConfigurationRoute(deps: ConfigurationRouteDeps): RouteHan
     }
     const logs = team.config?.logs || undefined
     const keyNames = [...LOG_KEY_NAMES, ...credentialVarNames(logs?.readHeaders ?? {})]
+    const own = deps.mode === 'laptop' ? readLocalFile(repository.root) : null
     const answer: ConfigurationAnswer = {
       state: 'read',
       source: team.source,
+      ...(own && (own.refused || own.ignored > 0) && { ownFile: { refused: own.refused, ignored: own.ignored } }),
       ...readingsOf(team.config, {
         mode: deps.mode,
-        local: deps.mode === 'laptop' ? readLocalLimits(repository.root) : null,
+        local: own?.limits ?? null,
         logKeys: keyNames.some((name) => Boolean(env[name]))
       })
     }

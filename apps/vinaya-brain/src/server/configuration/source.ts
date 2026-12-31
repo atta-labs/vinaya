@@ -93,11 +93,14 @@ export function createTeamConfigReader(deps: SourceDeps = {}) {
   }
 }
 
-/** The limits this computer's own file sets at the repository root; a file the factory would refuse is ignored. */
-export function readLocalLimits(root: string): LocalLimits | null {
+export type LocalFile = { limits: LocalLimits | null; refused: boolean; ignored: number }
+
+/** The limits this computer's own file sets at the repository root, and what of that file does not count. */
+export function readLocalFile(root: string): LocalFile {
   try {
-    return resolveLocalPacingOverride(root)
+    const own = resolveLocalPacingOverride(root)
+    return { limits: own, refused: false, ignored: own?.ignoredKeys.length ?? 0 }
   } catch {
-    return null
+    return { limits: null, refused: true, ignored: 0 }
   }
 }

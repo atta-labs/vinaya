@@ -2,6 +2,7 @@
 
 import {
   Button,
+  cn,
   Dialog,
   DialogBody,
   DialogContent,
@@ -14,7 +15,7 @@ import {
 } from '@vinaya/ui'
 import { ExternalLink } from 'lucide-react'
 import type { SettingReading } from '@/lib/configuration/answer'
-import type { Setting, SettingSection } from '@/lib/configuration/settings'
+import { OWN_FILE, type Setting, type SettingSection } from '@/lib/configuration/settings'
 import { valueWords } from './words'
 
 export type About = { setting: Setting; section: SettingSection['id']; reading: SettingReading | undefined }
@@ -22,6 +23,14 @@ export type About = { setting: Setting; section: SettingSection['id']; reading: 
 /** Settings set elsewhere, and keys that are not configuration keys: an environment variable, a command, or none. */
 function inConfigFile({ setting, section }: About): boolean {
   return section !== 'set-in-another-place' && !/^(env |brain |No key yet)/.test(setting.key)
+}
+
+function whoWords({ setting, reading }: About): string {
+  if (!setting.own) return 'The team, for everyone. You cannot change it only for yourself.'
+  if (reading?.team === undefined) {
+    return `The team, for everyone. And each developer, only for their own computer, in the file ${OWN_FILE} in the project folder.`
+  }
+  return `You did, only for this computer, in the file ${OWN_FILE} in the project folder. Take it out of that file and you use the team’s value again.`
 }
 
 export function InfoDialog({ about, onClose }: { about: About | null; onClose: () => void }) {
@@ -50,12 +59,18 @@ export function InfoDialog({ about, onClose }: { about: About | null; onClose: (
                   {about.setting.gives}
                 </Text>
               </div>
-              <dl className='m-0 grid grid-cols-2 divide-x divide-border rounded-md border border-border'>
+              <dl
+                className={cn(
+                  'm-0 grid divide-x divide-border rounded-md border border-border',
+                  about.reading?.team === undefined ? 'grid-cols-2' : 'grid-cols-3'
+                )}
+              >
                 {[
                   [
                     'You use now',
                     valueWords(about.setting.control, about.reading?.value, about.setting.standard)
                   ] as const,
+                  ...(about.reading?.team === undefined ? [] : [['The team’s', about.reading.team] as const]),
                   ['Default', about.setting.standard] as const
                 ].map(([term, words]) => (
                   <div key={term} className='flex flex-col gap-0.5 p-3'>
@@ -68,6 +83,16 @@ export function InfoDialog({ about, onClose }: { about: About | null; onClose: (
                   </div>
                 ))}
               </dl>
+              {inConfigFile(about) && (
+                <div className='flex flex-col gap-0.5'>
+                  <Text as='span' size='sm' tone='muted'>
+                    {about.reading?.team === undefined ? 'Who can change it' : 'Who changed it'}
+                  </Text>
+                  <Text as='span' size='md' tone='foreground'>
+                    {whoWords(about)}
+                  </Text>
+                </div>
+              )}
               <div className='flex flex-col gap-0.5'>
                 <Text as='span' size='sm' tone='muted'>
                   {inConfigFile(about) ? 'Name in the config file' : 'Not in the config file. You set it with'}
