@@ -359,8 +359,38 @@ function councilAutomaticSchema() {
 }
 
 /**
+ * `council.advisor`: turns `vinaya council advise` on. Every field is required, both models too, so that no session
+ * runs on a vendor's default.
+ */
+function councilAdvisorSchema() {
+  const field = 'council.advisor'
+  const model = (name: string) => {
+    const message = `${field}.${name}: must name the model`
+    return z.string({ invalid_type_error: message, required_error: message }).min(1, { message })
+  }
+  const perDay = `${field}.perDay: must be a whole number of at least 1`
+  return z
+    .object(
+      {
+        agent: z.enum(['claude', 'codex'], {
+          errorMap: () => ({ message: `${field}.agent: must be claude or codex` })
+        }),
+        model: model('model'),
+        checkerModel: model('checkerModel'),
+        perDay: z
+          .number({ invalid_type_error: perDay, required_error: perDay })
+          .int({ message: perDay })
+          .min(1, { message: perDay })
+      },
+      { invalid_type_error: `${field}: must be an object` }
+    )
+    .strict()
+    .optional()
+}
+
+/**
  * `council`: how many runs one investigation of a finding reads at most (a positive whole number, 20 when absent),
- * and the setting of the automatic command.
+ * the setting of the automatic command and the setting of the Advisor.
  */
 function councilSchema() {
   const field = 'council.maxRuns'
@@ -368,7 +398,8 @@ function councilSchema() {
   return z
     .object({
       maxRuns: z.number({ invalid_type_error: message }).int({ message }).positive({ message }).optional(),
-      automatic: councilAutomaticSchema()
+      automatic: councilAutomaticSchema(),
+      advisor: councilAdvisorSchema()
     })
     .strict()
     .optional()

@@ -41,6 +41,26 @@ describe('the configuration module', () => {
   })
 })
 
+describe('the composed configuration and `council.advisor`', () => {
+  const full = { agent: 'codex', model: 'm-1', checkerModel: 'm-2', perDay: 4 }
+  const issuesOf = async (advisor: object): Promise<string[]> => {
+    const { VinayaConfigSchema } = await import('./compose.js')
+    const parsed = VinayaConfigSchema.safeParse({ council: { advisor } })
+    return parsed.success ? [] : parsed.error.issues.map((i) => i.message)
+  }
+
+  test('accepts the full setting', async () => {
+    expect(await issuesOf(full)).toEqual([])
+  })
+
+  test('refuses a missing model, a limit of 0 and an unknown field by name', async () => {
+    const { checkerModel: _dropped, ...noChecker } = full
+    expect((await issuesOf(noChecker)).join()).toContain('council.advisor.checkerModel')
+    expect((await issuesOf({ ...full, perDay: 0 })).join()).toContain('council.advisor.perDay')
+    expect((await issuesOf({ ...full, everyDay: 1 })).join()).toContain('everyDay')
+  })
+})
+
 describe('the configuration golden', () => {
   const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: GOLDEN_REPOSITORY_ROOT, encoding: 'utf-8' })
     .split('\0')

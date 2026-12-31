@@ -1184,10 +1184,11 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'council',
     type: 'object (optional)',
     semantics: [
-      'The `council` key sets how many runs one investigation reads and turns on `vinaya council next`. `maxRuns` is the most runs, newest first, whose Log records one investigation hands to the agent; it must be a positive whole number (20 when absent). Zero, a fraction, a negative number or text is refused when the configuration loads, naming the field.',
+      'The `council` key sets how many runs one investigation reads and turns on `vinaya council next` and `vinaya council advise`. `maxRuns` is the most runs, newest first, whose Log records one investigation hands to the agent; it must be a positive whole number (20 when absent). Zero, a fraction, a negative number or text is refused when the configuration loads, naming the field.',
       '`maxRuns` is read from the working tree by the commands, which only read and never write the configuration.',
       '`automatic` turns `vinaya council next` on; without it that command starts no session. All five fields are required and no other is taken; a configuration that breaks this is refused, naming the field. `agent` is `claude` or `codex`. `model` is the model the session runs, required so that no start runs on a default of the vendor. `merges` is how many tasks must have merged since the last start for an investigation to be due, a whole number of at least 1. `minutes` is the lost time that makes one due earlier, and the least a picked finding must have lost, a whole number of at least 10, since a smaller loss is left out of the findings. `perDay` is the most investigations the command starts in any 24 hours, a whole number of at least 1.',
-      "`automatic` is read from the default branch's configuration only, never the working tree, because it spends the person's subscription."
+      "`automatic` is read from the default branch's configuration only, never the working tree, because it spends the person's subscription.",
+      '`advisor` turns `vinaya council advise` on; without it that command starts no session. All four fields are required and no other is taken; a configuration that breaks this is refused, naming the field. `agent` is `claude` or `codex` and `model` the model it runs. `checkerModel` is the model of the other agent, which judges a ruling. `perDay` is the most questions asked in any 24 hours, a whole number of at least 1. It too is read from the default branch’s configuration only.'
     ],
     example: `{ "council": { "maxRuns": 10, "automatic": { "agent": "claude", "model": "claude-sonnet-5-5", "merges": 5, "minutes": 60, "perDay": 1 } } }`
   }

@@ -38,6 +38,12 @@ import {
   runCouncil
 } from '@harness/workflow/integration/council-command'
 import { runFindings } from '../src/commands/findings'
+import {
+  pauseStatePath,
+  type PauseState,
+  writePauseState
+} from '@harness/workflow/loops/dev-review/driver/pause-resume'
+import type { AdviseSession } from '@harness/workflow/tools/council/advise'
 
 const root = mkdtempSync(join(tmpdir(), 'council-command-'))
 let repo = ''
@@ -226,6 +232,7 @@ async function harness(
     now: () => new Date('2026-12-23T01:02:03.004Z'),
     trustedConfig: () => null,
     pause: () => null,
+    taskFacts: () => ({ brief: 'the brief', rulings: [], surface: { in: ['src', '*'], out: ['docs'] } }),
     processes: { self: () => ({ pid: 1, startedAt: null }), alive: () => true },
     readRecords: (runId) => [rec(`span-${runId}`, 'e1'), rec(`span-${runId}-b`, null)],
     launcher: async (session) => {
@@ -1201,4 +1208,183 @@ describe('council next limit', () => {
     expect(h.sessions).toEqual([])
     expect(h.reads()).toBe(0)
   })
+})
+
+// ── council advise ──────────────────────────────────────────────────────────
+
+const ADVISOR = { agent: 'claude' as const, model: 'm-adv', checkerModel: 'm-check', perDay: 3 }
+const CITED = { kind: 'code', runId: null, recordId: null, path: 'a.ts', lineStart: 1, lineEnd: 2, shows: 'it' }
+const ruled = (over: object = {}) => ({
+  advice: {
+    schemaVersion: 1,
+    ruling: 'Keep the name.',
+    personDecides: null,
+    changedFiles: ['a.ts'],
+    citations: [CITED],
+    ...over
+  }
+})
+const judged_ = (verdict: string) => ({ judgement: { schemaVersion: 1, verdict, reason: 'seen', citations: [CITED] } })
+
+const held = (over: Partial<PauseState> = {}, decisions = ['proceed_as_briefed', 'amend_brief']): PauseState => {
+  const base = {
+    task: 7,
+    round: 1,
+    head: commit,
+    branch: 'task/x/1',
+    prNumber: null,
+    reason: 'escalation' as const,
+    pausedAt: '2026-12-22T00:00:00.000Z',
+    escalationId: `7-1-${commit}`,
+    ...over
+  }
+  return {
+    ...base,
+    acceptedResult: {
+      status: 'needs_ruling',
+      task: base.task,
+      round: base.round,
+      head: base.head,
+      escalationId: base.escalationId,
+      question: 'Which name?',
+      decisions,
+      summary: 'a name'
+    }
+  }
+}
+
+async function adviseHarness(
+  options: { pause?: PauseState | null; advice?: object; verdict?: string; setting?: Partial<typeof ADVISOR> } = {}
+) {
+  const h = await harness()
+  const asked: AdviseSession[] = []
+  h.deps.trustedConfig = () => ({ council: { advisor: { ...ADVISOR, ...options.setting } } })
+  h.deps.adviseLauncher = async (session) => {
+    asked.push(session)
+    return facts({
+      raw: session.role === 'council-advisor' ? (options.advice ?? ruled()) : judged_(options.verdict ?? 'holds')
+    })
+  }
+  const pause = options.pause === undefined ? held() : options.pause
+  if (pause !== null) writePauseState(h.runtimeDir, pause)
+  const bytes = (): string | null => (pause === null ? null : readFileSync(pauseStatePath(h.runtimeDir, 7), 'utf8'))
+  return { ...h, asked, bytes, ask: () => runCouncil('advise', ['7'], h.deps) }
+}
+
+describe('council advise starts no session and says why', () => {
+  type AdviseHarness = Awaited<ReturnType<typeof adviseHarness>>
+  const cases: [string, Parameters<typeof adviseHarness>[0], (h: AdviseHarness) => void, string][] = [
+    [
+      'with no setting',
+      {},
+      (h) => {
+        h.deps.trustedConfig = () => null
+      },
+      '`council.advisor` is not set'
+    ],
+    [
+      'with a setting only in the working tree',
+      {},
+      (h) => {
+        h.deps.trustedConfig = () => null
+        h.deps.config = () => ({ council: { advisor: ADVISOR } })
+      },
+      '`council.advisor` is not set'
+    ],
+    [
+      'with the computer paused',
+      {},
+      (h) => {
+        h.deps.pause = () => ({ kind: 'paused', pausedBy: 'Ada', pausedAt: ago(1) })
+      },
+      'this computer is paused'
+    ],
+    ['for a question that offers widen_surface', { pause: held({}, ['widen_surface']) }, () => {}, 'widen_surface'],
+    [
+      'for a pause with no question',
+      { pause: { ...held(), acceptedResult: undefined } },
+      () => {},
+      'holds no accepted question'
+    ],
+    ['with no pause', { pause: null }, () => {}, 'holds no pause']
+  ]
+  for (const [name, options, arrange, why] of cases) {
+    test(name, async () => {
+      const h = await adviseHarness(options)
+      arrange(h)
+      const before = h.bytes()
+      expect(await h.ask()).toBe(0)
+      expect(h.asked).toEqual([])
+      expect(h.out.join('')).toContain('No session was started for task 7')
+      expect(h.out.join('')).toContain(why)
+      expect(h.bytes()).toBe(before)
+    })
+  }
+
+  test('with the limit reached', async () => {
+    const h = await adviseHarness({ setting: { perDay: 1 } })
+    expect(await h.ask()).toBe(0)
+    writePauseState(h.runtimeDir, held({ round: 2, escalationId: `7-2-${commit}` }))
+    expect(await h.ask()).toBe(0)
+    expect(h.asked).toHaveLength(2)
+    expect(h.out.join('')).toContain('the limit of 1 question(s) in 24 hours is reached')
+  })
+
+  test('and exits 1 when the setting cannot be read', async () => {
+    const h = await adviseHarness()
+    h.deps.trustedConfig = () => {
+      throw new Error('no forge')
+    }
+    expect(await h.ask()).toBe(1)
+    expect(h.asked).toEqual([])
+    expect(h.err.join('')).toContain('no forge')
+  })
+})
+
+describe('council advise prints what a person can run', () => {
+  const rulingFileIn = (text: string): string => /The text is in (\S+)/.exec(text)?.[1] ?? ''
+
+  test('the text file and the command for the Issue, also when asked again', async () => {
+    const h = await adviseHarness()
+    const before = h.bytes()
+    expect(await h.ask()).toBe(0)
+    const text = h.out.join('')
+    const file = rulingFileIn(text)
+    expect(readFileSync(file, 'utf8')).toBe('Keep the name.\n')
+    expect(text).toContain(`vinaya task rule 7 --kind answer --file ${file}`)
+    expect(text).not.toContain('vinaya pr rule')
+    h.out.length = 0
+    expect(await h.ask()).toBe(0)
+    expect(h.out.join('')).toContain(`vinaya task rule 7 --kind answer --file ${file}`)
+    expect(h.asked).toHaveLength(2)
+    expect(h.bytes()).toBe(before)
+  })
+
+  test('the command for the pull request when the pause has one', async () => {
+    const h = await adviseHarness({ pause: held({ prNumber: 41 }) })
+    const before = h.bytes()
+    expect(await h.ask()).toBe(0)
+    expect(h.out.join('')).toContain('vinaya pr rule 41 --kind answer --file ')
+    expect(h.out.join('')).not.toContain('vinaya task rule')
+    expect(h.bytes()).toBe(before)
+  })
+
+  const others: [string, Parameters<typeof adviseHarness>[0], number][] = [
+    ['a person must decide', { advice: ruled({ ruling: null, personDecides: 'money', changedFiles: [] }) }, 0],
+    ['a refused answer', { advice: ruled({ citations: [] }) }, 1],
+    ['a ruling judged wrong', { verdict: 'wrong' }, 1],
+    ['a ruling not proven', { verdict: 'not_proven' }, 1]
+  ]
+  for (const [name, options, code] of others) {
+    test(`no command for ${name}`, async () => {
+      const h = await adviseHarness(options)
+      const before = h.bytes()
+      expect(await h.ask()).toBe(code)
+      const text = h.out.join('')
+      expect(text).toContain('Question 7-1-')
+      expect(text).not.toContain('task rule')
+      expect(text).not.toContain('pr rule')
+      expect(h.bytes()).toBe(before)
+    })
+  }
 })
