@@ -658,10 +658,12 @@ const head = (state: MissionControlState, over: { chosen?: string | null; pathna
   )
 
 describe('the header', () => {
-  it('shows the Vinaya Brain mark, the four screens in order as links, and the live state', () => {
+  it('shows the Vinaya Brain mark, the screens in order as links, and the live state', () => {
     const out = head(stateOf([repo('widgets', [task(1)])], { lastUpdateAt: NOW - 30_000 }))
     expect(out).toContain('aria-label="Vinaya Brain"')
-    const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals'].map((l) => out.indexOf(`>${l}<`))
+    const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals', 'Configuration'].map((l) =>
+      out.indexOf(`>${l}<`)
+    )
     expect(labels.every((i) => i > 0)).toBe(true)
     expect(labels).toEqual([...labels].sort((x, y) => x - y))
     expect(out).not.toContain('data-screen-soon')

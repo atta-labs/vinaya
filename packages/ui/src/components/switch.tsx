@@ -30,6 +30,11 @@ export type SwitchProps = Omit<
   tones?: readonly [off: SwitchTone, on: SwitchTone]
   /** `placeholder` has a dashed edge, for a switch that works here but whose setting is not there yet. */
   variant?: 'default' | 'placeholder'
+  /**
+   * Shows the value and nothing else: said to be read only, out of the keyboard's order, no hover and no change. Its
+   * value stays at full ink, unlike a disabled one. Say the picked side in `aria-label` when there are two.
+   */
+  readOnly?: boolean
 }
 
 /** One side of a two-sided switch. */
@@ -59,6 +64,7 @@ export function Switch({
   sides,
   tones = ['muted', 'primary'],
   variant = 'default',
+  readOnly = false,
   className,
   ...props
 }: SwitchProps) {
@@ -73,7 +79,10 @@ export function Switch({
       data-variant={variant}
       data-state={on ? 'on' : 'off'}
       checked={on}
+      aria-readonly={readOnly || undefined}
+      tabIndex={readOnly ? -1 : undefined}
       onChange={() => {
+        if (readOnly) return
         if (checked === undefined) setUncontrolled(!on)
         onCheckedChange?.(!on)
       }}
@@ -91,6 +100,7 @@ export function Switch({
                 : 'border-muted-foreground bg-transparent active:bg-muted'
             ),
         variant === 'placeholder' && 'border-dashed',
+        readOnly && 'pointer-events-none cursor-default',
         className
       )}
       {...(props as unknown as Omit<Ariakit.CheckboxProps, 'render' | 'checked' | 'onChange'>)}

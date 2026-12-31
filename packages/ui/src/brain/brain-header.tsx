@@ -18,12 +18,13 @@ import { cn } from '../lib/utils'
 import type { Pulse } from '../mission-control'
 import { BrainAbout, type BrainAboutProps } from './brain-about'
 
-/** Each screen's name on a phone, where the four share the bar with the logo and Settings. */
+/** Each screen's name on a phone, where the five share the bar with the logo and Settings. */
 const SHORT_NAME = {
   'Mission Control': 'Control',
   Statistics: 'Stats',
   Findings: 'Findings',
-  Proposals: 'Proposals'
+  Proposals: 'Proposals',
+  Configuration: 'Config'
 }
 
 export type BrainScreenName = keyof typeof SHORT_NAME
@@ -59,7 +60,7 @@ function pulseWord(pulse: Pulse): string {
 export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text, ...about }: BrainHeaderProps) {
   const facts: BrainAboutProps = { ...about, workflows: about.workflows ?? [about.workflow] }
   const animated = about.paused !== true
-  // the four screens by their names from `md`, and by their short names under it
+  // the screens by their names from `md`, and by their short names under it
   const words = (
     <nav aria-label='Vinaya Brain screens' className='flex items-center gap-7'>
       {screens.map(({ label, href, active }) =>
@@ -88,7 +89,7 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
     </nav>
   )
   const shortWords = (
-    <nav aria-label='Vinaya Brain screens' className='flex items-center gap-2.5 min-[390px]:gap-4 sm:gap-6'>
+    <nav aria-label='Vinaya Brain screens' className='flex items-center gap-2 min-[390px]:gap-2.5 sm:gap-6'>
       {screens.map(({ label, href, active }) =>
         href ? (
           <NextLink
@@ -98,7 +99,7 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
             active={active}
             aria-label={label}
             aria-current={active ? 'page' : undefined}
-            className='flex min-h-11 items-center whitespace-nowrap text-xs min-[360px]:text-sm'
+            className='flex min-h-11 items-center whitespace-nowrap text-xs sm:text-sm'
           >
             {SHORT_NAME[label]}
           </NextLink>
@@ -108,7 +109,7 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
             as='span'
             size='xs'
             tone='muted'
-            className='whitespace-nowrap opacity-60 min-[360px]:text-sm'
+            className='whitespace-nowrap opacity-60 sm:text-sm'
             title='Soon'
           >
             {SHORT_NAME[label]}

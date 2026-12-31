@@ -1,0 +1,5 @@
+---
+'@attalabs/vinaya': minor
+---
+
+`vinaya brain` has a new screen, Configuration. It shows every setting of the Harness, the Log and the Brain in plain words, with the value you use now. The values come from `vinaya.config.json` on the main branch on GitHub; when that cannot be read, from the project folder. On your own computer it also shows the limits you changed only there. The screen only reads: you still change a setting in the file.

@@ -3,79 +3,7 @@
 import { motion } from 'motion/react'
 import { DOT, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
 import { EngineReactor } from '../engine-reactor'
-
-export function VinayaHarnessIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='5.559 5.559 44.882 44.882'>
-      <path {...LINE} d='M28 28L11 11' />
-      <path {...LINE} d='M28 28L45 11' />
-      <path {...LINE} d='M28 28L11 45' />
-      <path {...LINE} d='M28 28L45 45' />
-      {/* main, held at the centre as the hero holds it: a pointy-top hexagon, the brand's shape */}
-      <path
-        {...LINE}
-        className='fill-background'
-        d='M28.00 18.80 L35.97 23.40 L35.97 32.60 L28.00 37.20 L20.03 32.60 L20.03 23.40Z'
-      />
-      <motion.g
-        key={paused ? 'still-1' : 'moving-1'}
-        className='origin-center! [transform-box:fill-box]!'
-        {...iconMotion('a-nut', paused, 0.0)}
-      >
-        <path
-          {...LINE}
-          className='fill-background'
-          d='M15.63 12.24 L12.24 15.63 L7.60 14.39 L6.36 9.75 L9.75 6.36 L14.39 7.60Z'
-        />
-        <path {...LINE} d='M9.13 12.86L12.86 9.13' />
-      </motion.g>
-      <motion.g
-        key={paused ? 'still-2' : 'moving-2'}
-        className='origin-center! [transform-box:fill-box]!'
-        {...iconMotion('a-nut', paused, 0.12)}
-      >
-        <path
-          {...LINE}
-          className='fill-background'
-          d='M49.63 12.24 L46.24 15.63 L41.60 14.39 L40.36 9.75 L43.75 6.36 L48.39 7.60Z'
-        />
-        <path {...LINE} d='M43.13 9.13L46.86 12.86' />
-      </motion.g>
-      <motion.g
-        key={paused ? 'still-3' : 'moving-3'}
-        className='origin-center! [transform-box:fill-box]!'
-        {...iconMotion('a-nut', paused, 0.24)}
-      >
-        <path
-          {...LINE}
-          className='fill-background'
-          d='M15.63 46.24 L12.24 49.63 L7.60 48.39 L6.36 43.75 L9.75 40.36 L14.39 41.60Z'
-        />
-        <path {...LINE} d='M12.86 46.86L9.13 43.13' />
-      </motion.g>
-      <motion.g
-        key={paused ? 'still-4' : 'moving-4'}
-        className='origin-center! [transform-box:fill-box]!'
-        {...iconMotion('a-nut', paused, 0.36)}
-      >
-        <path
-          {...LINE}
-          className='fill-background'
-          d='M49.63 46.24 L46.24 49.63 L41.60 48.39 L40.36 43.75 L43.75 40.36 L48.39 41.60Z'
-        />
-        <path {...LINE} d='M46.86 43.13L43.13 46.86' />
-      </motion.g>
-      <motion.g
-        key={paused ? 'still-5' : 'moving-5'}
-        className='origin-center! [transform-box:fill-box]!'
-        {...iconMotion('a-pulse', paused)}
-      >
-        <path {...DOT} d='M28.00 24.00 L31.46 26.00 L31.46 30.00 L28.00 32.00 L24.54 30.00 L24.54 26.00Z' />
-      </motion.g>
-    </Glyph>
-  )
-}
+export { CliIcon, VinayaHarnessIcon } from '@vinaya/ui'
 
 /** Vinaya Engine: the hexagon reactor (EngineReactor), at the family's sizes. At the compact sizes (a menu row, a
  * sidebar label) its coils are left out; the housing, the inner hexagon and the core igniting in it stay. */
@@ -328,22 +256,6 @@ export function DevProcessIcon({ className, size, weight, align, still = false }
         {...iconMotion('mv-branch-head', paused)}
       >
         <path {...DOT} d='M17.00 15.40 L19.07 16.60 L19.07 19.00 L17.00 20.20 L14.92 19.00 L14.92 16.60Z' />
-      </motion.g>
-    </Glyph>
-  )
-}
-
-export function CliIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.071 3.571 19.857 16.857'>
-      <path {...LINE} d='M2.5 4H21.5V20H2.5ZM2.5 8.4H21.5' />
-      <path {...DOT} d='M5.60 5.05 L6.59 5.62 L6.59 6.77 L5.60 7.35 L4.60 6.77 L4.60 5.62Z' />
-      <path {...LINE} d='M8.90 5.05 L9.89 5.62 L9.89 6.77 L8.90 7.35 L7.90 6.77 L7.90 5.62Z' />
-      <path {...LINE} d='M12.20 5.05 L13.19 5.62 L13.19 6.77 L12.20 7.35 L11.20 6.77 L11.20 5.62Z' />
-      <path {...LINE} d='M6.5 11.8L9.6 14.4L6.5 17' />
-      <motion.g key={paused ? 'still-24' : 'moving-24'} {...iconMotion('mv-blink', paused)}>
-        <path {...LINE} d='M12 17H17' />
       </motion.g>
     </Glyph>
   )

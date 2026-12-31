@@ -1,0 +1,144 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { JSDOM } from 'jsdom'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { ConfigurationAnswer, SettingReading } from '@/lib/configuration/answer'
+import { CONFIGURATION_PARTS, type SettingControl } from '@/lib/configuration/settings'
+import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
+
+mockNextNavigation()
+const { LiveConfiguration } = await import('./live-configuration')
+
+const sample = (control: SettingControl) => {
+  if (control.kind === 'switch' || control.kind === 'sides' || control.kind === 'soon') return true
+  if (control.kind === 'select') return control.options[0]!
+  return control.kind === 'number' ? '3' : 'words'
+}
+
+const readings: Record<string, SettingReading> = Object.fromEntries(
+  CONFIGURATION_PARTS.flatMap((part) => part.sections.flatMap((section) => section.settings)).map((setting) => [
+    setting.id,
+    { value: sample(setting.control), more: setting.more?.map((each) => sample(each.control)) }
+  ])
+)
+
+const answer = (over: Partial<Extract<ConfigurationAnswer, { state: 'read' }>> = {}): ConfigurationAnswer => ({
+  state: 'read',
+  source: 'github',
+  changedHere: 0,
+  readings,
+  ...over
+})
+
+let dom: JSDOM
+let root: Root
+let container: HTMLElement
+let answers: Response[] = []
+const saved = new Map<string, PropertyDescriptor | undefined>()
+
+beforeAll(() => {
+  dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true })
+  const { window } = dom
+  const globals = {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    Element: window.Element,
+    Event: window.Event,
+    Node: window.Node,
+    MutationObserver: window.MutationObserver,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+    fetch: async () => answers.shift() ?? new Response(null, { status: 500 }),
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+})
+
+afterAll(() => {
+  for (const [name, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+    else Reflect.deleteProperty(globalThis, name)
+  }
+  dom.window.close()
+})
+
+beforeEach(() => {
+  answers = []
+  container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+})
+
+async function show(reply: ConfigurationAnswer, address = '') {
+  answers = [Response.json(reply)]
+  await act(async () =>
+    root.render(
+      <TestSearchParams.Provider value={new URLSearchParams(address)}>
+        {createElement(LiveConfiguration)}
+      </TestSearchParams.Provider>
+    )
+  )
+}
+
+const text = () => container.textContent ?? ''
+const row = (id: string) => container.querySelector(`[data-setting="${id}"]`) as HTMLElement
+
+for (const part of CONFIGURATION_PARTS) {
+  test(`${part.name} shows every setting once, under its section, and lets nothing be changed`, async () => {
+    await show(answer(), `part=${part.id}`)
+    expect(container.querySelectorAll('[data-setting]').length).toBe(
+      part.sections.reduce((sum, section) => sum + section.settings.length, 0)
+    )
+    for (const section of part.sections) {
+      const box = container.querySelector(`section[id="${section.id}"]`)!
+      expect([...box.querySelectorAll('[data-setting]')].map((each) => each.getAttribute('data-setting'))).toEqual(
+        section.settings.map((setting) => setting.id)
+      )
+    }
+    const rows = [...container.querySelectorAll('[data-setting]')]
+    for (const each of rows) {
+      for (const control of each.querySelectorAll('[role="switch"], [role="combobox"], input')) {
+        const dead = control.hasAttribute('disabled') || control.getAttribute('tabindex') === '-1'
+        expect(dead).toBe(true)
+      }
+      for (const step of each.querySelectorAll('button[aria-label^="Less"], button[aria-label^="More"]')) {
+        expect(step.hasAttribute('disabled')).toBe(true)
+      }
+    }
+    for (const toggle of container.querySelectorAll('[data-setting] [role="switch"]')) {
+      const before = toggle.getAttribute('aria-checked')
+      await act(async () => (toggle as HTMLElement).click())
+      expect(toggle.getAttribute('aria-checked')).toBe(before)
+    }
+  })
+}
+
+test('a limit this computer changes shows both values, a bar and the note', async () => {
+  const id = 'reviewPolicy.readyPushTimeoutMinutes'
+  await show(answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }))
+  expect(row(id).querySelector('input')!.getAttribute('value')).toBe('180')
+  expect(row(id).textContent).toContain('Only on this computer. Team: 20 minutes')
+  expect(row(id).className).toContain('before:bg-ring')
+  expect(text()).toContain('with 1 limit changed only on this computer. You can only read it here.')
+})
+
+test('the note says where the configuration was read, and a missing setting is not known', async () => {
+  await show(answer({ source: 'folder', readings: {} }))
+  expect(text()).toContain('this computer’s project folder. GitHub could not be read.')
+  expect(row('factoryMode').textContent).toContain('Not known')
+})
+
+test('a configuration that could not be read says why and shows no settings', async () => {
+  await show({ state: 'not-read', reason: 'no repository here' })
+  expect(text()).toContain('Configuration could not be read')
+  expect(text()).toContain('no repository here')
+  expect(container.querySelector('[data-setting]')).toBeNull()
+})

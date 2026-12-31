@@ -7,6 +7,7 @@ import {
   AgentFrame,
   type AgentRole,
   AgentSign,
+  BrandSwap,
   DOT,
   Glyph,
   HAIR,
@@ -18,6 +19,15 @@ import {
   SIGNATURE,
   swapMotion,
   useIconStill
+} from '@vinaya/ui'
+export {
+  ClaudeOrCodexIcon,
+  DeliveryIcon,
+  EventsIcon,
+  FactoryModeIcon,
+  MachineIcon,
+  OwnChecksIcon,
+  ReviewedIcon
 } from '@vinaya/ui'
 
 // The subjects the top bar's menus name that are neither a product, an agent nor a docs subject: how you work with
@@ -36,30 +46,6 @@ function hex(cx: number, cy: number, r: number): string {
 
 /** A detail that scales or turns about its own centre. */
 const CENTRED = 'origin-center! [transform-box:fill-box]!'
-
-/** A brand's mark in the text's ink, `size` units wide with its top-left corner at `at`. */
-function BrandMark({ brand, at, size }: { brand: Brand; at: number; size: number }) {
-  return (
-    <path
-      fill='currentColor'
-      stroke='none'
-      transform={`translate(${at} ${at}) scale(${(size / 24).toFixed(4)})`}
-      d={brandPath(brand)}
-    />
-  )
-}
-
-/** Brands taking turns in one place, each fading out as the next fades in where it stands, so no mark is ever cut
-    at the icon's edge; still, only the first shows. */
-function BrandSwap({ brands, at, size, paused }: { brands: Brand[]; at: number; size: number; paused: boolean }) {
-  return brands.map((brand, index) =>
-    paused && index > 0 ? null : (
-      <motion.g key={`${paused ? 'still' : 'moving'}-${brand}`} {...swapMotion(index, brands.length, paused, 0)}>
-        <BrandMark brand={brand} at={at} size={size} />
-      </motion.g>
-    )
-  )
-}
 
 /** The agent frame's inside, a hexagon point up about the signs' centre: the window the roles slide through. */
 const ROLE_WINDOW = Array.from({ length: 6 }, (_, index) => {
@@ -166,16 +152,6 @@ export function SandboxedAgentsIcon({ className, size, weight, align, still = fa
   )
 }
 
-export function ClaudeOrCodexIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='0 0 24 24'>
-      {/* Claude slides out and Codex slides in, then back: the two marks and nothing else. */}
-      <BrandSwap brands={['claude', 'codex']} at={2} size={20} paused={paused} />
-    </Glyph>
-  )
-}
-
 export function DesktopAppIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
@@ -203,7 +179,7 @@ export function TrackerIcon({ className, size, weight, align, still = false }: I
   return (
     <Glyph size={size} weight={weight} align={align} className={className} viewBox='2 2 20.2 20.2'>
       {/* Linear, Jira and GitHub take turns; the hexagon beside them is the work that starts there. */}
-      <BrandSwap brands={['linear', 'jira', 'github']} at={2} size={17} paused={paused} />
+      <BrandSwap marks={(['linear', 'jira', 'github'] as const).map(brandPath)} at={2} size={17} paused={paused} />
       <motion.g key={paused ? 'still-dot' : 'moving-dot'} className={CENTRED} {...iconMotion('mv-glow', paused)}>
         <path {...DOT} d={hex(19.7, 19.7, 2.5)} />
       </motion.g>
@@ -216,52 +192,10 @@ export function ForgeIcon({ className, size, weight, align, still = false }: Ico
   return (
     <Glyph size={size} weight={weight} align={align} className={className} viewBox='2 2 20.2 20.2'>
       {/* GitHub and GitLab take turns; the hexagon beside them is the work that lands there. */}
-      <BrandSwap brands={['github', 'gitlab']} at={2} size={17} paused={paused} />
+      <BrandSwap marks={(['github', 'gitlab'] as const).map(brandPath)} at={2} size={17} paused={paused} />
       <motion.g key={paused ? 'still-dot' : 'moving-dot'} className={CENTRED} {...iconMotion('mv-glow', paused)}>
         <path {...DOT} d={hex(19.7, 19.7, 2.5)} />
       </motion.g>
-    </Glyph>
-  )
-}
-
-export function MachineIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.161 5.811 19.678 13.378'>
-      {/* Local or remote, in one place: the computer, with the work on its screen, gives way to a server with a cloud
-          centred behind it, the cloud and the server sharing one centre, the work now on the server's light; then the computer again. Still, the computer. */}
-      <motion.g key={paused ? 'still-1' : 'moving-1'} {...iconMotion('mv-fade-out', paused)}>
-        <path {...LINE} d='M5 6.25H19V15.75H5ZM2.6 18.75H21.4' />
-        <path {...DOT} d={hex(12, 11, 2)} />
-      </motion.g>
-      {paused ? null : (
-        <motion.g key='moving-2' {...iconMotion('mv-fade-in', paused)}>
-          <path
-            {...LINE}
-            d='M4 17.7L2.6 15.5L3.6 13.1L6 12.5L7.2 9.3L10 7.5L13 7.3L15.8 8.7L17 11.1L19.6 11.5L21.4 13.7L21 16.3L19.6 17.7Z'
-          />
-          <path {...LINE} className='fill-background' d='M8 8.5H16V12.1H8ZM8 12.9H16V16.5H8Z' />
-          <path {...LINE} d='M9.6 10.3H11.6M9.6 14.7H11.6' />
-          <path {...DOT} d={hex(14, 10.3, 1)} />
-        </motion.g>
-      )}
-    </Glyph>
-  )
-}
-
-export function ReviewedIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 6.071 19.357 12.357'>
-      <path {...LINE} d='M3 13L7.5 17.5L16 7' />
-      <motion.path
-        key={paused ? 'still-1' : 'moving-1'}
-        {...MARK}
-        pathLength='1'
-        d='M11.5 16L13 17.5L21.5 6.5'
-        {...iconMotion('mv-draw', paused)}
-        strokeDasharray={paused ? undefined : 1}
-      />
     </Glyph>
   )
 }
@@ -295,23 +229,6 @@ export function EvidenceIcon({ className, size, weight, align, still = false }: 
   )
 }
 
-/** The factory as one hexagon, as it is carved into its tile (hero-tiles/tiles-marks.ts). */
-export function FactoryModeIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.971 1.171 20.057 21.857'>
-      <path {...LINE} d='M12 22.6L2.4 17.06V6.94L8.3 10.35V6.94L14.2 10.35V1.6L21.6 5.87V17.06Z' />
-      <motion.g
-        key={paused ? 'still-1' : 'moving-1'}
-        className='origin-center! [transform-box:fill-box]!'
-        {...iconMotion('a-pulse', paused)}
-      >
-        <path {...DOT} d={hex(12, 16, 2.6)} />
-      </motion.g>
-    </Glyph>
-  )
-}
-
 export function LogServerIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
@@ -319,18 +236,6 @@ export function LogServerIcon({ className, size, weight, align, still = false }:
       <path {...LINE} d='M4 4H20V10.5H4ZM4 13.5H20V20H4ZM7 16.75H8.6' />
       <motion.g key={paused ? 'still-1' : 'moving-1'} {...iconMotion('mv-blink', paused)}>
         <path {...DOT} d={hex(7.8, 7.25, 1.4)} />
-      </motion.g>
-    </Glyph>
-  )
-}
-
-export function OwnChecksIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='3.571 5.571 17.857 14.857'>
-      <path {...LINE} d='M4 6H14M4 12H14M4 18H10' />
-      <motion.g key={paused ? 'still-1' : 'moving-1'} className={CENTRED} {...iconMotion('mv-new', paused)}>
-        <path {...MARK} d='M18 14V20M15 17H21' />
       </motion.g>
     </Glyph>
   )
@@ -453,43 +358,6 @@ export function LogSdkIcon({ className, size, weight, align, still = false }: Ic
       <path
         {...MARK}
         d='M16.46 17.86H18.5L17.61 19.4H14.95L14.11 17.96H5.07V16.25H14.11L14.95 14.8H17.61L18.5 16.34H16.46Z'
-      />
-    </Glyph>
-  )
-}
-
-export function EventsIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.3 2.9 19.4 18.2'>
-      {/* Two ends of an open connection: events stream one way without a pause, the other line answers. */}
-      <path {...LINE} d={hex(5.5, 6.5, 3.2)} />
-      <path {...LINE} d={hex(18.5, 17.5, 3.2)} />
-      <path {...LINE} d='M15.7 17.5H8.5A3 3 0 0 1 5.5 14.5V9.7' />
-      <motion.path
-        key={paused ? 'still-1' : 'moving-1'}
-        {...MARK}
-        pathLength='1'
-        d='M8.3 6.5H15.5A3 3 0 0 1 18.5 9.5V14.3'
-        {...iconMotion('mv-travel', paused)}
-        strokeDasharray={paused ? undefined : '0.13 0.12'}
-      />
-    </Glyph>
-  )
-}
-
-export function DeliveryIcon({ className, size, weight, align, still = false }: IconProps) {
-  const paused = useIconStill(still)
-  return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 2.571 18.857 18.857'>
-      <path {...LINE} d='M21 3L14.5 21L10.5 13.5L3 9.5Z' />
-      <motion.path
-        key={paused ? 'still-1' : 'moving-1'}
-        {...MARK}
-        pathLength='1'
-        d='M10.5 13.5L21 3'
-        {...iconMotion('mv-draw', paused)}
-        strokeDasharray={paused ? undefined : 1}
       />
     </Glyph>
   )

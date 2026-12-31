@@ -1,0 +1,269 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { VinayaConfigSchema } from '@harness/workflow/integration/config/compose.ts'
+import type { ConfigurationAnswer } from '../../lib/configuration/answer.ts'
+import { CONFIGURATION_PARTS, type SettingControl } from '../../lib/configuration/settings.ts'
+import type { BrainRepository } from '../repositories.ts'
+import { FACTORY_DEFAULTS, readingsOf } from './readings.ts'
+import { createConfigurationRoute, type ConfigurationRouteDeps } from './route.ts'
+import { createTeamConfigReader, type Fetch, KEEP_MS, MAX_FILE_BYTES } from './source.ts'
+
+const SETTINGS = CONFIGURATION_PARTS.flatMap((part) => part.sections.flatMap((section) => section.settings))
+const LAPTOP = { mode: 'laptop', local: null, logKeys: false } as const
+const REPO_CONFIG = JSON.parse(readFileSync(resolve(import.meta.dir, '../../../../../vinaya.config.json'), 'utf-8'))
+
+function fits(value: unknown, control: SettingControl, on: boolean): void {
+  if (control.kind === 'switch' || control.kind === 'sides' || control.kind === 'soon') {
+    // two sides, neither of them set, answer in words
+    if (control.kind === 'sides' && value === 'You choose at each start') return
+    expect(typeof value).toBe('boolean')
+    return
+  }
+  expect(typeof value).toBe('string')
+  if (control.kind === 'number' && on) expect(value as string).toMatch(/^\d+(\.\d+)?$/)
+  if (control.kind === 'select' && on) expect(control.options).toContain(value as string)
+}
+
+function checkAll(readings: ReturnType<typeof readingsOf>['readings']): void {
+  expect(Object.keys(readings).sort()).toEqual(SETTINGS.map((setting) => setting.id).sort())
+  for (const setting of SETTINGS) {
+    const reading = readings[setting.id]!
+    fits(reading.value, setting.control, true)
+    expect(reading.more?.length).toBe(setting.more?.length)
+    for (const [i, more] of (setting.more ?? []).entries()) {
+      fits(reading.more![i], more.control, reading.value !== false)
+    }
+  }
+}
+
+describe('the written-again defaults', () => {
+  const strict = resolve(import.meta.dir, '../../../../../harness/processes/vinaya-strict')
+  const sources: [keyof typeof FACTORY_DEFAULTS, string, string][] = [
+    ['dispatchTimeoutMs', 'loops/dev-review/dispatch/dispatch.ts', 'DEFAULT_TIMEOUT_MS'],
+    ['reviewerTimeoutMs', 'loops/dev-review/dispatch/dispatch.ts', 'DEFAULT_REVIEWER_TIMEOUT_MS'],
+    ['commandTimeoutMs', 'tools/pr-report/pr-report-engine.ts', 'DEFAULT_COMMAND_TIMEOUT_MS'],
+    ['maxRuns', 'integration/council-command.ts', 'DEFAULT_MAX_RUNS'],
+    ['batchCapacity', 'loops/dev-review/run-control/batch-start.ts', 'DEFAULT_BATCH_CAPACITY'],
+    ['maxRounds', 'bin/run-engine.ts', 'V2_DEFAULT_MAX_ROUNDS'],
+    ['keepDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_DAYS'],
+    ['keepUnsentDays', '../../../packages/log-sdk/src/writer/settings.ts', 'DEFAULT_KEEP_UNSENT_DAYS']
+  ]
+
+  it.each(sources)('keeps %s equal to the factory’s', (key, file, name) => {
+    const found = new RegExp(`export const ${name} = ([\\d_]+)`).exec(readFileSync(join(strict, file), 'utf-8'))
+    expect(Number(found?.[1]?.replaceAll('_', ''))).toBe(FACTORY_DEFAULTS[key])
+  })
+})
+
+describe('readingsOf', () => {
+  it('answers every setting with the real defaults when nothing is set', () => {
+    const { readings, changedHere } = readingsOf(null, LAPTOP)
+    checkAll(readings)
+    expect(changedHere).toBe(0)
+    expect(readings['reviewPolicy.maxRounds']).toEqual({ value: '8' })
+    expect(readings['reviewPolicy.maxTaskMinutes']).toEqual({ value: '3' })
+    expect(readings['batch.maxCapacity']).toEqual({ value: '1' })
+    expect(readings['dispatch.timeoutMs']).toEqual({ value: '4' })
+    expect(readings.logs).toEqual({ value: true })
+    expect(readings.releaseActor).toEqual({ value: 'github-actions[bot]' })
+    expect(readings.missionControl).toEqual({ value: '5 and 10 minutes' })
+    expect(readings['logs.keepUnsentDays']).toEqual({ value: '30', more: ['3'] })
+    expect(readings.principals).toEqual({ value: '' })
+  })
+
+  it("answers every setting of this repository's own configuration", () => {
+    const { readings } = readingsOf(VinayaConfigSchema.parse(REPO_CONFIG), LAPTOP)
+    checkAll(readings)
+  })
+
+  it('keeps a fraction of an hour and drops the fraction of an unknown model', () => {
+    const config = VinayaConfigSchema.parse({
+      reviewPolicy: { maxTaskMinutes: 90 },
+      planning: { reviewModel: { codex: 'gpt-9' } }
+    })
+    const { readings } = readingsOf(config, LAPTOP)
+    expect(readings['reviewPolicy.maxTaskMinutes']!.value).toBe('1.5')
+    expect(readings['planning.reviewModel']!.value).toBe('gpt-9')
+  })
+
+  it('leaves out the review settings the factory itself refuses', () => {
+    const { readings } = readingsOf(VinayaConfigSchema.parse({ reviewPolicy: { codeReviewThreshold: 'x' } }), LAPTOP)
+    expect(readings['reviewPolicy.codeReviewThreshold']).toBeUndefined()
+    expect(readings.factoryMode).toBeDefined()
+  })
+})
+
+const SUPPRESSING = ['VINAYA_ROLE', 'GITHUB_ACTIONS'] as const
+let root: string
+let saved: (string | undefined)[]
+
+beforeEach(() => {
+  saved = SUPPRESSING.map((name) => process.env[name])
+  for (const name of SUPPRESSING) delete process.env[name]
+  root = mkdtempSync(join(tmpdir(), 'brain-configuration-'))
+  execFileSync('git', ['init', '-q'], { cwd: root })
+})
+
+afterEach(() => {
+  SUPPRESSING.forEach((name, i) => {
+    if (saved[i] !== undefined) process.env[name] = saved[i]
+  })
+  rmSync(root, { recursive: true, force: true })
+})
+
+const put = (name: string, content: unknown): void =>
+  writeFileSync(join(root, name), typeof content === 'string' ? content : JSON.stringify(content))
+
+const repository = (): BrainRepository => ({
+  root,
+  remote: { owner: 'acme', repo: 'thing' },
+  source: { ok: false, code: 'logs_disabled', message: '' }
+})
+
+const answering =
+  (content: unknown, status = 200): Fetch =>
+  async () =>
+    new Response(typeof content === 'string' ? content : JSON.stringify(content), { status })
+
+const offline: Fetch = async () => {
+  throw new Error(`MARKER_ERROR ${root}`)
+}
+
+async function ask(deps: Partial<ConfigurationRouteDeps>, method = 'GET') {
+  const headers: Record<string, string> = {}
+  let body = ''
+  const res = {
+    statusCode: 0,
+    setHeader: (name: string, value: string) => {
+      headers[name] = value
+    },
+    end: (text: string) => {
+      body = text
+    }
+  }
+  const route = createConfigurationRoute({ repositories: [repository()], mode: 'laptop', env: {}, ...deps })
+  await route({ method, url: '/api/configuration' } as IncomingMessage, res as unknown as ServerResponse)
+  return { status: res.statusCode, headers, body, answer: JSON.parse(body) as ConfigurationAnswer }
+}
+
+function read(answer: ConfigurationAnswer) {
+  if (answer.state !== 'read') throw new Error(answer.reason)
+  return answer
+}
+
+describe('the configuration route', () => {
+  it("answers GitHub's file from the default branch, with no credential", async () => {
+    const calls: [string, RequestInit][] = []
+    const fetcher: Fetch = async (url, init) => {
+      calls.push([url, init])
+      return answering({ factoryMode: true })(url, init)
+    }
+    const { status, headers, answer } = await ask({ fetch: fetcher })
+    expect(status).toBe(200)
+    expect(headers['cache-control']).toBe('no-store')
+    expect(read(answer).source).toBe('github')
+    expect(read(answer).readings.factoryMode!.value).toBe(true)
+    expect(calls[0]![0]).toBe('https://raw.githubusercontent.com/acme/thing/HEAD/vinaya.config.json')
+    expect(calls[0]![1].headers).toBeUndefined()
+    expect(calls[0]![1].redirect).toBe('error')
+  })
+
+  it('refuses any other method', async () => {
+    expect((await ask({ fetch: offline }, 'POST')).status).toBe(405)
+  })
+
+  it('uses this computer’s own limits, and says what the team has', async () => {
+    put('vinaya.config.local.json', { reviewPolicy: { readyPushTimeoutMinutes: 180, maxTaskMinutes: 60 } })
+    const { answer } = await ask({ fetch: answering({ reviewPolicy: { maxTaskMinutes: 600 } }) })
+    const { readings, changedHere } = read(answer)
+    expect(changedHere).toBe(2)
+    expect(readings['reviewPolicy.readyPushTimeoutMinutes']).toEqual({ value: '180', team: '20 minutes' })
+    expect(readings['reviewPolicy.maxTaskMinutes']).toEqual({ value: '1', team: '10 hours' })
+    expect(readings['vinaya.config.local.json']!.value).toBe('2 changed')
+  })
+
+  it('ignores the local file in team mode', async () => {
+    put('vinaya.config.local.json', { reviewPolicy: { maxRounds: 99 } })
+    const { answer } = await ask({ fetch: answering({}), mode: 'team' })
+    expect(read(answer).changedHere).toBe(0)
+    expect(read(answer).readings['reviewPolicy.maxRounds']).toEqual({ value: '8' })
+    expect(read(answer).readings['where-this-website-runs']!.value).toBe('On a team server')
+  })
+
+  it('ignores a malformed local file', async () => {
+    put('vinaya.config.local.json', '{ not json')
+    expect(read((await ask({ fetch: answering({}) })).answer).changedHere).toBe(0)
+  })
+
+  it('falls back to the project folder when GitHub cannot give a usable file', async () => {
+    put('vinaya.config.json', { factoryMode: true })
+    for (const fetcher of [
+      offline,
+      answering('', 404),
+      answering('{ no'),
+      answering({ factoryMode: 'yes' }),
+      answering(' '.repeat(MAX_FILE_BYTES + 1))
+    ]) {
+      const { answer } = await ask({ fetch: fetcher })
+      expect(read(answer).source).toBe('folder')
+      expect(read(answer).readings.factoryMode!.value).toBe(true)
+    }
+  })
+
+  it('says so, with no path and no error text, when both fail', async () => {
+    put('vinaya.config.json', '{ MARKER_FILE')
+    const { body, answer } = await ask({ fetch: offline })
+    expect(answer.state).toBe('not-read')
+    expect(body).not.toContain('MARKER')
+    expect(body).not.toContain(root)
+  })
+
+  it('lets no header, environment value or folder of this computer out', async () => {
+    const config = {
+      runtimeDir: '/Users/MARKER_RUNTIME/run',
+      logs: {
+        url: 'https://MARKER_USER:MARKER_PASS@log.example.com/v1?key=MARKER_QUERY#MARKER_HASH',
+        headers: { authorization: 'Bearer MARKER_HEADER' },
+        readHeaders: { authorization: ['Bearer $', '{MARKER_VARIABLE}'].join('') },
+        otlp: { url: 'https://log.example.com/otlp', headers: { 'x-key': 'MARKER_OTLP' } }
+      },
+      securityScan: { command: ['/Users/MARKER_BIN/scan', '--token=MARKER_ARG'] },
+      tokens: { collect: '/Users/MARKER_INTERPRETER/node count.js' },
+      ci: { setup: 'export KEY=MARKER_CI' }
+    }
+    const env = { VINAYA_LOG_READ_TOKEN: 'MARKER_ENV', MARKER_VARIABLE: 'MARKER_ENV_TWO' }
+    const { body, answer } = await ask({ fetch: answering(config), env })
+    expect(body).not.toContain('MARKER')
+    expect(body).not.toContain(root)
+    const { readings } = read(answer)
+    expect(readings['logs.url']!.more).toEqual(['https://log.example.com/v1'])
+    expect(readings.runtimeDir!.value).toBe('Your own folder')
+    expect(readings.securityScan!.value).toBe('Your own command')
+    expect(readings['keys-for-the-log-server']!.value).toBe('Present')
+  })
+})
+
+describe('the team configuration reader', () => {
+  it('shares a read in flight and keeps the answer for a minute', async () => {
+    let calls = 0
+    let now = 0
+    const reader = createTeamConfigReader({
+      fetch: async (url, init) => {
+        calls += 1
+        return answering({})(url, init)
+      },
+      now: () => now
+    })
+    await Promise.all([reader(repository()), reader(repository())])
+    now = KEEP_MS - 1
+    await reader(repository())
+    expect(calls).toBe(1)
+    now = KEEP_MS
+    await reader(repository())
+    expect(calls).toBe(2)
+  })
+})

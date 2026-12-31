@@ -1,0 +1,142 @@
+'use client'
+
+import { Button, Card, Heading, Sheet, SheetContent, SheetTitle, Text } from '@vinaya/ui'
+import { ChevronRight, Info, Laptop, Menu } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import type { ConfigurationAnswer } from '@/lib/configuration/answer'
+import type { ConfigurationPart } from '@/lib/configuration/settings'
+import { PART_ICONS } from './icons'
+import { type About, InfoDialog } from './info-dialog'
+import { SettingRow } from './setting-row'
+import { PartTabs, SettingsNav } from './settings-nav'
+import { useNear } from './use-near'
+
+type Read = Extract<ConfigurationAnswer, { state: 'read' }>
+
+/** Where the values came from, and what this computer changes over them. */
+export function noteWords({ source, changedHere }: Read): string {
+  const only = 'You can only read it here.'
+  if (source === 'folder') {
+    return `This is the configuration in this computer’s project folder. GitHub could not be read. ${only}`
+  }
+  if (changedHere === 0) return `This is the team’s configuration, from the main branch on GitHub. ${only}`
+  const limits = `${changedHere} ${changedHere === 1 ? 'limit' : 'limits'}`
+  return `This is the team’s configuration, with ${limits} changed only on this computer. ${only}`
+}
+
+function jump(id: string) {
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  document.getElementById(id)?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
+}
+
+export function ConfigurationView({
+  answer,
+  part,
+  onPart
+}: {
+  answer: Read
+  part: ConfigurationPart
+  onPart: (id: string) => void
+}) {
+  const [about, setAbout] = useState<About | null>(null)
+  const [menu, setMenu] = useState(false)
+  const ids = useMemo(() => part.sections.flatMap((section) => section.settings.map((setting) => setting.id)), [part])
+  const [near, hold] = useNear(ids)
+  const marks = new Set(Object.entries(answer.readings).flatMap(([id, reading]) => (reading.team ? [id] : [])))
+  const section =
+    part.sections.find((each) => each.settings.some((setting) => setting.id === near)) ?? part.sections[0]!
+  const pick = (setting: string, to: string) => {
+    hold(setting)
+    jump(to)
+  }
+  const Icon = PART_ICONS[part.id]
+  const NoteIcon = answer.changedHere > 0 ? Laptop : Info
+  return (
+    <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
+      <div className='sticky top-0 z-20 bg-background max-md:hidden'>
+        <PartTabs at={part.id} onPart={onPart} marks={marks} className='px-6' />
+      </div>
+      <div className='flex w-full flex-1'>
+        <div className='sticky top-12 hidden max-h-[calc(100dvh-3rem)] shrink-0 self-start overflow-y-auto md:block md:w-56 lg:w-72'>
+          <SettingsNav part={part} near={near} onPick={pick} marks={marks} />
+        </div>
+        <div className='flex min-w-0 flex-1 flex-col'>
+          <div className='sticky top-0 z-20 border-b border-border bg-background px-4 md:hidden'>
+            <Button
+              variant='ghost'
+              className='h-13 w-full justify-start gap-3 px-0 has-[>svg]:px-0'
+              aria-label='All settings'
+              onClick={() => setMenu(true)}
+            >
+              <Menu aria-hidden />
+              <Text as='span' size='sm' tone='muted'>
+                {part.name}
+              </Text>
+              <ChevronRight aria-hidden className='text-muted-foreground' />
+              {section.title}
+            </Button>
+            <Sheet open={menu} onOpenChange={setMenu}>
+              <SheetContent side='left' data-unlit='' className='gap-0 p-0'>
+                <SheetTitle className='sr-only'>Configuration</SheetTitle>
+                <div className='min-h-0 flex-1 overflow-y-auto pt-10'>
+                  <PartTabs at={part.id} onPart={onPart} marks={marks} className='px-6' />
+                  <SettingsNav
+                    part={part}
+                    near={near}
+                    marks={marks}
+                    onPick={(setting, to) => {
+                      setMenu(false)
+                      // the page scrolls only once the sheet has let go of it
+                      setTimeout(() => pick(setting, to), 350)
+                    }}
+                  />
+                </div>
+              </SheetContent>
+            </Sheet>
+          </div>
+          <div className='mx-auto flex w-full max-w-224 flex-1 flex-col px-4 pt-8 pb-10 sm:px-8 md:pt-10'>
+            <Heading level={1} variant='docTitle' tone='foreground' className='m-0'>
+              <span className='inline-flex items-center gap-3'>
+                <Icon size='heading' still />
+                {part.name}
+              </span>
+            </Heading>
+            <Text as='p' variant='lead' tone='muted' className='mt-4 mb-0'>
+              {part.does}
+            </Text>
+            <Card variant='inset' data-slot='configuration-note' className='mt-8 flex items-start gap-3 px-4 py-3'>
+              <NoteIcon aria-hidden className='mt-0.5 size-4 shrink-0' />
+              <Text as='span' size='sm' tone='foreground'>
+                {noteWords(answer)}
+              </Text>
+            </Card>
+            {part.sections.map((each) => (
+              <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-20 pt-14'>
+                <Heading level={2} variant='docSection' tone='foreground' id={`${each.id}-title`} className='m-0'>
+                  {each.title}
+                </Heading>
+                <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
+                  {each.line}
+                </Text>
+                <ul className='mt-3 mb-0 list-none p-0'>
+                  {each.settings.map((setting) => {
+                    const reading = answer.readings[setting.id]
+                    return (
+                      <SettingRow
+                        key={setting.id}
+                        setting={setting}
+                        reading={reading}
+                        onAbout={() => setAbout({ setting, section: each.id, reading })}
+                      />
+                    )
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </div>
+      </div>
+      <InfoDialog about={about} onClose={() => setAbout(null)} />
+    </div>
+  )
+}
