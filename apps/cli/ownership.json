@@ -25,6 +25,7 @@
       "lessons find",
       "lessons list",
       "lessons show",
+      "lessons decide",
       "eject",
       "doctrine",
       "build",

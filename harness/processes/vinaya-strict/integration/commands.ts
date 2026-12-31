@@ -543,6 +543,22 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'lessons decide',
+    needs: ['forge'],
+    description:
+      'Accept or reject a kept lesson; an accepted one gives the document `vinaya build` turns into the change',
+    flags: [
+      { flag: '<id>', description: 'The id `vinaya lessons list` shows' },
+      { flag: '--accept', description: 'Adopt the lesson; refused for one about the paperwork, or past ten lessons' },
+      { flag: '--reject', description: 'Turn the lesson down; a later search does not propose it again' },
+      { flag: '--reason <text>', description: 'Why; required' }
+    ],
+    details: [
+      'Keeps the decision under your Git user name with the date, on this computer. It changes no file of the repository and starts no build.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'council investigate',
     needs: [],
     description:

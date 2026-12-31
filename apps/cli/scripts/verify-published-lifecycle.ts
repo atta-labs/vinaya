@@ -483,6 +483,8 @@ export const EXEMPTIONS: Record<string, string> = {
     "Reads merged pull requests' reviews from the forge and starts real agent sessions, which a clean machine has neither of. Every behaviour is exercised with a stand-in code host, session and folders in apps/cli/tests/lessons-command.test.ts and harness/processes/vinaya-strict/tools/lessons/find.test.ts.",
   'lessons show':
     'Prints a kept lesson, and a clean machine holds none. Its behaviour is exercised with kept lessons in apps/cli/tests/lessons-command.test.ts.',
+  'lessons decide':
+    'Decides on a kept lesson under a Git user name, and a clean machine holds none; accepting also reads LESSONS.md from the forge. Its behaviour is exercised with kept lessons, a stand-in default branch and an injected Git user in apps/cli/tests/lessons-command.test.ts.',
   pause:
     "`pause` writes the pause record of the whole machine, in the parent of the task runtime folder outside the scratch root, so a real run would stop the invoking user's own work. Writing, keeping, lifting and its refusals are proven in harness/processes/vinaya-strict/loops/dev-review/run-control/host-pause.test.ts.",
   'batch run':

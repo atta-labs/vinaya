@@ -1,9 +1,10 @@
 /**
  * `vinaya lessons` — searches the reviews of merged pull requests for the mistakes that keep coming back, and prints the
- * lessons this computer keeps (`harness/processes/vinaya-strict/tools/lessons/lessons.md`).
+ * lessons this computer keeps, and records a person's decision on one (`harness/processes/vinaya-strict/tools/lessons/lessons.md`).
  *
  * `find` reads the remarks, runs the two read-only sessions of `tools/lessons/find.ts` and keeps what stands. `list` and
- * `show` read the kept files and start no session. None of them writes to the forge or to the project, and none writes a
+ * `show` read the kept files and start no session; `decide` writes the decision into a kept file and, for an accepted
+ * lesson, the document `vinaya build` takes. None of them writes to the forge or to the project, and none writes a
  * review's words to the Log. The code host, the folders, the sessions and the clock come in through `LessonsDeps`.
  */
 
@@ -31,7 +32,21 @@ import {
   type SearchOutcome,
   searchLessons
 } from '../tools/lessons/find'
-import { keepLesson, type Lesson, readLesson, readLessons } from '../tools/lessons/store'
+import {
+  decideLesson,
+  keepLesson,
+  type Lesson,
+  MAX_PROJECT_LESSONS,
+  parseProjectLessons,
+  PROJECT_LESSONS_FILE,
+  type ProjectFileReads,
+  readLesson,
+  readLessons,
+  readProjectLessonsCommits,
+  readProjectLessonsFile,
+  waitingLessons,
+  writeLessonDocument
+} from '../tools/lessons/store'
 
 export type LessonsDeps = {
   forge: LessonsForge
@@ -48,6 +63,10 @@ export type LessonsDeps = {
   now: () => Date
   timeoutMs?: number
   scratchParent?: string
+  /** `LESSONS.md` and its history on the default branch. */
+  projectFile: ProjectFileReads
+  /** The repository's Git user name, or `undefined` when none is set. */
+  gitUserName: (repoRoot: string) => string | undefined
   stdout: (text: string) => void
   stderr: (text: string) => void
 }
@@ -55,7 +74,8 @@ export type LessonsDeps = {
 const USAGE = {
   find: 'usage: vinaya lessons find [--changes <number>] [--agent <claude|codex>]',
   list: 'usage: vinaya lessons list',
-  show: 'usage: vinaya lessons show <id>'
+  show: 'usage: vinaya lessons show <id>',
+  decide: 'usage: vinaya lessons decide <id> --accept|--reject --reason <text>'
 } as const
 
 const AGENT_OF = { claude: 'claude-code', codex: 'codex' } as const
@@ -80,7 +100,7 @@ export function renderLessons(lessons: readonly Lesson[]): string {
     return [
       title,
       ...held.flatMap((lesson) => [
-        `  ${lesson.id}  ${lesson.sentence}`,
+        `  ${lesson.id}  ${lesson.sentence}${lesson.state === 'proposed' ? '' : `  [${lesson.state}]`}`,
         `      pull requests: ${pullRequests(lesson)}; a program could check it: ${checkable(lesson)}`
       ]),
       ''
@@ -99,6 +119,9 @@ function renderLesson(lesson: Lesson): string {
     `Pull requests: ${pullRequests(lesson)}`,
     `A program could check it: ${checkable(lesson)}`,
     `State: ${lesson.state}`,
+    ...(lesson.decision === undefined
+      ? []
+      : [`Decided by ${lesson.decision.name} on ${lesson.decision.date}: ${lesson.decision.reason}`]),
     `Found by ${lesson.agent} at commit ${lesson.commit} on ${lesson.date}`,
     ''
   ].join('\n')
@@ -250,9 +273,108 @@ async function show(args: readonly string[], deps: LessonsDeps): Promise<number>
   }
 }
 
+type DecideFlags = { id: string; accept: boolean; reason: string } | { error: string }
+
+function parseDecide(args: readonly string[]): DecideFlags {
+  let id: string | undefined
+  let reason: string | undefined
+  const choices = new Set<string>()
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string
+    if (arg === '--accept' || arg === '--reject') choices.add(arg)
+    else if (arg === '--reason') {
+      i += 1
+      const value = args[i]
+      if (value === undefined || value.startsWith('--')) return { error: `--reason needs a value; ${USAGE.decide}` }
+      reason = value.trim()
+    } else if (arg.startsWith('--') || id !== undefined)
+      return { error: `unknown argument ${JSON.stringify(arg)}; ${USAGE.decide}` }
+    else id = arg
+  }
+  if (id === undefined) return { error: USAGE.decide }
+  if (choices.size !== 1) return { error: `give one of --accept and --reject; ${USAGE.decide}` }
+  if (!reason) return { error: `a decision needs --reason; ${USAGE.decide}` }
+  return { id, accept: choices.has('--accept'), reason }
+}
+
+/** Why the project cannot take this lesson, or whether it already stands on the default branch. */
+async function roomFor(
+  lesson: Lesson,
+  runtimeDir: string,
+  deps: LessonsDeps
+): Promise<{ standing: boolean } | { refused: string }> {
+  const { lessons } = parseProjectLessons((await deps.projectFile.file()) ?? '')
+  if (lessons.some((held) => held.id === lesson.id)) return { standing: true }
+  const kept = readLessons(runtimeDir)
+  nameUnreadable(kept.unreadable, deps)
+  const others = kept.lessons.filter((other) => other.id !== lesson.id)
+  const waiting = await waitingLessons(others, lessons, deps.projectFile)
+  if (lessons.length + waiting.length < MAX_PROJECT_LESSONS) return { standing: false }
+  const named = waiting.length === 0 ? '' : ` (${waiting.map((w) => w.id).join(', ')})`
+  return {
+    refused: `the project holds ${MAX_PROJECT_LESSONS} lessons at most: ${lessons.length} stand in ${PROJECT_LESSONS_FILE} on the default branch and ${waiting.length} accepted on this computer wait for their merge${named}. Remove a line from the file and merge that, or reject a waiting one that will not become a line.`
+  }
+}
+
+async function decide(args: readonly string[], deps: LessonsDeps): Promise<number> {
+  const refuse = (why: string): number => {
+    deps.stderr(`vinaya lessons: ${why}\nNothing was decided.\n`)
+    return 1
+  }
+  const flags = parseDecide(args)
+  if ('error' in flags) return refuse(flags.error)
+  const runtimeDir = await deps.runtimeDir()
+  let lesson: Lesson
+  try {
+    lesson = readLesson(runtimeDir, flags.id)
+  } catch (error) {
+    const why = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'it is not kept' : errorText(error)
+    return refuse(`${JSON.stringify(flags.id)} cannot be decided — ${why}`)
+  }
+  const name = deps.gitUserName(deps.repoRoot())?.trim()
+  if (!name) {
+    return refuse('no Git user name is set, so there is no name to keep this under; run `git config user.name <name>`.')
+  }
+  const decision = { name, date: deps.now().toISOString(), reason: flags.reason }
+
+  if (!flags.accept) {
+    decideLesson(runtimeDir, lesson.id, 'rejected', decision)
+    deps.stdout(
+      `Rejected ${lesson.id}. A search on this computer does not propose it again. No line of ${PROJECT_LESSONS_FILE} is removed by this.\n`
+    )
+    return 0
+  }
+  if (lesson.about === 'paperwork') {
+    return refuse(`${lesson.id} is about Vinaya's own paperwork: it is no rule for the project and cannot be accepted.`)
+  }
+
+  let room: Awaited<ReturnType<typeof roomFor>>
+  try {
+    room = await roomFor(lesson, runtimeDir, deps)
+  } catch (error) {
+    return refuse(`${PROJECT_LESSONS_FILE} could not be read from the default branch — ${errorText(error)}`)
+  }
+  if ('refused' in room) return refuse(room.refused)
+  const accepted = decideLesson(runtimeDir, lesson.id, 'accepted', {
+    ...decision,
+    ...(room.standing ? { stood: true } : {})
+  })
+  if (room.standing) {
+    deps.stdout(`Accepted ${lesson.id}. It already stands in ${PROJECT_LESSONS_FILE} on the default branch.\n`)
+    return 0
+  }
+  const path = writeLessonDocument(runtimeDir, accepted)
+  // `vinaya build` refuses a document without an agent.
+  const agent = deps.configuredAgent() ?? 'claude'
+  deps.stdout(
+    `Accepted ${lesson.id}. Nothing in the repository was changed. The document: ${path}\nTo make the change, run:\n  vinaya build ${JSON.stringify(path)} --agent ${agent}\n`
+  )
+  return 0
+}
+
 /** Runs one subcommand and returns its exit code. */
 export async function runLessons(subcommand: string, args: readonly string[], deps: LessonsDeps): Promise<number> {
-  const command = { find, list, show }[subcommand]
+  const command = { find, list, show, decide }[subcommand]
   if (command === undefined) {
     deps.stderr(`vinaya lessons: unknown subcommand ${JSON.stringify(subcommand)}\n`)
     return 1
@@ -278,6 +400,17 @@ export const liveLessonsForge: LessonsForge = {
   }
 }
 
+function gitUserName(repoRoot: string): string | undefined {
+  const result = spawnSync('git', ['config', 'user.name'], { cwd: repoRoot, encoding: 'utf8' })
+  return result.status === 0 ? result.stdout.trim() : undefined
+}
+
+async function repositorySlug(): Promise<string> {
+  const found = await resolveRepo(undefined, { quiet: true })
+  if (found === null) throw new Error('this repository has no remote on the code host')
+  return `${found.owner}/${found.repo}`
+}
+
 /** Runs one `vinaya lessons` subcommand against this repository and sets the process exit code. */
 export async function runLessonsLive(subcommand: string, args: string[]): Promise<void> {
   process.exitCode = await runLessons(subcommand, args, {
@@ -292,6 +425,11 @@ export async function runLessonsLive(subcommand: string, args: string[]): Promis
     configuredAgent: () => configProvider().loadConfig()?.dispatch?.agent,
     pause: (runtimeDir) => readHostPause(hostPauseFolder(runtimeDir)),
     now: () => new Date(),
+    projectFile: {
+      file: async (ref) => readProjectLessonsFile(await repositorySlug(), ref),
+      commitsSince: async (since) => readProjectLessonsCommits(await repositorySlug(), since)
+    },
+    gitUserName,
     stdout: (text) => {
       process.stdout.write(text)
     },

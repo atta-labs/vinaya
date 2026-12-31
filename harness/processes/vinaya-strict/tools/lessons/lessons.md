@@ -40,3 +40,21 @@ A result thrown away, a session that failed (an answer that skips a sentence inc
 Each lesson that stays is one file under `lessons/` in the repository's runtime folder, outside the repository, written whole. Its id comes from its sentence, so a kept file is never written over. A file that cannot be read is named and stops nothing. A search changes nothing in the project: no lesson reaches its rules without a person.
 
 Lessons about Vinaya's own paperwork are listed apart and are never offered as a rule. `vinaya lessons list` and `vinaya lessons show <id>` print the kept lessons and start no session.
+
+## A person decides
+
+`vinaya lessons decide <id> --accept|--reject --reason <text>` keeps the decision in the lesson's file with the Git user name and the date; without a name or a reason nothing is decided. The newest decision stands. The decision stays on this computer: another person of the team may see a rejected lesson proposed by their own search. A search here does not keep a rejected lesson again. A lesson about Vinaya's paperwork can be rejected, never accepted.
+
+An accepted lesson gives one document, written under `lessons/` in the runtime folder, and the command prints its path and the `vinaya build` command that takes it, with the `dispatch.agent` key's agent, else Claude Code, as `--agent`. The command changes no file of the repository and starts no build. The document holds the sentence and the pull requests and quotes no remark. For a lesson a program can check it asks for that check, and for the sentence only if no check is possible. It asks for a pointer to `LESSONS.md` in the project's own agent instructions, outside what `vinaya upgrade` writes again.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export function lessonDocument( -->
+
+## The project's lessons
+
+`LESSONS.md` at the root of the project holds one lesson a line, `- <id>: <sentence>`, and nothing else but blank lines. It holds ten lessons at most. A lesson is accepted only while the lessons of the default branch's file, together with those accepted here that still wait for their merge, are fewer than ten. A lesson waits while the file does not hold it and no version of the file committed since the decision did, so removing a merged line frees its place. A lesson the file already held when it was accepted never waits. An accepted lesson that became a check, and so never becomes a line, keeps its place on this computer until it is rejected.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export async function waitingLessons( -->
+
+Vinaya starts its agents without the project's own instruction files, so the loop hands the lessons over itself: each new Developer session of a task is given the first ten lessons of the default branch's file, read from the forge. The task branch's file is not read. A continued session was told them at its start. A lesson past the tenth or a line that is no lesson is left out, and a failed read gives no lessons; each is one line in the task's driver log and the turn goes on. The reviewers are not given the list.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/lessons/store.ts contains:export function developerLessons( -->

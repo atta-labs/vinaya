@@ -217,10 +217,14 @@ try {
         await (await import('./commands/lessons.js')).lessonsListCommand(rest, runLessons)
       } else if (subcommand === 'show') {
         await (await import('./commands/lessons.js')).lessonsShowCommand(rest, runLessons)
+      } else if (subcommand === 'decide') {
+        await (await import('./commands/lessons.js')).lessonsDecideCommand(rest, runLessons)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('lessons')
       } else {
-        console.error(`Unknown 'lessons' subcommand: ${subcommand ?? '(none)'} (expected 'find', 'list', or 'show')`)
+        console.error(
+          `Unknown 'lessons' subcommand: ${subcommand ?? '(none)'} (expected 'find', 'list', 'show', or 'decide')`
+        )
         process.exit(2)
       }
       break

@@ -1,4 +1,5 @@
 import { type RoomGate, runWaitPath } from '../loops/dev-review/run-control/run-wait'
+import { decideLesson, keepLesson } from '../tools/lessons/store'
 import { writeHostPause } from '../loops/dev-review/run-control/host-pause'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
@@ -231,6 +232,7 @@ import {
   liveLateEscalation,
   type EngineForge,
   liveDeveloperFacts,
+  liveProjectLessons,
   liveRecovery,
   runDirectory,
   type EngineArgs,
@@ -7928,4 +7930,125 @@ describe('the Developer session of a run moved to the other agent', () => {
       expect(task.leftBehind()).toHaveLength(1)
     })
   }
+})
+
+describe("the project's lessons reach the Developer", () => {
+  const savedCodexHome = process.env.CODEX_HOME
+  beforeAll(() => {
+    const home = fixtureDir('lessons-codex-home-')
+    writeFileSync(join(home, 'auth.json'), '{}\n')
+    process.env.CODEX_HOME = home
+  })
+  afterAll(() => {
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = savedCodexHome
+  })
+
+  const line = (n: number) => `- ${String(n).padStart(12, '0')}: Lesson number ${n} stands.`
+
+  /** A run whose reviews send the Developer back once, over a forge that answers `LESSONS.md` as given. */
+  async function lessonsRun(agent: 'claude' | 'codex', main: string | Error, runtimeDir?: string) {
+    const asked: string[] = []
+    const gh = async (args: string[]) => {
+      asked.push(args.join(' '))
+      if (main instanceof Error) throw main
+      // Any other ref would be the task branch's own file.
+      const content = args.join(' ').includes('ref=') ? '- ffffffffffff: From the task branch.' : main
+      return Buffer.from(content).toString('base64')
+    }
+    const { options } = stubRun(runtimeDir === undefined ? {} : { runtimeDir })
+    const stubbed = options.actions!
+    const prompts: string[] = []
+    let revise = true
+    const result = await runEngine({
+      ...options,
+      args: { task: 7, agent, dryRun: false },
+      actions: {
+        ...stubbed,
+        'vinaya.assess-round': async (context) => {
+          const outcome = await stubbed['vinaya.assess-round']!(context)
+          if (!revise) return outcome
+          revise = false
+          return { exitCode: 1 }
+        }
+      },
+      developerFacts: async () => FACTS,
+      projectLessons: liveProjectLessons('o/r', gh),
+      spawnFn: (_command, args, spawnOptions) => {
+        const settings = args[args.indexOf('--settings') + 1]
+        const role = args.includes('--settings')
+          ? (settings ?? '').split('/').at(-2)!
+          : (spawnOptions?.env?.CODEX_HOME ?? '').split('/').at(-1)!
+        if (role !== 'developer') return stubAgent(role, AGENT_LINES[role] ?? [])
+        const child = stubAgent(role, [
+          JSON.stringify({ type: 'system', session_id: 'dev-session' }),
+          JSON.stringify({ type: 'thread.started', thread_id: 'dev-session' }),
+          JSON.stringify({ type: 'result', session_id: 'dev-session' })
+        ])
+        const index = prompts.push('') - 1
+        const stdin = child.stdin!
+        const write = stdin.write.bind(stdin)
+        stdin.write = ((chunk: string) => {
+          prompts[index] += String(chunk)
+          return write(chunk)
+        }) as typeof stdin.write
+        return child
+      }
+    })
+    const log = readFileSync(loopLogPathFor(null, 7, options.runtimeDir), 'utf8')
+      .split('\n')
+      .filter((entry) => entry.includes('LESSONS.md'))
+    return { result, prompts, log, asked }
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`${agent}: the default branch's lessons reach the first prompt once, read once for the session`, async () => {
+      const runtimeDir = fixtureDir('lessons-run-')
+      const waiting = keepLesson(runtimeDir, {
+        sentence: 'Accepted here and not merged.',
+        about: 'product',
+        checkable: false,
+        pullRequests: [1, 2, 3],
+        agent: 'claude-code',
+        commit: 'c'.repeat(40),
+        date: '2027-01-01T00:00:00.000Z'
+      })!
+      decideLesson(runtimeDir, waiting.id, 'accepted', { name: 'boss', date: waiting.date, reason: 'yes' })
+      const run = await lessonsRun(agent, `${line(1)}\n`, runtimeDir)
+      expect(run.result.exitCode).toBe(0)
+      expect(run.prompts).toHaveLength(2)
+      expect(run.prompts[0]).toContain('- Lesson number 1 stands.')
+      expect(run.prompts[1]).not.toContain('Lesson number 1 stands.')
+      for (const prompt of run.prompts) {
+        expect(prompt).not.toContain('From the task branch.')
+        expect(prompt).not.toContain('Accepted here and not merged.')
+      }
+      expect(run.asked).toEqual(['api repos/o/r/contents/LESSONS.md --jq .content'])
+      expect(run.log).toEqual([])
+    })
+
+    test(`${agent}: a failed read is one driver-log line and the turn goes on`, async () => {
+      const run = await lessonsRun(agent, new Error('gh: HTTP 502'))
+      expect(run.result.exitCode).toBe(0)
+      expect(run.prompts[0]).not.toContain("The project's lessons")
+      expect(run.log).toHaveLength(1)
+      expect(run.log[0]).toContain('could not be read')
+    })
+  }
+
+  test('twelve lessons and a line that is none give ten and one driver-log line', async () => {
+    const file = [...Array.from({ length: 12 }, (_, i) => line(i + 1)), 'Just prose.'].join('\n')
+    const run = await lessonsRun('claude', file)
+    expect(run.prompts[0]!.match(/- Lesson number \d+ stands\./g)).toHaveLength(10)
+    expect(run.prompts[0]).not.toContain('Lesson number 11 ')
+    expect(run.prompts[0]).not.toContain('Just prose.')
+    expect(run.log).toHaveLength(1)
+    expect(run.log[0]).toContain('2 lesson(s) past the first 10 and 1 line(s) that are no lesson')
+  })
+
+  test('a project without the file gives no lessons and no line', async () => {
+    const run = await lessonsRun('claude', new Error('gh: Not Found (HTTP 404)'))
+    expect(run.prompts[0]).not.toContain("The project's lessons")
+    expect(run.log).toEqual([])
+  })
 })

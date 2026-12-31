@@ -148,6 +148,9 @@ function harness(world: World) {
     pause: () => null,
     now: () => new Date('2027-01-02T03:04:05.000Z'),
     scratchParent: root,
+    // A search reads neither; only a decision does.
+    projectFile: { file: async () => null, commitsSince: async () => [] },
+    gitUserName: () => undefined,
     stdout: (text) => void out.push(text),
     stderr: (text) => void err.push(text),
     launcher: async (session) => {

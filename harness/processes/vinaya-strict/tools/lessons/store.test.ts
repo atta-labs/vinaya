@@ -2,7 +2,22 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { keepLesson, lessonsFolder, type NewLesson, readLesson, readLessons, sentenceProblem } from './store'
+import {
+  decideLesson,
+  developerLessons,
+  keepLesson,
+  type Lesson,
+  lessonDocument,
+  lessonsFolder,
+  type NewLesson,
+  parseProjectLessons,
+  projectLessonLine,
+  readLesson,
+  readLessons,
+  readProjectLessonsFile,
+  sentenceProblem,
+  waitingLessons
+} from './store'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-store-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -59,5 +74,84 @@ describe('the kept lessons', () => {
     for (const bad of ['', 'x'.repeat(201), 'a\nb', 'a\u2028b', 'a <!-- b', 'a\u001b[31mb', 'a\u202eb']) {
       expect(sentenceProblem(bad)).not.toBeNull()
     }
+  })
+})
+
+describe("the project's file", () => {
+  const id = (n: number) => String(n).padStart(12, '0')
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, i) => projectLessonLine({ id: id(i + 1), sentence: `Rule ${i + 1}.` })).join('\n')
+
+  test('a line is written and read in one form', () => {
+    const line = projectLessonLine({ id: id(1), sentence: 'Close what you open.' })
+    expect(line).toBe('- 000000000001: Close what you open.')
+    expect(parseProjectLessons(`${line}\r\n\n`)).toEqual({
+      lessons: [{ id: id(1), sentence: 'Close what you open.' }],
+      notLessons: 0
+    })
+  })
+
+  test('twelve lines and a line that is no lesson give the first ten and one line about the rest', () => {
+    const read = developerLessons(`# Lessons\n${lines(12)}\n`)
+    expect(read.sentences).toEqual(Array.from({ length: 10 }, (_, i) => `Rule ${i + 1}.`))
+    expect(read.leftOut).toContain('2 lesson(s) past the first 10 and 1 line(s) that are no lesson')
+    expect(developerLessons(lines(10)).leftOut).toBeNull()
+    expect(developerLessons(null)).toEqual({ sentences: [], leftOut: null })
+  })
+
+  test('the file is asked of the forge, and a missing one is null while a failed read throws', async () => {
+    const asked: string[] = []
+    const found = await readProjectLessonsFile('o/r', undefined, async (args) => {
+      asked.push(args.join(' '))
+      return Buffer.from('- x').toString('base64')
+    })
+    expect(found).toBe('- x')
+    expect(asked).toEqual(['api repos/o/r/contents/LESSONS.md --jq .content'])
+    const failing = (message: string) => async () => {
+      throw new Error(message)
+    }
+    expect(await readProjectLessonsFile('o/r', undefined, failing('HTTP 404: Not Found'))).toBeNull()
+    await expect(readProjectLessonsFile('o/r', undefined, failing('HTTP 502'))).rejects.toThrow('502')
+  })
+
+  test('an accepted lesson waits until a version of the file holds it, and not again once it is removed', async () => {
+    const dir = runtime()
+    const kept = keepLesson(dir, lesson('Close what you open.')) as Lesson
+    const accepted = decideLesson(dir, kept.id, 'accepted', { name: 'n', date: '2027-01-03', reason: 'r' })
+    const reads = (versions: string[]) => ({
+      commitsSince: async () => versions.map((_, i) => String(i)),
+      file: async (ref?: string) => versions[Number(ref)] ?? null
+    })
+    expect(await waitingLessons([accepted], [], reads([]))).toEqual([accepted])
+    expect(await waitingLessons([accepted], [], reads([lines(1)]))).toEqual([accepted])
+    // Added, then removed by a later commit.
+    expect(await waitingLessons([accepted], [], reads(['', projectLessonLine(accepted)]))).toEqual([])
+    expect(await waitingLessons([accepted], [accepted], reads([]))).toEqual([])
+  })
+
+  test("a checkable lesson's document asks for a check first, another for the sentence, both for the pointer", () => {
+    const dir = runtime()
+    const kept = keepLesson(dir, lesson('Close what you open.', { checkable: true })) as Lesson
+    const checkable = lessonDocument(kept)
+    expect(checkable).toContain('Add a check')
+    expect(checkable.indexOf('Add a check')).toBeLessThan(checkable.indexOf(projectLessonLine(kept)))
+    expect(checkable).toContain('Only if no such check is possible')
+    const other = lessonDocument({ ...kept, checkable: false })
+    expect(other).not.toContain('Add a check')
+    expect(other).toContain(projectLessonLine(kept))
+    for (const document of [checkable, other]) {
+      expect(document).toContain('point to `LESSONS.md`')
+      expect(document).toContain('#1, #2, #3')
+    }
+  })
+
+  test('a decision is read back from the file with its name, date and reason', () => {
+    const dir = runtime()
+    const kept = keepLesson(dir, lesson('Close what you open.')) as Lesson
+    const decision = { name: 'Ada', date: '2027-01-03T00:00:00.000Z', reason: 'seen often' }
+    decideLesson(dir, kept.id, 'rejected', decision)
+    expect(readLesson(dir, kept.id)).toEqual({ ...kept, state: 'rejected', decision })
+    expect(keepLesson(dir, lesson('Close what you open.'))).toBeNull()
+    expect(readdirSync(lessonsFolder(dir))).toEqual([`${kept.id}.json`])
   })
 })

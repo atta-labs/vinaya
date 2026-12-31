@@ -9,6 +9,7 @@ import { type LessonsDeps, runLessons } from '@harness/workflow/integration/less
 import type { LessonsSession } from '@harness/workflow/tools/lessons/find'
 import type { ReadOnlySessionFacts } from '@harness/workflow/tools/read-only-session/session'
 import { keepLesson, lessonsFolder, readLessons } from '@harness/workflow/tools/lessons/store'
+import { parseBuildArgs } from '../src/commands/build'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-command-'))
 afterAll(() => {
@@ -79,6 +80,8 @@ function harness(options: { pulls?: number[]; launch?: (session: LessonsSession)
   const sessions: LessonsSession[] = []
   const out: string[] = []
   const err: string[] = []
+  /** `LESSONS.md` on the default branch, and the versions committed since a decision. */
+  const main: { content: string | null; versions: string[] } = { content: null, versions: [] }
   const deps: LessonsDeps = {
     forge: {
       principals: () => ['boss'],
@@ -93,6 +96,11 @@ function harness(options: { pulls?: number[]; launch?: (session: LessonsSession)
     pause: () => null,
     now: () => new Date('2027-01-02T00:00:00.000Z'),
     scratchParent: root,
+    projectFile: {
+      file: async (ref) => (ref === undefined ? main.content : (main.versions[Number(ref)] ?? null)),
+      commitsSince: async () => main.versions.map((_, i) => String(i))
+    },
+    gitUserName: () => 'Ada',
     stdout: (text) => void out.push(text),
     stderr: (text) => void err.push(text),
     launcher: async (session) => {
@@ -107,6 +115,8 @@ function harness(options: { pulls?: number[]; launch?: (session: LessonsSession)
     sessions,
     out,
     err,
+    main,
+    decide: (...args: string[]) => runLessons('decide', args, deps),
     find: (...args: string[]) => runLessons('find', args, deps)
   }
 }
@@ -302,5 +312,136 @@ describe('vinaya lessons list and show, each in its own process', () => {
     expect(listed.stdout).toContain(PRODUCT)
     expect(listed.stdout).toContain(PAPERWORK)
     expect(m.agentsStarted()).toBe(false)
+  })
+})
+
+describe('vinaya lessons decide', () => {
+  const keep = (dir: string, sentence: string, over: { about?: 'product' | 'paperwork'; checkable?: boolean } = {}) =>
+    keepLesson(dir, {
+      sentence,
+      about: 'product',
+      checkable: false,
+      pullRequests: [1, 2, 3],
+      agent: 'claude-code',
+      commit: 'c'.repeat(40),
+      date: '2027-01-01T00:00:00.000Z',
+      ...over
+    })!.id
+
+  const fileOf = (count: number) =>
+    Array.from({ length: count }, (_, i) => `- ${String(i + 1).padStart(12, '0')}: Rule ${i + 1}.`).join('\n')
+
+  const state = (h: ReturnType<typeof harness>, id: string) =>
+    readLessons(h.runtimeDir).lessons.find((l) => l.id === id)?.state
+
+  test('refuses a decision without a reason, with both flags or with neither', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT)
+    for (const args of [
+      [id, '--accept'],
+      [id, '--accept', '--reason', '  '],
+      [id, '--accept', '--reject', '--reason', 'why'],
+      [id, '--reason', 'why']
+    ]) {
+      expect(await h.decide(...args)).toBe(1)
+    }
+    expect(state(h, id)).toBe('proposed')
+  })
+
+  test('a rejected lesson is not kept again by a new search', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT)
+    expect(await h.decide(id, '--reject', '--reason', 'not ours')).toBe(0)
+    expect(await h.find()).toBe(0)
+    expect(state(h, id)).toBe('rejected')
+    expect(readLessons(h.runtimeDir).lessons.filter((l) => l.sentence === PRODUCT)).toHaveLength(1)
+  })
+
+  test('a lesson about the paperwork cannot be accepted', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PAPERWORK, { about: 'paperwork' })
+    expect(await h.decide(id, '--accept', '--reason', 'why')).toBe(1)
+    expect(h.err.join('')).toContain('paperwork')
+    expect(state(h, id)).toBe('proposed')
+  })
+
+  test('a new process reads the decision back with its name, date and reason', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT)
+    expect(await h.decide(id, '--reject', '--reason', 'not ours')).toBe(0)
+    const store = fileURLToPath(
+      new URL('../../../harness/processes/vinaya-strict/tools/lessons/store.ts', import.meta.url)
+    )
+    const script = `const { readLesson } = await import(${JSON.stringify(store)}); console.log(JSON.stringify(readLesson(${JSON.stringify(h.runtimeDir)}, ${JSON.stringify(id)}).decision))`
+    const read = spawnSyncBudgeted(process.execPath, ['-e', script], {
+      encoding: 'utf8',
+      env: stripVinayaEnv(process.env)
+    })
+    expect(JSON.parse(String(read.stdout))).toEqual({
+      name: 'Ada',
+      date: '2027-01-02T00:00:00.000Z',
+      reason: 'not ours'
+    })
+  })
+
+  for (const [checkable, asks] of [
+    [true, 'Add a check'],
+    [false, 'No program can check this lesson']
+  ] as const) {
+    test(`an accepted ${checkable ? 'checkable' : 'uncheckable'} lesson prints the document and the build command`, async () => {
+      const h = harness()
+      const id = keep(h.runtimeDir, PRODUCT, { checkable })
+      expect(await h.decide(id, '--accept', '--reason', 'yes')).toBe(0)
+      const path = join(lessonsFolder(h.runtimeDir), `${id}.md`)
+      expect(h.out.join('')).toContain(path)
+      const printed = /vinaya build ("[^\n]*") --agent (\S+)\n/.exec(h.out.join(''))!
+      // What the printed command hands `vinaya build` is what it accepts.
+      expect(parseBuildArgs([JSON.parse(printed[1]!), '--agent', printed[2]!])).toEqual({
+        document: path,
+        agent: 'codex'
+      })
+      expect(readFileSync(path, 'utf8')).toContain(asks)
+      expect(git(h.repo, 'status', '--porcelain', '--ignored')).toBe('')
+      expect(state(h, id)).toBe('accepted')
+    })
+  }
+
+  test('nine lessons allow one more; ten, or nine and one waiting, allow none', async () => {
+    const h = harness()
+    const first = keep(h.runtimeDir, PRODUCT)
+    const second = keep(h.runtimeDir, 'Name the case a test covers.')
+    h.main.content = fileOf(10)
+    expect(await h.decide(first, '--accept', '--reason', 'yes')).toBe(1)
+    expect(state(h, first)).toBe('proposed')
+    h.main.content = fileOf(9)
+    expect(await h.decide(first, '--accept', '--reason', 'yes')).toBe(0)
+    expect(await h.decide(second, '--accept', '--reason', 'yes')).toBe(1)
+    expect(h.err.join('')).toContain(first)
+    expect(state(h, second)).toBe('proposed')
+    // The first one was merged and then removed: its place is free again.
+    h.main.versions = [fileOf(9), `${fileOf(9)}\n- ${first}: ${PRODUCT}`]
+    expect(await h.decide(second, '--accept', '--reason', 'yes')).toBe(0)
+  })
+
+  test('a lesson that already stood when accepted frees its place once its line is removed', async () => {
+    const h = harness()
+    const first = keep(h.runtimeDir, PRODUCT)
+    const second = keep(h.runtimeDir, 'Name the case a test covers.')
+    h.main.content = `${fileOf(8)}\n- ${first}: ${PRODUCT}`
+    expect(await h.decide(first, '--accept', '--reason', 'yes')).toBe(0)
+    // Removed, with no commit since the decision that held it: nine others stand.
+    h.main.content = fileOf(9)
+    h.main.versions = [fileOf(9)]
+    expect(await h.decide(second, '--accept', '--reason', 'yes')).toBe(0)
+  })
+
+  test('an unreadable default branch accepts nothing', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT)
+    h.deps.projectFile.file = async () => {
+      throw new Error('gh: HTTP 502')
+    }
+    expect(await h.decide(id, '--accept', '--reason', 'yes')).toBe(1)
+    expect(state(h, id)).toBe('proposed')
   })
 })

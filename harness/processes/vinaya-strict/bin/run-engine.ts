@@ -501,6 +501,7 @@ import {
   type VinayaStagedReviewInput
 } from '../executing/review-input'
 import { resolveRoleDoctrineText } from '../integration/roles/plan'
+import { developerLessons, type GhRead, readProjectLessonsFile } from '../tools/lessons/store'
 import {
   developerPromptWithRulings,
   type DeveloperPromptFacts,
@@ -2287,6 +2288,11 @@ export interface EngineRunOptions {
   execPath?: string
   /** The Developer's prompt facts, read each time its step starts; absent leaves the prompt as the Flow renders it. */
   developerFacts?: () => Promise<DeveloperPromptFacts>
+  /**
+   * The default branch's `LESSONS.md`, or null when it has none; read once for each new Developer session, and a failed
+   * read is a driver-log line. Absent, the Developer is given no lessons.
+   */
+  projectLessons?: () => Promise<string | null>
   /** Told when the Developer step starts, so the live context records the head and base that turn publishes against. */
   beginDeveloperTurn?: () => Promise<void | DeveloperTurnStart>
   /** Called when a newer ruling resumes the halted run, so the next round-test step runs the tests again. */
@@ -3708,6 +3714,20 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
                         throw new Error('the merge conflicts in files the Developer may not write')
                       }
                       const facts = await developerFacts()
+                      // A continued session was told them when it started.
+                      let projectLessons: string[] = []
+                      if (context?.resumeSessionId === undefined && options.projectLessons) {
+                        try {
+                          const read = developerLessons(await options.projectLessons())
+                          projectLessons = read.sentences
+                          if (read.leftOut !== null) narrate(read.leftOut)
+                        } catch (error) {
+                          const why = (error instanceof Error ? error.message : String(error)).split('\n')[0]
+                          narrate(
+                            `LESSONS.md could not be read from the default branch, so the Developer's prompt holds no project lessons — ${why}`
+                          )
+                        }
+                      }
                       // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
                       // Use it for both the launch schema and validation, even when the brief changed during the pause.
                       if (options.taskInput?.developerContext) {
@@ -3721,6 +3741,7 @@ async function runEngineLegs(options: EngineRunOptions, onStopped: () => void): 
                         rendered,
                         {
                           ...facts,
+                          ...(projectLessons.length > 0 ? { projectLessons } : {}),
                           // The list the launchers are given; a trial's sandbox gets none, so it is told of none.
                           ...(options.trial === undefined && options.packageServers !== undefined
                             ? { packageServers: options.packageServers }
@@ -6391,6 +6412,7 @@ async function runLive(
     ...(opts.revision ? { revision: opts.revision } : {}),
     startHost: startDevToolsHost,
     developerFacts: async () => ({ ...(await baseFacts()), flow: loaded.flowKey }),
+    projectLessons: liveProjectLessons(repository),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
     allowLocalPorts: readTrustedAgentLocalPorts(),
     packageServers: readTrustedAgentPackageServers(),
@@ -6476,6 +6498,14 @@ async function runLive(
   // The handoff's escalation record logs through the default sink, which nothing else drains.
   await drainLogSink()
   return result.exitCode
+}
+
+/** The run's read of the default branch's `LESSONS.md`; it fails when the run has no repository to ask. */
+export function liveProjectLessons(repository: string | null, gh?: GhRead): () => Promise<string | null> {
+  return async () => {
+    if (repository === null) throw new Error('the run has no repository to read it from')
+    return readProjectLessonsFile(repository, undefined, gh)
+  }
 }
 
 export interface ShadowEngineRunOptions extends EngineRunOptions {
