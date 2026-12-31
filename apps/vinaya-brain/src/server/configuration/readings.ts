@@ -80,11 +80,11 @@ function commandText(parts: readonly string[]): string {
   return args.length > 0 ? `${program} …` : program
 }
 
-/** A web address with no user, query or fragment. */
+/** A web address by its server alone: a user, a path, a query or a fragment may each carry a key. "…" stands for a path. */
 function addressText(url: string | undefined): string {
   if (url === undefined || !URL.canParse(url)) return ''
   const parsed = new URL(url)
-  return /^https?:$/.test(parsed.protocol) ? `${parsed.origin}${parsed.pathname}` : ''
+  return /^https?:$/.test(parsed.protocol) ? `${parsed.origin}${parsed.pathname === '/' ? '' : '/…'}` : ''
 }
 
 /** `claude-sonnet-5-6` reads "Claude Sonnet 5.6"; any other id stays as it is. */

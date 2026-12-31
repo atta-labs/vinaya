@@ -286,7 +286,7 @@ describe('the configuration route', () => {
     const config = {
       runtimeDir: '/Users/MARKER_RUNTIME/run',
       logs: {
-        url: 'https://MARKER_USER:MARKER_PASS@log.example.com/v1?key=MARKER_QUERY#MARKER_HASH',
+        url: 'https://MARKER_USER:MARKER_PASS@log.example.com/MARKER_PATH?key=MARKER_QUERY#MARKER_HASH',
         headers: { authorization: 'Bearer MARKER_HEADER' },
         readHeaders: { authorization: ['Bearer $', '{MARKER_VARIABLE}'].join('') },
         otlp: { url: 'https://log.example.com/otlp', headers: { 'x-key': 'MARKER_OTLP' } }
@@ -300,10 +300,26 @@ describe('the configuration route', () => {
     expect(body).not.toContain('MARKER')
     expect(body).not.toContain(root)
     const { readings } = read(answer)
-    expect(readings['logs.url']!.more).toEqual(['https://log.example.com/v1'])
+    expect(readings['logs.url']!.more).toEqual(['https://log.example.com/…'])
     expect(readings.runtimeDir!.value).toBe('Your own folder')
     expect(readings.securityScan!.value).toBe('Your own command')
     expect(readings['keys-for-the-log-server']!.value).toBe('Present')
+  })
+})
+
+describe('the keys for the log server', () => {
+  it('are present when any header of the log names a variable that is set, and absent otherwise', async () => {
+    const reference = ['Bearer $', '{MY_SEND_VARIABLE}'].join('')
+    const named: Record<string, string> = { MY_SEND_VARIABLE: 'x' }
+    for (const logs of [
+      { url: 'https://log.example.com', headers: { authorization: reference } },
+      { otlp: { url: 'https://log.example.com/otlp', headers: { authorization: reference } } }
+    ]) {
+      const keys = async (env: Record<string, string>) =>
+        read((await ask({ fetch: answering({ logs }), env })).answer).readings['keys-for-the-log-server']!.value
+      expect(await keys(named)).toBe('Present')
+      expect(await keys({})).toBe('Not present')
+    }
   })
 })
 

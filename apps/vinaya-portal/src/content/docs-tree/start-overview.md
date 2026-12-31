@@ -14,7 +14,7 @@ Vinaya Harness covers Define, Build and Merge. It runs your coding agents throug
 
 ## Vinaya Brain
 
-[Vinaya Brain](/docs/features/brain) covers Learn and Propose. It uses the Log to show work in flight in [Mission Control](/docs/features/brain/mission-control) and measure runs in [Statistics](/docs/features/brain/statistics). Commands find recurring problems and propose changes, and their screens are planned: see [Findings](/docs/features/brain/findings) and [Proposals](/docs/features/proposals). The Brain overview lists [what is built today and what is planned](/docs/features/brain#built-today-and-planned).
+[Vinaya Brain](/docs/features/brain) covers Learn and Propose. It uses the Log to show work in flight in [Mission Control](/docs/features/brain/mission-control) and measure runs in [Statistics](/docs/features/brain/statistics). It also finds recurring problems and proposes changes, each with a screen and a command: see [Findings](/docs/features/brain/findings) and [Proposals](/docs/features/proposals). The Brain overview lists [what is built today and what is planned](/docs/features/brain#built-today-and-planned).
 
 ## The Log
 

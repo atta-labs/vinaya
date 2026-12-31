@@ -56,7 +56,8 @@ export function createConfigurationRoute(deps: ConfigurationRouteDeps): RouteHan
       return
     }
     const logs = team.config?.logs || undefined
-    const keyNames = [...LOG_KEY_NAMES, ...credentialVarNames(logs?.readHeaders ?? {})]
+    const headers = [logs?.headers, logs?.readHeaders, logs?.otlp?.headers]
+    const keyNames = [...LOG_KEY_NAMES, ...headers.flatMap((each) => credentialVarNames(each ?? {}))]
     const own = deps.mode === 'laptop' ? readLocalFile(repository.root) : null
     const answer: ConfigurationAnswer = {
       state: 'read',

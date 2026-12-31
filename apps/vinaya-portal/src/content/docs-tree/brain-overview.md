@@ -2,11 +2,11 @@
 
 Summary: Vinaya Brain learns from how your software gets made. It reads the Log of every run, shows what is happening in Mission Control, measures it in Statistics, lists what keeps repeating and proposes a change for a person to decide.
 Parent: Vinaya Brain
-Badges: Reads the Log · Four parts · Two screens, two commands
+Badges: Reads the Log · Four parts · Five screens
 
 ## About Vinaya Brain
 
-Every run of every agent, on every machine, writes the [Log](/docs/features/log). Vinaya Brain reads that Log, shows what is happening in [Mission Control](/docs/features/brain/mission-control) and measures it in [Statistics](/docs/features/brain/statistics). Two commands go further: `vinaya findings` lists what keeps costing the team, and `vinaya council` looks for the cause of one finding and proposes a change.
+Every run of every agent, on every machine, writes the [Log](/docs/features/log). Vinaya Brain reads that Log, shows what is happening in [Mission Control](/docs/features/brain/mission-control) and measures it in [Statistics](/docs/features/brain/statistics). It lists what keeps costing the team in [Findings](/docs/features/brain/findings), and shows what investigations proposed in [Proposals](/docs/features/proposals). A fifth screen, Configuration, shows every setting of your repository in plain words; it is the one screen that also reads a file from GitHub, your public `vinaya.config.json`. The commands `vinaya findings` and `vinaya council` do the work of Learn and Propose in the terminal.
 
 There are two products over one Log. Vinaya Harness runs the agents. Vinaya Brain learns from what ran.
 
@@ -57,8 +57,9 @@ The Council belongs to Vinaya Brain. It is not a process role. The Operator only
 | --- | --- |
 | Mission Control | Built: a screen |
 | Statistics | Built: a screen, and the command `vinaya stats` |
-| Findings | Built: the command `vinaya findings`. The screen is planned |
-| Proposals and the Council | First version built: the command `vinaya council`, for one finding at a time, with proposals kept on your machine. The screen, and checking whether a change helped, are planned |
+| Findings | Built: a screen, and the command `vinaya findings` |
+| Proposals and the Council | First version built: a screen that shows the proposals, and the command `vinaya council`, for one finding at a time. Checking whether a change helped is planned |
+| Configuration | Built: a screen that only reads |
 
 Open the screens with `vinaya brain`, on your own machine or on one server for your team. See [Run Vinaya Brain](/docs/features/brain/run).
 
