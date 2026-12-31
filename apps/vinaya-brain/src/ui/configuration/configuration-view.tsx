@@ -1,6 +1,6 @@
 'use client'
 
-import { BAR_HEIGHT, Button, Card, Heading, Sheet, SheetContent, SheetTitle, Text } from '@vinaya/ui'
+import { BAR_HEIGHT, Button, Card, cn, Heading, Sheet, SheetContent, SheetTitle, Text, useBarIsAway } from '@vinaya/ui'
 import { ChevronRight, Info, Laptop, Menu } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ConfigurationAnswer } from '@/lib/configuration/answer'
@@ -33,6 +33,30 @@ function jump(id: string) {
   window.scrollBy({ top: by < 0 ? by - BAR_HEIGHT : by, behavior: still ? 'auto' : 'smooth' })
 }
 
+/** The screen's name in the middle of the tabs' line, written from left to right once the top bar that marks it is away. */
+function ScreenName() {
+  const alone = useBarIsAway()
+  return (
+    <span aria-hidden className='pointer-events-none absolute inset-0 flex items-center justify-center'>
+      <Text
+        as='span'
+        size='sm'
+        weight='medium'
+        tone='foreground'
+        data-slot='screen-name'
+        className={cn(
+          'transition-[opacity,translate,clip-path] ease-out motion-reduce:transition-none',
+          alone
+            ? 'translate-x-0 opacity-100 delay-100 duration-500 [clip-path:inset(0_0_0_0)]'
+            : '-translate-x-4 opacity-0 duration-150 [clip-path:inset(0_100%_0_0)]'
+        )}
+      >
+        Configuration
+      </Text>
+    </span>
+  )
+}
+
 export function ConfigurationView({
   answer,
   part,
@@ -59,6 +83,7 @@ export function ConfigurationView({
     <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
       <div className='sticky top-(--brain-bar,0px) z-20 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none max-md:hidden'>
         <PartTabs at={part.id} onPart={onPart} marks={marks} className='px-6' />
+        <ScreenName />
       </div>
       <div className='flex w-full flex-1'>
         <div className='sticky top-[calc(var(--brain-bar,0px)+3rem)] hidden max-h-[calc(100dvh-3rem-var(--brain-bar,0px))] transition-[top] duration-200 ease-out motion-reduce:transition-none shrink-0 self-start overflow-y-auto md:block md:w-56 lg:w-64'>

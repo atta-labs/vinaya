@@ -145,11 +145,12 @@ export function BrainHeader({
     <header
       data-bar={sticky ? (bar.away ? 'away' : 'shown') : undefined}
       onFocus={bar.show}
-      className={cn(
-        sticky &&
-          'sticky top-0 z-30 bg-background transition-transform duration-200 ease-out motion-reduce:transition-none',
-        bar.away && '-translate-y-full'
-      )}
+      // it moves by its place, as what sticks under it does, so no gap opens between the two on the way
+      className={
+        sticky
+          ? 'sticky top-[calc(var(--brain-bar,56px)-56px)] z-30 bg-background transition-[top] duration-200 ease-out motion-reduce:transition-none'
+          : undefined
+      }
     >
       <ChromeFrame
         variant='topbar'

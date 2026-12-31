@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 /** The top bar's height, in pixels (`h-14`). */
 export const BAR_HEIGHT = 56
@@ -59,4 +59,18 @@ export function useBarAway(on: boolean) {
     }
   }, [on, away])
   return { away, show: () => setAway(false) }
+}
+
+function subscribe(onChange: () => void) {
+  window.addEventListener(BAR_MOVED, onChange)
+  return () => window.removeEventListener(BAR_MOVED, onChange)
+}
+
+/** Whether the page's top bar is out of sight now, for a bar under it that then says where the reader is. */
+export function useBarIsAway(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => document.documentElement.style.getPropertyValue(ROOM) === '0px',
+    () => false
+  )
 }
