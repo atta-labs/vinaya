@@ -19,6 +19,11 @@ export const NUMBER_UNITS = {
   times: { singular: 'time', plural: 'times' }
 } as const
 
+/** Whether a reading is a number, scientific notation included, rather than words such as "No limit". */
+export function isNumberText(value: string): boolean {
+  return !Number.isNaN(Number(value))
+}
+
 export function numberUnit(value: string, unit: NumberUnit): string {
   return Number(value) === 1 ? unit.singular : unit.plural
 }

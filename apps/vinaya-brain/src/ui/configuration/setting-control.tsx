@@ -3,7 +3,7 @@
 import { Button, Input, Select, SelectTrigger, SelectValue, Switch, Text } from '@vinaya/ui'
 import { Minus, Plus } from 'lucide-react'
 import type { SettingValue } from '@/lib/configuration/answer'
-import { numberUnit, type SettingControl } from '@/lib/configuration/settings'
+import { isNumberText, numberUnit, type SettingControl } from '@/lib/configuration/settings'
 import { NOT_KNOWN, valueWords } from './words'
 
 /**
@@ -58,7 +58,7 @@ export function ReadOnlyControl({
     )
   }
   // a limit that is off answers in words, which a number's box cannot hold
-  if (control.kind === 'number' && /^[\d.]*$/.test(String(value))) {
+  if (control.kind === 'number' && isNumberText(String(value))) {
     const unit = numberUnit(String(value), control.unit)
     return (
       <span className='flex items-center gap-3'>

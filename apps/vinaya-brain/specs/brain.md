@@ -88,7 +88,7 @@ In the control, its window and the team's value beside a local override, a numbe
 
 <!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/configuration.test.ts contains:expect(keysWithoutSettings(CONFIG_KEY_ORDER)).toEqual([]) -->
 <!-- VINAYA:CLAIM: apps/vinaya-brain/src/server/configuration/configuration.test.ts contains:Object.hasOwn(OMITTED_KEYS, key) -->
-The Configuration screen covers the top-level configuration keys except Vinaya's own bookkeeping (`managed`, `generatedOutputs` and `gateCutovers`), the retired `logPublish` and `runner`, because the Engine is the only runner.
+The Configuration screen covers the top-level configuration keys except Vinaya's own bookkeeping (`managed`, `generatedOutputs` and `gateCutovers`), the retired `logPublish`, and `runner`. The screen leaves out `runner` because the Engine is the only runner.
 
 ## Stack
 

@@ -107,6 +107,15 @@ test.each([
   expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe(`${value} ${unit}`)
 })
 
+test('keeps the unit of a number written in scientific notation', async () => {
+  await show(answer({ readings: { ...readings, findings: { value: '1e+22', more: ['2', '30', '5'] } } }), 'part=brain')
+  const input = row('findings').querySelector('input[value="1e+22"]')!
+  expect(input.getAttribute('aria-label')).toEndWith(', times')
+  expect(input.parentElement!.nextElementSibling?.textContent).toBe('times')
+  await act(async () => row('findings').querySelector<HTMLButtonElement>('button[aria-label^="About:"]')!.click())
+  expect(document.querySelector('[role="dialog"] dd')?.textContent).toBe('1e+22 times')
+})
+
 test.each(['1', '2'])('keeps "a day" at %s regardless of singular or plural', async (value) => {
   const id = 'council.automatic'
   await show(

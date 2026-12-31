@@ -1,5 +1,5 @@
 import type { SettingValue } from '@/lib/configuration/answer'
-import { numberUnit, type SettingControl } from '@/lib/configuration/settings'
+import { isNumberText, numberUnit, type SettingControl } from '@/lib/configuration/settings'
 
 export const NOT_KNOWN = 'Not known'
 
@@ -11,5 +11,5 @@ export function valueWords(control: SettingControl, value: SettingValue | undefi
   if (control.kind === 'sides' && typeof value === 'boolean') return control.options[value ? 1 : 0]
   if (value === '') return standard
   const text = String(value)
-  return control.kind === 'number' && /^[\d.]+$/.test(text) ? `${text} ${numberUnit(text, control.unit)}` : text
+  return control.kind === 'number' && isNumberText(text) ? `${text} ${numberUnit(text, control.unit)}` : text
 }
