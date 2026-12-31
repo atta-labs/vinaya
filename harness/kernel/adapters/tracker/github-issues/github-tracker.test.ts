@@ -407,6 +407,29 @@ runTrackerConformance('GitHub Issues tracker', (now) =>
 runTrackerConformance('GitHub Issues tracker with no milestones', (now) => tracker(scriptedGitHub({ now })))
 
 describe('GitHub Issues tracker requests', () => {
+  it('asks no page past a full one whose Link header names no next page', async () => {
+    const script = scriptedGitHub({ issues: Array.from({ length: 200 }, (_, i) => issue({ number: i + 1 })) })
+    const linked = async (args: string[], maxBuffer: number) => {
+      const next = args[1]?.endsWith('&page=1') ? 'link: <https://api.github.com/x?page=2>; rel="next"\r\n' : ''
+      return `HTTP/2.0 200 OK\r\ndate: today\r\n${next}\r\n${script.runner(args, maxBuffer)}`
+    }
+    expect(await createGitHubTracker({ repository: REPO, runner: linked }).listTasks()).toHaveLength(200)
+    expect(script.requests()).toHaveLength(2)
+  })
+
+  it('lists the group of a reference, not the first group of its title', async () => {
+    const script = scriptedGitHub({
+      milestones: [
+        { number: 3, title: 'Twin', state: 'closed' },
+        { number: 4, title: 'Twin', state: 'open' }
+      ],
+      issues: [issue({ number: 1, milestone: 3 }), issue({ number: 2, milestone: 4 })]
+    })
+    const found = await tracker(script).listTasks({ groupRef: '4' })
+    expect(found.map((task) => [task.ref, task.groupRef])).toEqual([['2', '4']])
+    expect(script.requests()).toEqual([`GET repos/${REPO}/issues?state=open&milestone=4&per_page=100&page=1`])
+  })
+
   it('creates a task with one request carrying its title, body, labels, assignees and milestone', async () => {
     const script = scriptedGitHub({ milestones: [{ number: 3, title: 'Group one', state: 'open' }] })
     const made = await tracker(script).createTask({
@@ -899,7 +922,7 @@ describe('GitHub Issues tracker budget fallback', () => {
           state: 'CLOSED',
           stateReason: 'COMPLETED',
           labels: page([{ name: 'bug' }], 'next'),
-          milestone: { title: 'Group' },
+          milestone: { title: 'Group', number: 5 },
           assignees: { nodes: [{ login: 'ada' }] }
         })
       }

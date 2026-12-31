@@ -36,7 +36,8 @@ export function repositoryTrackerWithToken(repository: string, token: string): T
     runner: async (args, maxBuffer, signal) => {
       const { stdout } = await execFileAsync('gh', args, {
         encoding: 'utf8',
-        env: { ...process.env, GH_TOKEN: token },
+        // The token is a github.com one: a `GH_HOST` set for other work must not receive it.
+        env: { ...process.env, GH_HOST: 'github.com', GH_TOKEN: token },
         killSignal: 'SIGKILL',
         maxBuffer,
         signal

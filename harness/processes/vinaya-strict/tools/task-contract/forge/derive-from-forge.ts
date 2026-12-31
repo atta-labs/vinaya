@@ -56,11 +56,6 @@ export async function readTrancheSnapshot(
     fetchTrancheIssuesAsync(owner, repo, slug, source),
     source.listGroups()
   ])
-  const numbers = new Map(milestones.map((group) => [group.title, Number(group.ref)]))
-  for (const issue of issues) {
-    const number = issue.milestone && numbers.get(issue.milestone.title)
-    if (issue.milestone && number) issue.milestone.number = number
-  }
   const facts = known ?? milestoneFactsForIssues(milestones, slug, issues)
   const snapshot = checkedTrancheSnapshot(slug, issues, facts)
   const byMilestone = new Map<number, Promise<string[]>>()

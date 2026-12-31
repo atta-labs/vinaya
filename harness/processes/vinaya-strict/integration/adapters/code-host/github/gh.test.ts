@@ -268,8 +268,14 @@ describe('tracker-backed tranche readers over GitHub pages', () => {
       'tranche-2',
       'tranche-3'
     ])
-    expect(forge.requested.slice(2)).toEqual(
-      [1, 2, 3].map((page) => ['api', `repos/o/r/issues?state=all&milestone=15&per_page=100&page=${page}`])
+    // Asked for by the Milestone's own number, with no other read, and projected so no body is held.
+    expect(forge.requested.map((args) => args.slice(0, 4))).toEqual(
+      [1, 2, 3].map((page) => [
+        'api',
+        `repos/o/r/issues?state=all&milestone=15&per_page=100&page=${page}`,
+        '--include',
+        '--jq'
+      ])
     )
   })
 

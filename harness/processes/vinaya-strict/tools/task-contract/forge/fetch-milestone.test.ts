@@ -405,6 +405,8 @@ describe('tranchesAttachedToMilestone', () => {
     }
     await tracker.createTask({ title: 'outside', labels: ['vinaya/tranche:outside-v1'] })
     expect(await tranchesAttachedToMilestone(OWNER, REPO, 1, tracker)).toEqual([SLUG, 'other-v1'])
+    await tracker.createGroup({ title: 'Empty' })
     expect(await tranchesAttachedToMilestone(OWNER, REPO, 2, tracker)).toEqual([])
+    await expect(tranchesAttachedToMilestone(OWNER, REPO, 3, tracker)).rejects.toThrow('no group 3')
   })
 })

@@ -608,7 +608,7 @@ export async function listArchivedTrancheSlugsAsync(
  * count is a structural fact about the Milestone, not about which of its
  * Issues remain open.
  *
- * The tracker reads every page of the Milestone's Issues.
+ * The tracker reads every page of the Milestone's Issues, without their bodies.
  */
 export async function tranchesAttachedToMilestone(
   owner: string,
@@ -617,9 +617,8 @@ export async function tranchesAttachedToMilestone(
   tracker?: Tracker
 ): Promise<string[]> {
   const source = tracker ?? (await repositoryTracker(`${owner}/${repo}`))
-  const milestone = await source.getGroup(String(milestoneNumber))
-  if (milestone === null) return []
-  const issues = await source.listTasks({ group: milestone.title, state: 'all' })
+  // By the Milestone's own number: two Milestones can share a title. Bodies are left out, as only labels are read.
+  const issues = await source.listTasks({ groupRef: String(milestoneNumber), state: 'all', omitBody: true })
   const slugs = new Set<string>()
   for (const issue of issues) {
     for (const label of issue.labels) {

@@ -99,6 +99,18 @@ describe('a planted fault makes the installed hook name its check; without it th
   }
 })
 
+describe('a readiness check says when it could not read the open Issues', () => {
+  test(
+    'first-push-dispatch: with no way to sign in, a warning names the failed read and its reason',
+    () => {
+      const testCase = CORE_CHECK_CASES.find((candidate) => candidate.check === 'first-push-dispatch') as CoreCheckCase
+      const run = runCase(testCase, 'faulty')
+      expect(findingsMentioning(run.findings, 'could not be read (Bad credentials)', 'warning')).toHaveLength(1)
+    },
+    CASE_BUDGET_MS
+  )
+})
+
 /** The run's own result line for the check, read from a case that runs a workflow command. */
 function expectRefusedByName(run: ReturnType<typeof runPullRequestCase>, testCase: PullRequestCase): void {
   expect(run.line).not.toBeNull()

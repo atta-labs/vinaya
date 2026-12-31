@@ -347,7 +347,10 @@ function issueFromTrackerTask(task: TrackerTask): GhIssue {
     body: task.body,
     state: task.state === 'open' ? 'OPEN' : 'CLOSED',
     labels: task.labels.map((name) => ({ name })),
-    milestone: task.group === null ? null : { title: task.group },
+    milestone:
+      task.group === null
+        ? null
+        : { title: task.group, ...(task.groupRef === undefined ? {} : { number: Number(task.groupRef) }) },
     stateReason:
       task.closeReason === 'completed' ? 'COMPLETED' : task.closeReason === 'not_planned' ? 'NOT_PLANNED' : null
   }

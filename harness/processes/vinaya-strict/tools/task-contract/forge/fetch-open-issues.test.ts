@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { repositoryTrackerWithToken } from './task-tracker'
 import { describe, expect, it } from 'bun:test'
 import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import { TrackerError } from '@harness/kernel/adapters/tracker/tracker'
@@ -77,4 +81,27 @@ it('the compatibility wrapper reports the failure to callers supplying a callbac
   )
   expect(answer.size).toBe(0)
   expect(reasons).toEqual(['listTasks: down'])
+})
+
+it('keeps a caller-supplied token on github.com, whatever GH_HOST says', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'open-issues-gh-'))
+  // A stand-in `gh` that answers one Issue whose title is the host it was told to reach.
+  writeFileSync(
+    join(bin, 'gh'),
+    '#!/bin/sh\nprintf \'[{"number":1,"html_url":"u","created_at":"2026-01-01T00:00:00Z",' +
+      '"updated_at":"2026-01-01T00:00:00Z","state":"open","body":"%s"}]\' "$GH_HOST"\n',
+    { mode: 0o755 }
+  )
+  const saved = { PATH: process.env.PATH, GH_HOST: process.env.GH_HOST }
+  process.env.PATH = `${bin}:${saved.PATH}`
+  process.env.GH_HOST = 'elsewhere.example'
+  try {
+    const [task] = await repositoryTrackerWithToken('acme/widgets', TOKEN).listTasks()
+    expect(task?.body).toBe('github.com')
+  } finally {
+    process.env.PATH = saved.PATH
+    if (saved.GH_HOST === undefined) delete process.env.GH_HOST
+    else process.env.GH_HOST = saved.GH_HOST
+    rmSync(bin, { recursive: true, force: true })
+  }
 })
