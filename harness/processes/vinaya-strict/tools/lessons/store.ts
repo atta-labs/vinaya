@@ -55,7 +55,13 @@ export function lessonId(sentence: string): string {
 }
 
 const DecisionSchema = z
-  .object({ name: z.string().min(1), date: z.string().min(1), reason: z.string().min(1) })
+  .object({
+    name: z.string().min(1),
+    date: z.string().min(1),
+    reason: z.string().min(1),
+    /** The default branch's file already held the lesson when it was accepted, so it waits for no merge. */
+    stood: z.boolean().optional()
+  })
   .strict()
 
 export type LessonDecision = z.infer<typeof DecisionSchema>
@@ -269,7 +275,8 @@ export type ProjectFileReads = {
 
 /**
  * The lessons accepted on this computer whose change has not reached the default branch: not in the file now, and in no
- * version of it committed since the decision. One that was merged and later removed waits no longer.
+ * version of it committed since the decision. One that was merged and later removed waits no longer, and neither does
+ * one that already stood in the file when it was accepted.
  */
 export async function waitingLessons(
   kept: readonly Lesson[],
@@ -280,7 +287,7 @@ export async function waitingLessons(
     content !== null && parseProjectLessons(content).lessons.some((lesson) => lesson.id === id)
   const waiting: Lesson[] = []
   for (const lesson of kept) {
-    if (lesson.state !== 'accepted' || lesson.decision === undefined) continue
+    if (lesson.state !== 'accepted' || lesson.decision === undefined || lesson.decision.stood) continue
     if (current.some((held) => held.id === lesson.id)) continue
     let merged = false
     for (const commit of await reads.commitsSince(lesson.decision.date)) {

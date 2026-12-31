@@ -355,14 +355,19 @@ async function decide(args: readonly string[], deps: LessonsDeps): Promise<numbe
     return refuse(`${PROJECT_LESSONS_FILE} could not be read from the default branch — ${errorText(error)}`)
   }
   if ('refused' in room) return refuse(room.refused)
-  const accepted = decideLesson(runtimeDir, lesson.id, 'accepted', decision)
+  const accepted = decideLesson(runtimeDir, lesson.id, 'accepted', {
+    ...decision,
+    ...(room.standing ? { stood: true } : {})
+  })
   if (room.standing) {
     deps.stdout(`Accepted ${lesson.id}. It already stands in ${PROJECT_LESSONS_FILE} on the default branch.\n`)
     return 0
   }
   const path = writeLessonDocument(runtimeDir, accepted)
+  // `vinaya build` refuses a document without an agent.
+  const agent = deps.configuredAgent() ?? 'claude'
   deps.stdout(
-    `Accepted ${lesson.id}. Nothing in the repository was changed. The document: ${path}\nTo make the change, run:\n  vinaya build ${JSON.stringify(path)}\n`
+    `Accepted ${lesson.id}. Nothing in the repository was changed. The document: ${path}\nTo make the change, run:\n  vinaya build ${JSON.stringify(path)} --agent ${agent}\n`
   )
   return 0
 }

@@ -9,6 +9,7 @@ import { type LessonsDeps, runLessons } from '@harness/workflow/integration/less
 import type { LessonsSession } from '@harness/workflow/tools/lessons/find'
 import type { ReadOnlySessionFacts } from '@harness/workflow/tools/read-only-session/session'
 import { keepLesson, lessonsFolder, readLessons } from '@harness/workflow/tools/lessons/store'
+import { parseBuildArgs } from '../src/commands/build'
 
 const root = mkdtempSync(join(tmpdir(), 'lessons-command-'))
 afterAll(() => {
@@ -393,7 +394,12 @@ describe('vinaya lessons decide', () => {
       expect(await h.decide(id, '--accept', '--reason', 'yes')).toBe(0)
       const path = join(lessonsFolder(h.runtimeDir), `${id}.md`)
       expect(h.out.join('')).toContain(path)
-      expect(h.out.join('')).toContain(`vinaya build ${JSON.stringify(path)}`)
+      const printed = /vinaya build ("[^\n]*") --agent (\S+)\n/.exec(h.out.join(''))!
+      // What the printed command hands `vinaya build` is what it accepts.
+      expect(parseBuildArgs([JSON.parse(printed[1]!), '--agent', printed[2]!])).toEqual({
+        document: path,
+        agent: 'codex'
+      })
       expect(readFileSync(path, 'utf8')).toContain(asks)
       expect(git(h.repo, 'status', '--porcelain', '--ignored')).toBe('')
       expect(state(h, id)).toBe('accepted')
@@ -414,6 +420,18 @@ describe('vinaya lessons decide', () => {
     expect(state(h, second)).toBe('proposed')
     // The first one was merged and then removed: its place is free again.
     h.main.versions = [fileOf(9), `${fileOf(9)}\n- ${first}: ${PRODUCT}`]
+    expect(await h.decide(second, '--accept', '--reason', 'yes')).toBe(0)
+  })
+
+  test('a lesson that already stood when accepted frees its place once its line is removed', async () => {
+    const h = harness()
+    const first = keep(h.runtimeDir, PRODUCT)
+    const second = keep(h.runtimeDir, 'Name the case a test covers.')
+    h.main.content = `${fileOf(8)}\n- ${first}: ${PRODUCT}`
+    expect(await h.decide(first, '--accept', '--reason', 'yes')).toBe(0)
+    // Removed, with no commit since the decision that held it: nine others stand.
+    h.main.content = fileOf(9)
+    h.main.versions = [fileOf(9)]
     expect(await h.decide(second, '--accept', '--reason', 'yes')).toBe(0)
   })
 
