@@ -29,6 +29,7 @@ const VINAYA_KEYS = [
   'dispatch',
   'batch',
   'factoryMode',
+  'hardSettings',
   'riskyChanges',
   'scopeBoundary',
   'agentLocalPorts',
@@ -124,6 +125,25 @@ describe("Vinaya's configuration section", () => {
     expect(resolveCollisionThreshold({ planning: { collisionThreshold: 0 } })).toBe(0)
     expect(resolveGateCutovers({ gateCutovers: { objectivesSinceIssue: 5 } }).objectivesSinceIssue).toBe(5)
     expect(() => resolveReviewPolicy({ reviewPolicy: { maxRounds: 0 } })).toThrow('reviewPolicy.maxRounds "0"')
+  })
+
+  test('hardSettings accepts a setting, a group, a nested setting and an empty list', () => {
+    for (const hardSettings of [['factoryMode'], ['reviewPolicy'], ['reviewPolicy.maxRounds', 'logs.otlp.url'], []]) {
+      expect(VinayaConfigSchema.safeParse({ hardSettings }).success).toBe(true)
+    }
+  })
+
+  test('hardSettings refuses a misspelled name, naming it, and a value that is no list, naming the key', () => {
+    const refusal = (hardSettings: unknown) => {
+      const result = VinayaConfigSchema.safeParse({ hardSettings })
+      return result.success ? '' : result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n')
+    }
+    for (const name of ['reviewPolicy.maxRound', 'factorymode', 'reviewPolicy.', 'maxRounds']) {
+      expect(refusal(['factoryMode', name])).toContain(`"${name}" is not a setting`)
+    }
+    for (const value of ['reviewPolicy', { reviewPolicy: true }, true]) {
+      expect(refusal(value)).toContain('hardSettings: must be a list of setting names')
+    }
   })
 
   test('an unrecorded agent selection defaults the command-emitter paths', () => {

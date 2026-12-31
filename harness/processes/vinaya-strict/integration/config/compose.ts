@@ -8,6 +8,7 @@ import {
   gitCommonDir,
   resolveCiTrustAnchorProbeRef as kernelResolveCiTrustAnchorProbeRef,
   type TrustAnchorFetcher,
+  type TrustAnchorRead,
   trustAnchorRepo,
   trustAnchorRepoAsync
 } from '@harness/kernel/config/loader/config-loader.js'
@@ -40,6 +41,7 @@ import {
   CANONICAL_HOOK_BLOCK_PREFIXES,
   createTrustedPrincipalsResolver,
   decisionRecordsPathIssue,
+  findPersonalFile,
   getTokensCollectTrust,
   gitBlobHash,
   globalPrincipalsIgnoredWarning,
@@ -47,9 +49,13 @@ import {
   globalRolesIgnoredWarning,
   globalTokensCollectIgnoredWarning,
   isDefaultedAgentVendorPath,
+  isHardSetting,
   LOCAL_OVERRIDABLE_KEYS,
   LOCAL_OVERRIDE_FILENAME,
   type LocalPacingOverride,
+  personalFileKeys,
+  resolveHardSettings as sectionResolveHardSettings,
+  type TeamLocks,
   PRINCIPALS_FIX,
   type PrincipalsUnresolvedKind,
   PrincipalsUnresolvedError,
@@ -132,6 +138,7 @@ export const CONFIG_KEY_ORDER = [
   'dispatch',
   'batch',
   'factoryMode',
+  'hardSettings',
   'riskyChanges',
   'scopeBoundary',
   'agentLocalPorts',
@@ -163,6 +170,43 @@ const VinayaConfigObjectSchema = z.object(
 )
 
 /**
+ * Every setting's name as written in the file, group names included, taken from
+ * the schema itself: objects (and each object of a union) are walked, anything
+ * else is a setting with nothing to name inside it.
+ */
+function settingNames(schema: z.ZodTypeAny, prefix: string, names: Set<string>): Set<string> {
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable)
+    return settingNames(schema.unwrap(), prefix, names)
+  if (schema instanceof z.ZodDefault) return settingNames(schema.removeDefault(), prefix, names)
+  if (schema instanceof z.ZodEffects) return settingNames(schema.innerType(), prefix, names)
+  if (schema instanceof z.ZodUnion) {
+    for (const option of schema.options as z.ZodTypeAny[]) settingNames(option, prefix, names)
+  }
+  if (schema instanceof z.ZodObject) {
+    for (const [key, value] of Object.entries(schema.shape as z.ZodRawShape)) {
+      const name = prefix ? `${prefix}.${key}` : key
+      names.add(name)
+      settingNames(value, name, names)
+    }
+  }
+  return names
+}
+
+const SETTING_NAMES = settingNames(VinayaConfigObjectSchema, '', new Set())
+
+/** A misspelled lock would lock nothing, so a name that is no setting is refused. */
+function hardSettingsNameSettings(config: { hardSettings?: string[] | undefined }, ctx: z.RefinementCtx): void {
+  config.hardSettings?.forEach((name, index) => {
+    if (SETTING_NAMES.has(name)) return
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['hardSettings', index],
+      message: `"${name}" is not a setting — write its name as in the file, such as reviewPolicy.maxRounds`
+    })
+  })
+}
+
+/**
  * The configuration schema: the composed object, then every cross-key rule —
  * the kernel's, then Vinaya's — in one pass, so the issues they add keep one
  * order.
@@ -170,6 +214,7 @@ const VinayaConfigObjectSchema = z.object(
 export const VinayaConfigSchema = VinayaConfigObjectSchema.superRefine((config, ctx) => {
   for (const refine of KERNEL_CONFIG_REFINEMENTS) refine(config, ctx)
   for (const refine of VINAYA_CONFIG_SECTION.refinements) refine(config, ctx)
+  hardSettingsNameSettings(config, ctx)
 })
 
 /** Every top-level key of the configuration, for introspection. */
@@ -383,6 +428,13 @@ export function loadTrustAnchorConfigStrict(
   return config
 }
 
+/** Whether the last `loadTrustAnchorConfigOrThrow` found a file it could not use, asked once. */
+export const takeUnusableTrustAnchor: () => boolean = loader.takeUnusableTrustAnchor
+
+/** The default branch's configuration, telling a failed read from a repository without one; never blocks. */
+export const loadTrustAnchorConfigRead: (fetcher?: () => Promise<string>) => Promise<TrustAnchorRead<VinayaConfig>> =
+  loader.loadTrustAnchorConfigRead
+
 export const fetchDefaultTrustAnchorConfig: TrustAnchorFetcher = loader.fetchTrustAnchorConfig
 
 /**
@@ -421,6 +473,7 @@ export function loadTaskRunner(override?: string): TaskRunner {
 
 // ── Resolvers, under the types they always had ─────────────────────────────
 
+export const resolveHardSettings: (config: VinayaConfig | null) => readonly string[] = sectionResolveHardSettings
 export const resolveFactoryMode: (config: VinayaConfig | null) => boolean = sectionResolveFactoryMode
 export const resolvePlanAutoApprove: (config: VinayaConfig | null) => boolean = sectionResolvePlanAutoApprove
 export const resolveAgentLocalPorts: (config: VinayaConfig | null) => boolean = sectionResolveAgentLocalPorts
@@ -460,8 +513,11 @@ export {
   gitCommonDir,
   isDefaultedAgentVendorPath,
   isSafeRepoRelPath,
+  findPersonalFile,
+  isHardSetting,
   LOCAL_OVERRIDABLE_KEYS,
   LOCAL_OVERRIDE_FILENAME,
+  personalFileKeys,
   MANAGED_MANIFEST_VERSION,
   PRINCIPALS_FIX,
   PrincipalsUnresolvedError,
@@ -479,6 +535,8 @@ export type {
   BriefSchema,
   BriefSection,
   LocalPacingOverride,
+  TeamLocks,
+  TrustAnchorRead,
   LogsDestination,
   PrincipalsUnresolvedKind,
   ProjectEntry,

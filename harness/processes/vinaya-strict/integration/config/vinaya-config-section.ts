@@ -30,7 +30,11 @@ import {
   fetchFailureReason,
   GIT_IDENTITY_TIMEOUT_MS,
   isMissingFileError,
+  isTrackedByGit,
+  locateLocalOverrideFile,
+  type LocalOverrideLocation,
   NO_TRUST_ANCHOR_REPO_MESSAGE,
+  parseLocalOverrideFile,
   readLocalOverrideFile,
   type TrustAnchorFetcher
 } from '@harness/kernel/config/loader/config-loader.js'
@@ -564,6 +568,10 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // `principals` and `releaseActor`: a merge decision, so it is read only through `loadTrustAnchorConfig` (the
   // default branch) and never from the checkout, which would let a pull request turn it on for itself.
   factoryMode: z.boolean().optional(),
+  // Setting names no personal file may change, written as in the file; a group's name covers every setting in it.
+  // Whether each name is a setting is checked over the whole composed schema (`compose.ts`). It counts only as the
+  // default branch holds it, so it is read only through `loadTrustAnchorConfig`.
+  hardSettings: z.array(z.string(), { invalid_type_error: 'hardSettings: must be a list of setting names' }).optional(),
   riskyChanges: z.array(RiskyChangeSchema).optional(),
   // What a publication does with a non-protected path outside the task's Surface after a non-scope ruling
   // continued the run: `refuse` stops it, `record` publishes it and marks it in the beyond-Surface block. Absent
@@ -965,6 +973,11 @@ export function resolveAgentLocalPorts(config: VinayaSectionConfig | null): bool
   return config?.agentLocalPorts === true
 }
 
+/** The settings no personal file changes; none when the key or the configuration is absent. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`. */
+export function resolveHardSettings(config: VinayaSectionConfig | null): readonly string[] {
+  return config?.hardSettings ?? []
+}
+
 /**
  * Resolves the effective review policy:
  * `config?.reviewPolicy` when set, else `DEFAULT_REVIEW_POLICY`
@@ -1056,6 +1069,45 @@ export type LocalPacingOverride = {
   ignoredKeys: string[]
 }
 
+/** What the default branch says about personal values: the settings it locks, or `null` when that could not be read. */
+export type TeamLocks = {
+  hardSettings: readonly string[] | null
+  /** Print no line: the caller reports the same facts itself. */
+  quiet?: boolean
+}
+
+const LOCAL_FILE_RULES = {
+  fileName: LOCAL_OVERRIDE_FILENAME,
+  overridableKeys: LOCAL_OVERRIDABLE_KEYS,
+  suppressedBy: ['VINAYA_ROLE', 'GITHUB_ACTIONS']
+} as const
+
+/** Whether `hardSettings` covers `key`: by its own name, or by the name of a group holding it. */
+export function isHardSetting(key: string, hardSettings: readonly string[]): boolean {
+  return hardSettings.some((name) => key === name || key.startsWith(`${name}.`))
+}
+
+const printedPersonalLines = new Set<string>()
+function sayPersonalLine(line: string, quiet: boolean | undefined): void {
+  if (quiet || printedPersonalLines.has(line)) return
+  printedPersonalLines.add(line)
+  console.error(`⚠ ${line}`)
+}
+
+/**
+ * The personal file a person at this checkout has, whether or not it counts:
+ * `null` when there is none, and for a dispatched agent's session or a CI job.
+ */
+export function findPersonalFile(cwd: string = process.cwd()): (LocalOverrideLocation & { tracked: boolean }) | null {
+  const found = locateLocalOverrideFile(LOCAL_FILE_RULES, cwd)
+  return found && { ...found, tracked: isTrackedByGit(found.root, LOCAL_OVERRIDE_FILENAME) }
+}
+
+/** Every dotted key the personal file at `path` sets; invalid JSON or a non-object throws. */
+export function personalFileKeys(path: string): string[] {
+  return parseLocalOverrideFile(LOCAL_OVERRIDE_FILENAME, path).keys
+}
+
 /**
  * The one reader of `vinaya.config.local.json`. Returns the allowlisted pacing
  * values a local run overrides, or `null` when no local file is honoured:
@@ -1066,25 +1118,50 @@ export type LocalPacingOverride = {
  * walking up from the cwd. Values are validated with `resolveReviewPolicy`'s
  * own rules and a bad value throws. Keys outside `LOCAL_OVERRIDABLE_KEYS` are
  * ignored with one warning naming them.
+ *
+ * A caller that applies the values passes `team`, read from the default branch.
+ * Then a file git tracks, and any file while the team's list is unread, counts
+ * for nothing; a value of a locked setting is left out; and one line says each.
  */
-export function resolveLocalPacingOverride(cwd: string = process.cwd()): LocalPacingOverride | null {
-  const file = readLocalOverrideFile(
-    {
-      fileName: LOCAL_OVERRIDE_FILENAME,
-      overridableKeys: LOCAL_OVERRIDABLE_KEYS,
-      suppressedBy: ['VINAYA_ROLE', 'GITHUB_ACTIONS']
-    },
-    cwd
-  )
+export function resolveLocalPacingOverride(cwd: string = process.cwd(), team?: TeamLocks): LocalPacingOverride | null {
+  let locked: (key: string) => boolean = () => false
+  if (team) {
+    const found = findPersonalFile(cwd)
+    if (!found) return null
+    const unused = found.linkedWorktree
+      ? 'this command runs in a linked worktree'
+      : found.tracked
+        ? 'git tracks it'
+        : team.hardSettings === null
+          ? "the team's list of locked settings could not be read from the default branch's configuration"
+          : null
+    if (unused) {
+      sayPersonalLine(`${found.path} is not used: ${unused}.`, team.quiet)
+      return null
+    }
+    const hardSettings = team.hardSettings ?? []
+    locked = (key) => isHardSetting(key, hardSettings)
+  }
+  const file = readLocalOverrideFile(LOCAL_FILE_RULES, cwd, locked, team?.quiet)
   if (!file) return null
   const { path, raw, ignoredKeys } = file
-  const policy = (
+  if (team) {
+    for (const key of personalFileKeys(path)) {
+      if (locked(key)) sayPersonalLine(`${path}: ${key} is not used: the team locked it.`, team.quiet)
+    }
+  }
+  const personal = (
     raw as {
       reviewPolicy?: { maxRounds?: unknown; maxTaskMinutes?: unknown; readyPushTimeoutMinutes?: unknown }
     }
   ).reviewPolicy
+  // A locked value is left out before it is read, so even a bad one changes nothing.
+  const policy =
+    personal && typeof personal === 'object' && !Array.isArray(personal)
+      ? Object.fromEntries(Object.entries(personal).filter(([name]) => !locked(`reviewPolicy.${name}`)))
+      : null
   const result: LocalPacingOverride = { path, ignoredKeys }
-  if (policy && typeof policy === 'object' && !Array.isArray(policy)) {
+  if (policy) {
     if (policy.maxRounds !== undefined) {
       const v = policy.maxRounds
       if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) {

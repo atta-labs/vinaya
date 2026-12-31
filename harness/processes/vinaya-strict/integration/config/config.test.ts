@@ -2217,6 +2217,15 @@ describe('planning.reviewModel', () => {
   })
 })
 
+describe('hardSettings: settings no personal file changes', () => {
+  it('is in the configuration reference and is read from a default branch that names settings', () => {
+    expect(CONFIG_REFERENCE.some((field) => field.key === 'hardSettings')).toBe(true)
+    const branch = (value: unknown) => () => Buffer.from(JSON.stringify(value)).toString('base64')
+    expect(loadTrustAnchorConfig(branch({ hardSettings: ['reviewPolicy'] }))?.hardSettings).toEqual(['reviewPolicy'])
+    expect(() => loadTrustAnchorConfigStrict(branch({ hardSettings: ['reviewpolicy'] }))).toThrow('hardSettings.0')
+  })
+})
+
 describe("commits: a project's own commit format", () => {
   const LOWER = { pattern: '^(feat|fix|chore): [a-z].*$', template: 'chore: {summary}' }
   const refusal = (commits: unknown): string => {

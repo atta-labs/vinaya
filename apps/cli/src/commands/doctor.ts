@@ -78,6 +78,13 @@ import {
   type BriefSection,
   GLOBAL_CONFIG_PATH,
   resolveLocalPacingOverride,
+  findPersonalFile,
+  isHardSetting,
+  LOCAL_OVERRIDABLE_KEYS,
+  loadTrustAnchorConfigRead,
+  personalFileKeys,
+  resolveHardSettings,
+  type TrustAnchorRead,
   globalChecksIgnoredWarning,
   isDefaultedAgentVendorPath,
   type ManagedManifest,
@@ -183,6 +190,8 @@ export type DoctorDeps = {
   agentSandboxProbe?: AgentSandboxProbeDeps
   /** The OpenTelemetry address this host resolves, through the sender's own rule, and the variables its credential is read from — see `OtlpAddressTarget`. Omitted, no `[logs-otlp]` finding is reported: only `realDeps` reads the host's settings. */
   resolveOtlpTarget?: () => Promise<OtlpAddressTarget>
+  /** The default branch's configuration, for the settings the team locks. Omitted, the real read, made only when there is a personal file. */
+  readDefaultBranchConfig?: () => Promise<TrustAnchorRead<VinayaConfig>>
 }
 
 /**
@@ -1238,23 +1247,51 @@ function diagnoseGlobalConfigChecks(): Finding[] {
 // — declaring capability by host identity is the exact false positive the
 // probe exists to remove.
 // ---------------------------------------------------------------------------
-/** Reports a local pacing override in effect, through the same resolver the loop uses. */
-export function diagnoseLocalOverride(cwd: string = process.cwd()): Finding[] {
+/**
+ * Lists each personal value in use and each one not used, with its reason, through the same resolver the loop uses.
+ * The team's locked settings are read from the default branch, and only when there is a personal file to judge; a
+ * read that fails leaves no value shown as in use.
+ */
+export async function diagnoseLocalOverride(
+  cwd: string = process.cwd(),
+  readDefaultBranch: DoctorDeps['readDefaultBranchConfig'] = loadTrustAnchorConfigRead
+): Promise<Finding[]> {
   try {
-    const local = resolveLocalPacingOverride(cwd)
+    const found = findPersonalFile(cwd)
+    if (!found) return []
+    const { path } = found
+    if (found.linkedWorktree) {
+      return [info('local-override', `${path} is not used: this command runs in a linked worktree.`)]
+    }
+    const keys = personalFileKeys(path)
+    if (found.tracked) {
+      const listed = keys.map((key) => `${key} (a file git tracks)`).join('; ')
+      return [info('local-override', `${path} is not used: git tracks it. Not used: ${listed || 'nothing'}.`)]
+    }
+    const read = await (readDefaultBranch ?? loadTrustAnchorConfigRead)()
+    if (read.kind === 'unreadable') {
+      return [
+        warn(
+          'local-override',
+          `The team's list of locked settings could not be read from the default branch (${read.reason}), so no value of ${path} is shown as in use.`
+        )
+      ]
+    }
+    const hardSettings = resolveHardSettings(read.kind === 'config' ? read.config : null)
+    const local = resolveLocalPacingOverride(cwd, { hardSettings, quiet: true })
     if (!local) return []
-    const values = [
-      local.maxRounds !== undefined ? `reviewPolicy.maxRounds=${local.maxRounds}` : null,
-      local.maxTaskMinutes !== undefined ? `reviewPolicy.maxTaskMinutes=${local.maxTaskMinutes}` : null,
-      local.readyPushTimeoutMinutes !== undefined
-        ? `reviewPolicy.readyPushTimeoutMinutes=${local.readyPushTimeoutMinutes}`
-        : null
-    ].filter((v): v is string => v !== null)
-    const ignored = local.ignoredKeys.length > 0 ? `; ignoring ${local.ignoredKeys.join(', ')}` : ''
+    const inUse = LOCAL_OVERRIDABLE_KEYS.flatMap((key) => {
+      const value = local[key.slice('reviewPolicy.'.length) as 'maxRounds']
+      return value === undefined ? [] : [`${key}=${value}`]
+    })
+    const notUsed = keys.flatMap((key) => {
+      if (isHardSetting(key, hardSettings)) return [`${key} (locked by the team)`]
+      return local.ignoredKeys.includes(key) ? [`${key} (not a setting that can be personal)`] : []
+    })
     return [
       info(
         'local-override',
-        `${local.path} is in effect for local runs, overriding ${values.join(', ') || 'nothing'}${ignored}.`
+        `${path} — in use for local runs: ${inUse.join(', ') || 'nothing'}. Not used: ${notUsed.join('; ') || 'nothing'}.`
       )
     ]
   } catch (err) {
@@ -2167,7 +2204,7 @@ function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[]
     { local: true, run: () => diagnoseEnvDeclarations(repo.repoRoot, config) },
     { local: true, run: () => diagnoseCheckClassification(config) },
     { local: false, run: () => diagnoseGlobalConfigChecks() },
-    { local: false, run: () => diagnoseLocalOverride() },
+    { local: false, run: (d) => diagnoseLocalOverride(process.cwd(), d.readDefaultBranchConfig) },
     { local: false, run: (d) => diagnoseTokenMetering(d) },
     { local: false, run: () => diagnoseGhReachable() },
     { local: false, run: (d) => diagnoseEnvironment(d, hasDrift) },

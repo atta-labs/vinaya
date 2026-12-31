@@ -1471,5 +1471,9 @@
     "logs": {
       "keepDays": 1.5
     }
-  }
+  },
+  { "hardSettings": ["reviewPolicy", "factoryMode"] },
+  { "hardSettings": [] },
+  { "hardSettings": ["reviewPolicy.maxRound"] },
+  { "hardSettings": "reviewPolicy" }
 ]

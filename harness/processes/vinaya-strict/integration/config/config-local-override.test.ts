@@ -7,7 +7,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { policyDigest } from '../../tools/task-contract/review-input-manifest'
 import { diagnoseLocalOverride } from '../../../../../apps/cli/src/commands/doctor.js'
-import { LOCAL_OVERRIDABLE_KEYS, resolveLocalPacingOverride, type VinayaConfig } from './compose.js'
+import {
+  loadTrustAnchorConfigOrThrow,
+  LOCAL_OVERRIDABLE_KEYS,
+  resolveLocalPacingOverride,
+  type VinayaConfig
+} from './compose.js'
 import { reviewPolicyForLoop } from '../../loops/dev-review/driver/developer-dispatch.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' })
@@ -183,18 +188,150 @@ describe('reviewPolicyForLoop with a local file', () => {
   })
 })
 
-describe('diagnoseLocalOverride', () => {
-  it('reports nothing without a file and names the overridden values with one', () => {
-    expect(diagnoseLocalOverride(root)).toEqual([])
-    writeLocal({ reviewPolicy: { maxRounds: 5 } })
-    const findings = diagnoseLocalOverride(root)
-    expect(findings).toHaveLength(1)
-    expect(findings[0]?.message).toContain('reviewPolicy.maxRounds=5')
-    expect(diagnoseLocalOverride(worktree)).toEqual([])
+/** The run's own policy, from the primary checkout, with `branch` as the default branch's configuration. */
+function runPolicy(branch: Record<string, unknown> | string, cwd: string = root) {
+  const content = typeof branch === 'string' ? branch : JSON.stringify(branch)
+  const before = process.cwd()
+  process.chdir(cwd)
+  try {
+    return reviewPolicyForLoop(() => loadTrustAnchorConfigOrThrow(() => Buffer.from(content).toString('base64')))
+  } finally {
+    process.chdir(before)
+  }
+}
+
+/** Every line written to standard error while `body` runs. */
+function errorLines(body: () => void): string[] {
+  const err = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    body()
+    return err.mock.calls.map((call) => String(call[0]))
+  } finally {
+    err.mockRestore()
+  }
+}
+
+const team = { reviewPolicy: { maxRounds: 3, maxTaskMinutes: 180 } }
+
+describe('the settings the team locks', () => {
+  it('count only as the default branch holds them', () => {
+    const list = ['reviewPolicy.maxRounds']
+    writeLocal({ reviewPolicy: { maxRounds: 9 } })
+    writeFileSync(join(root, 'vinaya.config.json'), JSON.stringify({ hardSettings: list }))
+    errorLines(() => expect(runPolicy(team).maxRounds).toBe(9))
+    rmSync(join(root, 'vinaya.config.json'))
+    writeLocal({ hardSettings: list, reviewPolicy: { maxRounds: 9 } })
+    errorLines(() => expect(runPolicy(team).maxRounds).toBe(9))
+    // The personal file unlocks nothing either.
+    writeLocal({ hardSettings: [], reviewPolicy: { maxRounds: 9 } })
+    errorLines(() => expect(runPolicy({ ...team, hardSettings: list }).maxRounds).toBe(3))
   })
 
-  it('warns on an invalid file', () => {
+  for (const list of [['reviewPolicy.maxRounds'], ['reviewPolicy']]) {
+    for (const personal of [1, 9]) {
+      it(`keeps the team's value against a personal ${personal} when ${list[0]} is locked, and says so once`, () => {
+        writeLocal({ reviewPolicy: { maxRounds: personal, maxTaskMinutes: 60 } })
+        const lines = errorLines(() => {
+          const policy = runPolicy({ ...team, hardSettings: list })
+          expect(policy.maxRounds).toBe(3)
+          expect(policy.maxTaskMinutes).toBe(list[0] === 'reviewPolicy' ? 180 : 60)
+          runPolicy({ ...team, hardSettings: list })
+        })
+        const named = lines.filter((line) => line.includes('reviewPolicy.maxRounds'))
+        expect(named).toHaveLength(1)
+        expect(named[0]).toContain('the team locked it')
+      })
+    }
+  }
+
+  it('does not read a locked value, and names a locked setting that cannot be personal only as locked', () => {
+    writeLocal({ factoryMode: true, reviewPolicy: { maxRounds: 0 } })
+    const lines = errorLines(() =>
+      expect(runPolicy({ ...team, hardSettings: ['factoryMode', 'reviewPolicy'] }).maxRounds).toBe(3)
+    )
+    expect(lines).toHaveLength(2)
+    expect(lines.every((line) => line.includes('the team locked it'))).toBe(true)
+  })
+
+  it('use no personal value while the default branch holds a file that names no usable list', () => {
+    writeLocal({ reviewPolicy: { maxRounds: 9 } })
+    const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true)
+    try {
+      for (const broken of ['not json', JSON.stringify({ hardSettings: ['reviewPolicy.maxRound'] })]) {
+        const lines = errorLines(() => expect(runPolicy(broken).maxRounds).toBe(3))
+        for (const line of lines) expect(line).toContain('could not be read')
+      }
+    } finally {
+      stdout.mockRestore()
+    }
+    errorLines(() => expect(runPolicy(team).maxRounds).toBe(9))
+  })
+})
+
+describe('a personal file that changes nothing', () => {
+  const reads = (cwd: string) => () => {
+    for (let read = 0; read < 2; read++) expect(runPolicy(team, cwd).maxRounds).toBe(3)
+  }
+
+  it('is one git tracks: the team limits and one line', () => {
+    writeLocal({ reviewPolicy: { maxRounds: 9 } })
+    git(root, 'add', '-f', 'vinaya.config.local.json')
+    const lines = errorLines(reads(root))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('git tracks it')
+  })
+
+  it('is one found by a command in a linked worktree: the team limits and one line', () => {
+    writeLocal({ reviewPolicy: { maxRounds: 9 } })
+    const lines = errorLines(reads(worktree))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('linked worktree')
+  })
+
+  it('says nothing to a dispatched agent or a CI job', () => {
+    writeLocal({ reviewPolicy: { maxRounds: 9 } })
+    git(root, 'add', '-f', 'vinaya.config.local.json')
+    for (const variable of ['VINAYA_ROLE', 'GITHUB_ACTIONS']) {
+      process.env[variable] = 'true'
+      expect(errorLines(() => [reads(root)(), reads(worktree)()])).toEqual([])
+      delete process.env[variable]
+    }
+  })
+})
+
+describe('diagnoseLocalOverride', () => {
+  const branch = (config: Record<string, unknown>) => async (): Promise<{ kind: 'config'; config: VinayaConfig }> => ({
+    kind: 'config',
+    config: config as VinayaConfig
+  })
+
+  it('reports nothing without a file and names the overridden values with one', async () => {
+    expect(await diagnoseLocalOverride(root, branch({}))).toEqual([])
+    writeLocal({ reviewPolicy: { maxRounds: 5 } })
+    const findings = await diagnoseLocalOverride(root, branch({}))
+    expect(findings).toHaveLength(1)
+    expect(findings[0]?.message).toContain('reviewPolicy.maxRounds=5')
+    expect((await diagnoseLocalOverride(worktree, branch({})))[0]?.message).toContain('linked worktree')
+  })
+
+  it('lists one value in use and three not used, each with its reason', async () => {
+    writeLocal({ factoryMode: true, principals: 'me', reviewPolicy: { maxRounds: 5, maxTaskMinutes: 60 } })
+    const [finding] = await diagnoseLocalOverride(
+      root,
+      branch({ hardSettings: ['factoryMode', 'reviewPolicy.maxTaskMinutes'] })
+    )
+    expect(finding?.message).toContain('in use for local runs: reviewPolicy.maxRounds=5.')
+    expect(finding?.message).toContain('factoryMode (locked by the team)')
+    expect(finding?.message).toContain('reviewPolicy.maxTaskMinutes (locked by the team)')
+    expect(finding?.message).toContain('principals (not a setting that can be personal)')
+    git(root, 'add', '-f', 'vinaya.config.local.json')
+    const [tracked] = await diagnoseLocalOverride(root, branch({}))
+    expect(tracked?.message).toContain('reviewPolicy.maxRounds (a file git tracks)')
+    expect(tracked?.message).not.toContain('in use')
+  })
+
+  it('warns on an invalid file', async () => {
     writeLocal({ reviewPolicy: { maxRounds: 0 } })
-    expect(diagnoseLocalOverride(root)[0]?.severity).toBe('warn')
+    expect((await diagnoseLocalOverride(root, branch({})))[0]?.severity).toBe('warn')
   })
 })
