@@ -67,7 +67,11 @@ describe("Vinaya's configuration section", () => {
 
   test.each([
     ['src', ['src', 'src/a.ts', 'src/a/b.ts'], ['src-old/a.ts', 'Src/a.ts']],
-    ['src/', ['src/a.ts'], ['src']],
+    ['src/', ['src', 'src/a.ts'], ['src-old']],
+    ['**/migrations/', ['db/migrations/1.sql', 'migrations/a/b.sql'], ['db/migrations.sql', 'db/old-migrations/1.sql']],
+    ['apps/*/payments/', ['apps/web/payments/charge.ts', 'apps/web/payments'], ['apps/a/b/payments/charge.ts']],
+    ['apps/*/payments', ['apps/web/payments/a/b.ts'], ['apps/web/payments-old/a.ts']],
+    ['src/pay*/', ['src/payments/charge.ts'], ['src/other/pay.ts']],
     ['src/*.ts', ['src/a.ts', 'src/.ts'], ['src/a/b.ts', 'src/a.tsx']],
     ['src/**', ['src/a.ts', 'src/a/b.ts'], ['lib/a.ts']],
     ['**/*.json', ['a.json', 'a/b/c.json'], ['a.jsonc']],

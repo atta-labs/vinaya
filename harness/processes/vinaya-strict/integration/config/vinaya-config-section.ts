@@ -266,7 +266,6 @@ const GeneratedOutputPathSchema = z
     'an exact repository-relative file path with no glob, `..`, absolute or backslash form'
   )
 
-/** Vinaya's top-level keys, each the schema the composed configuration places under it. */
 const RiskyChangeSchema = z.object({
   name: z.string().trim().min(1),
   paths: z
@@ -290,7 +289,10 @@ const RiskyChangeSchema = z.object({
 
 export type RiskyChange = z.infer<typeof RiskyChangeSchema>
 
-/** Compile once for a scan. Git supplies repository-relative names with their original spelling. */
+/**
+ * Compile once for a scan. Git supplies repository-relative names with their original spelling. A path that names or
+ * matches a folder covers everything in it, so a slash at its end changes nothing.
+ */
 export function riskyPathMatcher(path: string): (file: string) => boolean {
   const name = path.replace(/\/$/, '')
   if (name.includes('*')) {
@@ -316,12 +318,15 @@ export function riskyPathMatcher(path: string): (file: string) => boolean {
         }
         ;[previous, next] = [next, previous]
       }
-      return previous[file.length] === 1
+      // The whole name, or a folder that holds it.
+      return previous[file.length] === 1 || previous.some((matched, i) => matched === 1 && file[i] === '/')
     }
   }
-  return (file) => (path === name && file === name) || file.startsWith(`${name}/`)
+  // The exact name also counts after a slash: a submodule changes under its folder's own name.
+  return (file) => file === name || file.startsWith(`${name}/`)
 }
 
+/** Vinaya's top-level keys, each the schema the composed configuration places under it. */
 export const VINAYA_CONFIG_FRAGMENT = {
   roles: z.record(z.string(), RoleEntrySchema).optional(),
   briefSchema: BriefSchemaSchema.optional(),

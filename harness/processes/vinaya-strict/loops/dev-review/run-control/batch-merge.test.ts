@@ -487,6 +487,31 @@ describe('stepMerge', () => {
     })
   )
 
+  test('a later read of the same repository sees a moved, a rewritten and a new head', () =>
+    withChangedRepo(async (cwd, git) => {
+      git('config', 'uploadpack.allowFilter', 'true')
+      git('config', 'uploadpack.allowAnySHA1InWant', 'true')
+      const remote = `file://${cwd}`
+      const commit = (file: string) => {
+        writeFileSync(join(cwd, file), file)
+        git('add', file)
+        git('commit', '-qm', file)
+        return git('rev-parse', 'HEAD')
+      }
+      const first = commit('first.ts')
+      expect(readChangedFiles(remote, 'review-base', first)?.files).toEqual(['first.ts'])
+      const second = commit('second.ts')
+      git('checkout', '-q', 'review-base')
+      const moved = commit('base.ts')
+      expect(readChangedFiles(remote, 'review-base', second)).toEqual({
+        baseOid: moved,
+        files: ['first.ts', 'second.ts']
+      })
+      git('reset', '-q', '--hard', 'HEAD~1')
+      const rewritten = commit('rewritten.ts')
+      expect(readChangedFiles(remote, 'review-base', second)?.baseOid).toBe(rewritten)
+    }))
+
   test('a config change waits for every entry and merges when the list is empty', () =>
     withChangedRepo(async (cwd, git) => {
       const file = 'vinaya.config.json'
@@ -552,33 +577,37 @@ describe('stepMerge', () => {
     }))
 
   test.each([
-    ['holds no entry', [] as typeof riskyChanges],
-    ['holds an entry', riskyChanges]
-  ])(
-    'a default-branch configuration that changes during inspection holds the merge when the list %s',
-    async (_, list) => {
-      const read = 'c'.repeat(40)
-      const base = { ref: 'main', oid: MOVED }
-      const { deps, state } = fakeDeps({
-        readReading: () => reading({ baseRef: 'main' }),
-        readRiskyChanges: () => list,
-        readChangedFiles: () => ({ baseOid: MOVED, files: ['outside.ts'] }),
-        readPolicyRevision: () => read
-      })
-      for (const [binding, reason] of [
-        [{ policy: 'd'.repeat(40), base }, 'configuration changed during inspection'],
-        [null, 'configuration revision could not be read']
-      ] as const) {
-        deps.readMergeBinding = () => binding
-        const outcome = await stepMerge(deps, 'plan', { id: '5' }, 77)
-        expect(outcome.kind).toBe('waiting')
-        expect(describeMergeOutcome(outcome)).toContain(reason)
-        expect(state.merged).toEqual([])
-      }
-      deps.readMergeBinding = () => ({ policy: read, base })
-      expect(await stepMerge(deps, 'plan', { id: '5' }, 77)).toEqual({ kind: 'merged', head: HEAD })
+    ['holds no entry', false],
+    ['holds an entry', true]
+  ])('a configuration that changes during inspection, when the list %s', async (_, listed) => {
+    const read = 'c'.repeat(40)
+    const changed = 'd'.repeat(40)
+    const base = { ref: 'main', oid: MOVED }
+    const { deps, state } = fakeDeps({
+      readReading: () => reading({ baseRef: 'main' }),
+      readRiskyChanges: () => (listed ? riskyChanges : []),
+      readChangedFiles: () => ({ baseOid: MOVED, files: ['outside.ts'] }),
+      readPolicyRevision: () => read
+    })
+    const step = () => stepMerge(deps, 'plan', { id: '5' }, 77)
+    // A configuration that now lists a part holds the merge, whatever it listed before.
+    deps.readMergeBinding = () => ({ policy: changed, listed: true, base })
+    expect(describeMergeOutcome(await step())).toContain('configuration changed during inspection')
+    expect(state.merged).toEqual([])
+    // With no part before and none now, or no last read, only a listed repository waits.
+    for (const [binding, reason] of [
+      [{ policy: changed, listed: false, base }, 'configuration changed during inspection'],
+      [null, 'configuration revision could not be read']
+    ] as const) {
+      deps.readMergeBinding = () => binding
+      const outcome = await step()
+      if (listed) expect(describeMergeOutcome(outcome)).toContain(reason)
+      else expect(outcome).toEqual({ kind: 'merged', head: HEAD })
     }
-  )
+    expect(state.merged).toHaveLength(listed ? 0 : 2)
+    deps.readMergeBinding = () => ({ policy: read, listed, base })
+    expect(await step()).toEqual({ kind: 'merged', head: HEAD })
+  })
 
   test('a carried verdict is read from the checkout only while no part is listed', async () => {
     for (const [factory, list, fromCheckout] of [
@@ -740,7 +769,7 @@ describe('factory mode source', () => {
     const binding = JSON.stringify({
       data: {
         repository: {
-          object: { oid: revision },
+          object: { oid: revision, text: '{"factoryMode":true}' },
           pullRequest: { baseRefName: 'main', baseRef: { target: { oid: MOVED } } }
         }
       }
@@ -764,7 +793,11 @@ describe('factory mode source', () => {
       expect(deps.readPrincipals()).toEqual(PRINCIPALS)
       expect(deps.readPublishedHead(BRANCH)).toBe(HEAD)
       expect(deps.readPrBase?.(77)).toEqual({ ref: 'main', oid: MOVED })
-      expect(deps.readMergeBinding?.(77)).toEqual({ policy: revision, base: { ref: 'main', oid: MOVED } })
+      expect(deps.readMergeBinding?.(77)).toEqual({
+        policy: revision,
+        listed: false,
+        base: { ref: 'main', oid: MOVED }
+      })
     } finally {
       process.env.PATH = savedPath
       rmSync(dir, { recursive: true, force: true })

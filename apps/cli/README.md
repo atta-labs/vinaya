@@ -101,7 +101,7 @@ Put the list in the default branch's `vinaya.config.json`.
 }
 ```
 
-Each entry needs a name, at least one repository-relative path and a GitHub login. Paths match with their exact case. A folder includes its contents, `*` matches within a path segment and `**` can cross segments. A rename counts under both names, and a deletion counts under its old name. When the list has entries, changing `vinaya.config.json` waits for the people on the list too. The list governs Vinaya's merge decision. Anyone with GitHub merge permission can still merge. `vinaya doctor` checks the paths in the checkout's configuration and warns about any that match no tracked file.
+Each entry needs a name, at least one repository-relative path and a GitHub login. Paths match with their exact case. `*` matches within a path segment and `**` can cross segments. A path that names or matches a folder covers everything in it, with or without a slash at the end. A rename counts under both names, and a deletion counts under its old name. When the list has entries, changing `vinaya.config.json` waits for the people on the list too. The list governs Vinaya's merge decision. Anyone with GitHub merge permission can still merge. `vinaya doctor` checks the paths in the checkout's configuration and warns about any that match no tracked file.
 
 ### Blast-radius collision domains
 

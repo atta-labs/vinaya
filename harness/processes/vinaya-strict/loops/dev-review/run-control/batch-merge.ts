@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -177,11 +177,13 @@ type MergeWaiting = {
 
 export type RiskyTouch = { name: string; file: string; person: string }
 type CheckedBase = { ref: string; oid: string }
+/** The default-branch configuration an inspection read: its blob, and whether it listed any part. */
+type ReadPolicy = { revision: string; listed: boolean }
 const CHANGED_FILES_UNREADABLE = 'the changed files of the published head could not be read; read again next tick'
 type ReadyToMerge = { kind: 'ready_to_merge'; head: string; riskyTouches?: RiskyTouch[] } & MergeWarnings
 
 export type MergeDecision =
-  | ({ kind: 'merge'; head: string; checkedBase?: CheckedBase; policy?: string } & MergeWarnings)
+  | ({ kind: 'merge'; head: string; checkedBase?: CheckedBase; policy?: ReadPolicy } & MergeWarnings)
   | ReadyToMerge
   | (MergeWaiting & { rerunId?: number })
   | { kind: 'never'; reason: string }
@@ -917,7 +919,19 @@ export function rulingFollowsPublication(comments: readonly PrComment[], princip
   return ruling > publication
 }
 
-/** Compare only objects fetched from the pinned repository, in a disposable bare repository. */
+/** The first fetch of a repository's history takes far longer than any other read. */
+const FETCH_TIMEOUT_MS = 2 * 60_000
+
+/**
+ * One bare repository for each remote and filter, outside every worktree and kept while this process runs: only the
+ * first fetch brings the whole history, a later one only what is new.
+ */
+const ownDiffRepos = new Map<string, string>()
+process.on('exit', () => {
+  for (const dir of ownDiffRepos.values()) rmSync(dir, { recursive: true, force: true })
+})
+
+/** Compare only objects fetched from the pinned repository, never the checkout's. */
 function readOwnDiff<T>(
   remoteUrl: string,
   baseRef: string,
@@ -925,9 +939,11 @@ function readOwnDiff<T>(
   blobs: boolean,
   read: (git: (args: string[], input?: Buffer) => Buffer, baseOid: string, mergeBase: string) => T
 ): T | null {
-  let cwd: string | undefined
+  const key = `${blobs ? 'blobs' : 'trees'} ${remoteUrl}`
+  let cwd = ownDiffRepos.get(key)
+  let fetched = false
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
-  const git = (args: string[], input?: Buffer) =>
+  const git = (args: string[], input?: Buffer, timeout = READ_TIMEOUT_MS) =>
     execFileSync(
       'git',
       ['-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=!gh auth git-credential', ...args],
@@ -945,28 +961,36 @@ function readOwnDiff<T>(
         stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
         input,
         maxBuffer: READ_MAX_BUFFER,
-        timeout: READ_TIMEOUT_MS
+        timeout
       }
     )
   const branch = `refs/heads/${baseRef}`
   const base = 'refs/vinaya/base'
   try {
     if (!/^[a-f0-9]{40}$/i.test(head)) return null
-    cwd = mkdtempSync(join(tmpdir(), 'vinaya-merge-paths-'))
-    git(['init', '--bare', '--template=', '--quiet'])
+    if (cwd === undefined || !existsSync(join(cwd, 'HEAD'))) {
+      cwd = mkdtempSync(join(tmpdir(), 'vinaya-merge-paths-'))
+      ownDiffRepos.set(key, cwd)
+      git(['init', '--bare', '--template=', '--quiet'])
+    }
     git(['check-ref-format', branch])
-    git([
-      'fetch',
-      '--quiet',
-      '--no-auto-maintenance',
-      '--no-tags',
-      '--no-write-fetch-head',
-      ...(blobs ? [] : ['--filter=blob:none']),
-      '--',
-      remoteUrl,
-      `${branch}:${base}`,
-      head
-    ])
+    git(
+      [
+        'fetch',
+        '--quiet',
+        '--no-auto-maintenance',
+        '--no-tags',
+        '--no-write-fetch-head',
+        ...(blobs ? [] : ['--filter=blob:none']),
+        '--',
+        remoteUrl,
+        `+${branch}:${base}`,
+        head
+      ],
+      undefined,
+      FETCH_TIMEOUT_MS
+    )
+    fetched = true
     const baseOid = git(['rev-parse', '--verify', base]).toString().trim()
     const bases = git(['merge-base', '--all', baseOid, head]).toString().trim().split('\n')
     if (bases.length !== 1 || !bases[0]) return null
@@ -974,7 +998,11 @@ function readOwnDiff<T>(
   } catch {
     return null
   } finally {
-    if (cwd !== undefined) rmSync(cwd, { recursive: true, force: true })
+    // A fetch that was stopped can leave a lock behind: the next read starts from an empty repository.
+    if (!fetched && cwd !== undefined) {
+      ownDiffRepos.delete(key)
+      rmSync(cwd, { recursive: true, force: true })
+    }
   }
 }
 
@@ -1373,7 +1401,7 @@ export type MergeStepDeps = {
   readChangedFiles?: (baseRef: string, head: string) => { baseOid: string; files: readonly string[] } | null
   readPrBase?: (pr: number) => CheckedBase | null
   readPolicyRevision?: () => string | undefined
-  readMergeBinding?: (pr: number) => { policy: string; base: CheckedBase | null } | null
+  readMergeBinding?: (pr: number) => { policy: string; listed: boolean; base: CheckedBase | null } | null
   /** The present time, in milliseconds. */
   now?: () => number
   readPrincipals: () => readonly string[]
@@ -1391,9 +1419,19 @@ export type MergeStepDeps = {
   notice?: MergeWaitNotice
 }
 
-/** The default branch's configuration blob, and the pull request's base branch with that branch's present tip. */
+/** The default branch's configuration, and the pull request's base branch with that branch's present tip. */
 const MERGE_BINDING_QUERY =
-  'query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){object(expression:"HEAD:vinaya.config.json"){oid} pullRequest(number:$pr){baseRefName baseRef{target{oid}}}}}'
+  'query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){object(expression:"HEAD:vinaya.config.json"){oid ... on Blob{text}} pullRequest(number:$pr){baseRefName baseRef{target{oid}}}}}'
+
+/** Whether this configuration text lists any part. A text that cannot be read may list one. */
+function listsParts(text: string | undefined): boolean {
+  try {
+    const list: unknown = JSON.parse(text ?? '').riskyChanges
+    return list !== undefined && !(Array.isArray(list) && list.length === 0)
+  } catch {
+    return true
+  }
+}
 
 export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: TrustAnchorFetcher): MergeStepDeps {
   const slug = `${repo.owner}/${repo.repo}`
@@ -1428,7 +1466,7 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
   let held: ConfigRead | null = null
   // One read of the policy revision and of the base branch's live tip: the pull request's own `base.sha` can lag
   // the branch, so it says nothing about what the changed files were compared against.
-  const readBinding = (pr: number): { policy: string | null; base: CheckedBase | null } | null => {
+  const readBinding = (pr: number): { policy: string | null; listed: boolean; base: CheckedBase | null } | null => {
     try {
       const raw = execFileSync(
         'gh',
@@ -1452,7 +1490,7 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
         errors?: unknown
         data?: {
           repository?: {
-            object?: { oid?: string } | null
+            object?: { oid?: string; text?: string } | null
             pullRequest?: { baseRefName?: string; baseRef?: { target?: { oid?: string } } | null } | null
           }
         }
@@ -1461,7 +1499,11 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
       const sha = (value: string | undefined) => (value && /^[a-f0-9]{40}$/i.test(value) ? value : null)
       const ref = data.repository.pullRequest?.baseRefName
       const oid = sha(data.repository.pullRequest?.baseRef?.target?.oid)
-      return { policy: sha(data.repository.object?.oid), base: ref && oid ? { ref, oid } : null }
+      return {
+        policy: sha(data.repository.object?.oid),
+        listed: listsParts(data.repository.object?.text),
+        base: ref && oid ? { ref, oid } : null
+      }
     } catch {
       return null
     }
@@ -1493,7 +1535,7 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
     readPolicyRevision: () => (held && 'config' in held ? held.revision : undefined),
     readMergeBinding: (pr) => {
       const read = readBinding(pr)
-      return read?.policy ? { policy: read.policy, base: read.base } : null
+      return read?.policy ? { policy: read.policy, listed: read.listed, base: read.base } : null
     },
     readPrincipals: () => resolveTrustedPrincipals(fetchConfig),
     readReading: (pr, principals, fromCheckout) =>
@@ -1519,23 +1561,27 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
   }
 }
 
-/** Read the current published head and decide whether it can merge, without writing to the forge. */
 type InspectionSeen = {
   principals?: readonly string[]
   readRisk?: () => RiskyTouch[] | null
   beforeOrdinaryNotice?: () => string | null
 }
 
+/**
+ * What changed since the inspection read it. With no listed part then, only a configuration that now lists one
+ * holds the merge, so a repository without the key reads as it always did.
+ */
 function bindingProblem(
   deps: MergeStepDeps,
   pr: number,
-  policy: string | undefined,
+  policy: ReadPolicy | undefined,
   base?: CheckedBase
 ): string | null {
   const binding = policy === undefined ? undefined : deps.readMergeBinding?.(pr)
   if (policy !== undefined) {
-    if (!binding) return 'the default-branch configuration revision could not be read; read again next tick'
-    if (binding.policy !== policy)
+    if (!binding && policy.listed)
+      return 'the default-branch configuration revision could not be read; read again next tick'
+    if (binding && binding.policy !== policy.revision && (policy.listed || binding.listed))
       return 'the default-branch configuration changed during inspection; read again next tick'
   }
   if (!base) return null
@@ -1546,6 +1592,7 @@ function bindingProblem(
     : 'the pull request base changed after the path comparison; read again next tick'
 }
 
+/** Read the current published head and decide whether it can merge, without writing to the forge. */
 export function inspectMerge(
   deps: MergeStepDeps,
   tranche: string,
@@ -1585,7 +1632,8 @@ export function inspectMerge(
   // Before the named check, which lets go of the configuration read.
   const advisoryWorkflows = deps.readAdvisoryWorkflows?.() ?? []
   const riskyChanges = factoryEnabled ? (deps.readRiskyChanges?.() ?? []) : []
-  const policy = factoryEnabled ? deps.readPolicyRevision?.() : undefined
+  const revision = factoryEnabled ? deps.readPolicyRevision?.() : undefined
+  const policy = revision === undefined ? undefined : { revision, listed: riskyChanges.length > 0 }
   if (observed && policy !== undefined) observed.beforeOrdinaryNotice = () => bindingProblem(deps, pr, policy)
   let requiredCheck: RequiredCheckReading
   try {
