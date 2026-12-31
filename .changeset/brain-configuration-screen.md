@@ -7,3 +7,5 @@
 The bar of `vinaya brain` shows three small moving hexagons while it catches up with the Log.
 
 The top bar of `vinaya brain` goes away as you scroll down and comes back as soon as you scroll up, on every screen.
+
+The Findings list of `vinaya brain` is short again: under each finding it shows one sentence of the cause, and the opened finding shows the whole text.

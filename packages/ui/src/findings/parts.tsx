@@ -287,13 +287,25 @@ export function StatusBadge({ finding }: { finding: Pick<FindingAnswer, 'status'
   )
 }
 
-/** A finding's cause, drawn under its title; nothing when the answer carries none. */
-export function CauseLine({ finding }: { finding: Pick<FindingAnswer, 'cause'> }) {
-  return finding.cause ? (
-    <Text as='p' size='md' tone='muted' className='m-0 wrap-anywhere' data-slot='finding-cause'>
-      {finding.cause.line}
+/**
+ * A finding's cause, drawn under its title; nothing when the answer carries none. An investigation writes whole
+ * paragraphs, so where many findings stand together it is `brief`: the first sentence of a cause
+ * that was found, two lines at most. That none was found is what the status beside it says.
+ */
+export function CauseLine({ finding, brief = false }: { finding: Pick<FindingAnswer, 'cause'>; brief?: boolean }) {
+  if (!finding.cause || (brief && finding.cause.state !== 'found')) return null
+  const { line } = finding.cause
+  return (
+    <Text
+      as='p'
+      size={brief ? 'sm' : 'md'}
+      tone='muted'
+      className={cn('m-0 wrap-anywhere', brief ? 'line-clamp-2' : 'max-w-prose')}
+      data-slot='finding-cause'
+    >
+      {brief ? firstSentence(line).first : line}
     </Text>
-  ) : null
+  )
 }
 
 /** The mark of real or noise in words. */
@@ -305,12 +317,25 @@ export function linkedText(linked: FindingAnswer['linkedTasks']): string {
   return [...new Set(linked.map((task) => `#${task.issue}`))].join(', ') || 'none'
 }
 
-/** A finding's valid mark, state and linked tasks, on one line; nothing when the answer carries no state. */
+/**
+ * What a person or a merge has said of a finding, in a few words: its state, its mark and its linked tasks. What says
+ * nothing yet (open, quiet, not judged, no task) is left to the opened finding, and so are the state's dates.
+ */
 export function JudgedLine({ finding }: { finding: Pick<FindingAnswer, 'valid' | 'state' | 'linkedTasks'> }) {
   const { valid, state, linkedTasks } = finding
-  return state ? (
-    <Text as='p' size='sm' tone='muted' className='m-0 wrap-anywhere' data-slot='finding-judged'>
-      Valid: {validText(valid ?? null)} · State: {state.words} · Linked tasks: {linkedText(linkedTasks)}
+  if (!state) return null
+  const said = [
+    state.name === 'open' || state.name === 'quiet'
+      ? null
+      : state.name === 'unknown'
+        ? 'state unknown'
+        : state.words.split(':')[0],
+    valid && valid !== 'unknown' ? `judged ${valid}` : null,
+    linkedTasks?.length ? `task ${linkedText(linkedTasks)}` : null
+  ].filter(Boolean)
+  return said.length > 0 ? (
+    <Text as='p' size='sm' tone='foreground' className='m-0 wrap-anywhere' data-slot='finding-judged'>
+      {said.join(' · ')}
     </Text>
   ) : null
 }

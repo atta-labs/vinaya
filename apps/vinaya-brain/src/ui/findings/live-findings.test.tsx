@@ -458,7 +458,7 @@ const judgedFinding = () =>
 
 test('the list, the overview and the opened finding show valid, state and tasks, and the history as text', async () => {
   const one = judgedFinding()
-  const line = 'Valid: real · State: came back: seen again · Linked tasks: #7'
+  const line = 'came back · judged real · task #7'
   for (const address of ['view=list', 'view=overview']) {
     await act(async () => root.unmount())
     root = createRoot(container)
@@ -483,6 +483,34 @@ test('the list, the overview and the opened finding show valid, state and tasks,
   )
   expect(drawn).toEqual(entries)
   expect(container.querySelector('img, i')).toBeNull()
+})
+
+test('a long cause is one short sentence in the list and on a card, and whole on the opened finding', async () => {
+  const cause = { state: 'found' as const, line: 'The cache is cold. It is filled again for every run.' }
+  const one = finding(1, {
+    cause,
+    valid: null,
+    state: { name: 'open', words: 'open', since: null, laterRuns: null, mergeNotRecorded: [] },
+    linkedTasks: []
+  })
+  for (const address of ['view=list', 'view=overview', 'finding=pause%3Ared-ci%3A1']) {
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await show(LiveFindings, address, answer({ findings: [one] }))
+    expect(causeLine()?.textContent).toBe(address.startsWith('view') ? 'The cache is cold.' : cause.line)
+    // nothing was judged, so nothing is said of it
+    expect(container.querySelector('[data-slot="finding-judged"]')).toBeNull()
+  }
+  // the status says that no cause was found, so the list does not say it twice
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(
+    LiveFindings,
+    'view=list',
+    answer({ findings: [{ ...one, cause: { state: 'never looked', line: 'Never looked' } }] })
+  )
+  expect(links()).not.toHaveLength(0)
+  expect(causeLine() === null).toBe(true)
 })
 
 test('drawn without decisions, no name, reason, state, task link or history is drawn', async () => {

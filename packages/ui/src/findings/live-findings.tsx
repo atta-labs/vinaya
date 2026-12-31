@@ -159,7 +159,7 @@ function FindingsTable({ findings, hrefOf, decisions }: Listed) {
                     {firstSentence(finding.detail).first}
                   </NextLink>
                 </Text>
-                {decisions ? <CauseLine finding={finding} /> : null}
+                {decisions ? <CauseLine finding={finding} brief /> : null}
                 {decisions ? <JudgedLine finding={finding} /> : null}
               </TableCell>
               <TableCell className={`${CELL} whitespace-nowrap`}>
@@ -260,7 +260,7 @@ function FindingCards({ findings, hrefOf, decisions }: Listed) {
             underTitle={
               decisions ? (
                 <>
-                  <CauseLine finding={finding} />
+                  <CauseLine finding={finding} brief />
                   <JudgedLine finding={finding} />
                 </>
               ) : undefined
