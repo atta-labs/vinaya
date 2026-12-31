@@ -130,17 +130,28 @@ test('a limit this computer changes shows both values, a bar and the note', asyn
   expect(row(id).querySelector('[data-slot="own-badge"]')!.textContent).toBe('Yours')
   expect(row('reviewPolicy.maxRounds').querySelector('[data-slot="own-badge"]')!.textContent).toBe('Can be yours')
   expect(row('reviewPolicy.codeReviewThreshold').querySelector('[data-slot="own-badge"]')).toBeNull()
-  expect(text()).toContain('On this computer you use 1 value of your own')
+  expect(text()).toContain('On this computer, 1 is yours')
   expect(text()).toContain('180 minutes, not the team’s 20 minutes')
   const title = (section: string) => container.querySelector(`section[id="${section}"] > div`)!
   expect(title('limits').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 is yours')
   expect(title('limits').querySelector('button')!.getAttribute('aria-label')).toBe('About your own values in Limits')
-  expect(title('reviews').querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(title('reviews').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 can be yours')
+  expect(title('who-decides').querySelector('[data-slot="own-badge"]')).toBeNull()
+  expect(text()).toContain('2 more can be yours')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(
+    answer({ changedHere: 1, readings: { ...readings, [id]: { value: '180', team: '20 minutes' } } }),
+    'part=log'
+  )
+  expect(text()).toContain('These are the team’s settings.')
+  expect(text()).not.toContain('On this computer')
+  expect(text()).not.toContain('Longest wait at the end')
 })
 
 test('the note says when nothing is changed here, when the own file is refused, and what in it is ignored', async () => {
   await show(answer())
-  expect(text()).toContain('A developer can change 3 limits for their own computer.')
+  expect(text()).toContain('3 can be yours, only on your computer.')
   await act(async () => root.unmount())
   root = createRoot(container)
   await show(answer({ ownFile: { refused: true, ignored: 0 } }))
@@ -153,7 +164,7 @@ test('the note says when nothing is changed here, when the own file is refused, 
 
 test('the note says where the configuration was read, and a missing setting is not known', async () => {
   await show(answer({ source: 'folder', readings: {} }))
-  expect(text()).toContain('this computer’s project folder. GitHub could not be read.')
+  expect(text()).toContain('GitHub could not be read. These come from this computer’s project folder.')
   expect(row('factoryMode').textContent).toContain('Not known')
 })
 

@@ -3,31 +3,43 @@
 import { Button, Card, Text } from '@vinaya/ui'
 import { Info, Laptop, TriangleAlert } from 'lucide-react'
 import type { ConfigurationAnswer } from '@/lib/configuration/answer'
-import { OWN_FILE, OWN_SETTINGS } from '@/lib/configuration/settings'
+import { type ConfigurationPart, OWN_FILE } from '@/lib/configuration/settings'
 import { OwnBadge } from './own-badge'
 import { valueWords } from './words'
 
 type Read = Extract<ConfigurationAnswer, { state: 'read' }>
 
-function sourceWords(source: Read['source']): string {
-  return source === 'folder'
-    ? 'This is the configuration in this computer’s project folder. GitHub could not be read.'
-    : 'This is the team’s configuration, from the main branch on GitHub.'
-}
-
-/** Where the values came from, and each one this computer changes, beside what the team has. */
-export function ConfigurationNote({ answer, onPick }: { answer: Read; onPick: (setting: string) => void }) {
+/** Whose values the open part shows, and each one of them this computer changes, beside what the team has. */
+export function ConfigurationNote({
+  answer,
+  part,
+  onPick
+}: {
+  answer: Read
+  part: ConfigurationPart
+  onPick: (setting: string) => void
+}) {
   const { source, readings, ownFile } = answer
-  const mine = OWN_SETTINGS.filter((setting) => readings[setting.id]?.team !== undefined)
+  const own = part.sections.flatMap((section) => section.settings.filter((setting) => setting.own))
+  const mine = own.filter((setting) => readings[setting.id]?.team !== undefined)
+  const left = own.length - mine.length
   return (
     <Card variant='inset' data-slot='configuration-note' className='mt-8 flex flex-col gap-3 px-4 py-3'>
       <div className='flex items-start gap-3'>
         <Info aria-hidden className='mt-0.5 size-4 shrink-0' />
         <Text as='span' size='sm' tone='foreground'>
-          {sourceWords(source)} You can only read it here.
+          These are the team’s settings. You can only read them here.
         </Text>
       </div>
-      {ownFile?.refused ? (
+      {source === 'folder' && (
+        <div className='flex items-start gap-3'>
+          <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
+          <Text as='span' size='sm' tone='foreground'>
+            GitHub could not be read. These come from this computer’s project folder.
+          </Text>
+        </div>
+      )}
+      {own.length === 0 ? null : ownFile?.refused ? (
         <div className='flex items-start gap-3'>
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
           <Text as='span' size='sm' tone='foreground'>
@@ -39,7 +51,7 @@ export function ConfigurationNote({ answer, onPick }: { answer: Read; onPick: (s
           <Laptop aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' />
           <div className='flex min-w-0 flex-1 flex-col'>
             <Text as='span' size='sm' weight='semibold' tone='foreground'>
-              On this computer you use {mine.length === 1 ? '1 value' : `${mine.length} values`} of your own
+              On this computer, {mine.length === 1 ? '1 is' : `${mine.length} are`} yours
             </Text>
             <ul className='m-0 list-none p-0'>
               {mine.map((setting) => (
@@ -59,23 +71,27 @@ export function ConfigurationNote({ answer, onPick }: { answer: Read; onPick: (s
                 </li>
               ))}
             </ul>
+            {left > 0 && (
+              <Text as='span' size='sm' tone='muted'>
+                {left} more can be yours. Look for <OwnBadge mine={false} />
+              </Text>
+            )}
           </div>
         </div>
       ) : (
         <div className='flex items-start gap-3'>
           <Laptop aria-hidden className='mt-0.5 size-4 shrink-0' />
           <Text as='span' size='sm' tone='foreground'>
-            A developer can change {OWN_SETTINGS.length} limits for their own computer. Look for{' '}
-            <OwnBadge mine={false} />
+            {own.length} can be yours, only on your computer. Look for <OwnBadge mine={false} />
           </Text>
         </div>
       )}
-      {ownFile !== undefined && ownFile.ignored > 0 && (
+      {own.length > 0 && ownFile !== undefined && ownFile.ignored > 0 && (
         <div className='flex items-start gap-3'>
           <TriangleAlert aria-hidden className='mt-0.5 size-4 shrink-0 text-warning' />
           <Text as='span' size='sm' tone='foreground'>
             Vinaya ignores {ownFile.ignored === 1 ? '1 other setting' : `${ownFile.ignored} other settings`} in your own
-            file, {OWN_FILE}. Only {OWN_SETTINGS.length} limits can be yours.
+            file, {OWN_FILE}. Only {own.length} can be yours.
           </Text>
         </div>
       )}

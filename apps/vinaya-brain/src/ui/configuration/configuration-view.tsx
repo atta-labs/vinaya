@@ -13,9 +13,9 @@ import {
   useBarIsAway
 } from '@vinaya/ui'
 import { Info, Menu } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { ConfigurationAnswer } from '@/lib/configuration/answer'
-import { CONFIGURATION_PARTS, type ConfigurationPart, type SettingSection } from '@/lib/configuration/settings'
+import type { ConfigurationPart, SettingSection } from '@/lib/configuration/settings'
 import { ConfigurationNote } from './configuration-note'
 import { PART_ICONS } from './icons'
 import { type About, InfoDialog } from './info-dialog'
@@ -70,7 +70,6 @@ export function ConfigurationView({
   const [about, setAbout] = useState<About | null>(null)
   const [menu, setMenu] = useState(false)
   const [own, setOwn] = useState<SettingSection | null>(null)
-  const wanted = useRef<string | null>(null)
   const ids = useMemo(() => part.sections.flatMap((section) => section.settings.map((setting) => setting.id)), [part])
   const [near, hold] = useNear(ids)
   const marks = new Set(Object.entries(answer.readings).flatMap(([id, reading]) => (reading.team ? [id] : [])))
@@ -80,23 +79,6 @@ export function ConfigurationView({
     hold(setting)
     jump(to)
   }
-  const pickOwn = (setting: string) => {
-    if (ids.includes(setting)) return pick(setting, rowId(setting))
-    const home = CONFIGURATION_PARTS.find((each) =>
-      each.sections.some((held) => held.settings.some(({ id }) => id === setting))
-    )
-    if (!home) return
-    wanted.current = setting
-    onPart(home.id)
-  }
-  // a setting of another part is on the page only once that part is drawn
-  useEffect(() => {
-    const setting = wanted.current
-    if (setting === null || !ids.includes(setting)) return
-    wanted.current = null
-    hold(setting)
-    jump(rowId(setting))
-  }, [ids, hold])
   const Icon = PART_ICONS[part.id]
   return (
     <div data-slot='configuration' data-state='read' data-unlit='' className='flex w-full flex-1 flex-col'>
@@ -153,8 +135,9 @@ export function ConfigurationView({
             <Text as='p' variant='lead' tone='muted' className='mt-4 mb-0'>
               {part.does}
             </Text>
-            <ConfigurationNote answer={answer} onPick={pickOwn} />
+            <ConfigurationNote answer={answer} part={part} onPick={(setting) => pick(setting, rowId(setting))} />
             {part.sections.map((each) => {
+              const can = each.settings.filter((setting) => setting.own).length
               const mine = each.settings.filter((setting) => marks.has(setting.id)).length
               return (
                 <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-4 pt-14'>
@@ -162,9 +145,9 @@ export function ConfigurationView({
                     <Heading level={2} variant='docSection' tone='foreground' id={`${each.id}-title`} className='m-0'>
                       {each.title}
                     </Heading>
-                    {mine > 0 && (
+                    {can > 0 && (
                       <span className='flex items-center'>
-                        <OwnBadge mine count={mine} />
+                        <OwnBadge mine={mine > 0} count={mine || can} />
                         <Button
                           variant='ghost'
                           size='icon'
@@ -196,6 +179,11 @@ export function ConfigurationView({
                 </section>
               )
             })}
+            {answer.source === 'github' && (
+              <Text as='p' size='sm' tone='muted' className='mt-10 mb-0'>
+                Read from the main branch on GitHub.
+              </Text>
+            )}
           </div>
         </div>
         <div
