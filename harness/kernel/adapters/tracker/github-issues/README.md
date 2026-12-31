@@ -50,7 +50,6 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:getJson<{ login?: string }>('user' -->
 - `listLabels` and `listGroups` page labels and milestones. `ensureLabel` reads a label and sends a `POST` only after a `404`. `authenticatedUser` reads `user` once.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:getJson<RestMilestone> -->
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write<RestMilestone>('POST', -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write<RestMilestone>('PATCH', -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write('DELETE', `${base}/milestones/ -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:milestones?state=all&per_page=1 -->
