@@ -30,7 +30,7 @@ type FakeIssue = {
   createdAt?: string
   updatedAt?: string
 }
-type FakeComment = { id: number; issue: number; body: string; user: string }
+type FakeComment = { id: number; issue: number; body: string; user: string; createdAt?: string }
 type FakeMilestone = { number: number; title: string; state: 'open' | 'closed'; description?: string | null }
 type FakeEvent = { event: string; label: { name: string }; actor: { login: string }; created_at: string }
 
@@ -80,7 +80,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
 
   const record = (issue: FakeIssue, event: string, name: string) => {
     const events = histories.get(issue.number) ?? []
-    events.push({ event, label: { name }, actor: { login: options.user ?? 'tester' }, created_at: UPDATED })
+    events.push({ event, label: { name }, actor: { login: options.user ?? 'tester' }, created_at: now() })
     histories.set(issue.number, events)
   }
   const milestoneRow = (m: FakeMilestone) => ({
@@ -110,7 +110,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
     body: c.body,
     html_url: `https://github.com/${repository}/issues/${c.issue}#issuecomment-${c.id}`,
     issue_url: `https://api.github.com/repos/${repository}/issues/${c.issue}`,
-    created_at: CREATED,
+    created_at: c.createdAt ?? CREATED,
     user: { login: c.user }
   })
   const page = <T>(rows: T[], query: URLSearchParams): T[] => {
@@ -297,6 +297,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
         id: nextComment++,
         issue: issue(m[1] as string).number,
         body: String(fields.body),
+        createdAt: now(),
         user: options.user ?? 'tester'
       }
       comments.push(made)
@@ -323,7 +324,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
         number: nextMilestone++,
         title: String(fields.title),
         description: String(fields.description ?? ''),
-        state: 'open'
+        state: fields.state === 'closed' ? 'closed' : 'open'
       }
       milestones.push(made)
       return milestoneRow(made)
@@ -732,7 +733,7 @@ describe('GitHub Issues tracker reads', () => {
     expect(posted.body).toBe(sent)
     expect(posted.url).toBe(`https://github.com/${REPO}/issues/1#issuecomment-${posted.ref}`)
     const [listed] = await t.listComments('1')
-    expect(listed).toEqual({ ref: posted.ref, body: sent, url: posted.url, author: 'tester', createdAt: CREATED })
+    expect(listed).toEqual({ ref: posted.ref, body: sent, url: posted.url, author: 'tester', createdAt: UPDATED })
     const edited = await t.editComment('1', posted.ref, 'edited\n')
     expect(edited).toMatchObject({ ref: posted.ref, body: 'edited\n', url: posted.url })
   })

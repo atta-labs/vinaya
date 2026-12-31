@@ -65,7 +65,8 @@ A `LabelTaskCount` has the label `name` and counts `open` and `total`. A `LabelE
 ## What an adapter provides
 
 1. A `Tracker` that follows every rule above.
-2. A function that makes one, passed to `runTrackerConformance(name, makeWithClock, options?)` in the adapter's own test. The factory uses the supplied clock for task timestamps. `options.absentRef` is a reference the tracker holds no task for. The cases use only the contract, so every adapter runs the same ones.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker-conformance.ts contains:The factory uses the supplied clock for timestamps. -->
+2. A function that makes one, passed to `runTrackerConformance(name, makeWithClock, options?)` in the adapter's own test. The factory uses the supplied clock for task, comment and label event timestamps. `options.absentRef` is a reference the tracker holds no task for. The cases use only the contract, so every adapter runs the same ones.
 3. No import of a process or a role into the kernel.
 
 The in-memory tracker also takes a test-only `faults` option, keyed by operation, to make one operation reject with a `TrackerError`. It is no part of the contract and the conformance cases never use it.

@@ -758,9 +758,16 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         return row === null ? null : toGroup(row)
       }),
 
-    createGroup: (group) =>
+    createGroup: ({ title, description }) =>
       guarded('createGroup', async () =>
-        toGroup(await write<RestMilestone>('POST', `${base}/milestones`, groupFields(group), 'the new milestone'))
+        toGroup(
+          await write<RestMilestone>(
+            'POST',
+            `${base}/milestones`,
+            groupFields({ title, description }),
+            'the new milestone'
+          )
+        )
       ),
 
     updateGroup: (ref, update) =>
