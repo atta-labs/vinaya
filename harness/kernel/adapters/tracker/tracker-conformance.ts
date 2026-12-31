@@ -9,14 +9,17 @@ export type TrackerConformanceOptions = {
 /**
  * Registers the contract's cases for whatever tracker `makeTracker` returns.
  * Each case asks for its own tracker and uses only the contract, so any adapter
- * runs the same cases.
+ * runs the same cases. The factory uses the supplied clock for task timestamps.
  */
 export function runTrackerConformance(
   name: string,
-  makeTracker: () => Tracker | Promise<Tracker>,
+  makeWithClock: (now: () => string) => Tracker | Promise<Tracker>,
   options: TrackerConformanceOptions = {}
 ): void {
   const absentRef = options.absentRef ?? 'no-such-task'
+  const createdAt = '2026-10-18T09:00:00Z'
+  const updatedAt = '2026-10-18T10:00:00Z'
+  const makeTracker = () => makeWithClock(() => createdAt)
 
   describe(`tracker conformance: ${name}`, () => {
     it('answers absent for a task that does not exist', async () => {
@@ -52,13 +55,15 @@ export function runTrackerConformance(
     })
 
     it('updates title, body, labels and assignees, leaving unnamed fields alone', async () => {
-      const tracker = await makeTracker()
+      let time = createdAt
+      const tracker = await makeWithClock(() => time)
       const user = await tracker.authenticatedUser()
       const made = await tracker.createTask({ title: 'Old', body: 'Old body', labels: ['x'] })
+      expect(made).toMatchObject({ createdAt, updatedAt: createdAt })
+      time = updatedAt
       const changed = await tracker.updateTask(made.ref, { title: 'New', labels: ['y', 'z'], assignees: [user] })
       expect(changed).toMatchObject({ title: 'New', body: 'Old body', labels: ['y', 'z'], assignees: [user] })
-      expect(changed.createdAt).toBe(made.createdAt)
-      expect(Date.parse(changed.updatedAt)).toBeGreaterThanOrEqual(Date.parse(made.updatedAt))
+      expect(changed).toMatchObject({ createdAt, updatedAt })
       const cleared = await tracker.updateTask(made.ref, { body: null, assignees: [] })
       expect(cleared).toMatchObject({ title: 'New', body: null, labels: ['y', 'z'], assignees: [] })
       expect(await tracker.getTask(made.ref)).toEqual(cleared)

@@ -27,6 +27,8 @@ type FakeIssue = {
   milestone: number | null
   assignees: string[]
   pull?: boolean
+  createdAt?: string
+  updatedAt?: string
 }
 type FakeComment = { id: number; issue: number; body: string; user: string }
 type FakeMilestone = { number: number; title: string; state: 'open' | 'closed'; description?: string | null }
@@ -47,6 +49,7 @@ type ScriptOptions = {
   milestones?: FakeMilestone[]
   issues?: FakeIssue[]
   comments?: FakeComment[]
+  now?: () => string
   /** Throws for the matching request instead of answering it. */
   fail?: (args: string[]) => Error | undefined
 }
@@ -65,6 +68,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
   const comments = options.comments ?? []
   const histories = new Map<number, FakeEvent[]>()
   const calls: Scripted['calls'] = []
+  const now = options.now ?? (() => UPDATED)
   let nextIssue = Math.max(0, ...issues.map((i) => i.number)) + 1
   let nextComment = Math.max(1000, ...comments.map((c) => c.id)) + 1
   let nextMilestone = Math.max(0, ...milestones.map((m) => m.number)) + 1
@@ -89,8 +93,8 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
     return {
       number: i.number,
       html_url: `https://github.com/${repository}/issues/${i.number}`,
-      created_at: CREATED,
-      updated_at: UPDATED,
+      created_at: i.createdAt ?? CREATED,
+      updated_at: i.updatedAt ?? UPDATED,
       title: i.title,
       body: i.body,
       state: i.state,
@@ -207,8 +211,11 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
       return page(rows, query).map(issueRow)
     }
     if (key === 'POST issues') {
+      const at = now()
       const made: FakeIssue = {
         number: nextIssue++,
+        createdAt: at,
+        updatedAt: at,
         title: String(fields.title),
         body: typeof fields.body === 'string' ? fields.body : null,
         state: 'open',
@@ -243,6 +250,7 @@ export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
         target.reason = typeof fields.state_reason === 'string' ? fields.state_reason : 'completed'
       }
       if ('milestone' in fields) target.milestone = fields.milestone as number | null
+      target.updatedAt = now()
       return issueRow(target)
     }
     m = /^issues\/(\d+)\/labels$/.exec(path)
@@ -392,10 +400,10 @@ const tracker = (script: Scripted, env: NodeJS.ProcessEnv = {}): Tracker =>
   createGitHubTracker({ repository: REPO, runner: script.runner, env })
 
 // The same cases the in-memory tracker passes, run over the scripted GitHub.
-runTrackerConformance('GitHub Issues tracker', () =>
-  tracker(scriptedGitHub({ milestones: [{ number: 3, title: 'Group one', state: 'open' }] }))
+runTrackerConformance('GitHub Issues tracker', (now) =>
+  tracker(scriptedGitHub({ now, milestones: [{ number: 3, title: 'Group one', state: 'open' }] }))
 )
-runTrackerConformance('GitHub Issues tracker with no milestones', () => tracker(scriptedGitHub()))
+runTrackerConformance('GitHub Issues tracker with no milestones', (now) => tracker(scriptedGitHub({ now })))
 
 describe('GitHub Issues tracker requests', () => {
   it('creates a task with one request carrying its title, body, labels, assignees and milestone', async () => {
@@ -568,6 +576,26 @@ describe('GitHub Issues tracker requests', () => {
 })
 
 describe('GitHub Issues tracker reads', () => {
+  it('confirms a milestone 404 against the collection and rejects when access is lost', async () => {
+    let canRead = true
+    const script = scriptedGitHub({
+      milestones: [{ number: 1, title: 'A group', state: 'open' }],
+      fail: (args) => (!canRead && args[1]?.includes('/milestones') ? httpError(404, 'Not Found') : undefined)
+    })
+    const t = tracker(script)
+    expect(await t.getGroup('1')).toMatchObject({ title: 'A group' })
+    expect(await t.getGroup('2')).toBeNull()
+    canRead = false
+    await expect(t.getGroup('1')).rejects.toMatchObject({
+      operation: 'getGroup',
+      message: expect.stringContaining('HTTP 404')
+    })
+    expect(script.requests().slice(-2)).toEqual([
+      `GET repos/${REPO}/milestones/1`,
+      `GET repos/${REPO}/milestones?state=all&per_page=1`
+    ])
+  })
+
   it('pages phrase search, and excludes pull requests from group lists, search and counts', async () => {
     const matching = Array.from({ length: 101 }, (_, index) =>
       issue({ number: index + 1, milestone: 1, title: 'Matching phrase', labels: ['tag'], pull: index === 0 })

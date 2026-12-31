@@ -5,12 +5,34 @@ import { createMemoryTracker } from './memory-tracker'
 import { TRACKER_OPERATIONS, TrackerError } from './tracker'
 import { runTrackerConformance } from './tracker-conformance'
 
-runTrackerConformance('in-memory tracker', () =>
-  createMemoryTracker({ user: 'tester', groups: [{ title: 'Group one', state: 'open' }] })
+runTrackerConformance('in-memory tracker', (now) =>
+  createMemoryTracker({ now, user: 'tester', groups: [{ title: 'Group one', state: 'open' }] })
 )
-runTrackerConformance('in-memory tracker with no groups', () => createMemoryTracker())
+runTrackerConformance('in-memory tracker with no groups', (now) => createMemoryTracker({ now }))
 
 describe('in-memory tracker, beyond the contract', () => {
+  it('refreshes only member task timestamps on a group rename or deletion', async () => {
+    const createdAt = '2026-10-18T09:00:00Z'
+    let time = createdAt
+    const tracker = createMemoryTracker({ now: () => time })
+    const group = await tracker.createGroup({ title: 'Original' })
+    const member = await tracker.createTask({ title: 'Member', group: group.title })
+    const other = await tracker.createTask({ title: 'Other task' })
+
+    time = '2026-10-18T10:00:00Z'
+    await tracker.updateGroup(group.ref, { title: 'Renamed' })
+    expect(await tracker.getTask(member.ref)).toMatchObject({ group: 'Renamed', createdAt, updatedAt: time })
+
+    time = '2026-10-18T11:00:00Z'
+    await tracker.updateGroup(group.ref, { title: 'Renamed', description: 'New description' })
+    expect(await tracker.getTask(member.ref)).toMatchObject({ updatedAt: '2026-10-18T10:00:00Z' })
+
+    await tracker.deleteGroup(group.ref)
+    await expect(tracker.deleteGroup(group.ref)).rejects.toMatchObject({ operation: 'deleteGroup' })
+    expect(await tracker.getTask(member.ref)).toMatchObject({ group: null, createdAt, updatedAt: time })
+    expect(await tracker.getTask(other.ref)).toEqual(other)
+  })
+
   it('rejects a failed read with a tracker error naming the operation, never an empty result', async () => {
     const tracker = createMemoryTracker({ faults: { getTask: 'the tracker is down', listTasks: 'timed out' } })
     const one = await tracker.getTask('memory-1').catch((e: unknown) => e)

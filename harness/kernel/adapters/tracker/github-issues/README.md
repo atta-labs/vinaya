@@ -53,7 +53,8 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write<RestMilestone>('POST', -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write<RestMilestone>('PATCH', -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write('DELETE', `${base}/milestones/ -->
-- `getGroup` reads a milestone by number. `createGroup`, `updateGroup` and `deleteGroup` send milestone `POST`, `PATCH` and `DELETE` requests. An empty update reads the milestone. GitHub clears the milestone from the associated Issues when it is deleted.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:milestones?state=all&per_page=1 -->
+- `getGroup` reads a milestone by number. After a `404` it checks that the milestone collection is readable before reporting absence. `createGroup`, `updateGroup` and `deleteGroup` send milestone `POST`, `PATCH` and `DELETE` requests. An empty update reads the milestone. GitHub clears the milestone from the associated Issues when it is deleted.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:open: issues(states: OPEN) { totalCount } all: issues { totalCount } -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:label.name.startsWith(prefix) -->
 - `countTasksByLabel` pages a GraphQL label query and reads each label's open and total Issue counts. The API's label search also matches descriptions, so the adapter checks the actual name prefix. The Issue counts exclude pull requests.

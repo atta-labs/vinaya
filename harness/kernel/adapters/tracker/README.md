@@ -5,7 +5,7 @@ Adapters for task trackers. Belongs to the "Any Process, One Harness" project.
 - `tracker.ts` — the asynchronous tracker contract, stated in [`tracker.md`](tracker.md).
 - `memory-tracker.ts` — an in-memory tracker that implements the whole contract.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker-conformance.ts contains:export function runTrackerConformance( -->
-- `tracker-conformance.ts` — the shared adapter suite, including group lifecycle, task queries, label counts, label history and timestamps.
+- `tracker-conformance.ts` — the shared adapter suite, including group lifecycle, task queries, label counts, label history and task edits verified against a controlled clock.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/resolve-tracker.ts contains:return createGitHubTracker({ ...options, repository }) -->
 - `resolve-tracker.ts` — constructs the tracker for a named repository and forwards its request options.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/resolve-tracker.test.ts contains:keeps two repositories apart -->

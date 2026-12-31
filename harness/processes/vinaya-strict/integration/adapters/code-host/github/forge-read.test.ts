@@ -24,6 +24,7 @@ const BODY_BYTES = 5 * 1024
 const comments = Array.from({ length: COUNT }, (_, i) => ({
   body: `c${i}:`.padEnd(BODY_BYTES, 'x'),
   html_url: `https://example.test/issues/7#issuecomment-${i + 1}`,
+  created_at: '2026-10-18T09:00:00Z',
   user: { login: 'someone' }
 }))
 

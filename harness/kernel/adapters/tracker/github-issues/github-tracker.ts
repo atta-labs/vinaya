@@ -471,8 +471,11 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     try {
       return await getJson<RestMilestone>(`${base}/milestones/${number}`, `milestone ${number}`)
     } catch (err) {
-      if (isNotFound(err)) return null
-      throw err
+      if (!isNotFound(err)) throw err
+      // The collection uses the same permission and returns an empty list when readable.
+      const visible = await getJson<RestMilestone[]>(`${base}/milestones?state=all&per_page=1`, 'milestone access')
+      if (!Array.isArray(visible)) throw new Error('the response for milestone access is not a list', { cause: err })
+      return visible.find((row) => row.number === number) ?? null
     }
   }
 

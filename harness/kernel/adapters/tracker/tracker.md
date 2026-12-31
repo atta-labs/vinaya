@@ -11,7 +11,7 @@
 - **Absent is not failed.** `getTask(ref)` answers `null` for a task that does not exist. A call the tracker could not complete throws `TrackerError`, which carries the `operation` it names and its message. A call that hangs is a failed call. A failed read is never returned as an empty list, an empty string or `null`.
 - **Missing task on a write or a comment call.** `updateTask`, `listComments`, `postComment` and `editComment` throw `TrackerError` for a task that does not exist; `editComment` also throws it for a comment that does not exist.
 - **State.** A task is `open` or `closed`. A closed task may carry a close reason, `completed` or `not_planned`, else `null`. Reopening clears the reason.
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/memory-tracker.ts contains:if (task.group === group.title) task.group = null -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/memory-tracker.ts contains:moveGroupTasks(group.title, null) -->
 - **Group.** A task belongs to at most one group, named by the group's title. A group the tracker does not list is a `TrackerError` on `createTask` and `updateTask`. Renaming a group changes the title on its tasks. Deleting a group leaves its tasks in place and clears their group.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/tracker.ts contains:A phrase in the title, body or comments. Callers verify search hits. -->
 - **Phrase search.** Search is a hint. The tracker may miss recent comments or return candidates that need checking. Check a result against the task text and comments before acting on it.
@@ -65,7 +65,7 @@ A `LabelTaskCount` has the label `name` and counts `open` and `total`. A `LabelE
 ## What an adapter provides
 
 1. A `Tracker` that follows every rule above.
-2. A function that makes one, passed to `runTrackerConformance(name, makeTracker, options?)` in the adapter's own test. `options.absentRef` is a reference the tracker holds no task for. The cases use only the contract, so every adapter runs the same ones.
+2. A function that makes one, passed to `runTrackerConformance(name, makeWithClock, options?)` in the adapter's own test. The factory uses the supplied clock for task timestamps. `options.absentRef` is a reference the tracker holds no task for. The cases use only the contract, so every adapter runs the same ones.
 3. No import of a process or a role into the kernel.
 
 The in-memory tracker also takes a test-only `faults` option, keyed by operation, to make one operation reject with a `TrackerError`. It is no part of the contract and the conformance cases never use it.

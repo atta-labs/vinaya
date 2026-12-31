@@ -23,6 +23,8 @@ export type MemoryTrackerOptions = {
   groups?: Array<Pick<Group, 'title' | 'state'> & Partial<Pick<Group, 'description'>>>
   /** Labels the tracker starts with. */
   labels?: NewLabel[]
+  /** Clock used for task and comment timestamps. */
+  now?: () => string
   /**
    * Test-only fault injection: an operation named here rejects with a `TrackerError`
    * carrying this message. It is no part of the contract, and the conformance cases never use it.
@@ -47,7 +49,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
   let nextGroup = 1
   let nextTask = 1
   let nextComment = 1
-  const now = () => new Date().toISOString()
+  const now = options.now ?? (() => new Date().toISOString())
 
   const addGroup = (title: string, description: string | null, state: Group['state']): Group => {
     const ref = `memory-group-${nextGroup++}`
@@ -89,6 +91,14 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
   const checkTitle = (operation: TrackerOperation, title: string, ref?: GroupRef): void => {
     if ([...groups.values()].some((group) => group.title === title && group.ref !== ref)) {
       throw new TrackerError(operation, `group title already in use: ${title}`)
+    }
+  }
+  const moveGroupTasks = (from: string, to: string | null): void => {
+    const at = now()
+    for (const task of tasks.values()) {
+      if (task.group !== from) continue
+      task.group = to
+      task.updatedAt = at
     }
   }
 
@@ -244,7 +254,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
       const group = needGroup('updateGroup', ref)
       if (update.title !== undefined && update.title !== group.title) {
         checkTitle('updateGroup', update.title, ref)
-        for (const task of tasks.values()) if (task.group === group.title) task.group = update.title
+        moveGroupTasks(group.title, update.title)
         group.title = update.title
       }
       if (update.description !== undefined) group.description = update.description || null
@@ -254,7 +264,7 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
     async deleteGroup(ref) {
       guard('deleteGroup')
       const group = needGroup('deleteGroup', ref)
-      for (const task of tasks.values()) if (task.group === group.title) task.group = null
+      moveGroupTasks(group.title, null)
       groups.delete(ref)
     },
     async authenticatedUser() {
