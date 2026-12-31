@@ -132,6 +132,10 @@ test('a limit this computer changes shows both values, a bar and the note', asyn
   expect(row('reviewPolicy.codeReviewThreshold').querySelector('[data-slot="own-badge"]')).toBeNull()
   expect(text()).toContain('On this computer you use 1 value of your own')
   expect(text()).toContain('180 minutes, not the team’s 20 minutes')
+  const title = (section: string) => container.querySelector(`section[id="${section}"] > div`)!
+  expect(title('limits').querySelector('[data-slot="own-badge"]')!.textContent).toBe('1 is yours')
+  expect(title('limits').querySelector('button')!.getAttribute('aria-label')).toBe('About your own values in Limits')
+  expect(title('reviews').querySelector('[data-slot="own-badge"]')).toBeNull()
 })
 
 test('the note says when nothing is changed here, when the own file is refused, and what in it is ignored', async () => {

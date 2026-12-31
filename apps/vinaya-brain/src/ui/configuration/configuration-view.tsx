@@ -12,13 +12,15 @@ import {
   Text,
   useBarIsAway
 } from '@vinaya/ui'
-import { Menu } from 'lucide-react'
+import { Info, Menu } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ConfigurationAnswer } from '@/lib/configuration/answer'
-import { CONFIGURATION_PARTS, type ConfigurationPart } from '@/lib/configuration/settings'
+import { CONFIGURATION_PARTS, type ConfigurationPart, type SettingSection } from '@/lib/configuration/settings'
 import { ConfigurationNote } from './configuration-note'
 import { PART_ICONS } from './icons'
 import { type About, InfoDialog } from './info-dialog'
+import { OwnBadge } from './own-badge'
+import { OwnDialog } from './own-dialog'
 import { rowId, SettingRow } from './setting-row'
 import { PageRail, PartTabs, SectionsNav, SettingsNav } from './settings-nav'
 import { useNear } from './use-near'
@@ -67,6 +69,7 @@ export function ConfigurationView({
 }) {
   const [about, setAbout] = useState<About | null>(null)
   const [menu, setMenu] = useState(false)
+  const [own, setOwn] = useState<SettingSection | null>(null)
   const wanted = useRef<string | null>(null)
   const ids = useMemo(() => part.sections.flatMap((section) => section.settings.map((setting) => setting.id)), [part])
   const [near, hold] = useNear(ids)
@@ -151,29 +154,48 @@ export function ConfigurationView({
               {part.does}
             </Text>
             <ConfigurationNote answer={answer} onPick={pickOwn} />
-            {part.sections.map((each) => (
-              <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-4 pt-14'>
-                <Heading level={2} variant='docSection' tone='foreground' id={`${each.id}-title`} className='m-0'>
-                  {each.title}
-                </Heading>
-                <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
-                  {each.line}
-                </Text>
-                <ul className='mt-3 mb-0 list-none p-0'>
-                  {each.settings.map((setting) => {
-                    const reading = answer.readings[setting.id]
-                    return (
-                      <SettingRow
-                        key={setting.id}
-                        setting={setting}
-                        reading={reading}
-                        onAbout={() => setAbout({ setting, section: each.id, reading })}
-                      />
-                    )
-                  })}
-                </ul>
-              </section>
-            ))}
+            {part.sections.map((each) => {
+              const mine = each.settings.filter((setting) => marks.has(setting.id)).length
+              return (
+                <section key={each.id} id={each.id} aria-labelledby={`${each.id}-title`} className='scroll-mt-4 pt-14'>
+                  <div className='flex flex-wrap items-center gap-x-3'>
+                    <Heading level={2} variant='docSection' tone='foreground' id={`${each.id}-title`} className='m-0'>
+                      {each.title}
+                    </Heading>
+                    {mine > 0 && (
+                      <span className='flex items-center'>
+                        <OwnBadge mine count={mine} />
+                        <Button
+                          variant='ghost'
+                          size='icon'
+                          aria-label={`About your own values in ${each.title}`}
+                          onClick={() => setOwn(each)}
+                          className='-my-3 shrink-0 text-muted-foreground max-lg:size-11'
+                        >
+                          <Info aria-hidden />
+                        </Button>
+                      </span>
+                    )}
+                  </div>
+                  <Text as='p' size='md' tone='muted' className='mt-1 mb-0'>
+                    {each.line}
+                  </Text>
+                  <ul className='mt-3 mb-0 list-none p-0'>
+                    {each.settings.map((setting) => {
+                      const reading = answer.readings[setting.id]
+                      return (
+                        <SettingRow
+                          key={setting.id}
+                          setting={setting}
+                          reading={reading}
+                          onAbout={() => setAbout({ setting, section: each.id, reading })}
+                        />
+                      )
+                    })}
+                  </ul>
+                </section>
+              )
+            })}
           </div>
         </div>
         <div
@@ -186,6 +208,16 @@ export function ConfigurationView({
         </div>
       </div>
       <InfoDialog about={about} onClose={() => setAbout(null)} />
+      <OwnDialog
+        section={own}
+        readings={answer.readings}
+        onClose={() => setOwn(null)}
+        onPick={(setting) => {
+          setOwn(null)
+          // the page scrolls only once the window has let go of it
+          setTimeout(() => pick(setting, rowId(setting)), 350)
+        }}
+      />
     </div>
   )
 }
