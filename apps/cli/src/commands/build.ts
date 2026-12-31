@@ -5,8 +5,6 @@ import { parseArgs, promisify } from 'node:util'
 import { detectGitRepo, type RepoInfo } from '@harness/kernel/connectors/git/detect.js'
 import { inspectGitHook, isGitHook, managedBlockEncoding, resolveManagedBlockPath } from '@harness/kernel/gates/ops.js'
 import { REVIEW_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
-import { CONFIG_PATH } from '@harness/workflow/integration/artifacts.js'
-import { VinayaConfigSchema } from '@harness/workflow/integration/config/compose.js'
 import { type BunCheck, refusedWithoutBun } from '../lib/require-bun.js'
 
 /** The longest the reading of the review gate's trigger may delay a start. */
@@ -64,7 +62,7 @@ async function gateWarning(
  * True only for a hook that is not there, or a shell script without Vinaya's part. A hook that cannot be read, one in
  * another language and one with unclear marker lines are doctor's matter: `vinaya upgrade` does not repair them.
  */
-function hookLostItsPart(repoRoot: string, block: { path: string; marker: string; comment: 'hash' | 'html' }): boolean {
+function hookLostItsPart(repoRoot: string, block: HookBlock): boolean {
   try {
     const file = resolveManagedBlockPath(repoRoot, block.path)
     const content = readFileSync(file, managedBlockEncoding(block.marker, block.comment))
@@ -75,11 +73,27 @@ function hookLostItsPart(repoRoot: string, block: { path: string; marker: string
   }
 }
 
+type HookBlock = { path: string; marker: string; comment: 'hash' }
+
+/** The git hooks `vinaya.config.json` records as installed. Throws when the file cannot be read as JSON. */
+function recordedGitHooks(repoRoot: string): HookBlock[] {
+  const config = JSON.parse(readFileSync(join(repoRoot, 'vinaya.config.json'), 'utf8')) as {
+    managed?: { blocks?: unknown }
+  }
+  const blocks: unknown = config.managed?.blocks
+  if (!Array.isArray(blocks)) return []
+  return (blocks as Partial<HookBlock>[]).filter(
+    (block): block is HookBlock =>
+      typeof block?.path === 'string' &&
+      typeof block.marker === 'string' &&
+      block.comment === 'hash' &&
+      isGitHook(block.marker, block.comment)
+  )
+}
+
 /** The warning naming each git hook the installation recorded that no longer runs Vinaya's checks. Reads files only. */
 function lostHooksWarning(repoRoot: string): string | null {
-  const config = VinayaConfigSchema.safeParse(JSON.parse(readFileSync(join(repoRoot, CONFIG_PATH), 'utf8')))
-  const blocks = config.success ? (config.data.managed?.blocks ?? []) : []
-  const lost = blocks.filter((block) => isGitHook(block.marker, block.comment) && hookLostItsPart(repoRoot, block))
+  const lost = recordedGitHooks(repoRoot).filter((block) => hookLostItsPart(repoRoot, block))
   if (lost.length === 0) return null
   return (
     `Warning: Vinaya's part is gone from ${[...new Set(lost.map((block) => block.path))].join(', ')}, so commits or ` +
