@@ -26,6 +26,7 @@ export const SCENARIOS = [
   'the controller dies after a merge and before the next dispatch and the restart dispatches once',
   'a paused task does not block an unrelated ready task',
   'factory mode off stops at ready to merge',
+  'a listed change waits for a person while the batch continues',
   'a send-back after approval blocks the merge'
 ] as const
 
@@ -177,7 +178,7 @@ function world(batch: BatchRecord) {
     isReleasePr: () => false,
     merge: async (pr, head) => {
       merges.push({ pr, head })
-      forge.set('1', merged(pr))
+      for (const [id, reading] of forge) if (reading.openPullRequest === pr) forge.set(id, merged(pr))
     },
     recordWrite: (write) => {
       writes.push(write)
@@ -200,7 +201,7 @@ function world(batch: BatchRecord) {
       now: () => new Date('2026-12-15T00:00:00.000Z'),
       ...overrides
     })
-  return { forge, runs, launches, merges, writes, live, mergeState, process }
+  return { forge, runs, launches, merges, writes, live, mergeState, mergeDeps, process }
 }
 
 const kinds = (decisions: readonly { id: string; disposition: { kind: string } }[]) =>
@@ -362,6 +363,41 @@ describe('batch fault scenarios', () => {
     const after = await controller.tick()
     expect(after.dispatched.map(({ task }) => task)).toEqual(['2'])
     expect(w.merges).toEqual([])
+  })
+
+  scenario('a listed change waits for a person while the batch continues', async () => {
+    const batch = makeBatch([{ id: '1' }, { id: '2' }, { id: '3', dependsOn: ['#101'] }], 2)
+    const w = world(batch)
+    w.runs.set('1', PUBLISHED)
+    w.runs.set('2', PUBLISHED)
+    w.forge.set('1', open(11))
+    w.forge.set('2', open(12))
+    const controller = w.process(true, {
+      merge: (task, pr) =>
+        stepMerge(
+          {
+            ...w.mergeDeps,
+            readReading: () => cleanReading({ branch: `task/${tranche}/${task.id}`, baseRef: 'main' }),
+            readRiskyChanges: () => [{ name: 'Billing', paths: ['payments'], person: 'octocat' }],
+            readChangedFiles: () => ({
+              baseOid: HEAD,
+              files: task.id === '1' ? ['payments/charge.ts'] : ['invoice.ts']
+            }),
+            readPrBase: () => ({ ref: 'main', oid: HEAD })
+          },
+          tranche,
+          task,
+          pr
+        )
+    })
+    const tick = await controller.tick()
+    expect(tick.merges[0]?.outcome).toMatchObject({ kind: 'ready_to_merge', riskyTouches: [{ name: 'Billing' }] })
+    expect(w.merges).toEqual([{ pr: 12, head: HEAD }])
+    expect(w.launches).toEqual([])
+    expect((await controller.tick()).merges[0]?.outcome.kind).toBe('ready_to_merge')
+    w.forge.set('1', merged(11))
+    expect((await controller.tick()).dispatched.map(({ task }) => task)).toEqual(['3'])
+    expect(w.merges).toEqual([{ pr: 12, head: HEAD }])
   })
 
   scenario('a send-back after approval blocks the merge', async () => {

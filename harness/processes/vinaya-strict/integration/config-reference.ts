@@ -1084,6 +1084,15 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "factoryMode": true }`
   },
   {
+    key: 'riskyChanges',
+    type: 'array of { name, paths, person } (optional)',
+    semantics: [
+      'With factory mode on, a pull request touching a listed path waits for a person to merge. Each entry names a part, one or more repository-relative paths and the GitHub login to ask. Files, folders, and patterns with `*` within a path segment or `**` across segments are supported.',
+      'Read from the default branch only. When the list has entries, changes to `vinaya.config.json` wait for the people on the list. GitHub merge permissions stay the same. `vinaya doctor` warns about paths matching no tracked file.'
+    ],
+    example: `{ "riskyChanges": [{ "name": "Payments", "paths": ["src/payments/"], "person": "octocat" }] }`
+  },
+  {
     key: 'scopeBoundary',
     type: '"refuse" | "record" (optional)',
     semantics: [
