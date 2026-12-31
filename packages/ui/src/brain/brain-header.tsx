@@ -9,6 +9,7 @@ import {
   DialogContent,
   DialogTrigger,
   LiveMark,
+  type LiveMarkSignal,
   Text,
   VinayaBrainIcon
 } from '../components'
@@ -43,6 +44,16 @@ export type BrainHeaderProps = Omit<BrainAboutProps, 'workflows'> & {
   pulse: Pulse
   /** Longer words for the hover title alone, such as an age that moves every second; by default, the pulse's words. */
   pulseTitle?: string
+}
+
+/** The hexagon's signal for each standing of the reading; one still being made out is a plain outline. */
+const SIGNAL: Record<Pulse['tone'], LiveMarkSignal> = {
+  live: 'live',
+  updating: 'updating',
+  quiet: 'quiet',
+  working: 'unknown',
+  idle: 'unknown',
+  down: 'down'
 }
 
 /** The word beside the hexagon: the pulse's own words, without the time they carry. */
@@ -145,7 +156,13 @@ export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text,
             data-board-field='pulse'
             data-pulse={pulse.tone}
           >
-            <LiveMark signal={pulse.tone === 'live' ? 'live' : 'quiet'} animated={animated} />
+            {/* on the corner of a narrow Settings there is room for one hexagon only */}
+            <span className='flex lg:hidden'>
+              <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} />
+            </span>
+            <span className='hidden lg:flex'>
+              <LiveMark signal={SIGNAL[pulse.tone]} animated={animated} wide />
+            </span>
             <Text as='span' size='sm' tone='muted' aria-hidden className='hidden lg:inline'>
               {pulseWord(pulse)}
             </Text>
