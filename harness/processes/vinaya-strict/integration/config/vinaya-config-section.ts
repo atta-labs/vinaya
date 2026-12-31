@@ -1072,7 +1072,11 @@ export const LOCAL_CHOICE_KEYS = [
   'dispatch.agent',
   'batch.maxCapacity',
   'planning.reviewModel',
-  'planning.reviewRoundLimit'
+  'planning.reviewRoundLimit',
+  'dispatch.timeoutMs',
+  'dispatch.reviewerTimeoutMs',
+  'report.commandTimeoutMs',
+  'council.maxRuns'
 ] as const
 export type LocalChoiceKey = (typeof LOCAL_CHOICE_KEYS)[number]
 
@@ -1092,14 +1096,41 @@ export type LocalChoiceValues = {
   maxCapacity?: number
   reviewModel?: { claude?: string; codex?: string }
   reviewRoundLimit?: number
+  timeoutMs?: number
+  reviewerTimeoutMs?: number
+  commandTimeoutMs?: number
+  maxRuns?: number
 }
 
 /** The default branch's list of locked settings, or why it could not be read. */
 export type TeamList = { hardSettings: readonly string[] } | { unread: string }
 
+/** `council` is a kernel key, so its rule is said again here, with the words the team's file is refused with. */
+const COUNCIL_MAX_RUNS_RULE = 'council.maxRuns: must be a positive whole number'
+const councilMaxRunsSchema = z
+  .number({ invalid_type_error: COUNCIL_MAX_RUNS_RULE })
+  .int({ message: COUNCIL_MAX_RUNS_RULE })
+  .positive({ message: COUNCIL_MAX_RUNS_RULE })
+
 function localChoiceSchema(key: LocalChoiceKey): z.ZodTypeAny {
-  const { dispatch, batch, planning } = VINAYA_CONFIG_FRAGMENT
+  const { dispatch, batch, planning, report } = VINAYA_CONFIG_FRAGMENT
   if (key === 'dispatch.agent') return dispatch.unwrap().shape.agent.unwrap()
+  if (key === 'dispatch.timeoutMs') return dispatch.unwrap().shape.timeoutMs.unwrap()
+  if (key === 'dispatch.reviewerTimeoutMs') return dispatch.unwrap().shape.reviewerTimeoutMs.unwrap()
+  // The bound is a rule of the whole `report` group, so it is asked of the group.
+  if (key === 'report.commandTimeoutMs') {
+    const group = report.unwrap()
+    return group
+      .innerType()
+      .shape.commandTimeoutMs.unwrap()
+      .superRefine((commandTimeoutMs, ctx) => {
+        const checked = group.safeParse({ commandTimeoutMs })
+        for (const issue of checked.success ? [] : checked.error.issues) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message })
+        }
+      })
+  }
+  if (key === 'council.maxRuns') return councilMaxRunsSchema
   if (key === 'batch.maxCapacity') return batch.unwrap().shape.maxCapacity.unwrap()
   if (key === 'planning.reviewModel') return planning.unwrap().shape.reviewModel.unwrap()
   return planning.unwrap().shape.reviewRoundLimit.unwrap()

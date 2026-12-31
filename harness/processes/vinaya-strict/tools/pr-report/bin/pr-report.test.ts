@@ -496,6 +496,26 @@ describe('resolveCommandTimeoutMs (issue-545, O5)', () => {
     }
   })
 
+  it('a report written outside a run keeps the team’s time with a personal file present', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pr-report-timeout-personal-'))
+    execFileSync('git', ['init', '-q'], { cwd: dir })
+    writeFileSync(join(dir, 'vinaya.config.json'), JSON.stringify({ report: { commandTimeoutMs: 50 } }))
+    writeFileSync(join(dir, 'vinaya.config.local.json'), JSON.stringify({ report: { commandTimeoutMs: 600_000 } }))
+    const saved = { VINAYA_ROLE: process.env.VINAYA_ROLE, GITHUB_ACTIONS: process.env.GITHUB_ACTIONS }
+    delete process.env.VINAYA_ROLE
+    delete process.env.GITHUB_ACTIONS
+    const cwd = process.cwd()
+    process.chdir(dir)
+    try {
+      expect(resolveCommandTimeoutMs()).toBe(50)
+      expect((await runAgentCommand('sleep 5')).output).toBe('timeout (budget 50ms)')
+    } finally {
+      process.chdir(cwd)
+      for (const [name, value] of Object.entries(saved)) if (value !== undefined) process.env[name] = value
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('runAgentCommand with no explicit timeoutMs picks up the config-resolved budget', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pr-report-timeout-wired-'))
     writeFileSync(join(dir, 'vinaya.config.json'), JSON.stringify({ report: { commandTimeoutMs: 50 } }))

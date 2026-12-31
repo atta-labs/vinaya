@@ -518,8 +518,13 @@ export function withPersonalSettings(
   const own = resolveLocalChoices(keys, () => teamListOnce(options.readTeam ?? readTeamForChoices), options.folder)
   if (!own) return config
   const { agent, maxCapacity, reviewModel, reviewRoundLimit } = own
+  const { timeoutMs, reviewerTimeoutMs, commandTimeoutMs, maxRuns } = own
   const result = { ...config } as VinayaConfig
   if (agent !== undefined) result.dispatch = { ...result.dispatch, agent }
+  if (timeoutMs !== undefined) result.dispatch = { ...result.dispatch, timeoutMs }
+  if (reviewerTimeoutMs !== undefined) result.dispatch = { ...result.dispatch, reviewerTimeoutMs }
+  if (commandTimeoutMs !== undefined) result.report = { ...result.report, commandTimeoutMs }
+  if (maxRuns !== undefined) result.council = { ...result.council, maxRuns }
   if (maxCapacity !== undefined) result.batch = { ...result.batch, maxCapacity }
   if (reviewModel !== undefined || reviewRoundLimit !== undefined) {
     result.planning = {

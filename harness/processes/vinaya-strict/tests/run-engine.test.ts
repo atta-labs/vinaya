@@ -6,7 +6,7 @@ import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
 import { engineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
 import { createV2Actions } from '../loops/dev-review/v2/v2-actions'
 import { fixtureGit } from './inner-repository-fixture'
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import {
   agentTurnsOf,
@@ -135,6 +135,8 @@ import {
   rerunsSpent,
   type RerunIntent
 } from '../executing/actions'
+import * as executingActions from '../executing/actions'
+import * as operatingSystem from 'node:os'
 import { initialLoopState } from '../tools/dev-review-policy/types'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { parse as parseYaml } from 'yaml'
@@ -254,6 +256,7 @@ import {
   type NextInvestigationStart
 } from '../bin/run-engine'
 import { cliEntryFor } from '../tools/programs'
+import { resetRuntimeDirCache } from '@harness/kernel/run-paths'
 
 test('a replacement child uses the startup rate-limit exit only when its supervisor advertises it', async () => {
   const olderSupervisor = { [ENGINE_CHILD_ENV]: '1' }
@@ -8051,4 +8054,92 @@ describe("the project's lessons reach the Developer", () => {
     expect(run.prompts[0]).not.toContain("The project's lessons")
     expect(run.log).toEqual([])
   })
+})
+
+describe("the agents' times of a run as it is put together", () => {
+  const team = { timeoutMs: 1_000_000, reviewerTimeoutMs: 200_000 }
+  const own = { timeoutMs: 3_000_000, reviewerTimeoutMs: 400_000 }
+
+  /**
+   * Starts task 7 through the runner's own entry, from a checkout whose team file sets `team` and whose personal file
+   * holds `personal`, and gives back the launch ceilings the agent starters get from the run it put together. The
+   * personal file is changed after the run is put together and before the starters are made.
+   */
+  async function startersOf(kind: 'live' | 'shadow', personal: object | null): Promise<(number | undefined)[]> {
+    const root = realpathSync(fixtureDir('engine-times-'))
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root, stdio: 'pipe' })
+    git('init', '-q')
+    git('remote', 'add', 'origin', 'https://github.com/o/r.git')
+    const config = JSON.stringify({ dispatch: team })
+    writeFileSync(join(root, 'vinaya.config.json'), config)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'base')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    const file = join(root, 'vinaya.config.local.json')
+    if (personal !== null) writeFileSync(file, JSON.stringify(personal))
+    const bin = fixtureDir('engine-times-gh-')
+    const content = Buffer.from(config).toString('base64')
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\ncase "$*" in *contents/vinaya.config.json*) echo '${content}';; *"issue view"*) echo '{"labels":[],"title":"A task","body":""}';; *) exit 1;; esac\n`,
+      { mode: 0o755 }
+    )
+    const env = { ...process.env }
+    const cwd = process.cwd()
+    let put: EngineRunOptions | undefined
+    // A live start records its runtime folder under the home folder, so the test gives it one of its own.
+    const home = spyOn(operatingSystem, 'homedir').mockReturnValue(fixtureDir('engine-times-home-'))
+    try {
+      for (const name of ['VINAYA_ROLE', 'GITHUB_ACTIONS', 'GITHUB_REPOSITORY']) delete process.env[name]
+      Object.assign(process.env, {
+        PATH: `${bin}:${env.PATH ?? ''}`,
+        VINAYA_RUNTIME_DIR: fixtureDir('engine-times-runtime-')
+      })
+      // A live version-2 run is put together by the child its supervisor starts; a shadow run by the start itself.
+      if (kind === 'live') process.env[ENGINE_CHILD_ENV] = '1'
+      else delete process.env[ENGINE_CHILD_ENV]
+      process.chdir(root)
+      const argv = ['--task', '7', '--agent', 'claude']
+      await main(kind === 'live' ? argv : [...argv, '--shadow', fixtureDir('engine-times-shadow-')], {
+        env: {},
+        platform: 'linux',
+        readTaskHold: () => null,
+        runEngine: async (options) => {
+          put = options
+          return { exitCode: 0, tracePath: join(root, 'no-trace.json'), outcome: null }
+        }
+      })
+      if (personal !== null) writeFileSync(file, JSON.stringify({ dispatch: { timeoutMs: 7, reviewerTimeoutMs: 7 } }))
+      const made: (number | undefined)[] = []
+      const real = executingActions.createRoleLaunchers
+      const spy = spyOn(executingActions, 'createRoleLaunchers').mockImplementation((options) => {
+        const launchers = real(options)
+        made.push(...['developer', 'code-reviewer', 'security-reviewer'].map((role) => launchers[role]?.timeoutMs))
+        return launchers
+      })
+      try {
+        await runEngine({ ...stubRun().options, lifecycle: { dispatchConfig: put?.lifecycle?.dispatchConfig } })
+      } finally {
+        spy.mockRestore()
+      }
+      return made.slice(0, 3)
+    } finally {
+      home.mockRestore()
+      process.chdir(cwd)
+      for (const name of Object.keys(process.env)) if (!(name in env)) delete process.env[name]
+      Object.assign(process.env, env)
+      resetRuntimeDirCache()
+    }
+  }
+
+  for (const kind of ['live', 'shadow'] as const) {
+    test(`a ${kind} run's starters carry the personal times, and keep them when the file changes`, async () => {
+      expect(await startersOf(kind, { dispatch: own })).toEqual([3_000_000, 400_000, 400_000])
+    })
+
+    test(`a ${kind} run's starters carry the team's times without a personal file`, async () => {
+      expect(await startersOf(kind, null)).toEqual([1_000_000, 200_000, 200_000])
+    })
+  }
 })

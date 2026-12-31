@@ -717,7 +717,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'dispatch.timeoutMs',
     type: 'number (optional, positive integer)',
     semantics: [
-      'The wall-time ceiling for a Developer dispatch. Absent defaults to four hours (14400000ms). When it elapses, `dispatchRole` sends `SIGTERM`, then `SIGKILL` after the configured grace window if the child has not exited.'
+      'The wall-time ceiling for a Developer dispatch. Absent defaults to four hours (14400000ms). When it elapses, `dispatchRole` sends `SIGTERM`, then `SIGKILL` after the configured grace window if the child has not exited.',
+      '`vinaya.config.local.json` can set it for the task runs started on one computer, unless `hardSettings` locks it. A single agent started outside a task run keeps the value of this file.'
     ],
     example: `{ "dispatch": { "timeoutMs": 1800000 } }`
   },
@@ -725,7 +726,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'dispatch.reviewerTimeoutMs',
     type: 'number (optional, positive integer)',
     semantics: [
-      'The wall-time ceiling for code-reviewer and security dispatches, regardless of agent vendor. Absent defaults to twenty minutes (1200000ms). When it elapses, `dispatchRole` uses the same SIGTERM-then-SIGKILL escalation as every other dispatch.'
+      'The wall-time ceiling for code-reviewer and security dispatches, regardless of agent vendor. Absent defaults to twenty minutes (1200000ms). When it elapses, `dispatchRole` uses the same SIGTERM-then-SIGKILL escalation as every other dispatch.',
+      '`vinaya.config.local.json` can set it for the task runs started on one computer, unless `hardSettings` locks it. A single agent started outside a task run keeps the value of this file.'
     ],
     example: `{ "dispatch": { "reviewerTimeoutMs": 900000 } }`
   },
@@ -815,7 +817,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'vinaya.config.local.json',
     type: 'file (optional, gitignored, primary checkout root)',
     semantics: [
-      "A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit, unless `hardSettings` locks the setting. It may also set `planning.autoApprove` or `factoryMode` to `false`, which only adds a stop (below). It may also choose `dispatch.agent`, `batch.maxCapacity`, `planning.reviewModel` and `planning.reviewRoundLimit`, each validated as in this file and read only where a person starts something; a session with a role, a CI job and a linked worktree use the team's agent and capacity, and the two plan review settings count there too. Every other key in it is ignored with one warning naming the ignored keys; a bad value that counts refuses rather than falling back.",
+      "A local, uncommitted file that overrides `reviewPolicy.maxRounds`, `reviewPolicy.maxTaskMinutes` and `reviewPolicy.readyPushTimeoutMinutes` for runs on this machine, with no commit, unless `hardSettings` locks the setting. It may also set `planning.autoApprove` or `factoryMode` to `false`, which only adds a stop (below). It may also choose `dispatch.agent`, `batch.maxCapacity`, `planning.reviewModel`, `planning.reviewRoundLimit`, `dispatch.timeoutMs`, `dispatch.reviewerTimeoutMs`, `report.commandTimeoutMs` and `council.maxRuns`, each validated as in this file and read only where a person starts something; a session with a role, a CI job and a linked worktree use the team's values of all of them but the two plan review settings, which count there too. Every other key in it is ignored with one warning naming the ignored keys; a bad value that counts refuses rather than falling back.",
       '`planning.autoApprove: false` and `factoryMode: false` hold wherever a command runs on this computer, a linked worktree and a process with `VINAYA_ROLE` set included, and are read again at each step. `true` changes nothing and one line says so. A file that cannot be read, is no valid JSON, is a link or is tracked by git counts as both stops, except for a setting `hardSettings` locks. A repository with no primary checkout (bare, or a separate git folder) has no such file.',
       "Applied in exactly one place, the loop's review-policy resolver, from the primary checkout's root (never the working directory). The review thresholds and the merge gate stay on the default branch's policy.",
       'A limit is never honoured by a process with `VINAYA_ROLE` set, a CI job, a process inside a linked worktree, when git tracks the file, or when the file is a symlink. A linked worktree and a tracked file are each named in one line; an agent session and a CI job stay silent. `vinaya doctor` lists each value in use and each one not used, with its reason.'
@@ -1063,7 +1065,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'report.commandTimeoutMs',
     type: 'number (optional)',
     semantics: [
-      'The wall-time budget, in milliseconds, for each `[agent]` Test Plan command the evidence runner executes. Defaults to `900000` (15 minutes), capped at `3600000` (1 hour) — a config load refuses a value above the cap. A command that exceeds it is recorded in `VINAYA:EVIDENCE` as `timeout` alongside the budget it exceeded, never silently dropped — raising this key up to the cap is the sanctioned way to give a genuinely slow command more room; the runner never reads a bigger number from anywhere else.'
+      'The wall-time budget, in milliseconds, for each `[agent]` Test Plan command the evidence runner executes. Defaults to `900000` (15 minutes), capped at `3600000` (1 hour) — a config load refuses a value above the cap. A command that exceeds it is recorded in `VINAYA:EVIDENCE` as `timeout` alongside the budget it exceeded, never silently dropped — raising this key up to the cap is the sanctioned way to give a genuinely slow command more room; the runner never reads a bigger number from anywhere else.',
+      '`vinaya.config.local.json` can set it for one computer, under the same cap, unless `hardSettings` locks it: it counts for the test commands a task run starts itself, never for a report `vinaya-pr` writes on its own.'
     ],
     example: `{ "report": { "commandTimeoutMs": 1800000 } }`
   },
@@ -1210,6 +1213,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     type: 'object (optional)',
     semantics: [
       'The `council` key sets how many runs one investigation reads and turns on `vinaya council next` and `vinaya council advise`. `maxRuns` is the most runs, newest first, whose Log records one investigation hands to the agent; it must be a positive whole number (20 when absent). Zero, a fraction, a negative number or text is refused when the configuration loads, naming the field.',
+      '`vinaya.config.local.json` can set `maxRuns` for the investigations started on one computer, unless `hardSettings` locks it.',
       '`maxRuns` is read from the working tree by the commands, which only read and never write the configuration.',
       '`automatic` turns `vinaya council next` on; without it that command starts no session. All five fields are required and no other is taken; a configuration that breaks this is refused, naming the field. `agent` is `claude` or `codex`. `model` is the model the session runs, required so that no start runs on a default of the vendor. `merges` is how many tasks must have merged since the last start for an investigation to be due, a whole number of at least 1. `minutes` is the lost time that makes one due earlier, and the least a picked finding must have lost, a whole number of at least 10, since a smaller loss is left out of the findings. `perDay` is the most investigations the command starts in any 24 hours, a whole number of at least 1.',
       "`automatic` is read from the default branch's configuration only, never the working tree, because it spends the person's subscription.",

@@ -14,6 +14,7 @@ import {
   readPlanAutoApprove,
   resolveLocalPacingOverride,
   type VinayaConfig,
+  VinayaConfigSchema,
   withPersonalSettings
 } from './compose.js'
 import { reviewPolicyForLoop } from '../../loops/dev-review/driver/developer-dispatch.js'
@@ -462,7 +463,11 @@ const choices = [
     bad: { claude: ' ' },
     limit: false
   },
-  { key: 'planning.reviewRoundLimit', team: 2, own: 5, bad: 1.5, limit: false }
+  { key: 'planning.reviewRoundLimit', team: 2, own: 5, bad: 1.5, limit: false },
+  { key: 'dispatch.timeoutMs', team: 1000, own: 2000, bad: 0, limit: true },
+  { key: 'dispatch.reviewerTimeoutMs', team: 1000, own: 2000, bad: '900', limit: true },
+  { key: 'report.commandTimeoutMs', team: 1000, own: 3_600_000, bad: 3_600_001, limit: true },
+  { key: 'council.maxRuns', team: 20, own: 2, bad: 2.5, limit: true }
 ] as const
 
 describe('the choices a personal file makes', () => {
@@ -492,6 +497,7 @@ describe('the choices a personal file makes', () => {
           expect(read([key.split('.')[0] as string])).toEqual(team)
         })
         expect(lines[0]).toContain(`${key}`)
+        expect(lines[0]).toContain('the team locked it')
         writeLocal(nest(key, bad))
         errorLines(() => expect(read([key])).toEqual(team))
       })
@@ -536,6 +542,42 @@ describe('the choices a personal file makes', () => {
       })
     })
   }
+
+  it("accepts and refuses the number of runs as the team's file does", () => {
+    for (const value of [1, 20, 0, -1, 2.5, '3', null]) {
+      writeLocal({ council: { maxRuns: value } })
+      const team = VinayaConfigSchema.safeParse({ council: { maxRuns: value } })
+      const own = () => withPersonalSettings(null, ['council.maxRuns'], { folder: root, readTeam: () => null })
+      if (team.success) expect(own()?.council?.maxRuns).toBe(value as number)
+      else expect(own).toThrow(team.error.issues[0]?.message as string)
+    }
+  })
+
+  it('refuses a command time above one hour with the rule of the team’s file', () => {
+    writeLocal({ report: { commandTimeoutMs: 3_600_001 } })
+    expect(() =>
+      withPersonalSettings(null, ['report.commandTimeoutMs'], { folder: root, readTeam: () => null })
+    ).toThrow('report.commandTimeoutMs is not valid (must be at most 3600000 (1 hour))')
+  })
+
+  it('has vinaya doctor list the times and the number of runs in use', async () => {
+    writeLocal({
+      dispatch: { timeoutMs: 2000, reviewerTimeoutMs: 3000 },
+      report: { commandTimeoutMs: 4000 },
+      council: { maxRuns: 5 }
+    })
+    const read = async () => ({ kind: 'config' as const, config: {} as VinayaConfig })
+    const message = (await diagnoseLocalOverride(root, read))[0]?.message
+    for (const line of [
+      'dispatch.timeoutMs=2000',
+      'dispatch.reviewerTimeoutMs=3000',
+      'report.commandTimeoutMs=4000',
+      'council.maxRuns=5'
+    ]) {
+      expect(message).toContain(line)
+    }
+    expect(message).toContain('Not used: nothing.')
+  })
 
   it('asks for the team’s list only when the file names a setting, and once a process', () => {
     let asked = 0

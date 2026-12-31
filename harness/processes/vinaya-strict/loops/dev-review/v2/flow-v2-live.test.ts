@@ -81,7 +81,7 @@ import {
   stagedPullRequestStore,
   withV2DevTools
 } from './flow-v2-live'
-import { runRoundTestsStep, type V2Functions } from './v2-actions'
+import { runLocalChecks, runRoundTestsStep, type V2Functions } from './v2-actions'
 import type { TaskInput } from '@harness/workflow/executing/actions'
 import { acquireRoundTestLock, ROUND_TEST_FILE_CONCURRENCY } from './round-test-lock'
 import { runWaitPath } from '../run-control/run-wait'
@@ -4963,3 +4963,110 @@ for (const agent of ['claude', 'codex'] as const) {
     })
   })
 }
+
+describe('the personal time of one test command inside a run', () => {
+  const TEAM = 700_000
+  const OWN = 120_000
+
+  /** Runs `body` from a checkout whose team file sets `TEAM` and whose personal file, when given, sets `own`. */
+  async function fromCheckout(own: number | null, body: (dir: string) => Promise<void>): Promise<void> {
+    const dir = repo()
+    const config = JSON.stringify({ report: { commandTimeoutMs: TEAM } })
+    writeFileSync(join(dir, 'vinaya.config.json'), config)
+    // The worktree has to be clean for the ready step, so the personal file is ignored as in a real checkout.
+    writeFileSync(join(dir, '.gitignore'), 'vinaya.config.local.json\nsample.test.ts\n')
+    execFileSync('git', ['add', '-A'], { cwd: dir })
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'config'], { cwd: dir })
+    if (own !== null)
+      writeFileSync(join(dir, 'vinaya.config.local.json'), JSON.stringify({ report: { commandTimeoutMs: own } }))
+    const bin = fixtureDir('command-time-gh-')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${Buffer.from(config).toString('base64')}'\n`, { mode: 0o755 })
+    const env = { ...process.env }
+    const cwd = process.cwd()
+    try {
+      delete process.env.VINAYA_ROLE
+      delete process.env.GITHUB_ACTIONS
+      Object.assign(process.env, { PATH: `${bin}:${env.PATH ?? ''}`, GITHUB_REPOSITORY: 'o/r' })
+      process.chdir(dir)
+      await body(dir)
+    } finally {
+      process.chdir(cwd)
+      for (const name of Object.keys(process.env)) if (!(name in env)) delete process.env[name]
+      Object.assign(process.env, env)
+    }
+  }
+
+  /** The limit the ready step's own command run is given, with `left` milliseconds left of the step. */
+  async function readyStepLimits(dir: string, left: number): Promise<number[]> {
+    const limits: number[] = []
+    // One command, and only its limit is read: whether it then passes is the supervision's own tests' concern.
+    await runExplicitCommandsLive({
+      worktreePath: dir,
+      head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim(),
+      branch: 'task/issue-1',
+      body: '',
+      commands: ['true'],
+      deadlineAt: 1_000 + left,
+      now: () => 1_000,
+      cache: { get: () => undefined, set: () => {} },
+      startDeadline: (_fire, ms) => {
+        limits.push(ms)
+        return () => {}
+      }
+    })
+    return limits
+  }
+
+  /** The limit the check of the named tests gives each test it runs. */
+  async function namedCheckLimits(dir: string): Promise<number[]> {
+    writeFileSync(join(dir, 'sample.test.ts'), '')
+    const limits: number[] = []
+    const task = {
+      bound: { protectedChangeRefusal: async () => null },
+      worktreePath: dir,
+      runtimeDir: fixtureDir('command-time-run-'),
+      issueNumber: 7,
+      branch: 'task/issue-1',
+      frozenBrief: () =>
+        "## 9. Test Plan\n\n```\nbun test sample.test.ts -t 'alpha' → ok (O1)\nbun test sample.test.ts -t 'beta' → ok (O2)\n```\n",
+      v2: {
+        stagedPullRequest: () => null,
+        runLocalChecks: () => ({ passed: true, output: '' }),
+        runNamedTest: (input: { timeoutMs: number }) => {
+          limits.push(input.timeoutMs)
+          return { status: 0, output: 'matched 0 tests' }
+        }
+      }
+    } as unknown as TaskInput
+    await runLocalChecks(task, { results: {} } as never)
+    return limits
+  }
+
+  test('the ready step gives each command the personal time, and the time left when that is smaller', async () => {
+    await fromCheckout(OWN, async (dir) => {
+      expect(await readyStepLimits(dir, 3_000_000)).toEqual([OWN])
+      expect(await readyStepLimits(dir, 5_000)).toEqual([5_000])
+    })
+  })
+
+  test('the check of the named tests gives each test the personal time', async () => {
+    await fromCheckout(OWN, async (dir) => {
+      expect(await namedCheckLimits(dir)).toEqual([OWN, OWN])
+    })
+  })
+
+  test('without a personal file both give the team’s time', async () => {
+    await fromCheckout(null, async (dir) => {
+      expect(await readyStepLimits(dir, 3_000_000)).toEqual([TEAM])
+      expect(await namedCheckLimits(dir)).toEqual([TEAM, TEAM])
+    })
+  })
+
+  test('a run keeps the personal time it first read when the file changes', async () => {
+    await fromCheckout(OWN, async (dir) => {
+      expect(await namedCheckLimits(dir)).toEqual([OWN, OWN])
+      writeFileSync(join(dir, 'vinaya.config.local.json'), JSON.stringify({ report: { commandTimeoutMs: 9 } }))
+      expect(await readyStepLimits(dir, 3_000_000)).toEqual([OWN])
+    })
+  })
+})

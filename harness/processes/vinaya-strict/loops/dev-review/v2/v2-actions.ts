@@ -54,7 +54,7 @@ import {
 import {
   agentCommandText,
   extractAgentCommandLines,
-  resolveCommandTimeoutMs
+  resolveRunCommandTimeoutMs
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
 import {
   filesNamedByLog,
@@ -742,7 +742,7 @@ function namedTestsMissing(task: TaskInput, fns: V2Functions): NamedTestLine[] {
   } catch {
     return []
   }
-  return missingNamedTests(brief, task.worktreePath, fns.runNamedTest ?? runNamedTest, resolveCommandTimeoutMs())
+  return missingNamedTests(brief, task.worktreePath, fns.runNamedTest ?? runNamedTest, resolveRunCommandTimeoutMs())
 }
 
 /** The newest red-check send-back the run recorded, or null. */
