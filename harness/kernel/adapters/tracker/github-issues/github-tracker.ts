@@ -164,6 +164,11 @@ function parseNumber(value: string): number | null {
   return /^[1-9]\d*$/.test(value) ? Number(value) : null
 }
 
+/** A group reference is any digit string, sent as written, so GitHub answers for it, `0` included. */
+function groupNumber(ref: string): string | null {
+  return /^\d+$/.test(ref) ? ref : null
+}
+
 function closeReasonOf(reason: string | null | undefined): TaskCloseReason | null {
   const lowered = reason?.toLowerCase()
   return lowered === 'completed' || lowered === 'not_planned' ? lowered : null
@@ -318,8 +323,8 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     return (out.trim() === '' ? null : JSON.parse(out)) as T
   }
 
-  /** Every row of a list endpoint, page by page, held under the read ceiling. */
-  const readPages = async <T>(path: string, subject: string): Promise<T[]> => {
+  /** Every row of a list endpoint, page by page until `enough`, held under the read ceiling. */
+  const readPages = async <T>(path: string, subject: string, enough?: (rows: T[]) => boolean): Promise<T[]> => {
     const rows: T[] = []
     let used = 0
     for (let page = 1; ; page++) {
@@ -333,7 +338,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       const batch = JSON.parse(out) as T[]
       if (!Array.isArray(batch)) throw new Error(`the response for ${subject} is not a list`)
       rows.push(...batch)
-      if (batch.length < PAGE_SIZE) return rows
+      if (batch.length < PAGE_SIZE || enough?.(rows)) return rows
     }
   }
 
@@ -467,15 +472,21 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
   const milestones = (): Promise<RestMilestone[]> =>
     readPages<RestMilestone>(`${base}/milestones?state=all`, 'the milestones')
 
-  const readMilestone = async (number: number): Promise<RestMilestone | null> => {
+  const readMilestone = async (number: string): Promise<RestMilestone | null> => {
     try {
       return await getJson<RestMilestone>(`${base}/milestones/${number}`, `milestone ${number}`)
     } catch (err) {
       if (!isNotFound(err)) throw err
       // The collection uses the same permission and returns an empty list when readable.
-      const visible = await getJson<RestMilestone[]>(`${base}/milestones?state=all&per_page=1`, 'milestone access')
+      const visible = await getJson<RestMilestone[]>(
+        `${base}/milestones?state=all&per_page=1`,
+        'milestone access'
+      ).catch((accessError: unknown) => {
+        throw new Error(describe(accessError), { cause: err })
+      })
       if (!Array.isArray(visible)) throw new Error('the response for milestone access is not a list', { cause: err })
-      return visible.find((row) => row.number === number) ?? null
+      // The first answer stands: the list only proves that access was not what the 404 meant.
+      return null
     }
   }
 
@@ -485,7 +496,11 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
     return found.number
   }
 
-  const searchIssues = async (query: TaskQuery, text: string): Promise<RestIssue[]> => {
+  const searchIssues = async (
+    query: TaskQuery,
+    text: string,
+    enough?: (rows: RestIssue[]) => boolean
+  ): Promise<RestIssue[]> => {
     // Keep user text inside a quoted phrase, separate from the search qualifiers.
     const quote = (value: string) => JSON.stringify(value)
     const terms = [`repo:${repository}`, 'is:issue', 'in:title,body,comments', quote(text)]
@@ -508,7 +523,8 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
         throw new Error('GitHub returned an incomplete Issue search')
       }
       for (const row of result.items) rows.set(row.number, row)
-      if (result.items.length < PAGE_SIZE || page * PAGE_SIZE >= result.total_count) return [...rows.values()]
+      const last = result.items.length < PAGE_SIZE || page * PAGE_SIZE >= result.total_count
+      if (last || enough?.([...rows.values()])) return [...rows.values()]
     }
   }
 
@@ -585,8 +601,21 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
       guarded('listTasks', async () => {
         const wanted = query.labels ?? []
         const state = query.state ?? 'open'
+        const matching = (found: RestIssue[]) =>
+          found
+            .filter((row) => !row.pull_request)
+            .map(toTask)
+            .filter((task) => state === 'all' || task.state === state)
+            .filter((task) => query.group === undefined || task.group === query.group)
+            // GitHub ignores case in label names, so a row it returned for `Demo` may carry `demo`.
+            .filter((task) => {
+              const carried = new Set(task.labels.map((name) => name.toLowerCase()))
+              return wanted.every((name) => carried.has(name.toLowerCase()))
+            })
+        const { limit } = query
+        const enough = limit === undefined ? undefined : (found: RestIssue[]) => matching(found).length >= limit
         const rows = async () => {
-          if (query.text) return searchIssues(query, query.text)
+          if (query.text) return searchIssues(query, query.text, enough)
           const params = [`state=${state}`]
           if (wanted.length > 0) params.push(`labels=${wanted.map(encodeURIComponent).join(',')}`)
           if (query.group !== undefined) {
@@ -594,14 +623,9 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
             if (!milestone) return []
             params.push(`milestone=${milestone.number}`)
           }
-          return readPages<RestIssue>(`${base}/issues?${params.join('&')}`, 'the Issues')
+          return readPages<RestIssue>(`${base}/issues?${params.join('&')}`, 'the Issues', enough)
         }
-        return (await rows())
-          .filter((row) => !row.pull_request)
-          .map(toTask)
-          .filter((task) => state === 'all' || task.state === state)
-          .filter((task) => query.group === undefined || task.group === query.group)
-          .filter((task) => wanted.every((name) => task.labels.includes(name)))
+        return matching(await rows()).slice(0, limit)
       }),
 
     createTask: (task: NewTask) =>
@@ -753,7 +777,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
 
     getGroup: (ref) =>
       guarded('getGroup', async () => {
-        const number = parseNumber(ref)
+        const number = groupNumber(ref)
         const row = number === null ? null : await readMilestone(number)
         return row === null ? null : toGroup(row)
       }),
@@ -772,7 +796,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
 
     updateGroup: (ref, update) =>
       guarded('updateGroup', async () => {
-        const number = parseNumber(ref)
+        const number = groupNumber(ref)
         if (number === null) throw new Error(`no group ${ref}`)
         const fields = groupFields(update)
         const row =
@@ -785,7 +809,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions): Tracker {
 
     deleteGroup: (ref) =>
       guarded('deleteGroup', async () => {
-        const number = parseNumber(ref)
+        const number = groupNumber(ref)
         if (number === null) throw new Error(`no group ${ref}`)
         await write('DELETE', `${base}/milestones/${number}`, [], `milestone ${number}`)
       }),

@@ -1,0 +1,27 @@
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
+
+/** Share the first construction for each repository and retry rejected attempts. */
+export function createRepositoryTracker(resolve = resolveRepo, make = resolveTracker) {
+  const trackers = new Map<string, Promise<Tracker>>()
+  return async (repository?: string): Promise<Tracker> => {
+    if (repository === undefined) {
+      const repo = await resolve()
+      if (repo === null) throw new Error('could not resolve this repository (`owner/name`) to reach its tracker.')
+      repository = `${repo.owner}/${repo.repo}`
+    }
+    const cached = trackers.get(repository)
+    if (cached !== undefined) return cached
+    const attempt = Promise.resolve(repository).then((name) => make(name))
+    trackers.set(repository, attempt)
+    try {
+      return await attempt
+    } catch (error) {
+      trackers.delete(repository)
+      throw error
+    }
+  }
+}
+
+export const repositoryTracker = createRepositoryTracker()

@@ -1,7 +1,11 @@
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
 import { expect, it } from 'bun:test'
 import { architectToolHandlers, type ArchitectOperations } from './architect-tools'
 import {
+  adoptMilestone,
+  createMilestone,
   deleteMilestone,
+  editMilestone,
   realMilestoneForge,
   type MilestoneForge
 } from '@harness/workflow/tools/milestone/milestone-operations'
@@ -47,45 +51,37 @@ it('each Architect tool passes input to its library operation and preserves the 
 
 for (const mode of ['missing', 'attached', 'empty'] as const) {
   it(`delete matches the real library for an ${mode} Milestone`, async () => {
-    const writes: string[][] = []
+    const tracker = createMemoryTracker({ reference: () => '7' })
+    if (mode !== 'missing') await tracker.createGroup({ title: 'Goal' })
     const forge: MilestoneForge = {
       ...realMilestoneForge,
       resolveRepo: async () => ({ owner: 'o', repo: 'r' }),
-      sh: (args) => {
-        if (args.includes('DELETE')) {
-          writes.push(args)
-          return ''
-        }
-        if (args.includes('--paginate'))
-          return JSON.stringify(
-            mode === 'attached'
-              ? [
-                  { number: 11, title: 'Issue', state: 'closed' },
-                  { number: 12, title: 'PR', state: 'open', pull_request: {} }
-                ]
-              : []
-          )
-        if (mode === 'missing') throw new Error('HTTP 404 Not Found')
-        return JSON.stringify({
-          number: 7,
-          open_issues: mode === 'attached' ? 1 : 0,
-          closed_issues: mode === 'attached' ? 1 : 0
-        })
-      }
+      tracker: async () => tracker,
+      readItemCount: async () => (mode === 'attached' ? 2 : 0),
+      listItems: async () => ({
+        status: 'ok',
+        items:
+          mode === 'attached'
+            ? [
+                { number: 11, title: 'Issue', state: 'closed', kind: 'issue' },
+                { number: 12, title: 'PR', state: 'open', kind: 'pull request' }
+              ]
+            : []
+      })
+    }
+    const handlers = architectToolHandlers({
+      createMilestone: (v) => createMilestone(v, forge),
+      editMilestone: (v) => editMilestone(v, forge),
+      adoptMilestone: (v) => adoptMilestone(v, forge),
+      deleteMilestone: (v) => deleteMilestone(v, forge)
+    })
+    const result = await handlers.milestone_delete({ number: '7' }, null)
+    if (mode === 'empty') {
+      expect(result).toEqual({ ok: true, result: { ok: true, deleted: true, number: 7 } })
+      expect(await tracker.getGroup('7')).toBeNull()
+      return
     }
     const expected = await deleteMilestone({ number: '7' }, forge)
-    const result = await architectToolHandlers({
-      createMilestone: async () => {
-        throw new Error('unused')
-      },
-      editMilestone: async () => {
-        throw new Error('unused')
-      },
-      adoptMilestone: async () => {
-        throw new Error('unused')
-      },
-      deleteMilestone: (v) => deleteMilestone(v, forge)
-    }).milestone_delete({ number: '7' }, null)
     if (expected.ok) expect(result).toEqual({ ok: true, result: expected })
     else {
       expect(result.ok).toBe(false)
@@ -99,7 +95,7 @@ for (const mode of ['missing', 'attached', 'empty'] as const) {
         } else expect(result.error.message).toContain('does not exist')
       }
     }
-    expect(writes.length).toBe(mode === 'empty' ? 2 : 0)
+    expect(await tracker.getGroup('7')).toEqual(mode === 'missing' ? null : expect.objectContaining({ title: 'Goal' }))
   })
 }
 

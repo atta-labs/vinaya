@@ -28,10 +28,10 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:() => readRow(number, includeBody, true), -->
 - `getTask` uses one bounded REST request for the Issue, including its body. With a captured body, it requests only the live Issue metadata.
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:wanted.every((name) => task.labels.includes(name)) -->
-<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (query.text) return searchIssues(query, query.text) -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return wanted.every((name) => carried.has(name.toLowerCase())) -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:if (query.text) return searchIssues(query, query.text, enough) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:result.total_count > 1000 -->
-- `listTasks` pages the Issue list using state, labels and milestone number. With a phrase, it pages the repository's Issue search over titles, bodies and comments. It checks state, labels and milestone titles on the returned rows. An incomplete search or a match count beyond the search endpoint's limit fails the read.
+- `listTasks` pages the Issue list using state, labels and milestone number. With a phrase, it pages the repository's Issue search over titles, bodies and comments. It checks state, labels and milestone titles on the returned rows, matching label names without regard to case, as GitHub does. An incomplete search or a match count beyond the search endpoint's limit fails the read. With `query.limit`, paging stops once that many tasks match.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:String(await milestoneNumber('createTask', task.group)) -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:return toTask(await write<RestIssue>('POST', -->
 - `createTask` sends one Issue `POST`. When the task has a group, it pages milestones first to resolve the group's number.
@@ -54,7 +54,8 @@ Pull requests share Issue numbers. `getTask` answers `null` for one and `listTas
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:write('DELETE', `${base}/milestones/ -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:milestones?state=all&per_page=1 -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:groupFields({ title, description }) -->
-- `getGroup` reads a milestone by number. After a `404` it checks that the milestone collection is readable before reporting absence. `createGroup` sends a milestone `POST` with the title and optional description and uses the open default. `updateGroup` and `deleteGroup` send milestone `PATCH` and `DELETE` requests. An empty update reads the milestone. GitHub clears the milestone from the associated Issues when it is deleted.
+<!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:throw new Error(describe(accessError), { cause: err }) -->
+- `getGroup` reads a milestone by number. After a `404` it checks that the milestone collection is readable before reporting absence; what that list holds does not change the answer. `getGroup`, `updateGroup` and `deleteGroup` send any digit string as written, `0` included, so GitHub answers for it. If the collection read fails, the error retains the original `404` as a cause. `createGroup` sends a milestone `POST` with the title and optional description and uses the open default. `updateGroup` and `deleteGroup` send milestone `PATCH` and `DELETE` requests. An empty update reads the milestone. GitHub clears the milestone from the associated Issues when it is deleted.
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:open: issues(states: OPEN) { totalCount } all: issues { totalCount } -->
 <!-- VINAYA:CLAIM: harness/kernel/adapters/tracker/github-issues/github-tracker.ts contains:label.name.startsWith(prefix) -->
 - `countTasksByLabel` pages a GraphQL label query and reads each label's open and total Issue counts. The API's label search also matches descriptions, so the adapter checks the actual name prefix. The Issue counts exclude pull requests.

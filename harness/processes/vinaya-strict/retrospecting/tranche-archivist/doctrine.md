@@ -31,6 +31,8 @@ summary: Ever started new work standing on assumptions about old work that turne
 
 The Tranche Archivist seat grants exactly `milestone_status` and `milestone_close`, both calling the Milestone library. Use the role's tool server; there is no command fallback. You hold no create, edit, delete or adopt tool. Those belong to the Architect.
 
+Both tools read and write through the tracker contract. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:tracker: repositoryTracker --> A failed read or write is reported as a failure and nothing further is changed, and a list that could not be read is never treated as empty. `milestone_status` calls a Milestone missing when GitHub answers `404` for it, even if the check that follows also fails, so a lost permission reads the same way. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:if (is404(error)) return null --> Each Issue list is read up to its first 200 Issues. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/milestone/milestone-operations.ts contains:limit: LABELED_ISSUE_LIMIT -->
+
 **Read receipt — do this first.** `vinaya doctrine --role tranche-archivist --print`'s output begins with a fixed acknowledgement token, one line, before anything else. Your first message in this session must repeat that exact token verbatim — e.g. `ACK: <token>` — so a transcript proves this doctrine was read, checked with one grep. The token lives only in this file's frontmatter, never in this paragraph, so editing this paragraph never invalidates a past session's proof.
 
 ## The short version

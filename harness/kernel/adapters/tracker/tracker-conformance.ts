@@ -56,6 +56,14 @@ export function runTrackerConformance(
       expect(await refs({ labels: ['blue'], state: 'closed' })).toEqual([c.ref])
     })
 
+    it('returns no more matching tasks than the limit', async () => {
+      const tracker = await makeTracker()
+      for (const title of ['First', 'Second', 'Third']) await tracker.createTask({ title, labels: ['tag'] })
+      const all = await tracker.listTasks({ labels: ['tag'] })
+      expect(await tracker.listTasks({ labels: ['tag'], limit: 2 })).toEqual(all.slice(0, 2))
+      expect(await tracker.listTasks({ labels: ['tag'], limit: 5 })).toEqual(all)
+    })
+
     it('updates title, body, labels and assignees, leaving unnamed fields alone', async () => {
       let time = createdAt
       const tracker = await makeWithClock(() => time)

@@ -25,6 +25,8 @@ export type MemoryTrackerOptions = {
   labels?: NewLabel[]
   /** Clock used for task and comment timestamps. */
   now?: () => string
+  /** Optional reference format for callers that present a vendor's own numbers. */
+  reference?: (kind: 'task' | 'group', sequence: number) => string
   /**
    * Test-only fault injection: an operation named here rejects with a `TrackerError`
    * carrying this message. It is no part of the contract, and the conformance cases never use it.
@@ -52,7 +54,8 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
   const now = options.now ?? (() => new Date().toISOString())
 
   const addGroup = (title: string, description: string | null, state: Group['state']): Group => {
-    const ref = `memory-group-${nextGroup++}`
+    const sequence = nextGroup++
+    const ref = options.reference?.('group', sequence) ?? `memory-group-${sequence}`
     const group = { ref, title, description: description || null, state, url: `memory://${ref}` }
     groups.set(ref, group)
     return group
@@ -123,12 +126,14 @@ export function createMemoryTracker(options: MemoryTrackerOptions = {}): Tracker
               field?.toLowerCase().includes(text)
             )
         )
+        .slice(0, query.limit)
         .map(copyTask)
     },
     async createTask(input: NewTask) {
       guard('createTask')
       checkGroup('createTask', input.group)
-      const ref = `memory-${nextTask++}`
+      const sequence = nextTask++
+      const ref = options.reference?.('task', sequence) ?? `memory-${sequence}`
       const at = now()
       const task: StoredTask = {
         ref,

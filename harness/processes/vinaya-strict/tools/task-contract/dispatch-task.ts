@@ -80,8 +80,7 @@ import {
 } from './plan-repair'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import { isForgeReadOversize } from '@harness/kernel/adapters/code-host/github/forge-read.js'
-import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
-import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import { repositoryTracker } from './forge/task-tracker'
 import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { emitCheckError } from '@harness/kernel/gates/checks/contract'
 
@@ -118,27 +117,6 @@ type IssueComment = { body: string; url: string; author: string | null }
 
 /** Supplies the tracker one call reads or writes through; production resolves the repository's own, tests hand one in. */
 export type DispatchTrackerSource = () => Promise<Tracker>
-
-/** The production source: the repository's tracker from `resolveTracker`, resolved on first use; a failed resolution is retried, never cached. */
-export function repositoryTrackerSource(): DispatchTrackerSource {
-  let pending: Promise<Tracker> | undefined
-  return () => {
-    if (pending === undefined) {
-      const attempt = (async () => {
-        const repo = await resolveRepo()
-        if (repo === null) {
-          throw new DispatchTaskError('could not resolve this repository (`owner/name`) to reach its tracker.')
-        }
-        return resolveTracker(`${repo.owner}/${repo.repo}`)
-      })()
-      pending = attempt
-      attempt.catch(() => {
-        if (pending === attempt) pending = undefined
-      })
-    }
-    return pending
-  }
-}
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -264,7 +242,7 @@ export function createDispatchTrackerOps(
   }
 }
 
-const defaultOps: DispatchTrackerOps = createDispatchTrackerOps(repositoryTrackerSource())
+const defaultOps: DispatchTrackerOps = createDispatchTrackerOps(repositoryTracker)
 
 export function fetchIssueComments(n: number): Promise<IssueComment[]> {
   return defaultOps.fetchIssueComments(n)

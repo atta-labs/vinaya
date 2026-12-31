@@ -79,6 +79,8 @@ export type TaskQuery = {
   text?: string
   /** Defaults to `open`. */
   state?: TaskState | 'all'
+  /** At most this many matching tasks, the first in the adapter's order. No page past the one that fills it is read. */
+  limit?: number
 }
 
 export type NewTask = {

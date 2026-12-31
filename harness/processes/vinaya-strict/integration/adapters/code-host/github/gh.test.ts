@@ -1,6 +1,43 @@
 import * as realChildProcess from 'node:child_process'
 import { promisify } from 'node:util'
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import {
+  listMilestoneItems,
+  readMilestoneItemCount
+} from '@harness/kernel/adapters/code-host/github/milestone-pull-requests'
+
+it('reads pull requests and Issues across Milestone attachment pages in forge order', async () => {
+  const calls: string[][] = []
+  const run = async (args: string[]) => {
+    calls.push(args)
+    if (args.includes('--paginate')) {
+      return (
+        '[{"number":17,"state":"closed","title":"Related [Issue]"}]\n' +
+        '[{"number":19,"state":"open","title":"Related pull request","pull_request":{}}]'
+      )
+    }
+    return '{"open_issues":1,"closed_issues":1}'
+  }
+  expect(await readMilestoneItemCount('o/r', '7', run)).toBe(2)
+  expect(await listMilestoneItems('o/r', '7', run)).toEqual({
+    status: 'ok',
+    items: [
+      { number: 17, kind: 'issue', state: 'closed', title: 'Related [Issue]' },
+      { number: 19, kind: 'pull request', state: 'open', title: 'Related pull request' }
+    ]
+  })
+  expect(calls).toEqual([
+    ['api', 'repos/o/r/milestones/7'],
+    ['api', '--paginate', 'repos/o/r/issues?milestone=7&state=all&per_page=100']
+  ])
+})
+
+it('refuses malformed data in the pull request and Issue listing', async () => {
+  for (const raw of ['', '[] trailing text', '[][', '{"items":[]}']) {
+    expect(await listMilestoneItems('o/r', '7', async () => raw)).toEqual({ status: 'unreadable' })
+  }
+  expect(await listMilestoneItems('o/r', '7', async () => '[null]')).toEqual({ status: 'unnumbered' })
+})
 
 /**
  * The page walk itself, exercised end to end.

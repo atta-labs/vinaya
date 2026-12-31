@@ -6,16 +6,20 @@
  * the outcome. Every refusal reached beneath an operation (however deep) is
  * captured as a finding, not an exit.
  *
- * Create, edit, adopt, close and status keep the transport the commands always
- * used (`gh api` for single objects, `gh issue …` for Issue lists). Delete is
- * the one operation on the forge's REST API, including its listing of every
- * Issue and pull request attached to the Milestone.
+ * The tracker owns Milestones and Issues. The code host still supplies the
+ * deletion safety check, whose attachment listing includes pull requests.
  */
 
-import { execFileSync } from 'node:child_process'
-import { ghApiGetAllPages } from '@harness/kernel/adapters/code-host/github/gh'
+import { timedGhRunner } from '@harness/kernel/adapters/code-host/github/forge-read'
+import { LABELED_ISSUE_LIMIT } from '@harness/kernel/adapters/code-host/github/gh'
+import {
+  listMilestoneItems,
+  readMilestoneItemCount
+} from '@harness/kernel/adapters/code-host/github/milestone-pull-requests'
+import { type Group, type Task, type Tracker, TrackerError } from '@harness/kernel/adapters/tracker/tracker'
 import { detectGitRepo } from '@harness/kernel/connectors/git/detect.js'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
+import { labelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import {
   declaredTranches,
   milestoneCloseDecision,
@@ -29,7 +33,7 @@ import {
   resolveSections,
   validateForgeWrite
 } from '../task-contract/forge/forge-write.js'
-import { deriveTrancheFromForge, trancheFromIssues } from '../task-contract/forge/derive-from-forge'
+import { deriveTrancheFromForge } from '../task-contract/forge/derive-from-forge'
 import {
   findMilestoneForSlug,
   hasTrancheIntentsSection,
@@ -37,8 +41,7 @@ import {
   resolveMilestoneAttachTarget
 } from '../task-contract/forge/fetch-milestone'
 import { trancheLabel } from '../task-contract/forge/labels'
-import { labelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
-import { fetchTrancheIssuesAsync } from '../task-contract/forge/list-tasks'
+import { repositoryTracker } from '../task-contract/forge/task-tracker'
 import {
   type AdoptFacts,
   type AdoptSlugFacts,
@@ -94,59 +97,29 @@ export type StatusOutcome =
     }
   | Refused
 
-/** One Issue or pull request attached to a Milestone. */
-export type AttachedItem = { number: number; kind: 'issue' | 'pull request'; state: string; title: string }
-
 export type DeleteOutcome = { ok: true; deleted: true; number: number } | Refused
 
-// --- the forge seam ----------------------------------------------------------
-
-/** What the operations reach the forge through, replaceable so a test stubs it. */
+/** Repository I/O used by the operations, injectable for offline tests. */
 export interface MilestoneForge {
-  /** Runs one command (`gh …`), returning its trimmed stdout; throws as `execFileSync` does. */
-  sh(args: string[], input?: string): string
   resolveRepo(): Promise<{ owner?: string; repo?: string } | null | undefined>
-  fetchTrancheIssues: typeof fetchTrancheIssuesAsync
+  tracker(repository: string): Promise<Tracker>
+  labelExists(repository: string, name: string): Promise<boolean>
+  readItemCount: typeof readMilestoneItemCount
+  listItems: typeof listMilestoneItems
   findMilestoneFacts: typeof findMilestoneForSlug
   deriveLifecycle(owner: string, repo: string, slug: string): Promise<TrancheLifecycle>
 }
 
-function realSh(args: string[], input?: string): string {
-  // `env: process.env` is explicit, not redundant: Bun's `execFileSync`
-  // snapshots the environment at process start rather than re-reading
-  // `process.env` at call time.
-  //
-  // `stdio: ['pipe', 'pipe', 'pipe']` is explicit too: without it Bun's
-  // `execFileSync` inherits the child's stderr to this process's real stderr
-  // at spawn time, so a failing `gh` call leaked its raw error text as an
-  // extra, non-JSON line ahead of the finding — breaking the "one JSON line
-  // per finding on stderr" contract. stdin stays a pipe because create and
-  // edit send a JSON body through it.
-  return execFileSync(args[0] as string, args.slice(1), {
-    encoding: 'utf8',
-    input,
-    env: process.env,
-    // A page of a hundred Milestones with long descriptions can pass the 1 MB default.
-    maxBuffer: 16 * 1024 * 1024,
-    stdio: ['pipe', 'pipe', 'pipe']
-  }).trim()
-}
+const gh = timedGhRunner(30_000)
 
 export const realMilestoneForge: MilestoneForge = {
-  sh: realSh,
   resolveRepo: () => detectGitRepo(),
-  fetchTrancheIssues: fetchTrancheIssuesAsync,
+  tracker: repositoryTracker,
+  labelExists: (repository, name) => labelExists(repository, name, async (args) => gh(args, 1024 * 1024)),
+  readItemCount: readMilestoneItemCount,
+  listItems: listMilestoneItems,
   findMilestoneFacts: findMilestoneForSlug,
   deriveLifecycle: async (owner, repo, slug) => (await deriveTrancheFromForge(owner, repo, slug)).lifecycle
-}
-
-// --- helpers -----------------------------------------------------------------
-
-type GhMilestoneEntry = { number: number; title: string; description: string | null; state: 'open' | 'closed' }
-type GhIssueRef = { number: number; state: 'OPEN' | 'CLOSED'; milestone: { title: string } | null }
-
-function shJson<T>(forge: MilestoneForge, args: string[], input?: string): T {
-  return JSON.parse(forge.sh(args, input)) as T
 }
 
 /**
@@ -154,19 +127,37 @@ function shJson<T>(forge: MilestoneForge, args: string[], input?: string): T {
  * — `gh`'s actual diagnostic is never on the first line. Prefers `.stderr`
  * (what `gh` actually wrote) when present, falling back to the full message.
  */
-export function ghErrorDetail(e: unknown): string {
+function ghErrorDetail(error: unknown): string {
+  const e = error instanceof TrackerError ? (error.cause ?? error) : error
   const stderr = (e as { stderr?: Buffer | string })?.stderr
   const text = typeof stderr === 'string' ? stderr : stderr?.toString()
-  return (text && text.trim().length > 0 ? text : ((e as Error)?.message ?? 'unknown error')).trim()
+  const message = ((e as Error)?.message ?? 'unknown error').replace(/^spawn (?=\S+ ENOENT$)/, 'spawnSync ')
+  return text?.trim() || message.trim()
 }
 
-/** Is this failure just "no such Milestone", not a genuine forge-unreachable error? Scans the whole message plus stderr. */
-function is404(e: unknown): boolean {
-  const stderr = (e as { stderr?: Buffer | string })?.stderr
-  const haystack = [(e as Error)?.message ?? '', typeof stderr === 'string' ? stderr : (stderr?.toString() ?? '')].join(
-    '\n'
-  )
-  return /\b404\b|not found/i.test(haystack)
+/** The first 404 still determines the refusal if confirming access also failed. */
+function is404(error: unknown): boolean {
+  const seen = new Set<unknown>()
+  while (error != null && !seen.has(error)) {
+    seen.add(error)
+    const e = error as { message?: string; stderr?: string | Buffer; cause?: unknown }
+    if (/\b404\b|not found/i.test(`${e.message ?? ''}\n${e.stderr ?? ''}`)) return true
+    error = e.cause
+  }
+  return false
+}
+
+function issueNumber(issue: Task): number {
+  return Number(issue.ref)
+}
+
+/** The tools accept digit strings, including leading zeroes; an all-zero number stays `0` for GitHub to answer. */
+function milestoneRef(number: string): string {
+  return number.replace(/^0+(?=\d)/, '')
+}
+
+function writtenMilestone(group: Group): MilestoneWritten {
+  return { number: Number(group.ref), url: group.url }
 }
 
 /** Runs an operation with every refusal beneath it captured as findings. */
@@ -221,47 +212,53 @@ async function resolveRepoFlagOrRefuse(forge: MilestoneForge, retryCommand: stri
   return `${repo.owner}/${repo.repo}`
 }
 
-/** A failed forge READ, before any refusal has run. */
-function ghJsonOrRefuse<T>(forge: MilestoneForge, args: string[], what: string, retryCommand: string): T {
-  return readOrRefuse(() => shJson<T>(forge, args), what, retryCommand)
-}
-
-/** Every Milestone of the repository, all pages; one page that cannot be read refuses the whole read. */
-function allMilestonesOrRefuse(forge: MilestoneForge, repoFlag: string, retryCommand: string): GhMilestoneEntry[] {
-  return readOrRefuse(
-    () =>
-      ghApiGetAllPages<GhMilestoneEntry>(`repos/${repoFlag}/milestones?state=all`, (args) => forge.sh(['gh', ...args])),
-    "this repo's Milestones",
-    retryCommand
-  )
-}
-
-function readOrRefuse<T>(read: () => T, what: string, retryCommand: string): T {
+/** A failed forge read or write, with the operation's existing recovery text. */
+async function forgeCall<T>(call: () => Promise<T>, failure: string, retryCommand: string): Promise<T> {
   try {
-    return read()
+    return await call()
   } catch (e) {
     refuse([
       makeCheckError(
         'forge-fetch',
-        `could not fetch ${what} from the forge: ${ghErrorDetail(e)}`,
+        `${failure}: ${ghErrorDetail(e)}`,
         `Check \`gh auth status\` and network, then re-run \`${retryCommand}\`.`
       )
     ])
   }
 }
 
-/** Whether the repository has the label; a read that fails for another reason refuses. */
-function readLabelOrRefuse(forge: MilestoneForge, repoFlag: string, name: string, retryCommand: string): boolean {
+function getTracker(forge: MilestoneForge, repo: string, retryCommand: string): Promise<Tracker> {
+  return forgeCall(() => forge.tracker(repo), 'could not resolve the repository tracker', retryCommand)
+}
+
+function listMilestones(tracker: Tracker, retryCommand: string): Promise<Group[]> {
+  return forgeCall(() => tracker.listGroups(), "could not fetch this repo's Milestones from the forge", retryCommand)
+}
+
+async function listIssues(
+  tracker: Tracker,
+  filter: { labels: string[] } | { group: string },
+  what: string,
+  retryCommand: string
+): Promise<Task[]> {
+  // The limit goes to the tracker, so no page beyond it is read and none of those can fail the operation.
+  return forgeCall(
+    () => tracker.listTasks({ ...filter, state: 'all', limit: LABELED_ISSUE_LIMIT }),
+    `could not fetch ${what} from the forge`,
+    retryCommand
+  )
+}
+
+async function readMilestone(
+  tracker: Tracker,
+  number: string,
+  onFailure: (error: unknown) => never
+): Promise<Group | null> {
   try {
-    return labelExists(repoFlag, name, (args) => forge.sh(['gh', ...args]))
-  } catch (e) {
-    refuse([
-      makeCheckError(
-        'forge-fetch',
-        `could not fetch the label '${name}' from the forge: ${ghErrorDetail(e)}`,
-        `Check \`gh auth status\` and network, then re-run \`${retryCommand}\`.`
-      )
-    ])
+    return await tracker.getGroup(milestoneRef(number))
+  } catch (error) {
+    if (is404(error)) return null
+    return onFailure(error)
   }
 }
 
@@ -279,25 +276,14 @@ export async function createMilestone(
 
     const repoFlag = await resolveRepoFlagOrRefuse(forge, RETRY_CREATE)
 
-    let out: string
-    try {
-      out = forge.sh(
-        ['gh', 'api', `repos/${repoFlag}/milestones`, '--input', '-'],
-        JSON.stringify({ title, description: body })
-      )
-    } catch (e) {
-      refuse([
-        makeCheckError(
-          'forge-fetch',
-          `\`gh api repos/${repoFlag}/milestones\` failed: ${ghErrorDetail(e)}`,
-          `Check \`gh auth status\` and network, then re-run \`${RETRY_CREATE}\`.`
-        )
-      ])
-    }
-
-    const created = JSON.parse(out) as { number: number; html_url: string }
-    recordForgeWritten({ action: 'milestone create', target: created.html_url })
-    return { ok: true as const, written: true as const, number: created.number, url: created.html_url }
+    const tracker = await getTracker(forge, repoFlag, RETRY_CREATE)
+    const created = await forgeCall(
+      () => tracker.createGroup({ title, description: body }),
+      `\`gh api repos/${repoFlag}/milestones\` failed`,
+      RETRY_CREATE
+    )
+    recordForgeWritten({ action: 'milestone create', target: created.url })
+    return { ok: true as const, written: true as const, ...writtenMilestone(created) }
   })
 }
 
@@ -314,25 +300,14 @@ export async function editMilestone(
 
     const repoFlag = await resolveRepoFlagOrRefuse(forge, RETRY_EDIT)
 
-    let out: string
-    try {
-      out = forge.sh(
-        ['gh', 'api', '-X', 'PATCH', `repos/${repoFlag}/milestones/${number}`, '--input', '-'],
-        JSON.stringify({ description: body })
-      )
-    } catch (e) {
-      refuse([
-        makeCheckError(
-          'forge-fetch',
-          `\`gh api repos/${repoFlag}/milestones/${number}\` failed: ${ghErrorDetail(e)}`,
-          `Check \`gh auth status\` and network, then re-run \`${RETRY_EDIT}\`.`
-        )
-      ])
-    }
-
-    const edited = JSON.parse(out) as { number: number; html_url: string }
-    recordForgeWritten({ action: 'milestone edit', target: edited.html_url })
-    return { ok: true as const, written: true as const, number: edited.number, url: edited.html_url }
+    const tracker = await getTracker(forge, repoFlag, RETRY_EDIT)
+    const edited = await forgeCall(
+      () => tracker.updateGroup(milestoneRef(number), { description: body }),
+      `\`gh api repos/${repoFlag}/milestones/${number}\` failed`,
+      RETRY_EDIT
+    )
+    recordForgeWritten({ action: 'milestone edit', target: edited.url })
+    return { ok: true as const, written: true as const, ...writtenMilestone(edited) }
   })
 }
 
@@ -344,63 +319,45 @@ export async function editMilestone(
  * returns and `checkAdoptable` passes over the whole result. The Milestone
  * snapshot is returned alongside the facts so the write phase reuses it.
  */
-function fetchAdoptFacts(
+async function fetchAdoptFacts(
   forge: MilestoneForge,
+  tracker: Tracker,
   repoFlag: string,
   target: string,
   slugs: string[]
-): { facts: AdoptFacts; milestones: GhMilestoneEntry[] } {
-  const milestones = allMilestonesOrRefuse(forge, repoFlag, RETRY_ADOPT)
-
+): Promise<{
+  targetFacts: AdoptTargetFacts
+  milestones: Group[]
+  tranches: Array<{ facts: AdoptSlugFacts; issues: Task[] }>
+}> {
+  const milestones = await listMilestones(tracker, RETRY_ADOPT)
   const targetMilestone = milestones.find((m) => m.title === target)
   const targetFacts: AdoptTargetFacts = {
     title: target,
     exists: !!targetMilestone,
     state: targetMilestone?.state ?? null
   }
-
-  const slugFacts: AdoptSlugFacts[] = slugs.map((slug) => {
-    const hasLabel = readLabelOrRefuse(forge, repoFlag, trancheLabel(slug), RETRY_ADOPT)
+  const tranches: Array<{ facts: AdoptSlugFacts; issues: Task[] }> = []
+  for (const slug of slugs) {
+    const label = trancheLabel(slug)
+    const hasLabel = await forgeCall(
+      () => forge.labelExists(repoFlag, label),
+      `could not fetch the label '${label}' from the forge`,
+      RETRY_ADOPT
+    )
     const issues = hasLabel
-      ? ghJsonOrRefuse<GhIssueRef[]>(
-          forge,
-          [
-            'gh',
-            'issue',
-            'list',
-            '-R',
-            repoFlag,
-            '--label',
-            trancheLabel(slug),
-            '--state',
-            'all',
-            '--json',
-            'number,state,milestone',
-            '--limit',
-            '200'
-          ],
-          `Issues for \`${trancheLabel(slug)}\``,
-          RETRY_ADOPT
-        )
+      ? await listIssues(tracker, { labels: [label] }, `Issues for \`${label}\``, RETRY_ADOPT)
       : []
-
-    // "Adopted elsewhere" excludes null (never attached), the slug itself
-    // (its own legacy 1:1 tranche-Milestone), and the requested target.
     const elsewhere = new Set<string>()
-    for (const issue of issues) {
-      const title = issue.milestone?.title
-      if (title && title !== slug && title !== target) elsewhere.add(title)
+    for (const { group } of issues) {
+      if (group && group !== slug && group !== target) elsewhere.add(group)
     }
-
-    return {
-      slug,
-      labelExists: hasLabel,
-      issueNumbers: issues.map((i) => i.number),
-      adoptedElsewhere: [...elsewhere]
-    }
-  })
-
-  return { facts: { target: targetFacts, slugs: slugFacts }, milestones }
+    tranches.push({
+      facts: { slug, labelExists: hasLabel, issueNumbers: issues.map(issueNumber), adoptedElsewhere: [...elsewhere] },
+      issues
+    })
+  }
+  return { targetFacts, milestones, tranches }
 }
 
 /**
@@ -422,9 +379,11 @@ export async function adoptMilestone(
     const repoFlag = await resolveRepoFlagOrRefuse(forge, RETRY_ADOPT)
 
     // ---- gather everything -----------------------------------------------
-    const { facts, milestones } = fetchAdoptFacts(forge, repoFlag, target, slugs)
+    const tracker = await getTracker(forge, repoFlag, RETRY_ADOPT)
+    const { targetFacts, milestones, tranches } = await fetchAdoptFacts(forge, tracker, repoFlag, target, slugs)
 
     // ---- refuse or proceed — one call over the WHOLE batch ----------------
+    const facts: AdoptFacts = { target: targetFacts, slugs: tranches.map((tranche) => tranche.facts) }
     const verdict = checkAdoptable(facts)
     if (verdict.status === 'fail') {
       refuse(
@@ -438,13 +397,13 @@ export async function adoptMilestone(
 
     // ---- then write — never before every refusal above has run -----------
     const adopted: AdoptedSlug[] = []
-    for (const slugFact of facts.slugs) {
-      for (const issueNumber of slugFact.issueNumbers) {
+    for (const { facts: slugFact, issues } of tranches) {
+      for (const issue of issues) {
         try {
-          forge.sh(['gh', 'issue', 'edit', String(issueNumber), '-R', repoFlag, '--milestone', target])
+          await tracker.updateTask(issue.ref, { group: target })
         } catch (e) {
           return partialWrite(
-            `failed to attach Issue #${issueNumber} (tranche \`${slugFact.slug}\`) to Milestone "${target}": ` +
+            `failed to attach Issue #${issueNumber(issue)} (tranche \`${slugFact.slug}\`) to Milestone "${target}": ` +
               `${ghErrorDetail(e)}. Slugs already adopted this run: ${adopted.map((a) => a.slug).join(', ') || '(none)'}.`
           )
         }
@@ -453,22 +412,14 @@ export async function adoptMilestone(
       const legacy = milestones.find((m) => m.title === slugFact.slug && m.title !== target)
       let closedMilestone: number | null = null
       if (legacy) {
-        closedMilestone = legacy.number
+        closedMilestone = Number(legacy.ref)
         if (legacy.state !== 'closed') {
           try {
-            forge.sh([
-              'gh',
-              'api',
-              '-X',
-              'PATCH',
-              `repos/${repoFlag}/milestones/${legacy.number}`,
-              '-f',
-              'state=closed'
-            ])
+            await tracker.updateGroup(legacy.ref, { state: 'closed' })
           } catch (e) {
             return partialWrite(
               `attached tranche \`${slugFact.slug}\`'s Issue(s) to Milestone "${target}", but failed to close its old ` +
-                `Milestone #${legacy.number}: ${ghErrorDetail(e)}. Slugs already adopted this run: ` +
+                `Milestone #${closedMilestone}: ${ghErrorDetail(e)}. Slugs already adopted this run: ` +
                 `${adopted.map((a) => a.slug).join(', ') || '(none)'}.`
             )
           }
@@ -494,9 +445,13 @@ export async function closeMilestone(
 
     // ---- resolve the target Milestone — the same legacy-or-intent-declared
     // match `resolveMilestoneAttachTarget` applies at Issue-create time. ----
-    const milestones = allMilestonesOrRefuse(forge, repoFlag, RETRY_CLOSE)
-
-    const target = resolveMilestoneAttachTarget(milestones, slug)
+    const tracker = await getTracker(forge, repoFlag, RETRY_CLOSE)
+    const milestones = await listMilestones(tracker, RETRY_CLOSE)
+    const match = resolveMilestoneAttachTarget(
+      milestones.map((group) => ({ ...group, number: Number(group.ref) })),
+      slug
+    )
+    const target = match && milestones.find((group) => Number(group.ref) === match.number)
     if (!target) {
       refuse([
         makeCheckError(
@@ -508,52 +463,15 @@ export async function closeMilestone(
     }
 
     // ---- gather the two facts the pure function diffs ----
-    const labeledIssues = ghJsonOrRefuse<GhIssueRef[]>(
-      forge,
-      [
-        'gh',
-        'issue',
-        'list',
-        '-R',
-        repoFlag,
-        '--label',
-        trancheLabel(slug),
-        '--state',
-        'all',
-        '--json',
-        'number,state,milestone',
-        '--limit',
-        '200'
-      ],
-      `Issues for \`${trancheLabel(slug)}\``,
-      RETRY_CLOSE
-    )
-
-    const attachedIssues = ghJsonOrRefuse<GhIssueRef[]>(
-      forge,
-      [
-        'gh',
-        'issue',
-        'list',
-        '-R',
-        repoFlag,
-        '--milestone',
-        target.title,
-        '--state',
-        'all',
-        '--json',
-        'number,state,milestone',
-        '--limit',
-        '200'
-      ],
+    const label = trancheLabel(slug)
+    const labeledIssues = await listIssues(tracker, { labels: [label] }, `Issues for \`${label}\``, RETRY_CLOSE)
+    const attachedIssues = await listIssues(
+      tracker,
+      { group: target.title },
       `Issues attached to Milestone "${target.title}"`,
       RETRY_CLOSE
     )
-
-    const report = checkMilestoneAttachment(
-      labeledIssues.map((i) => i.number),
-      attachedIssues.map((i) => i.number)
-    )
+    const report = checkMilestoneAttachment(labeledIssues.map(issueNumber), attachedIssues.map(issueNumber))
 
     // ---- refuse on any mismatch, naming the repair path — BEFORE the PATCH. ----
     if (report.status === 'mismatch') {
@@ -586,8 +504,8 @@ export async function closeMilestone(
     // tranche` makes, decided before the dry-run branch so a dry run refuses
     // with the same reasons. ----
     const closingLifecycle: TrancheLifecycle =
-      labeledIssues.length === 0 ? 'planned' : labeledIssues.some((i) => i.state === 'OPEN') ? 'active' : 'complete'
-    const description = milestones.find((m) => m.number === target.number)?.description ?? ''
+      labeledIssues.length === 0 ? 'planned' : labeledIssues.some((i) => i.state === 'open') ? 'active' : 'complete'
+    const description = target.description ?? ''
     const [owner = '', repoName = ''] = repoFlag.split('/')
     let declared: Awaited<ReturnType<typeof declaredTranches>>
     try {
@@ -620,42 +538,25 @@ export async function closeMilestone(
       )
     }
 
-    if (input.validateOnly) return { ok: true, written: false, number: target.number, title: target.title }
+    if (input.validateOnly) return { ok: true, written: false, number: Number(target.ref), title: target.title }
 
     // ---- then write — never before every refusal above has run ----
-    let out: string
-    try {
-      out = forge.sh([
-        'gh',
-        'api',
-        '-X',
-        'PATCH',
-        `repos/${repoFlag}/milestones/${target.number}`,
-        '-f',
-        'state=closed'
-      ])
-    } catch (e) {
-      refuse([
-        makeCheckError(
-          'forge-fetch',
-          `\`gh api repos/${repoFlag}/milestones/${target.number}\` failed: ${ghErrorDetail(e)}`,
-          `Check \`gh auth status\` and network, then re-run \`${RETRY_CLOSE}\`.`
-        )
-      ])
-    }
-
-    const closed = JSON.parse(out) as { number: number; html_url: string }
-    return { ok: true, written: true, number: closed.number, url: closed.html_url }
+    const closed = await forgeCall(
+      () => tracker.updateGroup(target.ref, { state: 'closed' }),
+      `\`gh api repos/${repoFlag}/milestones/${target.ref}\` failed`,
+      RETRY_CLOSE
+    )
+    return { ok: true, written: true, ...writtenMilestone(closed) }
   })
 }
 
 // --- status ------------------------------------------------------------------
 
-function tallyIssueCounts(issues: Array<{ state: 'OPEN' | 'CLOSED'; stateReason?: string | null }>): StatusIssueCounts {
+function tallyIssueCounts(issues: Task[]): StatusIssueCounts {
   const counts: StatusIssueCounts = { merged: 0, open: 0, notPlanned: 0 }
   for (const issue of issues) {
-    if (issue.state === 'OPEN') counts.open++
-    else if (issue.stateReason === 'NOT_PLANNED') counts.notPlanned++
+    if (issue.state === 'open') counts.open++
+    else if (issue.closeReason === 'not_planned') counts.notPlanned++
     else counts.merged++
   }
   return counts
@@ -672,46 +573,37 @@ export async function milestoneStatus(
     const repoFlag = await resolveRepoFlagOrRefuse(forge, RETRY_STATUS)
     const [owner, repo] = repoFlag.split('/') as [string, string]
 
-    let milestone: GhMilestoneEntry
-    try {
-      milestone = shJson<GhMilestoneEntry>(forge, ['gh', 'api', `repos/${repoFlag}/milestones/${numberArg}`])
-    } catch (e) {
-      if (is404(e)) {
-        refuse([
-          makeCheckError(
-            'milestone-status',
-            `Milestone #${numberArg} is not an open-or-closed Milestone in ${repoFlag}.`,
-            `Confirm the number with \`gh api repos/${repoFlag}/milestones\`, then re-run \`${RETRY_STATUS}\`.`
-          )
-        ])
-      }
+    const tracker = await getTracker(forge, repoFlag, RETRY_STATUS)
+    const milestone = await readMilestone(tracker, numberArg, (error) => {
       refuse([
         makeCheckError(
           'forge-fetch',
-          `could not fetch Milestone #${numberArg} from the forge: ${ghErrorDetail(e)}`,
+          `could not fetch Milestone #${numberArg} from the forge: ${ghErrorDetail(error)}`,
           `Check \`gh auth status\` and network, then re-run \`${RETRY_STATUS}\`.`
         )
       ])
+    })
+    if (milestone === null) {
+      refuse([
+        makeCheckError(
+          'milestone-status',
+          `Milestone #${numberArg} is not an open-or-closed Milestone in ${repoFlag}.`,
+          `Confirm the number with \`gh api repos/${repoFlag}/milestones\`, then re-run \`${RETRY_STATUS}\`.`
+        )
+      ])
     }
-
-    const header = { number: milestone.number, title: milestone.title, state: milestone.state }
+    const header = { number: Number(milestone.ref), title: milestone.title, state: milestone.state }
     const intents = intentLines(milestone.description ?? '')
     if (intents.length === 0) return { ok: true, milestone: header, tranches: [] }
 
     const rows: StatusRow[] = []
     for (const intent of intents) {
-      let issues: Awaited<ReturnType<typeof fetchTrancheIssuesAsync>>
-      try {
-        issues = await forge.fetchTrancheIssues(owner, repo, intent.slug)
-      } catch (e) {
-        refuse([
-          makeCheckError(
-            'forge-fetch',
-            `could not fetch tranche \`${intent.slug}\`'s Issues from the forge: ${ghErrorDetail(e)}`,
-            `Check \`gh auth status\` and network, then re-run \`${RETRY_STATUS}\`.`
-          )
-        ])
-      }
+      const issues = await listIssues(
+        tracker,
+        { labels: [trancheLabel(intent.slug)] },
+        `tranche \`${intent.slug}\`'s Issues`,
+        RETRY_STATUS
+      )
       let milestoneFacts: ReturnType<typeof findMilestoneForSlug>
       try {
         milestoneFacts = forge.findMilestoneFacts(owner, repo, intent.slug)
@@ -724,10 +616,9 @@ export async function milestoneStatus(
           )
         ])
       }
-      const tranche = trancheFromIssues(intent.slug, issues, milestoneFacts)
       rows.push({
         slug: intent.slug,
-        lifecycle: tranche.lifecycle,
+        lifecycle: milestoneFacts?.lifecycle ?? 'active',
         issues: issues.length,
         counts: tallyIssueCounts(issues)
       })
@@ -738,54 +629,6 @@ export async function milestoneStatus(
 }
 
 // --- delete ------------------------------------------------------------------
-
-/**
- * Every top-level JSON array in `text`, concatenated — `gh api --paginate`
- * prints one array per page (or one merged array), and either shape must read
- * back as the same list. Returns `null` for anything that is not a run of
- * arrays, so the caller refuses rather than guessing.
- */
-export function parsePagedArrays(text: string): unknown[] | null {
-  const items: unknown[] = []
-  let depth = 0
-  let start = -1
-  let inString = false
-  let escaped = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i] as string
-    if (inString) {
-      if (escaped) escaped = false
-      else if (c === '\\') escaped = true
-      else if (c === '"') inString = false
-      continue
-    }
-    if (c === '"') {
-      if (depth === 0) return null
-      inString = true
-    } else if (c === '[' || c === '{') {
-      if (depth === 0) {
-        if (c !== '[') return null
-        start = i
-      }
-      depth++
-    } else if (c === ']' || c === '}') {
-      depth--
-      if (depth < 0) return null
-      if (depth === 0) {
-        try {
-          const page = JSON.parse(text.slice(start, i + 1)) as unknown
-          if (!Array.isArray(page)) return null
-          items.push(...page)
-        } catch {
-          return null
-        }
-      }
-    } else if (depth === 0 && !/\s/.test(c)) {
-      return null
-    }
-  }
-  return depth === 0 && !inString ? items : null
-}
 
 const recoveryFor = (detail: string) => `${detail}, then re-run ${RETRY_DELETE}.`
 
@@ -812,33 +655,37 @@ export async function deleteMilestone(
     }
     const repoFlag = await resolveRepoFlagOrRefuse(forge, RETRY_DELETE)
 
-    // ---- the Milestone must exist ----
-    let milestone: { number: number; open_issues?: number; closed_issues?: number }
-    try {
-      milestone = shJson(forge, ['gh', 'api', `repos/${repoFlag}/milestones/${number}`])
-    } catch (e) {
-      if (is404(e)) {
-        refuse([
-          makeCheckError(
-            'milestone-delete',
-            `Milestone #${number} does not exist in ${repoFlag}, so there is nothing to delete.`,
-            recoveryFor(`Confirm the number with \`gh api repos/${repoFlag}/milestones?state=all\``)
-          )
-        ])
-      }
+    const tracker = await getTracker(forge, repoFlag, RETRY_DELETE)
+    const fetchFailure = (error: unknown): never =>
       refuse([
         makeCheckError(
           'forge-fetch',
-          `could not fetch Milestone #${number} from the forge: ${ghErrorDetail(e)}`,
+          `could not fetch Milestone #${number} from the forge: ${ghErrorDetail(error)}`,
           recoveryFor('Check `gh auth status` and network')
         )
       ])
+    const milestone = await readMilestone(tracker, number, fetchFailure)
+    const missing = (): never =>
+      refuse([
+        makeCheckError(
+          'milestone-delete',
+          `Milestone #${number} does not exist in ${repoFlag}, so there is nothing to delete.`,
+          recoveryFor(`Confirm the number with \`gh api repos/${repoFlag}/milestones?state=all\``)
+        )
+      ])
+    if (!milestone) return missing()
+
+    let counted: number
+    try {
+      counted = await forge.readItemCount(repoFlag, number)
+    } catch (error) {
+      if (is404(error)) return missing()
+      return fetchFailure(error)
     }
 
-    // ---- every Issue and pull request attached, open or closed, every page ----
-    let raw: string
+    let listing: Awaited<ReturnType<typeof listMilestoneItems>>
     try {
-      raw = forge.sh(['gh', 'api', '--paginate', `repos/${repoFlag}/issues?milestone=${number}&state=all&per_page=100`])
+      listing = await forge.listItems(repoFlag, number)
     } catch (e) {
       refuse([
         makeCheckError(
@@ -848,36 +695,17 @@ export async function deleteMilestone(
         )
       ])
     }
-    const listed = parsePagedArrays(raw)
-    if (listed === null) {
+    if (listing.status !== 'ok') {
+      const detail = listing.status === 'unreadable' ? 'could not be read' : 'held an entry without a number'
       refuse([
         makeCheckError(
           'milestone-delete',
-          `The forge's listing of the items attached to Milestone #${number} could not be read, so nothing proves it is empty.`,
+          `The forge's listing of the items attached to Milestone #${number} ${detail}, so nothing proves it is empty.`,
           recoveryFor('Check `gh auth status` and network')
         )
       ])
     }
-
-    const items: AttachedItem[] = []
-    for (const entry of listed) {
-      const e = entry as { number?: unknown; state?: unknown; title?: unknown; pull_request?: unknown }
-      if (typeof e.number !== 'number') {
-        refuse([
-          makeCheckError(
-            'milestone-delete',
-            `The forge's listing of the items attached to Milestone #${number} held an entry without a number, so nothing proves it is empty.`,
-            recoveryFor('Check `gh auth status` and network')
-          )
-        ])
-      }
-      items.push({
-        number: e.number,
-        kind: e.pull_request ? 'pull request' : 'issue',
-        state: String(e.state ?? 'unknown'),
-        title: String(e.title ?? '')
-      })
-    }
+    const { items } = listing
 
     if (items.length > 0) {
       refuse([
@@ -892,7 +720,6 @@ export async function deleteMilestone(
     }
 
     // The Milestone's own counts must agree that nothing is attached.
-    const counted = (milestone.open_issues ?? 0) + (milestone.closed_issues ?? 0)
     if (counted > 0) {
       refuse([
         makeCheckError(
@@ -904,7 +731,7 @@ export async function deleteMilestone(
     }
 
     try {
-      forge.sh(['gh', 'api', '-X', 'DELETE', `repos/${repoFlag}/milestones/${number}`])
+      await tracker.deleteGroup(milestone.ref)
     } catch (e) {
       refuse([
         makeCheckError(
