@@ -94,6 +94,30 @@ describe('readingsOf', () => {
     expect(readings['planning.reviewModel']!.value).toBe('gpt-9')
   })
 
+  it('answers a command by its program alone, whatever its arguments hold', () => {
+    const shown = (command: string[]) =>
+      readingsOf(VinayaConfigSchema.parse({ securityScan: { command } }), LAPTOP).readings.securityScan!.value
+    for (const argument of [
+      'cd /Users/MARKER/tools && ./scan',
+      '-I/Users/MARKER/lib',
+      'file:///Users/MARKER/rules.yml',
+      '--url=https://h.example/?key=MARKER',
+      `--key=${'ab12'.repeat(8)}`
+    ])
+      expect(shown(['semgrep', argument])).toBe('semgrep …')
+    expect(shown(['semgrep'])).toBe('semgrep')
+    for (const program of ['/Users/MARKER/scan', './scan', 'KEY=MARKER', '~/scan'])
+      expect(shown([program, 'x'])).toBe('Your own command')
+  })
+
+  it('says a time limit of 0 is no limit', () => {
+    const { readings } = readingsOf(VinayaConfigSchema.parse({ reviewPolicy: { maxTaskMinutes: 0 } }), {
+      ...LAPTOP,
+      local: { maxTaskMinutes: 60 }
+    })
+    expect(readings['reviewPolicy.maxTaskMinutes']).toEqual({ value: '1', team: 'No limit' })
+  })
+
   it('leaves out the review settings the factory itself refuses', () => {
     const { readings } = readingsOf(VinayaConfigSchema.parse({ reviewPolicy: { codeReviewThreshold: 'x' } }), LAPTOP)
     expect(readings['reviewPolicy.codeReviewThreshold']).toBeUndefined()
@@ -230,6 +254,24 @@ describe('the configuration route', () => {
       expect(read(answer).source).toBe('folder')
       expect(read(answer).readings.factoryMode!.value).toBe(true)
     }
+  })
+
+  it('answers the defaults, never this computer’s machine-wide file, when the project has none', async () => {
+    const { answer } = await ask({ fetch: offline })
+    expect(read(answer).source).toBe('folder')
+    expect(read(answer).readings).toEqual(readingsOf(null, LAPTOP).readings)
+  })
+
+  it('asks GitHub nothing about a repository of another host', async () => {
+    put('vinaya.config.json', { factoryMode: true })
+    let asked = 0
+    const fetcher: Fetch = async (url, init) => {
+      asked += 1
+      return answering({})(url, init)
+    }
+    const { answer } = await ask({ fetch: fetcher, repositories: [{ ...repository(), host: 'gitlab.com' }] })
+    expect(asked).toBe(0)
+    expect(read(answer).source).toBe('folder')
   })
 
   it('says so, with no path and no error text, when both fail', async () => {

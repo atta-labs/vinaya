@@ -111,15 +111,16 @@ export function parseLaunchContext(text: string): LaunchContext | TeamLaunchCont
 
 function parseRepositories(entries: unknown[]): LaunchRepository[] {
   return entries.map((entry: unknown) => {
-    const e = entry as { root?: unknown; remote?: unknown }
+    const e = entry as { root?: unknown; remote?: unknown; host?: unknown }
     if (
       typeof e?.root !== 'string' ||
       (!e.root.startsWith('/') && !/^[a-zA-Z]:[\\/]/.test(e.root)) ||
-      !isRemote(e.remote)
+      !isRemote(e.remote) ||
+      (e.host !== undefined && typeof e.host !== 'string')
     ) {
       throw new Error('the launch context has a malformed repository')
     }
-    return { root: e.root, remote: e.remote ?? null }
+    return { root: e.root, remote: e.remote ?? null, ...(typeof e.host === 'string' ? { host: e.host } : {}) }
   })
 }
 

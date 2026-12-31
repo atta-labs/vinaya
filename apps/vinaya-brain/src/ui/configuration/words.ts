@@ -10,5 +10,5 @@ export function valueWords(control: SettingControl, value: SettingValue | undefi
   if (control.kind === 'switch') return value ? 'On' : 'Off'
   if (control.kind === 'sides' && typeof value === 'boolean') return control.options[value ? 1 : 0]
   if (value === '') return standard
-  return control.kind === 'number' ? `${value} ${control.unit}` : String(value)
+  return control.kind === 'number' && /^[\d.]+$/.test(String(value)) ? `${value} ${control.unit}` : String(value)
 }

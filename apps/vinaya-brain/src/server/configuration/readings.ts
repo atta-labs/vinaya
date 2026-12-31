@@ -56,6 +56,7 @@ export type Readings = { readings: Record<string, SettingReading>; changedHere: 
 const AT_EACH_START = 'At each start'
 const OWN_FOLDER = 'Your own folder'
 const OWN_COMMAND = 'Your own command'
+const NO_LIMIT = 'No limit'
 
 const digits = (value: number): string => String(Math.round(value * 100) / 100)
 const minutesOf = (ms: number): string => digits(ms / 60_000)
@@ -69,16 +70,14 @@ const isAbsolutePath = (text: string): boolean => /^(?:[/~\\]|[a-zA-Z]:[\\/])/.t
 const folderText = (folder: string | undefined): string =>
   folder === undefined ? '' : isAbsolutePath(folder) ? OWN_FOLDER : folder
 
-/** A command is shown only when no part of it can name a folder of a computer or carry a credential. */
+/**
+ * A command is known by its program's plain name alone. Any argument may name a folder of a computer or carry a
+ * credential, in more shapes than can be listed, so none is ever shown: "…" says there are some.
+ */
 function commandText(parts: readonly string[]): string {
-  const unsafe = parts.some(
-    (part) =>
-      isAbsolutePath(part) ||
-      /=[/~]|\$|:\/\/[^/]*@|token|secret|passw|bearer|authorization|api[-_]?key/i.test(part) ||
-      // A long mix of cases and digits reads as a pasted key.
-      (part.length >= 20 && /[a-z]/.test(part) && /[A-Z]/.test(part) && /[0-9]/.test(part))
-  )
-  return unsafe ? OWN_COMMAND : parts.join(' ')
+  const [program = '', ...args] = parts
+  if (!/^[a-z][a-z0-9._-]{0,23}$/i.test(program)) return OWN_COMMAND
+  return args.length > 0 ? `${program} …` : program
 }
 
 /** A web address with no user, query or fragment. */
@@ -116,10 +115,11 @@ function reviewReadings(config: VinayaConfig, local: LocalLimits | null): Readin
     return { readings: {}, changedHere: 0 }
   }
   let changedHere = 0
+  // a limit of 0 is one the factory does not apply; a word stands for it, with no unit
   const limit = (team: number, mine: number | undefined, show: (n: number) => string, unit: string): SettingReading => {
     if (mine === undefined || mine === team) return { value: show(team) }
     changedHere += 1
-    return { value: show(mine), team: `${show(team)} ${unit}` }
+    return { value: show(mine), team: team === 0 && unit === 'hours' ? show(team) : `${show(team)} ${unit}` }
   }
   const readings: Record<string, SettingReading> = {
     'reviewPolicy.codeReviewThreshold': { value: CODE_THRESHOLD_WORDS[policy.codeReviewThreshold] },
@@ -130,7 +130,12 @@ function reviewReadings(config: VinayaConfig, local: LocalLimits | null): Readin
       digits,
       'rounds'
     ),
-    'reviewPolicy.maxTaskMinutes': limit(policy.maxTaskMinutes, local?.maxTaskMinutes, (n) => digits(n / 60), 'hours'),
+    'reviewPolicy.maxTaskMinutes': limit(
+      policy.maxTaskMinutes,
+      local?.maxTaskMinutes,
+      (n) => (n === 0 ? NO_LIMIT : digits(n / 60)),
+      'hours'
+    ),
     'reviewPolicy.readyPushTimeoutMinutes': limit(
       policy.readyPushTimeoutMinutes ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES,
       local?.readyPushTimeoutMinutes,

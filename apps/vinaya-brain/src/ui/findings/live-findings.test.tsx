@@ -326,6 +326,12 @@ test('proposals are one list in the server’s order, each with its status and o
   await show(LiveProposals, 'status=accepted', list)
   expect(rows()).toHaveLength(1)
   expect(rows()[0]).toContain('fix accepted')
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await show(LiveProposals, 'status=dismissed', list)
+  expect(container.querySelector('table')).toBeNull()
+  expect(text()).toContain('No proposal has this status')
 })
 
 test('proposals that are unknown are never shown as none', async () => {

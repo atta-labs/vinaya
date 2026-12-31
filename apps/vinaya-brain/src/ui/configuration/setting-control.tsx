@@ -57,7 +57,8 @@ export function ReadOnlyControl({
       </Select>
     )
   }
-  if (control.kind === 'number') {
+  // a limit that is off answers in words, which a number's box cannot hold
+  if (control.kind === 'number' && /^[\d.]*$/.test(String(value))) {
     return (
       <span className='flex items-center gap-3'>
         <span className='flex items-center rounded-md border border-muted-foreground/70 dark:bg-input/30'>

@@ -921,6 +921,15 @@ describe('what the page says about its connection', () => {
     expect(pulseOf(behind, boardStatus(behind)).tone).toBe('working')
   })
 
+  it('is live while a task runs, quiet when nothing does, and updating while it catches up', () => {
+    const tone = (state: MissionControlState) => pulseOf(state, boardStatus(state)).tone
+    expect(tone(stateOf([repo('widgets', [task(1)])]))).toBe('live')
+    expect(tone(stateOf([repo('widgets', [])]))).toBe('quiet')
+    expect(tone(stateOf([repo('widgets', [task(1, { state: 'needs_you' })])]))).toBe('quiet')
+    const status = { live: false, connection: 'catching-up', reason: null } as const
+    expect(tone(stateOf([repo('widgets', [], { status })]))).toBe('updating')
+  })
+
   it('names a refused credential apart from an unreachable source', () => {
     const refused = stateOf([
       repo('widgets', [], { status: { live: false, connection: 'unavailable', reason: 'the server answered 401' } })

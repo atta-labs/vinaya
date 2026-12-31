@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   resolveLocalPacingOverride,
   type VinayaConfig,
@@ -84,10 +86,13 @@ export function createTeamConfigReader(deps: SourceDeps = {}) {
 
   /** `null` when neither GitHub nor the project folder gives a configuration that can be used. */
   return async (repository: LaunchRepository): Promise<TeamConfig | null> => {
-    if (repository.remote) {
+    // a repository of another host has no page on GitHub: its name is not sent there
+    if (repository.remote && repository.host === undefined) {
       const config = await fromGitHub(repository.remote)
       if (config) return { source: 'github', config }
     }
+    // with no file of its own, `readConfig` would answer this computer's own file, which is not the team's
+    if (!existsSync(join(repository.root, LOCAL_CONFIG_FILENAME))) return { source: 'folder', config: null }
     const folder = readConfig(repository.root)
     return folder.ok ? { source: 'folder', config: folder.config } : null
   }

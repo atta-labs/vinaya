@@ -233,6 +233,14 @@ function ProposalList({ repository }: { repository: string | null }) {
         <StatePanel state='empty' title='No proposals stored'>
           A proposal appears after a finding is investigated.
         </StatePanel>
+      ) : listed?.length === 0 ? (
+        <StatePanel
+          state='empty'
+          title='No proposal has this status'
+          action={
+            <NextLink href={addressWith(pathname, params, { [STATUS_PARAM]: null })}>Show all proposals</NextLink>
+          }
+        />
       ) : (
         <ProposalsTable
           key={`${read.value.repository} ${chosen}`}
