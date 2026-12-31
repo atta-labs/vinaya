@@ -125,6 +125,7 @@ import {
 import {
   defaultMergeStepDeps,
   describeMergeOutcome,
+  describeRiskyWait,
   type MergeDecision,
   type MergeStepOutcome,
   stepMerge
@@ -1189,7 +1190,10 @@ export function describePublished(outcome?: PublishedOutcome): {
 } {
   switch (outcome?.kind) {
     case 'ready_to_merge':
-      return { kind: 'ready_to_merge' }
+      return {
+        kind: 'ready_to_merge',
+        ...(outcome.riskyTouches ? { reason: describeRiskyWait(outcome.riskyTouches) } : {})
+      }
     case 'never':
       return { kind: 'waiting_to_merge', reason: outcome.reason }
     case 'refused':

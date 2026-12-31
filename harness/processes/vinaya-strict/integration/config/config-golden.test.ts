@@ -25,6 +25,12 @@ import { GOLDEN_DIR, GOLDEN_REPOSITORY_ROOT, renderConfigGolden, writeConfigGold
 const SNAPSHOT_PATH = join(GOLDEN_DIR, 'snapshot.json')
 
 describe('the configuration module', () => {
+  test('accepts named parts with file, folder and wildcard paths', async () => {
+    const { VinayaConfigSchema } = await import('./compose.js')
+    const riskyChanges = [{ name: 'Billing', paths: ['src/bill.ts', 'payments/', 'data/**/bill*'], person: 'octocat' }]
+    expect(VinayaConfigSchema.parse({ riskyChanges })).toEqual({ riskyChanges })
+  })
+
   test('its home and file names are unchanged', async () => {
     const { GLOBAL_CONFIG_PATH, GLOBAL_VINAYA_HOME, LOCAL_CONFIG_FILENAME } = await import('./compose.js')
     expect(GLOBAL_VINAYA_HOME).toBe(join(homedir(), '.vinaya'))

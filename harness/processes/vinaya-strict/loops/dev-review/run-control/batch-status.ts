@@ -14,7 +14,7 @@ import {
   workLeftOf
 } from './batch-controller'
 import { compareTaskIds, decideBatch, type PauseAddressee, roomHold, type TaskDisposition } from './batch-eligibility'
-import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-merge'
+import { defaultMergeStepDeps, inspectMerge, type MergeDecision, type MergeStepDeps } from './batch-merge'
 import {
   type BatchRecord,
   type BatchTask,
@@ -54,6 +54,10 @@ function taskChoice(batch: BatchRecord, deps: { runtimeDir: string; repo: BatchR
   }
   if (claim?.agent === undefined) return { agent: batch.agent, model: batch.model ?? 'default' }
   return { agent: claim.agent, model: claim.model ?? 'default' }
+}
+
+export function inspectBatchStatusMerge(deps: MergeStepDeps, plan: string, task: BatchTask, pr: number): MergeDecision {
+  return inspectMerge(deps, plan, task, pr, deps.readFactoryMode)
 }
 
 export async function readBatchRows(
@@ -311,7 +315,7 @@ export async function batchStatus(tranche: string | null, json: boolean): Promis
   }
   const mergeDeps = defaultMergeStepDeps(repo)
   const reads = defaultBatchReadDeps({ runtimeDir, repo })
-  const inspect = (plan: string, task: BatchTask, pr: number) => inspectMerge(mergeDeps, plan, task, pr, false)
+  const inspect = (plan: string, task: BatchTask, pr: number) => inspectBatchStatusMerge(mergeDeps, plan, task, pr)
   if (tranche === null) {
     const plans = createPlanReader({
       reads,

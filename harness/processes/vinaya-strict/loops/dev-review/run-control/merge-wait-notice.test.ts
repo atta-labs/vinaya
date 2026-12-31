@@ -32,6 +32,10 @@ function world(comments: string[] = []) {
       if (state.unreadable) return 'unknown'
       return state.comments.includes(`${marker}\n${body}\n`) ? 'there' : 'absent'
     },
+    findRiskyComment: (_pr, marker) => {
+      if (state.unreadable) return 'unknown'
+      return state.comments.some((comment) => comment.startsWith(`${marker}\n`)) ? 'there' : 'absent'
+    },
     postComment: (_pr, marker, body) => {
       if (state.failPost) throw new Error('forge down')
       state.comments.push(`${marker}\n${body}\n`)
@@ -60,6 +64,82 @@ function world(comments: string[] = []) {
 function waiting(reasons = REASONS, head = HEAD, unfinished = false): MergeStepOutcome {
   return { kind: 'waiting', reasons, work: { kind: 'none' }, notice: { head, unfinished } }
 }
+
+describe('risky change requests to merge', () => {
+  const riskyTouches = [{ name: 'Billing `ops`', file: 'billing/@someone<!-- vinaya:pause -->.ts', person: 'octocat' }]
+  const ready = { kind: 'ready_to_merge', head: HEAD, riskyTouches } as const
+
+  test('asks immediately once per head and person, including after a restart', () => {
+    const first = world()
+    first.read(5, ready)
+    expect(first.state.posted).toHaveLength(1)
+    expect(first.state.posted[0]).toContain('@octocat, please merge')
+    expect(first.state.posted[0]).toContain('Billing `ops`')
+    expect(first.state.posted[0]).not.toContain('@someone')
+    expect(first.state.posted[0]).not.toContain('<!-- vinaya:pause')
+    expect(first.state.posted[0]).not.toContain('merges by itself')
+    const restarted = world(first.state.comments)
+    restarted.read(0, { ...ready, riskyTouches: [{ ...riskyTouches[0]!, name: 'New part name' }] })
+    expect(restarted.state.posted).toEqual([])
+    restarted.read(0, { ...ready, head: MOVED })
+    expect(restarted.state.posted).toHaveLength(1)
+    expect(first.state.asked).toEqual([])
+    expect(restarted.state.asked).toEqual([])
+  })
+
+  test('waits through an unreadable comment list and retries a failed post', () => {
+    const { state, read } = world()
+    state.unreadable = true
+    read(0, ready)
+    state.unreadable = false
+    state.failPost = true
+    read(0, ready)
+    expect(state.posted).toEqual([])
+    state.failPost = false
+    read(0, ready)
+    expect(state.posted).toHaveLength(1)
+  })
+
+  test('groups parts by GitHub login and mentions each person in their own request', () => {
+    const { state, read } = world()
+    read(0, {
+      ...ready,
+      riskyTouches: [
+        ...riskyTouches,
+        { name: 'Ledger', file: 'ledger.ts', person: 'Octocat' },
+        { name: 'Rules', file: 'rules.yml', person: 'merger' }
+      ]
+    })
+    expect(state.posted).toHaveLength(2)
+    expect(state.posted[0]).toContain('Ledger')
+    expect(state.posted[0]).not.toContain('@merger')
+    expect(state.posted[1]).toContain('@merger, please merge')
+    expect(state.asked).toEqual([])
+  })
+
+  test('names another wait without promising an automatic merge and retries an unreadable diff', () => {
+    const { state, read } = world()
+    let pathsReadable = false
+    let reads = 0
+    const readRisk = () => {
+      reads++
+      return pathsReadable ? riskyTouches : null
+    }
+    read(4, waiting(), { readRisk })
+    expect(reads).toBe(0)
+    state.now += MINUTE
+    read(0, waiting(), { readRisk })
+    expect(state.posted).toEqual([])
+    pathsReadable = true
+    read(0, waiting(), { readRisk })
+    expect(state.posted).toHaveLength(1)
+    expect(state.posted[0]).toContain(REASONS[0]!)
+    expect(state.posted[0]).not.toContain('merges by itself')
+    read(0, ready)
+    expect(state.posted).toHaveLength(1)
+    expect(state.asked).toEqual([])
+  })
+})
 
 describe('the merge notice tells a person once', () => {
   test('five minutes give one comment that names each reason and says the loop merges by itself', () => {
@@ -295,6 +375,57 @@ describe('the merge notice posts text that commands nothing', () => {
 })
 
 describe('the merge notice bounds its calls to the code host', () => {
+  test('reads and posts in the pinned repository using the inspection’s principals', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'merge-notice-repo-'))
+    const path = process.env.PATH
+    const marker = `<!-- vinaya:risky-merge head=${HEAD} person=octocat -->`
+    try {
+      const gh = join(dir, 'gh')
+      const payload = JSON.stringify({ comments: [{ body: `${marker}\nPosted`, author: { login: 'trusted' } }] })
+      writeFileSync(
+        gh,
+        `#!/bin/sh\n[ "$1" = pr ] && [ "$3" = https://github.com/acme/widgets/pull/77 ] || exit 1\n` +
+          `case "$2" in\nview) printf '%s' '${payload}' ;;\ncomment) printf '%s' "$3" ;;\n*) exit 1 ;;\nesac\n`
+      )
+      chmodSync(gh, 0o755)
+      process.env.PATH = `${dir}:${path}`
+      const deps = defaultMergeWaitNoticeDeps({ owner: 'acme', repo: 'widgets' })
+      expect(deps.findRiskyComment?.(77, marker, ['trusted'])).toBe('there')
+      expect(deps.findRiskyComment?.(77, marker, ['someone-else'])).toBe('absent')
+      expect(() => deps.postComment(77, marker, 'Request')).not.toThrow()
+    } finally {
+      process.env.PATH = path
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("the viewer's own comment counts for a request to merge, and for no other comment without a Principal", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'merge-notice-viewer-'))
+    const path = process.env.PATH
+    const marker = `<!-- vinaya:risky-merge head=${HEAD} person=octocat -->`
+    try {
+      const gh = join(dir, 'gh')
+      const author = { login: 'vinaya-account' }
+      const payload = JSON.stringify({
+        comments: [`${marker}\nPosted`, `${MERGE_WAIT_MARKER}\ntext\n`].map((body) => ({
+          body,
+          author,
+          viewerDidAuthor: true
+        }))
+      })
+      writeFileSync(gh, `#!/bin/sh\nprintf '%s' '${payload.replaceAll("'", "'\\''")}'\n`)
+      chmodSync(gh, 0o755)
+      process.env.PATH = `${dir}:${path}`
+      const deps = defaultMergeWaitNoticeDeps({ owner: 'acme', repo: 'widgets' })
+      expect(deps.findRiskyComment?.(77, marker, ['trusted'])).toBe('there')
+      expect(deps.findComment(77, MERGE_WAIT_MARKER, 'text', ['trusted'])).toBe('absent')
+      expect(deps.findComment(77, MERGE_WAIT_MARKER, 'text', ['vinaya-account'])).toBe('there')
+    } finally {
+      process.env.PATH = path
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('a gh that never answers is given up on', () => {
     const dir = mkdtempSync(join(tmpdir(), 'merge-notice-gh-'))
     const path = process.env.PATH
@@ -302,7 +433,7 @@ describe('the merge notice bounds its calls to the code host', () => {
       writeFileSync(join(dir, 'gh'), '#!/bin/sh\nexec sleep 30\n')
       chmodSync(join(dir, 'gh'), 0o755)
       process.env.PATH = `${dir}:${path}`
-      const deps = defaultMergeWaitNoticeDeps(200)
+      const deps = defaultMergeWaitNoticeDeps({ owner: 'acme', repo: 'widgets' }, 200)
       expect(deps.findComment(77, MERGE_WAIT_MARKER, 'text')).toBe('unknown')
       expect(() => deps.postComment(77, MERGE_WAIT_MARKER, 'text')).toThrow()
     } finally {

@@ -907,15 +907,40 @@ a task that meets every merge condition is shown as ready to merge and the batch
 merges nothing; it continues once a later tick reads the pull request merged by
 a person.
 
+With factory mode on, a pull request that touches a part listed in the default
+branch's `riskyChanges` reads ready to merge once every other condition holds.
+The status and batch log name each touched part, a changed file and the person
+asked to merge. A moved file counts at both paths, and a deleted file counts at
+its old path. A change to `vinaya.config.json` waits for the people on the list
+whenever it has entries. If the changed files of the published head cannot be
+read, the merge waits and the next tick tries again. Unrelated tasks continue,
+and dependent tasks can start once the batch reads the pull request as merged.
+A listed path is a file, a folder or a pattern with `*` and `**`. A path that
+names or matches a folder covers everything in it, with or without a slash at
+the end.
+
+Right before a merge, with factory mode on, Vinaya reads again what it decided
+on. While the list holds an entry, the default branch's `vinaya.config.json`
+must be the one the list was read from, and the pull request's base branch and
+that branch's newest commit must be the ones the changed files were compared
+against. If one of them differs or cannot be read, the merge waits and the next
+tick inspects the pull request again. When the list was empty, the merge waits
+only if the configuration has changed and now lists a part. The same holds
+before a comment says that Vinaya merges by itself. GitHub's merge call still
+checks the published head only. A short window remains after the last read in
+which someone with permission to edit the repository's pull requests can change
+the base before GitHub merges.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (input.isReleasePr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:branch === CHANGESET_RELEASE_BRANCH && -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const pause = deps.hostPause?.() ?? null -->
 While this computer is paused nothing is merged. The merge step reads the pause
 after it has read the pull request, right before the merge call, and answers
 that the pull request is not mergeable yet, with the pause as the reason. The
-first tick after the lift merges it.
+first tick after the lift merges it, unless it touches a listed part: that one
+still waits for a person.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:notice: createMergeWaitNotice() -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:notice: createMergeWaitNotice(defaultMergeWaitNoticeDeps(repo)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_LIMIT_MS = 5 * 60_000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_UNFINISHED_LIMIT_MS = 60 * 60_000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/merge-wait-notice.ts contains:export const MERGE_WAIT_MAX_COUNTED_GAP_MS = 6 * 60_000 -->
@@ -927,7 +952,11 @@ minutes, the merge step posts one comment on the pull request. A cancelled
 required workflow that explains the block can also qualify through the rerun
 judgement above. The comment names the
 reasons and says that the loop keeps trying and merges by itself once they are
-gone. A merge call the code host refuses is such a reason. The reasons are
+gone. A listed change gets a request to merge as soon as it reads ready. When
+another wait calls for a comment first, the request names that wait too. Each
+person is mentioned once per published head, and a restarted process looks for
+the existing request. The request names up to ten files and asks no question
+in the Log. A merge call the code host refuses is such a reason. The reasons are
 posted redacted, each as one line that reads as no control marker, verdict or
 mention, and each call to the code host for the comment has a time bound. A
 reading that is not settled, such as an unknown mergeability, neither answers the
@@ -1203,7 +1232,7 @@ the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:inspectMerge(mergeDeps, plan, task, pr, false) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:return inspectMerge(deps, plan, task, pr, deps.readFactoryMode) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome.checksGreen ? 'waiting_to_merge' : 'waiting_on_ci' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const pr = publishedPullRequest(gathered, id) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.facts.head === publishedHead -->

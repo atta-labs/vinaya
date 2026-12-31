@@ -7,7 +7,7 @@ import { connect, type ReadableLogRecord } from '@attalabs/vinaya-log-sdk/writer
 import { taskToolError } from '@harness/kernel/tools/catalog/task-tools'
 import { type BatchControllerDeps, createBatchController, type ForgeTaskReading } from './batch-controller'
 import { type BatchRunReading, NO_RUN } from './batch-eligibility'
-import type { MergeDecision, MergeStepOutcome } from './batch-merge'
+import { defaultMergeStepDeps, type MergeDecision, type MergeStepOutcome } from './batch-merge'
 import {
   batchRecordPath,
   readBatchRecord,
@@ -17,7 +17,13 @@ import {
   recordDispatchClaim,
   recordStartRefusal
 } from './batch-record'
-import { OWN_START_NOTE, readBatchRows, renderBatchStatus, renderPlanTable } from './batch-status'
+import {
+  inspectBatchStatusMerge,
+  OWN_START_NOTE,
+  readBatchRows,
+  renderBatchStatus,
+  renderPlanTable
+} from './batch-status'
 import { readRunOnThisHost } from './batch-controller'
 import { writeDriverLock, writePauseState } from '../driver/pause-resume.js'
 import { batchLogRecordExists } from './batch-run'
@@ -75,6 +81,61 @@ function world(tasks: BatchTask[], runtimeDir = root) {
   }
   return { batch, deps, forge, runs, cancelled, actions }
 }
+
+test('status uses the default branch policy and shows the listed part, file and person', async () => {
+  const w = world([task(1)])
+  w.runs.set('1', published)
+  w.forge.set('1', open(11))
+  const riskyChanges = [{ name: 'Billing', paths: ['payments'], person: 'octocat' }]
+  let factoryMode = true
+  let changedFile = 'payments/charge.ts'
+  const deps = defaultMergeStepDeps(repo, () =>
+    Buffer.from(JSON.stringify({ factoryMode, riskyChanges })).toString('base64')
+  )
+  deps.readPrincipals = () => []
+  deps.readPublishedHead = () => head
+  deps.readChangedFiles = () => ({ baseOid: head, files: [changedFile] })
+  deps.readReading = () => ({
+    number: 11,
+    branch: `task/${tranche}/1`,
+    baseRef: 'main',
+    author: 'octocat',
+    head,
+    mergeable: 'MERGEABLE',
+    mergeState: 'CLEAN',
+    facts: { head, ci: 'green', gate: 'green', codeReview: 'APPROVE', security: 'PASS' },
+    checks: {
+      head,
+      runs: [
+        {
+          name: 'unit',
+          required: true,
+          status: 'COMPLETED',
+          conclusion: 'SUCCESS',
+          stepCount: 1,
+          checkSuiteId: null,
+          startedAt: null
+        }
+      ],
+      statuses: []
+    },
+    workflowRuns: [],
+    unconsumedSendBack: false,
+    rulingAfterPublication: false
+  })
+  const rows = () => readBatchRows(w.batch, w.deps, (task, pr) => inspectBatchStatusMerge(deps, tranche, task, pr))
+  expect((await rows())[0]).toMatchObject({
+    disposition: 'ready_to_merge',
+    reason: 'waiting for a person to merge: Billing (payments/charge.ts) — @octocat'
+  })
+  factoryMode = false
+  expect((await rows())[0]).toMatchObject({ disposition: 'ready_to_merge' })
+  expect((await rows())[0]).not.toHaveProperty('reason')
+  factoryMode = true
+  changedFile = 'invoice.ts'
+  expect((await rows())[0]).toMatchObject({ disposition: 'ready_to_merge' })
+  expect((await rows())[0]).not.toHaveProperty('reason')
+})
 
 test('a stopped task reads stopped with its reason, in the table and in JSON', async () => {
   const w = world([task(1), task(2)])

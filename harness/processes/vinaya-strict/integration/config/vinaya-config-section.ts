@@ -266,6 +266,66 @@ const GeneratedOutputPathSchema = z
     'an exact repository-relative file path with no glob, `..`, absolute or backslash form'
   )
 
+const RiskyChangeSchema = z.object({
+  name: z.string().trim().min(1),
+  paths: z
+    .array(
+      z.string().refine((path) => {
+        const parts = path.replace(/\/$/, '').split('/')
+        return (
+          path.trim() !== '' &&
+          !path.startsWith('!') &&
+          !path.includes('\0') &&
+          parts.every((part) => part !== '' && part !== '.' && part !== '..')
+        )
+      }, 'Expected a repository-relative file, folder or pattern')
+    )
+    .min(1),
+  person: z
+    .string()
+    .max(39)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/i, 'Expected a GitHub login')
+})
+
+export type RiskyChange = z.infer<typeof RiskyChangeSchema>
+
+/**
+ * Compile once for a scan. Git supplies repository-relative names with their original spelling. A path that names or
+ * matches a folder covers everything in it, so a slash at its end changes nothing.
+ */
+export function riskyPathMatcher(path: string): (file: string) => boolean {
+  const name = path.replace(/\/$/, '')
+  if (name.includes('*')) {
+    const tokens = name.match(/(?<=^|\/)\*\*\/|\*\*|[\s\S]/g) ?? []
+    return (file) => {
+      // Each row marks the filename prefixes matched so far, in linear time per token.
+      let previous = new Uint8Array(file.length + 1)
+      let next = new Uint8Array(file.length + 1)
+      previous[0] = 1
+      for (const token of tokens) {
+        next[0] = token.startsWith('*') ? previous[0]! : 0
+        let directory = 0
+        for (let i = 1; i <= file.length; i++) {
+          const char = file[i - 1]
+          if (token === '**/') {
+            directory |= previous[i - 1]!
+            next[i] = previous[i]! | (char === '/' ? directory : 0)
+          } else if (token === '*' || token === '**') {
+            next[i] = previous[i]! | (token === '**' || char !== '/' ? next[i - 1]! : 0)
+          } else {
+            next[i] = char === token ? previous[i - 1]! : 0
+          }
+        }
+        ;[previous, next] = [next, previous]
+      }
+      // The whole name, or a folder that holds it.
+      return previous[file.length] === 1 || previous.some((matched, i) => matched === 1 && file[i] === '/')
+    }
+  }
+  // The exact name also counts after a slash: a submodule changes under its folder's own name.
+  return (file) => file === name || file.startsWith(`${name}/`)
+}
+
 /** Vinaya's top-level keys, each the schema the composed configuration places under it. */
 export const VINAYA_CONFIG_FRAGMENT = {
   roles: z.record(z.string(), RoleEntrySchema).optional(),
@@ -504,6 +564,7 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // `principals` and `releaseActor`: a merge decision, so it is read only through `loadTrustAnchorConfig` (the
   // default branch) and never from the checkout, which would let a pull request turn it on for itself.
   factoryMode: z.boolean().optional(),
+  riskyChanges: z.array(RiskyChangeSchema).optional(),
   // What a publication does with a non-protected path outside the task's Surface after a non-scope ruling
   // continued the run: `refuse` stops it, `record` publishes it and marks it in the beyond-Surface block. Absent
   // means `refuse`. A scope decision, so it is read only through `loadTrustAnchorConfig` (the default branch).
