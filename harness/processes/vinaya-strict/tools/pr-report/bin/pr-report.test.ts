@@ -442,6 +442,19 @@ describe('prReportCommand — a failed report says on standard error what failed
     expect(printed.stderr.length).toBeLessThanOrEqual(4001)
   })
 
+  it('keeps every later name when the first check has more messages than fit', async () => {
+    const errors = Array.from({ length: 40 }, () => ({ severity: 'error', message: 'x'.repeat(1000) }))
+    const outcomes = [
+      { name: 'big', status: 'fail', errors },
+      { name: 'late', status: 'fail', errors: [{ severity: 'error', message: 'the late message' }] }
+    ]
+    const printed = await writeReport(testPlan('exit 3'), { outcomes, failed: true })
+    expect(printed.stderr).toContain('check failed: big\n')
+    expect(printed.stderr).toContain('check failed: late\n  the late message\n')
+    expect(printed.stderr).toContain('Test plan command failed: exit 3\n')
+    expect(printed.stderr.length).toBeLessThanOrEqual(4001)
+  })
+
   it('prints nothing there for a clean report', async () => {
     const printed = await writeReport('a body\n', PASSING_GATES)
     expect(printed.stderr).toBe('')
