@@ -1438,7 +1438,7 @@ describe('checkIssueRationale / amendRationaleDeps — round-trip agreement (tas
     expect(amendDepsAcceptsSectionLocation(body)).toBe(accepted)
   })
 
-  it('rejects the exact colon-form body from Issue #736 (real, captured 2026-08-05) with an actionable error', async () => {
+  it('rejects the exact colon-form body from Issue #736 (real, captured 2026-08-05) with an actionable error', () => {
     const body = readFileSync(join(__dirname, './fixtures', 'issue-736-body.md'), 'utf8')
     const result = checkIssueRationale(body)
     expect(result.status).toBe('fail')
@@ -1450,7 +1450,7 @@ describe('checkIssueRationale / amendRationaleDeps — round-trip agreement (tas
     expect(amendDepsAcceptsSectionLocation(body)).toBe(false)
   })
 
-  it('still passes the canonical form on both consumers — no regression on the accepted shape', async () => {
+  it('still passes the canonical form on both consumers — no regression on the accepted shape', () => {
     const body = rationaleWithDependencyForm('**Dependency rationale** — Depends-on: 1.')
     expect(checkIssueRationale(body).status).toBe('pass')
     expect(amendDepsAcceptsSectionLocation(body)).toBe(true)
@@ -1469,7 +1469,7 @@ describe('checkIssueRationale / amendRationaleDeps — round-trip agreement (tas
 // ---------------------------------------------------------------------------
 
 describe('hasRationaleField — label-pattern grouping (regression, found live 2026-08-07)', () => {
-  it('a body with a bare "Depends on" in ordinary prose, and no bold/heading Dependency-rationale field, reports the field MISSING', async () => {
+  it('a body with a bare "Depends on" in ordinary prose, and no bold/heading Dependency-rationale field, reports the field MISSING', () => {
     const body = `
 **Boundary** — Depends on the reader having already read the design doc.
 
@@ -1494,7 +1494,7 @@ describe('hasRationaleField — label-pattern grouping (regression, found live 2
     expect(depError).not.toMatch(/rationale field found, but not in the form/)
   })
 
-  it('a real-shaped Issue with only inline "Depends-on: #N" prose in an unrelated section (Issue #240/#241 shape) reports the field MISSING, not malformed', async () => {
+  it('a real-shaped Issue with only inline "Depends-on: #N" prose in an unrelated section (Issue #240/#241 shape) reports the field MISSING, not malformed', () => {
     const body = `
 **Boundary** — Depends on: **#186 (T11)** — the benchmark data answers the signal question.
 
@@ -1527,23 +1527,23 @@ const ZWSP = String.fromCharCode(0x200b) // zero-width space
 const BOM = String.fromCharCode(0xfeff)
 
 describe('checkProjectsRegistered — what reaches the operator’s terminal', () => {
-  it('drops bidi overrides from a registry name', async () => {
+  it('drops bidi overrides from a registry name', () => {
     const hostile = ['vinaya', `core${RLO}erroc-eroc`]
     const r = checkProjectsRegistered('**Project:** nosuchproject', [], hostile)
     expect(r.errors[0]).not.toContain(RLO)
   })
 
-  it('drops zero-width characters that could split a name into a lookalike', async () => {
+  it('drops zero-width characters that could split a name into a lookalike', () => {
     const r = checkProjectsRegistered('**Project:** nosuchproject', [], [`vin${ZWSP}aya`, 'core'])
     expect(r.errors[0]).not.toContain(ZWSP)
   })
 
-  it('drops a byte-order mark from a declared value', async () => {
+  it('drops a byte-order mark from a declared value', () => {
     const r = checkProjectsRegistered(`**Project:** not a name${BOM} here`, [], REGISTERED)
     expect(r.errors[0]).not.toContain(BOM)
   })
 
-  it('bounds the residue count, so one body cannot amplify into a huge error string', async () => {
+  it('bounds the residue count, so one body cannot amplify into a huge error string', () => {
     // 500 unparseable values. Uncapped this renders every one of them into a
     // single error string that lands in `CheckFailure.reason` and in a blocking
     // gate's `--json` output.
@@ -1554,7 +1554,7 @@ describe('checkProjectsRegistered — what reaches the operator’s terminal', (
     expect(r.errors[0]).toMatch(/more/)
   })
 
-  it('never emits a lone surrogate when eliding a long value', async () => {
+  it('never emits a lone surrogate when eliding a long value', () => {
     // An astral character straddling the elision boundary splits into a lone
     // surrogate under a UTF-16 slice.
     // 61 single-unit characters put the 64th code UNIT inside the first astral
@@ -1582,7 +1582,7 @@ describe('checkProjectsRegistered — what reaches the operator’s terminal', (
     expect(lone).toBe(0)
   })
 
-  it('still renders a well-formed registry row verbatim — sanitation is not redaction', async () => {
+  it('still renders a well-formed registry row verbatim — sanitation is not redaction', () => {
     const r = checkProjectsRegistered('**Project:** nosuchproject', [], REGISTERED)
     expect(r.errors[0]).toMatch(new RegExp(FIXTURE_CORE))
     expect(r.errors[0]).toMatch(/nosuchproject/)
@@ -1597,7 +1597,7 @@ describe('checkProjectsRegistered — what reaches the operator’s terminal', (
 const ISSUE_426_BODY = readFileSync(join(import.meta.dirname, './fixtures/issue-426-body.md'), 'utf8')
 
 describe('parseIssueSurface', () => {
-  it('parses a well-formed in:/out: pair', async () => {
+  it('parses a well-formed in:/out: pair', () => {
     const body = '## Surface\n\nin: packages/core/src, apps/cli/src\nout: apps/cli/src/commands\n'
     const r = parseIssueSurface(body)
     expect(r.ok).toBe(true)
@@ -1606,35 +1606,35 @@ describe('parseIssueSurface', () => {
     expect(r.value.out).toEqual(['apps/cli/src/commands'])
   })
 
-  it('refuses when the `## Surface` heading is absent', async () => {
+  it('refuses when the `## Surface` heading is absent', () => {
     const r = parseIssueSurface('nothing surface-shaped here')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/no `## Surface` heading/)
   })
 
-  it('refuses when `in:` is missing', async () => {
+  it('refuses when `in:` is missing', () => {
     const r = parseIssueSurface('## Surface\n\nout: packages/ui\n')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors.join(' ')).toMatch(/no `in:` line/)
   })
 
-  it('refuses a file path in `in:` — Surface entries are directory-level globs', async () => {
+  it('refuses a file path in `in:` — Surface entries are directory-level globs', () => {
     const r = parseIssueSurface('## Surface\n\nin: packages/core/src/issue-validation.ts\nout: —\n')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/looks like a file path/)
   })
 
-  it('refuses a file path in `out:` too', async () => {
+  it('refuses a file path in `out:` too', () => {
     const r = parseIssueSurface('## Surface\n\nin: packages/core/src\nout: apps/cli/README.md\n')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/looks like a file path/)
   })
 
-  it('tolerates a trailing `/**` glob suffix as directory-level', async () => {
+  it('tolerates a trailing `/**` glob suffix as directory-level', () => {
     const r = parseIssueSurface('## Surface\n\nin: packages/core/**\nout: —\n')
     expect(r.ok).toBe(true)
   })
@@ -1642,17 +1642,17 @@ describe('parseIssueSurface', () => {
   // O15 — a dot-prefixed directory (`.claude`, `.github`) is a directory, not
   // a file: its last segment's only `.` sits at index 0, a name, not an
   // extension.
-  it('O15: a bare dot-directory entry is not read as a file path', async () => {
+  it('O15: a bare dot-directory entry is not read as a file path', () => {
     const r = parseIssueSurface('## Surface\n\nin: .claude\nout: —\n')
     expect(r.ok).toBe(true)
   })
 
-  it('O15: a dot-directory with a trailing `/**` is not read as a file path', async () => {
+  it('O15: a dot-directory with a trailing `/**` is not read as a file path', () => {
     const r = parseIssueSurface('## Surface\n\nin: .github/**\nout: —\n')
     expect(r.ok).toBe(true)
   })
 
-  it('O15: a real dotfile inside a dot-directory is still refused as a file path', async () => {
+  it('O15: a real dotfile inside a dot-directory is still refused as a file path', () => {
     const r = parseIssueSurface('## Surface\n\nin: .claude/skills/foo.md\nout: —\n')
     expect(r.ok).toBe(false)
     if (r.ok) return
@@ -1661,29 +1661,29 @@ describe('parseIssueSurface', () => {
 })
 
 describe('checkSurfaceGlobsResolve (O1)', () => {
-  it('passes for a new directory when the Boundary pins a file inside it', async () => {
+  it('passes for a new directory when the Boundary pins a file inside it', () => {
     const body =
       '**Boundary** — Pinned files: `decisions/first.md`. Out: nothing.\n\n## Surface\n\nin: decisions\nout: —\n'
     expect(checkSurfaceGlobsResolve(body, () => false).status).toBe('pass')
   })
 
-  it('fails for a new directory with no pinned file inside it', async () => {
+  it('fails for a new directory with no pinned file inside it', () => {
     const body = '**Boundary** — Pinned files: `docs/guide.md`. Out: nothing.\n\n## Surface\n\nin: decisions\nout: —\n'
     expect(checkSurfaceGlobsResolve(body, () => false).status).toBe('fail')
   })
 
-  it('does not count a file named only in the Boundary Out clause as pinned', async () => {
+  it('does not count a file named only in the Boundary Out clause as pinned', () => {
     const body = '**Boundary** — In: the change. Out: `decisions/first.md`.\n\n## Surface\n\nin: decisions\nout: —\n'
     expect(checkSurfaceGlobsResolve(body, () => false).status).toBe('fail')
   })
 
-  it('passes when every `in:` glob resolves', async () => {
+  it('passes when every `in:` glob resolves', () => {
     const body = '## Surface\n\nin: packages/core/src\nout: —\n'
     const r = checkSurfaceGlobsResolve(body, () => true)
     expect(r.status).toBe('pass')
   })
 
-  it('fails, naming the glob, when an `in:` glob resolves to nothing', async () => {
+  it('fails, naming the glob, when an `in:` glob resolves to nothing', () => {
     const body = '## Surface\n\nin: packages/does-not-exist\nout: —\n'
     const r = checkSurfaceGlobsResolve(body, () => false)
     expect(r.status).toBe('fail')
@@ -1691,7 +1691,7 @@ describe('checkSurfaceGlobsResolve (O1)', () => {
     expect(r.errors[0]).toMatch(/matches no tracked file/)
   })
 
-  it('names only the glob that fails, not the whole list', async () => {
+  it('names only the glob that fails, not the whole list', () => {
     const body = '## Surface\n\nin: packages/core/src, packages/nope\nout: —\n'
     const r = checkSurfaceGlobsResolve(body, (glob) => glob !== 'packages/nope')
     expect(r.status).toBe('fail')
@@ -1699,20 +1699,20 @@ describe('checkSurfaceGlobsResolve (O1)', () => {
     expect(r.errors[0]).toMatch(/packages\/nope/)
   })
 
-  it('catches a backtick-wrapped glob naturally — it can never resolve to a real tracked path', async () => {
+  it('catches a backtick-wrapped glob naturally — it can never resolve to a real tracked path', () => {
     const body = '## Surface\n\nin: `packages/core/src`\nout: —\n'
     const r = checkSurfaceGlobsResolve(body, (glob) => !glob.includes('`'))
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toContain('`packages/core/src`')
   })
 
-  it('does not check `out:` globs — a legitimate exclusion may not exist yet', async () => {
+  it('does not check `out:` globs — a legitimate exclusion may not exist yet', () => {
     const body = '## Surface\n\nin: packages/core/src\nout: packages/not-created-yet\n'
     const r = checkSurfaceGlobsResolve(body, (glob) => glob === 'packages/core/src')
     expect(r.status).toBe('pass')
   })
 
-  it('passes trivially when `## Surface` itself does not parse — reported elsewhere', async () => {
+  it('passes trivially when `## Surface` itself does not parse — reported elsewhere', () => {
     const r = checkSurfaceGlobsResolve('nothing surface-shaped here', () => false)
     expect(r.status).toBe('pass')
   })
@@ -1721,12 +1721,12 @@ describe('checkSurfaceGlobsResolve (O1)', () => {
 describe('checkPartsCiteDefinedObjectives (O2)', () => {
   const objectives = '## Objectives\n\nO1. Do the first thing.\nO2. Do the second thing.\n'
 
-  it('passes when every Part cites a defined objective', async () => {
+  it('passes when every Part cites a defined objective', () => {
     const body = `${objectives}\n## Parts\n\nPart 1 (O1) — the parsers.\nPart 2 (O1, O2) — the render.\n`
     expect(checkPartsCiteDefinedObjectives(body).status).toBe('pass')
   })
 
-  it('fails, naming the part and the undefined citation, when a Part cites O3 with no O3', async () => {
+  it('fails, naming the part and the undefined citation, when a Part cites O3 with no O3', () => {
     const body = `${objectives}\n## Parts\n\nPart 1 (O1) — the parsers.\nPart 2 (O3) — a phantom objective.\n`
     const r = checkPartsCiteDefinedObjectives(body)
     expect(r.status).toBe('fail')
@@ -1734,19 +1734,19 @@ describe('checkPartsCiteDefinedObjectives (O2)', () => {
     expect(r.errors[0]).toMatch(/O3/)
   })
 
-  it('passes trivially when Objectives is malformed — reported by checkIssueObjectives instead', async () => {
+  it('passes trivially when Objectives is malformed — reported by checkIssueObjectives instead', () => {
     const body = '## Parts\n\nPart 1 (O9) — cites an objective that does not exist anywhere.\n'
     expect(checkPartsCiteDefinedObjectives(body).status).toBe('pass')
   })
 
-  it('passes trivially when Parts is malformed — reported by parseIssueParts instead', async () => {
+  it('passes trivially when Parts is malformed — reported by parseIssueParts instead', () => {
     const body = `${objectives}\n## Parts\n\nnothing part-shaped here\n`
     expect(checkPartsCiteDefinedObjectives(body).status).toBe('pass')
   })
 })
 
 describe('checkObjectivesRespectBoundary', () => {
-  it('passes when nothing named in Objectives/Parts/Test plan falls under an excluded path', async () => {
+  it('passes when nothing named in Objectives/Parts/Test plan falls under an excluded path', () => {
     const body = [
       '**Boundary** — In: `apps/cli/src/lib/forge-write.ts`. Out: what any brief section means, the loop.',
       '',
@@ -1766,7 +1766,7 @@ describe('checkObjectivesRespectBoundary', () => {
     expect(checkObjectivesRespectBoundary(body).status).toBe('pass')
   })
 
-  it('fails, quoting both lines, when an Objective names a path the Surface `out:` excludes', async () => {
+  it('fails, quoting both lines, when an Objective names a path the Surface `out:` excludes', () => {
     const body = [
       '**Boundary** — In: `apps/cli/src/lib`. Out: nothing else.',
       '',
@@ -1790,7 +1790,7 @@ describe('checkObjectivesRespectBoundary', () => {
     expect(r.errors[0]).toMatch(/out:.*apps\/cli\/src\/checks/)
   })
 
-  it('fails, quoting both lines, when a Part names a path the Boundary `Out:` clause excludes', async () => {
+  it('fails, quoting both lines, when a Part names a path the Boundary `Out:` clause excludes', () => {
     const body = [
       '**Boundary** — In: `apps/cli/src/lib`. Out: `packages/widgets`, never touched.',
       '',
@@ -1814,7 +1814,7 @@ describe('checkObjectivesRespectBoundary', () => {
     expect(r.errors[0]).toMatch(/packages\/widgets/)
   })
 
-  it('fails when a Test plan line names an excluded path', async () => {
+  it('fails when a Test plan line names an excluded path', () => {
     const body = [
       '**Boundary** — In: `apps/cli/src/lib`. Out: `apps/cli/src/checks`.',
       '',
@@ -1876,7 +1876,7 @@ describe('checkObjectivesRespectBoundary', () => {
   const surfaceOnly = { surfaceOut: 'apps/cli/src/checks', boundaryOut: 'the loop' }
   const boundaryOnly = { surfaceOut: '—', boundaryOut: 'apps/cli/src/checks/registry.ts' }
 
-  it('passes a Test plan command run from a parent folder of an excluded glob or Boundary Out: file', async () => {
+  it('passes a Test plan command run from a parent folder of an excluded glob or Boundary Out: file', () => {
     const line = 'bun test --cwd apps/cli/src lib/a.test.ts'
     expect(checkObjectivesRespectBoundary(parentFolderBody(line, plain, surfaceOnly)).status).toBe('pass')
     expect(checkObjectivesRespectBoundary(parentFolderBody(line, plain, boundaryOnly)).status).toBe('pass')
@@ -1886,7 +1886,7 @@ describe('checkObjectivesRespectBoundary', () => {
     ).toBe('pass')
   })
 
-  it('still fails a Test plan command naming the excluded path itself or a path inside it', async () => {
+  it('still fails a Test plan command naming the excluded path itself or a path inside it', () => {
     for (const line of ['bun test --cwd apps/cli/src/checks a.test.ts', 'bun test apps/cli/src/checks/other.test.ts']) {
       expect(checkObjectivesRespectBoundary(parentFolderBody(line, plain, surfaceOnly)).status).toBe('fail')
     }
@@ -1902,7 +1902,7 @@ describe('checkObjectivesRespectBoundary', () => {
     ).toBe('fail')
   })
 
-  it('still fails an objective naming a parent folder of an excluded path', async () => {
+  it('still fails an objective naming a parent folder of an excluded path', () => {
     const r = checkObjectivesRespectBoundary(
       parentFolderBody('bun test apps/cli/src/lib/a.test.ts', 'Everything under `apps/cli/src` is reworked.')
     )
@@ -1912,7 +1912,7 @@ describe('checkObjectivesRespectBoundary', () => {
 })
 
 describe('checkNoForeignTaskOwnership', () => {
-  it('passes when a Traps sentence merely mentions another task with no ownership verb', async () => {
+  it('passes when a Traps sentence merely mentions another task with no ownership verb', () => {
     const body = [
       '**Boundary** — In: `apps/cli/src/lib`. Out: nothing.',
       '',
@@ -1923,7 +1923,7 @@ describe('checkNoForeignTaskOwnership', () => {
     expect(checkNoForeignTaskOwnership(body).status).toBe('pass')
   })
 
-  it('passes when a task reference lives in Dependency rationale, never scanned here', async () => {
+  it('passes when a task reference lives in Dependency rationale, never scanned here', () => {
     const body = [
       '**Boundary** — In: `apps/cli/src/lib`. Out: nothing.',
       '',
@@ -1932,7 +1932,7 @@ describe('checkNoForeignTaskOwnership', () => {
     expect(checkNoForeignTaskOwnership(body).status).toBe('pass')
   })
 
-  it('fails, naming the field and quoting the sentence, when Traps assigns ownership to another task', async () => {
+  it('fails, naming the field and quoting the sentence, when Traps assigns ownership to another task', () => {
     const body = [
       '**Boundary** — In: `apps/cli/src/lib`. Out: nothing.',
       '',
@@ -1944,7 +1944,7 @@ describe('checkNoForeignTaskOwnership', () => {
     expect(r.errors[0]).toMatch(/owned by task-run-v1 21/)
   })
 
-  it('fails when a Boundary sentence defers ownership to a bare `#N` reference', async () => {
+  it('fails when a Boundary sentence defers ownership to a bare `#N` reference', () => {
     const body = '**Boundary** — In: `apps/cli/src/lib`. This objective is handled by #545 instead.'
     const r = checkNoForeignTaskOwnership(body)
     expect(r.status).toBe('fail')
@@ -1993,7 +1993,7 @@ describe('checkProseAllowsBeyondSurfaceEdit', () => {
     })
   }
 
-  it('refuses a path an `out:` glob covers, naming the glob, in Stop-and-escalate', async () => {
+  it('refuses a path an `out:` glob covers, naming the glob, in Stop-and-escalate', () => {
     const r = checkProseAllowsBeyondSurfaceEdit(
       bodyWith('**Stop-and-escalate** — Stop if `apps/cli/src/lib/dev-review-loop/driver.ts` must change.')
     )
@@ -2002,27 +2002,27 @@ describe('checkProseAllowsBeyondSurfaceEdit', () => {
     expect(r.errors[0]).toContain("the Surface's `out:` glob `apps/cli/src/lib/dev-review-loop` covers")
   })
 
-  it('refuses in the `## Stop conditions` section', async () => {
+  it('refuses in the `## Stop conditions` section', () => {
     const body = `${bodyWith('**Traps to avoid** — none.')}\n\n## Stop conditions\n\n- Do not edit \`apps/log-server/src/server.ts\`.\n`
     const r = checkProseAllowsBeyondSurfaceEdit(body)
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toContain('issue-validation Stop conditions')
   })
 
-  it('refuses a sentence naming an out-of-Surface pinned file by its module', async () => {
+  it('refuses a sentence naming an out-of-Surface pinned file by its module', () => {
     const r = checkProseAllowsBeyondSurfaceEdit(bodyWith('**Traps to avoid** — Do not touch the server module.'))
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toContain('`apps/log-server/src/server.ts`')
   })
 
-  it('passes a sentence naming an in-Surface pinned file by its module', async () => {
+  it('passes a sentence naming an in-Surface pinned file by its module', () => {
     const r = checkProseAllowsBeyondSurfaceEdit(
       bodyWith('**Traps to avoid** — Do not touch the `issue-validation` module.')
     )
     expect(r.status).toBe('pass')
   })
 
-  it('passes an out-of-Surface path with no prohibition phrase, and a phrase outside the three fields', async () => {
+  it('passes an out-of-Surface path with no prohibition phrase, and a phrase outside the three fields', () => {
     expect(
       checkProseAllowsBeyondSurfaceEdit(bodyWith('**Traps to avoid** — Read `apps/log-server/src/server.ts` first.'))
         .status
@@ -2032,7 +2032,7 @@ describe('checkProseAllowsBeyondSurfaceEdit', () => {
     ).toBe('pass')
   })
 
-  it('is dormant when `## Surface` does not parse', async () => {
+  it('is dormant when `## Surface` does not parse', () => {
     expect(checkProseAllowsBeyondSurfaceEdit('**Traps to avoid** — Do not edit `apps/x/y.ts`.').status).toBe('pass')
   })
 })
@@ -2052,7 +2052,7 @@ describe('checkCrossTaskValuesPinned', () => {
       ...(premises ? ['', '## Premises', '', premises] : [])
     ].join('\n')
 
-  it('refuses a value no default-branch file contains when no premise pins it', async () => {
+  it('refuses a value no default-branch file contains when no premise pins it', () => {
     const r = checkCrossTaskValuesPinned(bodyWith('The shard covers the `isolation-boundary` kind.'), existsInTree)
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toContain('O1')
@@ -2060,13 +2060,13 @@ describe('checkCrossTaskValuesPinned', () => {
     expect(r.errors[0]).toContain('Depends-on: #900')
   })
 
-  it('refuses a quoted string literal, naming its contents', async () => {
+  it('refuses a quoted string literal, naming its contents', () => {
     const r = checkCrossTaskValuesPinned(bodyWith("The registry reads the `'gate'` kind."), existsInTree)
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toContain('`gate`')
   })
 
-  it('passes once an `after #<n>:` premise on a declared dependency pins it', async () => {
+  it('passes once an `after #<n>:` premise on a declared dependency pins it', () => {
     const body = bodyWith(
       'The shard covers the `isolation-boundary` kind.',
       '- after #900: `apps/cli/src/kinds.ts` contains `isolation-boundary`'
@@ -2074,7 +2074,7 @@ describe('checkCrossTaskValuesPinned', () => {
     expect(checkCrossTaskValuesPinned(body, existsInTree).status).toBe('pass')
   })
 
-  it('still refuses when the pinning premise defers to an undeclared task', async () => {
+  it('still refuses when the pinning premise defers to an undeclared task', () => {
     const body = bodyWith(
       'The shard covers the `isolation-boundary` kind.',
       '- after #901: `apps/cli/src/kinds.ts` contains `isolation-boundary`'
@@ -2082,17 +2082,17 @@ describe('checkCrossTaskValuesPinned', () => {
     expect(checkCrossTaskValuesPinned(body, existsInTree).status).toBe('fail')
   })
 
-  it('needs no premise for a value the default branch already carries', async () => {
+  it('needs no premise for a value the default branch already carries', () => {
     expect(
       checkCrossTaskValuesPinned(bodyWith('The shard covers the `existing-kind` kind.'), existsInTree).status
     ).toBe('pass')
   })
 
-  it('passes a value the same sentence says this task adds', async () => {
+  it('passes a value the same sentence says this task adds', () => {
     expect(checkCrossTaskValuesPinned(bodyWith('Add the `isolation-boundary` kind.'), existsInTree).status).toBe('pass')
   })
 
-  it('ignores paths, filenames, commands and flags', async () => {
+  it('ignores paths, filenames, commands and flags', () => {
     const r = checkCrossTaskValuesPinned(
       bodyWith('Run `bun test` on `src/kinds.ts` and `kinds.json` with `--fast`.'),
       existsInTree
@@ -2100,7 +2100,7 @@ describe('checkCrossTaskValuesPinned', () => {
     expect(r.status).toBe('pass')
   })
 
-  it('is dormant for an Issue that declares no Depends-on', async () => {
+  it('is dormant for an Issue that declares no Depends-on', () => {
     expect(
       checkCrossTaskValuesPinned(bodyWith('The shard covers the `isolation-boundary` kind.', '', 'none.'), existsInTree)
         .status
@@ -2111,12 +2111,12 @@ describe('checkCrossTaskValuesPinned', () => {
 describe('checkPartsCoverageAndSequence', () => {
   const objectives = '## Objectives\n\nO1. Do the first thing.\nO2. Do the second thing.\n'
 
-  it('passes when every objective is cited by some Part and Parts are numbered contiguously from 1', async () => {
+  it('passes when every objective is cited by some Part and Parts are numbered contiguously from 1', () => {
     const body = `${objectives}\n## Parts\n\nPart 1 (O1) — the parsers.\nPart 2 (O2) — the render.\n`
     expect(checkPartsCoverageAndSequence(body).status).toBe('pass')
   })
 
-  it('fails, naming the objective, when no Part cites it', async () => {
+  it('fails, naming the objective, when no Part cites it', () => {
     const body = `${objectives}\n## Parts\n\nPart 1 (O1) — the parsers.\n`
     const r = checkPartsCoverageAndSequence(body)
     expect(r.status).toBe('fail')
@@ -2124,19 +2124,19 @@ describe('checkPartsCoverageAndSequence', () => {
     expect(r.errors[0]).toMatch(/not cited by any/)
   })
 
-  it('fails, naming the position and the numbers, when Parts skip a number', async () => {
+  it('fails, naming the position and the numbers, when Parts skip a number', () => {
     const body = `${objectives}\n## Parts\n\nPart 1 (O1) — the parsers.\nPart 3 (O2) — the render.\n`
     const r = checkPartsCoverageAndSequence(body)
     expect(r.status).toBe('fail')
     expect(r.errors.some((e) => /line 2 is numbered Part 3, expected Part 2/.test(e))).toBe(true)
   })
 
-  it('passes trivially when Objectives is malformed — reported by checkIssueObjectives instead', async () => {
+  it('passes trivially when Objectives is malformed — reported by checkIssueObjectives instead', () => {
     const body = '## Parts\n\nPart 1 (O1) — the parsers.\n'
     expect(checkPartsCoverageAndSequence(body).status).toBe('pass')
   })
 
-  it('passes trivially when Parts is malformed — reported by parseIssueParts instead', async () => {
+  it('passes trivially when Parts is malformed — reported by parseIssueParts instead', () => {
     const body = `${objectives}\n## Parts\n\nnothing part-shaped here\n`
     expect(checkPartsCoverageAndSequence(body).status).toBe('pass')
   })
@@ -2146,12 +2146,12 @@ describe('checkDocsWithinSurface (O6)', () => {
   const surface =
     '## Surface\n\nin: harness/processes/vinaya-strict/doctrine/skills/**\nout: harness/processes/vinaya-strict/thinking/**\n'
 
-  it('passes when the docs pointer falls inside an `in:` glob', async () => {
+  it('passes when the docs pointer falls inside an `in:` glob', () => {
     const body = `${surface}\n**Docs to keep coherent** — Update \`harness/processes/vinaya-strict/doctrine/skills/vinaya/SKILL.md\`.\n`
     expect(checkDocsWithinSurface(body, 500).status).toBe('pass')
   })
 
-  it('fails, naming the pointer and the glob, when the pointer falls inside an `out:` glob', async () => {
+  it('fails, naming the pointer and the glob, when the pointer falls inside an `out:` glob', () => {
     const body = `${surface}\n**Docs to keep coherent** — Update \`harness/processes/vinaya-strict/thinking/reviewer-prompt.md\`.\n`
     const r = checkDocsWithinSurface(body, 500)
     expect(r.status).toBe('fail')
@@ -2159,27 +2159,27 @@ describe('checkDocsWithinSurface (O6)', () => {
     expect(r.errors[0]).toMatch(/harness\/processes\/vinaya-strict\/thinking\/\*\*/)
   })
 
-  it('passes when the pointer falls outside every `in:` glob but inside no `out:` glob either', async () => {
+  it('passes when the pointer falls outside every `in:` glob but inside no `out:` glob either', () => {
     const body = `${surface}\n**Docs to keep coherent** — Update \`apps/cli/specs/surface.md\`.\n`
     expect(checkDocsWithinSurface(body, 500).status).toBe('pass')
   })
 
-  it('passes on the explicit `no-doc-surface` sentinel — nothing to compare', async () => {
+  it('passes on the explicit `no-doc-surface` sentinel — nothing to compare', () => {
     const body = `${surface}\n**Docs to keep coherent** — no-doc-surface.\n`
     expect(checkDocsWithinSurface(body, 500).status).toBe('pass')
   })
 
-  it('passes below the brief-sections cutover — no `## Surface` to compare against', async () => {
+  it('passes below the brief-sections cutover — no `## Surface` to compare against', () => {
     const body = '**Docs to keep coherent** — Update `apps/cli/specs/surface.md`.\n'
     expect(checkDocsWithinSurface(body, 425).status).toBe('pass')
   })
 
-  it('passes trivially when `## Surface` does not parse — reported elsewhere', async () => {
+  it('passes trivially when `## Surface` does not parse — reported elsewhere', () => {
     const body = '**Docs to keep coherent** — Update `apps/cli/specs/surface.md`.\n'
     expect(checkDocsWithinSurface(body, 500).status).toBe('pass')
   })
 
-  it('applies from Issue 1 when no cutover is configured (null) — O1', async () => {
+  it('applies from Issue 1 when no cutover is configured (null) — O1', () => {
     // Config-less repo: `## Surface` is required from Issue 1, so this
     // Surface-consistency gate must run from Issue 1 too — an `out:`-excluded
     // pointer is a real refusal, never grandfathered away.
@@ -2189,12 +2189,12 @@ describe('checkDocsWithinSurface (O6)', () => {
     expect(r.errors[0]).toMatch(/harness\/processes\/vinaya-strict\/thinking\/reviewer-prompt\.md/)
   })
 
-  it('grandfathers Issue 1 below a configured cutover — O2 unchanged', async () => {
+  it('grandfathers Issue 1 below a configured cutover — O2 unchanged', () => {
     const body = `${surface}\n**Docs to keep coherent** — Update \`harness/processes/vinaya-strict/thinking/reviewer-prompt.md\`.\n`
     expect(checkDocsWithinSurface(body, 1, 426).status).toBe('pass')
   })
 
-  it('reports a tracked kernel document that falls inside an `out:` glob', async () => {
+  it('reports a tracked kernel document that falls inside an `out:` glob', () => {
     const kernelSurface = '## Surface\n\nin: apps/cli\nout: harness/kernel/**\n'
     const body = `${kernelSurface}\n**Docs to keep coherent** — Update \`harness/kernel/log/log.md\`.\n`
     expect(checkDocsWithinSurface(body, 500, null, ['harness/kernel/log/log.md']).status).toBe('fail')
@@ -2209,30 +2209,30 @@ describe('checkRationaleNamesDocs — tracked Markdown documents anywhere', () =
   const tracked = ['harness/kernel/log/log.md', 'apps/cli/src/index.ts']
   const withDocs = (docs: string) => rationale({ boundary: 'x', docs, traps: 'Do not weaken the assertions.' })
 
-  it('accepts a tracked kernel specification', async () => {
+  it('accepts a tracked kernel specification', () => {
     const body = withDocs('Keep `harness/kernel/log/log.md` coherent.')
     expect(checkRationaleNamesDocs(body, tracked).status).toBe('pass')
   })
 
-  it('refuses a Markdown path the tracked tree does not hold', async () => {
+  it('refuses a Markdown path the tracked tree does not hold', () => {
     const body = withDocs('Keep `harness/kernel/log/missing.md` coherent.')
     const r = checkRationaleNamesDocs(body, tracked)
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toMatch(/tracked tree/)
   })
 
-  it('refuses a kernel path without a tracked file list', async () => {
+  it('refuses a kernel path without a tracked file list', () => {
     expect(checkRationaleNamesDocs(withDocs('Keep `harness/kernel/log/log.md` coherent.')).status).toBe('fail')
   })
 
-  it('refuses a field naming no document, and passes the sentinel', async () => {
+  it('refuses a field naming no document, and passes the sentinel', () => {
     expect(checkRationaleNamesDocs(withDocs('Nothing.'), tracked).status).toBe('fail')
     expect(checkRationaleNamesDocs(withDocs('no-doc-surface — none.'), tracked).status).toBe('pass')
   })
 })
 
 describe('checkRationaleSurfaceCoverage (task-run-v1 11, O4)', () => {
-  it('accepts the importer refusal fix in Boundary Out, for a file or its directory', async () => {
+  it('accepts the importer refusal fix in Boundary Out, for a file or its directory', () => {
     const body = '## Surface\n\nin: src\nout: —\n\n**Boundary** — Pinned files: `src/source.ts`.\n'
     const importers = [{ file: 'src/source.ts', importers: ['apps/consumer/call.ts'] }]
     const refused = checkPinnedFileImportersCovered(body, importers)
@@ -2252,12 +2252,12 @@ describe('checkRationaleSurfaceCoverage (task-run-v1 11, O4)', () => {
   })
   const surface = '## Surface\n\nin: apps/cli/src/lib\nout: apps/cli/src/commands\n'
 
-  it('passes when the Boundary path falls inside an `in:` glob', async () => {
+  it('passes when the Boundary path falls inside an `in:` glob', () => {
     const body = `${surface}\n**Boundary** — Edits \`apps/cli/src/lib/forge-write.ts\`.\n`
     expect(checkRationaleSurfaceCoverage(body, 500).status).toBe('pass')
   })
 
-  it('fails, naming the path and the nearest `in:` entry, when no `in:` glob covers it', async () => {
+  it('fails, naming the path and the nearest `in:` entry, when no `in:` glob covers it', () => {
     const body = `${surface}\n**Boundary** — Edits \`packages/core/src/issue-validation.ts\`.\n`
     const r = checkRationaleSurfaceCoverage(body, 500)
     expect(r.status).toBe('fail')
@@ -2265,7 +2265,7 @@ describe('checkRationaleSurfaceCoverage (task-run-v1 11, O4)', () => {
     expect(r.errors[0]).toMatch(/apps\/cli\/src\/lib/)
   })
 
-  it('tells the author to widen a directory glob and that Surface never lists a file path (issue-809, O2)', async () => {
+  it('tells the author to widen a directory glob and that Surface never lists a file path (issue-809, O2)', () => {
     const body = `${surface}\n**Boundary** — Edits \`packages/core/src/issue-validation.ts\`.\n`
     const r = checkRationaleSurfaceCoverage(body, 500)
     expect(r.status).toBe('fail')
@@ -2276,7 +2276,7 @@ describe('checkRationaleSurfaceCoverage (task-run-v1 11, O4)', () => {
     expect(r.errors[0]).not.toMatch(/list to cover it/)
   })
 
-  it('picks the `in:` glob sharing the most leading path segments as "nearest"', async () => {
+  it('picks the `in:` glob sharing the most leading path segments as "nearest"', () => {
     const body =
       '## Surface\n\nin: apps/cli/src/lib, apps/cli/src/commands\nout: —\n\n' +
       '**Boundary** — Edits `apps/cli/src/checks/edge-resolve.ts`.\n'
@@ -2287,39 +2287,39 @@ describe('checkRationaleSurfaceCoverage (task-run-v1 11, O4)', () => {
     expect(r.errors[0]).toMatch(/nearest is `apps\/cli\/src\/lib`/)
   })
 
-  it('passes when Boundary names a path to EXCLUDE it — covered by `out:`, not a gap', async () => {
+  it('passes when Boundary names a path to EXCLUDE it — covered by `out:`, not a gap', () => {
     const body = `${surface}\n**Boundary** — Does NOT touch \`apps/cli/src/commands/quickstart.ts\`.\n`
     expect(checkRationaleSurfaceCoverage(body, 500).status).toBe('pass')
   })
 
-  it('does not scan "Docs to keep coherent" — that field has its own, deliberately narrower check', async () => {
+  it('does not scan "Docs to keep coherent" — that field has its own, deliberately narrower check', () => {
     const body = `${surface}\n**Docs to keep coherent** — See \`packages/core/src/issue-validation.ts\`.\n`
     expect(checkRationaleSurfaceCoverage(body, 500).status).toBe('pass')
   })
 
-  it('passes below the brief-sections cutover — no `## Surface` to compare against', async () => {
+  it('passes below the brief-sections cutover — no `## Surface` to compare against', () => {
     const body = '**Boundary** — Edits `packages/core/src/issue-validation.ts`.\n'
     expect(checkRationaleSurfaceCoverage(body, 425).status).toBe('pass')
   })
 
-  it('passes trivially when `## Surface` does not parse — reported elsewhere', async () => {
+  it('passes trivially when `## Surface` does not parse — reported elsewhere', () => {
     const body = '**Boundary** — Edits `packages/core/src/issue-validation.ts`.\n'
     expect(checkRationaleSurfaceCoverage(body, 500).status).toBe('pass')
   })
 
-  it('ignores a bare backticked identifier with no `/` — never a path', async () => {
+  it('ignores a bare backticked identifier with no `/` — never a path', () => {
     const body = `${surface}\n**Boundary** — Calls \`renderBrief()\`.\n`
     expect(checkRationaleSurfaceCoverage(body, 500).status).toBe('pass')
   })
 
-  it('applies from Issue 1 when no cutover is configured (null) — O1', async () => {
+  it('applies from Issue 1 when no cutover is configured (null) — O1', () => {
     const body = `${surface}\n**Boundary** — Edits \`packages/core/src/issue-validation.ts\`.\n`
     const r = checkRationaleSurfaceCoverage(body, 1, null)
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toMatch(/packages\/core\/src\/issue-validation\.ts/)
   })
 
-  it('grandfathers Issue 1 below a configured cutover — O2 unchanged', async () => {
+  it('grandfathers Issue 1 below a configured cutover — O2 unchanged', () => {
     const body = `${surface}\n**Boundary** — Edits \`packages/core/src/issue-validation.ts\`.\n`
     expect(checkRationaleSurfaceCoverage(body, 1, 426).status).toBe('pass')
   })
@@ -2333,7 +2333,7 @@ describe('generated artifact coverage', () => {
       sources: ['integration/adapters.ts', 'integration/seats.ts']
     }
   ]
-  it('refuses a transitive source and accepts the exact printed Surface fix', async () => {
+  it('refuses a transitive source and accepts the exact printed Surface fix', () => {
     const body =
       'Generated-files: `integration/adapters.ts` — regenerates\n\n## Surface\n\nin: integration\nout: —\n\n**Boundary** — Pinned files: `integration/seats.ts`.\n'
     const result = checkGeneratedArtifactsCovered(body, artifacts)
@@ -2346,7 +2346,7 @@ describe('generated artifact coverage', () => {
     expect(checkGeneratedArtifactsCovered(fixed, artifacts).status).toBe('pass')
     expect(checkRationaleSurfaceCoverage(fixed, null).status).toBe('pass')
   })
-  it('does not treat Boundary Out as a pin or Surface out as generated coverage', async () => {
+  it('does not treat Boundary Out as a pin or Surface out as generated coverage', () => {
     const body =
       'Generated-files: `integration/adapters.ts` — regenerates\n\n## Surface\n\nin: integration\nout: *\n\n**Boundary** — Pinned files: `integration/seats.ts`.\n'
     expect(checkGeneratedArtifactsCovered(body, artifacts).status).toBe('fail')
@@ -2357,7 +2357,7 @@ describe('generated artifact coverage', () => {
     expect(refusal.errors[0]).toContain('Remove `*` from `out:`')
     expect(checkGeneratedArtifactsCovered(excluded.replace('out: *', 'out: —'), artifacts).status).toBe('pass')
   })
-  it('requires one declaration per writer even when its output is in the Surface', async () => {
+  it('requires one declaration per writer even when its output is in the Surface', () => {
     const body = '## Surface\nin: integration, *\nout: —\n\n**Boundary** — Pinned files: `integration/adapters.ts`.\n'
     expect(checkGeneratedArtifactsCovered(body, artifacts).errors).toHaveLength(1)
     expect(checkGeneratedArtifactsCovered(body, artifacts).errors[0]).toContain('Declare exactly one line')
@@ -2367,7 +2367,7 @@ describe('generated artifact coverage', () => {
         .status
     ).toBe('pass')
   })
-  it('unchanged output requires no output edit; duplicate, contradictory, and fenced declarations fail', async () => {
+  it('unchanged output requires no output edit; duplicate, contradictory, and fenced declarations fail', () => {
     const body = '## Surface\nin: integration\nout: *\n\n**Boundary** — Pinned files: `integration/seats.ts`.\n'
     const line = 'Generated-files: `integration/adapters.ts` — output unchanged\n'
     expect(checkGeneratedArtifactsCovered(line + body, artifacts).status).toBe('pass')
@@ -2385,7 +2385,7 @@ describe('checkSurfaceExcludesBoundDoc (task-run-v1 9, O1/O2/O3)', () => {
   // into `in:` while excluding the doc via `out:` is the contradiction.
   const manifest = 'apps/cli/src/lib/**  apps/cli/specs/surface.md\n'
 
-  it('refuses, naming the binding and the two contradicting Surface lines', async () => {
+  it('refuses, naming the binding and the two contradicting Surface lines', () => {
     const body = '## Surface\n\nin: apps/cli/src/lib\nout: apps/cli/specs\n'
     const r = checkSurfaceExcludesBoundDoc(body, manifest)
     expect(r.status).toBe('fail')
@@ -2396,33 +2396,33 @@ describe('checkSurfaceExcludesBoundDoc (task-run-v1 9, O1/O2/O3)', () => {
     expect(r.errors[0]).toMatch(/apps\/cli\/specs/)
   })
 
-  it('passes (O3) once the bound document is moved inside `in:`', async () => {
+  it('passes (O3) once the bound document is moved inside `in:`', () => {
     const body = '## Surface\n\nin: apps/cli/src/lib, apps/cli/specs\nout: —\n'
     expect(checkSurfaceExcludesBoundDoc(body, manifest).status).toBe('pass')
   })
 
-  it('passes (O3) when no doc-owners binding matches the `in:` list at all', async () => {
+  it('passes (O3) when no doc-owners binding matches the `in:` list at all', () => {
     const body = '## Surface\n\nin: packages/forge-state\nout: apps/cli/specs\n'
     expect(checkSurfaceExcludesBoundDoc(body, manifest).status).toBe('pass')
   })
 
-  it('passes when the bound document is simply absent from both `in:` and `out:`', async () => {
+  it('passes when the bound document is simply absent from both `in:` and `out:`', () => {
     const body = '## Surface\n\nin: apps/cli/src/lib\nout: apps/cli/src/commands\n'
     expect(checkSurfaceExcludesBoundDoc(body, manifest).status).toBe('pass')
   })
 
-  it('skips a URL-pointer binding — no repo path an `out:` glob could cover', async () => {
+  it('skips a URL-pointer binding — no repo path an `out:` glob could cover', () => {
     const urlManifest = 'apps/cli/src/lib/**  https://example.com/docs\n'
     const body = '## Surface\n\nin: apps/cli/src/lib\nout: apps/cli/specs\n'
     expect(checkSurfaceExcludesBoundDoc(body, urlManifest).status).toBe('pass')
   })
 
-  it('passes trivially when `.vinaya/doc-owners` is absent', async () => {
+  it('passes trivially when `.vinaya/doc-owners` is absent', () => {
     const body = '## Surface\n\nin: apps/cli/src/lib\nout: apps/cli/specs\n'
     expect(checkSurfaceExcludesBoundDoc(body, null).status).toBe('pass')
   })
 
-  it('passes trivially when `## Surface` does not parse — reported elsewhere', async () => {
+  it('passes trivially when `## Surface` does not parse — reported elsewhere', () => {
     const body = '**Docs to keep coherent** — no `## Surface` heading here.\n'
     expect(checkSurfaceExcludesBoundDoc(body, manifest).status).toBe('pass')
   })
@@ -2437,7 +2437,7 @@ describe('checkDocAckNeedsExternalPointer (O1/O2/O3)', () => {
   const bodyOf = (pinned: string[], mention = true) =>
     `**Boundary** — One thing. Pinned files: ${pinned.map((p) => `\`${p}\``).join(', ')}.\n${mention ? '\n`doc-coverage`: clear it with a `Doc-ack:` line in the pull request body.\n' : ''}`
 
-  it('refuses, naming the pinned file, the binding line and the document (O1, O2)', async () => {
+  it('refuses, naming the pinned file, the binding line and the document (O1, O2)', () => {
     const r = checkDocAckNeedsExternalPointer(bodyOf(['packages/core/src/config/a.ts']), manifest)
     expect(r.status).toBe('fail')
     expect(r.errors).toHaveLength(1)
@@ -2447,34 +2447,34 @@ describe('checkDocAckNeedsExternalPointer (O1/O2/O3)', () => {
     expect(r.errors[0]).toContain('outside the repository')
   })
 
-  it('passes when a second pinned file is bound to a URL (O3)', async () => {
+  it('passes when a second pinned file is bound to a URL (O3)', () => {
     const body = bodyOf(['packages/core/src/config/a.ts', 'packages/core/src/ext/b.ts'])
     expect(checkDocAckNeedsExternalPointer(body, manifest).status).toBe('pass')
   })
 
-  it('passes when the Issue never mentions Doc-ack (O3)', async () => {
+  it('passes when the Issue never mentions Doc-ack (O3)', () => {
     expect(checkDocAckNeedsExternalPointer(bodyOf(['packages/core/src/config/a.ts'], false), manifest).status).toBe(
       'pass'
     )
   })
 
-  it('passes when no pinned file matches a binding (O3)', async () => {
+  it('passes when no pinned file matches a binding (O3)', () => {
     expect(checkDocAckNeedsExternalPointer(bodyOf(['packages/other/x.ts']), manifest).status).toBe('pass')
   })
 
-  it('passes when the manifest is absent (O3)', async () => {
+  it('passes when the manifest is absent (O3)', () => {
     expect(checkDocAckNeedsExternalPointer(bodyOf(['packages/core/src/config/a.ts']), null).status).toBe('pass')
   })
 })
 
 describe('globCoversPath — the root glob `*` (#826, O1/O2/O3)', () => {
-  it('admits a repository-root file, a path with no slash (O1)', async () => {
+  it('admits a repository-root file, a path with no slash (O1)', () => {
     expect(globCoversPath('*', 'README.md')).toBe(true)
     expect(globCoversPath('*', 'LICENSE')).toBe(true)
     expect(globCoversPath('*', 'package.json')).toBe(true)
   })
 
-  it('never admits a nested path — `*` stays root-level only, so `in: *, out: apps` still excludes apps/... (O2)', async () => {
+  it('never admits a nested path — `*` stays root-level only, so `in: *, out: apps` still excludes apps/... (O2)', () => {
     expect(globCoversPath('*', 'apps/cli/src/index.ts')).toBe(false)
     expect(globCoversPath('*', 'packages/core/src/issue-validation.ts')).toBe(false)
     // a bare root directory name has no slash, so `*` covers it as a root entry —
@@ -2482,18 +2482,18 @@ describe('globCoversPath — the root glob `*` (#826, O1/O2/O3)', () => {
     expect(globCoversPath('*', 'apps')).toBe(true)
   })
 
-  it('a trailing-slash form of the root glob behaves identically', async () => {
+  it('a trailing-slash form of the root glob behaves identically', () => {
     expect(globCoversPath('*/', 'README.md')).toBe(true)
     expect(globCoversPath('*/', 'apps/cli/src/index.ts')).toBe(false)
   })
 
-  it('only `*` is the root glob — `.` keeps its existing prefix behaviour unchanged (O3)', async () => {
+  it('only `*` is the root glob — `.` keeps its existing prefix behaviour unchanged (O3)', () => {
     expect(globCoversPath('.', 'README.md')).toBe(false)
     expect(globCoversPath('.', 'apps/cli/src/index.ts')).toBe(false)
     expect(globCoversPath('.', '.')).toBe(true)
   })
 
-  it('every non-root glob matches exactly what it matched before (O3)', async () => {
+  it('every non-root glob matches exactly what it matched before (O3)', () => {
     expect(globCoversPath('packages/core', 'packages/core/src/x.ts')).toBe(true)
     expect(globCoversPath('packages/core/src/**', 'packages/core/src/x.ts')).toBe(true)
     expect(globCoversPath('packages/core/bin', 'packages/core/src/x.ts')).toBe(false)
@@ -2502,7 +2502,7 @@ describe('globCoversPath — the root glob `*` (#826, O1/O2/O3)', () => {
 })
 
 describe('checkSurfaceScope — a protected administrative path needs an in: glob that names it', () => {
-  it('fails an uncovered protected path even when the record lists it', async () => {
+  it('fails an uncovered protected path even when the record lists it', () => {
     const result = checkSurfaceScope(
       ['harness/processes/vinaya-strict/doctrine/enforcement.md'],
       { in: ['apps/cli/src'], out: [] },
@@ -2514,12 +2514,12 @@ describe('checkSurfaceScope — a protected administrative path needs an in: glo
     })
   })
 
-  it('an empty in: covers no protected path', async () => {
+  it('an empty in: covers no protected path', () => {
     const result = checkSurfaceScope(['.github/workflows/ci.yml'], { in: [], out: [] }, [])
     expect(result).toEqual({ ok: false, violation: { path: '.github/workflows/ci.yml', reason: 'protected' } })
   })
 
-  it('passes a protected path an in: glob covers', async () => {
+  it('passes a protected path an in: glob covers', () => {
     expect(
       checkSurfaceScope(
         ['harness/processes/vinaya-strict/doctrine/enforcement.md'],
@@ -2529,7 +2529,7 @@ describe('checkSurfaceScope — a protected administrative path needs an in: glo
     ).toBe(true)
   })
 
-  it('an out: glob does not decide a protected path', async () => {
+  it('an out: glob does not decide a protected path', () => {
     expect(
       checkSurfaceScope(['vinaya.config.json'], { in: ['vinaya.config.json'], out: ['vinaya.config.json'] }, [
         'vinaya.config.json'
@@ -2549,7 +2549,7 @@ describe('checkSurfaceScope — a protected administrative path needs an in: glo
 })
 
 describe('checkSurfaceScope — a beyond-Surface path passes only when the body records it', () => {
-  it('passes when no changed file is beyond the Surface', async () => {
+  it('passes when no changed file is beyond the Surface', () => {
     const result = checkSurfaceScope(
       ['packages/core/src/issue-validation.ts'],
       { in: ['packages/core/src'], out: ['packages/core/src/other/**'] },
@@ -2558,7 +2558,7 @@ describe('checkSurfaceScope — a beyond-Surface path passes only when the body 
     expect(result.ok).toBe(true)
   })
 
-  it('fails, naming the file and the out: glob it crosses, when the crossing is not recorded', async () => {
+  it('fails, naming the file and the out: glob it crosses, when the crossing is not recorded', () => {
     const result = checkSurfaceScope(
       ['packages/core/src/other/thing.ts'],
       { in: [], out: ['packages/core/src/other/**'] },
@@ -2570,19 +2570,19 @@ describe('checkSurfaceScope — a beyond-Surface path passes only when the body 
     })
   })
 
-  it('fails on a changed file no in: glob covers, when it is not recorded', async () => {
+  it('fails on a changed file no in: glob covers, when it is not recorded', () => {
     const result = checkSurfaceScope(['docs/x.md'], { in: ['src'], out: [] }, [])
     expect(result).toEqual({ ok: false, violation: { path: 'docs/x.md', reason: 'in', glob: null } })
   })
 
-  it('names only the first unrecorded beyond-Surface path, skipping recorded ones', async () => {
+  it('names only the first unrecorded beyond-Surface path, skipping recorded ones', () => {
     const result = checkSurfaceScope(['a/one.ts', 'b/two.ts', 'c/three.ts'], { in: [], out: ['a/**', 'b/**'] }, [
       'a/one.ts'
     ])
     expect(result).toEqual({ ok: false, violation: { path: 'b/two.ts', reason: 'out', glob: 'b/**' } })
   })
 
-  it('passes when every beyond-Surface path is recorded', async () => {
+  it('passes when every beyond-Surface path is recorded', () => {
     const result = checkSurfaceScope(['a/one.ts', 'docs/x.md'], { in: ['a', 'src'], out: ['a/**'] }, [
       'a/one.ts',
       'docs/x.md'
@@ -2590,7 +2590,7 @@ describe('checkSurfaceScope — a beyond-Surface path passes only when the body 
     expect(result.ok).toBe(true)
   })
 
-  it('names the first matching out: glob when a file falls under more than one', async () => {
+  it('names the first matching out: glob when a file falls under more than one', () => {
     const result = checkSurfaceScope(['a/b/c.ts'], { in: [], out: ['a/**', 'a/b/**'] }, [])
     expect(result.ok).toBe(false)
     if (result.ok || result.violation.reason === 'protected') return
@@ -2616,14 +2616,14 @@ describe('the VINAYA:BEYOND-SURFACE body block', () => {
     ''
   ].join('\n')
 
-  it('measures beyond-Surface paths, an out: crossing before an in: miss', async () => {
+  it('measures beyond-Surface paths, an out: crossing before an in: miss', () => {
     expect(beyondSurfacePaths(['src/a.ts', 'src/gen/b.ts', 'docs/c.md'], { in: ['src'], out: ['src/gen'] })).toEqual([
       { path: 'src/gen/b.ts', reason: 'out', glob: 'src/gen' },
       { path: 'docs/c.md', reason: 'in', glob: null }
     ])
   })
 
-  it('marks an entry carrying a ruling identity in its own code span, and the reader returns the same paths', async () => {
+  it('marks an entry carrying a ruling identity in its own code span, and the reader returns the same paths', () => {
     const plain = renderBeyondSurfaceBlock([{ path: 'docs/c.md', reason: 'in', glob: null }])
     const marked = renderBeyondSurfaceBlock([{ path: 'docs/c.md', reason: 'in', glob: null, afterRuling: '7-2' }])
     expect(plain).toContain('- `docs/c.md` matches no `in:` glob\n')
@@ -2638,14 +2638,14 @@ describe('the VINAYA:BEYOND-SURFACE body block', () => {
     ).toEqual(['docs/c.md'])
   })
 
-  it('is empty when no path is beyond the Surface', async () => {
+  it('is empty when no path is beyond the Surface', () => {
     expect(renderBeyondSurfaceBlock([])).toBe(
       '<!-- VINAYA:BEYOND-SURFACE:START -->\n<!-- VINAYA:BEYOND-SURFACE:END -->'
     )
     expect(recordedBeyondSurfacePaths(withBeyondSurfaceBlock(body, []))).toEqual([])
   })
 
-  it('is inserted in the Scope section just before the Tier pair, and round-trips its paths', async () => {
+  it('is inserted in the Scope section just before the Tier pair, and round-trips its paths', () => {
     const written = withBeyondSurfaceBlock(body, [
       { path: 'docs/c.md', reason: 'in', glob: null },
       { path: 'src/gen/b.ts', reason: 'out', glob: 'src/gen' }
@@ -2658,7 +2658,7 @@ describe('the VINAYA:BEYOND-SURFACE body block', () => {
     expect(recordedBeyondSurfacePaths(written)).toEqual(['docs/c.md', 'src/gen/b.ts'])
   })
 
-  it('replaces only its own marked region on a rewrite, discarding an agent-edited list', async () => {
+  it('replaces only its own marked region on a rewrite, discarding an agent-edited list', () => {
     const tampered = withBeyondSurfaceBlock(body, [{ path: 'docs/c.md', reason: 'in', glob: null }]).replace(
       '- `docs/c.md` matches no `in:` glob',
       '- `docs/c.md` matches no `in:` glob\n- `src/sneaked.ts` hand-added'
@@ -2668,26 +2668,26 @@ describe('the VINAYA:BEYOND-SURFACE body block', () => {
     expect(rewritten).toBe(withBeyondSurfaceBlock(body, []))
   })
 
-  it('appends a Scope section to a body that has none', async () => {
+  it('appends a Scope section to a body that has none', () => {
     const written = withBeyondSurfaceBlock('Closes #1\n', [{ path: 'x.ts', reason: 'in', glob: null }])
     expect(written).toMatch(/## Scope\n\n<!-- VINAYA:BEYOND-SURFACE:START -->/)
     expect(recordedBeyondSurfacePaths(written)).toEqual(['x.ts'])
   })
 
-  it('a body with no block records nothing', async () => {
+  it('a body with no block records nothing', () => {
     expect(recordedBeyondSurfacePaths(body)).toEqual([])
   })
 })
 
 describe('checkBlastRadiusScope (O4) — structural mode at/above the brief-sections cutover', () => {
-  it('fails from `## Surface` alone when an `in:` glob covers a shared domain, even with no Boundary prose', async () => {
+  it('fails from `## Surface` alone when an `in:` glob covers a shared domain, even with no Boundary prose', () => {
     const body = '## Surface\n\nin: packages/ui/**\nout: —\n\n**Project:** vinaya\n'
     const r = checkBlastRadiusScope(body, [], SHARED, REGISTRY, 500)
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toMatch(/packages\/ui/)
   })
 
-  it('passes from `## Surface` alone when no `in:` glob covers a shared domain, even if Boundary prose names it to EXCLUDE it', async () => {
+  it('passes from `## Surface` alone when no `in:` glob covers a shared domain, even if Boundary prose names it to EXCLUDE it', () => {
     // The exact O4 case: naming a package in order to exclude it must not trip
     // the gate once the decision is structural.
     const body = [
@@ -2704,14 +2704,14 @@ describe('checkBlastRadiusScope (O4) — structural mode at/above the brief-sect
     expect(r.status).toBe('pass')
   })
 
-  it('falls back to the prose scan below the cutover, unchanged', async () => {
+  it('falls back to the prose scan below the cutover, unchanged', () => {
     const body = rationale({ boundary: 'Restyle the shared TopBar (`packages/ui/topbar/index.tsx`).' })
     const r = checkBlastRadiusScope(body, [], SHARED, REGISTRY, 425)
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toMatch(/packages\/ui/)
   })
 
-  it('judges a new Issue (no number yet) from `## Surface` exactly as one numbered above the cutover', async () => {
+  it('judges a new Issue (no number yet) from `## Surface` exactly as one numbered above the cutover', () => {
     // `issue create` has no number: the Surface judgement must refuse the
     // same body there that `issue edit` and the dispatch gate refuse.
     const body = '## Surface\n\nin: packages/ui/**\nout: —\n\n**Project:** vinaya\n'
@@ -2725,7 +2725,7 @@ describe('checkBlastRadiusScope (O4) — structural mode at/above the brief-sect
     expect(checkBlastRadiusScope(acked, [], SHARED, REGISTRY, BRIEF_SECTIONS_SINCE_ISSUE + 1).status).toBe('pass')
   })
 
-  it('leaves an Issue numbered below the cutover on the prose scan — the same Surface body passes there', async () => {
+  it('leaves an Issue numbered below the cutover on the prose scan — the same Surface body passes there', () => {
     const body = '## Surface\n\nin: packages/ui/**\nout: —\n\n**Project:** vinaya\n'
     expect(checkBlastRadiusScope(body, [], SHARED, REGISTRY, PRE_CUTOVER).status).toBe('pass')
     const prose = rationale({ boundary: 'Restyle the shared TopBar (`packages/ui/topbar/index.tsx`).' })
@@ -2734,7 +2734,7 @@ describe('checkBlastRadiusScope (O4) — structural mode at/above the brief-sect
     expect(r.errors[0]).toMatch(/packages\/ui/)
   })
 
-  it('still honors the ack line and the ownership bypass in structural mode', async () => {
+  it('still honors the ack line and the ownership bypass in structural mode', () => {
     const body = [
       '## Surface',
       '',
@@ -2749,7 +2749,7 @@ describe('checkBlastRadiusScope (O4) — structural mode at/above the brief-sect
     expect(r.status).toBe('pass')
   })
 
-  it('decides from `## Surface` from Issue 1 when no cutover is configured (null) — O1', async () => {
+  it('decides from `## Surface` from Issue 1 when no cutover is configured (null) — O1', () => {
     // Config-less repo: `## Surface` is required from Issue 1, so the mode
     // switch must pick the structural `in:`-glob read from Issue 1, not the
     // coarser prose scan.
@@ -2759,7 +2759,7 @@ describe('checkBlastRadiusScope (O4) — structural mode at/above the brief-sect
     expect(r.errors[0]).toMatch(/packages\/ui/)
   })
 
-  it('grandfathers Issue 1 to the prose scan below a configured cutover — O2 unchanged', async () => {
+  it('grandfathers Issue 1 to the prose scan below a configured cutover — O2 unchanged', () => {
     // Configured cutover 426: Issue 1 is below it → prose scan, which does not
     // consult the structural `in:` glob, so no Boundary prose naming the domain
     // means pass — this repo's behaviour is unchanged.
@@ -2770,7 +2770,7 @@ describe('checkBlastRadiusScope (O4) — structural mode at/above the brief-sect
 })
 
 describe('parseIssueParts', () => {
-  it('parses numbered Part lines with their objective refs', async () => {
+  it('parses numbered Part lines with their objective refs', () => {
     const body = '## Parts\n\nPart 1 (O1) — the parsers.\nPart 2 (O1, O2) — the render.\n'
     const r = parseIssueParts(body)
     expect(r.ok).toBe(true)
@@ -2781,28 +2781,28 @@ describe('parseIssueParts', () => {
     ])
   })
 
-  it('refuses when the `## Parts` heading is absent', async () => {
+  it('refuses when the `## Parts` heading is absent', () => {
     const r = parseIssueParts('nothing parts-shaped here')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/no `## Parts` heading/)
   })
 
-  it('refuses a line with no outcome text after the dash', async () => {
+  it('refuses a line with no outcome text after the dash', () => {
     const r = parseIssueParts('## Parts\n\nPart 1 (O1) — \n')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/no outcome text/)
   })
 
-  it('refuses an outcome that is little more than a bare file path', async () => {
+  it('refuses an outcome that is little more than a bare file path', () => {
     const r = parseIssueParts('## Parts\n\nPart 1 (O1) — `packages/core/src/issue-validation.ts`\n')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/little more than a file path/)
   })
 
-  it('a Part naming no objective (an administrative Part) parses with an empty objectiveIds', async () => {
+  it('a Part naming no objective (an administrative Part) parses with an empty objectiveIds', () => {
     const r = parseIssueParts('## Parts\n\nPart 1 () — changesets, then the one push.\n')
     expect(r.ok).toBe(true)
     if (!r.ok) return
@@ -2811,14 +2811,14 @@ describe('parseIssueParts', () => {
 })
 
 describe('parseIssueTestPlan', () => {
-  it('parses the unit-tests-only sentinel', async () => {
+  it('parses the unit-tests-only sentinel', () => {
     const r = parseIssueTestPlan('## Test plan\n\nTest plan: unit-tests-only\n')
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.value).toEqual({ kind: 'unit-tests-only' })
   })
 
-  it('parses a fenced command list plus a `[principal]` item', async () => {
+  it('parses a fenced command list plus a `[principal]` item', () => {
     const body = [
       '## Test plan',
       '',
@@ -2840,7 +2840,7 @@ describe('parseIssueTestPlan', () => {
     })
   })
 
-  it('refuses a `[principal]` item that does not begin `After merge:`, naming the item', async () => {
+  it('refuses a `[principal]` item that does not begin `After merge:`, naming the item', () => {
     const body = [
       '## Test plan',
       '',
@@ -2860,19 +2860,19 @@ describe('parseIssueTestPlan', () => {
     expect(r.errors[0]).toContain('agent-runnable')
   })
 
-  it('reads the `After merge:` mark in any letter case, as the merge-side gate does', async () => {
+  it('reads the `After merge:` mark in any letter case, as the merge-side gate does', () => {
     const r = parseIssueTestPlan('## Test plan\n\n- [ ] **[principal]** after merge: look at it\n')
     expect(r.ok).toBe(true)
   })
 
-  it('does not refuse `[live]` items or fenced lines for the missing mark', async () => {
+  it('does not refuse `[live]` items or fenced lines for the missing mark', () => {
     const r = parseIssueTestPlan(
       '## Test plan\n\n```\nbun test apps/cli/tests/x.test.ts → 0 fail\n```\n- **[live]** echo codex\n'
     )
     expect(r.ok).toBe(true)
   })
 
-  it('parses `[live]` items beside the command list and `[principal]` items, one code span removed', async () => {
+  it('parses `[live]` items beside the command list and `[principal]` items, one code span removed', () => {
     const body = [
       '## Test plan',
       '',
@@ -2895,14 +2895,14 @@ describe('parseIssueTestPlan', () => {
     expect(r.value.principal).toEqual(['After merge: verify in a real browser.'])
   })
 
-  it('accepts a plan whose only item is a `[live]` line', async () => {
+  it('accepts a plan whose only item is a `[live]` line', () => {
     const r = parseIssueTestPlan('## Test plan\n\n- **[live]** `bun test apps/cli/tests/x.test.ts`\n')
     expect(r.ok).toBe(true)
     if (!r.ok || r.value.kind !== 'commands') return
     expect(r.value).toEqual({ kind: 'commands', lines: [], principal: [], live: ['bun test apps/cli/tests/x.test.ts'] })
   })
 
-  it('refuses both the sentinel and a fence together — same exclusivity rule as the PR body', async () => {
+  it('refuses both the sentinel and a fence together — same exclusivity rule as the PR body', () => {
     const body = [
       '## Test plan',
       '',
@@ -2919,7 +2919,7 @@ describe('parseIssueTestPlan', () => {
     expect(r.errors[0]).toMatch(/mutually exclusive/)
   })
 
-  it('refuses when the `## Test plan` section is absent', async () => {
+  it('refuses when the `## Test plan` section is absent', () => {
     const r = parseIssueTestPlan('nothing test-plan-shaped here')
     expect(r.ok).toBe(false)
   })
@@ -2977,27 +2977,27 @@ describe('parseIssueTestPlan', () => {
 })
 
 describe('parseIssueStopConditions', () => {
-  it('parses a bullet list', async () => {
+  it('parses a bullet list', () => {
     const r = parseIssueStopConditions('## Stop conditions\n\n- Pre-flight fails.\n- A premise pin mismatches.\n')
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.value).toEqual(['Pre-flight fails.', 'A premise pin mismatches.'])
   })
 
-  it('refuses when the section has no bullet items', async () => {
+  it('refuses when the section has no bullet items', () => {
     const r = parseIssueStopConditions('## Stop conditions\n\nnothing bulleted here\n')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/no bullet-list items/)
   })
 
-  it('refuses when the `## Stop conditions` heading is absent', async () => {
+  it('refuses when the `## Stop conditions` heading is absent', () => {
     expect(parseIssueStopConditions('nothing here').ok).toBe(false)
   })
 })
 
 describe('parseIssueDocumentation', () => {
-  it('parses one or more `- <source> — <mechanism>` bullets, with no citation when none is given', async () => {
+  it('parses one or more `- <source> — <mechanism>` bullets, with no citation when none is given', () => {
     const r = parseIssueDocumentation(
       '## Documentation\n\n' +
         '- https://modelcontextprotocol.io/docs/hooks — the PostToolUse/Stop hook JSON contract\n' +
@@ -3026,7 +3026,7 @@ describe('parseIssueDocumentation', () => {
   // routinely contains an unspaced hyphen; the separator must never mistake
   // one for the source/mechanism split, or the source recorded (and later
   // compared against a real `WebFetch` call by the Stop hook) is truncated.
-  it('never splits on a hyphen embedded in the source URL itself', async () => {
+  it('never splits on a hyphen embedded in the source URL itself', () => {
     const r = parseIssueDocumentation(
       '## Documentation\n\n' +
         '- https://code.claude.com/docs/en/agent-sdk/cost-tracking — the mechanism this task implements (O1)\n'
@@ -3045,7 +3045,7 @@ describe('parseIssueDocumentation', () => {
     })
   })
 
-  it('still accepts a plain ASCII hyphen separator when it carries real whitespace on both sides', async () => {
+  it('still accepts a plain ASCII hyphen separator when it carries real whitespace on both sides', () => {
     const r = parseIssueDocumentation('## Documentation\n\n- https://example.com/docs - the mechanism\n')
     expect(r.ok).toBe(true)
     if (!r.ok) return
@@ -3055,7 +3055,7 @@ describe('parseIssueDocumentation', () => {
     })
   })
 
-  it('parses a trailing `(O<n>[, O<m>])` citation off the mechanism', async () => {
+  it('parses a trailing `(O<n>[, O<m>])` citation off the mechanism', () => {
     const r = parseIssueDocumentation(
       '## Documentation\n\n- https://example.com/docs — the mechanism this task implements (O1, O2)\n'
     )
@@ -3073,28 +3073,28 @@ describe('parseIssueDocumentation', () => {
     })
   })
 
-  it('parses the explicit `None` sentinel as a valid, sourceless opt-out', async () => {
+  it('parses the explicit `None` sentinel as a valid, sourceless opt-out', () => {
     const r = parseIssueDocumentation('## Documentation\n\nNone — no normative source governs this task.\n')
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.value).toEqual({ kind: 'none' })
   })
 
-  it('refuses when the `## Documentation` heading is absent', async () => {
+  it('refuses when the `## Documentation` heading is absent', () => {
     const r = parseIssueDocumentation('nothing here')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/no `## Documentation` heading/)
   })
 
-  it('refuses a bullet with no dash separator between source and mechanism', async () => {
+  it('refuses a bullet with no dash separator between source and mechanism', () => {
     const r = parseIssueDocumentation('## Documentation\n\n- https://example.com/docs\n')
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.errors[0]).toMatch(/not a well-formed Documentation line/)
   })
 
-  it('refuses an empty section with no bullets and no `None` sentinel', async () => {
+  it('refuses an empty section with no bullets and no `None` sentinel', () => {
     const r = parseIssueDocumentation('## Documentation\n\nnothing here yet\n')
     expect(r.ok).toBe(false)
   })
@@ -3103,72 +3103,72 @@ describe('parseIssueDocumentation', () => {
 describe('checkDocumentationCitesObjective', () => {
   const OBJECTIVES = '## Objectives\n\nO1. First objective.\nO2. Second objective.\n'
 
-  it('passes when a real source cites a real Objective id', async () => {
+  it('passes when a real source cites a real Objective id', () => {
     const body = `${OBJECTIVES}\n## Documentation\n\n- https://example.com/docs — the mechanism (O2)\n`
     expect(checkDocumentationCitesObjective(body).status).toBe('pass')
   })
 
-  it('fails, naming the gap, when no source cites any Objective id', async () => {
+  it('fails, naming the gap, when no source cites any Objective id', () => {
     const body = `${OBJECTIVES}\n## Documentation\n\n- https://example.com/docs — the mechanism\n`
     const r = checkDocumentationCitesObjective(body)
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toMatch(/none cites a defined/)
   })
 
-  it('fails when the only citation names an Objective id the section never defines', async () => {
+  it('fails when the only citation names an Objective id the section never defines', () => {
     const body = `${OBJECTIVES}\n## Documentation\n\n- https://example.com/docs — the mechanism (O9)\n`
     expect(checkDocumentationCitesObjective(body).status).toBe('fail')
   })
 
-  it('passes trivially on the `None` sentinel — nothing to grade', async () => {
+  it('passes trivially on the `None` sentinel — nothing to grade', () => {
     const body = `${OBJECTIVES}\n## Documentation\n\nNone.\n`
     expect(checkDocumentationCitesObjective(body).status).toBe('pass')
   })
 
-  it('passes trivially when Documentation or Objectives fails to parse — other checks already report that', async () => {
+  it('passes trivially when Documentation or Objectives fails to parse — other checks already report that', () => {
     expect(checkDocumentationCitesObjective('nothing here').status).toBe('pass')
     expect(checkDocumentationCitesObjective('## Documentation\n\n- https://example.com/docs — x\n').status).toBe('pass')
   })
 })
 
 describe('checkIssueBriefSections', () => {
-  it('passes a fully-formed Issue at the cutover (#426 itself)', async () => {
+  it('passes a fully-formed Issue at the cutover (#426 itself)', () => {
     expect(BRIEF_SECTIONS_SINCE_ISSUE).toBe(426)
     const r = checkIssueBriefSections(ISSUE_426_BODY, 426)
     expect(r.status).toBe('pass')
   })
 
-  it('fails, naming Parts, when `## Parts` is removed from an at-cutover Issue', async () => {
+  it('fails, naming Parts, when `## Parts` is removed from an at-cutover Issue', () => {
     const withoutParts = ISSUE_426_BODY.replace(/## Parts[\s\S]*?(?=\n## Test plan)/, '')
     const r = checkIssueBriefSections(withoutParts, 426)
     expect(r.status).toBe('fail')
     expect(r.errors.join(' ')).toMatch(/Parts/)
   })
 
-  it('passes an Issue below the cutover carrying none of the four sections', async () => {
+  it('passes an Issue below the cutover carrying none of the four sections', () => {
     const r = checkIssueBriefSections('a body with nothing but a title.', 425)
     expect(r.status).toBe('pass')
   })
 
-  it('fails closed on a null Issue number, even with none of the four sections', async () => {
+  it('fails closed on a null Issue number, even with none of the four sections', () => {
     const r = checkIssueBriefSections('a body with nothing but a title.', null)
     expect(r.status).toBe('fail')
     expect(r.errors.length).toBeGreaterThan(0)
   })
 
-  it('does not require `## Documentation` below its own cutover (#625, one below #626)', async () => {
+  it('does not require `## Documentation` below its own cutover (#625, one below #626)', () => {
     expect(DOCUMENTATION_SINCE_ISSUE).toBe(626)
     const r = checkIssueBriefSections(ISSUE_426_BODY, 625)
     expect(r.status).toBe('pass')
   })
 
-  it('fails, naming Documentation, on an Issue at/above #626 with no `## Documentation` section', async () => {
+  it('fails, naming Documentation, on an Issue at/above #626 with no `## Documentation` section', () => {
     const r = checkIssueBriefSections(ISSUE_426_BODY, 626)
     expect(r.status).toBe('fail')
     expect(r.errors.join(' ')).toMatch(/Documentation/)
   })
 
-  it('fails, naming Documentation, when a real source cites no `## Objectives` id (O3, ungraded)', async () => {
+  it('fails, naming Documentation, when a real source cites no `## Objectives` id (O3, ungraded)', () => {
     const withUncitedDocumentation = ISSUE_426_BODY.replace(
       '## Objectives',
       '## Documentation\n\n- https://example.com/docs — the mechanism this task implements\n\n## Objectives'
@@ -3179,7 +3179,7 @@ describe('checkIssueBriefSections', () => {
     expect(r.errors.join(' ')).toMatch(/cites/)
   })
 
-  it('passes an Issue at/above #626 that names a source, its mechanism, and cites a real Objective (O3, graded)', async () => {
+  it('passes an Issue at/above #626 that names a source, its mechanism, and cites a real Objective (O3, graded)', () => {
     const withDocumentation = ISSUE_426_BODY.replace(
       '## Objectives',
       '## Documentation\n\n- https://example.com/docs — the mechanism this task implements (O1)\n\n## Objectives'
@@ -3188,20 +3188,20 @@ describe('checkIssueBriefSections', () => {
     expect(r.status).toBe('pass')
   })
 
-  it('passes a null-numbered (create) body at the Documentation cutover when the `None` sentinel is used', async () => {
+  it('passes a null-numbered (create) body at the Documentation cutover when the `None` sentinel is used', () => {
     const withNone = ISSUE_426_BODY.replace('## Objectives', '## Documentation\n\nNone.\n\n## Objectives')
     const r = checkIssueBriefSections(withNone, null)
     expect(r.status).toBe('pass')
   })
 
-  it('with NO brief-sections cutover (null, O1), refuses a low-numbered Issue carrying none of the four', async () => {
+  it('with NO brief-sections cutover (null, O1), refuses a low-numbered Issue carrying none of the four', () => {
     // A repository that declares no `gateCutovers` holds Issue 1 to the gate.
     const r = checkIssueBriefSections('a body with nothing but a title.', 1, null, null)
     expect(r.status).toBe('fail')
     expect(r.errors.length).toBeGreaterThan(0)
   })
 
-  it('with NO documentation cutover (null, O1), requires `## Documentation` on a low-numbered Issue', async () => {
+  it('with NO documentation cutover (null, O1), requires `## Documentation` on a low-numbered Issue', () => {
     // ISSUE_426_BODY carries the four sections but no `## Documentation`; with
     // a null documentation cutover the section is required from Issue 1.
     const r = checkIssueBriefSections(ISSUE_426_BODY, 1, 1, null)
@@ -3209,7 +3209,7 @@ describe('checkIssueBriefSections', () => {
     expect(r.errors.join(' ')).toMatch(/Documentation/)
   })
 
-  it('with an explicit brief-sections cutover (O2), grandfathers below it', async () => {
+  it('with an explicit brief-sections cutover (O2), grandfathers below it', () => {
     const r = checkIssueBriefSections('a body with nothing but a title.', 99, 100, 100)
     expect(r.status).toBe('pass')
   })
@@ -3217,29 +3217,29 @@ describe('checkIssueBriefSections', () => {
 
 // The five write-only rules named apart.
 describe('checkMilestoneAttach', () => {
-  it('passes a non-task Issue regardless of Milestone state', async () => {
+  it('passes a non-task Issue regardless of Milestone state', () => {
     const r = checkMilestoneAttach([], null, 'v1')
     expect(r.status).toBe('pass')
   })
 
-  it('passes when no target Milestone could be resolved — dormant, nothing to compare', async () => {
+  it('passes when no target Milestone could be resolved — dormant, nothing to compare', () => {
     const r = checkMilestoneAttach(['vinaya/tranche:demo-v1'], 'some-other-milestone', null)
     expect(r.status).toBe('pass')
   })
 
-  it('passes when the live Milestone already matches the resolved target', async () => {
+  it('passes when the live Milestone already matches the resolved target', () => {
     const r = checkMilestoneAttach(['vinaya/tranche:demo-v1'], 'v1', 'v1')
     expect(r.status).toBe('pass')
   })
 
-  it('fails, naming both titles, when the live Milestone diverges from the resolved target', async () => {
+  it('fails, naming both titles, when the live Milestone diverges from the resolved target', () => {
     const r = checkMilestoneAttach(['vinaya/tranche:demo-v1'], 'v0', 'v1')
     expect(r.status).toBe('fail')
     expect(r.errors.join(' ')).toMatch(/"v0"/)
     expect(r.errors.join(' ')).toMatch(/"v1"/)
   })
 
-  it('fails, naming "unset", when the task Issue carries no live Milestone at all', async () => {
+  it('fails, naming "unset", when the task Issue carries no live Milestone at all', () => {
     const r = checkMilestoneAttach(['vinaya/tranche:demo-v1'], null, 'v1')
     expect(r.status).toBe('fail')
     expect(r.errors.join(' ')).toMatch(/unset/)
@@ -3303,7 +3303,7 @@ describe('checkIntroducedCommandsCovered', () => {
       out: 'apps/log-server'
     })
 
-  it('is dormant when this repository ships no command reference', async () => {
+  it('is dormant when this repository ships no command reference', () => {
     const result = checkIntroducedCommandsCovered(
       body('`vinaya doctrine --template` prints the template.'),
       { ...FIXTURE_COMMAND_REFERENCE, file: null },
@@ -3312,7 +3312,7 @@ describe('checkIntroducedCommandsCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('refuses an introduced flag, naming the flag and the glob to add', async () => {
+  it('refuses an introduced flag, naming the flag and the glob to add', () => {
     const result = checkIntroducedCommandsCovered(
       body('`vinaya doctrine --template pr-report --print` prints the template.'),
       FIXTURE_COMMAND_REFERENCE,
@@ -3325,7 +3325,7 @@ describe('checkIntroducedCommandsCovered', () => {
     expect(result.errors[0]).toContain('Add `packages/widgets/src` to `in:`')
   })
 
-  it('refuses an introduced subcommand under a documented namespace', async () => {
+  it('refuses an introduced subcommand under a documented namespace', () => {
     const result = checkIntroducedCommandsCovered(
       body('`vinaya issue archive` closes and relabels the Issue.'),
       FIXTURE_COMMAND_REFERENCE,
@@ -3336,7 +3336,7 @@ describe('checkIntroducedCommandsCovered', () => {
     expect(result.errors[0]).toContain('Add `packages/widgets/src` to `in:`')
   })
 
-  it('refuses an introduced command however the binary is capitalised', async () => {
+  it('refuses an introduced command however the binary is capitalised', () => {
     for (const invocation of ['`Vinaya issue archive`', '`VINAYA rotate-secrets`']) {
       const result = checkIntroducedCommandsCovered(
         body(`${invocation} does the new thing.`),
@@ -3348,7 +3348,7 @@ describe('checkIntroducedCommandsCovered', () => {
     }
   })
 
-  it('reads a capitalised word run after the binary as a proper name, never as a command', async () => {
+  it('reads a capitalised word run after the binary as a proper name, never as a command', () => {
     // `Vinaya Body Checks` is the name of a CI workflow in this repository's own
     // Issues; nothing mechanical separates it from a Title-Cased invocation, so
     // a capitalised command word ends the run.
@@ -3361,7 +3361,7 @@ describe('checkIntroducedCommandsCovered', () => {
     ).toBe('pass')
   })
 
-  it('still reads a capitalised leaf command plus a further word as an argument', async () => {
+  it('still reads a capitalised leaf command plus a further word as an argument', () => {
     expect(
       checkIntroducedCommandsCovered(
         body('`Vinaya check dispatch-readiness` passes on the task branch.'),
@@ -3371,7 +3371,7 @@ describe('checkIntroducedCommandsCovered', () => {
     ).toBe('pass')
   })
 
-  it('refuses a command whose very first word the reference has never heard of', async () => {
+  it('refuses a command whose very first word the reference has never heard of', () => {
     const result = checkIntroducedCommandsCovered(
       body('`vinaya frobnicate` rewrites the body.'),
       FIXTURE_COMMAND_REFERENCE,
@@ -3381,7 +3381,7 @@ describe('checkIntroducedCommandsCovered', () => {
     expect(result.errors[0]).toContain('`vinaya frobnicate`')
   })
 
-  it('passes the same body once an `in:` glob covers the command reference', async () => {
+  it('passes the same body once an `in:` glob covers the command reference', () => {
     const result = checkIntroducedCommandsCovered(
       body('`vinaya doctrine --template pr-report` prints the template.', 'apps/cli/src/lib, packages/widgets/src'),
       FIXTURE_COMMAND_REFERENCE,
@@ -3390,7 +3390,7 @@ describe('checkIntroducedCommandsCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('reads a leaf command plus a further word as an argument, never as a new subcommand', async () => {
+  it('reads a leaf command plus a further word as an argument, never as a new subcommand', () => {
     const result = checkIntroducedCommandsCovered(
       body('`vinaya check dispatch-readiness` passes on the task branch.'),
       FIXTURE_COMMAND_REFERENCE,
@@ -3399,7 +3399,7 @@ describe('checkIntroducedCommandsCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('passes a flag the reference documents for any command, and one only its prose explains', async () => {
+  it('passes a flag the reference documents for any command, and one only its prose explains', () => {
     expect(
       checkIntroducedCommandsCovered(
         body('`vinaya doctrine --json` prints the resolved text.'),
@@ -3416,7 +3416,7 @@ describe('checkIntroducedCommandsCovered', () => {
     ).toBe('pass')
   })
 
-  it('passes a flag the tracked tree already ships, however stale the reference row is', async () => {
+  it('passes a flag the tracked tree already ships, however stale the reference row is', () => {
     const result = checkIntroducedCommandsCovered(
       body('`vinaya check --parallel` caps concurrency.'),
       FIXTURE_COMMAND_REFERENCE,
@@ -3425,7 +3425,7 @@ describe('checkIntroducedCommandsCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('never fires on free prose — only a backticked token counts', async () => {
+  it('never fires on free prose — only a backticked token counts', () => {
     const result = checkIntroducedCommandsCovered(
       body('Running vinaya doctrine with --template is out of scope for this task.'),
       FIXTURE_COMMAND_REFERENCE,
@@ -3434,7 +3434,7 @@ describe('checkIntroducedCommandsCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('reads a Part line as well as an Objective', async () => {
+  it('reads a Part line as well as an Objective', () => {
     const result = checkIntroducedCommandsCovered(
       issueBody({
         boundary: 'One gate.',
@@ -3461,7 +3461,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
       out: 'apps/log-server'
     })
 
-  it('does not read a new name in the Log namespace as a configuration key, and still refuses a new key', async () => {
+  it('does not read a new name in the Log namespace as a configuration key, and still refuses a new key', () => {
     const logName = checkIntroducedConfigKeysCovered(
       body('A `vinaya.forge.somethingNew` event is recorded.'),
       FIXTURE_CONFIG_REFERENCE,
@@ -3484,7 +3484,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     expect(key.errors[0]).toContain('apps/cli/src/lib/settings.ts')
   })
 
-  it('is dormant when neither reference nor schema is in this tree', async () => {
+  it('is dormant when neither reference nor schema is in this tree', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`reviewPolicy.maxTaskMinutes` bounds the loop.'),
       { ...FIXTURE_CONFIG_REFERENCE, files: [] },
@@ -3493,7 +3493,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('refuses an introduced key, naming both missing globs', async () => {
+  it('refuses an introduced key, naming both missing globs', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`reviewPolicy.maxTaskMinutes` bounds the loop.'),
       FIXTURE_CONFIG_REFERENCE,
@@ -3505,7 +3505,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     expect(result.errors[0]).toContain('Add `packages/widgets/src` and `apps/cli/src/lib` to `in:`')
   })
 
-  it('names only the glob still missing when the Surface already covers one of the two', async () => {
+  it('names only the glob still missing when the Surface already covers one of the two', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`reviewPolicy.maxTaskMinutes` bounds the loop.', 'apps/cli/src/lib'),
       FIXTURE_CONFIG_REFERENCE,
@@ -3516,7 +3516,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     expect(result.errors[0]).not.toContain('apps/cli/src/lib` to')
   })
 
-  it('passes once the Surface covers both the reference and the schema', async () => {
+  it('passes once the Surface covers both the reference and the schema', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`reviewPolicy.maxTaskMinutes` bounds the loop.', 'packages/widgets/src, apps/cli/src/lib'),
       FIXTURE_CONFIG_REFERENCE,
@@ -3525,7 +3525,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('reads a documented key quoted with its own instance name as documented', async () => {
+  it('reads a documented key quoted with its own instance name as documented', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`checks.doc-coverage.timeoutMs` is raised to 120000.'),
       FIXTURE_CONFIG_REFERENCE,
@@ -3534,7 +3534,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('reads a key the reference explains inside its parent row as documented', async () => {
+  it('reads a key the reference explains inside its parent row as documented', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`logs.url` receives every event as it occurs.'),
       FIXTURE_CONFIG_REFERENCE,
@@ -3543,7 +3543,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('passes a key the tracked tree already ships', async () => {
+  it('passes a key the tracked tree already ships', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`reviewPolicy.securityThreshold` gates the security pass.'),
       FIXTURE_CONFIG_REFERENCE,
@@ -3552,7 +3552,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     expect(result.status).toBe('pass')
   })
 
-  it('refuses a brand-new top-level key whatever words the line is written in', async () => {
+  it('refuses a brand-new top-level key whatever words the line is written in', () => {
     for (const objective of [
       'A new configuration key `telemetry.endpoint` names where events go.',
       'Add a setting `telemetry.endpoint` for event routing.',
@@ -3565,7 +3565,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     }
   })
 
-  it('passes that same brand-new key once the Surface covers both files', async () => {
+  it('passes that same brand-new key once the Surface covers both files', () => {
     expect(
       checkIntroducedConfigKeysCovered(
         body('Add a setting `telemetry.endpoint` for event routing.', 'packages/widgets/src, apps/cli/src/lib'),
@@ -3575,7 +3575,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     ).toBe('pass')
   })
 
-  it('excuses a dotted token the tracked tree already spells out, whatever its root', async () => {
+  it('excuses a dotted token the tracked tree already spells out, whatever its root', () => {
     expect(
       checkIntroducedConfigKeysCovered(
         body('`surface.value` already carries the parsed globs.'),
@@ -3585,7 +3585,7 @@ describe('checkIntroducedConfigKeysCovered', () => {
     ).toBe('pass')
   })
 
-  it('never reads a filename as a key', async () => {
+  it('never reads a filename as a key', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`brief-render.ts` and `checks.ts` and `loop.md` are untouched.'),
       FIXTURE_CONFIG_REFERENCE,
@@ -3609,7 +3609,7 @@ describe('checkSchemaAndConfigSplit (the schema and its use)', () => {
       out: 'apps/log-server'
     })
 
-  it('schema and its use: refuses a Boundary pinning a schema file and the configuration file, naming both and the split', async () => {
+  it('schema and its use: refuses a Boundary pinning a schema file and the configuration file, naming both and the split', () => {
     const result = checkSchemaAndConfigSplit(
       body('`harness/processes/vinaya-strict/integration/config/compose.ts`, `vinaya.config.json`'),
       SCHEMA
@@ -3621,14 +3621,14 @@ describe('checkSchemaAndConfigSplit (the schema and its use)', () => {
     expect(result.errors[0]).toContain('follow-up task that depends on the first')
   })
 
-  it('schema and its use: passes a schema file alone and the configuration file alone', async () => {
+  it('schema and its use: passes a schema file alone and the configuration file alone', () => {
     expect(checkSchemaAndConfigSplit(body('`harness/kernel/config/schema/config-schema.ts`'), SCHEMA).status).toBe(
       'pass'
     )
     expect(checkSchemaAndConfigSplit(body('`vinaya.config.json`'), SCHEMA).status).toBe('pass')
   })
 
-  it('schema and its use: compares exact paths, so a fixture named like the configuration file is not it', async () => {
+  it('schema and its use: compares exact paths, so a fixture named like the configuration file is not it', () => {
     const result = checkSchemaAndConfigSplit(
       body('`harness/kernel/config/schema/config-schema.ts`, `tests/fixtures/vinaya.config.json`'),
       SCHEMA
@@ -3638,7 +3638,7 @@ describe('checkSchemaAndConfigSplit (the schema and its use)', () => {
 })
 
 describe('boundaryPinnedFiles', () => {
-  it('returns the file-shaped paths the Boundary pins, and never one its `Out:` clause disclaims', async () => {
+  it('returns the file-shaped paths the Boundary pins, and never one its `Out:` clause disclaims', () => {
     const body = issueBody({
       boundary:
         'In: the gate. Pinned files: `packages/core/src/issue-validation.ts`, `apps/cli/src/lib/forge-write.ts`, `packages/core/src`. Out: `apps/cli/src/commands/issue.ts`.',
@@ -3653,7 +3653,7 @@ describe('boundaryPinnedFiles', () => {
     ])
   })
 
-  it('pins a repository-root file its `Pinned files:` clause names, and reads no bare file name elsewhere', async () => {
+  it('pins a repository-root file its `Pinned files:` clause names, and reads no bare file name elsewhere', () => {
     const body = issueBody({
       boundary:
         'In: the docs, beside `brief-render.ts`. Pinned files: `README.md`, `src/cart.ts`, `package.json`, `process.env`, `path.join`, `.env.example`. Out: `CHANGELOG.md`, `LICENSE.txt`.',
@@ -3665,7 +3665,7 @@ describe('boundaryPinnedFiles', () => {
     expect(boundaryPinnedFiles(body)).toEqual(['src/cart.ts', 'README.md', 'package.json'])
   })
 
-  it('pins a path whose segment is a parenthesised route group, and reads no call in backticks as a path', async () => {
+  it('pins a path whose segment is a parenthesised route group, and reads no call in backticks as a path', () => {
     const body = issueBody({
       boundary:
         'In: the glow, beside `render()`. Pinned files: `apps/web/src/app/(site)/_components/Glow.tsx`. Out: `apps/web/src/app/(docs)/page.tsx`.',
@@ -3689,7 +3689,7 @@ describe('checkPinnedFileImportersCovered', () => {
     })
   const importers = [{ file: 'packages/core/src/gate.ts', importers: ['apps/cli/src/commands/issue.ts'] }]
 
-  it('is dormant when no pinned file has an importer', async () => {
+  it('is dormant when no pinned file has an importer', () => {
     expect(
       checkPinnedFileImportersCovered(body('packages/core/src', 'apps/log-server'), [
         { file: 'packages/core/src/gate.ts', importers: [] }
@@ -3697,7 +3697,7 @@ describe('checkPinnedFileImportersCovered', () => {
     ).toBe('pass')
   })
 
-  it('refuses when no importer is reachable, naming the importer and the glob that would reach it', async () => {
+  it('refuses when no importer is reachable, naming the importer and the glob that would reach it', () => {
     const result = checkPinnedFileImportersCovered(body('packages/core/src', 'apps/log-server'), importers)
     expect(result.status).toBe('fail')
     expect(result.errors).toHaveLength(1)
@@ -3707,20 +3707,20 @@ describe('checkPinnedFileImportersCovered', () => {
     expect(result.errors[0]).not.toContain('--body-file')
   })
 
-  it('passes when an `in:` glob covers the importer', async () => {
+  it('passes when an `in:` glob covers the importer', () => {
     expect(
       checkPinnedFileImportersCovered(body('packages/core/src, apps/cli/src/commands', 'apps/log-server'), importers)
         .status
     ).toBe('pass')
   })
 
-  it('refuses even when a Surface `out:` glob covers the importer — only the Boundary says "left out on purpose"', async () => {
+  it('refuses even when a Surface `out:` glob covers the importer — only the Boundary says "left out on purpose"', () => {
     const result = checkPinnedFileImportersCovered(body('packages/core/src', 'apps/cli/src/commands'), importers)
     expect(result.status).toBe('fail')
     expect(result.errors[0]).toContain('`apps/cli/src/commands/issue.ts`')
   })
 
-  it("passes when the Boundary's `Out:` clause names the importer's directory", async () => {
+  it("passes when the Boundary's `Out:` clause names the importer's directory", () => {
     expect(
       checkPinnedFileImportersCovered(
         body('packages/core/src', 'apps/log-server', 'every caller under `apps/cli/src/commands`'),
@@ -3777,7 +3777,7 @@ describe('checkPinnedFileImportersCovered', () => {
     })
   })
 
-  it('refuses an importer left undecided even when another importer of the same file is inside the Surface', async () => {
+  it('refuses an importer left undecided even when another importer of the same file is inside the Surface', () => {
     const result = checkPinnedFileImportersCovered(body('packages/core/src', 'apps/log-server'), [
       {
         file: 'packages/core/src/gate.ts',
@@ -3791,7 +3791,7 @@ describe('checkPinnedFileImportersCovered', () => {
     expect(result.errors[0]).not.toContain('packages/core/src/index.ts')
   })
 
-  it('passes once every importer is reached or disclaimed', async () => {
+  it('passes once every importer is reached or disclaimed', () => {
     expect(
       checkPinnedFileImportersCovered(
         body('packages/core/src, apps/cli/src/commands', 'apps/log-server', 'the tests under `apps/cli/tests/lib`'),
@@ -3820,7 +3820,7 @@ describe('decidePinnedFileImporters', () => {
     out: 'apps/cli/tests/lib'
   })
 
-  it('decides each importer reached, disclaimed or uncovered — never excused by a Surface `out:` glob', async () => {
+  it('decides each importer reached, disclaimed or uncovered — never excused by a Surface `out:` glob', () => {
     expect(
       decidePinnedFileImporters(body, [
         {
@@ -3840,7 +3840,7 @@ describe('decidePinnedFileImporters', () => {
     ])
   })
 
-  it('is null when `## Surface` does not parse', async () => {
+  it('is null when `## Surface` does not parse', () => {
     expect(decidePinnedFileImporters('**Boundary** — Pinned files: `a/b.ts`.', [])).toBeNull()
   })
 })
@@ -3856,7 +3856,7 @@ describe('surfaceForcedSet', () => {
     })
   const tracked = ['packages/core/src/gate.ts', 'apps/cli/tests/ci-shards/shard-1.txt']
 
-  it("reports the importers with the gate's own decisions, and no companion when no pinned file is new", async () => {
+  it("reports the importers with the gate's own decisions, and no companion when no pinned file is new", () => {
     const importers = [{ file: 'packages/core/src/gate.ts', importers: ['apps/cli/src/lib/x.ts'] }]
     const b = body('packages/core/src', '`packages/core/src/gate.ts`')
     expect(surfaceForcedSet(b, importers, tracked)).toEqual({
@@ -3867,7 +3867,7 @@ describe('surfaceForcedSet', () => {
     })
   })
 
-  it('reports the shard list for a new CLI test file and the loop map for a new loop file', async () => {
+  it('reports the shard list for a new CLI test file and the loop map for a new loop file', () => {
     const result = surfaceForcedSet(
       body(
         'packages/core/src, apps/cli/tests/lib, harness/processes/vinaya-strict/fixtures',
@@ -3891,7 +3891,7 @@ describe('surfaceForcedSet', () => {
     })
   })
 
-  it('is null when `## Surface` does not parse', async () => {
+  it('is null when `## Surface` does not parse', () => {
     expect(surfaceForcedSet('no sections here', [], tracked)).toBeNull()
   })
 })
@@ -3922,13 +3922,13 @@ function bodyWithPremises(premises: string, extra = ''): string {
 }
 
 describe('parseIssuePremises', () => {
-  it('returns no premises for a body with no `## Premises` heading — the section is optional', async () => {
+  it('returns no premises for a body with no `## Premises` heading — the section is optional', () => {
     const r = parseIssuePremises('**Boundary** — nothing to pin.\n')
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.value).toEqual([])
   })
 
-  it('parses a bulleted and an unbulleted premise line alike', async () => {
+  it('parses a bulleted and an unbulleted premise line alike', () => {
     const r = parseIssuePremises(
       bodyWithPremises(
         '- `packages/core/src/cancel.ts` contains `AbortController`\n`apps/cli/src/index.ts` contains `main(`'
@@ -3954,36 +3954,36 @@ describe('parseIssuePremises', () => {
     ])
   })
 
-  it('reads the `after #<n>:` prefix as the Issue the premise waits on', async () => {
+  it('reads the `after #<n>:` prefix as the Issue the premise waits on', () => {
     const r = parseIssuePremises(bodyWithPremises('after #841: `packages/core/src/cancel.ts` contains `drainOutbox`'))
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.value[0]?.afterIssue).toBe(841)
   })
 
-  it('keeps a literal that itself contains backticks — the text capture runs to the last backtick', async () => {
+  it('keeps a literal that itself contains backticks — the text capture runs to the last backtick', () => {
     const r = parseIssuePremises(bodyWithPremises('`apps/cli/src/index.ts` contains `the `--json` flag`'))
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.value[0]?.text).toBe('the `--json` flag')
   })
 
-  it('refuses a line that is not a premise, quoting it', async () => {
+  it('refuses a line that is not a premise, quoting it', () => {
     const r = parseIssuePremises(bodyWithPremises('the cancellation signal is already wired.'))
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.errors.join(' ')).toMatch(/is not a premise/)
   })
 
-  it('refuses a premise path outside the repository', async () => {
+  it('refuses a premise path outside the repository', () => {
     const r = parseIssuePremises(bodyWithPremises('`../../etc/passwd` contains `root`'))
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.errors.join(' ')).toMatch(/not a repository-relative path/)
   })
 
-  it('refuses an absolute premise path', async () => {
+  it('refuses an absolute premise path', () => {
     const r = parseIssuePremises(bodyWithPremises('`/etc/passwd` contains `root`'))
     expect(r.ok).toBe(false)
   })
 
-  it('refuses a `## Premises` heading with no premise line — an empty section reads as "checked"', async () => {
+  it('refuses a `## Premises` heading with no premise line — an empty section reads as "checked"', () => {
     const r = parseIssuePremises('**Boundary** — x.\n\n## Premises\n\n\n## Surface\n\nin: apps\n')
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.errors.join(' ')).toMatch(/carries no premise line/)
@@ -3991,7 +3991,7 @@ describe('parseIssuePremises', () => {
 })
 
 describe('checkIssuePremises (O1)', () => {
-  it('passes a premise the checkout holds', async () => {
+  it('passes a premise the checkout holds', () => {
     const r = checkIssuePremises(
       bodyWithPremises('`packages/core/src/cancel.ts` contains `AbortController`'),
       readerOf(PREMISE_SOURCES)
@@ -3999,7 +3999,7 @@ describe('checkIssuePremises (O1)', () => {
     expect(r.status).toBe('pass')
   })
 
-  it('fails, naming the premise, when the file does not contain the text', async () => {
+  it('fails, naming the premise, when the file does not contain the text', () => {
     const r = checkIssuePremises(
       bodyWithPremises('`packages/core/src/cancel.ts` contains `drainOutbox`'),
       readerOf(PREMISE_SOURCES)
@@ -4009,7 +4009,7 @@ describe('checkIssuePremises (O1)', () => {
     expect(r.errors.join(' ')).toMatch(/Write the premise the code actually holds/)
   })
 
-  it('fails when the premise names a file that does not exist', async () => {
+  it('fails when the premise names a file that does not exist', () => {
     const r = checkIssuePremises(
       bodyWithPremises('`packages/core/src/gone.ts` contains `x`'),
       readerOf(PREMISE_SOURCES)
@@ -4018,7 +4018,7 @@ describe('checkIssuePremises (O1)', () => {
     expect(r.errors.join(' ')).toMatch(/could not be read/)
   })
 
-  it('does NOT check an `after #<n>:` premise — it is not true yet, by construction (O2)', async () => {
+  it('does NOT check an `after #<n>:` premise — it is not true yet, by construction (O2)', () => {
     const r = checkIssuePremises(
       bodyWithPremises('after #841: `packages/core/src/cancel.ts` contains `drainOutbox`'),
       readerOf(PREMISE_SOURCES)
@@ -4026,7 +4026,7 @@ describe('checkIssuePremises (O1)', () => {
     expect(r.status).toBe('pass')
   })
 
-  it('reports the malformed-section error through the same check', async () => {
+  it('reports the malformed-section error through the same check', () => {
     const r = checkIssuePremises(bodyWithPremises('not a premise at all'), readerOf(PREMISE_SOURCES))
     expect(r.status).toBe('fail')
     expect(r.errors.join(' ')).toMatch(/issue-validation Premises:/)
@@ -4036,23 +4036,23 @@ describe('checkIssuePremises (O1)', () => {
 describe('checkPremiseDependencyDeclared (O2)', () => {
   const deferred = 'after #841: `packages/core/src/cancel.ts` contains `drainOutbox`'
 
-  it('accepts a deferred premise whose Issue is declared `Depends-on` as `#<n>`', async () => {
+  it('accepts a deferred premise whose Issue is declared `Depends-on` as `#<n>`', () => {
     const body = bodyWithPremises(deferred).replace('`Depends-on: —`', '`Depends-on: #841`')
     expect(checkPremiseDependencyDeclared(body).status).toBe('pass')
   })
 
-  it('accepts the bare-number `Depends-on` form for the same Issue', async () => {
+  it('accepts the bare-number `Depends-on` form for the same Issue', () => {
     const body = bodyWithPremises(deferred).replace('`Depends-on: —`', '`Depends-on: 841`')
     expect(checkPremiseDependencyDeclared(body).status).toBe('pass')
   })
 
-  it('refuses a deferred premise with no matching `Depends-on` edge', async () => {
+  it('refuses a deferred premise with no matching `Depends-on` edge', () => {
     const r = checkPremiseDependencyDeclared(bodyWithPremises(deferred))
     expect(r.status).toBe('fail')
     expect(r.errors.join(' ')).toMatch(/defers to #841, but the Dependency rationale declares no `Depends-on`/)
   })
 
-  it('refuses when the declared edge names a different Issue', async () => {
+  it('refuses when the declared edge names a different Issue', () => {
     const body = bodyWithPremises(deferred).replace('`Depends-on: —`', '`Depends-on: #842`')
     expect(checkPremiseDependencyDeclared(body).status).toBe('fail')
   })
@@ -4100,7 +4100,7 @@ describe('checkPremiseDependencyDeclared (O2)', () => {
     })
   })
 
-  it('ignores an unprefixed premise — nothing is deferred', async () => {
+  it('ignores an unprefixed premise — nothing is deferred', () => {
     expect(checkPremiseDependencyDeclared(bodyWithPremises('`apps/cli/src/index.ts` contains `main(`')).status).toBe(
       'pass'
     )
@@ -4117,7 +4117,7 @@ describe('checkBoundaryClaimsNeedPremise (O4)', () => {
       ''
     ].join('\n')
 
-  it('passes a Boundary that claims nothing about the code as it stands', async () => {
+  it('passes a Boundary that claims nothing about the code as it stands', () => {
     expect(checkBoundaryClaimsNeedPremise(withBoundary('add a cancellation signal to the loop.')).status).toBe('pass')
   })
 
@@ -4129,35 +4129,35 @@ describe('checkBoundaryClaimsNeedPremise (O4)', () => {
     })
   }
 
-  it('passes the same Boundary once it carries a premise', async () => {
+  it('passes the same Boundary once it carries a premise', () => {
     const r = checkBoundaryClaimsNeedPremise(
       withBoundary('the signal is already wired, inert.', '`packages/core/src/cancel.ts` contains `AbortController`')
     )
     expect(r.status).toBe('pass')
   })
 
-  it('sees a trigger word inside an inline code span — the shape a Boundary actually states this claim in', async () => {
+  it('sees a trigger word inside an inline code span — the shape a Boundary actually states this claim in', () => {
     const r = checkBoundaryClaimsNeedPremise(withBoundary('the signal is `already wired`, inert.'))
     expect(r.status).toBe('fail')
     expect(r.errors.join(' ')).toMatch(/the Boundary says "already"/)
   })
 
-  it('sees a trigger word whose whole sentence is one inline span', async () => {
+  it('sees a trigger word whose whole sentence is one inline span', () => {
     expect(checkBoundaryClaimsNeedPremise(withBoundary('`the drain is currently inert`.')).status).toBe('fail')
   })
 
-  it('passes that same backticked Boundary once it carries a premise', async () => {
+  it('passes that same backticked Boundary once it carries a premise', () => {
     const r = checkBoundaryClaimsNeedPremise(
       withBoundary('the signal is `already wired`, inert.', '`packages/core/src/cancel.ts` contains `AbortController`')
     )
     expect(r.status).toBe('pass')
   })
 
-  it('matches the trigger words whole — `wiredness` is not a claim', async () => {
+  it('matches the trigger words whole — `wiredness` is not a claim', () => {
     expect(checkBoundaryClaimsNeedPremise(withBoundary('judge the wiredness of nothing.')).status).toBe('pass')
   })
 
-  it('reads the Boundary field only — a "already" in another field never triggers it', async () => {
+  it('reads the Boundary field only — a "already" in another field never triggers it', () => {
     const body = [
       '**Boundary** — add a cancellation signal.',
       '',
@@ -4167,12 +4167,12 @@ describe('checkBoundaryClaimsNeedPremise (O4)', () => {
     expect(checkBoundaryClaimsNeedPremise(body).status).toBe('pass')
   })
 
-  it('ignores a trigger word inside a fenced block — code is not a claim', async () => {
+  it('ignores a trigger word inside a fenced block — code is not a claim', () => {
     const body = ['**Boundary** — add a signal.', '', '```', 'const already = 1', '```', ''].join('\n')
     expect(checkBoundaryClaimsNeedPremise(body).status).toBe('pass')
   })
 
-  it('leaves a malformed `## Premises` section to `checkIssuePremises` rather than reporting it as absent', async () => {
+  it('leaves a malformed `## Premises` section to `checkIssuePremises` rather than reporting it as absent', () => {
     const r = checkBoundaryClaimsNeedPremise(withBoundary('the signal is already wired.', 'not a premise'))
     expect(r.status).toBe('pass')
   })
@@ -4189,20 +4189,20 @@ describe('checkNewTestFilesCoverShards', () => {
     })
   const tracked = ['apps/cli/tests/lib/old.test.ts', 'apps/cli/tests/ci-shards/shard-1.txt']
 
-  it('refuses a new CLI test file whose Surface misses the shard directory, naming the glob', async () => {
+  it('refuses a new CLI test file whose Surface misses the shard directory, naming the glob', () => {
     const result = checkNewTestFilesCoverShards(body('apps/cli/tests/lib'), tracked)
     expect(result.status).toBe('fail')
     expect(result.errors[0]).toContain('`apps/cli/tests/lib/brand-new.test.ts`')
     expect(result.errors[0]).toContain('Add `apps/cli/tests/ci-shards` to `in:`')
   })
 
-  it('passes when the Surface reaches the shard directory', async () => {
+  it('passes when the Surface reaches the shard directory', () => {
     expect(checkNewTestFilesCoverShards(body('apps/cli/tests/lib, apps/cli/tests/ci-shards'), tracked).status).toBe(
       'pass'
     )
   })
 
-  it('passes for an existing test file and for a non-CLI test file', async () => {
+  it('passes for an existing test file and for a non-CLI test file', () => {
     expect(
       checkNewTestFilesCoverShards(body('apps/cli/tests/lib', 'apps/cli/tests/lib/old.test.ts'), tracked).status
     ).toBe('pass')
@@ -4211,7 +4211,7 @@ describe('checkNewTestFilesCoverShards', () => {
     ).toBe('pass')
   })
 
-  it('is dormant when the tracked tree is unknown', async () => {
+  it('is dormant when the tracked tree is unknown', () => {
     expect(checkNewTestFilesCoverShards(body('apps/cli/tests/lib'), []).status).toBe('pass')
   })
 })
@@ -4227,7 +4227,7 @@ describe('checkNewLoopFilesCoverInvariantMap', () => {
     })
   const tracked = ['apps/cli/src/lib/dev-review-loop/gate-reading.ts']
 
-  it('refuses a new loop test file whose Surface misses the fixture and spec, naming both globs', async () => {
+  it('refuses a new loop test file whose Surface misses the fixture and spec, naming both globs', () => {
     const result = checkNewLoopFilesCoverInvariantMap(body('apps/cli/tests/lib'), tracked)
     expect(result.status).toBe('fail')
     expect(result.errors[0]).toContain(
@@ -4235,7 +4235,7 @@ describe('checkNewLoopFilesCoverInvariantMap', () => {
     )
   })
 
-  it('refuses a new loop module, and names only the glob still missing', async () => {
+  it('refuses a new loop module, and names only the glob still missing', () => {
     const result = checkNewLoopFilesCoverInvariantMap(
       body('apps/cli/src/lib, harness/processes/vinaya-strict/fixtures', 'apps/cli/src/lib/dev-review-loop/fresh.ts'),
       tracked
@@ -4244,7 +4244,7 @@ describe('checkNewLoopFilesCoverInvariantMap', () => {
     expect(result.errors[0]).toContain('Add `harness/processes/vinaya-strict/loops/dev-review` to `in:`')
   })
 
-  it('refuses a new file in the driver folders, and names the globs still missing', async () => {
+  it('refuses a new file in the driver folders, and names the globs still missing', () => {
     for (const pinned of [
       'harness/processes/vinaya-strict/loops/dev-review/driver/fresh.ts',
       'harness/processes/vinaya-strict/tests/driver/fresh.test.ts'
@@ -4255,7 +4255,7 @@ describe('checkNewLoopFilesCoverInvariantMap', () => {
     }
   })
 
-  it('passes when both are reachable, for an existing loop file, and for a non-loop file', async () => {
+  it('passes when both are reachable, for an existing loop file, and for a non-loop file', () => {
     expect(
       checkNewLoopFilesCoverInvariantMap(
         body('harness/processes/vinaya-strict/fixtures, harness/processes/vinaya-strict/loops/dev-review'),
@@ -4280,7 +4280,7 @@ describe('checkDocumentationReadable', () => {
       '\n'
     )
 
-  it('refuses an unreadable URL, naming it and pointing at an in-repository spec', async () => {
+  it('refuses an unreadable URL, naming it and pointing at an in-repository spec', () => {
     const result = checkDocumentationReadable(body('https://example.test/doc'), () => ({
       kind: 'unreadable',
       detail: 'status 401'
@@ -4290,13 +4290,13 @@ describe('checkDocumentationReadable', () => {
     expect(result.errors[0]).toContain('in-repository spec')
   })
 
-  it('warns, and never refuses, when the fetch could not be decided', async () => {
+  it('warns, and never refuses, when the fetch could not be decided', () => {
     const result = checkDocumentationReadable(body('https://example.test/doc'), () => ({ kind: 'unknown' }))
     expect(result.status).toBe('pass')
     expect(result.warnings).toHaveLength(1)
   })
 
-  it('passes a readable URL and an in-repository path without fetching the path', async () => {
+  it('passes a readable URL and an in-repository path without fetching the path', () => {
     const seen: string[] = []
     const probe = (url: string) => {
       seen.push(url)
@@ -4325,18 +4325,18 @@ describe('checkDocumentationReadable — every link in the body', () => {
       'O1. The gate refuses.'
     ].join('\n')
 
-  it('refuses a link outside Documentation that the section does not list, naming it', async () => {
+  it('refuses a link outside Documentation that the section does not list, naming it', () => {
     const result = checkDocumentationReadable(withRationale('https://example.test/other'), readable)
     expect(result.status).toBe('fail')
     expect(result.errors[0]).toContain('`https://example.test/other`')
     expect(result.errors[0]).toContain('required reading')
   })
 
-  it('accepts a body link that Documentation also lists', async () => {
+  it('accepts a body link that Documentation also lists', () => {
     expect(checkDocumentationReadable(withRationale('https://example.test/listed'), readable).status).toBe('pass')
   })
 
-  it('probes a body link outside Documentation and refuses an unreadable one', async () => {
+  it('probes a body link outside Documentation and refuses an unreadable one', () => {
     const own = 'https://github.com/o/r'
     const result = checkDocumentationReadable(
       withRationale(`${own}/issues/5`),
@@ -4348,7 +4348,7 @@ describe('checkDocumentationReadable — every link in the body', () => {
     expect(result.errors[0]).toContain('not publicly readable')
   })
 
-  it("exempts this repository's own Issue and pull-request links from the listing rule only", async () => {
+  it("exempts this repository's own Issue and pull-request links from the listing rule only", () => {
     const own = 'https://github.com/o/r'
     expect(checkDocumentationReadable(withRationale(`${own}/pull/7`), readable, own).status).toBe('pass')
     expect(checkDocumentationReadable(withRationale('https://github.com/o/other/issues/7'), readable, own).status).toBe(
@@ -4357,7 +4357,7 @@ describe('checkDocumentationReadable — every link in the body', () => {
     expect(checkDocumentationReadable(withRationale(`${own}/blob/main/x.md`), readable, own).status).toBe('fail')
   })
 
-  it('warns, and never refuses, for an undecidable body link', async () => {
+  it('warns, and never refuses, for an undecidable body link', () => {
     const own = 'https://github.com/o/r'
     const result = checkDocumentationReadable(withRationale(`${own}/issues/5`), () => ({ kind: 'unknown' }), own)
     expect(result.status).toBe('pass')
@@ -4366,7 +4366,7 @@ describe('checkDocumentationReadable — every link in the body', () => {
 })
 
 describe('isNonPublicHost', () => {
-  it('flags loopback, link-local, private-range and internal names', async () => {
+  it('flags loopback, link-local, private-range and internal names', () => {
     for (const h of [
       'localhost',
       'app.localhost',
@@ -4383,7 +4383,7 @@ describe('isNonPublicHost', () => {
     }
   })
 
-  it('passes public names and addresses', async () => {
+  it('passes public names and addresses', () => {
     for (const h of ['example.com', 'code.claude.com', '93.184.216.34', '172.32.0.1', '8.8.8.8']) {
       expect(isNonPublicHost(h)).toBe(false)
     }
@@ -4437,7 +4437,7 @@ describe('checkTestPlanDeveloperRunnable — a Test plan line is one the dispatc
     expect(result.errors[0]).toContain('begins `After merge:`')
   })
 
-  it('names the need the Developer lacks', async () => {
+  it('names the need the Developer lacks', () => {
     expect(run('bun apps/cli/src/index.ts brief render a 4').errors[0]).toContain(
       'needs a forge credential and a default-branch checkout'
     )
@@ -4445,7 +4445,7 @@ describe('checkTestPlanDeveloperRunnable — a Test plan line is one the dispatc
     expect(run('bun apps/cli/src/index.ts task run a 1').errors[0]).toContain("the Operator's seat")
   })
 
-  it('accepts the declared-free commands and a bare test file', async () => {
+  it('accepts the declared-free commands and a bare test file', () => {
     expect(
       run(
         'bun test apps/cli/tests/lib/forge-write.test.ts → 0 fail',
@@ -4456,12 +4456,12 @@ describe('checkTestPlanDeveloperRunnable — a Test plan line is one the dispatc
     ).toEqual({ status: 'pass', errors: [] })
   })
 
-  it('reads the longest declared name, never a shorter prefix', async () => {
+  it('reads the longest declared name, never a shorter prefix', () => {
     expect(run('bun apps/cli/src/index.ts issue surface --body-file b.md').status).toBe('pass')
     expect(run('bun apps/cli/src/index.ts issue objectives edit 1').status).toBe('fail')
   })
 
-  it('derives the forbidden set from the declarations alone: a command declared free is runnable', async () => {
+  it('derives the forbidden set from the declarations alone: a command declared free is runnable', () => {
     const free: CommandReferenceFacts = {
       ...reference,
       commands: reference.commands.map((c) => ({ ...c, needs: [] }))
@@ -4473,11 +4473,11 @@ describe('checkTestPlanDeveloperRunnable — a Test plan line is one the dispatc
     expect(checkTestPlanDeveloperRunnable(plan('git push', 'ssh host'), free).errors).toHaveLength(2)
   })
 
-  it('passes the same plan without the line', async () => {
+  it('passes the same plan without the line', () => {
     expect(run('bun test a/b.test.ts → 0 fail').status).toBe('pass')
   })
 
-  it('judges every statement of a chained, piped, or env-prefixed line', async () => {
+  it('judges every statement of a chained, piped, or env-prefixed line', () => {
     for (const line of [
       'bun test a/b.test.ts && git push',
       'echo yes | ssh host',
@@ -4489,7 +4489,7 @@ describe('checkTestPlanDeveloperRunnable — a Test plan line is one the dispatc
     }
   })
 
-  it('keeps quoted or commented text allowed', async () => {
+  it('keeps quoted or commented text allowed', () => {
     const result = run(
       'bun apps/cli/src/index.ts check --all → exits 0',
       "grep -ciE 'git push|ssh' doctrine/roles/developer.md → prints 0",
@@ -4499,7 +4499,7 @@ describe('checkTestPlanDeveloperRunnable — a Test plan line is one the dispatc
     expect(result).toEqual({ status: 'pass', errors: [] })
   })
 
-  it('never judges prose outside the fence, nor a missing section', async () => {
+  it('never judges prose outside the fence, nor a missing section', () => {
     const prose = [
       '## Test plan',
       '',
@@ -4523,7 +4523,7 @@ describe('checkDocumentationPathsExist — an in-repository Documentation source
     return checkout[path] ?? null
   }
 
-  it('refuses a path the checkout lacks, naming the path', async () => {
+  it('refuses a path the checkout lacks, naming the path', () => {
     const result = checkDocumentationPathsExist(
       doc('- doctrine/roles/missing.md — a spec never written (O1)'),
       readFile
@@ -4533,7 +4533,7 @@ describe('checkDocumentationPathsExist — an in-repository Documentation source
     expect(result.errors[0]).toContain('`doctrine/roles/missing.md`')
   })
 
-  it('passes the same section when the path exists, in bare, code-span, and fragment forms', async () => {
+  it('passes the same section when the path exists, in bare, code-span, and fragment forms', () => {
     for (const line of [
       '- doctrine/roles/planner.md — the entry gate (O1)',
       '- `doctrine/roles/planner.md` — the entry gate (O1)',
@@ -4543,7 +4543,7 @@ describe('checkDocumentationPathsExist — an in-repository Documentation source
     }
   })
 
-  it('never reads a source with a URL scheme, and passes the None sentinel', async () => {
+  it('never reads a source with a URL scheme, and passes the None sentinel', () => {
     reads.length = 0
     expect(checkDocumentationPathsExist(doc('- https://example.test/missing — a page (O1)'), readFile).status).toBe(
       'pass'
@@ -4571,7 +4571,7 @@ describe('checkDocumentationSourcesDeliverable — a Documentation source is one
     'https://example.test/docs/page#part'
   ]
 
-  it('refuses each two-source shape, quoting the source text and saying to give each source its own line', async () => {
+  it('refuses each two-source shape, quoting the source text and saying to give each source its own line', () => {
     for (const source of refused) {
       const result = checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`))
       expect(result.status).toBe('fail')
@@ -4581,7 +4581,7 @@ describe('checkDocumentationSourcesDeliverable — a Documentation source is one
     }
   })
 
-  it('accepts each one-source shape', async () => {
+  it('accepts each one-source shape', () => {
     for (const source of accepted) {
       expect(checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`))).toEqual({
         status: 'pass',
@@ -4590,14 +4590,14 @@ describe('checkDocumentationSourcesDeliverable — a Documentation source is one
     }
   })
 
-  it('answers for every shape as the comparison a run makes on a completed result does', async () => {
+  it('answers for every shape as the comparison a run makes on a completed result does', () => {
     for (const source of [...refused, ...accepted]) {
       const gate = checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`)).status === 'pass'
       expect(gate).toBe(runAccepts(source))
     }
   })
 
-  it('passes the None sentinel and a section that does not parse', async () => {
+  it('passes the None sentinel and a section that does not parse', () => {
     expect(checkDocumentationSourcesDeliverable(doc('None — no normative source.')).status).toBe('pass')
     expect(checkDocumentationSourcesDeliverable('no sections').status).toBe('pass')
   })
@@ -4620,14 +4620,14 @@ describe('checkPinnedFileChecksDecided', () => {
     }
   ]
 
-  it('is dormant when no check covers a pinned file', async () => {
+  it('is dormant when no check covers a pinned file', () => {
     expect(checkPinnedFileChecksDecided(body(''), []).status).toBe('pass')
     expect(checkPinnedFileChecksDecided(body(''), [{ file: 'a.md', checks: [], unresolved: ['x'] }]).status).toBe(
       'pass'
     )
   })
 
-  it('refuses a pinned specification with no decision for the reader-resolvable-prose check', async () => {
+  it('refuses a pinned specification with no decision for the reader-resolvable-prose check', () => {
     const result = checkPinnedFileChecksDecided(body('Checks: `reader-resolvable-prose`, `doc-claims`.'), covering)
     expect(result.status).toBe('fail')
     expect(result.errors.join('\n')).toContain('`reader-resolvable-prose`')
@@ -4638,7 +4638,7 @@ describe('checkPinnedFileChecksDecided', () => {
     expect(result.errors.join('\n')).not.toContain('--body-file')
   })
 
-  it('passes once the check carries a decision naming how the change satisfies it', async () => {
+  it('passes once the check carries a decision naming how the change satisfies it', () => {
     const decided = body('`reader-resolvable-prose`: the new prose cites no Issue number and no tranche name.')
     expect(checkPinnedFileChecksDecided(decided, covering).status).toBe('pass')
   })
@@ -4652,12 +4652,12 @@ describe('checkPinnedFileChecksDecided', () => {
     expect(checkPinnedFileChecksDecided(decided, covering).status).toBe('pass')
   })
 
-  it('accepts a decision whose sentence begins on the next line', async () => {
+  it('accepts a decision whose sentence begins on the next line', () => {
     const decided = body('`reader-resolvable-prose`:\nthe new prose cites no Issue number.')
     expect(checkPinnedFileChecksDecided(decided, covering).status).toBe('pass')
   })
 
-  it('refuses a bare mention with no separator and sentence after it', async () => {
+  it('refuses a bare mention with no separator and sentence after it', () => {
     expect(checkPinnedFileChecksDecided(body('`reader-resolvable-prose` is relevant here.'), covering).status).toBe(
       'fail'
     )
@@ -4665,7 +4665,7 @@ describe('checkPinnedFileChecksDecided', () => {
 })
 
 describe('findCheckDecisions', () => {
-  it('returns each decision from the check name to the end of its line, and ignores bare mentions', async () => {
+  it('returns each decision from the check name to the end of its line, and ignores bare mentions', () => {
     const text = [
       '`a-check`: the change satisfies it here.',
       '- `b-check` — the list item decides it too, and more.',
@@ -4686,11 +4686,11 @@ describe('findCheckDecisions', () => {
 
 describe('checkDecisionsText', () => {
   const checks = ['a-check', 'b-check']
-  it('is null when the body carries no decision and no such section', async () => {
+  it('is null when the body carries no decision and no such section', () => {
     expect(checkDecisionsText('## Objectives\n\nO1. x.\n\n`a-check` only named.\n', checks)).toBeNull()
   })
 
-  it('carries a section whole and lists its decision once, with the others after it', async () => {
+  it('carries a section whole and lists its decision once, with the others after it', () => {
     const body = [
       '## Covering checks',
       '',
@@ -4715,7 +4715,7 @@ describe('checkDecisionsText', () => {
 describe('parseLiveTestPlanItems — objective ids', () => {
   const plan = (item: string): string => ['## Test plan', '', item, ''].join('\n')
 
-  it('gives the live check the bare command for an item that names objective ids', async () => {
+  it('gives the live check the bare command for an item that names objective ids', () => {
     const bare = parseLiveTestPlanItems(plan('- **[live]** `bun apps/cli/src/index.ts doctor`'))
     expect(bare).toEqual(['bun apps/cli/src/index.ts doctor'])
     expect(parseLiveTestPlanItems(plan('- **[live]** `bun apps/cli/src/index.ts doctor` `(O1, O2)`'))).toEqual(bare)
@@ -4763,14 +4763,14 @@ out: harness/kernel
       trackedFiles: [FILE]
     }).filter((e) => e.severity !== 'warning')
 
-  it('is chosen by the vibe label with no tranche label, and only by it', async () => {
+  it('is chosen by the vibe label with no tranche label, and only by it', () => {
     expect(isVibeSingleIssue(['vinaya/vibe'])).toBe(true)
     expect(isVibeSingleIssue(['vinaya/vibe', 'vinaya/tranche:demo-v1'])).toBe(false)
     expect(isVibeSingleIssue(['vinaya/tranche:demo-v1'])).toBe(false)
     expect(isVibeSingleIssue([])).toBe(false)
   })
 
-  it('needs only its Boundary among the rationale fields', async () => {
+  it('needs only its Boundary among the rationale fields', () => {
     expect(checkIssueRationale(LIGHT, { singleFix: true, light: true }).status).toBe('pass')
     expect(checkIssueRationale(LIGHT, { singleFix: true }).status).toBe('fail')
     const noBoundary = LIGHT.replace(/\*\*Boundary\*\*.*\n/, '')
@@ -4780,7 +4780,7 @@ out: harness/kernel
     expect(r.errors[0]).toContain('Boundary')
   })
 
-  it('needs its Surface and at most three objectives, and no Parts, Test plan, Stop conditions or Documentation', async () => {
+  it('needs its Surface and at most three objectives, and no Parts, Test plan, Stop conditions or Documentation', () => {
     expect(checkIssueBriefSections(LIGHT, null, null, null, { light: true }).status).toBe('pass')
     expect(checkIssueBriefSections(LIGHT, null, null, null).status).toBe('fail')
     const noSurface = LIGHT.replace(/## Surface[\s\S]*?\n\n(?=\*\*Boundary)/, '')
@@ -4791,7 +4791,7 @@ out: harness/kernel
     expect(tooMany.errors.join(' ')).toContain('one to 3 objectives')
   })
 
-  it('refuses four outcome sentences without an Issue number and accepts them for a published Issue', async () => {
+  it('refuses four outcome sentences without an Issue number and accepts them for a published Issue', () => {
     const four = LIGHT.replace('O1.', 'O1. One.\nO2. Two.\nO3. Three.\nO4.')
     const draft = checkIssueBriefSections(four, null, null, null, { light: true })
     expect(draft.status).toBe('fail')
@@ -4799,14 +4799,14 @@ out: harness/kernel
     expect(checkIssueBriefSections(four, 3148, null, null, { light: true })).toEqual({ status: 'pass', errors: [] })
   })
 
-  it("reads the Boundary's account apart from its pinned files", async () => {
+  it("reads the Boundary's account apart from its pinned files", () => {
     expect(boundaryAccount(LIGHT)).toBe('The Issue gate for one fix.')
     expect(boundaryAccount(LIGHT.replace('Pinned files:', 'Out: `packages`. Pinned files:'))).toBe(
       'The Issue gate for one fix.'
     )
   })
 
-  it('meets none of the skipped content findings, and the same body without the light subset is refused', async () => {
+  it('meets none of the skipped content findings, and the same body without the light subset is refused', () => {
     expect(content(['vinaya/vibe'], LIGHT, true)).toEqual([])
     expect(content(['vinaya/tranche:demo-v1'], LIGHT, false).length).toBeGreaterThan(0)
   })
