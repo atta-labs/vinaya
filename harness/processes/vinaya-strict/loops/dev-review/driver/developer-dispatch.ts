@@ -6,7 +6,7 @@
  * (rulings, developer stops, objectives edits), and open-PR/branch lookup.
  */
 
-import { reportHeader, splitPrBody } from '@harness/workflow/tools/pull-request/body-layout'
+import { reportHeader, splitPrBody } from '@harness/workflow/tools/task-contract/brief-validation'
 import { execFile } from 'node:child_process'
 import {
   appendFileSync,

@@ -88,7 +88,7 @@ import { projectFieldFromBody, unwrapValue } from '@harness/workflow/tools/task-
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import { BACKTICKED_SPAN_RE, filePathOf } from '@harness/workflow/tools/task-contract/prose-facts.js'
 import { summaryOf, SUMMARY_WORD_LIMIT } from '@harness/workflow/tools/task-contract/issue-sections.js'
-import { splitPrBody } from '@harness/workflow/tools/pull-request/body-layout.js'
+import { splitPrBody } from '@harness/workflow/tools/task-contract/brief-validation.js'
 import {
   completeBody,
   completeTaskBody,

@@ -105,7 +105,7 @@ import { REGION_PREFIXES } from './legacy-markers'
 import { objectivesSectionBounds } from './task-contract/objectives'
 import { TIER_FIELD } from './task-contract/pr-tier'
 import { PROJECT_SLUG, unwrapValue } from './task-contract/forge/list-tasks'
-import { splitPrBody } from './pull-request/body-layout'
+import { splitPrBody } from './task-contract/brief-validation'
 import { ScanContext } from '@harness/kernel/gates/checks/scan-context'
 
 export type BareDigitViolation = { line: number; text: string }

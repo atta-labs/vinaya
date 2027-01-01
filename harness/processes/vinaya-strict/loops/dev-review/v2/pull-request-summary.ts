@@ -12,7 +12,7 @@ import {
   splitPrBody,
   visibleText,
   withoutDetailsHeadings
-} from '@harness/workflow/tools/pull-request/body-layout'
+} from '@harness/workflow/tools/task-contract/brief-validation'
 
 const HAS_NUMBER = /\p{N}/u
 const CLOSING_KEYWORD = /^(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?$/i
