@@ -188,7 +188,7 @@ import { resolveTrustAnchorSecurityScanCommand } from '../loops/dev-review/drive
 import { fetchPrBody } from '../loops/dev-review/driver/developer-dispatch'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
 import {
-  postMarkedComment,
+  postMarkedPullRequestComment,
   upsertDeferredFindingsIssue,
   type DeferredFindingEntry,
   type DeferredFindingsIssueRef
@@ -522,7 +522,7 @@ export interface BoundFunctions {
   fetchMergeableState: typeof fetchMergeableState
   fetchConflictingFiles: typeof fetchConflictingFiles
   /** Posts a marked comment on the pull request: the round marker the reviewers' dispatch leaves. */
-  postMarkedComment: typeof postMarkedComment
+  postMarkedComment: typeof postMarkedPullRequestComment
   /** Regenerates the pull request body's Evidence block for the worktree's head and writes it back; throws when nothing reached the forge. */
   refreshPrEvidence: (input: { worktreePath: string; prNumber: number }) => { head: string; checksPassed: boolean }
   /** The merge base of the worktree's head with the default branch (the comparison the Evidence is judged against), or null when git cannot say. */
@@ -830,9 +830,9 @@ export const BACK = 1
 export const WORKTREE_POLICY_GATE_HEADER = 'The worktree was refused before checks ran.'
 
 /** A pause the handoff makes durable; throws when no handoff is wired, since a pause nobody records would be lost. */
-export function pauseThrough(task: TaskInput, step: string, request: PauseRequest): void {
+export async function pauseThrough(task: TaskInput, step: string, request: PauseRequest): Promise<void> {
   if (!task.handoff) throw new Error(`${step} decided a pause but no handoff is wired to make it durable`)
-  task.handoff.pause(request)
+  await task.handoff.pause(request)
 }
 
 /**
@@ -904,13 +904,13 @@ async function checkReadinessAcrossForgeOutage(task: TaskInput): Promise<Dispatc
  * unrecorded and the resume after its cause is fixed runs it again. A deciding step's pause is recorded instead: its
  * record carries the decision the resume continues from.
  */
-function refuseThrough(
+async function refuseThrough(
   task: TaskInput,
   step: string,
   request: PauseRequest
-): { exitCode: number; stdout: string; refused: true } {
+): Promise<{ exitCode: number; stdout: string; refused: true }> {
   if (!task.handoff) throw new Error(`${step} refused (${request.reason}) but no handoff is wired to make it durable`)
-  task.handoff.pause(request)
+  await task.handoff.pause(request)
   return { exitCode: 1, stdout: request.detail, refused: true }
 }
 
@@ -2332,7 +2332,10 @@ export function classifyReviewerOutputs(context: ActionContext): { exitCode: num
 }
 
 /** The Developer's turn just validated: its result judged, then — for a sent-back turn — whether its push landed. */
-function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
+async function validateDeveloperOutput(
+  task: TaskInput,
+  context: ActionContext
+): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const previous = latestRecord(results)
   let state = carriedLoopState(results, task.loopState)
@@ -2359,7 +2362,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     })
   })
   /** A decided pause: logged as the standalone loop logs one, made durable, and routed to where its resume continues. */
-  const pause = (
+  const pause = async (
     reason: PauseReason,
     reasonCode: string,
     detail: string,
@@ -2372,7 +2375,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     events.push(
       ...driverDecidedPauseEvents(loopIdOf(state), state, round, worktreeStats(task.worktreePath, 0), reasonCode, cause)
     )
-    pauseThrough(task, 'validate-developer-output', {
+    await pauseThrough(task, 'validate-developer-output', {
       reason,
       detail,
       ...(cause === undefined ? {} : { cause }),
@@ -2384,7 +2387,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     return out(BACK, { counters: NO_COUNTERS, sendBack: original, decision: { type: 'pause', reason } })
   }
   /** An assessed mechanical failure of an attempt that produced no head; a pause when the assessment decides one. */
-  const assessFailure = (failure: string) => {
+  const assessFailure = async (failure: string) => {
     const assessed = assessRound(
       state,
       { kind: 'mechanical_failure', round, failure, stats: worktreeStats(task.worktreePath, 0) },
@@ -2393,7 +2396,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     state = assessed.state
     events.push(...assessed.events)
     if (assessed.decision.type !== 'pause') return null
-    pauseThrough(task, 'validate-developer-output', {
+    await pauseThrough(task, 'validate-developer-output', {
       reason: assessed.decision.reason,
       detail: assessed.decision.detail ?? assessed.decision.reason
     })
@@ -2451,7 +2454,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       appendRefusalReceipt(ledger, { id: refusedId, kind: 'question_refusal', check: 'widen-not-needed' })
     else if (judged.failures.some((f) => f.startsWith('blocker.kind:') && f.includes(UNSUPPORTED_BLOCKER_MARK)))
       appendRefusalReceipt(ledger, { id: refusedId, kind: 'tool_refusal', check: 'controller-unsupported-blocker' })
-    const capped = refusalCap()
+    const capped = await refusalCap()
     if (capped !== null) return capped
     if (correcting) {
       const rejection = new DeveloperTurnResultPause(
@@ -2473,7 +2476,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       decision: { type: 'correction' }
     })
   }
-  const spent = refusalCap()
+  const spent = await refusalCap()
   if (spent !== null) return spent
   if (judged.result.status === 'completed' && judged.result.assumptions !== undefined && head !== null)
     acceptedTurn = { round, head, assumptions: [...judged.result.assumptions] }
@@ -2565,7 +2568,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     // The one resume did not land either: a push that did not land is a mechanical failure, then `no_push`.
     const still = readUnpushed()
     if (still.aheadCount > 0) {
-      const paused = assessFailure(unpushedFailureMessage(task.branch, headBefore, still))
+      const paused = await assessFailure(unpushedFailureMessage(task.branch, headBefore, still))
       if (paused !== null) return paused
     }
     if (still.dirtyFiles.length === 0 && still.aheadCount === 0 && remote === headBefore)
@@ -2577,7 +2580,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     const unpushed = readUnpushed()
     if (unpushed.dirtyFiles.length > 0 || unpushed.aheadCount > 0) {
       if (unpushed.aheadCount > 0) {
-        const paused = assessFailure(unpushedFailureMessage(task.branch, headBefore, unpushed))
+        const paused = await assessFailure(unpushedFailureMessage(task.branch, headBefore, unpushed))
         if (paused !== null) return paused
       }
       events.push({
@@ -2631,7 +2634,7 @@ function roundWallMs(task: TaskInput, results: Results, fallback: number): numbe
 }
 
 /** The gate step's result, observed by the assessment: a red gate is a gate observation like a green one. */
-function assessGate(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
+async function assessGate(task: TaskInput, context: ActionContext): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const gate = results['run-mechanical-gates']
   if (!gate) throw new Error('assess-gate found no recorded result for the gate step run-mechanical-gates')
@@ -2665,13 +2668,13 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
     exitCode,
     stdout: recordOutput(results, state, { counters: NO_COUNTERS, ...fields, events, decision })
   })
-  const paused = (
+  const paused = async (
     decision: { reason: PauseReason; detail?: string },
     sendBack: SendBack,
     error?: unknown,
     cause?: PauseCause
   ) => {
-    pauseThrough(task, 'assess-gate', {
+    await pauseThrough(task, 'assess-gate', {
       reason: decision.reason,
       detail: decision.detail ?? decision.reason,
       ...(cause === undefined ? {} : { cause }),
@@ -2787,7 +2790,10 @@ function keepSiblingVerdict(task: TaskInput, round: number, role: HeldVerdictRol
 }
 
 /** The reviewer steps' results, each classified; a retry, a re-dispatch or a pause when either gave no usable review. */
-function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
+async function validateReviewerOutputs(
+  task: TaskInput,
+  context: ActionContext
+): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const dispatch = recordedDispatch(results)
   const round = dispatch?.round ?? task.reviewRound()
@@ -2910,7 +2916,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
         pauseCauseOf({ error: failure })
       ).filter((event) => event.event !== 'round_ended')
     )
-    pauseThrough(task, 'validate-reviewer-outputs', {
+    await pauseThrough(task, 'validate-reviewer-outputs', {
       reason: 'infrastructure',
       detail: [failure.message, ...keptNotes].join(' — '),
       error: failure
@@ -2947,7 +2953,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
             reason === 'infrastructure' ? cause : undefined
           )
         )
-        pauseThrough(task, 'validate-reviewer-outputs', {
+        await pauseThrough(task, 'validate-reviewer-outputs', {
           reason,
           detail,
           ...(reason === 'infrastructure' && cause !== undefined ? { cause } : {}),
@@ -3012,7 +3018,10 @@ function recordRoundDecision(task: TaskInput, results: Results, round: number, d
 }
 
 /** The round's verdicts, observed by the assessment, which decides the round. */
-function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
+async function assessVerdictsAction(
+  task: TaskInput,
+  context: ActionContext
+): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const recorded = carriedLoopState(results, task.loopState)
   const state0 =
@@ -3063,7 +3072,7 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
       decision.detail ??
       deriveVerdictPauseDetail(decision.reason, assessment.events, escalated('reviewer'), escalated('security'))
     // The pause is a decision, not a failure: it is handed off and the run halts at this step's boundary.
-    pauseThrough(task, 'assess-round', { reason: decision.reason, detail: detail ?? decision.reason })
+    await pauseThrough(task, 'assess-round', { reason: decision.reason, detail: detail ?? decision.reason })
   }
   return { exitCode: decision.type === 'publish' ? 0 : 1, stdout }
 }
@@ -3188,8 +3197,8 @@ async function checkMergeability(
   const assessed = assessRound(state, { kind: 'mechanical_failure', round, failure: detail, stats }, task.clock)
   state = assessed.state
   events.push(...assessed.events)
-  const paused = (decision: { reason: PauseReason; detail?: string }, error?: unknown, cause?: PauseCause) => {
-    pauseThrough(task, 'check-mergeability', {
+  const paused = async (decision: { reason: PauseReason; detail?: string }, error?: unknown, cause?: PauseCause) => {
+    await pauseThrough(task, 'check-mergeability', {
       reason: decision.reason,
       detail: decision.detail ?? decision.reason,
       ...(cause === undefined ? {} : { cause }),
@@ -3563,10 +3572,10 @@ function defaultComparisonBase(worktreePath: string): string | null {
  * repeat it, and a moved head or base writes again. A write that never reaches the pull request is retried within
  * `EVIDENCE_WRITE_ATTEMPTS`, then pauses through recovery as infrastructure; it is never read as success.
  */
-export function refreshEvidenceStep(
+export async function refreshEvidenceStep(
   task: TaskInput,
   context: ActionContext
-): { exitCode: number; stdout: string; refused?: true } {
+): Promise<{ exitCode: number; stdout: string; refused?: true }> {
   const gate = context.results['run-mechanical-gates']
   if (gate !== undefined && gate.exitCode !== 0) return ok(JSON.stringify({ evidence: 'skipped', head: null }))
   if (unpushedHeadOf(task) !== null) return ok(JSON.stringify({ evidence: 'skipped', head: null }))
@@ -3603,13 +3612,13 @@ export function refreshEvidenceStep(
  * (`checkPremiseAtHead`). A stale pin pauses through the handoff before any reviewer is dispatched; a body that
  * cannot be read, or carries no `Premise:` block, is dormant.
  */
-function checkPremise(task: TaskInput): { exitCode: number; stdout: string; refused?: true } {
+async function checkPremise(task: TaskInput): Promise<{ exitCode: number; stdout: string; refused?: true }> {
   const prNumber = openPullRequestOf(task, 'check-premise')
   const result = checkPremiseAtHead(prNumber, task.bound?.fetchPrBody ?? fetchPrBody)
   if (result === null || result.pass) return ok(JSON.stringify({ premise: result === null ? 'dormant' : 'holds' }))
   const failures = result.errors.map((error) => error.message)
   const head = worktreeHeadOf(task)
-  pauseThrough(task, 'check-premise', {
+  await pauseThrough(task, 'check-premise', {
     reason: 'escalation',
     detail: `a Premise pin no longer holds at ${head ?? 'the task head'}, so no reviewer is dispatched: ${failures.join('; ')}`
   })
@@ -3633,10 +3642,9 @@ function postRoundMarker(task: TaskInput, results: Results, round: number, input
     }
   }
   const completed = turn?.turnResult?.status === 'completed' ? turn.turnResult : null
-  const post = task.bound?.postMarkedComment ?? postMarkedComment
+  const post = task.bound?.postMarkedComment ?? postMarkedPullRequestComment
   postForgeEffectOnce(task.runtimeDir, task.issueNumber, `developer-round-comment-${round}-${head}`, () =>
     post(
-      'pr',
       String(prNumber),
       developerRoundMarker(round),
       renderDeveloperRoundComment(
@@ -3870,8 +3878,8 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   },
   'vinaya.validate-reviewer-outputs': {
     adapts: [classifyReviewOutcome, writeHeldVerdict, buildManifestRecord, cleanupReviewerIsolationForRound],
-    build: (task) => (context) => {
-      const answer = validateReviewerOutputs(task, context)
+    build: (task) => async (context) => {
+      const answer = await validateReviewerOutputs(task, context)
       const { round, next } = JSON.parse(answer.stdout) as { round: number; next: ReviewNext }
       // Both reviewers and the round's tests have ended; only a retry still works from the round's copies of the code.
       if (next !== 'retry') cleanupReviewerIsolationForRound(task.runtimeDir, task.issueNumber, round)
@@ -3996,7 +4004,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       // cannot run is recorded unverified instead and held by the merge gate like an unticked principal item.
       if (atCap) {
         if (!task.handoff) throw new Error('run-live-checks decided a pause but no handoff is wired to make it durable')
-        task.handoff.pause({
+        await task.handoff.pause({
           reason: 'max_rounds',
           detail: `max rounds: ${state.config.maxRounds} — both reviewers approved ${head}, but its \`[live]\` line(s) failed: ${failures.map((f) => `\`${f.command}\` (${f.detail})`).join(', ')}`
         })

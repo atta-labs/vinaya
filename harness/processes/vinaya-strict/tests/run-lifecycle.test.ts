@@ -938,11 +938,11 @@ function holdCleanPair(
 }
 
 /** Holds a pair for round 1 and has the Engine's own assess step judge it; returns the step's decision. */
-function judgeHeldRound(
+async function judgeHeldRound(
   runtimeDir: string,
   manifest: ReviewInputManifest,
   { unmet = false, redTest = false }: { unmet?: boolean; redTest?: boolean } = {}
-): string {
+): Promise<string> {
   const accepted = holdCleanPair(runtimeDir, 1, manifest, { decision: null, unmet })
   const head = manifest.headSha
   const config = { loopId: 'l', task: TASK, reviewers: [], models: {}, maxRounds: 5 } as never
@@ -976,7 +976,7 @@ function judgeHeldRound(
       : {})
   }
   const assess = createActions(task)['vinaya.assess-round'] as NonNullable<ActionRegistry[string]>
-  const { stdout } = assess({ nodeId: 'assess-round', action: 'vinaya.assess-round', results } as never) as {
+  const { stdout } = (await assess({ nodeId: 'assess-round', action: 'vinaya.assess-round', results } as never)) as {
     stdout: string
   }
   return (JSON.parse(stdout) as { decision: { type: string } }).decision.type
@@ -1199,23 +1199,23 @@ describe('recovering a re-run', () => {
   describe('a held pair is an approval only when its round was judged approved', () => {
     const manifest = manifestAt('1'.repeat(40))
 
-    test('a held pair whose round was sent back for an unmet objective is no approval', () => {
+    test('a held pair whose round was sent back for an unmet objective is no approval', async () => {
       const { runtimeDir } = stubRun()
-      expect(judgeHeldRound(runtimeDir, manifest, { unmet: true })).toBe('dispatch_developer')
+      expect(await judgeHeldRound(runtimeDir, manifest, { unmet: true })).toBe('dispatch_developer')
       expect(readFileSync(heldVerdictPath(runtimeDir, TASK, 1, 'reviewer'), 'utf8')).toContain('VERDICT: APPROVE')
       expect(readFileSync(heldVerdictPath(runtimeDir, TASK, 1, 'security'), 'utf8')).toContain('VERDICT: PASS')
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
     })
 
-    test('a held pair whose round was sent back for a red round test is no approval', () => {
+    test('a held pair whose round was sent back for a red round test is no approval', async () => {
       const { runtimeDir } = stubRun()
-      expect(judgeHeldRound(runtimeDir, manifest, { redTest: true })).toBe('dispatch_developer')
+      expect(await judgeHeldRound(runtimeDir, manifest, { redTest: true })).toBe('dispatch_developer')
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
     })
 
-    test('a held pair judged approved is recovered', () => {
+    test('a held pair judged approved is recovered', async () => {
       const { runtimeDir } = stubRun()
-      expect(judgeHeldRound(runtimeDir, manifest)).toBe('publish')
+      expect(await judgeHeldRound(runtimeDir, manifest)).toBe('publish')
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toMatchObject({ round: 1, head: manifest.headSha })
     })
 
@@ -1239,17 +1239,17 @@ describe('recovering a re-run', () => {
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
     })
 
-    test('a record that cannot be written leaves the held round judged as before', () => {
+    test('a record that cannot be written leaves the held round judged as before', async () => {
       const { runtimeDir } = stubRun()
       holdCleanPair(runtimeDir, 1, manifest, { decision: null })
       mkdirSync(heldDecisionPath(runtimeDir, TASK, 1))
-      expect(judgeHeldRound(runtimeDir, manifest)).toBe('publish')
+      expect(await judgeHeldRound(runtimeDir, manifest)).toBe('publish')
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
     })
 
-    test('after an approved round’s held files are removed, an older rejected round is not read', () => {
+    test('after an approved round’s held files are removed, an older rejected round is not read', async () => {
       const { runtimeDir } = stubRun()
-      judgeHeldRound(runtimeDir, manifest, { unmet: true })
+      await judgeHeldRound(runtimeDir, manifest, { unmet: true })
       holdCleanPair(runtimeDir, 2, manifest)
       expect(latestHeldCleanVerdict(runtimeDir, TASK)).toMatchObject({ round: 2 })
       discardHeldVerdicts(runtimeDir, TASK, 2)

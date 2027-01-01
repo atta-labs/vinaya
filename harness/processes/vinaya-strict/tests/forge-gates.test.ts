@@ -296,7 +296,7 @@ async function run(
       return next(forge.mergeable)
     },
     fetchConflictingFiles: () => forge.conflictFiles,
-    postMarkedComment: (_kind, _ref, marker) => {
+    postMarkedComment: (_ref, marker) => {
       observed.markers.push(marker)
       return 'https://example.invalid/comment'
     },
@@ -371,7 +371,7 @@ async function run(
       observed.markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     },
-    postIssuePauseComment: (_task, _branch, _round, reason) => {
+    postIssuePauseComment: async (_task, _branch, _round, reason) => {
       observed.markers.push(pauseMarker(reason))
       return { attempts: 1, posted: true }
     }

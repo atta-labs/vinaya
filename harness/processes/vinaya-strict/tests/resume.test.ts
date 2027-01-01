@@ -304,11 +304,11 @@ for (const agent of AGENTS) {
         agent,
         watch,
         actions: {
-          'vinaya.prepare-sources': () => {
+          'vinaya.prepare-sources': async () => {
             if (refused) return { exitCode: 0 }
             refused = true
             const detail = 'a required source could not be read'
-            first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
+            await first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
             return { exitCode: 1, stdout: detail, refused: true }
           }
         }
@@ -366,9 +366,9 @@ for (const agent of AGENTS) {
           agent,
           watch,
           actions: {
-            'harness.run-gates': () => {
+            'harness.run-gates': async () => {
               if (by === 'driver') throw new Error('the gate runner broke')
-              first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail: 'source unavailable' })
+              await first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail: 'source unavailable' })
               return { exitCode: 0 }
             }
           }
@@ -425,7 +425,10 @@ for (const agent of AGENTS) {
 
     // A pause raised after the round's dispatch was recorded: the discard of that round's held verdicts shows whether
     // the leg replaced the dispatched snapshot (an input recovery) or kept it (an ordinary crash resume).
-    const resumeAfterDispatch = async (pause: (first: ReturnType<typeof stubRun>) => void, ruled = false) => {
+    const resumeAfterDispatch = async (
+      pause: (first: ReturnType<typeof stubRun>) => Promise<unknown> | undefined,
+      ruled = false
+    ) => {
       const { forge, deps } = fakeForge()
       let paused = false
       const discarded: Array<[string, number, number]> = []
@@ -443,10 +446,10 @@ for (const agent of AGENTS) {
             exitCode: 0,
             stdout: JSON.stringify({ round: 1, attempt: 1, inputs: null })
           }),
-          'vinaya.validate-reviewer-outputs': () => {
+          'vinaya.validate-reviewer-outputs': async () => {
             if (paused) return { exitCode: 0 }
             paused = true
-            pause(first)
+            await pause(first)
             return { exitCode: 0 }
           }
         }
@@ -1240,9 +1243,9 @@ describe('a waiting run cancelled by a ruling', () => {
         if (poll === 1) forge.post()
       }),
       actions: {
-        'vinaya.prepare-sources': () => {
+        'vinaya.prepare-sources': async () => {
           const detail = 'a required source could not be read'
-          run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
+          await run.options.taskInput.handoff?.pause({ reason: 'missing_source', detail })
           return { exitCode: 1, stdout: detail, refused: true }
         }
       }

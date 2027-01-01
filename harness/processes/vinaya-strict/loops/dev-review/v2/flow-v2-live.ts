@@ -82,7 +82,7 @@ export type MidRunPlanRepairDeps = {
   importers: Parameters<typeof repairPlan>[0]['importers']
   renames: (body: string) => Parameters<typeof repairPlan>[0]['renames']
   render: (body: string, state: MidRunPlanState) => Promise<string>
-  publish: (body: string, brief: string, state: MidRunPlanState, reasons: string[]) => void
+  publish: (body: string, brief: string, state: MidRunPlanState, reasons: string[]) => void | Promise<void>
   record: (repair: ToolPlanRepair) => void
 }
 
@@ -137,7 +137,7 @@ export async function repairDeveloperPlan(
     now.objectivesVersion !== state.objectivesVersion
   )
     return needsRuling('The plan or objectives changed during repair; no repair was published.')
-  deps.publish(repaired.body, brief, state, repaired.reasons)
+  await deps.publish(repaired.body, brief, state, repaired.reasons)
   const written = deps.read()
   if (written.brief !== brief || written.objectivesVersion !== state.objectivesVersion)
     return {

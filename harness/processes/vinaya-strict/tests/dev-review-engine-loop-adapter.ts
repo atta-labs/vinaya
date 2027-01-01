@@ -675,7 +675,7 @@ async function drive(
     fetchMergeableState: () => (id === 'stale-conflict' ? 'CONFLICTING' : 'MERGEABLE'),
     fetchConflictingFiles: () => (id === 'stale-conflict' ? ['apps/cli/src/lib/x.ts'] : []),
     refreshPrEvidence: () => ({ head, checksPassed: true }),
-    postMarkedComment: (_kind, _ref, marker) => {
+    postMarkedComment: (_ref, marker) => {
       append(effectFile, { kind: 'comment', marker })
       return `https://example.com/comment/${encodeURIComponent(marker)}`
     },
@@ -837,7 +837,7 @@ async function drive(
       append(effectFile, { kind: 'comment', marker: pauseMarker(reason) })
       return { attempts: 1, posted: true }
     },
-    postIssuePauseComment: (_task, _branch, _round, reason) => {
+    postIssuePauseComment: async (_task, _branch, _round, reason) => {
       append(effectFile, { kind: 'comment', marker: pauseMarker(reason) })
       return { attempts: 1, posted: true }
     }

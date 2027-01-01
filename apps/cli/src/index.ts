@@ -254,7 +254,7 @@ try {
     case 'pr': {
       const [subcommand, ...rest] = args
       if (subcommand === 'rule') {
-        ;(await import('./commands/pr-rule.js')).prRuleCommand(rest)
+        await (await import('./commands/pr-rule.js')).prRuleCommand(rest)
       } else {
         console.error(`Unknown 'pr' subcommand: ${subcommand ?? '(none)'} (expected 'rule')`)
         process.exit(2)
@@ -289,7 +289,7 @@ try {
     case 'task': {
       const [subcommand, ...rest] = args
       if (subcommand === 'rule') {
-        ;(await import('./commands/pr-rule.js')).issueRuleCommand(rest)
+        await (await import('./commands/pr-rule.js')).issueRuleCommand(rest)
       } else if (subcommand === 'run') {
         await (await import('./commands/task-run.js')).taskRunCommand(rest)
       } else if (subcommand === 'continue') {
