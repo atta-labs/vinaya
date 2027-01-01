@@ -30,7 +30,11 @@ import { writeDriverLock, writePauseState } from '../driver/pause-resume.js'
 import { batchLogRecordExists } from './batch-run'
 import type { PlanTask } from './batch-controller'
 import { EVERY_PLAN_BATCH, markDispatchStarted } from './batch-record'
-import { removeTrackerOnlyWorlds, TWO_OPEN_TASKS_SNAPSHOT, trackerOnlyWorld } from '../../../tests/tracker-only-world'
+import {
+  removeTrackerOnlyWorlds,
+  TWO_OPEN_TASKS_SNAPSHOT,
+  trackerOnlyWorld
+} from '@harness/workflow/tests/tracker-only-world'
 import { readEveryPlanRows } from './batch-status'
 
 const repo = { owner: 'acme', repo: 'widgets' }

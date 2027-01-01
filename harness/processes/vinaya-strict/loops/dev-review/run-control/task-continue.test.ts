@@ -26,7 +26,7 @@ import {
 import { runTask, type RunTaskDeps } from './task-run'
 import { runWaitPath } from './run-wait'
 import { EVERY_PLAN_BATCH, markDispatchStarted } from './batch-record'
-import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '../../../tests/tracker-only-world'
+import { removeTrackerOnlyWorlds, trackerOnlyWorld } from '@harness/workflow/tests/tracker-only-world'
 
 describe('`vinaya task continue` over the in-memory tracker with a `gh` that refuses every Issue request', () => {
   afterEach(removeTrackerOnlyWorlds)

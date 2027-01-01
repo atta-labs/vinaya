@@ -36,7 +36,7 @@ import {
   trackerTitle,
   VIBE_CHANGE_COMMENT_MARKER
 } from './vibe-review.js'
-import { refusingGh } from '../../../tests/tracker-only-world.js'
+import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
 
 const HEAD = 'a'.repeat(40)
 const BASE = 'b'.repeat(40)

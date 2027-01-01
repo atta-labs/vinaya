@@ -31,7 +31,7 @@ import type { ProcessSnapshot } from '../dispatch/dispatch.js'
 import { draftFilePath, takePlanLock, writePlanDraft } from '@harness/workflow/tools/plan-draft/store.js'
 import { planTrancheHasIssues, readForgeLogin, refusalFindings, WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker.js'
-import { refusingGh } from '../../../tests/tracker-only-world.js'
+import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
 import { findingsRefusal } from '@harness/workflow/thinking/planner/tools/planner-tools.js'
 import type { BuildStopKind } from './start-refusal.js'
 

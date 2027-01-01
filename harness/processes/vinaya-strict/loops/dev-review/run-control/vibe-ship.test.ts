@@ -57,7 +57,7 @@ import {
 } from '@harness/workflow/tools/pre-push-ready-policy.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { readForgeLogin } from './planner-seat.js'
-import { refusingGh } from '../../../tests/tracker-only-world.js'
+import { refusingGh } from '@harness/workflow/tests/tracker-only-world.js'
 
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42

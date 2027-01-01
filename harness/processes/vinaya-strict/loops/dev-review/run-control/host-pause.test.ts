@@ -12,7 +12,7 @@ import {
   runPauseCommand
 } from './host-pause'
 import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
-import { refusingGh } from '../../../tests/tracker-only-world'
+import { refusingGh } from '@harness/workflow/tests/tracker-only-world'
 import { readForgeLogin } from './planner-seat'
 
 let folder: string
