@@ -590,7 +590,8 @@ export async function searchLessons(
   if (mixed.some((entry) => entry.kind === 'invented' && named(entry.label).length > 0)) return { kind: 'thrown-away' }
 
   const standing = mixed.filter((entry) => entry.kind === 'standing')
-  if (mixed.some(({ label }) => named(label).some((id) => !remarks.has(id)))) {
+  // A lesson in use would be counted too low; on a proposal an unknown id only counts for nothing.
+  if (standing.some(({ label }) => named(label).some((id) => !remarks.has(id)))) {
     return { kind: 'failed', detail: 'the second session named an unknown remark' }
   }
   const returns = Object.fromEntries(

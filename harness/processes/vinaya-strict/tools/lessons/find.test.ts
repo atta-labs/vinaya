@@ -323,6 +323,15 @@ describe('the second session', () => {
     expect(h.err.join('')).toContain('thrown away')
   })
 
+  test('an unknown remark named for a proposal counts for nothing and keeps the search', async () => {
+    const h = harness({
+      forge: forge(THREE),
+      proposals: [{ ...CHECK_NULL, again: (remarks) => [...remarks.map((r) => r.id), 'r999'] }]
+    })
+    expect(await h.find()).toBe(0)
+    expect(h.kept().map((l) => l.pullRequests)).toEqual([[1, 2, 3]])
+  })
+
   test('a lesson on whose changes the two sessions agree only twice is dropped', async () => {
     const h = harness({
       forge: forge(THREE),

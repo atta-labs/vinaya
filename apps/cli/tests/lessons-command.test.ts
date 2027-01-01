@@ -350,7 +350,7 @@ describe('vinaya lessons list for lessons in use', () => {
     lookedAt: number | undefined,
     returned: number,
     before?: number,
-    provenance: 'linked' | 'pending' | 'unrelated' = 'linked',
+    provenance: 'linked' | 'pending' | 'unrelated' | 'planned' | 'other-branch' = 'linked',
     reject = false
   ) {
     const h = harness()
@@ -369,6 +369,20 @@ describe('vinaya lessons list for lessons in use', () => {
       if (provenance !== 'pending') expect(await h.decide(id, '--accept', '--reason', 'Adopt it.')).toBe(0)
     }
     const adoption = provenance === 'linked' ? readLessons(h.runtimeDir).lessons[0]?.decision?.adoption : undefined
+    const branched = provenance === 'planned' || provenance === 'other-branch'
+    if (branched) {
+      const lesson = readLessons(h.runtimeDir).lessons[0]
+      if (lesson === undefined) throw new Error('missing lesson')
+      writePlanDraft(h.runtimeDir, {
+        schemaVersion: 1,
+        tranche: 'resource-lesson-v1',
+        revision: 'c'.repeat(40),
+        reviewQuestionVersion: 'fixture',
+        tasks: [{ number: 1, issue: 42, title: 'Add the line', body: 'Add it.', labels: [] }],
+        scope: [{ item: PRODUCT, disposition: { kind: 'delivered', task: 1 } }],
+        scopeDocument: lessonDocument(lesson)
+      })
+    }
     h.main.content = `- ${id}: ${PRODUCT}\n`
     if (provenance === 'linked') expect(await h.decide(id, '--accept', '--reason', 'Already in use.')).toBe(0)
     if (reject) expect(await h.decide(id, '--reject', '--reason', 'Reject the local proposal.')).toBe(0)
@@ -376,7 +390,8 @@ describe('vinaya lessons list for lessons in use', () => {
       snapshot: async () => ({
         current: [{ id, sentence: PRODUCT }],
         merged: new Map(),
-        adoptions: new Map(adoption === undefined ? [] : [[id, adoption]])
+        adoptions: new Map(adoption === undefined ? [] : [[id, adoption]]),
+        branches: new Map(branched ? [[id, `task/resource-lesson-v1/${provenance === 'planned' ? 1 : 2}`]] : [])
       }),
       closedTasks: async () => ({ issues: [], mergedAt: null }),
       issueComments: async () => []
@@ -486,6 +501,11 @@ describe('vinaya lessons list for lessons in use', () => {
     expect(out).not.toContain('Too early')
     expect(out).toContain('not helping')
     expect(await listed(10, 4, 6)).not.toContain('not helping')
+  })
+
+  test('without a receipt, the task branch of the built plan still establishes the earlier share', async () => {
+    expect(await listed(10, 5, 6, 'planned')).toContain('Before: 3 of 6 changes.')
+    expect(await listed(10, 5, 6, 'other-branch')).toContain('Before: unknown.')
   })
 
   test('a lesson added by hand has no earlier share and is never called unhelpful', async () => {
@@ -783,7 +803,13 @@ describe('vinaya lessons decide', () => {
       revision: 'c'.repeat(40),
       reviewQuestionVersion: 'fixture',
       tasks: [{ number: 1, issue: 42, title: 'Add the check', body: 'Add a check.', labels: [] }],
-      scope: [{ item: PRODUCT, disposition: { kind: 'delivered' as const, task: 1 } }],
+      scope: [
+        { item: PRODUCT, disposition: { kind: 'delivered' as const, task: 1 } },
+        {
+          item: 'Only if no such check is possible, add this line',
+          disposition: { kind: 'left-out' as const, reason: 'A check is possible.' }
+        }
+      ],
       scopeDocument: lessonDocument(lesson)
     }
     writePlanDraft(h.runtimeDir, { ...draft, scopeDocument: 'An unrelated build document.' })
@@ -804,12 +830,21 @@ describe('vinaya lessons decide', () => {
     expect(await runLessons('list', [], h.deps)).toBe(0)
     expect(h.out.join('')).toContain(PRODUCT)
     expect(h.err.join('')).toContain(`replacement unverified for ${id}`)
+    expect(h.err.join('')).toContain(`Verified lesson replacement ${id} at <merge-commit-sha>: <check-file>`)
     expect(await h.decide(next, '--accept', '--reason', 'Use this lesson.')).toBe(1)
     h.out.length = 0
     replaced = true
     expect(await runLessons('list', [], h.deps)).toBe(0)
     expect(h.out.join('')).not.toContain(PRODUCT)
     expect(await h.decide(next, '--accept', '--reason', 'Use this lesson.')).toBe(0)
+  })
+
+  test('a checkable lesson rejected without an acceptance is not reported as unverified', async () => {
+    const h = harness()
+    const id = keep(h.runtimeDir, PRODUCT, { checkable: true })
+    expect(await h.decide(id, '--reject', '--reason', 'Not ours.')).toBe(0)
+    expect(await runLessons('list', [], h.deps)).toBe(0)
+    expect(h.err.join('')).not.toContain('replacement unverified')
   })
 
   test('nine lessons allow one more; ten, or nine and one waiting, allow none', async () => {

@@ -9,6 +9,7 @@ import {
   keepReturnLook,
   type Lesson,
   lessonDocument,
+  readLineAdoption,
   lessonsFolder,
   type NewLesson,
   parseProjectLessons,
@@ -194,6 +195,10 @@ describe("the project's file", () => {
     const document = lessonDocument(accepted)
     expect(document).toContain(`VinayaLesson${adoption} ${kept.id} line`)
     expect(document).not.toContain(`${kept.id} check`)
+    // The receipt the document asks for is the one the command reads back from a report.
+    const receipt = /^Use (`.*`)\.$/m.exec(document)?.[1]
+    expect(readLineAdoption(`## Decisions\n\n- ${receipt}\r\n`, kept.id)).toBe(adoption)
+    expect(readLineAdoption(`- ${receipt}\n`, 'b'.repeat(12))).toBeUndefined()
   })
 
   test('a decision is read back from the file with its name, date and reason', () => {

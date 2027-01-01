@@ -21,6 +21,7 @@ import { anchoredRegion } from '@harness/kernel/gates/checks/anchored-region'
 import { extractClosesReferences } from '../checks/coherence-checks'
 import { resolveTrustedPrincipals } from './config/compose'
 import { REGION_PREFIXES } from '../tools/legacy-markers'
+import type { PlanDraft } from '../tools/plan-draft/draft'
 import { readPlanDrafts } from '../tools/plan-draft/store'
 import {
   describeHostPause,
@@ -101,6 +102,8 @@ type AdoptionSnapshot = {
   current: ProjectLesson[]
   merged: Map<string, number>
   adoptions?: Map<string, string>
+  /** The head branch, in this repository, of the pull request that brought each line. */
+  branches?: Map<string, string>
 }
 
 const USAGE = {
@@ -164,21 +167,19 @@ function renderStanding(
   current: readonly ProjectLesson[],
   kept: readonly Lesson[],
   look: ReturnLook | null,
-  adoptions: ReadonlyMap<string, string>
+  adopted: (lesson: Lesson) => boolean
 ): string {
   if (current.length === 0) return ''
   const lines = ['Lessons in use on the default branch', '']
   for (const { id, sentence } of current) {
     const entry = look?.lessons[id]
     const checked = entry?.sentence === sentence ? entry : undefined
-    const adoption = adoptions.get(id)
     const proposal = kept.find(
       (lesson) =>
         lesson.id === id &&
         lesson.about === 'product' &&
         comparableSentence(lesson.sentence) === comparableSentence(sentence) &&
-        adoption !== undefined &&
-        lesson.decision?.adoption === adoption
+        adopted(lesson)
     )
     const before = proposal?.changesRead
     const foundBefore = proposal?.beforeMatches
@@ -220,7 +221,8 @@ async function withoutReplacedChecks(
 ): Promise<Lesson[]> {
   const remaining: Lesson[] = []
   for (const lesson of lessons) {
-    if (lesson.checkable && lesson.decision !== undefined) {
+    // A lesson never accepted has no adoption document, so no check can have replaced it.
+    if (lesson.checkable && (lesson.state === 'accepted' || lesson.decision?.adoption !== undefined)) {
       try {
         if (await deps.adoption?.checkReplacement?.(runtimeDir, lesson)) continue
       } catch (error) {
@@ -229,7 +231,7 @@ async function withoutReplacedChecks(
         continue
       }
       deps.stderr(
-        `vinaya lessons: replacement unverified for ${lesson.id}. The available records do not confirm a merged check.\n`
+        `vinaya lessons: replacement unverified for ${lesson.id}. The available records do not confirm a merged check. The check must come from the \`vinaya build\` of this lesson’s document, confirmed by a Principal’s comment on its merged pull request whose first line is \`Verified lesson replacement ${lesson.id} at <merge-commit-sha>: <check-file>\`.\n`
       )
     }
     remaining.push(lesson)
@@ -380,6 +382,7 @@ async function list(args: readonly string[], deps: LessonsDeps): Promise<number>
   nameUnreadable(unreadable, deps)
   let current: ProjectLesson[] = []
   let adoptions: ReadonlyMap<string, string> = new Map()
+  let branches: ReadonlyMap<string, string> = new Map()
   let look: ReturnLook | null = null
   try {
     current = lessonsInUse(await deps.projectFile.file())
@@ -398,6 +401,7 @@ async function list(args: readonly string[], deps: LessonsDeps): Promise<number>
       const facts = await snapshot(deps.repoRoot())
       current = facts.current
       adoptions = facts.adoptions ?? adoptions
+      branches = facts.branches ?? branches
     } catch (error) {
       deps.stderr(`vinaya lessons: adoption provenance could not be read — ${errorText(error)}\n`)
     }
@@ -407,7 +411,20 @@ async function list(args: readonly string[], deps: LessonsDeps): Promise<number>
   } catch (error) {
     deps.stderr(`vinaya lessons: the latest look could not be read — ${errorText(error)}\n`)
   }
-  deps.stdout(renderStanding(current, lessons, look, adoptions))
+  // Either the pull request carries the receipt, or its branch is a task of the plan built from the document.
+  const adopted = (lesson: Lesson): boolean => {
+    const adoption = lesson.decision?.adoption
+    if (adoption === undefined) return false
+    if (adoptions.get(lesson.id) === adoption) return true
+    const branch = branches.get(lesson.id)
+    return (
+      branch !== undefined &&
+      lessonPlans(runtimeDir, lesson).some(({ tranche, tasks }) =>
+        tasks.some(({ number, issue }) => issue !== null && branch === `task/${tranche}/${number}`)
+      )
+    )
+  }
+  deps.stdout(renderStanding(current, lessons, look, adopted))
   const other = await withoutReplacedChecks(
     lessons.filter((lesson) => !current.some(({ id }) => id === lesson.id)),
     runtimeDir,
@@ -733,12 +750,14 @@ async function adoptionSnapshot(root: string, repo: string): Promise<AdoptionSna
   } catch {
     return { current, merged }
   }
-  const mergeFacts = new Map<string, { time: number; body: string }>()
+  const mergeFacts = new Map<string, { time: number; body: string; branch?: string }>()
   const adoptions = new Map<string, string>()
+  const branches = new Map<string, string>()
   for (const [id, commit] of introduced) {
     if (!mergeFacts.has(commit)) {
       let time = Number.NaN
       let body = ''
+      let branch: string | undefined
       try {
         const prs = await ghApiGetAsync<
           {
@@ -746,6 +765,7 @@ async function adoptionSnapshot(root: string, repo: string): Promise<AdoptionSna
             body: string | null
             merge_commit_sha: string | null
             base: { ref: string; repo: { full_name: string } }
+            head: { ref: string; repo: { full_name: string } | null }
           }[]
         >(`repos/${repo}/commits/${commit}/pulls?per_page=100`)
         const matches = prs.filter(
@@ -756,20 +776,32 @@ async function adoptionSnapshot(root: string, repo: string): Promise<AdoptionSna
         if (candidates.length === 1) {
           time = Date.parse(candidates[0]?.merged_at ?? '')
           body = candidates[0]?.body ?? ''
+          const head = candidates[0]?.head
+          if (head?.repo?.full_name.toLowerCase() === repo.toLowerCase()) branch = head.ref
         }
       } catch {
         // The other lessons can still be dated.
       }
-      mergeFacts.set(commit, { time, body })
+      mergeFacts.set(commit, { time, body, ...(branch === undefined ? {} : { branch }) })
     }
     const fact = mergeFacts.get(commit)
     if (fact !== undefined && Number.isFinite(fact.time)) {
       merged.set(id, fact.time)
       const adoption = readLineAdoption(fact.body, id)
       if (adoption !== undefined) adoptions.set(id, adoption)
+      if (fact.branch !== undefined) branches.set(id, fact.branch)
     }
   }
-  return { current, merged, adoptions }
+  return { current, merged, adoptions, branches }
+}
+
+/** The stored tranche plans built from this lesson's adoption document, whatever the file was named. */
+function lessonPlans(runtimeDir: string, lesson: Lesson): PlanDraft[] {
+  const documents = new Set([lessonDocument(lesson).trim(), lessonDocument({ ...lesson, decision: undefined }).trim()])
+  return [...readPlanDrafts(runtimeDir)].filter(
+    ({ singleIssue, scopeDocument }) =>
+      !singleIssue && scopeDocument !== undefined && documents.has(scopeDocument.trim())
+  )
 }
 
 /** Resolve replacement evidence from the published tasks of the matching adoption document. */
@@ -778,20 +810,8 @@ export async function lessonCheckMerged(
   lesson: Lesson,
   readTask: (branch: string, issue: number) => Promise<{ replaced: boolean } | null>
 ): Promise<boolean> {
-  const documents = new Set([
-    lessonDocument(lesson).trim(),
-    lessonDocument(lesson, true).trim(),
-    lessonDocument({ ...lesson, decision: undefined }).trim()
-  ])
-  for (const draft of readPlanDrafts(runtimeDir)) {
-    if (
-      draft.singleIssue ||
-      draft.scopeDocument === undefined ||
-      !documents.has(draft.scopeDocument.trim()) ||
-      draft.scope.length === 0 ||
-      draft.scope.some(({ disposition }) => disposition.kind === 'left-out')
-    )
-      continue
+  // The document holds conditional items, so a plan may leave some out and still have installed the check.
+  for (const draft of lessonPlans(runtimeDir, lesson)) {
     let complete = true
     let replaced = false
     for (const { number, issue } of draft.tasks) {
