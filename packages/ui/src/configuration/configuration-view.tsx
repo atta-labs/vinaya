@@ -1,9 +1,9 @@
 'use client'
 
 import { BAR_HEIGHT, BAR_SLIDE, useBarIsAway } from '../brain/bar-away'
-import { Button, Heading, Sheet, SheetContent, SheetTitle, Text } from '../components'
+import { Badge, Button, Heading, Sheet, SheetContent, SheetTitle, Text } from '../components'
 import { cn } from '../lib/utils'
-import { Info, Menu } from 'lucide-react'
+import { Eye, Info, Menu } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ConfigurationAnswer } from '@vinaya/configuration'
 import type { ConfigurationPart, SettingSection } from '@vinaya/configuration'
@@ -49,6 +49,16 @@ function ScreenName() {
   )
 }
 
+/** Says for the whole screen that it only shows: it stays in view beside the tabs, and on a phone under the title. */
+function ReadOnlySign() {
+  return (
+    <Badge variant='label' size='sm' data-slot='read-only' className='gap-1.5'>
+      <Eye aria-hidden className='size-3.5' />
+      Read only
+    </Badge>
+  )
+}
+
 export function ConfigurationView({
   answer,
   part,
@@ -79,6 +89,9 @@ export function ConfigurationView({
       <div className={cn('sticky top-(--brain-bar,0px) z-20 bg-background', BAR_SLIDE)}>
         <PartTabs at={part.id} onPart={onPart} className='pl-16 md:justify-center md:px-6' />
         <ScreenName />
+        <span className='absolute inset-y-0 right-6 hidden items-center md:flex'>
+          <ReadOnlySign />
+        </span>
         <Button
           variant='ghost'
           size='icon'
@@ -120,12 +133,17 @@ export function ConfigurationView({
         </div>
         <div className='flex min-w-0 flex-1 flex-col'>
           <div className='mx-auto flex w-full max-w-224 flex-1 flex-col px-4 pt-8 pb-10 sm:px-8 md:pt-10'>
-            <Heading level={1} variant='docTitle' tone='foreground' className='m-0'>
-              <span className='inline-flex items-center gap-3'>
-                <Icon size='heading' still />
-                {part.name}
+            <div className='flex items-center justify-between gap-3'>
+              <Heading level={1} variant='docTitle' tone='foreground' className='m-0'>
+                <span className='inline-flex items-center gap-3'>
+                  <Icon size='heading' still />
+                  {part.name}
+                </span>
+              </Heading>
+              <span className='md:hidden'>
+                <ReadOnlySign />
               </span>
-            </Heading>
+            </div>
             <Text as='p' variant='lead' tone='muted' className='mt-4 mb-0'>
               {part.does}
             </Text>
@@ -178,7 +196,10 @@ export function ConfigurationView({
             })}
             <Text as='p' size='sm' tone='muted' className='mt-10 mb-0'>
               {visitor ? 'These are the settings Vinaya’s own team uses' : 'These are the team’s settings'}
-              {answer.source === 'github' && ', read from the main branch on GitHub'}. You can only read them here.
+              {answer.source === 'github' && ', read from the main branch on GitHub'}. You can only read them here
+              {visitor
+                ? '. Your own project has its own, in vinaya.config.json.'
+                : ': to change one, edit vinaya.config.json in the project.'}
             </Text>
           </div>
         </div>
